@@ -45,6 +45,7 @@ impl Index {
 #[derive(Clone, Debug)]
 pub struct Mark {
     namespaces: usize,
+    prelude_namespace: Option<usize>,
     keys: usize,
     meanings: usize,
     dispatch: usize,
@@ -106,6 +107,7 @@ impl Index {
         let tables = self.store.tables();
         let mark = Mark {
             namespaces: tables.namespaces.len(),
+            prelude_namespace: tables.prelude_namespace,
             keys: tables.keys.len(),
             meanings: tables.meanings.len(),
             dispatch: tables.dispatch.len(),
@@ -244,8 +246,21 @@ impl Store {
         }
     }
 
+    pub fn push_namespace(
+        &self,
+        label: alloc::string::String,
+        prelude: bool,
+    ) -> usize {
+        let mut tables = self.tables.borrow_mut();
+        let index = tables.namespaces.len();
+        tables.namespaces.push(label);
+        if prelude {
+            tables.prelude_namespace = Some(index);
+        }
+        index
+    }
+
     append! {
-        push_namespace: namespaces, alloc::string::String;
         push_key: keys, alloc::string::String;
         push_meaning: meanings, ir::Meaning;
         push_dispatch: dispatch, ir::Dispatch;
@@ -404,6 +419,7 @@ impl Store {
             }
         }
         tables.namespaces.truncate(mark.namespaces);
+        tables.prelude_namespace = mark.prelude_namespace;
         tables.keys.truncate(mark.keys);
         tables.meanings.truncate(mark.meanings);
         tables.resource_cache.truncate(mark.meanings);

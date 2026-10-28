@@ -5803,3 +5803,42 @@ fn anonymous_session_has_no_implicit_self_module() {
         assert!(report.accepted.is_none());
     }
 }
+
+#[test]
+fn prelude_identity_follows_session_accept_query_and_withdraw() {
+    let mut session = Session::new(Declarations::new());
+    let first = ok(&mut session, "()").unit.unwrap();
+    assert_eq!(first.tables().prelude_namespace, None);
+    let mut machine = Machine::new(Some(1 << 20));
+    assert!(matches!(
+        machine.run(&compile::compile(&first)),
+        Outcome::Done(Ok(Value::Unit))
+    ));
+    let query = done(session.query("1 == 1"));
+    assert_eq!(query.diagnostics, []);
+    assert_eq!(first.tables().prelude_namespace, None);
+    let report = ok(&mut session, "1 == 1");
+    let accepted = report.accepted.unwrap();
+    let unit = report.unit.unwrap();
+    let builtin = unit.tables().prelude_namespace.unwrap();
+    assert_eq!(first.tables().prelude_namespace, Some(builtin));
+    let program = compile::compile(&unit);
+    let Outcome::Done(Ok(value)) = machine.run(&program) else {
+        panic!("native comparison")
+    };
+    assert!(fipe::value::Prelude::new(&unit.tables()).is_true(&value));
+    let withdrawn = session.withdraw(accepted).unwrap();
+    machine.withdraw(&withdrawn);
+    assert_eq!(first.tables().prelude_namespace, None);
+    let unit = ok(&mut session, "1 == 2").unit.unwrap();
+    assert_eq!(unit.tables().prelude_namespace, Some(builtin));
+    let Outcome::Done(Ok(Value::Record(value))) =
+        machine.run(&compile::compile(&unit))
+    else {
+        panic!("native comparison after withdrawal")
+    };
+    assert_eq!(
+        (Some(value.meaning), value.constructor),
+        (fipe::value::Prelude::new(&unit.tables()).bool, 1)
+    );
+}

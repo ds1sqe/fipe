@@ -31,7 +31,11 @@ pub struct Tables {
     pub(crate) resource_cache: crate::value::resource::ResourceCache,
     /// Any marked Host declaration, including private and unused types.
     pub has_resources: bool,
+    /// Display labels; native authority comes from `prelude_namespace`.
     pub namespaces: Vec<String>,
+    /// The actual builtin Prelude namespace, set by checked lowering.
+    /// Hand-built tables must set this explicitly to enable builtin semantics.
+    pub prelude_namespace: Option<usize>,
     pub keys: Vec<String>,
     pub meanings: Vec<Meaning>,
     pub dispatch: Vec<Dispatch>,

@@ -706,3 +706,29 @@ fn compile_fault_in_a_helper_reports_that_helpers_original_path_and_span() {
     assert_eq!((error.line, error.column), (1, at + 1));
     assert!(error.message.contains("division by zero"), "{error:?}");
 }
+
+#[test]
+fn file_prelude_is_neither_builtin_input_nor_builtin_fault_source() {
+    let temp = Temp::new();
+    temp.file(
+        "prelude.fipe",
+        "pub type String { Text }\npub crash = () => fault \"user source\"\n",
+    );
+    let ran = run_with(
+        &temp.0,
+        "use prelude as p\nf: p.String -> p.String = x => x\nf",
+        &[],
+        &[],
+        b"input",
+    );
+    assert_eq!(ran.exit, 2);
+    assert!(
+        ran.error
+            .contains("host input enters only a String or Vec<U8> spot"),
+        "{}",
+        ran.error
+    );
+    let ran = run(&temp.0, "use prelude as p\np.crash ()");
+    assert_eq!(ran.exit, 1);
+    assert_eq!(ran.error, "fault in prelude at 2:19: user source\n");
+}

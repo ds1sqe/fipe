@@ -155,3 +155,26 @@ fn hidden_meaning_preserves_borrowed_type_debug_and_single_rc_alias() {
     assert_eq!(core::mem::size_of::<Value>(), 16);
     assert_eq!(core::mem::align_of::<Value>(), 8);
 }
+
+#[test]
+fn raw_tables_require_explicit_prelude_identity() {
+    let mut tables = ir::Tables::default();
+    tables.namespaces.push("prelude".into());
+    tables.meanings.push(ir::Meaning {
+        resource: false,
+        namespace: 0,
+        label: "Bool".into(),
+        parameters: vec![],
+        constructors: vec![],
+    });
+    let user = Value::Record(Rc::new(Record {
+        meaning: 0,
+        constructor: 0,
+        fields: vec![],
+    }));
+    assert!(!Prelude::new(&tables).is_true(&user));
+    tables.prelude_namespace = Some(0);
+    assert!(Prelude::new(&tables).is_true(&user));
+    tables.namespaces[0] = "renamed display".into();
+    assert!(Prelude::new(&tables).is_true(&user));
+}

@@ -112,10 +112,7 @@ impl Natives {
     ///
     /// On a prelude declaration no native answers, a crate defect.
     pub fn new(tables: &ir::Tables) -> Self {
-        let prelude = tables
-            .namespaces
-            .iter()
-            .position(|label| label == "prelude");
+        let prelude = tables.prelude_namespace;
         let table = tables
             .declarations
             .iter()

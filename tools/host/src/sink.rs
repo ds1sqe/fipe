@@ -125,7 +125,7 @@ pub fn located(
     sources: &[(String, String)],
 ) -> String {
     let namespace = &tables.namespaces[fault.namespace];
-    let text = if namespace == "prelude" {
+    let text = if Some(fault.namespace) == tables.prelude_namespace {
         fipe::decl::prelude_source()
     } else {
         sources

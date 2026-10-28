@@ -16,7 +16,7 @@ source is still hashed, and the drift fixtures of the backend
 | Copy | Source | Hash | What |
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `src/vm/budget.rs` | `c95c5ea0b38df810` | paying nodes and units; every native's size term |
-| `src/ops/natives.rs` | `src/vm/natives.rs` | `4c3f85bda0e51c95` | the natives' table by prelude label and declared type; the members a walk consults |
+| `src/ops/natives.rs` | `src/vm/natives.rs` | `4d5858a93419c229` | the natives' table by prelude label and declared type; the members a walk consults |
 | `src/ops/immediate.rs` | `src/vm/immediate.rs` | `5f5001ea1f36e6e3` | what each native does |
 | `src/ops/immediate.rs` | `src/vm/step.rs` | `02ca45d9cbf41787` | a leaf value |
 | `src/ops/slots.rs` | `src/vm/assign.rs` | `9256891091af7936` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
@@ -165,3 +165,11 @@ Fault attribution, predicate preparation and Type materialization remain unchang
 The fallible frozen-stamp lookup constructs resource descriptors, not native Type
 copies. Shared logical-data traversal and iterative forest cleanup are unchanged.
 These reviewed source hashes add no native resource transport or authority.
+
+## Semantic Prelude namespace review
+
+The natives copy now reads `Tables.prelude_namespace`, matching the VM.
+Checked lowering supplies actual Prelude identity; display labels cannot
+authorize native execution. The table mapping and operation implementations
+are otherwise unchanged. Shared `value::Prelude` supplies the same identity
+to runtime values; native startup already rebuilds checked tables from sources.

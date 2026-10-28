@@ -225,10 +225,7 @@ impl<'a> Lowering<'a> {
 
     fn new(tables: &'a Ref<'a, ir::Tables>, stored: Vec<bool>) -> Self {
         Self {
-            prelude: tables
-                .namespaces
-                .iter()
-                .position(|label| label == "prelude"),
+            prelude: tables.prelude_namespace,
             tables,
             bodies: Vec::new(),
             constants: Vec::new(),

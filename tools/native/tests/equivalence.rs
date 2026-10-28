@@ -5408,3 +5408,30 @@ fn resource_fipi_decision_integration_smoke() {
         info_site,
     );
 }
+
+#[test]
+fn file_prelude_keeps_native_operations_and_user_bool_distinct() {
+    for (name, tuple) in [
+        ("prelude-native-first", "(1 == 1, p.True)"),
+        ("prelude-user-first", "(p.True, 1 == 1)"),
+    ] {
+        let source = format!("use prelude as p\n{tuple}");
+        let (unit, program) = Unit::new(
+            &source,
+            vec![],
+            vec![("prelude".into(), "pub type Bool { True, False }".into())],
+        )
+        .unwrap();
+        let (observed, _, code) =
+            equal_prepared(name, &source, &unit, &program);
+        assert_eq!(code, 0);
+        let Value::Tuple(values) = observed.result.unwrap() else {
+            panic!("tuple")
+        };
+        let [Value::Record(first), Value::Record(second)] = values.as_slice()
+        else {
+            panic!("bools")
+        };
+        assert_ne!(first.meaning, second.meaning);
+    }
+}

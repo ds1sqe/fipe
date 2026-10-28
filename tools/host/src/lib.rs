@@ -350,6 +350,6 @@ fn prelude_label<'t>(tables: &'t ir::Tables, ty: &ir::Type) -> Option<&'t str> {
         return None;
     };
     let meaning = &tables.meanings[*index];
-    (tables.namespaces[meaning.namespace] == "prelude")
+    (Some(meaning.namespace) == tables.prelude_namespace)
         .then_some(meaning.label.as_str())
 }

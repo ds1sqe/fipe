@@ -327,7 +327,7 @@ impl fmt::Display for Reason {
 }
 
 /// The prelude's meanings the runtime constructs, by index, found
-/// once per tables by label in the prelude's namespace. A meaning the
+/// once per tables by label in the semantic prelude namespace. A meaning the
 /// unit never named is `None`; constructing it is a crate defect.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Prelude {
@@ -352,10 +352,7 @@ pub struct Prelude {
 impl Prelude {
     #[must_use]
     pub fn new(tables: &ir::Tables) -> Self {
-        let prelude = tables
-            .namespaces
-            .iter()
-            .position(|label| label == "prelude");
+        let prelude = tables.prelude_namespace;
         let find = |label: &str| {
             tables.meanings.iter().position(|meaning| {
                 Some(meaning.namespace) == prelude && meaning.label == label

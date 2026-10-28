@@ -393,3 +393,87 @@ fn entry_compile_spans_keep_original_utf8_and_crlf_offsets() {
         assert_eq!(span.start, source.find("(zero 7)").unwrap());
     }
 }
+
+#[test]
+fn file_prelude_keeps_native_execution_and_bool_identity_in_both_orders() {
+    for stem in ["prelude", "foo"] {
+        let files = files(&[(stem, "pub type Bool { True, False }")]);
+        for native_first in [true, false] {
+            let tuple = if native_first {
+                "(1 == 1, p.True)"
+            } else {
+                "(p.True, 1 == 1)"
+            };
+            let context =
+                contextual(stem, &format!("use {stem} as p\n{tuple}"), &files);
+            let tables = context.unit.tables();
+            let native_namespace = context
+                .origins
+                .iter()
+                .position(|origin| *origin == Origin::Prelude)
+                .unwrap();
+            assert_eq!(tables.prelude_namespace, Some(native_namespace));
+            let native = tables
+                .meanings
+                .iter()
+                .position(|meaning| {
+                    meaning.namespace == native_namespace
+                        && meaning.label == "Bool"
+                })
+                .unwrap();
+            let own = tables
+                .meanings
+                .iter()
+                .position(|meaning| {
+                    context.origins[meaning.namespace]
+                        == Origin::File(stem.into())
+                        && meaning.label == "Bool"
+                })
+                .unwrap();
+            assert_ne!(native, own);
+            drop(tables);
+            let program = compile::compile(&context.unit);
+            let Outcome::Done(Ok(Value::Tuple(values))) =
+                Machine::new(Some(1 << 20)).run(&program)
+            else {
+                panic!("pure native computation must complete")
+            };
+            let [Value::Record(first), Value::Record(second)] =
+                values.as_slice()
+            else {
+                panic!("two bool records")
+            };
+            let (real, user) = if native_first {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert_eq!((real.meaning, real.constructor), (native, 0));
+            assert_eq!((user.meaning, user.constructor), (own, 0));
+            let prelude = Prelude::new(&program.tables.borrow());
+            assert!(prelude.is_true(&Value::Record(real.clone())));
+            assert!(!prelude.is_true(&Value::Record(user.clone())));
+        }
+        for source in [
+            "fake = True\nif 1 == 1 { fake } else { False }",
+            "fake = True\nCompile (1 + 2)",
+        ] {
+            let context = contextual(stem, source, &files);
+            assert!(matches!(
+                Machine::new(Some(1 << 20))
+                    .run(&compile::compile(&context.unit)),
+                Outcome::Done(Ok(_))
+            ));
+        }
+        let context = contextual(stem, "True", &files);
+        assert!(!context.origins.contains(&Origin::Prelude));
+        assert_eq!(context.unit.tables().prelude_namespace, None);
+        let program = compile::compile(&context.unit);
+        let Outcome::Done(Ok(value)) =
+            Machine::new(Some(1 << 20)).run(&program)
+        else {
+            panic!("ordinary user True")
+        };
+        assert!(!Prelude::new(&program.tables.borrow()).is_true(&value));
+    }
+}

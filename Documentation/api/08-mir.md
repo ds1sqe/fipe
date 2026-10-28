@@ -27,6 +27,21 @@ definition it reaches; the values of earlier lines live in the machine.
 Every reference is an index into the program or into `Unit::tables()`;
 no name is executable and the MIR carries no string.
 
+## Prelude identity and raw IR migration
+
+`ir::Tables::prelude_namespace` identifies the actual builtin Prelude by
+namespace index. Checked lowering sets it from `Origin::Prelude`; namespace
+labels remain presentation only. A file named `prelude` has its own index
+and never supplies native operations or builtin value meanings. Session
+forks and rollback preserve this metadata with the tables.
+
+Code constructing raw tables must now set `prelude_namespace = Some(index)`
+explicitly when that namespace contains the real builtin declarations and
+meanings. The default `None` means no builtin Prelude, even if a namespace
+is labelled `prelude`. Compiler lowering, literal preparation, VM and native
+runtime operations, `value::Prelude`, and Host type readers use this index.
+No label-based compatibility fallback is applied.
+
 ## Bodies and locals
 
 A body lowers one node: a function, a limit test, a module's lines, the

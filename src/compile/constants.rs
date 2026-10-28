@@ -72,10 +72,7 @@ pub fn runs_reader(tables: &ir::Tables, node: usize) -> bool {
     else {
         return false;
     };
-    let prelude = tables
-        .namespaces
-        .iter()
-        .position(|label| label == "prelude");
+    let prelude = tables.prelude_namespace;
     prepared(tables, prelude, *reader, form).is_none()
 }
 
@@ -96,10 +93,7 @@ pub fn host_reader(tables: &ir::Tables, node: usize) -> bool {
 /// Whether an operation node names a declaration of the prelude, by name
 /// or selected by a concrete meaning: native code, never the host's.
 pub fn prelude_operation(tables: &ir::Tables, node: usize) -> bool {
-    let prelude = tables
-        .namespaces
-        .iter()
-        .position(|label| label == "prelude");
+    let prelude = tables.prelude_namespace;
     prelude_declaration(tables, node).is_some_and(|index| {
         Some(tables.declarations[index].namespace) == prelude
     })

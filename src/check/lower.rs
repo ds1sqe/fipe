@@ -63,7 +63,8 @@ impl Index {
             Origin::Host(name) | Origin::File(name) => name.clone(),
             Origin::Line(line) => alloc::format!("line {}", line + 1),
         };
-        let index = self.store.push_namespace(label);
+        let index =
+            self.store.push_namespace(label, *origin == Origin::Prelude);
         self.namespaces.insert(origin.clone(), index);
         index
     }
@@ -713,6 +714,35 @@ fn free_parameters(ty: &ir::Type, parameters: &mut Vec<usize>) {
 #[cfg(test)]
 mod source_binding_tests {
     use super::*;
+
+    #[test]
+    fn prelude_identity_follows_namespace_fork_rollback_and_withdraw() {
+        let mut index = Index::default();
+        let user = index.namespace(&Origin::File(String::from("prelude")));
+        assert_eq!(index.tables().prelude_namespace, None);
+        index.begin();
+        let builtin = index.namespace(&Origin::Prelude);
+        assert_ne!(builtin, user);
+        assert_eq!(index.tables().prelude_namespace, Some(builtin));
+        let mut fork = index.fork();
+        index.rollback();
+        assert_eq!(index.tables().prelude_namespace, None);
+        assert_eq!(fork.tables().prelude_namespace, Some(builtin));
+        index.begin();
+        assert_eq!(index.namespace(&Origin::Prelude), builtin);
+        let journal = index.commit();
+        index.begin();
+        index.namespace(&Origin::File(String::from("later")));
+        index.rollback();
+        assert_eq!(index.tables().prelude_namespace, Some(builtin));
+        index.withdraw(journal);
+        assert_eq!(index.tables().prelude_namespace, None);
+        assert_eq!(index.tables().namespaces.len(), 1);
+        fork.begin();
+        fork.namespace(&Origin::File(String::from("another")));
+        fork.rollback();
+        assert_eq!(fork.tables().prelude_namespace, Some(builtin));
+    }
 
     #[test]
     fn execution_binders_and_weak_slots_do_not_change_nominal_home() {
