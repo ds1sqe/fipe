@@ -112,9 +112,14 @@ impl Infer<'_> {
                 Some((name.origin.clone(), field.name.span))
             }
             Selected::Value { origin, site }
-            | Selected::Declared { origin, site } => {
-                Some((origin.clone(), *site))
-            }
+            | Selected::Declared { origin, site } => Some((
+                if *origin == Origin::This {
+                    self.declared_home.as_ref().unwrap_or(origin).clone()
+                } else {
+                    origin.clone()
+                },
+                *site,
+            )),
             _ => None,
         }
     }
@@ -143,5 +148,7 @@ pub fn infer_declared_documentation(
     let mut infer =
         Infer::new(module, &resolved, declarations, &[], None, &[], &cache);
     infer.declared_home = Some(home.clone());
+    infer.declare();
+    infer.declare_source_bindings();
     infer.documentation()
 }

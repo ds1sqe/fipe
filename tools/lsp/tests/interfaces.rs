@@ -130,6 +130,39 @@ fn typed_doc_destinations_use_selected_sources_and_drop_stale_locations() {
 }
 
 #[test]
+fn caller_hover_links_supplied_home_written_methods_and_chained_results() {
+    let dir = directory("typed-doc-home-methods");
+    let path = dir.join("api.fipi");
+    let text = "pub type Leaf { pub value: I64, hidden: I64 }\r\npub type Box<T> { pub child: T }\r\npub item: Box<Leaf>\r\nimpl Box<T> { pub get = self => self.child,\r\nsecret = self => self.child }\r\n## Original [`item.get.value`] [`item.secret.hidden`].\r\npub keep: I64 -> I64\r\n";
+    fs::write(&path, text).unwrap();
+    let client = dir.join("client.fipe");
+    let replies = run(&[
+        initialize(0, &json!({"interfaces":[{"module":"api","path":path}]})),
+        open(&client, "use api\napi.keep 1\n## [`api.item.get.value`] [`api.item.secret.hidden`]\nf = x => x"),
+        at(1, "textDocument/hover", &client, 1, 5),
+        at(2, "textDocument/definition", &client, 2, 14),
+        at(3, "textDocument/definition", &client, 2, 46),
+    ]);
+    let card = response(&replies, 1)["result"]["contents"]["value"]
+        .as_str()
+        .unwrap();
+    for (name, target) in
+        [("item.get.value", "L1,21"), ("item.secret.hidden", "L1,33")]
+    {
+        assert!(
+            card.contains(&format!("[`{name}`](<{}#{target}>)", uri(&path))),
+            "{card}"
+        );
+    }
+    assert_eq!(response(&replies, 2)["result"][0]["uri"], uri(&path));
+    assert_eq!(
+        response(&replies, 2)["result"][0]["range"],
+        json!({"start":{"line":3,"character":18},"end":{"line":3,"character":21}})
+    );
+    no_location(&replies, 3);
+}
+
+#[test]
 fn offline_metadata_drives_editor_actions_and_preserves_exact_sources() {
     let dir = directory("actions");
     let path = dir.join("arithmetic.fipi");

@@ -474,3 +474,64 @@ fn untyped_lazy_supplied_body_locals_do_not_supply_checked_evidence() {
     assert!(links[1].members[0].destination.is_some());
     assert!(links[1].issues.is_empty());
 }
+
+#[test]
+fn supplied_home_written_methods_keep_generics_privacy_and_original_sites() {
+    let source = "pub type Leaf { pub value: I64, hidden: I64 }\npub type Box<T> { pub child: T }\npub item: Box<Leaf>\nimpl Box<T> { pub get = self => self.child,\nsecret = self => self.child }\n## [`item.get.value`] [`item.secret.hidden`]\npub keep: Box<Leaf> -> Box<Leaf>";
+    let mut declarations = Declarations::new();
+    declarations.module("api", source).unwrap();
+    declarations.prelude = fipe::decl::Namespace::parse(
+        "prelude",
+        &format!("{}\n{}", fipe::decl::prelude_source(), source),
+    )
+    .unwrap();
+    declarations.commands(source).unwrap();
+    for home in [
+        Origin::Host("api".into()),
+        Origin::Prelude,
+        Origin::Commands,
+    ] {
+        let text = match &home {
+            Origin::Prelude => {
+                format!("{}\n{}", fipe::decl::prelude_source(), source)
+            }
+            _ => source.to_owned(),
+        };
+        let links =
+            fipe::infer::infer_declared_documentation(&declarations, &home);
+        assert_eq!(links.len(), 2, "{home:?}: {links:?}");
+        for (link, names) in
+            links.iter().zip([["get", "value"], ["secret", "hidden"]])
+        {
+            assert!(link.issues.is_empty(), "{home:?}: {link:?}");
+            for (member, name) in link.members.iter().zip(names) {
+                let (origin, site) = member.destination.as_ref().unwrap();
+                assert_eq!(*origin, home);
+                assert_eq!(&text[site.start..site.end], name);
+                assert_eq!(
+                    site.start,
+                    text.len() - source.len()
+                        + source.find(&format!("{name} ")).unwrap_or_else(
+                            || source.find(&format!("{name}:")).unwrap()
+                        )
+                );
+            }
+        }
+    }
+    let mut declarations = Declarations::new();
+    declarations.module("api", source).unwrap();
+    let parsed = module("## Module.\n\nuse api\n## [`api.item.get.value`] [`api.item.secret.hidden`] [`api.item.get.hidden`]\nf = x => x");
+    let resolved = resolve(&parsed, &declarations, &[]).unwrap();
+    let typed =
+        fipe::infer::infer(&parsed, &resolved, &declarations, &[]).unwrap();
+    assert!(
+        typed.documentation[0].issues.is_empty(),
+        "{:?}",
+        typed.documentation
+    );
+    assert!(typed.documentation[1].members[0].destination.is_some());
+    assert!(typed.documentation[1].members[1].destination.is_none());
+    assert!(!typed.documentation[1].issues.is_empty());
+    assert!(typed.documentation[2].members[0].destination.is_some());
+    assert!(typed.documentation[2].members[1].destination.is_none());
+}
