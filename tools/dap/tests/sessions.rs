@@ -15,6 +15,9 @@ mod common;
 
 use common::{expected, root};
 
+// Keep sibling spawns from inheriting the reader being deliberately closed.
+static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn substituted(text: &str, root: &str) -> String {
     let encoded = serde_json::to_string(root).unwrap();
     text.replace("${ROOT}", &encoded[1..encoded.len() - 1])
@@ -271,11 +274,13 @@ fn an_unknown_request_is_refused() {
 #[test]
 fn the_binary_speaks_the_protocol_over_stdio() {
     let script = script("02-outcomes");
+    let spawn = SPAWN.lock().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_fipe-dap"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    drop(spawn);
     let mut stdin = child.stdin.take().unwrap();
     for request in script["requests"].as_array().unwrap() {
         protocol::write(&mut stdin, request).unwrap();
@@ -351,11 +356,13 @@ fn every_scripted_session_ends_as_its_trace_fixture_says() {
 
 /// The messages the binary sends for raw `input`, until it exits.
 fn over_stdio(input: &[u8]) -> (Vec<Value>, bool) {
+    let spawn = SPAWN.lock().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_fipe-dap"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    drop(spawn);
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(input).unwrap();
     drop(stdin);
@@ -580,6 +587,7 @@ fn command_discovery_finishes_before_reading_protocol_input() {
 }
 
 fn discovery(args: &[&str], keep_open: bool) -> std::process::Output {
+    let spawn = SPAWN.lock().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_fipe-dap"))
         .args(args)
         .stdin(Stdio::piped())
@@ -587,6 +595,7 @@ fn discovery(args: &[&str], keep_open: bool) -> std::process::Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    drop(spawn);
     let _input = if keep_open {
         child.stdin.take()
     } else {
@@ -649,6 +658,7 @@ fn header_process(
     let stdout = directory.join("stdout");
     let stderr = directory.join("stderr");
     let output_file = fs::File::create(&stdout).unwrap();
+    let spawn = SPAWN.lock().unwrap();
     let output = if closed_output {
         Stdio::piped()
     } else {
@@ -663,6 +673,7 @@ fn header_process(
             .unwrap(),
     );
     drop(child.0.stdout.take());
+    drop(spawn);
     let mut stdin = child.0.stdin.take().unwrap();
     let writer = std::thread::spawn(move || stdin.write_all(&input));
     let deadline = Instant::now() + Duration::from_secs(10);
