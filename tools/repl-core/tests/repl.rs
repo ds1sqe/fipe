@@ -2895,6 +2895,99 @@ fn replacement_replay_is_gated_cached_and_host_calls_are_refused() {
 }
 
 #[test]
+fn original_path_grouped_children_survive_invalid_replacement_and_cached_replay(
+) {
+    use fipe_repl_core::{ResetReason, RunEnd};
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b":load project/01-feature.fipe\n");
+    assert_eq!(outs[0], Out::Write(b"01-feature as feature\n".to_vec()));
+    let file = file_request(&outs[1..], "project/01-feature.fipe");
+    let outs = test_file(
+        &mut repl,
+        &file,
+        "project/01-feature.fipe",
+        Some("pub use self.helper as child\npub use child.[n as answer,Point as View]"),
+    ).unwrap();
+    let child = file_request(&outs, "project/01-feature/helper.fipe");
+    assert_eq!(
+        written(
+            test_file(
+                &mut repl,
+                &child,
+                "project/01-feature/helper.fipe",
+                Some("pub n = 7\npub type Point { pub x: Integer }"),
+            )
+            .unwrap()
+        ),
+        "fipe> "
+    );
+    for source in [
+        "use feature as alias\n\n",
+        "use alias.[answer as n,View]\n\n",
+        "p: View = alias.child.Point { x: n }\n\n",
+        "frozen = alias.answer\n\n",
+    ] {
+        assert_eq!(written(test_feed(&mut repl, source.as_bytes())), "fipe> ");
+    }
+    let expression = b"frozen + p.x + alias.child.n\n\n";
+    assert_eq!(written(test_feed(&mut repl, expression)), "21\nfipe> ");
+    for prefix in ["feature.", "alias."] {
+        assert_eq!(
+            repl.complete(prefix).candidates,
+            ["View", "answer", "child"]
+        );
+    }
+    assert_eq!(repl.complete("alias.child.").candidates, ["Point", "n"]);
+
+    let diagnostic = written(
+        repl.host_sources("invalid", &[("commands", "pub broken: ???")])
+            .unwrap(),
+    );
+    assert!(
+        diagnostic.contains("invalid/commands.fipe:"),
+        "{diagnostic}"
+    );
+    assert_eq!(written(test_feed(&mut repl, expression)), "21\nfipe> ");
+    let completions = ["feature.", "alias.", "alias.child."]
+        .map(|prefix| repl.complete(prefix).candidates);
+    assert_eq!(completions[0], ["View", "answer", "child"]);
+    assert_eq!(completions[1], completions[0]);
+    assert_eq!(completions[2], ["Point", "n"]);
+
+    let reset = reset_gate(
+        &repl.host_sources("replacement", &[]).unwrap(),
+        ResetReason::HostReplacement,
+    );
+    for (prefix, expected) in ["feature.", "alias.", "alias.child."]
+        .into_iter()
+        .zip(&completions)
+    {
+        assert_eq!(&repl.complete(prefix).candidates, expected);
+    }
+    let mut outs = repl.resume(&reset).unwrap();
+    let mut runs = Vec::new();
+    // The load's use, four declarations, and two value probes are accepted units.
+    for _ in 0..7 {
+        let (run, start) = start_gate(&outs);
+        assert!(!runs.contains(&run));
+        runs.push(run.clone());
+        let (terminal_run, result, end) =
+            end_gate(&repl.resume(&start).unwrap());
+        assert_eq!(run, terminal_run);
+        assert_eq!(result, RunEnd::Success);
+        outs = repl.resume(&end).unwrap();
+    }
+    assert_eq!(written(outs), "host: replacement\nfipe> ");
+    assert_eq!(written(test_feed(&mut repl, expression)), "21\nfipe> ");
+    for (prefix, expected) in ["feature.", "alias.", "alias.child."]
+        .into_iter()
+        .zip(&completions)
+    {
+        assert_eq!(&repl.complete(prefix).candidates, expected);
+    }
+}
+
+#[test]
 fn interrupted_replay_drops_tail_but_computed_terminal_keeps_cursor() {
     use fipe_repl_core::{ResetReason, RunEnd};
     for terminal in [false, true] {

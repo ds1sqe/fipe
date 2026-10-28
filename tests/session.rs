@@ -5771,6 +5771,88 @@ fn an_alias_import_does_not_initialize_a_cached_unrelated_query_module() {
 }
 
 #[test]
+fn grouped_public_children_keep_initialization_and_identity_after_withdrawal() {
+    let mut declarations = Declarations::new();
+    declarations
+        .module("counter", "pub next: Integer -> Integer")
+        .unwrap();
+    let mut session = Session::new(declarations);
+    assert!(
+        matches!(session.line("use feature as alias"), Outcome::Request(Request::File { stem }) if stem == "feature")
+    );
+    assert!(
+        matches!(session.reply(Reply::File(Some("pub use self.helper as child\npub use child.[n as answer,Point as View]".into()))), Outcome::Request(Request::File { stem }) if stem == "feature.helper")
+    );
+    let report = done(session.reply(Reply::File(Some(
+        "pub n = counter.next 0\npub type Point { pub x: Integer }".into(),
+    ))));
+    assert_eq!(report.diagnostics, []);
+    let program = compile::compile(report.unit.as_ref().unwrap());
+    let mut machine = Machine::new(Some(10_000));
+    let Outcome::Request(Request::Call {
+        declaration,
+        arguments,
+        ..
+    }) = machine.run(&program)
+    else {
+        panic!("expected the original module's initialization call")
+    };
+    let tables = program.tables.borrow();
+    let declaration = &tables.declarations[declaration];
+    assert_eq!(tables.namespaces[declaration.namespace], "counter");
+    assert_eq!(declaration.label, "next");
+    assert_eq!(arguments, [Value::Int(0)]);
+    drop(tables);
+    assert!(matches!(
+        machine.reply(&program, Reply::Value(Ok(Value::Int(7)))),
+        Outcome::Done(Ok(_))
+    ));
+
+    run_recovery_line(
+        &mut session,
+        &mut machine,
+        "use alias.[answer as n,View]",
+    );
+    let report = ok(&mut session, "p: View = alias.child.Point { x: n }\np");
+    let Outcome::Done(Ok(value)) =
+        machine.run(&compile::compile(report.unit.as_ref().unwrap()))
+    else {
+        panic!("expected the original Point record without another call")
+    };
+    assert_eq!(
+        file_record_identity(&report, &value).1,
+        "feature.helper.Point"
+    );
+    run_recovery_line(&mut session, &mut machine, "frozen = alias.answer");
+    assert_eq!(
+        run_recovery_line(
+            &mut session,
+            &mut machine,
+            "frozen + p.x + alias.child.n"
+        ),
+        Value::Int(21)
+    );
+    let shadow = ok(&mut session, "alias = 1\nfrozen");
+    assert!(matches!(
+        machine.run(&compile::compile(shadow.unit.as_ref().unwrap())),
+        Outcome::Done(Ok(Value::Int(7)))
+    ));
+    let refused = done(session.query("use alias.answer"));
+    assert!(!refused.diagnostics.is_empty());
+    assert!(refused.accepted.is_none());
+    let removed = session.withdraw(shadow.accepted.unwrap()).unwrap();
+    machine.withdraw(&removed);
+    assert_eq!(
+        run_recovery_line(
+            &mut session,
+            &mut machine,
+            "use alias.[answer as again]\nagain + frozen + p.x"
+        ),
+        Value::Int(21)
+    );
+}
+
+#[test]
 fn companion_module_requests_repeat_at_each_depth() {
     let mut session = Session::new(Declarations::new());
     assert!(
