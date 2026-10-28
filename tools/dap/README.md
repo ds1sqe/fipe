@@ -42,6 +42,9 @@ the adapter shows is the VM's and every stop is one the VM took
 - `budget`: the run's budget in the VM's units, a natural number;
   without one the run is unbounded. Anything else fails the launch.
 
+Launch diagnostics retain exact source origins, including helper files named
+`main` or `prelude`.
+
 ## Supported requests
 
 | Request | What it does |

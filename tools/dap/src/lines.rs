@@ -4,9 +4,13 @@
 use fipe::{
     decl,
     ir::{Kind, Tables},
+    resolve::Origin,
     token::{Source, Span},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 /// One source a span may be in: a namespace's name, its file when it
 /// has one, and its text.
@@ -21,6 +25,7 @@ pub struct File {
 #[derive(Clone, Debug, Default)]
 pub struct Files {
     files: Vec<File>,
+    origins: BTreeMap<Origin, usize>,
 }
 
 impl Files {
@@ -33,9 +38,39 @@ impl Files {
         });
     }
 
+    /// Register a source under its actual semantic identity as well as its label.
+    pub fn push_origin(
+        &mut self,
+        origin: Origin,
+        path: Option<PathBuf>,
+        text: String,
+    ) {
+        let name = match &origin {
+            Origin::This => String::from("main"),
+            Origin::Prelude => String::from("prelude"),
+            Origin::Commands => String::from("commands"),
+            Origin::File(name) | Origin::Host(name) => name.clone(),
+            Origin::Line(line) => format!("line {}", line + 1),
+        };
+        let index = self.files.len();
+        self.push(&name, path, text);
+        self.origins.insert(origin, index);
+    }
+
+    /// Exact source label and text for diagnostics, without display-name guessing.
+    #[must_use]
+    pub fn source(&self, origin: &Origin) -> Option<(&str, &str)> {
+        if *origin == Origin::Prelude {
+            return Some(("prelude", decl::prelude_source()));
+        }
+        let file = self.files.get(*self.origins.get(origin)?)?;
+        Some((&file.name, &file.text))
+    }
+
     /// The source of a namespace; the prelude's text is the crate's.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&File> {
+        // shortcut: runtime metadata has display labels, use origins when it retains them.
         self.files.iter().find(|file| file.name == name)
     }
 

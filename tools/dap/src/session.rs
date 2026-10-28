@@ -14,6 +14,7 @@ use fipe::{
     decl::Declarations,
     lex::lex,
     parse::parse_partial,
+    resolve::Origin,
     token::{Source, Span},
 };
 use serde_json::{json, Value};
@@ -383,14 +384,19 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         .ok_or("launch: no program")?;
     let text = read(&path)?;
     let mut files = Files::default();
-    files.push("main", Some(path.clone()), text.clone());
+    files.push_origin(Origin::This, Some(path.clone()), text.clone());
     let mut declarations = Declarations::new();
     if let Some(host) = arguments["host"].as_str() {
         load_host(Path::new(host), &mut declarations, &mut files)?;
     } else {
         declarations = fipe_host::declarations();
         for (name, text) in fipe_host::sources() {
-            files.push(name, None, String::from(*text));
+            let origin = if *name == "commands" {
+                Origin::Commands
+            } else {
+                Origin::Host(String::from(*name))
+            };
+            files.push_origin(origin, None, String::from(*text));
         }
     }
     let module = parse_partial(lex(&text));
@@ -467,9 +473,12 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
 /// A check error in words: where it is and the crate's own words for
 /// what it is.
 fn describe(error: &check::Error, files: &Files) -> String {
-    let at = |name: &str, span: Span| {
-        let (line, column) = Source::new(files.text(name)).line_col(span.start);
-        if name == "main" {
+    let at = |origin: &Origin, span: Span| {
+        let Some((name, text)) = files.source(origin) else {
+            return String::from("diagnostic source unavailable");
+        };
+        let (line, column) = Source::new(text).line_col(span.start);
+        if *origin == Origin::This {
             format!("at {line}:{column}")
         } else {
             format!("in {name} at {line}:{column}")
@@ -477,22 +486,34 @@ fn describe(error: &check::Error, files: &Files) -> String {
     };
     match error {
         check::Error::Syntax(error) => {
-            format!("{}: {}", at("main", error.span), error.reason)
+            format!("{}: {}", at(&Origin::This, error.span), error.reason)
         }
         check::Error::Resolve(error) => {
-            format!("{}: {}", at("main", error.span), error.reason)
+            format!("{}: {}", at(&Origin::This, error.span), error.reason)
         }
         check::Error::Type(error) => {
-            format!("{}: {}", at("main", error.span), error.reason)
+            format!("{}: {}", at(&Origin::This, error.span), error.reason)
         }
         check::Error::File { stem, error } => {
-            format!("{}: {}", at(stem, error.span), error.reason)
+            format!(
+                "{}: {}",
+                at(&Origin::File(stem.clone()), error.span),
+                error.reason
+            )
         }
         check::Error::FileResolve { stem, error } => {
-            format!("{}: {}", at(stem, error.span), error.reason)
+            format!(
+                "{}: {}",
+                at(&Origin::File(stem.clone()), error.span),
+                error.reason
+            )
         }
         check::Error::FileType { stem, error } => {
-            format!("{}: {}", at(stem, error.span), error.reason)
+            format!(
+                "{}: {}",
+                at(&Origin::File(stem.clone()), error.span),
+                error.reason
+            )
         }
         check::Error::Compile {
             origin,
@@ -500,14 +521,7 @@ fn describe(error: &check::Error, files: &Files) -> String {
             what,
             reason,
         } => {
-            use fipe::resolve::Origin;
-            let source = match origin {
-                Origin::File(name) | Origin::Host(name) => name.as_str(),
-                Origin::Prelude => "prelude",
-                Origin::Commands => "commands",
-                Origin::This | Origin::Line(_) => "main",
-            };
-            format!("{}: {}", at(source, *span), what.describe(reason))
+            format!("{}: {}", at(origin, *span), what.describe(reason))
         }
     }
 }
@@ -545,14 +559,14 @@ fn load_host(
         declarations.module(&stem, &text).map_err(|errors| {
             format!("host module {stem}: {} errors", errors.len())
         })?;
-        files.push(&stem, Some(path.clone()), text);
+        files.push_origin(Origin::Host(stem), Some(path.clone()), text);
     }
     if commands.exists() {
         let text = read(&commands)?;
         declarations.commands(&text).map_err(|errors| {
             format!("host commands: {} errors", errors.len())
         })?;
-        files.push("commands", Some(commands), text);
+        files.push_origin(Origin::Commands, Some(commands), text);
     }
     Ok(())
 }
@@ -589,7 +603,7 @@ fn load_uses(
         let text = read(&path)?;
         let file = parse_partial(lex(&text));
         modules.push((stem.clone(), file.clone()));
-        files.push(&stem, Some(path.clone()), text);
+        files.push_origin(Origin::File(stem.clone()), Some(path.clone()), text);
         load_uses(
             directory,
             &path,

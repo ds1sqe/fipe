@@ -797,3 +797,36 @@ fn companion_directories_run_through_the_debugger() {
     }
     assert_eq!(outputs(&sent, "stdout").concat(), "7\n");
 }
+
+fn assert_compile_source_role(name: &str) {
+    let directory = std::env::temp_dir().join(format!(
+        "fipe-dap-compile-origin-{}-{name}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let helper = "\n\npub divide: Integer -> Integer = n => n / (n - n)\n";
+    std::fs::write(directory.join(format!("{name}.fipe")), helper).unwrap();
+    let entry = directory.join("entry.fipe");
+    std::fs::write(&entry, format!("use {name}\nCompile ({name}.divide 7)\n"))
+        .unwrap();
+    let sent = launch(json!({ "program": entry }));
+    let response = sent
+        .iter()
+        .find(|message| message["command"] == "launch")
+        .unwrap();
+    let message = response["message"].as_str().unwrap().to_owned();
+    std::fs::remove_dir_all(directory).unwrap();
+    assert_eq!(response["success"], false, "{response}");
+    assert!(message.contains(&format!("in {name} at 3:43")), "{message}");
+    assert!(message.contains("division by zero"), "{message}");
+}
+
+#[test]
+fn compile_diagnostics_keep_file_main_separate_from_the_entry() {
+    assert_compile_source_role("main");
+}
+
+#[test]
+fn compile_diagnostics_keep_file_prelude_separate_from_builtin_prelude() {
+    assert_compile_source_role("prelude");
+}
