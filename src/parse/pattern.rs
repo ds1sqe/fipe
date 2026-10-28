@@ -58,7 +58,10 @@ impl Parser {
                         self.tokens.get(index + 1).map(|next| &next.kind);
                     let previous =
                         index.checked_sub(1).and_then(|at| self.tokens.get(at));
-                    if next == Some(&Kind::Newline)
+                    if previous.is_some_and(|previous| {
+                        matches!(previous.kind, Kind::Doc(_))
+                            && previous.span.end != token.span.start
+                    }) || next == Some(&Kind::Newline)
                         || (next != Some(&Kind::Symbol(Symbol::FatArrow))
                             && !matches!(next, Some(Kind::Doc(_)))
                             && !previous.is_some_and(|token| {
@@ -112,7 +115,7 @@ impl Parser {
         let start = self.here().start;
         let mut documentation = Vec::new();
         if matches!(self.peek(), Kind::Doc(_)) {
-            let raw = self.header_docs();
+            let raw = self.header_docs()?;
             documentation.extend(crate::documentation::header(&raw));
         }
         let mut patterns = Vec::new();
@@ -120,7 +123,7 @@ impl Parser {
             patterns.push(self.head_pattern()?);
             if matches!(self.peek(), Kind::Doc(_)) {
                 let span = self.here();
-                let text = self.header_docs();
+                let text = self.header_docs()?;
                 let span = Span {
                     start: text
                         .lines

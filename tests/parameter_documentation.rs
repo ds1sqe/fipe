@@ -158,6 +158,67 @@ fn named_headers_keep_names_and_unnamed_headers_keep_depth_not_columns() {
 }
 
 #[test]
+fn inline_header_docs_keep_physical_blank_boundaries_after_every_pipe() {
+    for newline in ["\n", "\r\n"] {
+        for operator in ["|", "|:", "|!", "||", "&&"] {
+            for tail in [
+                "## First.\n\nx => x",
+                "## First.\n \t\n## Second.\nx y => x",
+                "## First.\nx ## Beside.\n\n=> x",
+                "## First.\nx ## Beside.\n\nif x > 0 => x",
+            ] {
+                let source =
+                    format!("1 {operator} {tail}").replace('\n', newline);
+                assert!(parse(lex(&source)).is_err(), "{source:?}");
+                let partial = fipe::parse::parse_partial(lex(&source));
+                assert!(!partial.errors.is_empty(), "{source:?}");
+                assert!(
+                    partial
+                        .logical_documentation_blocks()
+                        .iter()
+                        .all(|block| !block.text.text.contains("First.")),
+                    "detached docs acquired an owner: {source:?}"
+                );
+            }
+            for tail in [
+                "## First.\nx => x",
+                "## First.\n## Second.\nx => x",
+                "## First.\nx ## Beside.\n=> x",
+                "## First.\nx ## Beside.\nif x > 0 => x",
+            ] {
+                let source =
+                    format!("1 {operator} {tail}").replace('\n', newline);
+                let module = parse(lex(&source)).unwrap();
+                for block in module.logical_documentation_blocks() {
+                    assert!(block.parameter.is_some(), "{source:?}");
+                    for line in &block.text.lines {
+                        assert_eq!(
+                            &block.text.text[line.text.start..line.text.end],
+                            &source[line.source.start..line.source.end]
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ordinary_header_docs_do_not_fold_a_blank_before_a_guard_or_arrow() {
+    for newline in ["\n", "\r\n"] {
+        for source in [
+            "f =\n## First.\nx ## Beside.\n\n=> x",
+            "f =\n## First.\nx ## Beside.\n\nif x > 0 => x",
+            "f = ## First.\n\nx => x",
+            "f =\n## First.\n\nx => x",
+        ] {
+            let source = source.replace('\n', newline);
+            assert!(parse(lex(&source)).is_err(), "{source:?}");
+        }
+    }
+}
+
+#[test]
 fn invalid_attachments_are_visible_separate_issues() {
     let source = "## module\n\n## - x: canonical\nf =\n ## - absent: unknown\n ## - x: duplicate\n x => x\n";
     let module = parse(lex(source)).unwrap();

@@ -1,6 +1,7 @@
 //! Source-text continuation facts, independent of an evaluator or REPL instance.
 use alloc::{format, string::String, vec::Vec};
 use fipe::{
+    ast::{Entry, ExprKind},
     lex::{lex, Lexed, Reason},
     parse,
     token::{Kind, Symbol, Token},
@@ -57,9 +58,21 @@ pub fn source_continuation(text: &str) -> SourceContinuation {
         .iter()
         .rev()
         .find(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
-        .is_some_and(|token| matches!(token.kind, Kind::Doc(_)))
-        && ["\n=> 0", "\nx => 0"].iter().any(|suffix| {
-            parse::parse_line(lex(&format!("{text}{suffix}"))).is_ok()
+        .filter(|token| matches!(token.kind, Kind::Doc(_)))
+        .is_some_and(|token| {
+            let ended = text[token.span.end..].contains('\n');
+            let newline = if ended { "" } else { "\n" };
+            ["=> 0", "x => 0"].iter().any(|suffix| {
+                parse::parse_line(lex(&format!("{text}{newline}{suffix}")))
+                    .is_ok_and(|module| {
+                        // An ended expression's trailing doc is not a new arm.
+                        !ended
+                            || matches!(module.entries.last(), Some(Entry::Line(id))
+                                if module.expr(*id).is_some_and(|expression| {
+                                    !matches!(expression.kind, ExprKind::Arms(_))
+                                }))
+                    })
+            })
         });
     let doc = pending_doc(&lexed.tokens) || header_doc;
     let line = continuing_line(text, &lexed);

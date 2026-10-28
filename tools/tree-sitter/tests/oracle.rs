@@ -1070,6 +1070,27 @@ fn the_rows_parse_as_the_crate_does() {
 
 /// The modifier is contextual, including its raw-token boundaries.
 #[test]
+fn inline_pipe_header_doc_boundaries_match_core() {
+    let mut sources = Vec::new();
+    for newline in ["\n", "\r\n"] {
+        for operator in ["|", "|:", "|!", "||", "&&"] {
+            for gap in ["", "\n"] {
+                let text = format!("1 {operator} ## First.\n{gap}x => x")
+                    .replace('\n', newline);
+                assert_eq!(
+                    parse(lex(&text)).is_ok(),
+                    gap.is_empty(),
+                    "{text:?}"
+                );
+                sources.push((format!("{operator} {newline:?} {gap:?}"), text));
+            }
+        }
+    }
+    let (equal, rejected, _) = run(&sources);
+    assert_eq!((equal, rejected), (10, 10));
+}
+
+#[test]
 fn resource_headers_match_core_flags_and_name_spans() {
     let rows = [
         "pub type resource Table",

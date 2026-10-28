@@ -470,9 +470,9 @@ impl Parser {
     }
 
     /// Header blocks consume only consecutive physical documentation rows.
-    fn header_docs(&mut self) -> Text {
+    fn header_docs(&mut self) -> Result<Text, Error> {
         let mut text = Text::default();
-        while matches!(self.peek(), Kind::Doc(_)) {
+        while matches!(self.tokens[self.position].kind, Kind::Doc(_)) {
             let token = self.bump();
             let Kind::Doc(value) = token.kind else {
                 unreachable!()
@@ -481,11 +481,20 @@ impl Parser {
                 .doc_lines
                 .partition_point(|line| line.source.start < token.span.start);
             text.push_line(&value, self.doc_lines[index].source);
-            if self.tokens[self.position].kind == Kind::Newline {
+            // A trailing pipe can fold the Doc row's own newline, never a gap.
+            if self.tokens[self.position].kind == Kind::Newline
+                && self.tokens[self.position].span.start == token.span.end
+            {
                 self.position += 1;
             }
+            if self.tokens[self.position].kind == Kind::Newline {
+                return Err(Error {
+                    span: self.tokens[self.position].span,
+                    reason: Reason::UnattachedDoc,
+                });
+            }
         }
-        text
+        Ok(text)
     }
 
     fn docs(&mut self, module: bool) -> Result<Option<Text>, Error> {

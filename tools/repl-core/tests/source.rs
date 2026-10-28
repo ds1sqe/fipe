@@ -302,6 +302,62 @@ fn observed_2_08_pipe_doc_lf() {
 }
 
 #[test]
+fn inline_pipe_docs_wait_only_within_the_same_physical_block() {
+    for newline in ["\n", "\r\n"] {
+        for operator in ["|", "|:", "|!", "||", "&&"] {
+            for suffix in ["", "\n", "\n  ", "\nx ## Beside.\n"] {
+                let source = format!("1 {operator} ## First.{suffix}")
+                    .replace('\n', newline);
+                assert_eq!(
+                    source_continuation(&source),
+                    SourceContinuation::Open(ContinuationReason::Documentation),
+                    "{source:?}"
+                );
+            }
+            for suffix in ["\n\n", "\n \t\n", "\n\n## Detached.\n"] {
+                let source = format!("1 {operator} ## First.{suffix}")
+                    .replace('\n', newline);
+                assert_eq!(
+                    source_continuation(&source),
+                    SourceContinuation::Complete,
+                    "{source:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn completed_expression_docs_do_not_become_bare_lambda_headers() {
+    for newline in ["\n", "\r\n"] {
+        for expression in ["1", "x", "f x"] {
+            let source = format!("{expression} ## Value.{newline}");
+            assert_eq!(
+                source_continuation(&source),
+                SourceContinuation::Complete,
+                "{source:?}"
+            );
+        }
+        for source in [
+            "f = x ## Value.\n",
+            "f =\n## Value.\n",
+            "f = (x => x) | ## Value.\n",
+            "{\n## Value.\n",
+            "## Value.\n",
+        ] {
+            let source = source.replace('\n', newline);
+            assert!(
+                matches!(
+                    source_continuation(&source),
+                    SourceContinuation::Open(_)
+                ),
+                "{source:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn observed_2_09_double_bad_escape() {
     assert_eq!(
         source_continuation("\"first\\q"),
