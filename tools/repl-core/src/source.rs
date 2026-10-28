@@ -65,12 +65,28 @@ pub fn source_continuation(text: &str) -> SourceContinuation {
             ["=> 0", "x => 0"].iter().any(|suffix| {
                 parse::parse_line(lex(&format!("{text}{newline}{suffix}")))
                     .is_ok_and(|module| {
-                        // An ended expression's trailing doc is not a new arm.
-                        !ended
-                            || matches!(module.entries.last(), Some(Entry::Line(id))
-                                if module.expr(*id).is_some_and(|expression| {
-                                    !matches!(expression.kind, ExprKind::Arms(_))
-                                }))
+                        if !ended {
+                            return true;
+                        }
+                        let Some(Entry::Line(id)) = module.entries.last()
+                        else {
+                            return false;
+                        };
+                        let mut expression = module.expr(*id);
+                        while let Some(node) = expression {
+                            if let ExprKind::Bind { value, .. } = node.kind {
+                                expression = module.expr(value);
+                                continue;
+                            }
+                            // A binding's finished RHS is not a header merely
+                            // because the probe can turn it into patterns.
+                            return !matches!(node.kind, ExprKind::Arms(_))
+                                || lexed.tokens.iter().any(|token| {
+                                    token.span.start == node.span.start
+                                        && matches!(token.kind, Kind::Doc(_))
+                                });
+                        }
+                        false
                     })
             })
         });

@@ -3460,3 +3460,44 @@ fn parameter_header_documentation_survives_interactive_help_and_ast() {
     let text = written(test_feed(&mut repl, b"g = x ## Body.\n=> x\n\n:ast\n"));
     assert!(text.contains("ParameterDoc Slot(0) \"Body.\""), "{text}");
 }
+
+#[test]
+fn ended_value_documentation_preserves_independent_definitions() {
+    for newline in ["\n", "\r\n"] {
+        for value in ["1", "known", "identity 1"] {
+            let source = format!(
+                "known = 1\n\nidentity = x => x\n\nx = {value} ## note\n\ny = 2\n:t y\n"
+            ).replace('\n', newline);
+            let text = written(test_feed(&mut Repl::new(), source.as_bytes()));
+            assert!(
+                text.contains("expected the end")
+                    && text.contains("y: Integer"),
+                "{source:?}: {text}"
+            );
+            assert!(!text.contains("unknown name"), "{source:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn explicit_documented_headers_complete_before_the_next_definition() {
+    for newline in ["\n", "\r\n"] {
+        for header in [
+            "f =\n## - x: Value.\nx => x",
+            "f = 1 | ## - x: Value.\nx => x",
+            "f = (x => x) | ## - g: Function.\ng ## Applied.\n=> g 1",
+        ] {
+            let source = format!("{header}\n\ny = 2\n:t y\n:t f\n")
+                .replace('\n', newline);
+            let text = written(test_feed(&mut Repl::new(), source.as_bytes()));
+            assert!(
+                text.contains("y: Integer") && text.contains("f:"),
+                "{source:?}: {text}"
+            );
+            assert!(
+                !text.contains("expected") && !text.contains("unknown name"),
+                "{source:?}: {text}"
+            );
+        }
+    }
+}

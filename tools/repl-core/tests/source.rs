@@ -330,7 +330,7 @@ fn inline_pipe_docs_wait_only_within_the_same_physical_block() {
 #[test]
 fn completed_expression_docs_do_not_become_bare_lambda_headers() {
     for newline in ["\n", "\r\n"] {
-        for expression in ["1", "x", "f x"] {
+        for expression in ["1", "x", "f x", "f = 1", "f = x", "f = g x"] {
             let source = format!("{expression} ## Value.{newline}");
             assert_eq!(
                 source_continuation(&source),
@@ -339,7 +339,6 @@ fn completed_expression_docs_do_not_become_bare_lambda_headers() {
             );
         }
         for source in [
-            "f = x ## Value.\n",
             "f =\n## Value.\n",
             "f = (x => x) | ## Value.\n",
             "{\n## Value.\n",
@@ -485,5 +484,50 @@ fn parameter_documentation_waits_for_the_actual_header() {
             SourceContinuation::Complete,
             "{text}"
         );
+    }
+}
+
+#[test]
+fn ordinary_binding_docs_keep_final_newline_significance() {
+    for newline in ["\n", "\r\n"] {
+        for value in ["1", "x", "g x"] {
+            let source = format!("f = {value} ## Value.");
+            assert_eq!(
+                source_continuation(&source),
+                SourceContinuation::Open(ContinuationReason::Documentation),
+                "{source:?}"
+            );
+            for suffix in [newline.to_string(), format!("{newline}{newline}")] {
+                let source = format!("{source}{suffix}");
+                assert_eq!(
+                    source_continuation(&source),
+                    SourceContinuation::Complete,
+                    "{source:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn binding_pipe_documentation_keeps_its_explicit_header_context() {
+    for newline in ["\n", "\r\n"] {
+        for operator in ["|", "|:", "|!", "||", "&&"] {
+            for suffix in ["", "\n", "\nx ## Beside.\n"] {
+                let source = format!("f = 1 {operator} ## First.{suffix}")
+                    .replace('\n', newline);
+                assert_eq!(
+                    source_continuation(&source),
+                    SourceContinuation::Open(ContinuationReason::Documentation),
+                    "{source:?}"
+                );
+                let source = format!("{source}{newline}{newline}");
+                assert_eq!(
+                    source_continuation(&source),
+                    SourceContinuation::Complete,
+                    "{source:?}"
+                );
+            }
+        }
     }
 }
