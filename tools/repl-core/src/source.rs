@@ -1,7 +1,6 @@
 //! Source-text continuation facts, independent of an evaluator or REPL instance.
 use alloc::{format, string::String, vec::Vec};
 use fipe::{
-    ast::{Entry, ExprKind},
     lex::{lex, Lexed, Reason},
     parse,
     token::{Kind, Symbol, Token},
@@ -68,25 +67,29 @@ pub fn source_continuation(text: &str) -> SourceContinuation {
                         if !ended {
                             return true;
                         }
-                        let Some(Entry::Line(id)) = module.entries.last()
-                        else {
-                            return false;
-                        };
-                        let mut expression = module.expr(*id);
-                        while let Some(node) = expression {
-                            if let ExprKind::Bind { value, .. } = node.kind {
-                                expression = module.expr(value);
-                                continue;
-                            }
-                            // A binding's finished RHS is not a header merely
-                            // because the probe can turn it into patterns.
-                            return !matches!(node.kind, ExprKind::Arms(_))
-                                || lexed.tokens.iter().any(|token| {
-                                    token.span.start == node.span.start
-                                        && matches!(token.kind, Kind::Doc(_))
-                                });
-                        }
-                        false
+                        // Only the arm containing this doc can establish a
+                        // leading header, regardless of enclosing expressions.
+                        module.logical_documentation_blocks().iter().any(
+                            |block| {
+                                block
+                                    .parameter
+                                    .as_ref()
+                                    .and_then(|parameter| parameter.arm)
+                                    .is_some_and(|arm| {
+                                        lexed.tokens.iter().any(|leading| {
+                                            leading.span.start == arm.start
+                                                && matches!(
+                                                    leading.kind,
+                                                    Kind::Doc(_)
+                                                )
+                                        })
+                                    })
+                                    && block.text.lines.iter().any(|line| {
+                                        token.span.start <= line.source.start
+                                            && line.source.end <= token.span.end
+                                    })
+                            },
+                        )
                     })
             })
         });

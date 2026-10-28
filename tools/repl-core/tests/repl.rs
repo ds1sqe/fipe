@@ -3501,3 +3501,60 @@ fn explicit_documented_headers_complete_before_the_next_definition() {
         }
     }
 }
+
+#[test]
+fn ended_wrapped_value_docs_preserve_the_next_definition() {
+    for newline in ["\n", "\r\n"] {
+        for value in [
+            "1 | f",
+            "1 | f 1",
+            "1 | 1",
+            "1 | (f)",
+            "1 | f | f",
+            "(1 | f)",
+            "f (1 | f)",
+            "[1]",
+            "{ x = 1\nx }",
+            "1 + 2",
+        ] {
+            for prefix in ["", "x = "] {
+                let source = format!(
+                    "f = x => x\n\n{prefix}{value} ## note\n\ny = 2\n:t y\n"
+                )
+                .replace('\n', newline);
+                let text =
+                    written(test_feed(&mut Repl::new(), source.as_bytes()));
+                assert!(
+                    text.contains("expected the end")
+                        && text.contains("y: Integer"),
+                    "{source:?}: {text}"
+                );
+                assert!(!text.contains("unknown name"), "{source:?}: {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn leading_documented_headers_evaluate_and_preserve_later_definitions() {
+    for newline in ["\n", "\r\n"] {
+        for (header, call, result) in [
+            ("f =\n## Value.\nx => x", "f 3", "3"),
+            ("f = 1 | ## Value.\nx => x", "f", "1"),
+            ("f = 1 | (x => x) | ## Value.\nx ## Beside.\n=> x", "f", "1"),
+        ] {
+            let source = format!("{header}\n\ny = 2\n:t y\n{call}\n\n")
+                .replace('\n', newline);
+            let text = written(test_feed(&mut Repl::new(), source.as_bytes()));
+            assert!(text.contains("y: Integer"), "{source:?}: {text}");
+            assert!(
+                text.lines().any(|line| line == result),
+                "{source:?}: {text}"
+            );
+            assert!(
+                !text.contains("expected") && !text.contains("unknown name"),
+                "{source:?}: {text}"
+            );
+        }
+    }
+}

@@ -531,3 +531,43 @@ fn binding_pipe_documentation_keeps_its_explicit_header_context() {
         }
     }
 }
+
+#[test]
+fn completed_wrapped_values_do_not_establish_documentation_headers() {
+    for newline in ["\n", "\r\n"] {
+        for value in [
+            "1 | f",
+            "1 | f 1",
+            "1 | 1",
+            "1 | (f)",
+            "1 | f | f",
+            "(1 | f)",
+            "f (1 | f)",
+            "[1]",
+            "{ x = 1\nx }",
+            "1 + 2",
+        ] {
+            for prefix in ["", "x = "] {
+                for suffix in ["\n", "\n\n"] {
+                    let source = format!("{prefix}{value} ## note{suffix}")
+                        .replace('\n', newline);
+                    assert_eq!(
+                        source_continuation(&source),
+                        SourceContinuation::Complete,
+                        "{source:?}"
+                    );
+                }
+            }
+        }
+        for operator in ["|", "|:", "|!", "||", "&&"] {
+            for prefix in ["", "x = "] {
+                let source = format!("{prefix}1 {operator} f ## note{newline}");
+                assert_eq!(
+                    source_continuation(&source),
+                    SourceContinuation::Complete,
+                    "{source:?}"
+                );
+            }
+        }
+    }
+}
