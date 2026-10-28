@@ -375,6 +375,79 @@ fn compatible_multiple_arms_keep_slots_and_ambiguous_names_are_preserved() {
 }
 
 #[test]
+fn separate_arm_headers_do_not_share_duplicate_or_depth_state() {
+    for source in [
+        "f =\n## - x: first arm\nx if x > 0 => x,\n## - y: fallback arm\ny => y\nf 1",
+        "f =\n## - x: first arm\nx if x > 0 => x,\n## - x: fallback arm\nx => x\nf 1",
+        "f =\n## | second slot in first arm\nx y if x > 0 => y,\n## first slot in fallback arm\na b => a\nf 1 2",
+    ] {
+        let module = parse(lex(source)).unwrap();
+        assert_eq!(module.documentation_issues(), [], "{source}");
+        let blocks = module.logical_documentation_blocks();
+        let parameters: Vec<_> = blocks
+            .iter()
+            .filter_map(|block| block.parameter.as_ref())
+            .collect();
+        assert_eq!(parameters.len(), 2);
+        assert_ne!(parameters[0].arm, parameters[1].arm);
+        assert_ne!(parameters[0].pattern, parameters[1].pattern);
+        assert!(fipe::check::check(
+            &module,
+            &fipe::decl::Declarations::new(),
+            &[],
+            fipe::check::Options::default(),
+        )
+        .is_ok());
+    }
+}
+
+#[test]
+fn unknown_header_names_are_not_resolved_in_another_arm() {
+    let module = parse(lex(
+        "f =\n## - y: invalid for this arm\nx if x > 0 => x, y => y\nf 1",
+    ))
+    .unwrap();
+    let issues = module.documentation_issues();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].reason, IssueReason::UnknownParameter("y".into()));
+    assert_eq!(
+        &**module.logical_documentation_blocks()[0].text,
+        "invalid for this arm"
+    );
+}
+
+#[test]
+fn proven_shared_canonical_slots_overlap_each_actual_arm_only() {
+    for (second, duplicate_count) in [("x", 2), ("y", 0)] {
+        let source = format!(
+            "## module\n\n## - x: shared\nf =\n## - x: first arm\nx if x > 0 => x,\n## - {second}: fallback arm\n{second} => {second}\nf 1"
+        );
+        let module = parse(lex(&source)).unwrap();
+        let issues = module.documentation_issues();
+        assert_eq!(
+            issues
+                .iter()
+                .filter(|issue| issue.reason == IssueReason::DuplicateParameter)
+                .count(),
+            duplicate_count,
+            "{issues:?}"
+        );
+        assert_eq!(
+            issues.iter().any(|issue| matches!(
+                issue.reason,
+                IssueReason::AmbiguousParameter(_)
+            )),
+            second == "y",
+            "{issues:?}"
+        );
+    }
+    let module = parse(lex("f =\n## - x: header\nx ## beside\n=> x")).unwrap();
+    let issues = module.documentation_issues();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].reason, IssueReason::DuplicateParameter);
+}
+
+#[test]
 fn existing_layout_options_preserve_header_ownership_and_body_maps() {
     use fipe::format::{format_with, Options};
     for style in 0..4 {

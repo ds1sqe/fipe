@@ -135,6 +135,11 @@ they do not change program checking, effects or runtime execution. A whole
 unnamed destructured slot has an identity, but nested bindings do not become
 names for the whole argument. Compatible multi-arm names may identify a slot;
 incompatible arms retain prose without a guessed correspondence.
+Header diagnostics use their actual arm: separate arms may each document the
+same slot, and an unnamed staircase starts a new depth sequence in each arm.
+Unknown named header entries are checked only against that arm's patterns.
+A proven canonical shared slot covers that slot in every compatible arm, so
+an additional header description of one of those actual targets is a duplicate.
 Symbol links use the definition's enclosing scope and own binding (and actual
 `Self`/type home), even beside a parameter; attachment adds no code bindings.
 In admitted written-value declarations, explicit direct signature labels may

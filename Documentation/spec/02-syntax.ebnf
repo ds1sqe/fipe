@@ -103,8 +103,16 @@ field_value = NAME, [ ":", line ] ;
 conditional = "if", stage, block, [ "else", ( conditional | block ) ] ;
 
 arms = arm, { ",", newlines, arm }, [ "," ] ;
-arm = head, [ "if", stage ], "=>", newlines, line ;
-head = head_pattern, { head_pattern } ;
+arm = [ header_doc ], head, [ "if", stage ], "=>", newlines, line ;
+head = head_parameter, { head_parameter } ;
+head_parameter = head_pattern, [ header_doc ] ;
+header_doc = DOC, { [ NEWLINE ], DOC }, [ NEWLINE ] ;
+(* Only an actual arm header admits these blocks. A leading block uses
+   named or unnamed staircase attachment; a block after a complete pattern
+   attaches beside that parameter. Consecutive DOC rows form one block;
+   a physical blank line ends it and cannot detach and reattach prose.
+   A preceding trailing operator may fold the first DOC row's newline token.
+   Header continuation and payload decoding are in 02-documentation.md. *)
 head_pattern = pattern | "(", NAME, "=", operand, ")" ;
 pattern = pattern_atom | NAME, pattern ;
 pattern_atom = literal | NAME | list_pattern | outcome_pattern

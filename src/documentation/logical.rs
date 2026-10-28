@@ -175,17 +175,21 @@ impl Module {
             };
             let span = first.source;
             let owner = block.owner.unwrap_or_default();
-            let key = (
-                owner.start,
-                owner.end,
-                parameter.slot,
-                parameter
-                    .slot
-                    .is_none()
-                    .then(|| parameter.name.clone())
-                    .flatten(),
-            );
-            if !seen.insert(key) {
+            let arms = arms_by_owner.get(&(owner.start, owner.end)).copied();
+            let mut duplicate = false;
+            for context in documented_arms(&parameter, arms) {
+                duplicate |= !seen.insert((
+                    owner,
+                    context,
+                    parameter.slot,
+                    parameter
+                        .slot
+                        .is_none()
+                        .then(|| parameter.name.clone())
+                        .flatten(),
+                ));
+            }
+            if duplicate {
                 result.push(Issue {
                     span,
                     reason: IssueReason::DuplicateParameter,
@@ -194,7 +198,7 @@ impl Module {
             if parameter.style == ParameterStyle::Staircase {
                 if let Some(slot) = parameter.slot {
                     if depths
-                        .insert((owner.start, owner.end), slot)
+                        .insert((owner, parameter.arm), slot)
                         .is_some_and(|previous| previous > slot)
                     {
                         result.push(Issue {
@@ -205,14 +209,22 @@ impl Module {
                 }
             }
             // Declarations retain their existing signature/spot validation.
-            if let Some(arms) = arms_by_owner.get(&(owner.start, owner.end)) {
+            if let Some(arms) = arms {
                 if parameter.slot.is_none() {
                     if let Some(name) = parameter.name {
-                        let ambiguous = arms.iter().any(|arm| {
-                            arm.patterns.iter().any(|pattern| {
-                                parameter_name(self, *pattern) == Some(&name)
+                        let ambiguous = arms
+                            .iter()
+                            .filter(|arm| {
+                                parameter
+                                    .arm
+                                    .is_none_or(|span| arm.span == span)
                             })
-                        });
+                            .any(|arm| {
+                                arm.patterns.iter().any(|pattern| {
+                                    parameter_name(self, *pattern)
+                                        == Some(&name)
+                                })
+                            });
                         result.push(Issue {
                             span,
                             reason: if ambiguous {
@@ -341,6 +353,20 @@ impl Module {
             }
         }
         owners
+    }
+}
+
+fn documented_arms(
+    parameter: &Parameter,
+    arms: Option<&[Arm]>,
+) -> Vec<Option<Span>> {
+    match (parameter.arm, parameter.slot, arms) {
+        (Some(arm), _, _) => alloc::vec![Some(arm)],
+        // A proven canonical slot documents that slot in every arm.
+        (None, Some(_), Some(arms)) => {
+            arms.iter().map(|arm| Some(arm.span)).collect()
+        }
+        _ => alloc::vec![None],
     }
 }
 
