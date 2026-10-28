@@ -179,9 +179,10 @@ fn exporters(
 }
 
 /// `use module.name` inserted after the document's last `use` line, or
-/// at its top.
+/// after its header and module documentation.
 fn use_action(analysis: &Analysis, module: &str, name: &str) -> Action {
     let text = &analysis.text;
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let at = analysis
         .module
         .entries
@@ -195,13 +196,40 @@ fn use_action(analysis: &Analysis, module: &str, name: &str) -> Action {
             }
         })
         .max()
-        .map_or(0, |end| {
-            text[end..].find('\n').map_or(text.len(), |i| end + i + 1)
-        });
-    let line = format!("use {module}.{name}\n");
+        .map_or_else(
+            || {
+                let doc_end = analysis
+                    .module
+                    .doc
+                    .as_ref()
+                    .and_then(|doc| doc.lines.last())
+                    .map_or(0, |line| line.source.end);
+                let lexed = lex(text);
+                let first = lexed
+                    .tokens
+                    .iter()
+                    .find(|token| {
+                        token.span.start >= doc_end
+                            && !matches!(token.kind, fipe::token::Kind::Newline)
+                    })
+                    .map_or(text.len(), |token| token.span.start);
+                text[..first].rfind('\n').map_or_else(
+                    || {
+                        if text.starts_with('\u{feff}') {
+                            '\u{feff}'.len_utf8()
+                        } else {
+                            0
+                        }
+                    },
+                    |at| at + 1,
+                )
+            },
+            |end| text[end..].find('\n').map_or(text.len(), |i| end + i + 1),
+        );
+    let line = format!("use {module}.{name}{newline}");
     let line = if at == text.len() && !text.ends_with('\n') && !text.is_empty()
     {
-        format!("\n{line}")
+        format!("{newline}{line}")
     } else {
         line
     };

@@ -328,3 +328,66 @@ fn short_malformed_markdown_keeps_all_ranges_on_utf8_boundaries() {
         }
     }
 }
+
+#[test]
+fn ordinary_link_labels_ignore_inline_code_brackets_and_escapes() {
+    for marker in ["]", "[", "\\]", "\\["] {
+        let text = format!("[Guide `{marker}` then [`x`]](https://example.com) then [`actual`].");
+        let doc = parse(&text);
+        assert_eq!(
+            doc.links.iter().map(|link| link.target).collect::<Vec<_>>(),
+            ["actual"],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn multiline_inline_code_protects_structural_heads_and_unicode_spans() {
+    for newline in ["\n", "\r\n"] {
+        let text = "Résumé ``example\n- missing: literal\n-> literal\n`` then prose.\n- x: Actual.\n-> Result.".replace('\n', newline);
+        let doc = parse(&text);
+        assert_eq!(
+            doc.entries
+                .iter()
+                .map(|entry| entry.kind)
+                .collect::<Vec<_>>(),
+            [Kind::Parameter("x"), Kind::Return]
+        );
+        for entry in doc.entries {
+            assert!(text[entry.span.start..entry.span.end]
+                .ends_with(entry.description));
+        }
+    }
+    assert_eq!(parse("Unclosed ``code\n- x: Actual.").entries.len(), 1);
+    assert_eq!(parse("Escaped \\`code\n- x: Actual.\n`").entries.len(), 1);
+}
+
+#[test]
+fn literal_heads_do_not_interrupt_a_real_entry_continuation() {
+    let text =
+        "- x: An ``example\n  - missing: literal\n  `` then prose.\n-> Actual.";
+    let doc = parse(text);
+    assert_eq!(doc.entries.len(), 2);
+    assert_eq!(
+        doc.entries[0].description,
+        "An ``example\n  - missing: literal\n  `` then prose."
+    );
+    assert_eq!(doc.entries[1].kind, Kind::Return);
+}
+
+#[test]
+fn markdown_destination_backticks_do_not_open_prose_code_spans() {
+    let doc = parse("[Guide](url`) then [`actual`].\nAn `example\n- missing: literal\n` then prose.\n- x: Actual.");
+    assert_eq!(
+        doc.links.iter().map(|link| link.target).collect::<Vec<_>>(),
+        ["actual"]
+    );
+    assert_eq!(
+        doc.entries
+            .iter()
+            .map(|entry| entry.kind)
+            .collect::<Vec<_>>(),
+        [Kind::Parameter("x")]
+    );
+}

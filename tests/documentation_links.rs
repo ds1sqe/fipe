@@ -181,3 +181,19 @@ fn code_examples_and_plain_inline_code_do_not_create_references() {
     assert_eq!(resolved.documentation_links.len(), 1);
     assert!(link(source, &resolved, "x", 0).target.is_some());
 }
+
+#[test]
+fn inline_brackets_in_ordinary_links_never_become_symbol_references() {
+    for marker in ["]", "["] {
+        let source = format!("## Module.\n\n## [Guide `{marker}` then [`x`]](https://example.com)\nx = 1");
+        let module = fipe::parse::parse(fipe::lex::lex(&source)).unwrap();
+        let (resolved, errors) = fipe::resolve::resolve_partial(
+            &module,
+            &fipe::decl::Declarations::new(),
+            &[],
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(resolved.documentation_links.is_empty());
+        assert!(resolved.references.is_empty(), "{:?}", resolved.references);
+    }
+}

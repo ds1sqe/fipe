@@ -1,7 +1,7 @@
 //! Documentation entries, fenced examples and symbol links; other Markdown stays opaque.
 
 use crate::token::Span;
-use alloc::vec::Vec;
+use alloc::{collections::BTreeMap, vec::Vec};
 
 mod owners;
 mod source;
@@ -70,21 +70,34 @@ pub fn parse(text: &str) -> Document<'_> {
     let mut fence = None;
     let mut continuation: Option<(usize, usize)> = None;
     let mut prose_start = None;
+    let mut code = Vec::new();
     for physical in text.split_inclusive('\n') {
         let line = physical.trim_end_matches(['\r', '\n']);
         let end = offset + line.len();
         let next = offset + physical.len();
         let prose = unindent(line);
         let opening = prose.and_then(opens);
-        if fence.is_none()
-            && opening.is_none()
-            && prose
-                .is_some_and(|line| !line.starts_with('>') && !line.is_empty())
-        {
-            prose_start.get_or_insert(offset);
-        } else if let Some(start) = prose_start.take() {
-            links(&text[start..offset], start, &mut document.links);
+        if fence.is_none() && is_prose(line) {
+            if prose_start.is_none() {
+                let length = text[offset..]
+                    .split_inclusive('\n')
+                    .take_while(|line| {
+                        is_prose(line.trim_end_matches(['\r', '\n']))
+                    })
+                    .map(str::len)
+                    .sum::<usize>();
+                code.extend(links(
+                    &text[offset..offset + length],
+                    offset,
+                    &mut document.links,
+                ));
+                prose_start = Some(offset);
+            }
+        } else {
+            prose_start = None;
         }
+        let index = code.partition_point(|span| span.start <= offset);
+        let literal = index > 0 && offset < code[index - 1].end;
         if let Some((marker, length, index)) = fence {
             if prose.is_some_and(|line| closes(line, marker, length)) {
                 let example: &mut Example<'_> = &mut document.examples[index];
@@ -110,7 +123,9 @@ pub fn parse(text: &str) -> Document<'_> {
                 },
                 closed: false,
             });
-        } else if let Some((kind, description)) = prose.and_then(head) {
+        } else if let Some((kind, description)) =
+            prose.filter(|_| !literal).and_then(head)
+        {
             let index = document.entries.len();
             continuation = Some((index, end - description.len()));
             document.entries.push(Entry {
@@ -131,10 +146,13 @@ pub fn parse(text: &str) -> Document<'_> {
         }
         offset = next;
     }
-    if let Some(start) = prose_start {
-        links(&text[start..], start, &mut document.links);
-    }
     document
+}
+
+fn is_prose(line: &str) -> bool {
+    unindent(line).is_some_and(|line| {
+        !line.is_empty() && !line.starts_with('>') && opens(line).is_none()
+    })
 }
 
 fn unindent(line: &str) -> Option<&str> {
@@ -181,9 +199,14 @@ fn description_body(text: &str) -> Option<&str> {
     }
 }
 
-fn links<'a>(text: &'a str, offset: usize, found: &mut Vec<Link<'a>>) {
+fn links<'a>(
+    text: &'a str,
+    offset: usize,
+    found: &mut Vec<Link<'a>>,
+) -> Vec<Span> {
     let bytes = text.as_bytes();
-    let markdown = markdown_links(bytes);
+    let candidates = code_spans(bytes);
+    let (markdown, code) = markdown_links(bytes, &candidates);
     let mut at = 0;
     while at < bytes.len() {
         if bytes[at] == b'\\' {
@@ -220,31 +243,57 @@ fn links<'a>(text: &'a str, offset: usize, found: &mut Vec<Link<'a>>) {
                 }
             }
         }
-        if bytes[at] == b'`' {
-            let count =
-                bytes[at..].iter().take_while(|byte| **byte == b'`').count();
-            at += count;
-            let mut close = at;
-            while close < bytes.len() {
-                if bytes[close] != b'`' {
-                    close += 1;
-                    continue;
-                }
-                let run = bytes[close..]
-                    .iter()
-                    .take_while(|byte| **byte == b'`')
-                    .count();
-                close += run;
-                if run == count {
-                    at = close;
-                    break;
-                }
-            }
+        let index = code.partition_point(|span| span.start <= at);
+        if index > 0 && at < code[index - 1].end {
+            at = code[index - 1].end;
         } else {
             // Byte scanning preserves ASCII marker positions around UTF-8 prose.
             at += text[at..].chars().next().map_or(1, char::len_utf8);
         }
     }
+    code.into_iter()
+        .map(|span| Span {
+            start: offset + span.start,
+            end: offset + span.end,
+        })
+        .collect()
+}
+
+// Index matching backtick runs once, including escaped runs that can close code.
+fn code_spans(bytes: &[u8]) -> Vec<Span> {
+    let mut runs = Vec::new();
+    let mut at = 0;
+    let mut escaped = false;
+    while at < bytes.len() {
+        if bytes[at] == b'`' {
+            let start = at;
+            while bytes.get(at) == Some(&b'`') {
+                at += 1;
+            }
+            runs.push((start, at, escaped));
+            escaped = false;
+        } else {
+            escaped = bytes[at] == b'\\' && !escaped;
+            at += 1;
+        }
+    }
+    let mut next = alloc::vec![None; runs.len()];
+    let mut lengths = BTreeMap::new();
+    for (index, &(start, end, _)) in runs.iter().enumerate().rev() {
+        next[index] = lengths.insert(end - start, index);
+    }
+    let mut spans = Vec::new();
+    for (index, &(start, _, escaped)) in runs.iter().enumerate() {
+        if !escaped {
+            if let Some(close) = next[index] {
+                spans.push(Span {
+                    start,
+                    end: runs[close].1,
+                });
+            }
+        }
+    }
+    spans
 }
 
 fn symbol_name(name: &str) -> bool {
@@ -257,20 +306,42 @@ fn symbol_name(name: &str) -> bool {
     })
 }
 
-fn markdown_links(bytes: &[u8]) -> Vec<(usize, usize)> {
+fn markdown_links(
+    bytes: &[u8],
+    candidates: &[Span],
+) -> (Vec<(usize, usize)>, Vec<Span>) {
     // Index once so unmatched bracket runs do not cause quadratic rescanning.
     let mut stack = Vec::new();
-    let mut pairs = Vec::new();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut code = Vec::new();
     let mut at = 0;
     while let Some(byte) = bytes.get(at) {
+        // Destinations treat backticks literally; labels and prose admit code spans.
+        if !stack.last().is_some_and(|(_, _, destination)| *destination) {
+            if let Ok(index) =
+                candidates.binary_search_by_key(&at, |span| span.start)
+            {
+                code.push(candidates[index]);
+                at = candidates[index].end;
+                continue;
+            }
+        }
         if *byte == b'\\' {
             at += 2;
             continue;
         }
         match byte {
-            b'[' | b'(' => stack.push((*byte, at)),
+            b'[' | b'(' => {
+                let destination = stack
+                    .last()
+                    .is_some_and(|(_, _, destination)| *destination)
+                    || (at > 0
+                        && bytes[at - 1] == b']'
+                        && pairs.last().is_some_and(|pair| pair.1 == at));
+                stack.push((*byte, at, destination));
+            }
             b']' | b')' => {
-                if let Some((open, start)) = stack.pop() {
+                if let Some((open, start, _)) = stack.pop() {
                     if matches!((open, byte), (b'[', b']') | (b'(', b')')) {
                         pairs.push((start, at + 1));
                     } else {
@@ -283,7 +354,7 @@ fn markdown_links(bytes: &[u8]) -> Vec<(usize, usize)> {
         at += 1;
     }
     pairs.sort_unstable_by_key(|pair| pair.0);
-    pairs
+    let markdown = pairs
         .iter()
         .filter_map(|(start, end)| {
             if bytes[*start] != b'['
@@ -295,5 +366,6 @@ fn markdown_links(bytes: &[u8]) -> Vec<(usize, usize)> {
                 pairs.binary_search_by_key(end, |pair| pair.0).ok()?;
             Some((*start, pairs[destination].1))
         })
-        .collect()
+        .collect();
+    (markdown, code)
 }

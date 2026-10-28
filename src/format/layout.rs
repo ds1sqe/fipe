@@ -356,7 +356,11 @@ fn fields(text: &str, options: Options) -> Result<String, &'static str> {
                 .iter()
                 .find(|token| token.kind == Kind::Symbol(Symbol::Comma))
             {
-                gap(text, comma.span.end, pair[1].start, "\n", &mut edits);
+                let end = pair[1].start;
+                let separator = "\n".repeat(
+                    text[comma.span.end..end].matches('\n').count().max(1),
+                );
+                gap(text, comma.span.end, end, &separator, &mut edits);
             }
         }
         let after = lexed

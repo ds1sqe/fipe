@@ -424,3 +424,77 @@ fn documentation_links_navigate_by_origin_and_keep_alias_rename_identity() {
         "captured"
     ));
 }
+
+#[test]
+fn import_quick_fixes_preserve_headers_and_documentation_ownership() {
+    let mut host = loader::Host::default();
+    host.sources.push((
+        "other".into(),
+        Path::new("other.fipe").into(),
+        "pub answer: Integer".into(),
+    ));
+    host.declarations
+        .module("other", "pub answer: Integer")
+        .unwrap();
+    for header in [
+        "",
+        "\u{feff}",
+        "# License.\n",
+        "#!/usr/bin/env -S fipe run\n",
+        "\u{feff}#!/usr/bin/env -S fipe run\n# License.\n\n",
+    ] {
+        for docs in [
+            "",
+            "## Module.\n",
+            "## Module.\n\n",
+            "## Module.\n\n## Definition.\n",
+        ] {
+            for newline in ["\n", "\r\n"] {
+                let text = format!("{header}{docs}x = answer\n")
+                    .replace('\n', newline);
+                let analyse =
+                    |text: &str| Analysis::new(text, None, &host, &|_| None);
+                let analysis = analyse(&text);
+                let start = text.find("answer").unwrap();
+                let actions = fipe_lsp::actions::code::actions(
+                    &analysis,
+                    &host,
+                    None,
+                    (start, start + 6),
+                    &analysis.diagnostics,
+                    &|source| analyse(source).diagnostics.len(),
+                );
+                let action = actions
+                    .iter()
+                    .find(|action| action.title == "Import `other.answer`")
+                    .unwrap();
+                let mut edited = text.clone();
+                for ((start, end), replacement) in action.edits.iter().rev() {
+                    edited.replace_range(*start..*end, replacement);
+                }
+                assert!(
+                    edited.starts_with(&header.replace('\n', newline)),
+                    "{edited}"
+                );
+                assert!(edited.contains(&format!("use other.answer{newline}")));
+                if newline == "\r\n" {
+                    assert!(!edited.replace("\r\n", "").contains('\n'));
+                }
+                assert!(analyse(&edited).diagnostics.is_empty(), "{edited}");
+                let module =
+                    fipe::parse::parse(fipe::lex::lex(&edited)).unwrap();
+                assert_eq!(
+                    module.doc.as_deref(),
+                    analysis.module.doc.as_deref()
+                );
+                assert_eq!(
+                    module.documentation_at(edited.find("x =").unwrap()),
+                    analysis.module.documentation_at(text.find("x =").unwrap())
+                );
+                if header.starts_with("#!") {
+                    assert!(edited.starts_with("#!/usr/bin/env -S fipe run"));
+                }
+            }
+        }
+    }
+}

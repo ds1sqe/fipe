@@ -717,3 +717,13 @@ fn generic_claim_owner_structural_specializations_keep_their_arguments() {
         );
     }
 }
+
+#[test]
+fn multiline_inline_examples_do_not_require_signature_spots() {
+    let source = "## Module.\n\n## An inline ``example\n## - missing: literal\n## -> literal\n## `` then prose.\n## - x: Actual.\n## -> Result.\npub f: (x: Integer) -> Integer";
+    for newline in ["\n", "\r\n"] {
+        Declarations::new()
+            .module("probe", &source.replace('\n', newline))
+            .unwrap();
+    }
+}

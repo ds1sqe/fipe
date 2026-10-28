@@ -282,3 +282,18 @@ fn shebang_stays_first_while_module_docs_ignore_leading_comments() {
         );
     }
 }
+
+#[test]
+fn field_alignment_preserves_physical_blank_groups() {
+    let source = "type C {\n    a: I64,\n  \n    much_longer: String\n}\nc = C {\n    a: 1,\n  \n    much_longer: \"x\"\n}\n";
+    let expected = source.replace("\n  \n", "\n\n");
+    for newline in ["\n", "\r\n"] {
+        let source = source.replace('\n', newline);
+        for style in ["value-start", "name-end", "value-end"] {
+            let output = styled(&source, &[("fields", style)]);
+            assert_eq!(output, expected.replace('\n', newline), "{style}");
+            assert_eq!(kinds(&source), kinds(&output));
+            fipe::parse::parse(fipe::lex::lex(&output)).unwrap();
+        }
+    }
+}
