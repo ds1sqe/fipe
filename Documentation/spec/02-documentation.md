@@ -67,8 +67,13 @@ does not make an otherwise valid program fail. Editor go-to-definition and
 references recognize resolved links, and alias renames edit their exact source
 segments. Code examples and ordinary inline code remain literal. Type-member
 navigation follows the target's original module, including through re-exports.
-Typed navigation of value-instance member tails, Markdown hover links and
-generated documentation remain under implementation.
+Hover presents attached Markdown outside its Fipe signature/type code fence.
+Resolved symbol links point to their original source when both owner and target
+locations are trustworthy; unresolved links retain their spelling. Parameter
+cards show the matching entry rather than unrelated definition prose. Selected
+interface source checks also apply to these destinations.
+Typed navigation of value-instance member tails and generated documentation
+remain under implementation.
 
 Plain inline code stays code. An escaped opening bracket, an image, an
 ordinary Markdown link with an explicit destination or reference label, and

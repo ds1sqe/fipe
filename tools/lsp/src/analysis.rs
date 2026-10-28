@@ -12,6 +12,7 @@ use fipe::resolve::{resolve_partial_at, Origin, Resolved, Target};
 use fipe::typed::Typed;
 use fipe::types::Scheme;
 
+use crate::hover::{Content, Documentation};
 use crate::loader::{self, File, Host};
 
 /// Where a span lies.
@@ -717,56 +718,229 @@ impl Analysis {
     /// expression's inferred type, or a host or prelude declaration.
     #[must_use]
     pub fn hover(&self, host: &Host, offset: usize) -> Option<String> {
+        self.hover_content(host, offset).map(Content::legacy)
+    }
+
+    pub(crate) fn hover_content(
+        &self,
+        host: &Host,
+        offset: usize,
+    ) -> Option<Content> {
         if let Some(start) = self.item_name_at(offset) {
-            return Some(doc_and_lines(&self.module, &self.text, start));
+            return self.content_at(host, &Source::This, start);
         }
-        if self.module.at(offset).is_none() {
+        let Some(node) = self.module.at(offset) else {
             return self.import_hover(host, offset);
+        };
+        let target = self
+            .target_at(offset)
+            .map(|(_, target)| target)
+            .or_else(|| self.declaration_at(offset));
+        let place = target.as_ref().and_then(|target| {
+            (!matches!(target, Target::Members { .. }))
+                .then(|| self.definition(host, target).into_iter().next())
+                .flatten()
+        });
+        if let Some(target) = &target {
+            if matches!(target, Target::Module(_)) {
+                return self.module_hover(host, target);
+            }
+            if matches!(
+                origin(target),
+                Some(Origin::Commands | Origin::Host(_) | Origin::Prelude)
+            ) {
+                let (source, (start, _)) = place?;
+                return self.content_at(host, &source, start);
+            }
         }
-        let node = self.module.at(offset)?;
-        let target = self.target_at(offset).map(|(_, target)| target);
         let word = Self::span(&self.module, node)
             .and_then(|(start, end)| self.text.get(start..end))
             .unwrap_or_default();
-        if let Some(target) = &target {
-            if let Some(
-                origin @ (Origin::Commands | Origin::Host(_) | Origin::Prelude),
-            ) = origin(target)
-            {
-                if let Some(text) = declaration_text(host, origin, target) {
-                    return Some(text);
+        let site = target.as_ref().and_then(|target| match target {
+            Target::Local { site } => Some((site.start, site.end)),
+            Target::Value {
+                origin: Origin::This,
+                ..
+            } => self
+                .resolved
+                .site(target)
+                .map(|span| (span.start, span.end)),
+            _ => None,
+        });
+        let code = if let Some(scheme) =
+            site.and_then(|site| self.scheme_at(site))
+        {
+            format!("{word}: {scheme}")
+        } else {
+            match node {
+                Node::Pattern(id) => {
+                    let span = Self::span(&self.module, node)?;
+                    if let Some(scheme) = self.scheme_at(span) {
+                        format!("{word}: {scheme}")
+                    } else {
+                        format!("{word}: {}", self.typed.pattern(id)?)
+                    }
+                }
+                Node::Expr(id) => format!("{word}: {}", self.typed.expr(id)?),
+                Node::Type(_) => {
+                    let (source, (start, _)) = place?;
+                    return self.content_at(host, &source, start);
                 }
             }
-            let site = match target {
-                Target::Local { site } => Some((site.start, site.end)),
-                Target::Value {
-                    origin: Origin::This,
-                    ..
-                } => self
-                    .resolved
-                    .site(target)
-                    .map(|span| (span.start, span.end)),
-                _ => None,
-            };
-            if let Some(scheme) = site.and_then(|site| self.scheme_at(site)) {
-                return Some(format!("{word}: {scheme}"));
+        };
+        Some(Content {
+            code,
+            doc: place.and_then(|(source, (start, _))| {
+                self.documentation_at(host, &source, start)
+            }),
+        })
+    }
+
+    fn source<'a>(
+        &'a self,
+        host: &'a Host,
+        source: &Source,
+    ) -> Option<(&'a Module, &'a str)> {
+        match source {
+            Source::This => Some((&self.module, &self.text)),
+            Source::File(index) => self
+                .files
+                .get(*index)
+                .map(|file| (&file.module, file.text.as_str())),
+            Source::Host(name) => {
+                let namespace = if name == "commands" {
+                    host.declarations.commands.as_ref()?
+                } else {
+                    host.declarations.get_module(name)?
+                };
+                Some((&namespace.module, host.source(name)?.1))
             }
+            Source::Prelude => Some((
+                &host.declarations.prelude.module,
+                fipe::decl::prelude_source(),
+            )),
         }
-        match node {
-            Node::Pattern(id) => {
-                let span = Self::span(&self.module, node)?;
-                if let Some(scheme) = self.scheme_at(span) {
-                    return Some(format!("{word}: {scheme}"));
+    }
+
+    fn content_at(
+        &self,
+        host: &Host,
+        source: &Source,
+        start: usize,
+    ) -> Option<Content> {
+        let (_, text) = self.source(host, source)?;
+        Some(Content {
+            code: declaration_lines(text, start),
+            doc: self.documentation_at(host, source, start),
+        })
+    }
+
+    pub(crate) fn documentation_at(
+        &self,
+        host: &Host,
+        source: &Source,
+        start: usize,
+    ) -> Option<Documentation> {
+        let (module, _) = self.source(host, source)?;
+        self.documentation(host, source, module.documentation_text_at(start)?)
+    }
+
+    fn documentation(
+        &self,
+        host: &Host,
+        source: &Source,
+        text: &fipe::documentation::Text,
+    ) -> Option<Documentation> {
+        use std::borrow::Cow;
+        let (module, _) = self.source(host, source)?;
+        let resolved = match source {
+            Source::This => Cow::Borrowed(&self.resolved),
+            Source::File(index) => Cow::Owned(self.file_resolved(host, *index)),
+            Source::Host(name) => Cow::Owned(
+                fipe::resolve::resolve_declared_source(
+                    module,
+                    &host.declarations,
+                    &if name == "commands" {
+                        Origin::Commands
+                    } else {
+                        Origin::Host(name.clone())
+                    },
+                )
+                .0,
+            ),
+            Source::Prelude => Cow::Owned(
+                fipe::resolve::resolve_declared_source(
+                    module,
+                    &host.declarations,
+                    &Origin::Prelude,
+                )
+                .0,
+            ),
+        };
+        let mut links: Vec<_> = resolved
+            .documentation_links
+            .iter()
+            .filter_map(|link| {
+                let span = fipe::token::Span {
+                    start: text.text_offset(link.span.start)?,
+                    end: text.text_offset(link.span.end)?,
+                };
+                if !link.errors.is_empty() {
+                    return None;
                 }
-                let ty = self.typed.pattern(id)?;
-                Some(format!("{word}: {ty}"))
-            }
-            Node::Expr(id) => {
-                let ty = self.typed.expr(id)?;
-                Some(format!("{word}: {ty}"))
-            }
-            Node::Type(_) => None,
-        }
+                let target = link.target.as_ref()?;
+                let place = match target {
+                    Target::Local { site } => {
+                        Some((source.clone(), (site.start, site.end)))
+                    }
+                    Target::TypeMember { ty, member }
+                        if matches!(
+                            ty.as_ref(),
+                            Target::Type {
+                                origin: Origin::This,
+                                ..
+                            }
+                        ) =>
+                    {
+                        let Target::Type { name, .. } = ty.as_ref() else {
+                            return None;
+                        };
+                        let (_, source_text) = self.source(host, source)?;
+                        member_spans(module, source_text, name, member)
+                            .into_iter()
+                            .next()
+                            .map(|span| (source.clone(), span))
+                    }
+                    Target::Value {
+                        origin: Origin::This,
+                        ..
+                    }
+                    | Target::Type {
+                        origin: Origin::This,
+                        ..
+                    }
+                    | Target::Constructor {
+                        origin: Origin::This,
+                        ..
+                    } => resolved
+                        .site(target)
+                        .or_else(|| export_site(&resolved, target))
+                        .map(|span| (source.clone(), (span.start, span.end))),
+                    Target::Module(Origin::This) => {
+                        Some((source.clone(), (0, 0)))
+                    }
+                    Target::Members { .. } => None,
+                    _ => self.definition(host, target).into_iter().next(),
+                }?;
+                Some((span, place))
+            })
+            .collect();
+        links.sort_by_key(|(span, _)| span.start);
+        Some(Documentation {
+            source: source.clone(),
+            text: text.text.clone(),
+            links,
+        })
     }
 }
 
@@ -889,13 +1063,13 @@ impl Analysis {
         found
     }
 
-    /// What hovering a `use` segment shows: the module it names, or the
-    /// declaration of the name it imports.
-    fn import_hover(&self, host: &Host, offset: usize) -> Option<String> {
-        let target = self.import_at(offset)?.into_iter().next()?;
-        match &target {
+    /// A module's own documentation, never an importer's adjacent prose.
+    fn module_hover(&self, host: &Host, target: &Target) -> Option<Content> {
+        let (source, code) = match target {
             Target::Module(Origin::File(stem)) => {
-                self.file_index(stem).map(|index| {
+                let index = self.file_index(stem)?;
+                (
+                    Source::File(index),
                     format!(
                         "module {stem}: {}",
                         if stem.contains('.') {
@@ -903,32 +1077,30 @@ impl Analysis {
                         } else {
                             format!("{stem}.fipe")
                         }
-                    )
-                })
+                    ),
+                )
             }
             Target::Module(Origin::Host(name)) => {
-                Some(format!("host module {name}"))
+                (Source::Host(name.clone()), format!("host module {name}"))
             }
-            Target::Module(_) => None,
-            _ => match origin(&target)? {
-                origin @ (Origin::Commands
-                | Origin::Host(_)
-                | Origin::Prelude) => declaration_text(host, origin, &target),
-                Origin::File(_) => {
-                    let (Source::File(index), (start, _)) =
-                        self.definition(host, &target).into_iter().next()?
-                    else {
-                        return None;
-                    };
-                    Some(doc_and_lines(
-                        &self.files[index].module,
-                        &self.files[index].text,
-                        start,
-                    ))
-                }
-                _ => None,
-            },
+            _ => return None,
+        };
+        let doc = self
+            .source(host, &source)
+            .and_then(|(module, _)| module.doc.as_ref())
+            .and_then(|doc| self.documentation(host, &source, doc));
+        Some(Content { code, doc })
+    }
+
+    /// What hovering a `use` segment shows: its actual module or declaration.
+    fn import_hover(&self, host: &Host, offset: usize) -> Option<Content> {
+        let target = self.import_at(offset)?.into_iter().next()?;
+        if matches!(target, Target::Module(_)) {
+            return self.module_hover(host, &target);
         }
+        let (source, (start, _)) =
+            self.definition(host, &target).into_iter().next()?;
+        self.content_at(host, &source, start)
     }
 }
 
@@ -1038,47 +1210,21 @@ fn declared(
     Some((source, (found.span.start, found.span.end)))
 }
 
-/// The text of a host or prelude declaration: its doc lines and the
-/// lines of its signature.
-fn declaration_text(
-    host: &Host,
-    origin: &Origin,
-    target: &Target,
-) -> Option<String> {
-    let (source, (start, _)) = declared(host, origin, target)?;
-    let text = match source {
-        Source::Prelude => fipe::decl::prelude_source(),
-        Source::Host(name) => host.source(&name)?.1,
-        _ => return None,
-    };
-    let (namespace, _) = namespace(host, origin)?;
-    Some(doc_and_lines(&namespace.module, text, start))
-}
-
-/// The doc lines above the line holding byte `start` of `text`, that
-/// line, and the lines a trailing `->` continues it onto.
-fn doc_and_lines(module: &Module, text: &str, start: usize) -> String {
+/// The declaration line and lines continued by a trailing type arrow.
+fn declaration_lines(text: &str, start: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    if lines.is_empty() {
+    if lines.is_empty() || !text.is_char_boundary(start) || start > text.len() {
         return String::new();
     }
-    let line = text[..start.min(text.len())].matches('\n').count();
-    let mut output = String::new();
-    if let Some(doc) = module.documentation_at(start) {
-        for line in doc.lines() {
-            output.push_str("## ");
-            output.push_str(line);
-            output.push('\n');
-        }
-    }
+    let line = text[..start].matches('\n').count();
     let mut last = line;
     while last + 1 < lines.len() && lines[last].trim_end().ends_with("->") {
         last += 1;
     }
-    output.push_str(
-        &lines[line..=last.min(lines.len().saturating_sub(1))].join("\n"),
-    );
-    output
+    lines
+        .get(line..=last.min(lines.len().saturating_sub(1)))
+        .unwrap_or_default()
+        .join("\n")
 }
 
 /// The span of the name segment of `text` under byte `offset`, by the

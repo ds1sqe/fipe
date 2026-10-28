@@ -500,6 +500,97 @@ fn watched_batches_commit_together_and_navigation_never_uses_unseen_disk_text()
 }
 
 #[test]
+fn hover_markdown_uses_declaration_scope_and_guards_stale_owners() {
+    for utf8 in [true, false] {
+        let dir = directory(if utf8 {
+            "hover-doc-utf8"
+        } else {
+            "hover-doc-utf16"
+        });
+        let path = dir.join("한 api#1.fipi");
+        let source = "## Module [`call`].\r\n\r\n## **Box** [`Self.value`].\r\npub type Box { pub value: I64 }\r\n## **Run** [`Box`] [`Box.value`] [`call`] [`len`] [`missing`].\r\n## - x: Value [`Box.value`].\r\npub call: (x: I64 = 1) -> I64\r\n## Text.\r\npub text: (x: String = \"````\") -> String\r\n";
+        fs::write(&path, source).unwrap();
+        let client = dir.join("client.fipe");
+        let mut init = initialize(
+            0,
+            &json!({"interfaces":[{"module":"api","path":path}]}),
+        );
+        if !utf8 {
+            init["params"]["capabilities"]["general"]["positionEncodings"] =
+                json!([]);
+        }
+        let replies = scripted(
+            &[
+                init,
+                open(
+                    &client,
+                    "use api\nuse api.Box\napi.call -x=1\napi.text\n",
+                ),
+                at(1, "textDocument/hover", &client, 0, 5),
+                at(2, "textDocument/hover", &client, 2, 6),
+                at(3, "textDocument/hover", &client, 2, 11),
+                at(4, "textDocument/hover", &client, 3, 6),
+                at(5, "textDocument/hover", &client, 1, 9),
+                at(6, "textDocument/hover", &client, 2, 6),
+                open(&path, source),
+                at(7, "textDocument/hover", &client, 2, 6),
+                changed(&path, "pub call: ("),
+                at(8, "textDocument/hover", &client, 2, 6),
+                changed(&path, source),
+                at(9, "textDocument/hover", &client, 2, 6),
+            ],
+            vec![(5, vec![DiskEdit::Remove(path.clone())])],
+            &Options::default(),
+        );
+        let shown = |id| {
+            response(&replies, id)["result"]["contents"]["value"]
+                .as_str()
+                .unwrap()
+        };
+        let source_uri = uri(&path);
+        assert!(
+            shown(1).contains(&format!("Module [`call`](<{source_uri}#L7,5>)")),
+            "{}",
+            shown(1)
+        );
+        for id in [2, 7, 9] {
+            let card = shown(id);
+            assert!(card.contains("\n```\n\n**Run**"), "{card}");
+            assert!(
+                card.contains(&format!("[`Box`](<{source_uri}#L4,10>)")),
+                "{card}"
+            );
+            assert!(
+                card.contains(&format!("[`call`](<{source_uri}#L7,5>)")),
+                "{card}"
+            );
+            assert!(card.contains("[`missing`]"), "{card}");
+        }
+        assert!(
+            shown(3).contains(&format!(
+                "- x: Value [`Box.value`](<{source_uri}#L4,20>)"
+            )),
+            "{}",
+            shown(3)
+        );
+        assert!(!shown(3).contains("**Run**"), "{}", shown(3));
+        assert!(shown(4).starts_with("`````fipe\n"), "{}", shown(4));
+        assert!(shown(4).contains("\n`````\n\nText."), "{}", shown(4));
+        assert!(
+            shown(5).contains(&format!(
+                "**Box** [`Self.value`](<{source_uri}#L4,20>)"
+            )),
+            "{}",
+            shown(5)
+        );
+        for id in [6, 8] {
+            assert!(shown(id).contains("**Run** [`Box`]"), "{}", shown(id));
+            assert!(!shown(id).contains("(<"), "{}", shown(id));
+        }
+    }
+}
+
+#[test]
 fn unsaved_interfaces_override_disk_and_recover_after_invalid_edits_and_deletion(
 ) {
     for utf8 in [true, false] {

@@ -66,3 +66,24 @@ documentation spelling ranges, including the member segment of a type-qualified
 field or method. These are source references, not AST expressions: `uses` still
 iterates program nodes. A `Target::Members` chain requires typing before its
 member tail can be navigated; the editor currently leaves that tail unresolved.
+
+`resolve::resolve_declared_source(module, declarations, home)` resolves an
+admitted declaration AST in its actual `Origin::Prelude`, `Origin::Commands` or
+`Origin::Host` namespace. It returns the resolved metadata and the existing
+per-lazy-group errors. Documentation links retain the declaration's namespace
+and type/impl `Self` scope; their errors stay separate. This operation performs
+no I/O or evaluation. Pass the actual namespace's AST rather than treating a
+declaration file as an ordinary script.
+
+## Editor presentation
+
+LSP hover keeps code/type cards separate from attached Markdown. Resolved symbol
+links use their mapped owner's resolution and original target source, including
+import aliases and public re-exports. Parameter cards retain only the matching
+entry and its links. Module prose is not inherited by a definition.
+
+Both documentation-owner and target locations pass the existing source checks
+before a link is emitted; stale selected-interface metadata cannot invent a
+destination. Unresolved links and literal Markdown remain readable. The legacy
+`Analysis::hover` String API remains available; the wire representation is
+Markdown with separately fenced Fipe code.

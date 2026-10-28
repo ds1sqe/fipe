@@ -290,7 +290,111 @@ fn hover_on_a_command_shows_its_declaration_and_doc() {
     );
     let text = reply(&replies, 1)["contents"]["value"].as_str().unwrap();
     assert!(text.contains("pub cat: Entry -> String"), "{text}");
-    assert!(text.contains("## Read an entry as text."), "{text}");
+    assert!(text.contains("\n```\n\nRead an entry as text."), "{text}");
+    assert!(!text.contains("## Read"), "{text}");
+}
+
+#[test]
+fn hover_renders_owned_markdown_links_and_parameter_snippets() {
+    let document = uri(&root().join("scratch/hover #한.fipe"));
+    let text = "## Module only.\r\n\r\nhelper = n => n\r\n## *Keep* [the guide](https://example.com).\r\n## See [`helper`], [`f`] and [`missing`]; `helper` stays code.\r\n## - x: **Value** from [`helper`].\r\n##   More detail.\r\n## ```fipe\r\n## [`helper`]\r\n## ```\r\nf = x => helper x\r\nf -x=1\r\n";
+    let replies = exchange(
+        &[],
+        &[
+            open(&document, text),
+            at(1, "textDocument/hover", &document, 10, 0),
+            at(2, "textDocument/hover", &document, 11, 0),
+            at(3, "textDocument/hover", &document, 11, 3),
+        ],
+    );
+    let shown = |id| reply(&replies, id)["contents"]["value"].as_str().unwrap();
+    for id in [1, 2] {
+        let card = shown(id);
+        assert!(card.starts_with("```fipe\nf: "), "{card}");
+        assert!(card.contains("\n```\n\n*Keep*"), "{card}");
+        assert!(
+            card.contains(&format!("[`helper`](<{document}#L3,1>)")),
+            "{card}"
+        );
+        assert!(
+            card.contains(&format!("[`f`](<{document}#L11,1>)")),
+            "{card}"
+        );
+        assert!(card.contains("[`missing`]; `helper` stays code."), "{card}");
+        assert!(card.contains("[the guide](https://example.com)"), "{card}");
+        assert!(card.contains("```fipe\n[`helper`]\n```"), "{card}");
+        assert!(
+            !card.contains("Module only") && !card.contains("## "),
+            "{card}"
+        );
+    }
+    let parameter = shown(3);
+    assert!(parameter.starts_with("```fipe\nx: "), "{parameter}");
+    assert!(parameter.contains("\n```\n\n- x: **Value**"), "{parameter}");
+    assert!(
+        parameter.contains(&format!("[`helper`](<{document}#L3,1>)")),
+        "{parameter}"
+    );
+    assert!(parameter.contains("  More detail."), "{parameter}");
+    assert!(
+        !parameter.contains("*Keep*") && !parameter.contains("missing"),
+        "{parameter}"
+    );
+}
+
+#[test]
+fn hover_on_reexports_resolves_documentation_in_the_original_file() {
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("hover-original-owner");
+    std::fs::create_dir_all(&dir).unwrap();
+    let api = "## Module [`apply`].\r\n\r\npub type Box { pub value: I64, hidden: I64 }\r\n## API [`apply`] [`Box.value`] [`Box`] [`missing`].\r\npub apply = x => x\r\n";
+    let api_path = dir.join("api.fipe");
+    std::fs::write(&api_path, api).unwrap();
+    std::fs::write(
+        dir.join("other.fipe"),
+        "pub type Box { pub value: String }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("facade.fipe"),
+        "pub use api.apply as call\npub use api.Box\n",
+    )
+    .unwrap();
+    let document = uri(&dir.join("client.fipe"));
+    let replies = exchange(
+        &[],
+        &[
+            open(&document, "use facade.[call,Box]\nuse other\ncall 1\n"),
+            at(1, "textDocument/hover", &document, 0, 14),
+            at(2, "textDocument/hover", &document, 2, 1),
+        ],
+    );
+    let api_uri = uri(&api_path);
+    let (line, column) = find(api, "value:");
+    for id in [1, 2] {
+        let card = reply(&replies, id)["contents"]["value"].as_str().unwrap();
+        assert!(
+            card.contains(&format!("[`apply`](<{api_uri}#L5,5>)")),
+            "{card}"
+        );
+        assert!(
+            card.contains(&format!(
+                "[`Box.value`](<{api_uri}#L{},{}>)",
+                line + 1,
+                column + 1
+            )),
+            "{card}"
+        );
+        assert!(
+            card.contains(&format!("[`Box`](<{api_uri}#L3,10>)")),
+            "{card}"
+        );
+        assert!(card.contains("[`missing`]"), "{card}");
+        assert!(
+            !card.contains("other.fipe#") && !card.contains("client.fipe#"),
+            "{card}"
+        );
+    }
 }
 
 #[test]

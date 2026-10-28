@@ -24,6 +24,11 @@ fn dotted_host_files_check_navigate_and_complete() {
         let (_, target) = analysis.target_at(offset).unwrap();
         assert_eq!(analysis.definition(&host, &target).len(), 1);
     }
+    let root_import = analyse("use text");
+    assert_eq!(
+        root_import.hover(&host, 5).as_deref(),
+        Some("host module text")
+    );
     for (text, expected) in [
         ("use text.", "open"),
         ("text.open.", "new"),

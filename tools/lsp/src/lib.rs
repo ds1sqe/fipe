@@ -11,6 +11,7 @@
 pub mod actions;
 pub mod analysis;
 pub mod format;
+mod hover;
 pub mod loader;
 pub mod position;
 pub mod transport;
@@ -1229,15 +1230,37 @@ impl Server {
         let Some((analysis, offset)) = self.at(position) else {
             return Value::Null;
         };
-        let text = actions::complete::spot_hover(&analysis, &self.host, offset)
-            .or_else(|| analysis.hover(&self.host, offset));
-        let Some(text) = text else {
+        let cards = actions::complete::spot_hover_content(
+            &analysis, &self.host, offset,
+        )
+        .or_else(|| {
+            analysis
+                .hover_content(&self.host, offset)
+                .map(|content| vec![content])
+        });
+        let Some(cards) = cards else {
             return Value::Null;
         };
+        let document = &position.text_document.uri;
+        let destination = |owner: &Source, place: &Located| {
+            self.place(&analysis, document, owner)?;
+            let location = self.location(&analysis, document, place)?;
+            let uri = location.uri.as_str().split('#').next()?;
+            Some(format!(
+                "{uri}#L{},{}",
+                u64::from(location.range.start.line) + 1,
+                u64::from(location.range.start.character) + 1
+            ))
+        };
+        let text = cards
+            .iter()
+            .map(|card| card.markdown(&destination))
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let hover = Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: format!("```fipe\n{text}\n```"),
+                value: text,
             }),
             range: None,
         };

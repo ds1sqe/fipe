@@ -649,8 +649,14 @@ fn declared_resolver<'a>(
     resolver
 }
 
-/// Resolve a declaration source once, retaining each lazy group's errors.
-pub(crate) fn resolve_declared_source(
+/// Resolve a declaration source in its supplied namespace, retaining lazy-group errors.
+///
+/// `module` must be the actual source AST admitted in `declarations` at `home`
+/// (`Origin::Prelude`, `Origin::Commands` or `Origin::Host`). Documentation links
+/// retain that namespace and each type/impl's `Self` scope; their errors remain
+/// separate from program errors. This performs no I/O or evaluation.
+#[must_use]
+pub fn resolve_declared_source(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,

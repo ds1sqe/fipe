@@ -116,11 +116,11 @@ pub fn complete(
 /// chained flag the Bool spots its letters expand to (`-lr`), each with
 /// its type and its doc line when the declaration has one.
 #[must_use]
-pub fn spot_hover(
+fn hovered_spots(
     analysis: &Analysis,
     host: &Host,
     offset: usize,
-) -> Option<String> {
+) -> Option<Vec<Spot>> {
     let text = analysis.text.as_str();
     let lexed = lex(text);
     let token = lexed.tokens.iter().find(|token| {
@@ -153,23 +153,53 @@ pub fn spot_hover(
             })
             .collect::<Option<Vec<_>>>()?,
     };
-    let shown: Vec<String> = named
-        .iter()
-        .map(|spot| {
-            let head = format!("{}: {}", spot.label, spot.ty);
-            spot.doc
-                .as_ref()
-                .map_or_else(|| head.clone(), |doc| format!("{head}\n{doc}"))
-        })
-        .collect();
-    (!shown.is_empty()).then(|| shown.join("\n"))
+    (!named.is_empty()).then(|| named.into_iter().cloned().collect())
 }
 
-/// A labeled spot: its label, its type as written and its doc line.
+/// The legacy plain-text flag card, including each parameter's documentation.
+#[must_use]
+pub fn spot_hover(
+    analysis: &Analysis,
+    host: &Host,
+    offset: usize,
+) -> Option<String> {
+    Some(
+        hovered_spots(analysis, host, offset)?
+            .into_iter()
+            .map(|spot| {
+                let head = format!("{}: {}", spot.label, spot.ty);
+                spot.doc.map_or_else(
+                    || head.clone(),
+                    |doc| format!("{head}\n{}", doc.text),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+pub(crate) fn spot_hover_content(
+    analysis: &Analysis,
+    host: &Host,
+    offset: usize,
+) -> Option<Vec<crate::hover::Content>> {
+    Some(
+        hovered_spots(analysis, host, offset)?
+            .into_iter()
+            .map(|spot| crate::hover::Content {
+                code: format!("{}: {}", spot.label, spot.ty),
+                doc: spot.doc,
+            })
+            .collect(),
+    )
+}
+
+/// A labeled spot: its label, type and mapped Markdown.
+#[derive(Clone)]
 pub(crate) struct Spot {
     pub(crate) label: String,
     pub(crate) ty: String,
-    pub(crate) doc: Option<String>,
+    pub(crate) doc: Option<crate::hover::Documentation>,
 }
 
 /// The labeled spots of `command`, with their types and doc lines.
@@ -178,27 +208,16 @@ pub(crate) fn spot_details(
     host: &Host,
     command: &[String],
 ) -> Vec<Spot> {
-    let declared = |namespace: &Namespace, text: &str, name: &str| {
+    let declared = |namespace: &Namespace,
+                    text: &str,
+                    name: &str,
+                    source: crate::analysis::Source| {
         let value = namespace.value(name)?;
         let Declared::Function { spots, .. } = &value.kind else {
             return None;
         };
-        let docs = namespace
-            .module
-            .documentation_at(value.span.start)
-            .unwrap_or("");
-        let structure = fipe::documentation::parse(docs);
-        let doc_of = |label: &str| {
-            structure
-                .entries
-                .iter()
-                .find(|entry| {
-                    entry.kind == fipe::documentation::Kind::Parameter(label)
-                })
-                .map(|entry| {
-                    docs[entry.span.start..entry.span.end].trim().to_string()
-                })
-        };
+        let documentation =
+            analysis.documentation_at(host, &source, value.span.start);
         Some(
             spots
                 .iter()
@@ -206,7 +225,9 @@ pub(crate) fn spot_details(
                     let label = spot.name.clone()?;
                     let span = namespace.module.ty(spot.ty)?.span;
                     let ty = text.get(span.start..span.end)?.trim().to_string();
-                    let doc = doc_of(&label);
+                    let doc = documentation
+                        .as_ref()
+                        .and_then(|doc| doc.parameter(&label));
                     Some(Spot { label, ty, doc })
                 })
                 .collect::<Vec<_>>(),
@@ -218,19 +239,30 @@ pub(crate) fn spot_details(
             .commands
             .as_ref()
             .and_then(|commands| {
-                declared(commands, host.source("commands")?.1, name)
+                declared(
+                    commands,
+                    host.source("commands")?.1,
+                    name,
+                    crate::analysis::Source::Host("commands".into()),
+                )
             })
             .or_else(|| {
                 declared(
                     &host.declarations.prelude,
                     fipe::decl::prelude_source(),
                     name,
+                    crate::analysis::Source::Prelude,
                 )
             })
-            .or_else(|| document_spots_typed(analysis, name)),
+            .or_else(|| document_spots_typed(analysis, host, name)),
         [module, name] => {
             host.declarations.get_module(module).and_then(|namespace| {
-                declared(namespace, host.source(module)?.1, name)
+                declared(
+                    namespace,
+                    host.source(module)?.1,
+                    name,
+                    crate::analysis::Source::Host(module.clone()),
+                )
             })
         }
         _ => None,
@@ -240,7 +272,11 @@ pub(crate) fn spot_details(
 
 /// The spots of a function the document binds, typed as its inference
 /// gives them.
-fn document_spots_typed(analysis: &Analysis, name: &str) -> Option<Vec<Spot>> {
+fn document_spots_typed(
+    analysis: &Analysis,
+    host: &Host,
+    name: &str,
+) -> Option<Vec<Spot>> {
     let module = &analysis.module;
     for entry in &module.entries {
         let Entry::Line(id) = entry else { continue };
@@ -260,6 +296,11 @@ fn document_spots_typed(analysis: &Analysis, name: &str) -> Option<Vec<Spot>> {
         let ExprKind::Arms(arms) = &module.expr(*value)?.kind else {
             return None;
         };
+        let documentation = analysis.documentation_at(
+            host,
+            &crate::analysis::Source::This,
+            bound.span.start,
+        );
         let spots = arms
             .first()?
             .patterns
@@ -269,7 +310,9 @@ fn document_spots_typed(analysis: &Analysis, name: &str) -> Option<Vec<Spot>> {
                 | PatternKind::Default { name: spot, .. } => Some(Spot {
                     label: spot.segments.join("."),
                     ty: analysis.typed.pattern(*id)?.to_string(),
-                    doc: None,
+                    doc: documentation.as_ref().and_then(|doc| {
+                        doc.parameter(&spot.segments.join("."))
+                    }),
                 }),
                 _ => None,
             })

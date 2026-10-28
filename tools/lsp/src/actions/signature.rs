@@ -39,7 +39,10 @@ pub fn signature_help(
                 "({}: {})",
                 spot.label, spot.ty
             )),
-            documentation: spot.doc.clone().map(Documentation::String),
+            documentation: spot
+                .doc
+                .as_ref()
+                .map(|doc| Documentation::String(doc.text.clone())),
         })
         .collect();
     let label = std::iter::once(name)

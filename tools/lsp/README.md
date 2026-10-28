@@ -30,8 +30,14 @@ Documentation symbol links such as `` [`Type`] ``, `` [`function`] `` and
 `` [`module.Type.field`] `` support go-to-definition and references. Resolution
 preserves import aliases and original module identities; renaming an alias also
 updates its explicit documentation links. Inline/fenced code stays literal.
-Foreign private members remain inaccessible. Markdown hover rendering and typed
-navigation of value-instance member tails are still under implementation.
+Foreign private members remain inaccessible. Hover presents attached Markdown
+outside the signature/type code fence and makes resolved symbol links clickable.
+Literal examples, ordinary links and unresolved symbols retain their text.
+Destinations use escaped source URIs with a one-based `#Lline,column` fragment;
+the client's Markdown viewer determines fragment navigation. Both the doc owner
+and target pass the existing source checks, including selected-interface stale
+buffer/disk guards. Typed navigation of value-instance member tails is still
+under implementation.
 
 Dependencies: `lsp-types`, `serde`, `serde_json`. The transport
 (Content-Length framing, one thread, no async runtime) is written in
