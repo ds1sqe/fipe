@@ -391,3 +391,27 @@ fn markdown_destination_backticks_do_not_open_prose_code_spans() {
         [Kind::Parameter("x")]
     );
 }
+
+#[test]
+fn ordinary_link_labels_keep_parentheses_literal() {
+    for marker in ["(", ")", "\\(", "\\)", "`(`", "`)`"] {
+        for destination in [
+            "(https://example.com/a(b)c)",
+            "(https://example.com/a\\)b)",
+            "(https://example.com/[literal)",
+            "[reference]",
+        ] {
+            let text = format!(
+                "[Guide {marker} then [`x`]]{destination} then [`actual`]."
+            );
+            let doc = parse(&text);
+            assert_eq!(
+                doc.links.iter().map(|link| link.target).collect::<Vec<_>>(),
+                ["actual"],
+                "{text}"
+            );
+            let link = &doc.links[0];
+            assert_eq!(&text[link.span.start..link.span.end], "[`actual`]");
+        }
+    }
+}

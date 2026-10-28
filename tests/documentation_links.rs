@@ -197,3 +197,27 @@ fn inline_brackets_in_ordinary_links_never_become_symbol_references() {
         assert!(resolved.references.is_empty(), "{:?}", resolved.references);
     }
 }
+
+#[test]
+fn parentheses_in_ordinary_link_labels_never_expose_rename_references() {
+    for newline in ["\n", "\r\n"] {
+        for marker in ["(", ")", "\\(", "\\)"] {
+            let source = format!("## Module.\n\n## Résumé [Guide {marker} then [`x`]](https://example.com/a(b)c) then [`x`].\nx = 1").replace('\n', newline);
+            let resolved =
+                resolve(&module(&source), &Declarations::new(), &[]).unwrap();
+            let start = source.rfind("[`x`]").unwrap() + 2;
+            assert_eq!(resolved.documentation_links.len(), 1, "{source}");
+            assert_eq!(resolved.references.len(), 1, "{source}");
+            assert_eq!(resolved.references[0].span.start, start);
+            assert_eq!(resolved.references[0].span.end, start + 1);
+            assert_eq!(
+                resolved.documentation_links[0].name_span,
+                resolved.references[0].span
+            );
+            assert!(matches!(
+                resolved.documentation_links[0].target,
+                Some(Target::Local { .. })
+            ));
+        }
+    }
+}

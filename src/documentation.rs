@@ -316,8 +316,10 @@ fn markdown_links(
     let mut code = Vec::new();
     let mut at = 0;
     while let Some(byte) = bytes.get(at) {
+        let destination =
+            stack.last().is_some_and(|(_, _, destination)| *destination);
         // Destinations treat backticks literally; labels and prose admit code spans.
-        if !stack.last().is_some_and(|(_, _, destination)| *destination) {
+        if !destination {
             if let Ok(index) =
                 candidates.binary_search_by_key(&at, |span| span.start)
             {
@@ -330,23 +332,22 @@ fn markdown_links(
             at += 2;
             continue;
         }
-        match byte {
-            b'[' | b'(' => {
-                let destination = stack
-                    .last()
-                    .is_some_and(|(_, _, destination)| *destination)
-                    || (at > 0
-                        && bytes[at - 1] == b']'
-                        && pairs.last().is_some_and(|pair| pair.1 == at));
-                stack.push((*byte, at, destination));
+        let parentheses =
+            stack.last().is_some_and(|(open, _, _)| *open == b'(');
+        let follows_label = at > 0
+            && bytes[at - 1] == b']'
+            && pairs.last().is_some_and(|pair| pair.1 == at);
+        // Parentheses delimit destinations; brackets inside them are literal.
+        match (*byte, parentheses) {
+            (b'[', false) => {
+                stack.push((*byte, at, destination || follows_label));
             }
-            b']' | b')' => {
-                if let Some((open, start, _)) = stack.pop() {
-                    if matches!((open, byte), (b'[', b']') | (b'(', b')')) {
-                        pairs.push((start, at + 1));
-                    } else {
-                        stack.clear();
-                    }
+            (b'(', _) if parentheses || follows_label => {
+                stack.push((*byte, at, true));
+            }
+            (b']', false) | (b')', true) => {
+                if let Some((_, start, _)) = stack.pop() {
+                    pairs.push((start, at + 1));
                 }
             }
             _ => {}
