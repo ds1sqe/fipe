@@ -16,7 +16,7 @@ use alloc::{
 };
 
 type Range = (usize, usize);
-type Edit = (Span, String);
+type Edit = (Span, String, Vec<(Span, usize)>);
 
 struct Site<'a> {
     owner: Span,
@@ -328,7 +328,7 @@ fn definition(
         let indent = layout::column(text, span.start);
         let replacement =
             parent.map_or_else(String::new, |body| rows(&body, indent));
-        edits.push((span, replacement));
+        edits.push((span, replacement, Vec::new()));
     } else if let Some(parent) = parent {
         let start = if site.constructor {
             edits
@@ -363,7 +363,7 @@ fn definition(
         replacement.push_str(&rows(&parent, indent));
         replacement.push('\n');
         replacement.push_str(&" ".repeat(indent));
-        edits.push((Span { start, end: start }, replacement));
+        edits.push((Span { start, end: start }, replacement, Vec::new()));
     }
     Some(())
 }
@@ -481,50 +481,41 @@ fn header(
     {
         return None;
     }
-    let guard = guard_text(text, lexed, guard, *last);
+    let guard = guard_text(lexed, guard, *last);
     let (positions, arrow_column) =
         columns(text, module, site, arm, &patterns, style, options);
     let mut output = String::new();
+    let mut sources = Vec::new();
     let prefix = &text[line_start(text, range.start)..range.start];
     if !prefix.trim().is_empty() {
         output.push('\n');
     }
-    let first_column = if output.is_empty() {
-        layout::column(text, range.start)
+    if style == ParameterStyle::Beside {
+        beside(
+            text,
+            &patterns,
+            &positions,
+            parameters,
+            0,
+            &mut output,
+            &mut sources,
+        );
     } else {
-        0
-    };
-    match style {
-        ParameterStyle::Entries => {
-            pattern_row(text, &patterns, &positions, first_column, &mut output);
-            tail(guard, arrow_column, &mut output, false);
-        }
-        ParameterStyle::Beside => {
-            beside(
-                text,
-                &patterns,
-                &positions,
-                parameters,
-                first_column,
-                &mut output,
-            );
-            tail(guard, arrow_column, &mut output, true);
-        }
-        ParameterStyle::Staircase | ParameterStyle::StaircaseNamed => {
-            staircase(
-                module,
-                parameters,
-                style,
-                &positions,
-                first_column,
-                &mut output,
-            )?;
+        if style != ParameterStyle::Entries {
+            staircase(module, parameters, style, &positions, 0, &mut output)?;
             output.push('\n');
-            pattern_row(text, &patterns, &positions, 0, &mut output);
-            tail(guard, arrow_column, &mut output, false);
         }
+        pattern_row(text, &patterns, &positions, 0, &mut output, &mut sources);
     }
-    Some((range, output))
+    tail(
+        text,
+        guard,
+        arrow_column,
+        &mut output,
+        &mut sources,
+        style == ParameterStyle::Beside,
+    );
+    Some((range, output, sources))
 }
 
 fn columns(
@@ -620,16 +611,25 @@ fn pattern_row(
     positions: &[usize],
     initial: usize,
     output: &mut String,
+    sources: &mut Vec<(Span, usize)>,
 ) {
     let mut column = initial;
     for (pattern, target) in patterns.iter().zip(positions) {
         output.push_str(&" ".repeat(target.saturating_sub(column)));
+        sources.push((*pattern, output.len()));
         output.push_str(&text[pattern.start..pattern.end]);
         column = target + text[pattern.start..pattern.end].chars().count();
     }
 }
 
-fn tail(guard: Option<&str>, arrow: usize, output: &mut String, new_row: bool) {
+fn tail(
+    text: &str,
+    guard: Option<Span>,
+    arrow: usize,
+    output: &mut String,
+    sources: &mut Vec<(Span, usize)>,
+    new_row: bool,
+) {
     if new_row {
         output.push('\n');
     }
@@ -637,7 +637,8 @@ fn tail(guard: Option<&str>, arrow: usize, output: &mut String, new_row: bool) {
         if !new_row {
             output.push(' ');
         }
-        output.push_str(guard);
+        sources.push((guard, output.len()));
+        output.push_str(&text[guard.start..guard.end]);
         output.push(' ');
     } else {
         let column = output.rsplit('\n').next().unwrap().chars().count();
@@ -657,6 +658,7 @@ fn beside(
     parameters: &[&LogicalBlock<'_>],
     initial: usize,
     output: &mut String,
+    sources: &mut Vec<(Span, usize)>,
 ) {
     let mut column = initial;
     for (slot, (pattern, target)) in patterns.iter().zip(positions).enumerate()
@@ -666,6 +668,7 @@ fn beside(
             column = 0;
         }
         output.push_str(&" ".repeat(target.saturating_sub(column)));
+        sources.push((*pattern, output.len()));
         output.push_str(&text[pattern.start..pattern.end]);
         if let Some(block) = parameters
             .iter()
@@ -729,18 +732,66 @@ fn staircase(
 }
 
 fn apply(text: &str, mut edits: Vec<Edit>) -> Result<String, &'static str> {
-    edits.sort_by_key(|(span, _)| (span.start, span.end));
-    let mut output = String::with_capacity(text.len());
-    let mut end = 0;
-    for (span, replacement) in edits {
-        if span.start < end || span.start > span.end || span.end > text.len() {
+    // Longer edits lead their descendants; only preserved source can contain them.
+    edits.sort_by_key(|(span, _, _)| {
+        (
+            span.start,
+            span.start != span.end,
+            core::cmp::Reverse(span.end),
+        )
+    });
+    apply_range(
+        text,
+        Span {
+            start: 0,
+            end: text.len(),
+        },
+        &edits,
+    )
+}
+
+fn apply_range(
+    text: &str,
+    range: Span,
+    edits: &[Edit],
+) -> Result<String, &'static str> {
+    let mut output = String::new();
+    let mut end = range.start;
+    let mut index = 0;
+    while let Some((span, replacement, sources)) = edits.get(index) {
+        if span.start < end || span.start > span.end || span.end > range.end {
             return Err("documentation placement edits overlap");
         }
         output.push_str(&text[end..span.start]);
-        output.push_str(&replacement);
+        let next = index
+            + 1
+            + edits[index + 1..]
+                .partition_point(|edit| edit.0.start < span.end);
+        let children = &edits[index + 1..next];
+        let mut copied = 0;
+        let mut consumed = 0;
+        for (source, offset) in sources {
+            output.push_str(&replacement[copied..*offset]);
+            let first =
+                children.partition_point(|edit| edit.0.start < source.start);
+            let last =
+                children.partition_point(|edit| edit.0.start < source.end);
+            output.push_str(&apply_range(
+                text,
+                *source,
+                &children[first..last],
+            )?);
+            consumed += last - first;
+            copied = offset + source.end - source.start;
+        }
+        if consumed != children.len() {
+            return Err("documentation placement edits overlap");
+        }
+        output.push_str(&replacement[copied..]);
         end = span.end;
+        index = next;
     }
-    output.push_str(&text[end..]);
+    output.push_str(&text[end..range.end]);
     Ok(output)
 }
 
@@ -752,12 +803,7 @@ const fn code(token: &Token) -> bool {
     !matches!(token.kind, Kind::Doc(_) | Kind::Newline | Kind::Eof)
 }
 
-fn guard_text<'a>(
-    text: &'a str,
-    lexed: &Lexed,
-    guard: Option<Span>,
-    last: Span,
-) -> Option<&'a str> {
+fn guard_text(lexed: &Lexed, guard: Option<Span>, last: Span) -> Option<Span> {
     let guard = guard?;
     let before = lexed
         .tokens
@@ -768,7 +814,10 @@ fn guard_text<'a>(
         .find(|token| {
             token.kind == Kind::Kw(Keyword::If) && last.end <= token.span.start
         })
-        .map(|token| &text[token.span.start..guard.end])
+        .map(|token| Span {
+            start: token.span.start,
+            end: guard.end,
+        })
 }
 
 fn lexemes<'a>(text: &'a str, lexed: &'a Lexed) -> Vec<(&'a Kind, &'a str)> {
@@ -843,4 +892,26 @@ fn meaning(module: &Module, lexed: &Lexed) -> Meaning {
     result.parameters.sort();
     result.issues.sort();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflicting_edits_are_still_refused() {
+        for spans in [
+            [Span { start: 0, end: 3 }, Span { start: 2, end: 4 }],
+            [Span { start: 0, end: 4 }, Span { start: 1, end: 2 }],
+        ] {
+            let edits = spans
+                .into_iter()
+                .map(|span| (span, String::new(), Vec::new()))
+                .collect();
+            assert_eq!(
+                apply("abcd", edits),
+                Err("documentation placement edits overlap")
+            );
+        }
+    }
 }

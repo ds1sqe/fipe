@@ -641,3 +641,291 @@ fn repeated_style_cycles_preserve_external_blanks_and_never_add_rows() {
         }
     }
 }
+
+#[test]
+fn nested_documented_headers_compose_through_defaults_and_guards() {
+    let leading = "f =\n## Outer.\n(x = (\n## Inner.\ny => y\n)) => x\n";
+    let beside = "f =\n## Outer.\n(x = (y ## Inner.\n=> y)) => x\n";
+    let deep = "f =\n## Outer.\n(x = (\n## Middle.\n(y = (\n## Inner.\nz => z\n)) => y\n)) => x\n";
+    let guarded = "f =\n## Outer.\nx if accepts (\n## Inner.\ny => y\n) => x\n";
+    let multiple =
+        "f =\n## Outer.\n## | Other.\n(x = (\n## Inner.\nz => z\n)) w => x w\n";
+    for source in [leading, beside, deep, guarded, multiple] {
+        for newline in ["\n", "\r\n"] {
+            let source = source.replace('\n', newline);
+            let original = parse(lex(&source)).unwrap();
+            assert_eq!(original.documentation_issues(), []);
+            let mut expected: Vec<_> = original
+                .logical_documentation_blocks()
+                .iter()
+                .filter(|block| block.parameter.is_some())
+                .map(|block| {
+                    let parameter = block.parameter.as_ref().unwrap();
+                    (
+                        parameter.name.clone(),
+                        parameter.slot,
+                        block.text.text.clone(),
+                    )
+                })
+                .collect();
+            expected.sort();
+            for (name, _) in STYLES {
+                let mut output = format_with(&source, options(name))
+                    .unwrap_or_else(|error| {
+                        panic!("{name}: {error}\n{source}")
+                    });
+                for _ in 0..2 {
+                    for (next, target) in STYLES {
+                        output = format_with(&output, options(next)).unwrap();
+                        assert_eq!(
+                            format_with(&output, options(next)).unwrap(),
+                            output,
+                            "{next}\n{output}"
+                        );
+                        let module = parse(lex(&output)).unwrap();
+                        assert_eq!(module.documentation_issues(), []);
+                        let blocks = module.logical_documentation_blocks();
+                        let parameters: Vec<_> = blocks
+                            .iter()
+                            .filter(|block| block.parameter.is_some())
+                            .collect();
+                        let mut actual: Vec<_> = parameters
+                            .iter()
+                            .map(|block| {
+                                let parameter =
+                                    block.parameter.as_ref().unwrap();
+                                (
+                                    parameter.name.clone(),
+                                    parameter.slot,
+                                    block.text.text.clone(),
+                                )
+                            })
+                            .collect();
+                        actual.sort();
+                        assert_eq!(actual, expected);
+                        for block in &parameters {
+                            let parameter = block.parameter.as_ref().unwrap();
+                            assert!(parameter.slot.is_some());
+                            assert!(parameter.pattern.is_some());
+                            if next == "entries"
+                                && !matches!(
+                                    parameter.name.as_deref(),
+                                    Some("x" | "w")
+                                )
+                            {
+                                assert_ne!(
+                                    parameter.style,
+                                    ParameterStyle::Entries
+                                );
+                            } else {
+                                assert_eq!(parameter.style, target);
+                            }
+                            for line in &block.text.lines {
+                                assert_eq!(
+                                    &block.text[line.text.start..line.text.end],
+                                    &output[line.source.start..line.source.end]
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_rich_docs_keep_scope_maps_once_only_examples_and_runtime() {
+    let source = "seed = 7\nf =\n## Outer [`f`].  \n## \\```fipe test\n## \\false\n## \\```\n(x = (\n## Inner [`seed`] and [`y`]. 😀  \n## \\| A | B |\n## \\|---|---|\n## \\| a | b |\ny => y\n)) => x\nf (v => v) seed\n";
+    for newline in ["\n", "\r\n"] {
+        let source = source.replace('\n', newline);
+        for (name, style) in STYLES {
+            let output = format_with(&source, options(name)).unwrap();
+            assert_eq!(format_with(&output, options(name)).unwrap(), output);
+            for text in [&source, &output] {
+                let module = parse(lex(text)).unwrap();
+                assert_eq!(module.documentation_issues(), []);
+                let blocks = module.logical_documentation_blocks();
+                let parameters: Vec<_> = blocks
+                    .iter()
+                    .filter(|block| block.parameter.is_some())
+                    .collect();
+                assert_eq!(parameters.len(), 2);
+                let mut bodies: Vec<_> = parameters
+                    .iter()
+                    .map(|block| {
+                        (
+                            block.parameter.as_ref().unwrap().name.as_deref(),
+                            block.text.text.as_str(),
+                        )
+                    })
+                    .collect();
+                bodies.sort_unstable();
+                assert_eq!(bodies, [
+                    (Some("x"), "Outer [`f`].  \n```fipe test\nfalse\n```"),
+                    (Some("y"), "Inner [`seed`] and [`y`]. 😀  \n| A | B |\n|---|---|\n| a | b |"),
+                ]);
+                assert_eq!(
+                    blocks
+                        .iter()
+                        .map(|block| parse_body(&block.text).examples.len())
+                        .sum::<usize>(),
+                    1
+                );
+                assert_eq!(
+                    blocks
+                        .iter()
+                        .map(|block| parse_body(&block.text).links.len())
+                        .sum::<usize>(),
+                    3
+                );
+                for block in &parameters {
+                    verify_text_map(text, &block.text);
+                }
+                let declarations = fipe::decl::Declarations::new();
+                let resolved =
+                    fipe::resolve::resolve(&module, &declarations, &[])
+                        .unwrap();
+                assert_eq!(resolved.documentation_links.len(), 3);
+                for link in &resolved.documentation_links {
+                    let name = &text[link.name_span.start..link.name_span.end];
+                    if name == "y" {
+                        assert_eq!(link.target, None);
+                        assert_eq!(link.errors.len(), 1);
+                        assert!(matches!(
+                            link.errors[0].reason,
+                            fipe::resolve::Reason::UnknownName
+                        ));
+                        continue;
+                    }
+                    let site = text.find(&format!("{name} =")).unwrap();
+                    assert_eq!(
+                        link.target,
+                        Some(fipe::resolve::Target::Local {
+                            site: fipe::token::Span {
+                                start: site,
+                                end: site + name.len()
+                            }
+                        })
+                    );
+                    assert!(link.errors.is_empty());
+                }
+                let checked = fipe::check::check(
+                    &module,
+                    &declarations,
+                    &[],
+                    fipe::check::Options::default(),
+                )
+                .unwrap();
+                assert!(matches!(
+                    fipe::vm::Machine::new(Some(10_000))
+                        .run(&fipe::compile::compile(&checked)),
+                    fipe::embed::Outcome::Done(Ok(fipe::value::Value::Int(7)))
+                ));
+            }
+            let module = parse(lex(&output)).unwrap();
+            let blocks = module.logical_documentation_blocks();
+            assert_eq!(
+                blocks
+                    .iter()
+                    .filter_map(|block| block.parameter.as_ref())
+                    .find(|parameter| parameter.name.as_deref() == Some("x"))
+                    .unwrap()
+                    .style,
+                style
+            );
+        }
+    }
+}
+
+#[test]
+fn nested_header_composition_preserves_explicit_declaration_admission() {
+    let source = "pub f: (api: I64 = 1) -> I64 =\n## Outer.\n(x = ((\n## Inner.\ny => y\n) 1)) => x\n";
+    let mut declarations = fipe::decl::Declarations::new();
+    declarations.module("nested", source).unwrap();
+    for newline in ["\n", "\r\n"] {
+        let source = source.replace('\n', newline);
+        for formatter in [format_with, format_declarations_with] {
+            for (name, style) in STYLES {
+                let output = formatter(&source, options(name)).unwrap();
+                assert_eq!(formatter(&output, options(name)).unwrap(), output);
+                let mut declarations = fipe::decl::Declarations::new();
+                declarations.module("nested", &output).unwrap();
+                let module = parse(lex(&output)).unwrap();
+                assert_eq!(module.documentation_issues(), []);
+                let blocks = module.logical_documentation_blocks();
+                assert_eq!(
+                    blocks
+                        .iter()
+                        .filter(|block| block.parameter.is_some())
+                        .count(),
+                    2
+                );
+                let outer = blocks
+                    .iter()
+                    .find(|block| block.text.text == "Outer.")
+                    .unwrap();
+                assert_eq!(outer.parameter.as_ref().unwrap().style, style);
+                let inner = blocks
+                    .iter()
+                    .find(|block| block.text.text == "Inner.")
+                    .unwrap();
+                assert_eq!(
+                    inner.parameter.as_ref().unwrap().name.as_deref(),
+                    Some("y")
+                );
+                if name == "entries" {
+                    assert_eq!(
+                        inner.parameter.as_ref().unwrap().style,
+                        ParameterStyle::Staircase
+                    );
+                } else {
+                    assert_eq!(inner.parameter.as_ref().unwrap().style, style);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_named_function_edits_compose_inside_a_preserved_default() {
+    let source = "f =\n## Outer.\n(x = (\n## Local function.\n## - y: Inner.\ng = y => y\ng\n)) => x\n";
+    let module = parse(lex(source)).unwrap();
+    assert_eq!(module.documentation_issues(), []);
+    for newline in ["\n", "\r\n"] {
+        let source = source.replace('\n', newline);
+        for (name, style) in STYLES {
+            let output = format_with(&source, options(name)).unwrap();
+            assert_eq!(format_with(&output, options(name)).unwrap(), output);
+            let module = parse(lex(&output)).unwrap();
+            assert_eq!(module.documentation_issues(), []);
+            let blocks = module.logical_documentation_blocks();
+            let mut bodies = Vec::new();
+            for block in &blocks {
+                if let Some(parameter) = &block.parameter {
+                    assert_eq!(parameter.style, style);
+                    bodies.push(block.text.text.as_str());
+                }
+            }
+            bodies.sort_unstable();
+            assert_eq!(bodies, ["Inner.", "Outer."]);
+            assert!(blocks.iter().any(|block| block.parameter.is_none()
+                && block.text.text == "Local function."));
+        }
+    }
+}
+
+fn verify_text_map(source: &str, text: &fipe::documentation::Text) {
+    for line in &text.lines {
+        assert_eq!(
+            &text[line.text.start..line.text.end],
+            &source[line.source.start..line.source.end]
+        );
+        for offset in line.text.start..=line.text.end {
+            if text.is_char_boundary(offset) {
+                let mapped = text.source_offset(offset).unwrap();
+                assert_eq!(text.text_offset(mapped), Some(offset));
+            }
+        }
+    }
+}
