@@ -3447,3 +3447,16 @@ fn load_maps_children_beside_the_original_named_file() {
     assert_eq!(repl.complete("renamed.helper.").candidates, ["x"]);
     assert_eq!(repl.complete("fea").candidates, ["feature"]);
 }
+
+#[test]
+fn parameter_header_documentation_survives_interactive_help_and_ast() {
+    let mut repl = Repl::new();
+    let text = written(test_feed(
+        &mut repl,
+        b"f =\n    x ## First.\n      ## More.\n    => x\n\n:help f\n",
+    ));
+    assert!(text.contains("- x: First.\nMore."), "{text}");
+    assert!(!text.contains("doc has no owner"), "{text}");
+    let text = written(test_feed(&mut repl, b"g = x ## Body.\n=> x\n\n:ast\n"));
+    assert!(text.contains("ParameterDoc Slot(0) \"Body.\""), "{text}");
+}

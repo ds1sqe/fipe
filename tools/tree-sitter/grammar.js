@@ -237,6 +237,11 @@ export default grammar({
   conflicts: $ => [
     // One LF may continue a doc block or end it before its owner.
     [$._doc_block],
+    [$._comma_doc],
+    [$._doc_block, $.block],
+    [$._doc_block, $.impl_item],
+    [$.file, $.arm],
+    [$._entry, $.arm],
     // The binding and arm rules (02-syntax.md §Bindings, §Arms): a line
     // is a binding when a top-level `=` comes before its first `=>`,
     // pipe, comma or newline, and an arm list when a head comes before a
@@ -803,7 +808,8 @@ export default grammar({
     // arm = head, [ "if", stage ], "=>", newlines, line: the body, a
     // non-arm line, extends to the enclosing delimiter or comma.
     arm: $ => prec.right(seq(
-      repeat1(field('pattern', $._head_pattern)),
+      optional(seq($._doc_block, $._newline)),
+      repeat1(seq(field('pattern', $._head_pattern), optional(seq($._doc_block, $._newline)))),
       optional(seq('if', field('guard', $._stage_element))),
       '=>',
       field('body', $._element),

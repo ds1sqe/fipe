@@ -29,6 +29,132 @@ continues to reject a parameter entry naming an undeclared labeled spot.
 Ordinary program documentation does not impose a new signature requirement.
 Return descriptions do not declare a return type.
 
+## Parameter bodies and lambda-header presentations
+
+Canonical definition entries remain supported. Existing heads at zero through
+three leading spaces still select another parameter or return entry. Ordinary
+legacy continuation lines retain their Markdown escapes and trailing spaces.
+For arbitrary rich continuation, write exactly two spaces, `\ ` (a backslash
+and required separator space), then the complete body row. Only this explicit
+four-byte prefix is removed in the logical body. Repeat it on every rich row,
+including empty rows, fenced code, nested lists and literal heads:
+
+````fipe
+## Arithmetic.
+
+## Add four inputs.
+## - x: First input.
+##   \ | Column | Meaning |
+##   \ |---|---|
+##   \ | x | First |
+## - y: Second input.
+##   \ ```text
+##   \ - literal: Markdown inside this body
+##   \ ```
+## - z: Third input.
+## - w: Fourth input.
+## -> Their sum.
+pub blend = x y z w => x + y + z + w
+````
+
+The prefix `  \ ` is newly reserved inside an active canonical parameter entry. To retain
+a previous literal row beginning that prefix, prepend the rich prefix to its
+old Markdown payload. A legacy `  \[` still escapes a symbol-looking link;
+`  \\server` still retains its backslashes. They are not rich introducers.
+An unindented nonempty prose row ends an entry. Blank rows belong to a body
+only when followed by a continuation; unrelated prose and return entries retain
+their definition owner. Parameter bodies are Markdown, so their literal
+`- name:` and `->` rows never introduce additional metadata.
+
+Inside an actual lambda header, both staircase presentations are accepted:
+
+```fipe
+named =
+    ## - x: First input.
+    ## | - y: Second input.
+    ## | | - z: Third input.
+    ## | | | - w: Fourth input.
+    x y z w => x + y + z + w
+
+unnamed =
+    ## First input.
+    ## | Second input.
+    ## | | Third input.
+    ## | | | Fourth input.
+    x y z w => x + y + z + w
+```
+
+On each physical header row, skip ASCII space/tab layout padding and count
+leading `|` guides, skipping padding after each. If the next byte is a
+backslash, remove exactly that one boundary quote and copy the entire remaining
+suffix unchanged. Otherwise copy the remaining suffix. Decode every row before
+reading Markdown, including rows within fences. Quote payloads beginning with
+whitespace, pipes or backslashes to retain those bytes. For example,
+`## | \| literal pipe` gives the second parameter a line starting with `|`;
+`## | \\path` retains one leading backslash. Empty rows retain empty Markdown
+lines; trailing hard-break spaces are preserved.
+
+The first row elects the block's mode. An unquoted `- name:` head selects named
+mode; names select actual parameters and guide depth is decorative. Further
+unquoted heads outside decoded fences select the next named body. Quote a
+literal head-looking continuation. Every other first row selects unnamed mode,
+including an empty or quoted row; mode never changes midway. In unnamed mode,
+guide depth selects the zero-based actual parameter slot. Repeated depth
+continues that body, skipped slots are allowed, and decreasing or nonexistent
+depths retain the body with a documentation warning. Physical columns never
+select identity. Full Markdown, including tables, lists, quotes, indented code
+and fences of any admitted length, is representable in either mode.
+
+Trailing documentation attaches structurally to its preceding complete header
+parameter. Consecutive doc rows continue that body without guide decoding:
+
+````fipe
+beside =
+    x ## First input.
+      ##
+      ## ```text
+      ## | literal pipe
+      ## ```
+    y ## Second input.
+    z ## Third input.
+    w ## Fourth input.
+    => x + y + z + w
+````
+
+The next code token must continue that header. A physical blank line ends the
+block and cannot silently reattach it. Return documentation stays in the
+existing definition-level `->` entry. Arbitrary trailing expression docs are
+not parameter docs. Module and ordinary definition prose are never staircase
+decoded. The actual arm supplies parameter count, including defaulted patterns;
+type-arrow counts do not count arguments of a function that returns a function.
+
+All presentations share one logical parameter owner/body. Mixed presentations
+on different parameters are accepted. Unknown names, duplicate descriptions and
+inconsistent multi-arm names stay visible with separate documentation issues;
+they do not change program checking, effects or runtime execution. A whole
+unnamed destructured slot has an identity, but nested bindings do not become
+names for the whole argument. Compatible multi-arm names may identify a slot;
+incompatible arms retain prose without a guessed correspondence.
+Symbol links use the definition's enclosing scope and own binding (and actual
+`Self`/type home), even beside a parameter; attachment adds no code bindings.
+In admitted written-value declarations, explicit direct signature labels may
+differ from lambda binding names. Canonical entries use declared public labels;
+named header entries use actual lambda pattern names. They can identify the
+same slot through distinct spellings, and crossed names remain deterministic in
+their own contexts. Editor parameter help uses slot identity, so a public label cannot detach header documentation. Existing
+Host canonical entries still validate against public declared spots.
+Labeled function-type parameters remain declaration-only. Metadata recovery
+from a partial script AST does not admit such annotations as executable script
+syntax or change its existing `DeclarationForm` diagnostics.
+
+Unknown or nonexistent header attachments in admitted declarations retain the
+existing Host documentation validation boundary. Undocumented/skipped slots
+remain allowed; this does not require complete parameter descriptions.
+
+Core parsing and formatting execute no examples. Editor help consumes the same
+logical bodies and source maps. Existing formatters preserve these accepted
+inputs; explicit conversion options and the release default remain undecided.
+
 ## Examples and tests
 
 A fence uses at least three backticks or tildes, with up to three leading

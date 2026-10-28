@@ -1,0 +1,112 @@
+================================================================================
+Parameter documentation in all header presentations
+================================================================================
+## Arithmetic.
+
+## Definition.
+## - x: First.
+##   \ ```text
+##   \ - literal: Markdown
+##   \ ```
+## - y: Second.
+entries = x y => x + y
+
+named =
+    ## - x: First.
+    ## \| Table | Heading |
+    ## | - y: Second.
+    x y => x + y
+
+unnamed =
+    ## First.
+    ## ```text
+    ## \| literal pipe
+    ## ```
+    ## | Second.
+    x y => x + y
+
+beside =
+    x ## First.
+      ##
+      ## More.
+    y ## Second.
+    => x + y
+
+--------------------------------------------------------------------------------
+
+(file
+  (doc)
+  (doc)
+  (doc)
+  (doc)
+  (doc)
+  (doc)
+  (doc)
+  (binding
+    (name)
+    (arms
+      (arm
+        (name)
+        (name)
+        (binary
+          (name)
+          (name)))))
+  (binding
+    (name)
+    (arms
+      (arm
+        (doc)
+        (doc)
+        (doc)
+        (name)
+        (name)
+        (binary
+          (name)
+          (name)))))
+  (binding
+    (name)
+    (arms
+      (arm
+        (doc)
+        (doc)
+        (doc)
+        (doc)
+        (doc)
+        (name)
+        (name)
+        (binary
+          (name)
+          (name)))))
+  (binding
+    (name)
+    (arms
+      (arm
+        (name)
+        (doc)
+        (doc)
+        (doc)
+        (name)
+        (doc)
+        (binary
+          (name)
+          (name))))))
+
+================================================================================
+Parameter documentation preserves physical blank boundaries
+:error
+================================================================================
+f = x ## First.
+
+=> x
+
+--------------------------------------------------------------------------------
+
+(file
+  (binding
+    (name)
+    (arms
+      (arm
+        (name)
+        (doc)
+        (ERROR)
+        (name)))))

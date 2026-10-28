@@ -159,8 +159,17 @@ fn expr(kind: &ExprKind) -> (String, Vec<Node>) {
 }
 
 fn arm(arm: &Arm) -> Node {
-    let mut children: Vec<_> =
-        arm.patterns.iter().map(|p| Node::P(*p)).collect();
+    let mut children: Vec<_> = arm
+        .documentation
+        .iter()
+        .map(|doc| {
+            Node::L(
+                format!("ParameterDoc {:?} {:?}", doc.target, doc.text.text),
+                Vec::new(),
+            )
+        })
+        .collect();
+    children.extend(arm.patterns.iter().map(|p| Node::P(*p)));
     if let Some(guard) = arm.guard {
         children.push(Node::L("Guard".into(), vec![Node::E(guard)]));
     }

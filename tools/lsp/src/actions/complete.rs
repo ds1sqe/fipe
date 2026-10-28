@@ -213,7 +213,8 @@ pub(crate) fn spot_details(
                     name: &str,
                     source: crate::analysis::Source| {
         let value = namespace.value(name)?;
-        let Declared::Function { spots, .. } = &value.kind else {
+        let Declared::Function { spots, .. } = namespace.signature(name)?
+        else {
             return None;
         };
         let documentation =
@@ -221,13 +222,14 @@ pub(crate) fn spot_details(
         Some(
             spots
                 .iter()
-                .filter_map(|spot| {
+                .enumerate()
+                .filter_map(|(slot, spot)| {
                     let label = spot.name.clone()?;
                     let span = namespace.module.ty(spot.ty)?.span;
                     let ty = text.get(span.start..span.end)?.trim().to_string();
-                    let doc = documentation
-                        .as_ref()
-                        .and_then(|doc| doc.parameter(&label));
+                    let doc = documentation.as_ref().and_then(|doc| {
+                        doc.parameter_at(slot).or_else(|| doc.parameter(&label))
+                    });
                     Some(Spot { label, ty, doc })
                 })
                 .collect::<Vec<_>>(),
@@ -305,13 +307,15 @@ fn document_spots_typed(
             .first()?
             .patterns
             .iter()
-            .filter_map(|id| match &module.pattern(*id)?.kind {
+            .enumerate()
+            .filter_map(|(slot, id)| match &module.pattern(*id)?.kind {
                 PatternKind::Name(spot)
                 | PatternKind::Default { name: spot, .. } => Some(Spot {
                     label: spot.segments.join("."),
                     ty: analysis.typed.pattern(*id)?.to_string(),
                     doc: documentation.as_ref().and_then(|doc| {
-                        doc.parameter(&spot.segments.join("."))
+                        doc.parameter_at(slot)
+                            .or_else(|| doc.parameter(&spot.segments.join(".")))
                     }),
                 }),
                 _ => None,

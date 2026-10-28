@@ -50,7 +50,9 @@ The module, items, fields, constructors, impl members and `Bind` expressions
 keep `doc: Option<documentation::Text>`, with owned text and per-line source
 ranges. It dereferences to `str`, so `doc.as_deref()` still reads the prose.
 A `use` item and constructor fields have none.
-Docs do not participate in lookup or checking except declaration spot lists.
+Docs do not change executable lookup or checking; symbol-link queries and
+attachment issues remain separate, while declaration spot lists keep their
+existing admission validation.
 The shared [documentation reader](02-documentation.md) extracts structural
 entries, examples and symbol-link spellings from these strings.
 `UnattachedDoc` diagnoses a definition doc without an owner. File parsing
@@ -106,3 +108,14 @@ a reason's `Display`, `parse::Expected`'s included, is its words.
 Integer forms retain radix and written digit count, excluding underscores
 and the sign or radix prefix; leading zeros count. The syntax literal
 keeps the same metadata for the checked literal Form.
+
+## Lambda-header documentation
+
+`Arm.documentation` retains mapped parameter bodies from leading named or
+unnamed staircase blocks and trailing beside-parameter blocks. `Arm.span`
+includes its leading header docs when present. Both lookahead and actual parsing
+use the real header, not annotation arrow counts. Physical blank boundaries
+remain significant. Raw `Lexed::doc_lines` validation is unchanged; decoding
+only removes an ASCII prefix and copies an equally mapped source suffix.
+See the [ownership migration](02-documentation.md#parameter-ownership-migration)
+for raw versus logical APIs and the added Rust struct field.

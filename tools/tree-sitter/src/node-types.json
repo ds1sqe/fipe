@@ -463,6 +463,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "doc",
+          "named": true
+        }
+      ]
     }
   },
   {

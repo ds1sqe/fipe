@@ -11,7 +11,9 @@ use alloc::{string::String, vec::Vec};
 impl Parser {
     pub(super) fn line(&mut self, context: Context) -> Result<ExprId, Error> {
         self.nested(|parser| {
-            if matches!(parser.peek(), Kind::Doc(_)) {
+            if matches!(parser.peek(), Kind::Doc(_))
+                && parser.arm_arrow(context).is_none()
+            {
                 return Err(parser.error(Reason::UnattachedDoc));
             }
             if *parser.peek() == Kind::Kw(Keyword::With) {

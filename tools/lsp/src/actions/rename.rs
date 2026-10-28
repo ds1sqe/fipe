@@ -206,10 +206,10 @@ pub fn mentions(text: &str, name: &str) -> bool {
         return true;
     }
     fipe::parse::parse_partial(lexed)
-        .documentation_blocks()
+        .logical_documentation_blocks()
         .iter()
         .any(|block| {
-            fipe::documentation::parse(block.text)
+            fipe::documentation::parse_body(&block.text)
                 .links
                 .iter()
                 .any(|link| link.target.split('.').next() == Some(name))

@@ -469,6 +469,25 @@ impl Parser {
         Ok(entry)
     }
 
+    /// Header blocks consume only consecutive physical documentation rows.
+    fn header_docs(&mut self) -> Text {
+        let mut text = Text::default();
+        while matches!(self.peek(), Kind::Doc(_)) {
+            let token = self.bump();
+            let Kind::Doc(value) = token.kind else {
+                unreachable!()
+            };
+            let index = self
+                .doc_lines
+                .partition_point(|line| line.source.start < token.span.start);
+            text.push_line(&value, self.doc_lines[index].source);
+            if self.tokens[self.position].kind == Kind::Newline {
+                self.position += 1;
+            }
+        }
+        text
+    }
+
     fn docs(&mut self, module: bool) -> Result<Option<Text>, Error> {
         let mut text = None;
         while matches!(self.peek(), Kind::Doc(_)) {

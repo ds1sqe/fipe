@@ -14,38 +14,57 @@ pub struct Documentation {
     pub source: Source,
     pub text: String,
     pub links: Vec<(Span, Located)>,
+    pub parameters: Vec<(Option<usize>, String, Self)>,
 }
 
 impl Documentation {
     pub fn parameter(&self, name: &str) -> Option<Self> {
-        let structure = fipe::documentation::parse(&self.text);
-        let span = structure
-            .entries
+        self.parameters
             .iter()
-            .find(|entry| {
-                entry.kind == fipe::documentation::Kind::Parameter(name)
-            })?
-            .span;
-        Some(Self {
-            source: self.source.clone(),
-            text: self.text[span.start..span.end].to_string(),
-            links: self
-                .links
-                .iter()
-                .filter(|(link, _)| {
-                    span.start <= link.start && link.end <= span.end
-                })
-                .map(|(link, place)| {
-                    (
-                        Span {
-                            start: link.start - span.start,
-                            end: link.end - span.start,
-                        },
-                        place.clone(),
-                    )
-                })
-                .collect(),
-        })
+            .find(|(_, parameter, _)| parameter == name)
+            .map(|(_, _, body)| body.clone())
+    }
+
+    pub fn parameter_at(&self, slot: usize) -> Option<Self> {
+        self.parameters
+            .iter()
+            .find(|(parameter, _, _)| *parameter == Some(slot))
+            .map(|(_, _, body)| body.clone())
+    }
+
+    pub fn labeled(mut self, name: &str) -> Self {
+        let prefix = format!("- {name}: ");
+        for (span, _) in &mut self.links {
+            span.start += prefix.len()
+                + 2 * self.text[..span.start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count();
+            span.end += prefix.len()
+                + 2 * self.text[..span.end]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count();
+        }
+        self.text = prefix + &self.text.replace('\n', "\n  ");
+        self
+    }
+
+    pub fn append(&mut self, other: &Self) {
+        if !self.text.is_empty() {
+            self.text.push('\n');
+        }
+        let start = self.text.len();
+        self.text.push_str(&other.text);
+        self.links.extend(other.links.iter().map(|(span, place)| {
+            (
+                Span {
+                    start: start + span.start,
+                    end: start + span.end,
+                },
+                place.clone(),
+            )
+        }));
     }
 
     fn markdown(
@@ -119,6 +138,7 @@ mod tests {
                 source: Source::This,
                 text: "**Prose**\n\n```fipe\nf \"````\"\n```".into(),
                 links: Vec::new(),
+                parameters: Vec::new(),
             }),
         };
         assert_eq!(

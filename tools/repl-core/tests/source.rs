@@ -297,7 +297,7 @@ fn observed_2_07_default_group_repaired() {
 fn observed_2_08_pipe_doc_lf() {
     assert_eq!(
         source_continuation("1 | ## note\n"),
-        SourceContinuation::Complete
+        SourceContinuation::Open(ContinuationReason::Documentation)
     );
 }
 
@@ -403,4 +403,31 @@ fn standalone_docs_and_nested_open_blocks_keep_distinct_reasons() {
         SourceContinuation::Complete
     );
     assert_eq!(source_continuation(""), SourceContinuation::Complete);
+}
+
+#[test]
+fn parameter_documentation_waits_for_the_actual_header() {
+    for text in [
+        "f =\n## First.",
+        "f = x ## First.",
+        "f =\n## - x: First.\n##   continuation",
+    ] {
+        assert_eq!(
+            source_continuation(text),
+            SourceContinuation::Open(ContinuationReason::Documentation),
+            "{text}"
+        );
+    }
+    for text in [
+        "f =\n## First.\nx => x",
+        "f = x ## First.\n=> x",
+        "f = x ## First.\n\n=> x",
+        "1 ## invalid\nx => x",
+    ] {
+        assert_eq!(
+            source_continuation(text),
+            SourceContinuation::Complete,
+            "{text}"
+        );
+    }
 }

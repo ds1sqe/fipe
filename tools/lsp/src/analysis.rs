@@ -900,7 +900,48 @@ impl Analysis {
         start: usize,
     ) -> Option<Documentation> {
         let (module, _) = self.source(host, source)?;
-        self.documentation(host, source, module.documentation_text_at(start)?)
+        let blocks: Vec<_> = module
+            .logical_documentation_blocks()
+            .into_iter()
+            .filter(|block| {
+                block
+                    .name
+                    .is_some_and(|name| (name.start..name.end).contains(&start))
+                    || block
+                        .parameter
+                        .as_ref()
+                        .and_then(|parameter| parameter.pattern)
+                        .and_then(|pattern| module.pattern(pattern))
+                        .is_some_and(|pattern| {
+                            (pattern.span.start..pattern.span.end)
+                                .contains(&start)
+                        })
+            })
+            .collect();
+        if blocks.is_empty() {
+            return None;
+        }
+        let mut result = Documentation {
+            source: source.clone(),
+            text: String::new(),
+            links: Vec::new(),
+            parameters: Vec::new(),
+        };
+        for block in blocks {
+            let mut body = self.documentation(host, source, &block.text)?;
+            if let Some(parameter) = block.parameter {
+                if let Some(name) = parameter.name.or(parameter.label) {
+                    body = body.labeled(&name);
+                    result.parameters.push((
+                        parameter.slot,
+                        name,
+                        body.clone(),
+                    ));
+                }
+            }
+            result.append(&body);
+        }
+        Some(result)
     }
 
     fn documentation_resolved<'a>(
@@ -1048,6 +1089,7 @@ impl Analysis {
             source: source.clone(),
             text: text.text.clone(),
             links,
+            parameters: Vec::new(),
         })
     }
 }

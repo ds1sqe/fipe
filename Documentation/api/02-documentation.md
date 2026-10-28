@@ -113,3 +113,82 @@ Markdown with separately fenced Fipe code.
 `Analysis::definitions_at(host, offset)` includes checked documentation tails;
 `targets_at` retains resolver identities for references and head/alias rename.
 Field rename remains unsupported.
+
+## Parameter ownership migration
+
+`ast::Arm` now has `documentation: Vec<ParameterDocumentation>` for bodies
+written inside its actual header. Rust struct literals must initialize the
+field (usually `Vec::new()`). `ParameterDocumentation` retains `target`
+(`ParameterTarget::Named` or `Slot`), original `style`, normalized mapped `text`
+and original header `span`. These are attachment metadata, never new bindings.
+
+Raw AST `doc` fields, `Block`, `documentation_blocks`, `documentation_at` and
+`documentation_text_at` retain their borrowed source-preserving behavior. They
+do not aggregate header docs or promise unique logical body enumeration.
+Use `Module::logical_documentation_blocks()` for owner-aware tooling. Its
+`LogicalBlock { owner, name, parameter, text: Cow<Text> }` partitions canonical
+entry bodies from definition prose, includes header bodies and preserves module
+prose as one module body. It returns source-ordered fragments; do not combine
+reordered fragments into one original-source `Text`. Header bodies borrow AST
+text; canonical normalized bodies own their suffix-mapped rows.
+
+`parameter` retains attachment spelling or a proven name, requested/proven slot,
+unique `PatternId`/arm span when one arm proves them, and presentation style.
+Unknown names retain their spelling; destructuring has no synthesized name;
+compatible multiple arms retain a slot without pretending one pattern owns all
+arms. Consumers must preserve ambiguous bodies rather than guessing a name.
+
+Call `documentation::parse_body` on each logical block. It extracts examples
+and links while treating every parameter/return-looking Markdown head as body
+text. Do not parse both raw parent text and its logical children: that would
+resolve links or extract examples twice. `documentation::parse` remains the
+raw structural reader and keeps borrowed descriptions with continuation
+prefixes; the logical view removes the explicit rich transport prefix and
+legacy continuation container indentation with truthful source suffix maps.
+
+`Module::documentation_issues()` returns source-mapped `Issue` records with
+`IssueReason::{UnknownParameter, AmbiguousParameter, MissingParameter,
+DuplicateParameter, DecreasingDepth}`. Unmapped synthetic prose has no invented
+issue location. `analysis::analyze` publishes these as `doc.*` warnings, separate
+from executable checking errors; LSP publishes warning severity. Existing Host
+declaration unknown-spot validation remains an error in its existing boundary.
+
+The canonical rich prefix `  \ ` is newly reserved only inside an active
+parameter entry. Its required separator preserves legacy escaped links
+(`  \[`), UNC paths (`  \\server`) and their hard-break spaces from being decoded as
+transport. See the specification for quoting a literal reserved-prefix row.
+Staircase boundary quoting is confined to validated actual lambda headers;
+raw lexer-map validation still precedes decoding. Removed ASCII prefixes have
+no content offsets, while every payload byte retains equal-length mappings,
+including Unicode, CRLF input and accumulated Session source coordinates.
+
+`Session::documentation_view(report, id)` follows the same resolved owner as
+`Session::documentation`, returning logical blocks including header-only docs.
+The older borrowed method remains raw. REPL help and AST views show parameter
+bodies; both interactive continuation and the source continuation query accept
+completed headers and keep pending trailing documentation open.
+
+In an admitted written-value declaration, a direct annotation label and its
+actual lambda binding name may differ. The shared view matches canonical declaration entries against public labels and
+named header entries against actual lambda pattern names, retaining an explicit
+`Parameter::label` alongside attachment spelling. These separate contexts remain
+deterministic even when public labels and actual names cross. Duplicate checking
+and LSP parameter help use proven slot/site identity rather than string equality. Host canonical entries still pass existing
+public-spot validation. Opaque type aliases do not manufacture label evidence.
+`slot` retains a requested guide depth even when invalid; `pattern` and separate
+issues distinguish a proven actual attachment from an out-of-range request.
+
+Labeled function-type parameters remain declaration-only. Metadata recovery
+from a partial script AST does not admit such annotations as executable script
+syntax or change its existing `DeclarationForm` diagnostics.
+
+`Namespace::signature(name)` exposes a written binding annotation through the
+same structural signature reader as declarations, without alias resolution or
+inference. Editor help uses it for admitted annotated written-value functions.
+Host admission validates unknown canonical public labels and unknown/missing
+new header attachments. Undocumented and skipped parameters remain permitted.
+
+Grouped simple patterns retain their binding name through the outer pattern
+identity. Constructor patterns, wildcards and destructuring retain whole-slot
+identity without inventing a binding name. A requested nonexistent depth never
+acquires a label from extra arrows describing a returned function.

@@ -86,6 +86,8 @@ enum TokenType {
 enum Pending {
   // Nothing: an LF is classified by the next line and the parser.
   PENDING_NONE,
+  // A doc row requires a real row boundary, even before a leading arrow.
+  PENDING_DOC,
   // A pipe, or a comment or doc after one: the next LF is suppressed.
   PENDING_PIPE,
   // A continued LF: an LF now would make the line blank, ending the
@@ -615,6 +617,9 @@ static bool newline(Scanner *s, TSLexer *lexer, const bool *valid,
   advance(lexer);
   lexer->mark_end(lexer);
   bool line_ends = valid[NEWLINE];
+  if (pending == PENDING_DOC) {
+    return keep(s, lexer, NEWLINE, PENDING_BREAK);
+  }
   if (pending == PENDING_PIPE && valid[CONTINUATION]) {
     return keep(s, lexer, CONTINUATION, PENDING_BREAK);
   }
@@ -634,7 +639,7 @@ static bool newline(Scanner *s, TSLexer *lexer, const bool *valid,
     return keep(s, lexer, CONTINUATION, PENDING_BREAK);
   }
   // A blank line ends a doc block; it cannot become a skipped continuation.
-  if (!line_ends && !valid[DOC]) return keep(s, lexer, CONTINUATION, PENDING_BREAK);
+  if (!line_ends) return keep(s, lexer, CONTINUATION, PENDING_BREAK);
   return accept(s, lexer, NEWLINE);
 }
 
@@ -702,7 +707,7 @@ bool tree_sitter_fipe_external_scanner_scan(void *payload, TSLexer *lexer,
       lexer->mark_end(lexer);
       // A comment after a pipe keeps it pending; a comment on a line
       // after a continued LF makes that line blank.
-      return valid[kind] && keep(s, lexer, kind, pending);
+      return valid[kind] && keep(s, lexer, kind, kind == DOC ? PENDING_DOC : pending);
     }
     case '|': {
       advance(lexer);

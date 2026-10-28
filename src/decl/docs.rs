@@ -7,6 +7,27 @@ use alloc::{string::String, vec::Vec};
 
 pub(super) fn check(module: &Module, errors: &mut Vec<Error>) {
     for entry in &module.entries {
+        if let Entry::Line(id) = entry {
+            if let Some(expression) = module.expr(*id) {
+                if let crate::ast::ExprKind::Bind {
+                    doc,
+                    annotation: Some(ty),
+                    pattern,
+                    ..
+                } = &expression.kind
+                {
+                    spots(
+                        module,
+                        doc.as_deref(),
+                        *ty,
+                        module
+                            .pattern(*pattern)
+                            .map_or(expression.span, |pattern| pattern.span),
+                        errors,
+                    );
+                }
+            }
+        }
         let Entry::Item(item) = entry else { continue };
         match &item.kind {
             ItemKind::Declare { name, ty } => {
@@ -18,7 +39,6 @@ pub(super) fn check(module: &Module, errors: &mut Vec<Error>) {
                         doc,
                         name,
                         annotation: Some(ty),
-                        value: None,
                         ..
                     } = member
                     {
@@ -28,6 +48,38 @@ pub(super) fn check(module: &Module, errors: &mut Vec<Error>) {
             }
             ItemKind::Type { .. } | ItemKind::Use { .. } => {}
         }
+    }
+    let headers: alloc::collections::BTreeSet<_> = module
+        .logical_documentation_blocks()
+        .into_iter()
+        .filter(|block| {
+            block.parameter.as_ref().is_some_and(|parameter| {
+                parameter.style != crate::documentation::ParameterStyle::Entries
+            })
+        })
+        .filter_map(|block| {
+            block.text.lines.first().map(|line| line.source.start)
+        })
+        .collect();
+    for issue in module.documentation_issues() {
+        if !headers.contains(&issue.span.start) {
+            continue;
+        }
+        let name = match issue.reason {
+            crate::documentation::IssueReason::UnknownParameter(name)
+            | crate::documentation::IssueReason::AmbiguousParameter(name) => {
+                name
+            }
+            crate::documentation::IssueReason::MissingParameter(depth) => {
+                alloc::format!("guide depth {depth}")
+            }
+            crate::documentation::IssueReason::DuplicateParameter
+            | crate::documentation::IssueReason::DecreasingDepth => continue,
+        };
+        errors.push(Error {
+            span: issue.span,
+            reason: Reason::UnknownDocSpot { name },
+        });
     }
 }
 

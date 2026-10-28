@@ -60,6 +60,12 @@ impl super::Resolved {
 impl Resolver<'_> {
     pub(super) fn documentation(&mut self, text: Option<&Text>) {
         let Some(text) = text else { return };
+        for (_, part) in documentation::definition_parts(text) {
+            self.documentation_body(&part);
+        }
+    }
+
+    pub(super) fn documentation_body(&mut self, text: &Text) {
         if !text.contains("[`") {
             return;
         }
@@ -69,7 +75,7 @@ impl Resolver<'_> {
         if !self.documented.insert(first.source.start) {
             return;
         }
-        for link in documentation::parse(text).links {
+        for link in documentation::parse_body(text).links {
             let Some(span) = text.source_span(link.span) else {
                 continue;
             };
@@ -110,7 +116,7 @@ impl Resolver<'_> {
     }
 
     pub(super) fn documentation_declarations(&mut self) {
-        for block in self.module.documentation_blocks() {
+        for block in self.module.logical_documentation_blocks() {
             let item = block.owner.and_then(|owner| {
                 self.module.entries.iter().find_map(|entry| {
                     let Entry::Item(item) = entry else {
@@ -139,7 +145,7 @@ impl Resolver<'_> {
                     _ => None,
                 })
                 .unwrap_or_default();
-            self.documentation(Some(block.text));
+            self.documentation_body(&block.text);
         }
         self.self_type = None;
         self.parameters.clear();

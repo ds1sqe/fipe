@@ -1886,7 +1886,9 @@ impl<'a> Resolver<'a> {
                 Entry::Line(id) => self.line(*id),
             }
         }
-        self.documentation(self.module.doc.as_ref());
+        if let Some(text) = self.module.doc.as_ref() {
+            self.documentation_body(text);
+        }
         self.top = self.scopes.pop().unwrap_or_default();
     }
 
@@ -2338,6 +2340,9 @@ impl<'a> Resolver<'a> {
     /// A head binds its parameters in order; a default sees the earlier
     /// ones; the guard and body see them all.
     fn arm(&mut self, arm: &Arm) {
+        for documentation in &arm.documentation {
+            self.documentation_body(&documentation.text);
+        }
         self.scopes.push(Vec::new());
         for pattern in &arm.patterns {
             self.bind(*pattern);

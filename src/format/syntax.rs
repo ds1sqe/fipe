@@ -205,6 +205,10 @@ fn name(name: &mut ast::Name) {
 }
 fn arm(arm: &mut ast::Arm) {
     arm.span = Span::default();
+    for documentation in &mut arm.documentation {
+        documentation.span = Span::default();
+        documentation.text.lines.clear();
+    }
 }
 fn field(field: &mut ast::Field) {
     doc(&mut field.doc);

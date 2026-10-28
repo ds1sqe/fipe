@@ -204,6 +204,10 @@ meaning; its text starts with `!`.
 Text is Markdown; [documentation structure](02-documentation.md) defines
 parameter/return entries, fenced examples and symbol links. Declaration spot
 checking belongs to [host](09-host.md); no doc changes program meaning.
+Inside an actual lambda header, leading staircase docs and trailing docs beside
+parameters use the [parameter-body rules](02-documentation.md#parameter-bodies-and-lambda-header-presentations).
+They do not attach to arbitrary expressions. Physical blank lines end these
+header blocks; parameter count and identity come from actual patterns.
 There is no block doc or `@param`.
 Constructor fields and `use` lines take no docs ([open](11-open.md) L2).
 

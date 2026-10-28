@@ -188,6 +188,19 @@ pub struct Namespace {
 }
 
 impl Namespace {
+    /// Written signature metadata, including an annotated written-value binding.
+    /// Opaque aliases are retained rather than resolved or inferred.
+    #[must_use]
+    pub fn signature(&self, name: &str) -> Option<Kind> {
+        let value = self.value(name)?;
+        Some(match value.kind {
+            Kind::Binding {
+                annotation: Some(ty),
+            } => signature(&self.module, ty),
+            _ => value.kind.clone(),
+        })
+    }
+
     /// # Errors
     /// Syntax errors, lines that declare nothing, duplicate names, and
     /// forms the checker does not check yet.

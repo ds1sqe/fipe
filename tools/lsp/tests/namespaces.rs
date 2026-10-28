@@ -553,3 +553,66 @@ fn import_quick_fixes_preserve_headers_and_documentation_ownership() {
         }
     }
 }
+
+#[test]
+fn header_parameter_help_and_hover_keep_rich_bodies() {
+    let host = loader::host(None);
+    for header in [
+        "## - x: **First** [`helper`].\n##   \\ ```text\n##   \\ - literal: body\n##   \\ ```\nf = x y => x + y",
+        "f =\n## - x: **First** [`helper`].\n## ```text\n## - literal: body\n## ```\n## - y: second\nx y => x + y",
+        "f =\n## **First** [`helper`].\n## ```text\n## \\- literal: body\n## ```\n## | second\nx y => x + y",
+        "f = x ## **First** [`helper`].\n## ```text\n## - literal: body\n## ```\ny ## second\n=> x + y",
+    ] {
+        let text = format!("## module\n\nhelper = 1\n{header}\nf ");
+        let analysis = Analysis::new(&text, None, &host, &|_| None);
+        let help = fipe_lsp::actions::signature::signature_help(&analysis, &host, text.len()).unwrap();
+        let docs = help.signatures[0].parameters.as_ref().unwrap()[0].documentation.as_ref().unwrap();
+        let lsp_types::Documentation::String(docs) = docs else { panic!() };
+        assert!(docs.contains("**First** [`helper`]."), "{docs}");
+        assert!(docs.contains("```text\n  - literal: body\n  ```"), "{docs}");
+        assert!(!docs.contains("second"), "{docs}");
+        assert_eq!(analysis.resolved.documentation_links.len(), 1);
+        let definition = analysis.hover(&host, text.find("f =").unwrap()).unwrap();
+        assert!(definition.contains("**First**"), "{definition}");
+    }
+}
+
+#[test]
+fn direct_api_labels_do_not_detach_header_or_canonical_parameter_help() {
+    let directory =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp-parameter-api-labels");
+    fs::create_dir_all(&directory).unwrap();
+    for header in [
+        "## - api: canonical\nf: (api: I64) -> I64 = impl_arg => impl_arg",
+        "f: (api: I64) -> I64 =\n## - impl_arg: named\nimpl_arg => impl_arg",
+        "f: (api: I64) -> I64 =\n## unnamed\nimpl_arg => impl_arg",
+        "f: (api: I64) -> I64 = impl_arg ## beside\n=> impl_arg",
+    ] {
+        let source = format!("## module\n\n{}", header.replace("f:", "pub f:"));
+        fs::write(directory.join("labels.fipe"), source).unwrap();
+        let host = loader::host(Some(&directory));
+        assert!(host.errors.is_empty(), "{:?}", host.errors);
+        let text = String::from("use labels\nlabels.f ");
+        let analysis = Analysis::new(&text, None, &host, &|_| None);
+        let help = fipe_lsp::actions::signature::signature_help(
+            &analysis,
+            &host,
+            text.len(),
+        )
+        .unwrap();
+        assert!(
+            help.signatures[0].parameters.as_ref().unwrap()[0]
+                .documentation
+                .is_some(),
+            "{header}"
+        );
+        assert!(
+            !analysis
+                .diagnostics
+                .iter()
+                .any(|(_, message)| message.contains("documentation")),
+            "{:?}",
+            analysis.diagnostics
+        );
+    }
+}

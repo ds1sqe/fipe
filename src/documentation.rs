@@ -3,7 +3,13 @@
 use crate::token::Span;
 use alloc::{collections::BTreeMap, vec::Vec};
 
+mod logical;
 mod owners;
+pub(crate) use logical::definition_parts;
+pub use logical::{Issue, IssueReason, LogicalBlock, Parameter};
+mod header;
+pub(crate) use header::header;
+pub use header::{ParameterDocumentation, ParameterStyle, ParameterTarget};
 mod source;
 pub use source::{Block, Line, Text};
 
@@ -65,6 +71,16 @@ impl Example<'_> {
 /// Descriptions may continue on lines indented by two or three spaces.
 #[must_use]
 pub fn parse(text: &str) -> Document<'_> {
+    read(text, true, true)
+}
+
+/// Read one already-owned Markdown body without interpreting parameter heads.
+#[must_use]
+pub fn parse_body(text: &str) -> Document<'_> {
+    read(text, false, true)
+}
+
+fn read(text: &str, structural: bool, content: bool) -> Document<'_> {
     let mut document = Document::default();
     let mut offset = 0;
     let mut fence = None;
@@ -75,6 +91,9 @@ pub fn parse(text: &str) -> Document<'_> {
         let line = physical.trim_end_matches(['\r', '\n']);
         let end = offset + line.len();
         let next = offset + physical.len();
+        // Explicit continuation quotes the complete suffix, including heads.
+        let quoted =
+            structural && continuation.is_some() && line.starts_with("  \\ ");
         let prose = unindent(line);
         let opening = prose.and_then(opens);
         if fence.is_none() && is_prose(line) {
@@ -86,11 +105,17 @@ pub fn parse(text: &str) -> Document<'_> {
                     })
                     .map(str::len)
                     .sum::<usize>();
-                code.extend(links(
-                    &text[offset..offset + length],
-                    offset,
-                    &mut document.links,
-                ));
+                let prose = &text[offset..offset + length];
+                if content {
+                    code.extend(links(prose, offset, &mut document.links));
+                } else {
+                    let bytes = prose.as_bytes();
+                    let (_, spans) = markdown_links(bytes, &code_spans(bytes));
+                    code.extend(spans.into_iter().map(|span| Span {
+                        start: offset + span.start,
+                        end: offset + span.end,
+                    }));
+                }
                 prose_start = Some(offset);
             }
         } else {
@@ -100,31 +125,40 @@ pub fn parse(text: &str) -> Document<'_> {
         let literal = index > 0 && offset < code[index - 1].end;
         if let Some((marker, length, index)) = fence {
             if prose.is_some_and(|line| closes(line, marker, length)) {
-                let example: &mut Example<'_> = &mut document.examples[index];
-                example.code_span.end = offset;
-                example.code = &text[example.code_span.start..offset];
-                example.span.end = next;
-                example.closed = true;
+                if content {
+                    let example: &mut Example<'_> =
+                        &mut document.examples[index];
+                    example.code_span.end = offset;
+                    example.code = &text[example.code_span.start..offset];
+                    example.span.end = next;
+                    example.closed = true;
+                }
                 fence = None;
             }
+        } else if quoted {
+            let (index, start) = continuation.unwrap();
+            document.entries[index].span.end = end;
+            document.entries[index].description = &text[start..end];
         } else if let Some((marker, length, info)) = opening {
             continuation = None;
             fence = Some((marker, length, document.examples.len()));
-            document.examples.push(Example {
-                info,
-                code: &text[next..],
-                span: Span {
-                    start: offset,
-                    end: text.len(),
-                },
-                code_span: Span {
-                    start: next,
-                    end: text.len(),
-                },
-                closed: false,
-            });
+            if content {
+                document.examples.push(Example {
+                    info,
+                    code: &text[next..],
+                    span: Span {
+                        start: offset,
+                        end: text.len(),
+                    },
+                    code_span: Span {
+                        start: next,
+                        end: text.len(),
+                    },
+                    closed: false,
+                });
+            }
         } else if let Some((kind, description)) =
-            prose.filter(|_| !literal).and_then(head)
+            prose.filter(|_| structural && !literal).and_then(head)
         {
             let index = document.entries.len();
             continuation = Some((index, end - description.len()));

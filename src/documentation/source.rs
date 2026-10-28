@@ -26,6 +26,63 @@ pub struct Block<'a> {
 }
 
 impl Text {
+    pub(crate) fn push_line(&mut self, value: &str, source: Span) {
+        if !self.lines.is_empty() {
+            self.text.push('\n');
+        }
+        let start = self.text.len();
+        self.text.push_str(value);
+        self.lines.push(Line {
+            text: Span {
+                start,
+                end: self.text.len(),
+            },
+            source,
+        });
+    }
+
+    pub(crate) fn slice(&self, span: Span) -> Self {
+        let Some(value) = self.text.get(span.start..span.end) else {
+            return Self::default();
+        };
+        let mut result = Self {
+            text: String::from(value),
+            lines: Vec::new(),
+        };
+        for line in &self.lines {
+            if line.text.end < span.start || line.text.start > span.end {
+                continue;
+            }
+            let start = line.text.start.max(span.start);
+            let end = line.text.end.min(span.end);
+            if start > end {
+                continue;
+            }
+            let Some(source_start) = map_offset(line.text, line.source, start)
+            else {
+                continue;
+            };
+            let Some(source_end) = map_offset(line.text, line.source, end)
+            else {
+                continue;
+            };
+            if self.text.get(start..end).is_none() {
+                continue;
+            }
+            result.lines.push(Line {
+                text: Span {
+                    start: start - span.start,
+                    end: end - span.start,
+                },
+                source: Span {
+                    start: source_start,
+                    end: source_end,
+                },
+            });
+        }
+        result
+    }
+
     /// Map a normalized documentation range to its original source envelope.
     ///
     /// Multiline envelopes include intervening markers and line endings.

@@ -327,3 +327,30 @@ fn analysis_rejects_conflicting_source_maps() {
         ));
     }
 }
+
+#[test]
+fn parameter_documentation_issues_are_warnings_and_do_not_reject_code() {
+    let text = "f =\n## - absent: Unknown.\n## - x: First.\n## - x: Duplicate.\nx => x\nf 1";
+    let module = parse_partial(lex(text));
+    assert!(check::check(
+        &module,
+        &Declarations::new(),
+        &[],
+        check::Options::default()
+    )
+    .is_ok());
+    let snapshot = analyze(text);
+    assert_eq!(snapshot.diagnostics.len(), 2);
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.severity == Severity::Warning));
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "doc.unknown-parameter"));
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "doc.duplicate-parameter"));
+}

@@ -634,3 +634,53 @@ fn references_of_a_declaration_include_the_use_segments_that_import_it() {
         "the use: {found:?}"
     );
 }
+
+#[test]
+fn header_documentation_links_keep_utf16_crlf_positions_and_warning_severity() {
+    let document = uri(&root().join("tmp/lsp-header-doc-utf16.fipe"));
+    let text = "## Module.\r\n\r\nhelper = 1\r\nf =\r\n    ## Résumé 😀 [`helper`]\r\n    ## | second\r\n    x y => x + y\r\n";
+    let column = text
+        .lines()
+        .nth(4)
+        .unwrap()
+        .split("helper")
+        .next()
+        .unwrap()
+        .encode_utf16()
+        .count();
+    let replies = exchange(
+        &["utf-16"],
+        &[
+            open(&document, text),
+            at(
+                80,
+                "textDocument/definition",
+                &document,
+                4,
+                u32::try_from(column).unwrap(),
+            ),
+            at(81, "textDocument/hover", &document, 3, 0),
+        ],
+    );
+    let definition = replies.iter().find(|reply| reply["id"] == 80).unwrap();
+    assert_eq!(
+        definition["result"][0]["range"]["start"],
+        json!({"line": 2, "character": 0})
+    );
+    let hover = replies.iter().find(|reply| reply["id"] == 81).unwrap();
+    assert!(hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .contains("Résumé 😀 [`helper`](<"));
+    let invalid = "f =\n## - missing: visible\nx => x\nf 1";
+    let replies = exchange(&["utf-16"], &[open(&document, invalid)]);
+    let diagnostics = replies
+        .iter()
+        .find(|reply| reply["method"] == "textDocument/publishDiagnostics")
+        .unwrap();
+    assert_eq!(diagnostics["params"]["diagnostics"][0]["severity"], 2);
+    assert_eq!(
+        diagnostics["params"]["diagnostics"][0]["code"],
+        "doc.unknown-parameter"
+    );
+}

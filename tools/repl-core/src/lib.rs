@@ -66,7 +66,7 @@ use fipe::{
     vm::{Fault, Machine},
 };
 use render::Context;
-use source::{open_quote, pending_doc};
+use source::open_quote;
 pub use source::{source_continuation, ContinuationReason, SourceContinuation};
 
 const PROMPT: &str = "fipe> ";
@@ -779,6 +779,10 @@ impl Repl {
                 self.entry.push('\n');
                 self.entry.push_str(line);
                 self.extend(line);
+                if blank && !self.continuation.open {
+                    self.submit(out);
+                    continue;
+                }
             }
             if command_entry(&self.entry) && !self.continuation.open {
                 // A command runs once what it opened is closed.
@@ -1724,8 +1728,15 @@ fn types(session: &Session, report: &Report, line: &str, out: &mut Outs) {
                 continue;
             }
         };
-        if let Some(doc) = session.documentation(report, *id) {
-            out.write(visible(doc).as_bytes());
+        for block in session.documentation_view(report, *id) {
+            let text = block
+                .parameter
+                .and_then(|parameter| parameter.name.or(parameter.label))
+                .map_or_else(
+                    || block.text.text.clone(),
+                    |name| format!("- {name}: {}", block.text.text),
+                );
+            out.write(visible(&text).as_bytes());
             out.write(b"\n");
         }
         out.write(rendered.as_bytes());
@@ -1818,7 +1829,18 @@ fn code(entry: &str) -> &str {
 fn continuation(code: &str, lexed: &Lexed) -> Continuation {
     let quote = open_quote(code, lexed);
     let tokens = &lexed.tokens;
-    let doc = pending_doc(tokens);
+    let doc = tokens
+        .iter()
+        .rev()
+        .find(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
+        .is_some_and(|token| matches!(token.kind, Kind::Doc(_)))
+        && matches!(
+            source_continuation(code),
+            SourceContinuation::Open(
+                ContinuationReason::Documentation
+                    | ContinuationReason::Delimiter
+            )
+        );
     let mut result = Continuation {
         open: quote.is_some() || doc,
         quote,

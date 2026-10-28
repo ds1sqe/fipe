@@ -1,5 +1,5 @@
 //! Source-text continuation facts, independent of an evaluator or REPL instance.
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use fipe::{
     lex::{lex, Lexed, Reason},
     parse,
@@ -52,21 +52,32 @@ pub fn source_continuation(text: &str) -> SourceContinuation {
             Complete
         };
     }
-    let doc = pending_doc(&lexed.tokens);
+    let header_doc = lexed
+        .tokens
+        .iter()
+        .rev()
+        .find(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
+        .is_some_and(|token| matches!(token.kind, Kind::Doc(_)))
+        && ["\n=> 0", "\nx => 0"].iter().any(|suffix| {
+            parse::parse_line(lex(&format!("{text}{suffix}"))).is_ok()
+        });
+    let doc = pending_doc(&lexed.tokens) || header_doc;
     let line = continuing_line(text, &lexed);
     // A real contradictory token is ready for diagnostics. EOF alone does not
     // create continuation: only the lexical/structural facts above can do that.
-    if parse::parse_line(lexed).is_err_and(|errors| {
-        errors.iter().any(|error| {
-            error.span.start < text.len()
-                || matches!(
-                    error.reason,
-                    parse::Reason::NestingLimit
-                        | parse::Reason::DepthLimit
-                        | parse::Reason::InvalidTokenStream
-                )
+    if !header_doc
+        && parse::parse_line(lexed).is_err_and(|errors| {
+            errors.iter().any(|error| {
+                error.span.start < text.len()
+                    || matches!(
+                        error.reason,
+                        parse::Reason::NestingLimit
+                            | parse::Reason::DepthLimit
+                            | parse::Reason::InvalidTokenStream
+                    )
+            })
         })
-    }) {
+    {
         return Complete;
     }
     if open_delimiter {

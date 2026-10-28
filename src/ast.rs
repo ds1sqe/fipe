@@ -307,6 +307,8 @@ pub enum PipeOp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arm {
     pub patterns: Vec<PatternId>,
+    /// Parameter documentation written inside this actual lambda header.
+    pub documentation: Vec<crate::documentation::ParameterDocumentation>,
     pub guard: Option<ExprId>,
     pub body: ExprId,
     pub span: Span,

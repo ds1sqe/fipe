@@ -18,6 +18,7 @@ impl Parser {
             return None;
         }
         let mut depth = 0_usize;
+        let mut documented = false;
         for (index, token) in self.tokens.iter().enumerate().skip(self.position)
         {
             match token.kind {
@@ -55,10 +56,20 @@ impl Parser {
                 Kind::Newline if depth == 0 => {
                     let next =
                         self.tokens.get(index + 1).map(|next| &next.kind);
-                    if next != Some(&Kind::Symbol(Symbol::FatArrow)) {
+                    let previous =
+                        index.checked_sub(1).and_then(|at| self.tokens.get(at));
+                    if next == Some(&Kind::Newline)
+                        || (next != Some(&Kind::Symbol(Symbol::FatArrow))
+                            && !matches!(next, Some(Kind::Doc(_)))
+                            && !previous.is_some_and(|token| {
+                                matches!(token.kind, Kind::Doc(_))
+                            })
+                            && !documented)
+                    {
                         return None;
                     }
                 }
+                Kind::Doc(_) if depth == 0 => documented = true,
                 Kind::Eof => return None,
                 _ => {}
             }
@@ -98,11 +109,44 @@ impl Parser {
 
     /// One arm: a head of one or more patterns, a guard, `=>` and a body.
     pub(super) fn arm(&mut self) -> Result<Arm, Error> {
-        let mut patterns = vec![self.head_pattern()?];
-        while !self.at(Symbol::FatArrow)
-            && *self.peek() != Kind::Kw(Keyword::If)
-        {
+        let start = self.here().start;
+        let mut documentation = Vec::new();
+        if matches!(self.peek(), Kind::Doc(_)) {
+            let raw = self.header_docs();
+            documentation.extend(crate::documentation::header(&raw));
+        }
+        let mut patterns = Vec::new();
+        loop {
             patterns.push(self.head_pattern()?);
+            if matches!(self.peek(), Kind::Doc(_)) {
+                let span = self.here();
+                let text = self.header_docs();
+                let span = Span {
+                    start: text
+                        .lines
+                        .first()
+                        .map_or(span.start, |line| line.source.start),
+                    end: text
+                        .lines
+                        .last()
+                        .map_or(span.end, |line| line.source.end),
+                };
+                documentation.push(
+                    crate::documentation::ParameterDocumentation {
+                        target: crate::documentation::ParameterTarget::Slot(
+                            patterns.len() - 1,
+                        ),
+                        style: crate::documentation::ParameterStyle::Beside,
+                        text,
+                        span,
+                    },
+                );
+            }
+            if self.at(Symbol::FatArrow)
+                || *self.peek() == Kind::Kw(Keyword::If)
+            {
+                break;
+            }
         }
         let guard = if self.keyword(Keyword::If) {
             Some(self.stage(Context::Head)?)
@@ -113,9 +157,9 @@ impl Parser {
         self.skip_newline();
         // An arm body is a non-arm line; a nested arm list needs brackets.
         let body = self.line(Context::Element)?;
-        let start = self.pattern_span(patterns[0]).start;
         Ok(Arm {
             patterns,
+            documentation,
             guard,
             body,
             span: Span {
