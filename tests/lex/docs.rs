@@ -20,7 +20,7 @@ fn docs_keep_text_and_comments_keep_spans() {
             Kind::Newline,
             Kind::Doc(" x".into()),
             Kind::Newline,
-            Kind::InnerDoc("module".into()),
+            Kind::Doc("! module".into()),
             Kind::Newline,
         ],
     );
@@ -31,8 +31,41 @@ fn docs_keep_text_and_comments_keep_spans() {
     for input in ["##\0", "##!\u{200b}"] {
         assert_eq!(lex(input).errors.len(), 1);
     }
-    for kind in [Kind::Doc(" x".into()), Kind::InnerDoc(String::new())] {
+    for kind in [Kind::Doc(" x".into()), Kind::Doc(String::new())] {
         assert_eq!(lex(&kind.to_string()).tokens[0].kind, kind);
+    }
+}
+
+#[test]
+fn doc_content_ranges_exclude_markers_optional_space_and_crlf() {
+    for source in ["##Résumé\r\n## value\n##\r\n## \r\n", "##\r", "## \r"] {
+        let lexed = lex(source);
+        assert!(lexed.errors.is_empty());
+        let tokens: Vec<_> = lexed
+            .tokens
+            .iter()
+            .filter_map(|token| {
+                if let Kind::Doc(text) = &token.kind {
+                    Some(text)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(lexed.doc_lines.len(), tokens.len());
+        for (line, text) in lexed.doc_lines.iter().zip(tokens) {
+            assert_eq!(
+                Source::new(source).slice(line.source),
+                Some(text.as_str())
+            );
+            assert_eq!(
+                line.text,
+                Span {
+                    start: 0,
+                    end: text.len()
+                }
+            );
+        }
     }
 }
 
@@ -93,7 +126,7 @@ fn c3_crlf_docs_drop_only_the_line_end_cr() {
         vec![
             Kind::Doc("d ".into()),
             Kind::Newline,
-            Kind::InnerDoc("m".into()),
+            Kind::Doc("! m".into()),
             Kind::Newline,
         ],
     );

@@ -729,7 +729,7 @@ fn reloaded_exports_and_docs_reach_completion_without_interface_script_features(
     let path = dir.join("api.fipi");
     let client = dir.join("client.fipe");
     fs::write(&path, "pub old: Integer").unwrap();
-    let updated = "## Fresh after reload.\r\npub fresh: String\r\n";
+    let updated = "##\r\n\r\n## Fresh after reload.\r\npub fresh: String\r\n";
     let replies = scripted(
         &[
             initialize(
@@ -762,7 +762,7 @@ fn reloaded_exports_and_docs_reach_completion_without_interface_script_features(
         .contains("Fresh after reload."));
     assert_eq!(
         response(&replies, 4)["result"][0]["range"]["start"]["line"],
-        1
+        3
     );
     assert_eq!(response(&replies, 5)["error"]["code"], -32803);
     assert!(response(&replies, 5)["error"]["message"]

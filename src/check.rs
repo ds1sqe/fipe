@@ -388,10 +388,10 @@ pub(crate) fn stages(
     frame: Option<&crate::frame::Frame>,
     cache: &infer::files::FileCache,
     options: Options,
-    (query, offset): (usize, usize),
+    (query, offset, home): (usize, usize, Option<&str>),
 ) -> Checked {
     let (resolved, errors) =
-        resolve::resolve_in(module, declarations, files, frame);
+        resolve::resolve_in_at(module, declarations, files, frame, home);
     if !errors.is_empty() {
         return Checked {
             resolved: None,
@@ -407,7 +407,7 @@ pub(crate) fn stages(
                 .collect(),
         };
     }
-    for stem in lower::file_order(module, files) {
+    for stem in lower::file_order(&resolved, declarations, files) {
         infer::files::check_file(&stem, declarations, files, cache, &[]);
     }
     let (typed, errors) = infer::run(
@@ -457,6 +457,23 @@ pub fn check(
     files: &[(String, Module)],
     options: Options,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
+    check_at(module, declarations, files, options, None)
+}
+
+/// Check a file in its Host-supplied module namespace, without performing I/O.
+///
+/// # Errors
+/// Returns resolution, typing, coverage, or entry-policy diagnostics.
+///
+/// # Panics
+/// Panics only if a checker invariant is broken, a crate defect.
+pub fn check_at(
+    module: &Module,
+    declarations: &Declarations,
+    files: &[(String, Module)],
+    options: Options,
+    home: Option<&str>,
+) -> Result<crate::ir::Unit, Vec<Error>> {
     let cache = infer::files::FileCache::default();
     let mut checked = stages(
         module,
@@ -465,7 +482,7 @@ pub fn check(
         None,
         &cache,
         options,
-        (usize::MAX, 0),
+        (usize::MAX, 0, home),
     );
     let loaded: Vec<_> = cache.files.borrow().keys().cloned().collect();
     for stem in loaded {

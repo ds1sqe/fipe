@@ -90,3 +90,128 @@ pub fn name_span(
     }
     None
 }
+
+/// A name's source identity; aliases do not rename their runtime target.
+#[derive(Clone)]
+pub enum Symbol {
+    Target(Target),
+    Alias(fipe::resolve::Alias),
+}
+
+impl Symbol {
+    #[must_use]
+    pub fn with_origin(&self, origin: Origin) -> Self {
+        match self {
+            Self::Target(target) => {
+                Self::Target(crate::analysis::with_origin(target, origin))
+            }
+            Self::Alias(alias) => Self::Alias(fipe::resolve::Alias {
+                origin,
+                site: alias.site,
+            }),
+        }
+    }
+}
+
+/// Select the exact source binding under the cursor.
+///
+/// # Errors
+/// The cursor names a field, module file or binding outside editable sources.
+pub fn selected(
+    analysis: &crate::analysis::Analysis,
+    offset: usize,
+) -> Result<(Symbol, String), &'static str> {
+    if let Some(reference) = analysis.reference_at(offset) {
+        if let Some(alias) = &reference.alias {
+            if !matches!(alias.origin, Origin::This | Origin::File(_)) {
+                return Err("a prelude or host alias cannot be renamed");
+            }
+            let old = analysis
+                .text
+                .get(reference.span.start..reference.span.end)
+                .ok_or("nothing here can be renamed")?;
+            return Ok((Symbol::Alias(alias.clone()), old.into()));
+        }
+        let target = renamed(&reference.target, true)?;
+        let old = old_name(&analysis.text, &target)
+            .ok_or("nothing here can be renamed")?;
+        return Ok((Symbol::Target(target), old));
+    }
+    let declared = analysis.declaration_at(offset);
+    let target = declared
+        .clone()
+        .filter(|target| !matches!(target, Target::Local { .. }))
+        .or_else(|| analysis.targets_at(offset).into_iter().next())
+        .or(declared)
+        .ok_or("nothing here can be renamed")?;
+    let on_head = analysis.target_at(offset).is_none_or(|(node, _)| {
+        let start = crate::analysis::Analysis::span(&analysis.module, node)
+            .map(|s| s.0);
+        crate::analysis::name_at(&analysis.text, offset).map(|s| s.0) == start
+    });
+    let target = renamed(&target, on_head)?;
+    let old = old_name(&analysis.text, &target)
+        .ok_or("nothing here can be renamed")?;
+    Ok((Symbol::Target(target), old))
+}
+
+/// Exact source segments that a rename may change, preserving explicit aliases.
+#[must_use]
+pub fn sites(
+    resolved: &fipe::resolve::Resolved,
+    symbol: &Symbol,
+) -> Vec<(usize, usize)> {
+    let local = match symbol {
+        Symbol::Target(target) => resolved
+            .exports
+            .iter()
+            .find(|export| export.target == *target)
+            .map(|export| Target::Local { site: export.span }),
+        Symbol::Alias(_) => None,
+    };
+    let mut found = std::collections::BTreeSet::new();
+    for reference in &resolved.references {
+        let matches = match symbol {
+            Symbol::Alias(alias) => reference.alias.as_ref() == Some(alias),
+            Symbol::Target(target) => {
+                reference.alias.is_none()
+                    && (same(&reference.target, target)
+                        || local.as_ref().is_some_and(|target| {
+                            same(&reference.target, target)
+                        }))
+            }
+        };
+        let span = (reference.span.start, reference.span.end);
+        if matches {
+            found.insert(span);
+        }
+    }
+    found.into_iter().collect()
+}
+
+fn same(found: &Target, target: &Target) -> bool {
+    found == target
+        || matches!((found, target),
+        (Target::Constructor { origin, ty, name }, Target::Type { origin: wanted, name: declared })
+            if origin == wanted && ty == declared && name == declared)
+}
+
+/// Whether a replacement name could capture an existing name in an affected file.
+#[must_use]
+pub fn mentions(text: &str, name: &str) -> bool {
+    let lexed = lex(text);
+    if lexed.tokens.iter().any(|token| {
+        matches!(&token.kind, Kind::Name(segments) if segments.first().is_some_and(|first| first == name))
+    }) {
+        return true;
+    }
+    fipe::parse::parse_partial(lexed)
+        .documentation_blocks()
+        .iter()
+        .any(|block| {
+            fipe::documentation::parse(block.text)
+                .links
+                .iter()
+                .any(|link| link.target.split('.').next() == Some(name))
+        })
+}

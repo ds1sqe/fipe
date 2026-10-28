@@ -1280,14 +1280,9 @@ fn sources<'a>(
         parameters_home: Origin::This,
         roots: lines(module),
     }];
-    let mut ordered = file_order(module, files);
-    for stem in cache.files.borrow().keys() {
-        let module = &files
-            .iter()
-            .find(|(name, _)| name == stem)
-            .expect("checked file")
-            .1;
-        for dependency in file_order(module, files)
+    let mut ordered = file_order(&sources[0].resolved, declarations, files);
+    for (stem, checked) in cache.files.borrow().iter() {
+        for dependency in file_order(&checked.resolved, declarations, files)
             .into_iter()
             .chain(core::iter::once(stem.clone()))
         {
@@ -1415,41 +1410,46 @@ fn source_owner(
 }
 
 pub fn file_order(
-    module: &crate::ast::Module,
+    resolved: &crate::resolve::Resolved,
+    declarations: &crate::decl::Declarations,
     files: &[(String, crate::ast::Module)],
 ) -> Vec<String> {
     fn visit(
-        module: &crate::ast::Module,
+        stem: String,
+        declarations: &crate::decl::Declarations,
         files: &[(String, crate::ast::Module)],
         seen: &mut Vec<String>,
         ordered: &mut Vec<String>,
     ) {
-        use crate::ast::{Entry, ItemKind};
-        for entry in &module.entries {
-            let Entry::Item(item) = entry else { continue };
-            let ItemKind::Use { names, .. } = &item.kind else {
-                continue;
-            };
-            for name in names {
-                let Some(stem) = name.segments.first() else {
-                    continue;
-                };
-                if seen.contains(stem) {
-                    continue;
+        if seen.contains(&stem) {
+            return;
+        }
+        let Some((_, module)) = files.iter().find(|(name, _)| name == &stem)
+        else {
+            return;
+        };
+        seen.push(stem.clone());
+        for (root, _) in crate::resolve::imported_modules(module) {
+            if root.starts_with("self.")
+                || declarations.get_module(&root).is_none()
+            {
+                if let Some(key) =
+                    crate::resolve::module_key(Some(&stem), &root)
+                        .filter(|key| files.iter().any(|(name, _)| name == key))
+                {
+                    visit(key, declarations, files, seen, ordered);
                 }
-                let Some((_, module)) =
-                    files.iter().find(|(name, _)| name == stem)
-                else {
-                    continue;
-                };
-                seen.push(stem.clone());
-                visit(module, files, seen, ordered);
-                ordered.push(stem.clone());
             }
         }
+        ordered.push(stem);
     }
     let mut ordered = Vec::new();
-    visit(module, files, &mut Vec::new(), &mut ordered);
+    let mut seen = Vec::new();
+    for import in &resolved.imports {
+        if let Origin::File(stem) = &import.root {
+            visit(stem.clone(), declarations, files, &mut seen, &mut ordered);
+        }
+    }
     ordered
 }
 

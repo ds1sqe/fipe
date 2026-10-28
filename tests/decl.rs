@@ -272,12 +272,12 @@ fn public_prelude_and_host_declarations_have_docs() {
 
 #[test]
 fn doc_lists_check_only_declared_spot_names() {
-    let source = "## List.\n## - depth: how far down to look\n## * missing: opaque\n## - NotASpot: opaque\n## - two words: opaque\n## -  depth: opaque\npub ls: (depth: U64 = 1) -> String\ntype P\nimpl P {\n## Read.\n## - self: the receiver\nf: (self: Self) -> Self,\n}";
+    let source = "##\n\n## List.\n## - depth: how far down to look\n## * missing: opaque\n## - NotASpot: opaque\n## - two words: opaque\n## -  depth: opaque\npub ls: (depth: U64 = 1) -> String\ntype P\nimpl P {\n## Read.\n## - self: the receiver\nf: (self: Self) -> Self,\n}";
     Namespace::parse("commands", source).unwrap();
     for namespace in ["prelude", "commands", "fs"] {
         let errors = Namespace::parse(
             namespace,
-            "## - missing: not a spot\nf: (depth: U64) -> String",
+            "##\n\n## - missing: not a spot\nf: (depth: U64) -> String",
         )
         .unwrap_err();
         assert_eq!(errors.len(), 1);
@@ -325,11 +325,17 @@ fn supplied_claim_blocks_are_validated_at_load() {
 
 #[test]
 fn spot_colon_needs_space_or_end() {
-    Namespace::parse("host", "## - https://example.com/manual\n## - missing:text\nf: Integer -> String").unwrap();
-    assert!(
-        Namespace::parse("host", "## - missing:\nf: Integer -> String")
-            .is_err()
-    );
+    Namespace::parse("host", "##\n\n## - https://example.com/manual\n## - missing:text\nf: Integer -> String").unwrap();
+    assert!(Namespace::parse(
+        "host",
+        "##\n\n## - missing:\nf: Integer -> String"
+    )
+    .is_err());
+}
+
+#[test]
+fn documented_examples_and_literal_markdown_do_not_declare_spots() {
+    Namespace::parse("host", "##\n\n## ```fipe\n## - missing: example text\n## ```\n## ~~~fipe test\n## - absent: example text\n## ~~~\n##     - literal: indented code\n## > - quoted: blockquote\n## - depth: Actual spot.\n##   More details.\n## -> Result.\nf: (depth: U64) -> String").unwrap();
 }
 
 #[test]

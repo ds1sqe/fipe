@@ -45,7 +45,7 @@ pub struct Sources<'a> {
     pub texts: &'a [&'a str],
     pub current: SourceId,
     pub origins: &'a [(resolve::Origin, SourceId)],
-    /// The current document's file-module stem when an import reaches it again.
+    /// Host-supplied file identity for `self.child` lookup and recursive imports.
     pub current_file: Option<&'a str>,
 }
 
@@ -205,16 +205,31 @@ pub fn analyze(
 ) -> Result<Snapshot, InputError> {
     sources.validate(files, options.limits)?;
     sources.location(&resolve::Origin::This, module.span)?;
-    let (resolved, _) = resolve::resolve_partial(module, declarations, files);
+    let (resolved, _) = resolve::resolve_partial_at(
+        module,
+        declarations,
+        files,
+        sources.current_file,
+    );
     let (typed, _) =
         crate::infer::infer_partial(module, &resolved, declarations, files);
     let mut diagnostics = Vec::new();
-    if let Err(errors) =
-        check::check(module, declarations, files, options.checking)
-    {
+    if let Err(errors) = check::check_at(
+        module,
+        declarations,
+        files,
+        options.checking,
+        sources.current_file,
+    ) {
         for error in &errors {
             let mut diagnostic = diagnostics::checked(error, sources)?;
-            diagnostics::imports(&mut diagnostic, module, files, sources)?;
+            diagnostics::imports(
+                &mut diagnostic,
+                module,
+                files,
+                declarations,
+                sources,
+            )?;
             diagnostics.push(diagnostic);
         }
     }

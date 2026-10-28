@@ -2281,10 +2281,6 @@
           "named": true
         },
         {
-          "type": "inner_doc",
-          "named": true
-        },
-        {
           "type": "instance",
           "named": true
         },
@@ -3185,6 +3181,56 @@
     "type": "import",
     "named": true,
     "fields": {
+      "alias": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "import_alias",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "name",
+            "named": true
+          },
+          {
+            "type": "upper_name",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "import_group",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "import_group",
+    "named": true,
+    "fields": {
+      "alias": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "import_alias",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": true,
         "required": true,
@@ -3199,12 +3245,12 @@
           }
         ]
       },
-      "version": {
+      "prefix": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
-            "type": "version",
+            "type": "import_prefix",
             "named": true
           }
         ]
@@ -5345,6 +5391,10 @@
     "named": false
   },
   {
+    "type": "as",
+    "named": false
+  },
+  {
     "type": "comment",
     "named": true,
     "extra": true
@@ -5378,7 +5428,11 @@
     "named": false
   },
   {
-    "type": "inner_doc",
+    "type": "import_alias",
+    "named": true
+  },
+  {
+    "type": "import_prefix",
     "named": true
   },
   {
@@ -5428,10 +5482,6 @@
   {
     "type": "use",
     "named": false
-  },
-  {
-    "type": "version",
-    "named": true
   },
   {
     "type": "where",

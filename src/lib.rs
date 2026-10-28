@@ -9,6 +9,7 @@ pub mod ast;
 pub mod check;
 pub mod compile;
 pub mod decl;
+pub mod documentation;
 pub mod embed;
 pub mod format;
 mod frame;

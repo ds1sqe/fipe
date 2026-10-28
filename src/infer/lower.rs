@@ -22,22 +22,35 @@ use alloc::{string::String, vec::Vec};
 
 /// Expand the existing declaration import spelling, without resolving a new type.
 fn declared_path(module: &Module, name: &Name) -> Vec<String> {
-    let first = name.segments[0].as_str();
     let mut path = name.segments.clone();
-    for entry in &module.entries {
-        if let Entry::Item(crate::ast::Item {
-            kind: ItemKind::Use { names, .. },
-            ..
-        }) = entry
-        {
-            if let Some(imported) = names.iter().find(|imported| {
-                imported.segments.last().is_some_and(|last| last == first)
-            }) {
-                path.clone_from(&imported.segments);
-                path.extend_from_slice(&name.segments[1..]);
-                break;
+    let imports: Vec<_> = module
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            if let Entry::Item(crate::ast::Item {
+                kind: ItemKind::Use { names },
+                ..
+            }) = entry
+            {
+                Some(names)
+            } else {
+                None
             }
-        }
+        })
+        .flatten()
+        .collect();
+    let mut limit = imports.len();
+    while let Some((index, imported)) = imports
+        .iter()
+        .enumerate()
+        .take(limit)
+        .rev()
+        .find(|(_, imported)| imported.local() == path[0])
+    {
+        let mut expanded = imported.segments.clone();
+        expanded.extend_from_slice(&path[1..]);
+        path = expanded;
+        limit = index;
     }
     path
 }
@@ -628,16 +641,24 @@ impl<'a> Infer<'a> {
         if self.declarations.get_module(&full).is_some() {
             return module_marker(&Origin::Host(full));
         }
-        if let Some((name, parents)) =
-            path.split_last().filter(|(_, parents)| !parents.is_empty())
-        {
-            let module = parents.join(".");
-            return if self.files.iter().any(|(stem, _)| *stem == module) {
-                Type::named(Origin::File(module), name, arguments)
-            } else if self.declarations.get_module(&module).is_some() {
-                Type::named(Origin::Host(module), name, arguments)
-            } else {
-                self.fresh()
+        let imported = module.entries.iter().any(|entry| {
+            matches!(entry,
+            Entry::Item(crate::ast::Item { kind: ItemKind::Use { names }, .. })
+                if names.iter().any(|import| import.local() == first))
+        });
+        if path.len() > 1 || imported {
+            return match crate::resolve::imported_type(
+                module,
+                self.declarations,
+                self.files,
+                origin,
+                name,
+            ) {
+                Some(Target::Type { origin, name }) => {
+                    Type::named(origin, &name, arguments)
+                }
+                Some(Target::Module(origin)) => module_marker(&origin),
+                _ => self.fresh(),
             };
         }
         let declarations = self.declarations;
@@ -1501,12 +1522,15 @@ impl<'a> Infer<'a> {
                 }
                 let (_, parents) = path.split_last()?;
                 let stem = parents.join(".");
-                self.files
-                    .iter()
-                    .find(|(file, module)| {
-                        *file == stem && module.resource_declarations()
+                let home = match origin {
+                    Origin::File(key) => Some(key.as_str()),
+                    _ => None,
+                };
+                crate::resolve::module_key(home, &stem).filter(|stem| {
+                    self.files.iter().any(|(file, module)| {
+                        file == stem && module.resource_declarations()
                     })
-                    .map(|_| stem)
+                })
             });
             if let Some(stem) = forbidden {
                 let at =

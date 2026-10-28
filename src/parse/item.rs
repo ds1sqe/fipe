@@ -1,8 +1,8 @@
 use super::{Context, Error, Expected, Parser};
 use crate::{
     ast::{
-        ExprId, ExprKind, Field, ImplMember, Item, ItemKind, Limit, Member,
-        TypeParameter,
+        ExprId, ExprKind, Field, ImplMember, ImportName, Item, ItemKind, Limit,
+        Member, Name, TypeParameter,
     },
     token::{Keyword, Kind, Symbol, Token},
 };
@@ -19,7 +19,7 @@ impl Parser {
     pub(super) fn item(&mut self, public: bool) -> Result<Item, Error> {
         let start = self.here().start;
         let kind = match self.peek() {
-            Kind::Kw(Keyword::Use) if !public => self.import()?,
+            Kind::Kw(Keyword::Use) => self.import()?,
             Kind::Kw(Keyword::Type) => self.type_item()?,
             Kind::Kw(Keyword::Impl) if !public => self.impl_item()?,
             _ => return Err(self.expected(Expected::Name)),
@@ -32,22 +32,84 @@ impl Parser {
         })
     }
 
-    /// `use x`, `use x.inc x.Point`, `use text 2`.
+    /// Import paths, optional aliases, or a flat square-bracket selection.
     fn import(&mut self) -> Result<ItemKind, Error> {
         self.bump();
         let mut names = Vec::new();
         loop {
-            names.push(self.name(false)?);
-            if !matches!(self.peek(), Kind::Name(_)) {
+            let prefix = match self.peek() {
+                Kind::Word(word) => {
+                    word.strip_suffix('.').and_then(crate::lex::name_parts)
+                }
+                _ => None,
+            };
+            if let Some(segments) = prefix {
+                let token = self.bump();
+                let prefix = Name {
+                    segments,
+                    span: crate::token::Span {
+                        start: token.span.start,
+                        end: token.span.end - 1,
+                    },
+                };
+                self.expect(Symbol::LBracket)?;
+                self.newlines();
+                if self.at(Symbol::RBracket) {
+                    return Err(self.expected(Expected::Name));
+                }
+                let selected = self.list(Symbol::RBracket, |parser| {
+                    parser.import_name(Some(&prefix))
+                })?;
+                if selected.is_empty() {
+                    return Err(self.expected(Expected::Name));
+                }
+                names.extend(selected);
+                if word(self.tokens.get(self.position), "as") {
+                    return Err(self.expected(Expected::LineEnd));
+                }
+            } else {
+                names.push(self.import_name(None)?);
+            }
+            if !matches!(self.peek(), Kind::Name(_) | Kind::Word(_)) {
                 break;
             }
         }
-        let version = if matches!(self.peek(), Kind::Int { .. }) {
-            Some(self.nonnegative()?.0)
+        if matches!(self.peek(), Kind::Int { .. }) {
+            return Err(self.expected(Expected::Name));
+        }
+        Ok(ItemKind::Use { names })
+    }
+
+    fn import_name(
+        &mut self,
+        prefix: Option<&Name>,
+    ) -> Result<ImportName, Error> {
+        let name = self.name(false)?;
+        let mut segments = Vec::new();
+        let mut parts = Vec::new();
+        for part in prefix.into_iter().chain(core::iter::once(&name)) {
+            let mut start = part.span.start;
+            for segment in &part.segments {
+                parts.push(crate::token::Span {
+                    start,
+                    end: start + segment.len(),
+                });
+                segments.push(segment.clone());
+                start += segment.len() + 1;
+            }
+        }
+        let alias = if word(self.tokens.get(self.position), "as") {
+            self.bump();
+            Some(self.name(true)?)
         } else {
             None
         };
-        Ok(ItemKind::Use { names, version })
+        Ok(ImportName {
+            segments,
+            span: name.span,
+            parts,
+            alias,
+        })
     }
 
     /// `name: type` with no value, at file level.

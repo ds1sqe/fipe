@@ -50,7 +50,6 @@ fn kind(kind: &Kind) -> Option<String> {
             Written::Text { raw: true, .. } => "raw_string".into(),
         },
         Kind::Doc(_) => "doc".into(),
-        Kind::InnerDoc(_) => "inner_doc".into(),
         Kind::Newline | Kind::Eof => return None,
     })
 }
@@ -71,17 +70,23 @@ fn expected(text: &str) -> Option<(Tokens, Spans)> {
 }
 
 /// The grammar's node kind as the crate's token kind: a postfix field
-/// name is a selector, the record pattern's rest a word, an import's
-/// version an integer and the root path the symbol `/`.
+/// name is a selector, the record pattern's rest a word, an import
+/// prefix a word, its contextual `as` a name and the root path `/`.
 fn token_kind(kind: &str, text: &str) -> String {
     match kind {
         "field_name" => "selector".into(),
-        "rest_pattern" => "word".into(),
-        "version" => "integer".into(),
+        "rest_pattern" | "import_prefix" => "word".into(),
+        "import_alias" => {
+            if text.starts_with(char::is_uppercase) {
+                "upper_name".into()
+            } else {
+                "name".into()
+            }
+        }
         "path" if text == "/" => "/".into(),
         // `where` is a name to the lexer, a word of the `type` item to
         // the parser.
-        "where" | "resource_modifier" => "name".into(),
+        "where" | "resource_modifier" | "as" => "name".into(),
         _ => kind.into(),
     }
 }
@@ -233,6 +238,8 @@ fn the_chapter_blocks_lex_as_the_crate_does() {
 /// The rows of 01-lexical.md, one source each, and the edges of each
 /// rule the grammar or the scanner implements.
 const CASES: &[&str] = &[
+    "pub use self.helper.[a as first,Point as Position]",
+    "use self.helper as h",
     // Boundaries and classification.
     "a+b x*2 my-file 2024-01-01 fs.Entry",
     "a.b a. a..b .size .a.b .5 ./x ../x / // /tmp/a+b",

@@ -697,7 +697,7 @@ mod declared_row_binding_probe {
             None,
             &cache,
             crate::check::Options::default(),
-            (usize::MAX, 0),
+            (usize::MAX, 0, None),
         );
         std::println!(
             "BINDER_CHECK required={required} diagnostics={:?}",

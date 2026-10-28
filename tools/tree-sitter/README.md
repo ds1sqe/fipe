@@ -100,7 +100,7 @@ Accepted by the grammar and rejected by the crate (proposed as
 legitimate; awaiting the language owner's acceptance):
 
 - no space before an argument: `Re"x"` parses;
-- a doc comment with no owner, and `##!` after an entry;
+- a doc comment with no owner inside a nested body (top-level ownership is checked);
 - `[ !x]` with a space is a list holding a negation, where the crate
   reads an outcome;
 - in a flag's value the `=` must touch the flag, but the value need not

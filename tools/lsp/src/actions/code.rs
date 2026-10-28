@@ -12,7 +12,7 @@ use fipe::lex::lex;
 use fipe::parse::parse_partial;
 
 use crate::analysis::Analysis;
-use crate::loader::{self, Host};
+use crate::loader::Host;
 
 /// One action: its title, the kind the protocol names, and the text
 /// edits as byte spans replaced by text.
@@ -45,7 +45,14 @@ pub fn actions(
         if message.starts_with("unknown name") {
             let name = analysis.text.get(span.0..span.1).unwrap_or_default();
             for module in exporters(analysis, host, path, name) {
-                actions.push(use_action(analysis, &module, name));
+                let action = use_action(analysis, &module, name);
+                let mut candidate = analysis.text.clone();
+                for ((start, end), replacement) in action.edits.iter().rev() {
+                    candidate.replace_range(*start..*end, replacement);
+                }
+                if check(&candidate) < analysis.diagnostics.len() {
+                    actions.push(action);
+                }
             }
         }
         if message.contains("cannot enter a text place") {
@@ -121,30 +128,42 @@ fn exporters(
     let Some(dir) = path.and_then(Path::parent) else {
         return found;
     };
-    let own = path
-        .and_then(Path::file_stem)
-        .and_then(|stem| stem.to_str());
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return found;
-    };
-    let mut siblings: Vec<_> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "fipe"))
-        .collect();
-    siblings.sort();
-    for sibling in siblings {
+    let mut candidates = Vec::new();
+    if let Some(path) = path {
+        for (directory, prefix) in
+            [(path.with_extension(""), "self."), (dir.to_path_buf(), "")]
+        {
+            let mut paths: Vec<_> = std::fs::read_dir(directory)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension().is_some_and(|ext| ext == "fipe")
+                })
+                .collect();
+            paths.sort();
+            candidates.extend(paths.into_iter().map(|path| (path, prefix)));
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (sibling, prefix) in candidates {
         let Some(stem) = sibling.file_stem().and_then(|stem| stem.to_str())
         else {
             continue;
         };
-        if Some(stem) == own || found.iter().any(|module| module == stem) {
+        let module_name = format!("{prefix}{stem}");
+        if path.is_some_and(|path| path == sibling)
+            || !seen.insert(module_name.clone())
+            || (prefix.is_empty()
+                && host.declarations.get_module(&module_name).is_some())
+        {
             continue;
         }
         let module = analysis
             .files
             .iter()
-            .find(|file| file.stem == stem)
+            .find(|file| file.path == sibling)
             .map(|file| file.module.clone())
             .or_else(|| {
                 std::fs::read_to_string(&sibling)
@@ -152,8 +171,8 @@ fn exporters(
                     .map(|text| parse_partial(lex(&text)))
             });
         let Some(module) = module else { continue };
-        if exports(&module).any(|export| export == name) {
-            found.push(String::from(stem));
+        if exports(&module).into_iter().any(|export| export == name) {
+            found.push(module_name);
         }
     }
     found
@@ -163,8 +182,18 @@ fn exporters(
 /// at its top.
 fn use_action(analysis: &Analysis, module: &str, name: &str) -> Action {
     let text = &analysis.text;
-    let at = loader::uses(&analysis.module)
-        .map(|(_, (_, end))| end)
+    let at = analysis
+        .module
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            if let Entry::Item(item) = entry {
+                matches!(item.kind, ItemKind::Use { .. })
+                    .then_some(item.span.end)
+            } else {
+                None
+            }
+        })
         .max()
         .map_or(0, |end| {
             text[end..].find('\n').map_or(text.len(), |i| end + i + 1)
@@ -271,25 +300,38 @@ fn unannotated(analysis: &Analysis) -> Vec<(String, (usize, usize), String)> {
 
 /// The names a module exports: its `pub` bindings, declarations and
 /// types.
-fn exports(module: &fipe::ast::Module) -> impl Iterator<Item = String> + '_ {
-    module.entries.iter().filter_map(|entry| match entry {
-        Entry::Line(id) => match &module.expr(*id)?.kind {
-            ExprKind::Bind {
-                public: true,
-                pattern,
-                ..
-            } => match &module.pattern(*pattern)?.kind {
-                PatternKind::Name(name) => Some(name.segments.join(".")),
-                _ => None,
+fn exports(module: &fipe::ast::Module) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in &module.entries {
+        match entry {
+            Entry::Item(item) if item.public => match &item.kind {
+                ItemKind::Use { names: imports } => names.extend(
+                    imports.iter().map(|name| String::from(name.local())),
+                ),
+                ItemKind::Type { name, .. }
+                | ItemKind::Declare { name, .. } => {
+                    names.push(name.segments.join("."));
+                }
+                ItemKind::Impl { .. } => {}
             },
-            _ => None,
-        },
-        Entry::Item(item) if item.public => match &item.kind {
-            ItemKind::Type { name, .. } | ItemKind::Declare { name, .. } => {
-                Some(name.segments.join("."))
+            Entry::Line(id) => {
+                if let Some(ExprKind::Bind {
+                    public, pattern, ..
+                }) = module.expr(*id).map(|expr| &expr.kind)
+                {
+                    if let Some(PatternKind::Name(name)) =
+                        module.pattern(*pattern).map(|pattern| &pattern.kind)
+                    {
+                        let name = name.segments.join(".");
+                        names.retain(|known| known != &name);
+                        if *public {
+                            names.push(name);
+                        }
+                    }
+                }
             }
-            _ => None,
-        },
-        Entry::Item(_) => None,
-    })
+            Entry::Item(_) => {}
+        }
+    }
+    names
 }

@@ -965,7 +965,7 @@ fn documentation_follows_resolved_owners_and_shadowing() {
     let outcome = session.line("use documented.f");
     assert!(matches!(outcome, Outcome::Request(Request::File { .. })));
     let report = done(session.reply(Reply::File(Some(
-        "## Imported\npub f: Integer -> Integer = x => x".into(),
+        "##\n\n## Imported\npub f: Integer -> Integer = x => x".into(),
     ))));
     assert_eq!(report.diagnostics, []);
     let report = done(session.query("f"));
@@ -973,6 +973,26 @@ fn documentation_follows_resolved_owners_and_shadowing() {
         panic!()
     };
     assert_eq!(session.documentation(&report, id), Some("Imported"));
+}
+
+#[test]
+fn documentation_locations_follow_the_session_source_offset() {
+    let mut session = Session::new(host());
+    ok(&mut session, "seed = 1");
+    let report = ok(&mut session, "## Résumé [`seed`].\r\nx = 2");
+    let fipe::ast::Entry::Line(id) = report.entries()[0] else {
+        panic!()
+    };
+    let fipe::ast::ExprKind::Bind {
+        doc: Some(text), ..
+    } = &report.module.as_ref().unwrap().expr(id).unwrap().kind
+    else {
+        panic!()
+    };
+    let link = &fipe::documentation::parse(text).links[0];
+    let location = text.source_span(link.span).unwrap();
+    assert!(location.start >= report.offset);
+    assert_eq!(&session.source()[location.start..location.end], "[`seed`]");
 }
 
 #[test]
@@ -1014,10 +1034,10 @@ fn an_unwritten_static_claim_names_the_missing_claim() {
 
 #[test]
 fn the_mutually_claimed_example_checks_as_one_session_unit() {
+    let source = include_str!("../Documentation/examples/03-types.fipe");
     let mut session = Session::new(host());
-    let report = done(
-        session.line(include_str!("../Documentation/examples/03-types.fipe")),
-    );
+    // Interactive input omits the file's empty module-documentation block.
+    let report = done(session.line(&source.replacen("##\n\n", "", 1)));
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
 
@@ -5699,4 +5719,87 @@ fn owned_guarded_partial_keeps_unfixed_session_meanings_and_budget_boundaries()
 fn owned_guarded_partial_resolves_fixed_session_meanings_and_budget_boundaries()
 {
     owned_session_partial_case(true);
+}
+
+#[test]
+fn accepted_module_aliases_do_not_request_alias_named_files() {
+    let mut session = Session::new(host());
+    assert!(
+        matches!(session.line("use original as alias"), Outcome::Request(Request::File { stem }) if stem == "original")
+    );
+    let report = done(session.reply(Reply::File(Some("pub n = 7".into()))));
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    ok(&mut session, "use alias.n");
+    ok(&mut session, "n");
+    let shadow = ok(&mut session, "alias = 1").accepted.unwrap();
+    let report = done(session.line("use alias.n"));
+    assert!(!report.diagnostics.is_empty());
+    assert!(session.withdraw(shadow).is_some());
+    ok(&mut session, "use alias.n");
+}
+
+#[test]
+fn an_alias_import_does_not_initialize_a_cached_unrelated_query_module() {
+    let mut declarations = host();
+    declarations
+        .module("counter", "pub bump: Integer -> Integer")
+        .unwrap();
+    let mut session = Session::new(declarations);
+    assert!(
+        matches!(session.query("use alias"), Outcome::Request(Request::File { stem }) if stem == "alias")
+    );
+    let report =
+        done(session.reply(Reply::File(Some("pub n = counter.bump 0".into()))));
+    assert!(report.diagnostics.is_empty());
+    assert!(
+        matches!(session.line("use original as alias"), Outcome::Request(Request::File { stem }) if stem == "original")
+    );
+    let report = done(session.reply(Reply::File(Some("pub n = 7".into()))));
+    assert!(report.diagnostics.is_empty());
+    let mut machine = Machine::new(Some(10_000));
+    assert!(matches!(
+        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        Outcome::Done(Ok(_))
+    ));
+    let report = ok(&mut session, "use alias.n\nn");
+    assert!(matches!(
+        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        Outcome::Done(Ok(Value::Int(7)))
+    ));
+}
+
+#[test]
+fn companion_module_requests_repeat_at_each_depth() {
+    let mut session = Session::new(Declarations::new());
+    assert!(
+        matches!(session.line("use feature"), Outcome::Request(Request::File { stem }) if stem == "feature")
+    );
+    assert!(
+        matches!(session.reply(Reply::File(Some("pub use self.helper".into()))), Outcome::Request(Request::File { stem }) if stem == "feature.helper")
+    );
+    assert!(
+        matches!(session.reply(Reply::File(Some("pub use self.detail".into()))), Outcome::Request(Request::File { stem }) if stem == "feature.helper.detail")
+    );
+    let report = done(session.reply(Reply::File(Some("pub x = 7".into()))));
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let mut machine = Machine::new(Some(10_000));
+    assert!(matches!(
+        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        Outcome::Done(Ok(_))
+    ));
+    let report = ok(&mut session, "feature.helper.detail.x");
+    assert!(matches!(
+        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        Outcome::Done(Ok(Value::Int(7)))
+    ));
+}
+
+#[test]
+fn anonymous_session_has_no_implicit_self_module() {
+    let mut session = Session::new(Declarations::new());
+    for source in ["use self.helper", "use self"] {
+        let report = done(session.line(source));
+        assert!(!report.diagnostics.is_empty());
+        assert!(report.accepted.is_none());
+    }
 }

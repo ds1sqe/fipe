@@ -745,3 +745,44 @@ fn a_closed_output_pipe_is_a_failed_adapter() {
     assert!(output.is_empty());
     assert!(error.starts_with("fipe-dap: "), "{error}");
 }
+
+#[test]
+fn aliased_imports_ignore_an_unrelated_alias_named_source() {
+    let directory =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("alias-roots");
+    std::fs::create_dir_all(&directory).unwrap();
+    let program = directory.join("main.fipe");
+    std::fs::write(&program, "use original as alias\nuse alias.n\nn").unwrap();
+    std::fs::write(directory.join("original.fipe"), "pub n = 7").unwrap();
+    std::fs::write(directory.join("alias.fipe"), "this is invalid = = =")
+        .unwrap();
+    let sent = launch(
+        json!({ "program": program, "cwd": directory, "budget": 10_000 }),
+    );
+    for message in sent.iter().filter(|message| message["type"] == "response") {
+        assert_eq!(message["success"], true, "{message}");
+    }
+    assert_eq!(outputs(&sent, "stdout").concat(), "7\n");
+}
+
+#[test]
+fn companion_directories_run_through_the_debugger() {
+    let directory =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("companion-roots");
+    std::fs::create_dir_all(directory.join("main/feature")).unwrap();
+    let program = directory.join("main.fipe");
+    std::fs::write(&program, "use self.feature\nfeature.helper.x").unwrap();
+    std::fs::write(directory.join("main/feature.fipe"), "pub use self.helper")
+        .unwrap();
+    std::fs::write(directory.join("main/feature/helper.fipe"), "pub x = 7")
+        .unwrap();
+    std::fs::write(directory.join("feature.fipe"), "this is invalid = = =")
+        .unwrap();
+    let sent = launch(
+        json!({ "program": program, "cwd": directory, "budget": 10_000 }),
+    );
+    for message in sent.iter().filter(|message| message["type"] == "response") {
+        assert_eq!(message["success"], true, "{message}");
+    }
+    assert_eq!(outputs(&sent, "stdout").concat(), "7\n");
+}

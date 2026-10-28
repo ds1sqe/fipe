@@ -8,7 +8,7 @@ use fipe::ast::{ExprKind, Module, Node};
 use fipe::infer::infer_partial;
 use fipe::lex::lex;
 use fipe::parse::parse_partial;
-use fipe::resolve::{resolve_partial, Origin, Resolved, Target};
+use fipe::resolve::{resolve_partial_at, Origin, Resolved, Target};
 use fipe::typed::Typed;
 use fipe::types::Scheme;
 
@@ -41,6 +41,7 @@ pub(crate) struct RenderedDiagnostic {
 
 /// A document analysed against the host and the files it uses.
 pub struct Analysis {
+    pub(crate) path: Option<PathBuf>,
     pub text: String,
     pub module: Module,
     pub files: Vec<File>,
@@ -66,9 +67,8 @@ impl Analysis {
         open: &dyn Fn(&Path) -> Option<String>,
     ) -> Self {
         let module = parse_partial(lex(text));
-        let dir = path.and_then(Path::parent).map(PathBuf::from);
-        let files = dir.map_or_else(Vec::new, |dir| {
-            loader::files(&dir, &module, &host.declarations, open)
+        let files = path.map_or_else(Vec::new, |path| {
+            loader::files(path, &module, &host.declarations, open)
         });
         let pairs: Vec<(String, Module)> = files
             .iter()
@@ -80,6 +80,7 @@ impl Analysis {
         let (snapshot, diagnostic_sources) =
             snapshot(&module, text, &files, &pairs, host, stem);
         let mut analysis = Self {
+            path: path.map(Path::to_path_buf),
             text: String::from(text),
             module,
             files,
@@ -115,6 +116,7 @@ impl Analysis {
                 additional: Vec::new(),
             });
         }
+        diagnostics.extend(self.read_diagnostics(stem));
         let mut here = Vec::new();
         let mut files: Vec<(usize, RenderedDiagnostic)> = Vec::new();
         for (common, diagnostic) in self.common.iter().enumerate() {
@@ -183,6 +185,40 @@ impl Analysis {
         diagnostics
     }
 
+    /// Read failures belong to the selected import, without trying another file.
+    fn read_diagnostics(
+        &mut self,
+        stem: Option<&str>,
+    ) -> Vec<((usize, usize), String)> {
+        let mut diagnostics = Vec::new();
+        for file in &self.files {
+            if let Some(error) = &file.read_error {
+                let span = fipe::resolve::imported_modules(&self.module)
+                    .into_iter()
+                    .find_map(|(root, span)| {
+                        fipe::resolve::module_key(stem, &root)
+                            .iter()
+                            .any(|key| {
+                                file.stem == *key
+                                    || file.stem.starts_with(&format!("{key}."))
+                            })
+                            .then_some((span.start, span.end))
+                    })
+                    .unwrap_or((0, 0));
+                let message =
+                    format!("{}: cannot read: {error}", file.path.display());
+                diagnostics.push((span, message.clone()));
+                self.rendered.push(RenderedDiagnostic {
+                    span,
+                    message,
+                    common: None,
+                    additional: Vec::new(),
+                });
+            }
+        }
+        diagnostics
+    }
+
     fn imported_diagnostic(
         &self,
         file: usize,
@@ -204,8 +240,13 @@ impl Analysis {
         RenderedDiagnostic {
             span: at,
             message: format!(
-                "in {}.fipe, line {line}: {}",
-                file.stem, diagnostic.message
+                "in {}, line {line}: {}",
+                if file.stem.contains('.') {
+                    file.path.display().to_string()
+                } else {
+                    format!("{}.fipe", file.stem)
+                },
+                diagnostic.message
             ),
             common: Some(common),
             additional: Vec::new(),
@@ -227,17 +268,39 @@ impl Analysis {
     /// name is there: a cursor just after a name is on the name.
     #[must_use]
     pub fn on_name(&self, offset: usize) -> usize {
+        if let Some(link) = self.documentation_link_at(offset) {
+            return self
+                .resolved
+                .references
+                .iter()
+                .find(|reference| {
+                    link.name_span.start <= reference.span.start
+                        && reference.span.end <= link.name_span.end
+                        && reference.span.start <= offset
+                        && offset <= reference.span.end
+                })
+                .map_or(offset, |reference| reference.span.start);
+        }
         name_at(&self.text, offset).map_or(offset, |(start, _)| start)
+    }
+
+    /// A real documentation symbol link at an original source offset.
+    #[must_use]
+    pub fn documentation_link_at(
+        &self,
+        offset: usize,
+    ) -> Option<&fipe::resolve::DocumentationLink> {
+        self.resolved
+            .documentation_links
+            .iter()
+            .find(|link| link.span.start <= offset && offset < link.span.end)
     }
 
     /// Whether `name` is written in the document as a name or the
     /// first segment of one.
     #[must_use]
     pub fn mentions(&self, name: &str) -> bool {
-        lex(&self.text).tokens.iter().any(|token| {
-            matches!(&token.kind, fipe::token::Kind::Name(segments)
-                if segments.first().is_some_and(|first| first == name))
-        })
+        crate::actions::rename::mentions(&self.text, name)
     }
 
     /// The node under byte `offset` and what it names.
@@ -260,7 +323,13 @@ impl Analysis {
             span.start <= offset && offset <= span.end
         };
         self.resolved.imports.iter().find_map(|import| {
-            if within(import.module_span) {
+            if import.alias_span.is_some_and(within) {
+                Some(if import.targets.is_empty() {
+                    vec![Target::Module(import.module.clone())]
+                } else {
+                    import.targets.clone()
+                })
+            } else if import.module_spans.iter().copied().any(within) {
                 Some(vec![Target::Module(import.module.clone())])
             } else if import.name_span.is_some_and(within)
                 && !import.targets.is_empty()
@@ -276,6 +345,18 @@ impl Analysis {
     /// segment's targets.
     #[must_use]
     pub fn targets_at(&self, offset: usize) -> Vec<Target> {
+        if let Some(link) = self.documentation_link_at(offset) {
+            return self
+                .reference_at(offset)
+                .map(|reference| reference.target.clone())
+                .or_else(|| {
+                    link.target.clone().filter(|target| {
+                        !matches!(target, Target::Members { .. })
+                    })
+                })
+                .into_iter()
+                .collect();
+        }
         self.target_at(offset).map_or_else(
             || self.import_at(offset).unwrap_or_default(),
             |(_, target)| vec![target],
@@ -351,7 +432,13 @@ impl Analysis {
     /// The resolution of file module `index`, as a used module.
     fn file_resolved(&self, host: &Host, index: usize) -> Resolved {
         let module = &self.files[index].module;
-        resolve_partial(module, &host.declarations, &self.pairs).0
+        resolve_partial_at(
+            module,
+            &host.declarations,
+            &self.pairs,
+            Some(&self.files[index].stem),
+        )
+        .0
     }
 
     /// The names file module `index` exports.
@@ -373,9 +460,15 @@ impl Analysis {
         match target {
             Target::TypeMember { ty, member } => {
                 return match ty.as_ref() {
-                    Target::Type { name, .. } => {
-                        self.member_sites(host, name, member)
-                    }
+                    Target::Type { origin, name } => self
+                        .source_module(host, origin)
+                        .map(|(module, text, source)| {
+                            member_spans(module, text, name, member)
+                                .into_iter()
+                                .map(|span| (source.clone(), span))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     _ => Vec::new(),
                 };
             }
@@ -439,6 +532,31 @@ impl Analysis {
         }
     }
 
+    fn source_module<'a>(
+        &'a self,
+        host: &'a Host,
+        origin: &Origin,
+    ) -> Option<(&'a Module, &'a str, Source)> {
+        match origin {
+            Origin::This => Some((&self.module, &self.text, Source::This)),
+            Origin::File(stem) => {
+                let index = self.file_index(stem)?;
+                let file = &self.files[index];
+                Some((&file.module, &file.text, Source::File(index)))
+            }
+            Origin::Prelude | Origin::Host(_) | Origin::Commands => {
+                let (namespace, source) = namespace(host, origin)?;
+                let text = match &source {
+                    Source::Prelude => fipe::decl::prelude_source(),
+                    Source::Host(name) => host.source(name)?.1,
+                    _ => return None,
+                };
+                Some((&namespace.module, text, source))
+            }
+            Origin::Line(_) => None,
+        }
+    }
+
     /// Every use of `target` in the document and the file modules it
     /// uses, and its definition when `declaration` is set.
     #[must_use]
@@ -461,6 +579,12 @@ impl Analysis {
         for span in import_spans(&self.resolved, target) {
             found.push((Source::This, span));
         }
+        found.extend(
+            self.resolved
+                .documentation_uses(target)
+                .into_iter()
+                .map(|span| (Source::This, (span.start, span.end))),
+        );
         // A file module sees a target of its own as `This`, and one of
         // another file module by that module's stem.
         let file_module = matches!(target, Target::Module(Origin::File(_)));
@@ -488,12 +612,89 @@ impl Analysis {
                 for span in import_spans(&resolved, &local) {
                     found.push((Source::File(index), span));
                 }
+                let mut documentation = resolved.documentation_uses(&local);
+                if let Some(own) = &own {
+                    documentation.extend(resolved.documentation_uses(own));
+                }
+                found.extend(
+                    documentation.into_iter().map(|span| {
+                        (Source::File(index), (span.start, span.end))
+                    }),
+                );
             }
         }
         if declaration {
             for located in self.definition(host, target) {
                 if !found.contains(&located) {
                     found.push(located);
+                }
+            }
+        }
+        found
+    }
+
+    /// The exact name segment at the cursor, including an explicit alias.
+    #[must_use]
+    pub fn reference_at(
+        &self,
+        offset: usize,
+    ) -> Option<&fipe::resolve::Reference> {
+        let offset = self.on_name(offset);
+        self.resolved.references.iter().find(|reference| {
+            reference.span.start <= offset && offset < reference.span.end
+        })
+    }
+
+    /// Rename locations across the current document and its loaded modules.
+    #[must_use]
+    pub fn rename_references(
+        &self,
+        host: &Host,
+        symbol: &crate::actions::rename::Symbol,
+    ) -> Vec<Located> {
+        use crate::actions::rename::{self, Symbol};
+        let mut found: Vec<_> = rename::sites(&self.resolved, symbol)
+            .into_iter()
+            .map(|span| (Source::This, span))
+            .collect();
+        let defined_in = match symbol {
+            Symbol::Target(target) => origin(target).and_then(|origin| {
+                if let Origin::File(key) = origin {
+                    self.file_index(key)
+                } else {
+                    None
+                }
+            }),
+            Symbol::Alias(alias) => {
+                if let Origin::File(key) = &alias.origin {
+                    self.file_index(key)
+                } else {
+                    None
+                }
+            }
+        };
+        for (index, _) in self
+            .files
+            .iter()
+            .enumerate()
+            .filter(|_| defined_in.is_some())
+        {
+            let local = if Some(index) == defined_in {
+                symbol.with_origin(Origin::This)
+            } else {
+                symbol.clone()
+            };
+            let resolved = self.file_resolved(host, index);
+            found.extend(
+                rename::sites(&resolved, &local)
+                    .into_iter()
+                    .map(|span| (Source::File(index), span)),
+            );
+        }
+        if let Symbol::Target(target) = symbol {
+            for place in self.definition(host, target) {
+                if !found.contains(&place) {
+                    found.push(place);
                 }
             }
         }
@@ -517,7 +718,7 @@ impl Analysis {
     #[must_use]
     pub fn hover(&self, host: &Host, offset: usize) -> Option<String> {
         if let Some(start) = self.item_name_at(offset) {
-            return Some(doc_and_lines(&self.text, start));
+            return Some(doc_and_lines(&self.module, &self.text, start));
         }
         if self.module.at(offset).is_none() {
             return self.import_hover(host, offset);
@@ -694,7 +895,16 @@ impl Analysis {
         let target = self.import_at(offset)?.into_iter().next()?;
         match &target {
             Target::Module(Origin::File(stem)) => {
-                Some(format!("module {stem}: {stem}.fipe"))
+                self.file_index(stem).map(|index| {
+                    format!(
+                        "module {stem}: {}",
+                        if stem.contains('.') {
+                            self.files[index].path.display().to_string()
+                        } else {
+                            format!("{stem}.fipe")
+                        }
+                    )
+                })
             }
             Target::Module(Origin::Host(name)) => {
                 Some(format!("host module {name}"))
@@ -710,7 +920,11 @@ impl Analysis {
                     else {
                         return None;
                     };
-                    Some(doc_and_lines(&self.files[index].text, start))
+                    Some(doc_and_lines(
+                        &self.files[index].module,
+                        &self.files[index].text,
+                        start,
+                    ))
                 }
                 _ => None,
             },
@@ -837,26 +1051,34 @@ fn declaration_text(
         Source::Host(name) => host.source(&name)?.1,
         _ => return None,
     };
-    Some(doc_and_lines(text, start))
+    let (namespace, _) = namespace(host, origin)?;
+    Some(doc_and_lines(&namespace.module, text, start))
 }
 
 /// The doc lines above the line holding byte `start` of `text`, that
 /// line, and the lines a trailing `->` continues it onto.
-fn doc_and_lines(text: &str, start: usize) -> String {
+fn doc_and_lines(module: &Module, text: &str, start: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
         return String::new();
     }
     let line = text[..start.min(text.len())].matches('\n').count();
-    let mut first = line;
-    while first > 0 && lines[first - 1].trim_start().starts_with("##") {
-        first -= 1;
+    let mut output = String::new();
+    if let Some(doc) = module.documentation_at(start) {
+        for line in doc.lines() {
+            output.push_str("## ");
+            output.push_str(line);
+            output.push('\n');
+        }
     }
     let mut last = line;
     while last + 1 < lines.len() && lines[last].trim_end().ends_with("->") {
         last += 1;
     }
-    lines[first..=last.min(lines.len().saturating_sub(1))].join("\n")
+    output.push_str(
+        &lines[line..=last.min(lines.len().saturating_sub(1))].join("\n"),
+    );
+    output
 }
 
 /// The span of the name segment of `text` under byte `offset`, by the
@@ -1022,7 +1244,8 @@ fn snapshot(
     )
     .unwrap_or_else(|error| {
         // A source-catalog failure is visible, never an empty successful check.
-        let (resolved, _) = resolve_partial(module, &host.declarations, pairs);
+        let (resolved, _) =
+            resolve_partial_at(module, &host.declarations, pairs, stem);
         let (typed, _) =
             infer_partial(module, &resolved, &host.declarations, pairs);
         fipe::analysis::Snapshot {

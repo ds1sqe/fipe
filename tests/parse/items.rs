@@ -98,30 +98,27 @@ fn declaration_forms_carry_parameters_constraints_and_types() {
 }
 
 #[test]
-fn imports_take_names_and_a_version() {
-    let input = "use fs\nuse text 2\nuse x.inc x.Point";
-    let parsed = module(input);
-    let [Entry::Item(fs), Entry::Item(text), Entry::Item(names)] =
-        parsed.entries.as_slice()
+fn imports_take_names_without_numeric_versions() {
+    let parsed = module("use fs\nuse x.inc x.Point");
+    let [Entry::Item(fs), Entry::Item(import)] = parsed.entries.as_slice()
     else {
         panic!()
     };
     assert!(
-        matches!(&fs.kind, ItemKind::Use { names, version: None } if names[0].segments == ["fs"])
+        matches!(&fs.kind, ItemKind::Use { names } if names[0].segments == ["fs"])
     );
-    assert!(
-        matches!(&text.kind, ItemKind::Use { names, version: Some(v) } if names.len() == 1 && v.to_u64() == Some(2))
-    );
-    let ItemKind::Use {
-        names,
-        version: None,
-    } = &names.kind
-    else {
+    let ItemKind::Use { names } = &import.kind else {
         panic!()
     };
     assert_eq!(names[0].segments, ["x", "inc"]);
     assert_eq!(names[1].segments, ["x", "Point"]);
     assert!(!fs.public);
+    for source in ["use text 2", "use text 0x2", "use text -1"] {
+        assert!(
+            fipe::parse::parse(fipe::lex::lex(source)).is_err(),
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -655,6 +652,83 @@ fn resource_header_parts_stay_visible_to_contextual_admission() {
         assert_eq!(
             (base.is_some(), members.is_some(), !limits.is_empty()),
             expected
+        );
+    }
+}
+
+#[test]
+fn grouped_imports_and_aliases_keep_each_written_segment() {
+    let source =
+        "pub use abc.[a, sub.b as chosen, Point as Position,] other as renamed";
+    let parsed = module(source);
+    let [Entry::Item(item)] = parsed.entries.as_slice() else {
+        panic!()
+    };
+    assert!(item.public);
+    let ItemKind::Use { names } = &item.kind else {
+        panic!()
+    };
+    assert_eq!(
+        names
+            .iter()
+            .map(fipe::ast::ImportName::local)
+            .collect::<Vec<_>>(),
+        ["a", "chosen", "Position", "renamed"]
+    );
+    assert_eq!(names[1].segments, ["abc", "sub", "b"]);
+    for name in names {
+        for (part, spelling) in name.parts.iter().zip(&name.segments) {
+            assert_eq!(
+                Source::new(source).slice(*part),
+                Some(spelling.as_str())
+            );
+        }
+        assert_eq!(
+            Source::new(source).slice(name.binding_span()),
+            Some(name.local())
+        );
+    }
+    module("use abc.[\n a,\n b,\n]");
+    for source in [
+        "use abc.[]",
+        "use abc.[\n]",
+        "use abc.[a b]",
+        "use abc.[a,,b]",
+        "use abc.[a] as x",
+        "use abc.[sub.[x]]",
+        "use abc as x.y",
+        "use abc as",
+    ] {
+        assert!(
+            fipe::parse::parse(fipe::lex::lex(source)).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn explicit_child_imports_keep_the_prefix_and_each_selected_span() {
+    let input = "pub use self.helper.[a as first,Point]";
+    let parsed = module(input);
+    let Entry::Item(item) = &parsed.entries[0] else {
+        panic!()
+    };
+    assert!(item.public);
+    let ItemKind::Use { names } = &item.kind else {
+        panic!()
+    };
+    assert_eq!(names[0].segments, ["self", "helper", "a"]);
+    assert_eq!(names[0].local(), "first");
+    assert_eq!(names[1].segments, ["self", "helper", "Point"]);
+    for name in names {
+        for (part, segment) in name.parts.iter().zip(&name.segments) {
+            assert_eq!(&input[part.start..part.end], segment);
+        }
+    }
+    for input in ["use .helper", "use self..helper"] {
+        assert!(
+            fipe::parse::parse(fipe::lex::lex(input)).is_err(),
+            "{input}"
         );
     }
 }

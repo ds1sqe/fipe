@@ -4,8 +4,9 @@
 
 use crate::{
     ast::{
-        Arm, Entry, ExprId, ExprKind, ImplMember, ItemKind, Literal, Member,
-        Module, Name, PatternId, PatternKind, TypeId, TypeKind,
+        Arm, Entry, ExprId, ExprKind, ImplMember, ImportName, ItemKind,
+        Literal, Member, Module, Name, PatternId, PatternKind, TypeId,
+        TypeKind,
     },
     decl::{Declarations, Kind, Namespace},
     frame::Frame,
@@ -18,7 +19,12 @@ use alloc::{
     vec::Vec,
 };
 
+mod documentation;
+mod imports;
+mod references;
 mod unchecked;
+pub(crate) use imports::imported_modules_in;
+pub use imports::{imported_modules, module_key};
 
 pub use unchecked::Unchecked;
 pub(crate) use unchecked::{bytes, scan};
@@ -84,6 +90,10 @@ pub enum Target {
 /// A module with every name bound; targets are indexed like the arenas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
+    /// Documentation links and their separate, non-program diagnostics.
+    pub documentation_links: Vec<DocumentationLink>,
+    /// Exact name segments and their source binding, independent of runtime identity.
+    pub references: Vec<Reference>,
     expressions: Vec<Option<Target>>,
     patterns: Vec<Option<Target>>,
     types: Vec<Option<Target>>,
@@ -94,6 +104,47 @@ pub struct Resolved {
     /// What the module defines at its top level, in order: a later
     /// definition of a name shadows an earlier one.
     pub(crate) definitions: Vec<Definition>,
+}
+
+/// A documentation symbol link in original source coordinates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentationLink {
+    pub span: Span,
+    pub name_span: Span,
+    pub target: Option<Target>,
+    /// Link failures never become program resolution errors.
+    pub errors: Vec<Error>,
+}
+
+/// An explicit import alias, identified by its owner and declaration site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alias {
+    pub origin: Origin,
+    pub site: Span,
+}
+
+/// One source name segment. An alias retains the target's runtime identity,
+/// while `alias` distinguishes the name that an editor can rename.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    pub span: Span,
+    pub target: Target,
+    pub alias: Option<Alias>,
+}
+
+#[derive(Clone)]
+struct Binding {
+    target: Target,
+    alias: Option<Alias>,
+}
+
+impl Binding {
+    const fn direct(target: Target) -> Self {
+        Self {
+            target,
+            alias: None,
+        }
+    }
 }
 
 /// A top-level name a module defines, in the type namespace or not.
@@ -193,19 +244,25 @@ fn names(found: &Target, target: &Target) -> bool {
 /// One `use` path: its module prefix and optional imported export.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Import {
+    /// Original dependency before following public child-module bindings.
+    pub root: Origin,
     /// The used module.
     pub module: Origin,
     /// The span of the module path, including any submodules.
     pub module_span: Span,
+    /// Exact module segments, which may be separated by a selection group.
+    pub module_spans: Vec<Span>,
     /// The span of the imported name's segment, for `use m.name`.
     pub name_span: Option<Span>,
+    /// The alias spelling, when the import introduces a different local name.
+    pub alias_span: Option<Span>,
     /// What the imported name names in each namespace it is exported
     /// in (a type and its constructor share a name); empty for
     /// `use m`, or when `m` does not export it.
     pub targets: Vec<Target>,
 }
 
-/// A `pub` type or binding of the module.
+/// A public type, binding or imported name of the module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Export {
     pub name: String,
@@ -336,9 +393,31 @@ pub(crate) fn resolve_in(
     files: &[(String, Module)],
     frame: Option<&Frame>,
 ) -> (Resolved, Vec<Error>) {
+    resolve_in_at(module, declarations, files, frame, None)
+}
+
+pub(crate) fn resolve_in_at<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    files: &'a [(String, Module)],
+    frame: Option<&'a Frame>,
+    home: Option<&'a str>,
+) -> (Resolved, Vec<Error>) {
     let mut resolver = Resolver::new(module, declarations, files);
     resolver.frame_in = frame;
+    resolver.lookup_home = home;
     resolver.run()
+}
+
+/// Partial resolution with a Host-supplied identity for the current file.
+#[must_use]
+pub fn resolve_partial_at(
+    module: &Module,
+    declarations: &Declarations,
+    files: &[(String, Module)],
+    home: Option<&str>,
+) -> (Resolved, Vec<Error>) {
+    resolve_in_at(module, declarations, files, None, home)
 }
 
 /// [`resolve_partial`] of the file module `stem` among `files`, as a
@@ -353,6 +432,36 @@ pub(crate) fn resolve_used(
     let mut resolver = Resolver::new(module, declarations, files);
     resolver.own = Some(stem);
     resolver.run()
+}
+
+/// Resolve a declared type through the same imports and public namespaces.
+pub(crate) fn imported_type(
+    module: &Module,
+    declarations: &Declarations,
+    files: &[(String, Module)],
+    home: &Origin,
+    name: &Name,
+) -> Option<Target> {
+    let mut resolver = Resolver::new(module, declarations, files);
+    resolver.namespace_roots =
+        matches!(home, Origin::Prelude | Origin::Commands | Origin::Host(_));
+    if let Origin::File(key) = home {
+        resolver.own = Some(key);
+    }
+    resolver.collect();
+    for entry in &module.entries {
+        if let Entry::Item(crate::ast::Item {
+            kind: ItemKind::Use { names },
+            public,
+            ..
+        }) = entry
+        {
+            for name in names {
+                resolver.import(name, *public);
+            }
+        }
+    }
+    resolver.type_name(name)
 }
 
 impl Resolver<'_> {
@@ -383,6 +492,9 @@ impl Resolver<'_> {
         }));
         self.resolved.definitions = definitions;
         self.export_bindings();
+        self.resolved
+            .documentation_links
+            .sort_by_key(|link| link.span.start);
         (self.resolved, self.errors)
     }
 
@@ -431,6 +543,7 @@ impl Resolver<'_> {
         let mut finals: Vec<_> = finals.into_iter().collect();
         finals.sort_unstable_by_key(|(_, (index, _, _))| *index);
         for (name, (_, public, span)) in finals {
+            self.resolved.exports.retain(|export| export.name != name);
             if public {
                 self.resolved.exports.push(Export {
                     target: Target::Value {
@@ -452,6 +565,7 @@ fn declared_resolver<'a>(
     owner: Option<&str>,
 ) -> Resolver<'a> {
     let mut resolver = Resolver::new(module, declarations, &[]);
+    resolver.namespace_roots = true;
     resolver.self_type = owner.map(String::from);
     if let Some(owner) = owner {
         resolver.parameters = module
@@ -522,11 +636,12 @@ fn declared_resolver<'a>(
     for entry in &module.entries {
         if let Entry::Item(crate::ast::Item {
             kind: ItemKind::Use { names, .. },
+            public,
             ..
         }) = entry
         {
             for name in names {
-                resolver.import(name);
+                resolver.import(name, *public);
             }
         }
     }
@@ -561,7 +676,13 @@ pub(crate) fn resolve_declared_source(
                     })
                     .cloned()
                     .collect();
-                resolver.walk_impl(*target, *claim, &bodies, true);
+                resolver.walk_impl(
+                    *target,
+                    *claim,
+                    &bodies,
+                    true,
+                    item.doc.as_ref(),
+                );
                 item.span
             }
             Entry::Line(id) => {
@@ -580,6 +701,7 @@ pub(crate) fn resolve_declared_source(
         };
         errors.push((span, resolver.errors.split_off(before)));
     }
+    resolver.documentation_declarations();
     (resolver.resolved, errors)
 }
 
@@ -668,6 +790,7 @@ enum Position {
 
 /// One module-frame entry, with its definition site for duplicates.
 struct Defined {
+    alias: Option<Alias>,
     name: String,
     space: Space,
     target: Target,
@@ -688,6 +811,7 @@ struct Resolver<'a> {
     top: Vec<(String, Target)>,
     /// The stem of a used module being checked as one.
     own: Option<&'a str>,
+    lookup_home: Option<&'a str>,
     /// Checking a whole unit: the file modules its `use` lines reach are
     /// checked as used modules, reported at those lines.
     unit: bool,
@@ -706,6 +830,9 @@ struct Resolver<'a> {
     declaring: Option<Span>,
     errors: Vec<Error>,
     error_sites: alloc::collections::BTreeMap<Span, Vec<usize>>,
+    documented: alloc::collections::BTreeSet<usize>,
+    /// Host declaration sources may qualify supplied namespace roots directly.
+    namespace_roots: bool,
 }
 
 /// The fields of a record or of a constructor with fields.
@@ -729,6 +856,8 @@ impl<'a> Resolver<'a> {
             declarations,
             files,
             resolved: Resolved {
+                documentation_links: Vec::new(),
+                references: Vec::new(),
                 expressions: vec![None; module.expressions.len()],
                 patterns: vec![None; module.patterns.len()],
                 types: vec![None; module.types.len()],
@@ -744,6 +873,7 @@ impl<'a> Resolver<'a> {
             frame_in: None,
             top: Vec::new(),
             own: None,
+            lookup_home: None,
             unit: false,
             reached: Vec::new(),
             scopes: Vec::new(),
@@ -753,6 +883,8 @@ impl<'a> Resolver<'a> {
             errors: Vec::new(),
             declaring: None,
             error_sites: alloc::collections::BTreeMap::new(),
+            documented: alloc::collections::BTreeSet::new(),
+            namespace_roots: false,
         }
     }
 
@@ -853,19 +985,33 @@ impl<'a> Resolver<'a> {
     }
 
     /// Follow submodules, then import the final module or exported name.
-    fn import(&mut self, name: &Name) {
-        let module = &name.segments[0];
-        let Some(mut origin) = self.module_origin(module) else {
+    fn import(&mut self, name: &ImportName, public: bool) {
+        let binding = Name {
+            segments: vec![String::from(name.local())],
+            span: name.binding_span(),
+        };
+        let (module, mut consumed) = imports::import_root(name);
+        let origin =
+            match (name.segments[0] == "self", self.lookup_value(&module)) {
+                (false, Some(Target::Module(origin))) => Some(origin),
+                (false, Some(_)) => None,
+                (true, _) | (false, None) => self.module_origin(&module),
+            };
+        let Some(mut origin) = origin else {
             self.error(name.span, Reason::UnknownModule);
             return;
         };
-        if self.cycle(module) {
-            self.error(name.span, Reason::ImportCycle);
+        if let Origin::File(stem) = &origin {
+            if self.cycle(stem) {
+                self.error(name.span, Reason::ImportCycle);
+            }
+            if self.unit {
+                self.used_faults(name.span, stem);
+            }
         }
-        if self.unit && matches!(origin, Origin::File(_)) {
-            self.used_faults(name.span, module);
-        }
-        let mut consumed = 1;
+        self.reference_import(name, Space::Value);
+        self.reference_import(name, Space::Type);
+        let root = origin.clone();
         while let Some(member) = name.segments.get(consumed) {
             let Some(Target::Module(child)) =
                 self.exported(&origin, member, Space::Value)
@@ -876,30 +1022,57 @@ impl<'a> Resolver<'a> {
             consumed += 1;
         }
         let mut import = Import {
+            root,
             module: origin.clone(),
             module_span: Span {
-                start: name.span.start,
-                end: name.span.start
-                    + name.segments[..consumed].join(".").len(),
+                start: name
+                    .parts
+                    .first()
+                    .map_or(name.span.start, |span| span.start),
+                end: name
+                    .parts
+                    .get(consumed - 1)
+                    .map_or(name.span.end, |span| span.end),
             },
+            module_spans: name.parts
+                [usize::from(module.starts_with("self."))..consumed]
+                .to_vec(),
             name_span: None,
+            alias_span: name.alias.as_ref().map(|alias| alias.span),
             targets: Vec::new(),
         };
         if consumed == name.segments.len() {
             self.resolved.imports.push(import);
-            self.define(name, Space::Value, Target::Module(origin), false);
+            self.case(&binding, false);
+            self.define_import(
+                name,
+                &binding,
+                Space::Value,
+                Target::Module(origin),
+                public,
+            );
             return;
         }
         let member = &name.segments[consumed];
-        import.name_span = Some(Span {
-            start: import.module_span.end + 1,
+        import.name_span = name.parts.get(consumed).map(|first| Span {
+            start: first.start,
             end: name.span.end,
         });
         if consumed + 1 == name.segments.len() {
             for space in [Space::Type, Space::Value] {
                 if let Some(target) = self.exported(&origin, member, space) {
+                    if import.targets.is_empty() {
+                        self.case(
+                            &binding,
+                            matches!(
+                                target,
+                                Target::Type { .. }
+                                    | Target::Constructor { .. }
+                            ),
+                        );
+                    }
                     import.targets.push(target.clone());
-                    self.define(name, space, target, false);
+                    self.define_import(name, &binding, space, target, public);
                 }
             }
         }
@@ -922,8 +1095,8 @@ impl<'a> Resolver<'a> {
         if position(stem) >= position(own) {
             return false;
         }
-        let mut seen: Vec<&str> = Vec::new();
-        let mut pending = alloc::vec![stem];
+        let mut seen = Vec::new();
+        let mut pending = alloc::vec![String::from(stem)];
         while let Some(next) = pending.pop() {
             if next == own {
                 return true;
@@ -931,10 +1104,10 @@ impl<'a> Resolver<'a> {
             if seen.contains(&next) {
                 continue;
             }
-            seen.push(next);
-            if let Some(module) = self.file(next) {
-                pending.extend(used(module));
+            if let Some(module) = self.file(&next) {
+                pending.extend(self.used(module, &next));
             }
+            seen.push(next);
         }
         false
     }
@@ -956,18 +1129,16 @@ impl<'a> Resolver<'a> {
     /// Whether the file modules from `stem` on, past those `reached`,
     /// return to one on the `path` of uses that led here, and whether one
     /// has a line that is neither an item nor a binding.
-    fn reach<'s>(
-        &'s self,
-        stem: &'s str,
-        path: &mut Vec<&'s str>,
+    fn reach(
+        &self,
+        stem: &str,
+        path: &mut Vec<String>,
         reached: &mut Vec<String>,
     ) -> (bool, bool) {
-        if path.contains(&stem) {
+        if path.iter().any(|item| item == stem) {
             return (true, false);
         }
-        if reached.iter().any(|r| r == stem)
-            || self.declarations.get_module(stem).is_some()
-        {
+        if reached.iter().any(|r| r == stem) {
             return (false, false);
         }
         let Some(module) = self.file(stem) else {
@@ -978,9 +1149,9 @@ impl<'a> Resolver<'a> {
                 if !matches!(module.expressions[id.0].kind, ExprKind::Bind { .. }))
         });
         let mut cycle = false;
-        path.push(stem);
-        for next in used(module) {
-            let (c, m) = self.reach(next, path, reached);
+        path.push(String::from(stem));
+        for next in self.used(module, stem) {
+            let (c, m) = self.reach(&next, path, reached);
             cycle |= c;
             main |= m;
         }
@@ -991,13 +1162,35 @@ impl<'a> Resolver<'a> {
 
     /// A host module or a supplied file module, by name.
     fn module_origin(&self, name: &str) -> Option<Origin> {
-        if self.declarations.get_module(name).is_some() {
-            Some(Origin::Host(name.to_string()))
-        } else if self.file(name).is_some() {
-            Some(Origin::File(name.to_string()))
-        } else {
-            None
+        self.module_origin_at(name, self.own.or(self.lookup_home))
+    }
+
+    fn module_origin_at(
+        &self,
+        name: &str,
+        home: Option<&str>,
+    ) -> Option<Origin> {
+        if name != "self"
+            && !name.starts_with("self.")
+            && self.declarations.get_module(name).is_some()
+        {
+            return Some(Origin::Host(String::from(name)));
         }
+        module_key(home, name)
+            .filter(|key| self.file(key).is_some())
+            .map(Origin::File)
+    }
+
+    fn used(&self, module: &Module, home: &str) -> Vec<String> {
+        imported_modules(module)
+            .into_iter()
+            .filter_map(|(root, _)| {
+                match self.module_origin_at(&root, Some(home)) {
+                    Some(Origin::File(key)) => Some(key),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 
     fn file(&self, name: &str) -> Option<&Module> {
@@ -1014,16 +1207,44 @@ impl<'a> Resolver<'a> {
         name: &str,
         space: Space,
     ) -> Option<Target> {
-        match origin {
+        self.exported_binding(origin, name, space)
+            .map(|binding| binding.target)
+    }
+
+    fn exported_binding(
+        &self,
+        origin: &Origin,
+        name: &str,
+        space: Space,
+    ) -> Option<Binding> {
+        self.exported_path(origin, name, space, &mut Vec::new())
+    }
+
+    /// Follow public imports without changing the original declaration identity.
+    fn exported_path(
+        &self,
+        origin: &Origin,
+        name: &str,
+        space: Space,
+        seen: &mut Vec<(Origin, String, Space)>,
+    ) -> Option<Binding> {
+        let key = (origin.clone(), String::from(name), space);
+        if seen.contains(&key) {
+            return None;
+        }
+        seen.push(key);
+        let found = (|| match origin {
             Origin::Host(module) => {
                 if space == Space::Value {
                     let child = alloc::format!("{module}.{name}");
                     if self.declarations.get_module(&child).is_some() {
-                        return Some(Target::Module(Origin::Host(child)));
+                        return Some(Binding::direct(Target::Module(
+                            Origin::Host(child),
+                        )));
                     }
                 }
                 let namespace = self.declarations.get_module(module)?;
-                match space {
+                let direct = match space {
                     Space::Value => {
                         namespace_value(namespace, origin.clone(), name).filter(
                             |_| namespace.value(name).is_none_or(|d| d.public),
@@ -1035,17 +1256,129 @@ impl<'a> Resolver<'a> {
                         .and_then(|_| {
                             namespace_type(namespace, origin.clone(), name)
                         }),
+                };
+                let declared = match space {
+                    Space::Value => namespace.value(name).is_some(),
+                    Space::Type => namespace.ty(name).is_some(),
+                };
+                let direct = direct.map(Binding::direct);
+                if declared {
+                    direct
+                } else {
+                    direct.or_else(|| {
+                        self.reexported(
+                            &namespace.module,
+                            origin,
+                            name,
+                            space,
+                            seen,
+                        )
+                    })
                 }
             }
-            Origin::File(stem) => file_export(
-                self.file(stem)?,
-                &self.declarations.prelude.module,
-                origin,
-                name,
-                space,
-            ),
+            Origin::File(stem) => {
+                let module = self.file(stem)?;
+                if module.resource_declarations() {
+                    return None;
+                }
+                file_export(
+                    module,
+                    &self.declarations.prelude.module,
+                    origin,
+                    name,
+                    space,
+                )
+                .map(Binding::direct)
+                .or_else(|| {
+                    if space == Space::Value
+                        && top_bindings(module)
+                            .any(|(bound, _, _)| bound == name)
+                    {
+                        None
+                    } else {
+                        self.reexported(module, origin, name, space, seen)
+                    }
+                })
+            }
             _ => None,
+        })();
+        seen.pop();
+        found
+    }
+
+    /// Replay import bindings in their own module's source order.
+    fn reexported(
+        &self,
+        module: &Module,
+        owner: &Origin,
+        name: &str,
+        space: Space,
+        seen: &mut Vec<(Origin, String, Space)>,
+    ) -> Option<Binding> {
+        let home = match owner {
+            Origin::File(key) => Some(key.as_str()),
+            _ => None,
+        };
+        let mut roots = alloc::collections::BTreeMap::<String, Binding>::new();
+        for entry in &module.entries {
+            let Entry::Item(item) = entry else { continue };
+            let ItemKind::Use { names } = &item.kind else {
+                continue;
+            };
+            for path in names {
+                let exported = item.public && path.local() == name;
+                let (first, consumed) = imports::import_root(path);
+                let Some(binding) = roots.get(&first).cloned().or_else(|| {
+                    self.module_origin_at(&first, home)
+                        .map(|origin| Binding::direct(Target::Module(origin)))
+                }) else {
+                    continue;
+                };
+                let mut target = Some(binding);
+                for (index, segment) in
+                    path.segments[consumed..].iter().enumerate()
+                {
+                    let Some(Binding {
+                        target: Target::Module(module),
+                        ..
+                    }) = target
+                    else {
+                        target = None;
+                        break;
+                    };
+                    let member_space = if exported
+                        && index + consumed + 1 == path.segments.len()
+                    {
+                        space
+                    } else {
+                        Space::Value
+                    };
+                    target = self.exported_path(
+                        &module,
+                        segment,
+                        member_space,
+                        seen,
+                    );
+                }
+                let Some(mut target) = target else { continue };
+                if let Some(alias) = &path.alias {
+                    target.alias = Some(Alias {
+                        origin: owner.clone(),
+                        site: alias.span,
+                    });
+                }
+                if matches!(&target.target, Target::Module(_)) {
+                    roots.insert(String::from(path.local()), target.clone());
+                }
+                if exported
+                    && (space == Space::Value
+                        || !matches!(target.target, Target::Module(_)))
+                {
+                    return Some(target);
+                }
+            }
         }
+        None
     }
 
     /// Whether `ty`'s namespace has `member`: an impl member of the
@@ -1397,6 +1730,7 @@ impl<'a> Resolver<'a> {
         }
         self.frame_index[space as usize].insert(text.clone(), self.frame.len());
         self.frame.push(Defined {
+            alias: None,
             name: text,
             space,
             target,
@@ -1472,10 +1806,12 @@ impl<'a> Resolver<'a> {
                 Entry::Item(item) => match &item.kind {
                     ItemKind::Use { names, .. } => {
                         for name in names {
-                            self.import(name);
+                            self.import(name, item.public);
                         }
                     }
-                    ItemKind::Declare { .. } => {}
+                    ItemKind::Declare { .. } => {
+                        self.documentation(item.doc.as_ref());
+                    }
                     ItemKind::Type {
                         resource: _,
                         name,
@@ -1487,6 +1823,7 @@ impl<'a> Resolver<'a> {
                         self.self_type = Some(last(name));
                         self.parameters =
                             parameters.iter().map(|p| last(&p.name)).collect();
+                        self.documentation(item.doc.as_ref());
                         for parameter in parameters {
                             if let Some(bound) = parameter.bound {
                                 self.ty(bound);
@@ -1520,30 +1857,9 @@ impl<'a> Resolver<'a> {
                                 }
                             }
                         }
-                        let mut fields = Vec::new();
-                        for member in members.iter().flatten() {
-                            match member {
-                                Member::Field(field) => {
-                                    self.ty(field.ty);
-                                    if let Some(default) = field.default {
-                                        self.scopes.push(fields.clone());
-                                        self.default_expression(default);
-                                        self.scopes.pop();
-                                    }
-                                    fields.push((
-                                        last(&field.name),
-                                        Target::Local {
-                                            site: field.name.span,
-                                        },
-                                    ));
-                                }
-                                Member::Constructor { fields, .. } => {
-                                    for field in fields {
-                                        self.ty(field.ty);
-                                    }
-                                }
-                            }
-                        }
+                        self.walk_type_members(
+                            members.as_deref().unwrap_or(&[]),
+                        );
                         self.self_type = None;
                         self.parameters.clear();
                     }
@@ -1552,13 +1868,50 @@ impl<'a> Resolver<'a> {
                         claim,
                         members,
                     } => {
-                        self.walk_impl(*target, *claim, members, false);
+                        self.walk_impl(
+                            *target,
+                            *claim,
+                            members,
+                            false,
+                            item.doc.as_ref(),
+                        );
                     }
                 },
                 Entry::Line(id) => self.line(*id),
             }
         }
+        self.documentation(self.module.doc.as_ref());
         self.top = self.scopes.pop().unwrap_or_default();
+    }
+
+    fn walk_type_members(&mut self, members: &[Member]) {
+        let mut fields = Vec::new();
+        for member in members {
+            match member {
+                Member::Field(field) => {
+                    self.documentation(field.doc.as_ref());
+                    self.ty(field.ty);
+                    if let Some(default) = field.default {
+                        self.scopes.push(fields.clone());
+                        self.default_expression(default);
+                        self.scopes.pop();
+                    }
+                    fields.push((
+                        last(&field.name),
+                        Target::Local {
+                            site: field.name.span,
+                        },
+                    ));
+                }
+                Member::Constructor { fields, doc, .. } => {
+                    self.documentation(doc.as_ref());
+                    for field in fields {
+                        self.documentation(field.doc.as_ref());
+                        self.ty(field.ty);
+                    }
+                }
+            }
+        }
     }
 
     fn walk_impl(
@@ -1567,6 +1920,7 @@ impl<'a> Resolver<'a> {
         claim: Option<TypeId>,
         members: &[ImplMember],
         declared_signatures: bool,
+        doc: Option<&crate::documentation::Text>,
     ) {
         if let TypeKind::Named { arguments, .. } =
             &self.module.types[target.0].kind
@@ -1585,6 +1939,7 @@ impl<'a> Resolver<'a> {
         }
         self.ty(target);
         self.self_type = named(self.module, target);
+        self.documentation(doc);
         if let Some(claim) = claim {
             self.ty(claim);
         }
@@ -1594,8 +1949,10 @@ impl<'a> Resolver<'a> {
                     name,
                     annotation,
                     value,
+                    doc,
                     ..
                 } => {
+                    self.documentation(doc.as_ref());
                     if let Some(annotation) = annotation {
                         if declared_signatures {
                             self.declared_signature(*annotation);
@@ -1610,7 +1967,8 @@ impl<'a> Resolver<'a> {
                         None => self.error(name.span, Reason::DeclarationForm),
                     }
                 }
-                ImplMember::Constructor { arm, .. } => {
+                ImplMember::Constructor { arm, doc } => {
+                    self.documentation(doc.as_ref());
                     self.arm(arm);
                 }
             }
@@ -1625,6 +1983,7 @@ impl<'a> Resolver<'a> {
             pattern,
             annotation,
             value,
+            doc,
             ..
         } = &self.module.expressions[id.0].kind
         else {
@@ -1655,6 +2014,7 @@ impl<'a> Resolver<'a> {
             _ if recursive.is_some() => {}
             _ => self.bind(*pattern),
         }
+        self.documentation(doc.as_ref());
     }
 
     /// The name of a binding `name = arms`, which its arms may call.
@@ -1733,8 +2093,11 @@ impl<'a> Resolver<'a> {
                 pattern,
                 annotation,
                 value,
+                doc,
                 ..
-            } => self.inner_binding(*pattern, *annotation, *value),
+            } => {
+                self.inner_binding(*pattern, *annotation, *value, doc.as_ref());
+            }
             ExprKind::With { value, body, .. } => {
                 self.expr(*value, Position::Other);
                 self.expr(*body, Position::Other);
@@ -1783,6 +2146,7 @@ impl<'a> Resolver<'a> {
         pattern: PatternId,
         annotation: Option<TypeId>,
         value: ExprId,
+        doc: Option<&crate::documentation::Text>,
     ) {
         if let Some(annotation) = annotation {
             self.ty(annotation);
@@ -1796,6 +2160,7 @@ impl<'a> Resolver<'a> {
         if recursive.is_none() {
             self.bind(pattern);
         }
+        self.documentation(doc);
         self.scopes.pop();
     }
 
@@ -2005,6 +2370,7 @@ impl<'a> Resolver<'a> {
             PatternKind::Constructor { name, payload } => {
                 if self.gate(name) {
                     let target = self.lookup_type(&name.segments[0]);
+                    self.reference_name(name, Space::Type);
                     self.resolved.patterns[id.0] = target;
                 } else {
                     let target = self.value_name(name, Position::Other);
@@ -2118,6 +2484,18 @@ impl<'a> Resolver<'a> {
         name: &Name,
         position: Position,
     ) -> Option<Target> {
+        let target = self.value_name_target(name, position);
+        if target.is_some() {
+            self.reference_name(name, Space::Value);
+        }
+        target
+    }
+
+    fn value_name_target(
+        &mut self,
+        name: &Name,
+        position: Position,
+    ) -> Option<Target> {
         let first = &name.segments[0];
         let qualified = name.segments.len() > 1;
         // `X.a`: a type's namespace, when `X` names a type.
@@ -2226,6 +2604,14 @@ impl<'a> Resolver<'a> {
     /// The uppercase name before `{`: a record type, or a sum's
     /// constructor with fields, such as `Rect { w, h }`.
     fn record_name(&mut self, name: &Name) -> Option<Target> {
+        let target = self.record_name_target(name);
+        if target.is_some() {
+            self.reference_name(name, Space::Type);
+        }
+        target
+    }
+
+    fn record_name_target(&mut self, name: &Name) -> Option<Target> {
         if name.segments.len() == 1 && name.segments[0] != "Self" {
             if let Some(ty) = self.lookup_type(&name.segments[0]) {
                 return Some(ty);
@@ -2243,9 +2629,21 @@ impl<'a> Resolver<'a> {
 
     /// A name in type position.
     fn type_name(&mut self, name: &Name) -> Option<Target> {
+        let target = self.type_name_target(name);
+        if target.is_some() {
+            self.reference_name(name, Space::Type);
+        }
+        target
+    }
+
+    fn type_name_target(&mut self, name: &Name) -> Option<Target> {
         let first = &name.segments[0];
         if first == "Self" {
             if self.self_type.is_some() {
+                if name.segments.len() != 1 {
+                    self.error(name.span, Reason::UnknownType);
+                    return None;
+                }
                 return Some(Target::SelfType);
             }
             self.error(name.span, Reason::SelfOutsideBody);
@@ -2254,7 +2652,7 @@ impl<'a> Resolver<'a> {
         if name.segments.len() > 1 {
             let mut origin = match self.lookup_value(first) {
                 Some(Target::Module(origin)) => Some(origin),
-                None => self.module_origin(first),
+                None if self.namespace_roots => self.module_origin(first),
                 _ => None,
             };
             for (at, member) in name.segments.iter().enumerate().skip(1) {
@@ -2484,27 +2882,12 @@ fn top_bindings(
             return None;
         };
         match &module.patterns[pattern.0].kind {
-            PatternKind::Name(bound) => {
+            PatternKind::Name(bound) if !bound.is_uppercase() => {
                 Some((last(bound), *public, bound.span))
             }
             _ => None,
         }
     })
-}
-
-/// The stems a module's `use` lines name.
-fn used(module: &Module) -> impl Iterator<Item = &str> {
-    module
-        .entries
-        .iter()
-        .flat_map(|entry| match entry {
-            Entry::Item(item) => match &item.kind {
-                ItemKind::Use { names, .. } => names.as_slice(),
-                _ => &[],
-            },
-            Entry::Line(_) => &[],
-        })
-        .filter_map(|name| name.segments.first().map(String::as_str))
 }
 
 fn last(name: &Name) -> String {

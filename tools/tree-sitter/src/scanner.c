@@ -14,7 +14,7 @@
 //   the five pipes is not a NEWLINE when only spacing, a comment or a
 //   doc stands between (§Comments and logical lines). The pipes are
 //   scanned here so the state knows the last token was one.
-// - Comments and docs: `#`, `##` and `##!`, with `###` a comment.
+// - Comments and docs: `#` and `##`, with `###` a comment.
 // - Quoted literals: a prefix is a whole word with no uppercase letter
 //   that is not a keyword, a suffix a whole one-segment name that is not
 //   a keyword, and a decoded quote crosses LF only by a join.
@@ -44,7 +44,6 @@ enum TokenType {
   JOIN,
   COMMENT,
   DOC,
-  INNER_DOC,
   STRING,
   RAW_STRING,
   PIPE,
@@ -76,6 +75,10 @@ enum TokenType {
   KW_WHERE,
   FIELD_NAME,
   RESOURCE_MODIFIER,
+  IMPORT_PREFIX,
+  IMPORT_AS,
+  IMPORT_ALIAS,
+  IMPORT_GROUP_END,
 };
 
 // What the last token scanned here leaves pending, valid only for a
@@ -90,6 +93,7 @@ enum Pending {
   PENDING_BREAK,
   // A keyword: no line continues after one.
   PENDING_KEYWORD,
+  PENDING_IMPORT_GROUP,
 };
 
 typedef struct {
@@ -446,6 +450,21 @@ static bool resource_name_ahead(Scanner *s, TSLexer *lexer) {
 static bool classified(Scanner *s, TSLexer *lexer, const bool *valid,
                        bool touching) {
   int kind = classify(s->run, s->length);
+  // Recovery enables every external token; do not invent an import context.
+  bool recovering = valid[IMPORT_PREFIX] && valid[IMPORT_ALIAS];
+  // A group cannot be aliased: do not reinterpret its `as` as another module.
+  if (!recovering && (valid[IMPORT_AS] || (valid[IMPORT_PREFIX] &&
+       s->pending == PENDING_IMPORT_GROUP)) && same(s->run, s->length, "as")) {
+    return accept(s, lexer, IMPORT_AS);
+  }
+  if (!recovering && valid[IMPORT_PREFIX] && s->length > 1 &&
+      s->run[s->length - 1] == '.' && qualified(s->run, s->length - 1)) {
+    return accept(s, lexer, IMPORT_PREFIX);
+  }
+  if (!recovering && valid[IMPORT_ALIAS] && suffix(s->run, s->length) &&
+      keyword(s->run, s->length) < 0) {
+    return accept(s, lexer, IMPORT_ALIAS);
+  }
   if (kind == NAME && valid[RESOURCE_MODIFIER] &&
       same(s->run, s->length, "resource") && resource_name_ahead(s, lexer)) {
     return accept(s, lexer, RESOURCE_MODIFIER);
@@ -614,7 +633,8 @@ static bool newline(Scanner *s, TSLexer *lexer, const bool *valid,
   if (leading_operator(lexer)) {
     return keep(s, lexer, CONTINUATION, PENDING_BREAK);
   }
-  if (!line_ends) return keep(s, lexer, CONTINUATION, PENDING_BREAK);
+  // A blank line ends a doc block; it cannot become a skipped continuation.
+  if (!line_ends && !valid[DOC]) return keep(s, lexer, CONTINUATION, PENDING_BREAK);
   return accept(s, lexer, NEWLINE);
 }
 
@@ -661,6 +681,11 @@ bool tree_sitter_fipe_external_scanner_scan(void *payload, TSLexer *lexer,
   if (lexer->eof(lexer)) return false;
   int32_t c = lexer->lookahead;
   switch (c) {
+    case ']':
+      if (!valid[IMPORT_GROUP_END]) return false;
+      advance(lexer);
+      lexer->mark_end(lexer);
+      return keep(s, lexer, IMPORT_GROUP_END, PENDING_IMPORT_GROUP);
     case '\n':
       if (!valid[NEWLINE] && !valid[CONTINUATION]) return false;
       return newline(s, lexer, valid, pending);
@@ -671,10 +696,6 @@ bool tree_sitter_fipe_external_scanner_scan(void *payload, TSLexer *lexer,
         advance(lexer);
         if (lexer->lookahead != '#') {
           kind = DOC;
-          if (lexer->lookahead == '!') {
-            advance(lexer);
-            kind = INNER_DOC;
-          }
         }
       }
       while (!lexer->eof(lexer) && lexer->lookahead != '\n') advance(lexer);

@@ -26,6 +26,13 @@ fn uri(path: &Path) -> String {
 /// Every message the server writes for `messages`, after an
 /// `initialize` offering UTF-8, with the conformance host.
 fn exchange(messages: &[Value]) -> Vec<Value> {
+    exchange_with_formatting(messages, &json!({}))
+}
+
+fn exchange_with_formatting(
+    messages: &[Value],
+    formatting: &Value,
+) -> Vec<Value> {
     let mut input = Vec::new();
     let initialize = json!({
         "jsonrpc": "2.0", "id": 0, "method": "initialize",
@@ -33,6 +40,7 @@ fn exchange(messages: &[Value]) -> Vec<Value> {
             "capabilities": {"general": {"positionEncodings": ["utf-8"]}},
             "initializationOptions": {
                 "host": root().join("tests/fixtures/host"),
+                "formatting": formatting,
             },
         },
     });
@@ -86,6 +94,17 @@ fn rename(id: u64, uri: &str, at: (u32, u32), name: &str) -> Value {
             "newName": name,
         },
     })
+}
+
+fn references(
+    id: u64,
+    uri: &str,
+    position: (u32, u32),
+    declaration: bool,
+) -> Value {
+    let mut message = at(id, "textDocument/references", uri, position);
+    message["params"]["context"] = json!({ "includeDeclaration": declaration });
+    message
 }
 
 fn message(replies: &[Value], id: u64) -> &Value {
@@ -425,4 +444,265 @@ fn formatting_is_syntax_based_even_with_unknown_names() {
     let replies = exchange(&[open(&uri, text), formatting(1, &uri)]);
     let edits = message(&replies, 1)["result"].as_array().unwrap();
     assert_eq!(edits[0]["newText"], fipe::format::format(text).unwrap());
+}
+
+/// Apply UTF-8 wire edits to a fixture, so assertions distinguish same-spelled sites.
+fn edited(replies: &[Value], id: u64, path: &Path) -> String {
+    let mut text = std::fs::read_to_string(path).unwrap();
+    let Some(edits) =
+        message(replies, id)["result"]["changes"][uri(path)].as_array()
+    else {
+        return text;
+    };
+    let offset = |position: &Value| {
+        let line = usize::try_from(position["line"].as_u64().unwrap()).unwrap();
+        let character =
+            usize::try_from(position["character"].as_u64().unwrap()).unwrap();
+        text.split('\n')
+            .take(line)
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            + character
+    };
+    let mut replacements: Vec<_> = edits
+        .iter()
+        .map(|edit| {
+            (
+                offset(&edit["range"]["start"]),
+                offset(&edit["range"]["end"]),
+                edit["newText"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    replacements.sort_unstable_by_key(|edit| edit.0);
+    for (start, end, new) in replacements.into_iter().rev() {
+        text.replace_range(start..end, new);
+    }
+    text
+}
+
+#[test]
+fn explicit_aliases_with_the_original_spelling_rename_independently() {
+    let directory =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("rename-same-alias");
+    std::fs::create_dir_all(&directory).unwrap();
+    let lib = directory.join("lib.fipe");
+    let main = directory.join("main.fipe");
+    std::fs::write(&lib, "pub x = 7\n").unwrap();
+    let text = "use lib.[x as x]\nx\nuse lib.x as other\nother\nuse lib as module\nmodule.x\nuse module.x as selected\nselected\nf = x => x\nx = 9\nx\n";
+    std::fs::write(&main, text).unwrap();
+    let replies = exchange(&[
+        open(&uri(&main), text),
+        rename(1, &uri(&main), (0, 14), "chosen"),
+        rename(2, &uri(&main), find(text, "module.x"), "library"),
+        references(4, &uri(&main), (1, 0), false),
+        references(5, &uri(&main), (1, 0), true),
+        rename(6, &uri(&main), find(text, "module.x"), "self"),
+        open(&uri(&lib), "pub x = 7\n"),
+        rename(3, &uri(&lib), (0, 4), "value"),
+    ]);
+    assert_eq!(
+        edited(&replies, 1, &main),
+        text.replacen("as x]\nx", "as chosen]\nchosen", 1)
+    );
+    assert_eq!(edited(&replies, 1, &lib), "pub x = 7\n");
+    assert_eq!(
+        edited(&replies, 2, &main),
+        text.replace("as module", "as library")
+            .replace("module.x", "library.x")
+    );
+    assert_eq!(
+        edited(&replies, 3, &main),
+        text.replace("lib.[x as", "lib.[value as")
+            .replace("lib.x as", "lib.value as")
+            .replace("module.x", "module.value")
+    );
+    assert_eq!(edited(&replies, 3, &lib), "pub value = 7\n");
+    assert_eq!(message(&replies, 6)["error"]["code"], -32602, "{replies:?}");
+    let uses = message(&replies, 4)["result"].as_array().unwrap();
+    assert_eq!(uses.len(), 1, "{replies:?}");
+    assert_eq!(
+        uses[0]["range"]["start"],
+        json!({ "line": 1, "character": 0 })
+    );
+    assert_eq!(message(&replies, 5)["result"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn public_alias_rename_follows_chains_and_preserves_downstream_explicit_aliases(
+) {
+    let directory =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("rename-public-alias");
+    std::fs::create_dir_all(&directory).unwrap();
+    let lib = directory.join("lib.fipe");
+    let facade = directory.join("facade.fipe");
+    let bridge = directory.join("bridge.fipe");
+    let main = directory.join("main.fipe");
+    std::fs::write(&lib, "pub x = 7\n").unwrap();
+    let public = "pub use lib.x as publicname\n";
+    std::fs::write(&facade, public).unwrap();
+    std::fs::write(&bridge, "pub use facade.publicname\n").unwrap();
+    let text = "use bridge.publicname as local\nlocal\nuse bridge as b\nb.publicname\n";
+    std::fs::write(&main, text).unwrap();
+    let replies = exchange(&[
+        open(&uri(&facade), public),
+        rename(1, &uri(&facade), find(public, "publicname"), "answer"),
+        open(&uri(&main), text),
+        rename(2, &uri(&main), (3, 2), "answer"),
+        references(3, &uri(&main), (3, 2), false),
+    ]);
+    assert_eq!(
+        message(&replies, 3)["result"].as_array().unwrap().len(),
+        3,
+        "{replies:?}"
+    );
+    for id in [1, 2] {
+        assert_eq!(edited(&replies, id, &lib), "pub x = 7\n");
+        assert_eq!(edited(&replies, id, &facade), "pub use lib.x as answer\n");
+        assert_eq!(edited(&replies, id, &bridge), "pub use facade.answer\n");
+        assert_eq!(
+            edited(&replies, id, &main),
+            text.replace("publicname", "answer")
+        );
+    }
+}
+
+#[test]
+fn companion_module_alias_rename_keeps_the_child_file_identity() {
+    let directory =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("rename-child-alias");
+    std::fs::create_dir_all(directory.join("main")).unwrap();
+    let main = directory.join("main.fipe");
+    let child = directory.join("main/helper.fipe");
+    let client = directory.join("client.fipe");
+    let public = "pub use self.helper as support\n";
+    std::fs::write(&main, public).unwrap();
+    std::fs::write(&child, "pub x = 7\n").unwrap();
+    std::fs::write(&client, "use main\nmain.support.x\n").unwrap();
+    let replies = exchange(&[
+        open(&uri(&main), public),
+        rename(1, &uri(&main), find(public, "support"), "kit"),
+    ]);
+    assert_eq!(edited(&replies, 1, &main), "pub use self.helper as kit\n");
+    assert_eq!(edited(&replies, 1, &client), "use main\nmain.kit.x\n");
+    assert_eq!(edited(&replies, 1, &child), "pub x = 7\n");
+}
+
+#[test]
+fn a_type_alias_renames_annotations_records_and_patterns_but_not_type_parameters(
+) {
+    let directory =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("rename-type-alias");
+    std::fs::create_dir_all(&directory).unwrap();
+    let lib = directory.join("lib.fipe");
+    let main = directory.join("main.fipe");
+    let library = "pub type Point { pub x: Integer }\n";
+    std::fs::write(&lib, library).unwrap();
+    let text = "use lib.Point as Point\np: Point = Point { x: 1 }\nf = Point { x, .. } => x\ntype Wrapper<Point> { pub value: Point }\n";
+    std::fs::write(&main, text).unwrap();
+    let replies = exchange(&[
+        open(&uri(&main), text),
+        rename(1, &uri(&main), (0, 17), "Shape"),
+        open(&uri(&lib), library),
+        rename(2, &uri(&lib), find(library, "Point"), "Shape"),
+    ]);
+    assert_eq!(edited(&replies, 1, &main), "use lib.Point as Shape\np: Shape = Shape { x: 1 }\nf = Shape { x, .. } => x\ntype Wrapper<Point> { pub value: Point }\n");
+    assert_eq!(edited(&replies, 1, &lib), library);
+    assert_eq!(
+        edited(&replies, 2, &main),
+        text.replacen("lib.Point", "lib.Shape", 1)
+    );
+    assert_eq!(edited(&replies, 2, &lib), library.replace("Point", "Shape"));
+}
+
+#[test]
+fn a_public_alias_cannot_capture_a_name_in_a_consumer() {
+    let directory =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("rename-alias-capture");
+    std::fs::create_dir_all(&directory).unwrap();
+    let lib = directory.join("lib.fipe");
+    let facade = directory.join("facade.fipe");
+    let main = directory.join("main.fipe");
+    std::fs::write(&lib, "pub x = 7\n").unwrap();
+    let public = "pub use lib.x as value\n";
+    std::fs::write(&facade, public).unwrap();
+    std::fs::write(&main, "use facade.value\nanswer = 1\nvalue + answer\n")
+        .unwrap();
+    let replies = exchange(&[
+        open(&uri(&facade), public),
+        rename(1, &uri(&facade), find(public, "value"), "answer"),
+    ]);
+    assert_eq!(message(&replies, 1)["error"]["code"], -32602, "{replies:?}");
+}
+
+#[test]
+fn rename_uses_the_member_segment_when_a_module_and_export_share_a_name() {
+    let directory =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("rename-same-segments");
+    std::fs::create_dir_all(&directory).unwrap();
+    let lib = directory.join("x.fipe");
+    let main = directory.join("main.fipe");
+    std::fs::write(&lib, "pub x = 7\n").unwrap();
+    let text = "use x\nx.x\n";
+    std::fs::write(&main, text).unwrap();
+    let replies = exchange(&[
+        open(&uri(&main), text),
+        rename(1, &uri(&main), (1, 2), "answer"),
+        rename(2, &uri(&main), (1, 0), "renamed"),
+    ]);
+    assert_eq!(edited(&replies, 1, &main), "use x\nx.answer\n");
+    assert_eq!(edited(&replies, 1, &lib), "pub answer = 7\n");
+    assert_eq!(message(&replies, 2)["error"]["code"], -32803, "{replies:?}");
+}
+
+#[test]
+fn explicit_layout_options_reach_the_same_formatter_through_lsp() {
+    let path = root().join("scratch/optional-layout.fipe");
+    let document = uri(&path);
+    let text = "type C { short: I64, longer: String }\npub f: I64 -> I64 = x => if x == 0 { 1 } else { x }\nresult = xs | a |: b |! c || d && e\n";
+    let mut options = fipe::format::Options::default();
+    for (key, value) in [
+        ("signature", "aligned-arrow"),
+        ("fields", "value-end"),
+        ("body", "expanded"),
+        ("pipes", "indented"),
+    ] {
+        options.set(key, value).unwrap();
+    }
+    let expected = fipe::format::format_with(text, options).unwrap();
+    let format = |id| json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/formatting", "params": { "textDocument": { "uri": document }, "options": { "tabSize": 4, "insertSpaces": true } } });
+    let replies = exchange_with_formatting(
+        &[
+            open(&document, text),
+            format(1),
+            open(&document, &expected),
+            format(2),
+        ],
+        &json!({ "signature": "aligned-arrow", "fields": "value-end", "body": "expanded", "pipes": "indented", "width": 100 }),
+    );
+    assert_eq!(
+        message(&replies, 1)["result"][0]["newText"],
+        expected,
+        "{replies:?}"
+    );
+    assert_eq!(message(&replies, 2)["result"], json!([]), "{replies:?}");
+}
+
+#[test]
+fn invalid_formatting_options_are_rejected_during_initialization() {
+    for formatting in [
+        json!({"body":"wide"}),
+        json!({"fields":"bad"}),
+        json!({"width":0}),
+        json!({"width":"80"}),
+        json!({"signature":true}),
+        json!([]),
+    ] {
+        let replies = exchange_with_formatting(&[], &formatting);
+        assert_eq!(
+            message(&replies, 0)["error"]["code"],
+            -32602,
+            "{replies:?}"
+        );
+    }
 }

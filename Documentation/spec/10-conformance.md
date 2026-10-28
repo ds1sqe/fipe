@@ -50,15 +50,15 @@ escape, negative zero, radix boundaries and all five pipes.
 
 | Case | Expected distinction |
 | --- | --- |
-| `##x` / `## x` / `##  x` / `##! module` | doc `x` / `x` / ` x` / inner doc |
+| `##x` / `## x` / `##  x` / `##! module` | doc `x` / `x` / ` x` / doc `! module` |
 | `a | ## doc` LF `b` | pipe joins; doc token retained; no intervening newline |
 | `# ordinary` / `## doc` | comment span outside tokens / doc token; trivia kept in tree |
-| `## a` LF `## b` LF LF `x = 1` | binding doc `a\nb`, blank gap allowed |
-| `## a` LF LF `## b` LF `x = 1` / `##! module` then `## item` | paragraph `a\n\nb` / module and item docs |
+| `## a` LF `## b` LF LF `x = 1` | module doc `a\nb`, blank gap allowed |
+| `## a` LF LF `## b` LF `x = 1` / `## a` LF `##` LF `## b` | module `a` and binding `b` / module paragraph `a\n\nb` |
 | public prelude and host declarations | each has a doc |
 | docs on module, type, binding, field, constructor and impl member | attached to each owner; body binding too |
-| `## orphan` at EOF / before a value or `use` / before `##!` | unattached-doc syntax error |
-| `x = 1` LF `##! late` / inner doc inside a body | inner-doc-position syntax error |
+| `## module` at EOF / after shebang and license comments | valid module-only docs / module ownership preserved |
+| after code: `## orphan` at EOF / before a value or `use` / before another blank-separated block | unattached-doc syntax error |
 | host doc `- depth: …` / `- missing: …` | existing spot accepted / declaration error |
 | `:t ls` / `:ast` on documented code | doc above type / doc under its owner |
 | raw quote across LF with indentation, `#` and `"` | exact bytes, one token and span; following positions physical |

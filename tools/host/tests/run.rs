@@ -325,7 +325,7 @@ fn a_script_loads_the_modules_it_uses_beside_it() {
     let temp = Temp::new();
     temp.file(
         "shapes.fipe",
-        "## Twice a number.\npub twice: Integer -> Integer = n => n * 2\n",
+        "##\n\n## Twice a number.\npub twice: Integer -> Integer = n => n * 2\n",
     );
     let ran = run(&temp.0, "use shapes.twice\ntwice 21\n");
     assert_eq!(ran.error, "");
@@ -617,4 +617,73 @@ fn output_poisoned_reuse_refuses_before_input_until_writers_are_replaced() {
     assert_eq!(code, 0);
     assert_eq!(fs::read(temp.path("after")).unwrap(), b"no");
     assert_eq!(out.0.borrow().as_slice(), b"2\n");
+}
+
+#[test]
+fn aliased_module_paths_ignore_unrelated_alias_named_files() {
+    let temp = Temp::new();
+    temp.file("original.fipe", "pub n = 7");
+    temp.file("alias.fipe", "this is invalid = = =");
+    let ran = run(&temp.0, "use original as alias\nuse alias.n\nn");
+    assert_eq!(ran.exit, 0);
+    assert_eq!(ran.success, "7\n");
+    assert_eq!(ran.error, "");
+}
+
+#[test]
+fn explicit_children_repeat_recursively_and_share_root_modules() {
+    let temp = Temp::new();
+    temp.file("script/feature.fipe", "pub use self.helper\npub use shared\npub keep: helper.Point -> helper.Point = p => p");
+    temp.file(
+        "script/feature/helper.fipe",
+        "pub use self.detail\npub type Point { pub x: Integer }",
+    );
+    temp.file("script/feature/helper/detail.fipe", "pub x = 7");
+    temp.file("shared.fipe", "pub n = 1");
+    temp.file("feature.fipe", "this is invalid = = =");
+    temp.file("script/shared.fipe", "this is invalid = = =");
+    let ran = run(&temp.0, "use self.feature\nuse shared\np: feature.helper.Point = feature.helper.Point { x: feature.helper.detail.x }\n(feature.keep p).x + feature.shared.n + shared.n");
+    assert_eq!(ran.exit, 0);
+    assert_eq!(ran.success, "9\n");
+    assert_eq!(ran.error, "");
+}
+
+#[test]
+fn an_explicit_unreadable_child_does_not_fall_back() {
+    let temp = Temp::new();
+    fs::create_dir_all(temp.path("script/shadow.fipe")).unwrap();
+    temp.file("shadow.fipe", "pub x = 42");
+    let program = temp.file("script.fipe", "use self.shadow\nshadow.x");
+    let error = load(&program).unwrap_err();
+    assert!(
+        matches!(error, LoadError::Read { path, .. } if path == temp.path("script/shadow.fipe"))
+    );
+}
+
+#[test]
+fn companion_directories_do_not_create_modules_or_shadow_host_names() {
+    let temp = Temp::new();
+    temp.file("script/feature/helper.fipe", "pub x = 7");
+    let program = temp.file("script.fipe", "use self.feature");
+    assert!(matches!(load(&program), Err(LoadError::Check(_))));
+    temp.file("script/cli.fipe", "this is invalid = = =");
+    let ran = run(&temp.0, "use cli\ncli.args | len");
+    assert_eq!(ran.exit, 0);
+    assert_eq!(ran.success, "0\n");
+}
+
+#[test]
+fn explicit_children_cannot_retarget_bare_imports_or_fall_back() {
+    let temp = Temp::new();
+    temp.file("helper.fipe", "pub n = 3");
+    let code = "use helper\nhelper.n";
+    assert_eq!(run(&temp.0, code).success, "3\n");
+    temp.file("script/helper.fipe", "pub n = 7");
+    assert_eq!(run(&temp.0, code).success, "3\n");
+    assert_eq!(run(&temp.0, "use self.helper\nhelper.n").success, "7\n");
+    temp.file("script/cli.fipe", "pub n = 9");
+    assert_eq!(run(&temp.0, "use self.cli\ncli.n").success, "9\n");
+    temp.file("absent.fipe", "pub n = 1");
+    let program = temp.file("script.fipe", "use self.absent");
+    assert!(matches!(load(&program), Err(LoadError::Check(_))));
 }

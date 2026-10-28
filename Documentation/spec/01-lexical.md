@@ -160,12 +160,12 @@ be valid UTF-8:
 through the next LF, excluding it, so `###` and a banner are comments; it
 may begin right after a word. Its span is kept as trivia
 outside the token stream. Stray scalars inside comments and docs are
-still errors. `##` emits `Doc(text)` and `##!` emits `InnerDoc(text)`
-through LF, excluding it and a CR right before it, with one space after
-the marker stripped.
-Consecutive lines of one form join with LF in the parser
-([syntax](02-syntax.md)); runs separated by blank lines join with one empty
-line, a paragraph. A doc line is blank for the logical-line rule, as a
+still errors. `##` emits `Doc(text)` through LF, excluding it and a CR
+right before it, with one space after the marker stripped. `##! text` is
+a doc containing `! text`; `!` has no special documentation meaning.
+Consecutive doc lines join with LF in the parser ([syntax](02-syntax.md)).
+A physical blank line ends a block; an empty `##` line keeps a paragraph
+inside the same block. A doc line is blank for the logical-line rule, as a
 comment line is. A quote across lines is one token of its opening logical
 line; a pipe after its closing quote continues that line.
 Every LF emits `NEWLINE`, including blank lines, except the first LF after

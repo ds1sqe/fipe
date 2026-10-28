@@ -6,7 +6,7 @@ use fipe::{
 
 #[test]
 fn docs_attach_to_each_owner_and_preserve_trivia() {
-    let source = "##! Module\nuse fs\n# ordinary\n## a\n##\n## b\n\nx = 1\n## Record\ntype P {\n## horizontal\npub x: I64,\n}\ntype S {\n## choice\nC,\n}\nimpl P {\n## member\nf = self => self,\n## constructor\nx => Self { x },\n}\nf = {\n## local\ny = 2\ny\n}";
+    let source = "## Module\n\nuse fs\n# ordinary\n## a\n##\n## b\n\nx = 1\n## Record\ntype P {\n## horizontal\npub x: I64,\n}\ntype S {\n## choice\nC,\n}\nimpl P {\n## member\nf = self => self,\n## constructor\nx => Self { x },\n}\nf = {\n## local\ny = 2\ny\n}";
     let module = parse(lex(source)).unwrap();
     assert_eq!(module.doc.as_deref(), Some("Module"));
     assert_eq!(module.comments.len(), 1);
@@ -76,20 +76,14 @@ fn docs_attach_to_each_owner_and_preserve_trivia() {
 #[test]
 fn misplaced_docs_are_syntax_errors() {
     for source in [
-        "## orphan",
-        "## doc\n1",
-        "## doc\nuse fs",
-        "## doc\n##! module",
+        "x = 0\n## orphan",
+        "x = 0\n## doc\n1",
+        "x = 0\n## doc\nuse fs",
+        "x = 0\n## doc\n\n## second\ny = 1",
         "type P {\n## orphan\n}",
     ] {
         let errors = parse(lex(source)).unwrap_err();
         assert_eq!(errors[0].reason, Reason::UnattachedDoc, "{source}");
-    }
-    for source in ["x = 1\n##! late", "{\n##! nested\nx = 1\n}"] {
-        assert_eq!(
-            parse(lex(source)).unwrap_err()[0].reason,
-            Reason::InnerDocPosition
-        );
     }
     assert!(parse(lex("type S { C(\n## field\nx: I64) }")).is_err());
 }
@@ -115,7 +109,7 @@ fn invalid_comment_spans_are_rejected() {
 #[test]
 fn separated_doc_runs_preserve_paragraphs() {
     let module =
-        parse(lex("##! module\n## first\n\n\n## second\nx = 1")).unwrap();
+        parse(lex("## module\n\n## first\n##\n## second\nx = 1")).unwrap();
     assert_eq!(module.doc.as_deref(), Some("module"));
     let Entry::Line(id) = module.entries[0] else {
         panic!()
@@ -182,9 +176,17 @@ fn c2_name_patterns_do_not_scan_the_file() {
 
 #[test]
 fn c4_doc_before_use_points_at_doc() {
-    let error = &parse(lex("## d\nuse fs\n")).unwrap_err()[0];
+    let source = "## Module\n\n## d\nuse fs\n";
+    let error = &parse(lex(source)).unwrap_err()[0];
     assert_eq!(error.reason, Reason::UnattachedDoc);
-    assert_eq!(error.span, fipe::token::Span { start: 0, end: 4 });
+    let start = source.find("## d").unwrap();
+    assert_eq!(
+        error.span,
+        fipe::token::Span {
+            start,
+            end: start + 4
+        }
+    );
 }
 
 #[test]
@@ -208,4 +210,56 @@ fn prefix_chain_has_a_safe_limit() {
 fn trailing_assignment_continues_one_line() {
     assert!(parse(lex("z =\n5")).is_ok());
     assert!(parse(lex("z =\n\n5")).is_err());
+}
+
+#[test]
+fn leading_blanks_comments_and_shebang_do_not_change_module_doc_ownership() {
+    for prefix in [
+        "",
+        "\n\n",
+        "# License.\n\n",
+        "#!/path/to/fipe-runner\n# License.\n\n",
+        "\u{feff}#!/path/to/fipe-runner\n\n",
+    ] {
+        let source = format!("{prefix}## Module.\n##\n## More module text.\n\n## Function.\npub f = x => x\n");
+        let module = parse(lex(&source)).unwrap();
+        assert_eq!(module.doc.as_deref(), Some("Module.\n\nMore module text."));
+        let Entry::Line(id) = module.entries[0] else {
+            panic!()
+        };
+        assert!(
+            matches!(&module.expr(id).unwrap().kind, ExprKind::Bind { doc: Some(doc), .. } if doc == "Function.")
+        );
+    }
+}
+
+#[test]
+fn module_only_empty_module_and_interactive_docs_have_distinct_owners() {
+    let module = parse(lex("# lead\n\n## Module only.")).unwrap();
+    assert!(module.entries.is_empty());
+    assert_eq!(module.doc.as_deref(), Some("Module only."));
+    let module = parse(lex("##\n\n## First definition.\nx = 1")).unwrap();
+    assert_eq!(module.doc.as_deref(), Some(""));
+    let line =
+        fipe::parse::parse_line(lex("## First definition.\nx = 1")).unwrap();
+    assert!(line.doc.is_none());
+    let Entry::Line(id) = line.entries[0] else {
+        panic!()
+    };
+    assert!(
+        matches!(&line.expr(id).unwrap().kind, ExprKind::Bind { doc: Some(doc), .. } if doc == "First definition.")
+    );
+}
+
+#[test]
+fn the_old_module_marker_has_no_special_meaning() {
+    let module =
+        parse(lex("##! prose\n\nx = 1\n##! definition\ny = 2")).unwrap();
+    assert_eq!(module.doc.as_deref(), Some("! prose"));
+    let Entry::Line(id) = module.entries[1] else {
+        panic!()
+    };
+    assert!(
+        matches!(&module.expr(id).unwrap().kind, ExprKind::Bind { doc: Some(doc), .. } if doc == "! definition")
+    );
 }

@@ -30,6 +30,7 @@
 [
   "with"
   "where"
+  "as"
 ] @keyword
 
 ; The pipes are operators (02-syntax.md §Pipelines).
@@ -110,13 +111,14 @@
 
 [
   (doc)
-  (inner_doc)
 ] @comment.block.documentation
 
 (import
   name: (_) @namespace)
 
-(version) @constant.numeric.integer
+(import_prefix) @namespace
+
+(import_alias) @variable
 
 (named_type
   name: (_) @type)

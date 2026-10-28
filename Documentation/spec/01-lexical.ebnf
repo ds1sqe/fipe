@@ -4,9 +4,8 @@
    and errors. A keyword is not a quote's prefix or suffix.
    A ? ... ? sequence denotes the exact character set described within it. *)
 token = keyword | symbol | name | selector | word | flag | path
-      | number | text | doc | inner_doc | newline ;
+      | number | text | doc | newline ;
 doc = "##", doc_text ;
-inner_doc = "##!", doc_text ;
 doc_text = ? scalars through but excluding LF and a CR right before it,
              the first not "#"; one leading space stripped ? ;
 (* A line join, backslash then spacing then LF or EOF outside quotes and

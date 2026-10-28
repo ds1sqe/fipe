@@ -1,4 +1,6 @@
 # The conformance host's `cli` module, API version 2.
+##
+
 ## A host operation error.
 pub type Error: Show {
     ## The error message.

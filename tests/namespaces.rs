@@ -12,15 +12,15 @@ use fipe::{
 
 fn host() -> Declarations {
     let mut host = Declarations::new();
-    host.module("text.open", "## A buffer.\npub type Buffer { pub id: Integer }\n## Open text.\npub new: Integer -> Integer\n## Hidden.\nhidden: Integer").unwrap();
+    host.module("text.open", "##\n\n## A buffer.\npub type Buffer { pub id: Integer }\n## Open text.\npub new: Integer -> Integer\n## Hidden.\nhidden: Integer").unwrap();
     host.module(
         "client.open",
-        "## Show a region.\npub new: Integer -> Integer",
+        "##\n\n## Show a region.\npub new: Integer -> Integer",
     )
     .unwrap();
     host.module(
         "text.history.edits",
-        "## Number of edits.\npub count: Integer",
+        "##\n\n## Number of edits.\npub count: Integer",
     )
     .unwrap();
     host
@@ -151,8 +151,8 @@ fn parents_can_be_registered_before_or_after_children() {
     for child_first in [false, true] {
         let mut host = Declarations::new();
         let declarations = [
-            ("text", "## Version.\npub version = 1"),
-            ("text.open", "## Open.\npub new: Integer -> Integer"),
+            ("text", "##\n\n## Version.\npub version = 1"),
+            ("text.open", "##\n\n## Open.\npub new: Integer -> Integer"),
         ];
         for index in if child_first { [1, 0] } else { [0, 1] } {
             let (name, source) = declarations[index];
@@ -190,11 +190,12 @@ fn invalid_names_and_member_collisions_are_rejected_without_mutation() {
         assert_eq!(host, before);
     }
     let errors = host
-        .module("text", "## Collision.\npub open = 1")
+        .module("text", "##\n\n## Collision.\npub open = 1")
         .unwrap_err();
     assert!(matches!(errors[0].reason, Reason::ModuleConflict { .. }));
     assert_eq!(host, before);
-    host.module("other", "## Collision.\npub open = 1").unwrap();
+    host.module("other", "##\n\n## Collision.\npub open = 1")
+        .unwrap();
     let before = host.clone();
     assert!(host.module("other.open.deep", "").is_err());
     assert_eq!(host, before);
@@ -203,9 +204,9 @@ fn invalid_names_and_member_collisions_are_rejected_without_mutation() {
 #[test]
 fn nested_type_members_and_api_markers_keep_their_module_identity() {
     let mut host = Declarations::new();
-    host.module("caps", "## A capability.\npub type Handle<Api>")
+    host.module("caps", "##\n\n## A capability.\npub type Handle<Api>")
         .unwrap();
-    host.module("text.open", "## A buffer.\npub type Buffer { pub id: Integer }\nimpl Buffer { pub zero: Buffer }\n## Keep a handle.\npub keep: caps.Handle<text.open> -> caps.Handle<text.open>")
+    host.module("text.open", "##\n\n## A buffer.\npub type Buffer { pub id: Integer }\nimpl Buffer { pub zero: Buffer }\n## Keep a handle.\npub keep: caps.Handle<text.open> -> caps.Handle<text.open>")
         .unwrap();
     for source in [
         "text.open.Buffer.zero",
@@ -216,7 +217,7 @@ fn nested_type_members_and_api_markers_keep_their_module_identity() {
     }
     host.module(
         "client.open",
-        "## A different buffer.\npub type Buffer { pub id: Integer }",
+        "##\n\n## A different buffer.\npub type Buffer { pub id: Integer }",
     )
     .unwrap();
     let module =
@@ -256,4 +257,356 @@ fn invalid_middle_import_does_not_bind_its_final_segment() {
             "final segment leaked: {source}: {errors:?}"
         );
     }
+}
+
+#[test]
+fn public_imports_preserve_the_original_file_value_and_type() {
+    let files: Vec<_> = [
+        ("foo", "pub use bar"),
+        ("bar", "pub use baz"),
+        (
+            "baz",
+            "pub type Point { pub x: Integer }\npub answer = 7\nprivate = 9",
+        ),
+        ("facade", "pub use baz.Point baz.answer"),
+        ("deep", "pub use foo.bar.baz.Point"),
+    ]
+    .into_iter()
+    .map(|(name, source)| (name.into(), parse(lex(source)).unwrap()))
+    .collect();
+    for source in [
+        "use foo\nfoo.bar.baz.answer",
+        "use facade\nuse baz\np: facade.Point = baz.Point { x: 7 }\np.x",
+        "use facade.answer\nanswer",
+        "use deep\nuse facade\np: deep.Point = facade.Point { x: 7 }\np.x",
+    ] {
+        let module = parse(lex(source)).unwrap();
+        let unit = check::check(
+            &module,
+            &Declarations::new(),
+            &files,
+            check::Options::default(),
+        )
+        .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let program = compile::compile(&unit);
+        assert!(
+            matches!(
+                Machine::new(Some(10_000)).run(&program),
+                Outcome::Done(Ok(Value::Int(7)))
+            ),
+            "{source}"
+        );
+    }
+    for source in [
+        "use foo\nfoo.bar.baz.private",
+        "use facade\nfacade.baz.answer",
+    ] {
+        let module = parse(lex(source)).unwrap();
+        assert!(
+            check::check(
+                &module,
+                &Declarations::new(),
+                &files,
+                check::Options::default()
+            )
+            .is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn public_import_cycles_are_diagnostics() {
+    let files = [
+        ("a".into(), parse(lex("pub use b")).unwrap()),
+        ("b".into(), parse(lex("pub use a")).unwrap()),
+    ];
+    let module = parse(lex("use a\na.b.a.missing")).unwrap();
+    assert!(check::check(
+        &module,
+        &Declarations::new(),
+        &files,
+        check::Options::default()
+    )
+    .is_err());
+}
+
+#[test]
+fn public_imports_initialize_an_original_module_once() {
+    let mut host = Declarations::new();
+    host.module("counter", "pub next: Integer -> Integer")
+        .unwrap();
+    let files: Vec<_> = [
+        ("foo", "pub use baz"),
+        ("facade", "pub use baz.answer"),
+        ("baz", "pub answer = counter.next 0"),
+    ]
+    .into_iter()
+    .map(|(name, source)| (name.into(), parse(lex(source)).unwrap()))
+    .collect();
+    let module =
+        parse(lex("use foo\nuse facade\nfoo.baz.answer + facade.answer"))
+            .unwrap();
+    let unit = check::check(&module, &host, &files, check::Options::default())
+        .unwrap();
+    let program = compile::compile(&unit);
+    let mut machine = Machine::new(Some(10_000));
+    assert!(matches!(
+        machine.run(&program),
+        Outcome::Request(Request::Call { .. })
+    ));
+    assert!(matches!(
+        machine.reply(&program, Reply::Value(Ok(Value::Int(7)))),
+        Outcome::Done(Ok(Value::Int(14)))
+    ));
+}
+
+#[test]
+fn grouped_imports_and_aliases_select_only_the_introduced_bindings() {
+    let files: Vec<_> = [
+        ("abc", "pub a = 3\npub b = 4\npub c = 9\nsecret = 10\npub type P { pub x: Integer }"),
+        ("facade", "use abc as local\npub use local.[a as first, b, P as Q]"),
+        ("wrapped", "pub use abc as renamed"),
+    ].into_iter().map(|(stem, source)| (stem.into(), parse(lex(source)).unwrap())).collect();
+    let host = Declarations::new();
+    for source in [
+        "use abc.[a,b]\na + b",
+        "use abc.[a]\na = 7\na",
+        "use abc as data\ndata.a + data.b",
+        "use abc as data\nuse data.[a,b]\na + b",
+        "use facade.[first as a,b]\na + b",
+        "use facade.[Q as Point]\nuse abc\np: Point = abc.P { x: 7 }\np.x",
+        "use wrapped\nwrapped.renamed.a + wrapped.renamed.b",
+    ] {
+        let module = parse(lex(source)).unwrap();
+        let unit =
+            check::check(&module, &host, &files, check::Options::default())
+                .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        assert!(
+            matches!(
+                Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+                Outcome::Done(Ok(Value::Int(7)))
+            ),
+            "{source}"
+        );
+    }
+    for source in [
+        "use abc.[a,b]\nc",
+        "use facade.[Q as Point]\np: Point = abc.P { x: 7 }\np.x",
+        "use abc as data\np: data.P = abc.P { x: 7 }\np.x",
+        "use facade\nfacade.abc.a",
+        "use facade\nfacade.a",
+        "use abc.[secret]",
+        "use abc.[a,a]",
+        "use abc.[P as p]",
+        "use abc as Data",
+        "use abc.[a as x,b as x]",
+    ] {
+        let module = parse(lex(source)).unwrap();
+        assert!(
+            check::check(&module, &host, &files, check::Options::default())
+                .is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn declared_types_expand_grouped_type_aliases_to_the_original_host() {
+    let mut host = host();
+    host.module("client", "use text.open.[Buffer as TextBuffer]\npub inspect: TextBuffer -> Integer").unwrap();
+    program("client.inspect (text.open.Buffer { id: 1 })", &host);
+    program("use text.open.[Buffer as TextBuffer,new as create]\nb: TextBuffer = TextBuffer { id: 1 }\ncreate b.id", &host);
+}
+
+#[test]
+fn host_reexports_preserve_the_original_declaration_and_type() {
+    let mut host = host();
+    host.module(
+        "facade",
+        "use text.open as local\npub use local.[new as create,Buffer as View]",
+    )
+    .unwrap();
+    let program = program("use facade.[create,View]\nb: View = text.open.Buffer { id: 7 }\ncreate b.id", &host);
+    let Outcome::Request(Request::Call { declaration, .. }) =
+        Machine::new(Some(10_000)).run(&program)
+    else {
+        panic!("expected original host operation")
+    };
+    let tables = program.tables.borrow();
+    assert_eq!(
+        tables.namespaces[tables.declarations[declaration].namespace],
+        "text.open"
+    );
+    assert_eq!(tables.declarations[declaration].label, "new");
+}
+
+#[test]
+fn declared_type_aliases_follow_earlier_import_aliases() {
+    let mut host = host();
+    host.module("client", "use text.open as local\nuse local.[Buffer as View]\npub inspect: View -> Integer").unwrap();
+    program("client.inspect (text.open.Buffer { id: 1 })", &host);
+}
+
+#[test]
+fn a_private_final_binding_cannot_leak_an_earlier_public_import() {
+    let host = Declarations::new();
+    let files = [
+        ("abc".into(), parse(lex("pub a = 7")).unwrap()),
+        ("facade".into(), parse(lex("pub use abc.a\na = 9")).unwrap()),
+    ];
+    let resolved = fipe::resolve::resolve(&files[1].1, &host, &files).unwrap();
+    assert!(!resolved.exports.iter().any(|export| export.name == "a"));
+    let constructors = parse(lex("pub type Choice { A, B }\nA = A")).unwrap();
+    let resolved = fipe::resolve::resolve(&constructors, &host, &[]).unwrap();
+    assert!(resolved.exports.iter().any(|export| export.name == "A"));
+    let module = parse(lex("use facade\nfacade.a")).unwrap();
+    assert!(
+        check::check(&module, &host, &files, check::Options::default())
+            .is_err()
+    );
+    let mut host = Declarations::new();
+    host.module("abc", "pub a: Integer").unwrap();
+    host.module("facade", "pub use abc.a\na = 9").unwrap();
+    assert!(
+        check::check(&module, &host, &[], check::Options::default()).is_err()
+    );
+}
+
+#[test]
+fn alias_roots_do_not_load_or_initialize_an_unrelated_module() {
+    let files: Vec<_> =
+        [("original", "pub n = 7"), ("alias", "counter.bump 0")]
+            .into_iter()
+            .map(|(name, text)| (name.into(), parse(lex(text)).unwrap()))
+            .collect();
+    let mut host = Declarations::new();
+    host.module("counter", "pub bump: Integer -> Integer")
+        .unwrap();
+    let module = parse(lex("use original as alias\nuse alias.n\nn")).unwrap();
+    let roots = fipe::resolve::imported_modules(&module);
+    assert_eq!(
+        roots
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["original", "original"]
+    );
+    let unit = check::check(&module, &host, &files, check::Options::default())
+        .unwrap();
+    let program = compile::compile(&unit);
+    assert!(matches!(
+        Machine::new(Some(10_000)).run(&program),
+        Outcome::Done(Ok(Value::Int(7)))
+    ));
+}
+
+#[test]
+fn companion_children_reexports_and_declared_types_keep_their_owning_identity()
+{
+    let files: Vec<_> = [
+        (
+            "main.feature",
+            "pub use self.helper\npub keep: helper.Point -> helper.Point = p => p",
+        ),
+        (
+            "main.feature.helper",
+            "pub use self.detail\npub type Point { pub x: Integer }",
+        ),
+        ("main.feature.helper.detail", "pub x = 7"),
+    ]
+    .into_iter()
+    .map(|(key, text)| (key.into(), fipe::parse::parse_partial(lex(text))))
+    .collect();
+    let module = parse(lex("use self.feature\np: feature.helper.Point = feature.helper.Point { x: feature.helper.detail.x }\n(feature.keep p).x")).unwrap();
+    let unit = check::check_at(
+        &module,
+        &Declarations::new(),
+        &files,
+        check::Options::default(),
+        Some("main"),
+    )
+    .unwrap_or_else(|errors| panic!("{errors:?}"));
+    let program = compile::compile(&unit);
+    assert!(matches!(
+        Machine::new(Some(10_000)).run(&program),
+        Outcome::Done(Ok(Value::Int(7)))
+    ));
+}
+
+#[test]
+fn explicit_child_and_root_imports_share_one_original_module() {
+    let files: Vec<_> = [
+        ("main.feature", "pub use shared"),
+        ("shared", "pub n = counter.next 0"),
+    ]
+    .into_iter()
+    .map(|(key, text)| (key.into(), parse(lex(text)).unwrap()))
+    .collect();
+    let mut host = Declarations::new();
+    host.module("counter", "pub next: Integer -> Integer")
+        .unwrap();
+    let module = parse(lex(
+        "use self.feature\nuse shared\nfeature.shared.n + shared.n",
+    ))
+    .unwrap();
+    let unit = check::check_at(
+        &module,
+        &host,
+        &files,
+        check::Options::default(),
+        Some("main"),
+    )
+    .unwrap();
+    let program = compile::compile(&unit);
+    let mut machine = Machine::new(Some(10_000));
+    assert!(matches!(
+        machine.run(&program),
+        Outcome::Request(Request::Call { .. })
+    ));
+    assert!(matches!(
+        machine.reply(&program, Reply::Value(Ok(Value::Int(7)))),
+        Outcome::Done(Ok(Value::Int(14)))
+    ));
+}
+
+#[test]
+fn explicit_child_lookup_never_retargets_a_bare_root_or_host() {
+    let mut host = Declarations::new();
+    host.module("helper", "pub n = 3").unwrap();
+    host.module("self.helper", "pub n = 100").unwrap();
+    let files = vec![
+        ("main.helper".into(), parse(lex("pub n = 7")).unwrap()),
+        ("other".into(), parse(lex("pub n = 9")).unwrap()),
+    ];
+    let module = parse(lex(
+        "use helper as root\nuse self.helper as child\nroot.n + child.n",
+    ))
+    .unwrap();
+    let unit = check::check_at(
+        &module,
+        &host,
+        &files,
+        check::Options::default(),
+        Some("main"),
+    )
+    .unwrap();
+    assert!(matches!(
+        Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+        Outcome::Done(Ok(Value::Int(10)))
+    ));
+    let missing = parse(lex("use self.other")).unwrap();
+    assert!(check::check_at(
+        &missing,
+        &host,
+        &files,
+        check::Options::default(),
+        Some("main")
+    )
+    .is_err());
+    let no_home = parse(lex("use self.helper")).unwrap();
+    assert!(
+        check::check(&no_home, &host, &files, check::Options::default())
+            .is_err()
+    );
 }

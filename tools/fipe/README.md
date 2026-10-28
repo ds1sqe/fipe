@@ -21,6 +21,12 @@ Exit 0 a value, 1 an `Err` value or a Fault, 2 when the script could
 not run: it does not check (each diagnostic as `FILE:LINE:COLUMN:
 reason`), or its input is refused.
 
+On Linux with `env -S`, an executable script can start with
+`#!/usr/bin/env -S fipe run` (`fipe` must be on `PATH`). Set its executable
+permission and invoke the file directly. The formatter preserves the shebang
+on the first line. Leading shebangs, ordinary comments and blank lines do not
+prevent the first `##` block from documenting the module.
+
 `check` checks each file the same way and prints nothing for one that
 checks: exit 0 when all do, 1 when one does not, 2 when one cannot be
 read or the usage is wrong.
@@ -81,6 +87,30 @@ paths starting with `-`; stdin `-` is not accepted. Exit0 means success/clean,
 1 means a difference in check mode or refused syntax/content transformation,
 2 means usage or I/O failure; a batch returns the highest code and continues
 independent files. Output goes to stderr, leaving stdout empty.
+
+Explicit layouts use `--KEY=VALUE`; CLI and LSP share the same implementation:
+
+| Key | Available values |
+| --- | --- |
+| `signature` | `preserve`, `aligned` (parameters under input types), `aligned-arrow` (also put the end of `=>` under `=`) |
+| `fields` | `preserve`, `value-start`, `name-end`, `value-end` |
+| `body` | `preserve`, `compact`, `expanded` |
+| `pipes` | `preserve`, `inline`, `aligned` (under the input), `indented` (four spaces beyond it) |
+| `width` | Positive integer; eligibility bound for aligned/inline fragments, not global automatic wrapping |
+
+For example:
+
+```sh
+fipe fmt --signature=aligned --fields=value-start --body=expanded --pipes=indented script.fipe
+```
+
+No options retain the existing entry point's layout. Foundations release defaults
+will be discussed after the options are finished; no new default policy is selected.
+Optional layouts are checked against both token content and parsed syntax before
+writing. Bodies retain their braces, grouping and statements. All five pipe
+operators retain their meaning. Alignment groups stop at blank lines/comments;
+multiline fields and headers that cannot fit retain a safe layout. Parameters
+follow actual lambda heads, including a function returning another function.
 
 Changed regular files are replaced through a sibling temporary with their
 original permissions. Symlinks/directories are refused; read-only files can be

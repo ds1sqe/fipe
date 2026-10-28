@@ -614,6 +614,9 @@ impl Repl {
             }) => {
                 if let Some(text) = text {
                     self.withdrawn_loads.retain(|(name, _)| *name != stem);
+                    if !self.paths.iter().any(|(name, _)| name == &stem) {
+                        self.paths.push((stem.clone(), String::from(path)));
+                    }
                     self.files.push((stem, text.to_string()));
                 } else if let Some((name, path)) =
                     self.withdrawn_loads.iter().find(|(name, _)| *name == stem)
@@ -1076,10 +1079,19 @@ impl Repl {
     }
 
     fn path(&self, stem: &str) -> String {
-        self.paths
-            .iter()
-            .find(|(name, _)| name == stem)
-            .map_or_else(|| format!("{stem}.fipe"), |(_, path)| path.clone())
+        if let Some((_, path)) =
+            self.paths.iter().find(|(name, _)| name == stem)
+        {
+            return path.clone();
+        }
+        if let Some((parent, child)) = stem.rsplit_once('.') {
+            let owner = self.path(parent);
+            return format!(
+                "{}/{child}.fipe",
+                owner.strip_suffix(".fipe").unwrap_or(&owner)
+            );
+        }
+        format!("{stem}.fipe")
     }
 
     fn start(&mut self, text: &str, mode: Mode, out: &mut Outs) {
@@ -1837,9 +1849,7 @@ fn continuation(code: &str, lexed: &Lexed) -> Continuation {
             .iter()
             .rev()
             .find(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
-            .is_some_and(|token| {
-                matches!(token.kind, Kind::Doc(_) | Kind::InnerDoc(_))
-            });
+            .is_some_and(|token| matches!(token.kind, Kind::Doc(_)));
     result.depth = depth;
     result.open = depth > 0;
     result

@@ -1,7 +1,6 @@
-use text 2
+use text
 # <- keyword.import
 #   ^ module
-#        ^ number
 
 pub type Point: Eq & Show { pub x: I64, y: I64 = 0 }
 # <- keyword.modifier
@@ -70,3 +69,9 @@ resource = 1
 type resource where self > 0
 #    ^ type.definition
 #             ^ keyword
+
+use text.[trim as clean,wrap]
+#   ^ module
+#              ^ keyword
+#                 ^ variable
+#                           ^ punctuation.bracket

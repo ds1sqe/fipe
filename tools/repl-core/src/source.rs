@@ -56,7 +56,7 @@ pub fn source_continuation(text: &str) -> SourceContinuation {
     let line = continuing_line(text, &lexed);
     // A real contradictory token is ready for diagnostics. EOF alone does not
     // create continuation: only the lexical/structural facts above can do that.
-    if parse::parse(lexed).is_err_and(|errors| {
+    if parse::parse_line(lexed).is_err_and(|errors| {
         errors.iter().any(|error| {
             error.span.start < text.len()
                 || matches!(
@@ -220,7 +220,7 @@ pub fn pending_doc(tokens: &[Token]) -> bool {
     else {
         return false;
     };
-    if !matches!(tokens[last].kind, Kind::Doc(_) | Kind::InnerDoc(_)) {
+    if !matches!(tokens[last].kind, Kind::Doc(_)) {
         return false;
     }
     last == 0 || matches!(tokens[last - 1].kind, Kind::Newline)

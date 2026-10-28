@@ -394,14 +394,27 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         }
     }
     let module = parse_partial(lex(&text));
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let home = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let mut modules = Vec::new();
-    load_uses(dir, &module, &mut modules, &mut files, &declarations)?;
-    let unit = check::check(
+    load_uses(
+        path.parent().unwrap_or_else(|| Path::new(".")),
+        &path,
+        &home,
+        &module,
+        &mut modules,
+        &mut files,
+        &declarations,
+    )?;
+    let unit = check::check_at(
         &module,
         &declarations,
         &modules,
         check::Options::default(),
+        Some(&home),
     )
     .map_err(|errors| {
         format!(
@@ -520,7 +533,7 @@ fn load_host(
         declarations.module(&stem, &text).map_err(|errors| {
             format!("host module {stem}: {} errors", errors.len())
         })?;
-        files.push(&stem, Some(path), text);
+        files.push(&stem, Some(path.clone()), text);
     }
     if commands.exists() {
         let text = read(&commands)?;
@@ -532,38 +545,48 @@ fn load_host(
     Ok(())
 }
 
-/// The file modules a module `use`s, beside the program, recursively.
+/// Bare roots beside the program and explicit children beside each owner.
 fn load_uses(
-    dir: &Path,
+    directory: &Path,
+    owner_path: &Path,
+    home: &str,
     module: &fipe::ast::Module,
     modules: &mut Vec<(String, fipe::ast::Module)>,
     files: &mut Files,
     declarations: &Declarations,
 ) -> Result<(), String> {
-    for entry in &module.entries {
-        let fipe::ast::Entry::Item(item) = entry else {
+    for (stem, _) in fipe::resolve::imported_modules(module) {
+        if !stem.starts_with("self.")
+            && declarations.get_module(&stem).is_some()
+        {
             continue;
-        };
-        let fipe::ast::ItemKind::Use { names, .. } = &item.kind else {
-            continue;
-        };
-        for name in names {
-            let Some(stem) = name.segments.first() else {
-                continue;
-            };
-            let path = dir.join(format!("{stem}.fipe"));
-            if modules.iter().any(|(loaded, _)| loaded == stem)
-                || declarations.get_module(stem).is_some()
-                || !path.exists()
-            {
-                continue;
-            }
-            let text = read(&path)?;
-            let file = parse_partial(lex(&text));
-            modules.push((stem.clone(), file.clone()));
-            files.push(stem, Some(path), text);
-            load_uses(dir, &file, modules, files, declarations)?;
         }
+        let path = stem.strip_prefix("self.").map_or_else(
+            || directory.join(format!("{stem}.fipe")),
+            |child| owner_path.with_extension("").join(format!("{child}.fipe")),
+        );
+        let Some(stem) = fipe::resolve::module_key(Some(home), &stem) else {
+            continue;
+        };
+        if !path.exists() {
+            continue;
+        }
+        if modules.iter().any(|(loaded, _)| loaded == &stem) {
+            continue;
+        }
+        let text = read(&path)?;
+        let file = parse_partial(lex(&text));
+        modules.push((stem.clone(), file.clone()));
+        files.push(&stem, Some(path.clone()), text);
+        load_uses(
+            directory,
+            &path,
+            &stem,
+            &file,
+            modules,
+            files,
+            declarations,
+        )?;
     }
     Ok(())
 }

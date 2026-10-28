@@ -3,7 +3,7 @@
 # environment for one block.
 use fs
 use geometry.Point geometry.Polar
-use cli 2
+use cli
 
 # A `pub` binding may be polymorphic; a host-callable one is written out.
 ## Compute a rectangular area.

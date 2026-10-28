@@ -19,7 +19,7 @@ pub struct TypeId(pub(crate) usize);
 /// been resolved.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Module {
-    pub doc: Option<String>,
+    pub doc: Option<crate::documentation::Text>,
     /// Ordinary comment trivia retained for source tools.
     pub comments: Vec<Span>,
     pub span: Span,
@@ -196,7 +196,7 @@ pub enum ExprKind {
     },
     /// `pattern = line`, optionally annotated; `pub` only at file level.
     Bind {
-        doc: Option<String>,
+        doc: Option<crate::documentation::Text>,
         public: bool,
         pattern: PatternId,
         annotation: Option<TypeId>,
@@ -422,19 +422,50 @@ pub enum ConstraintKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
-    pub doc: Option<String>,
+    pub doc: Option<crate::documentation::Text>,
     pub kind: ItemKind,
     pub public: bool,
     pub span: Span,
 }
 
+/// One imported binding, expanded from a path or square-bracket selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportName {
+    /// Original target path; an alias never changes its identity.
+    pub segments: Vec<String>,
+    /// The selected name as written; group prefixes retain their spans in `parts`.
+    pub span: Span,
+    /// Exact source span of each segment, including noncontiguous group members.
+    pub parts: Vec<Span>,
+    /// An explicit `as name`, with its own source span.
+    pub alias: Option<Name>,
+}
+
+impl ImportName {
+    /// The local name introduced by this import.
+    #[must_use]
+    pub fn local(&self) -> &str {
+        self.alias
+            .as_ref()
+            .and_then(|name| name.segments.first())
+            .or_else(|| self.segments.last())
+            .map_or("", String::as_str)
+    }
+
+    /// Where the introduced name is written.
+    #[must_use]
+    pub fn binding_span(&self) -> Span {
+        self.alias.as_ref().map_or_else(
+            || self.parts.last().copied().unwrap_or(self.span),
+            |name| name.span,
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemKind {
-    /// `use x`, `use x.inc x.Point`, `use text 2`.
-    Use {
-        names: Vec<Name>,
-        version: Option<Magnitude>,
-    },
+    /// `use x` or `use x.inc x.Point`; import versions are not syntax.
+    Use { names: Vec<ImportName> },
     /// `type Name<params>: base { members } where limits`, each part
     /// optional; with none, an opaque type, which is a declaration form.
     Type {
@@ -462,7 +493,7 @@ pub enum ItemKind {
 pub enum Member {
     Field(Field),
     Constructor {
-        doc: Option<String>,
+        doc: Option<crate::documentation::Text>,
         name: Name,
         fields: Vec<Field>,
         span: Span,
@@ -471,7 +502,7 @@ pub enum Member {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
-    pub doc: Option<String>,
+    pub doc: Option<crate::documentation::Text>,
     pub public: bool,
     pub name: Name,
     pub ty: TypeId,
@@ -494,7 +525,7 @@ pub enum Limit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImplMember {
     Named {
-        doc: Option<String>,
+        doc: Option<crate::documentation::Text>,
         public: bool,
         name: Name,
         annotation: Option<TypeId>,
@@ -503,7 +534,7 @@ pub enum ImplMember {
         span: Span,
     },
     Constructor {
-        doc: Option<String>,
+        doc: Option<crate::documentation::Text>,
         arm: Arm,
     },
 }

@@ -1,10 +1,6 @@
 //! Stable semantic codes and exact source placement, independent of message text.
 use super::{Diagnostic, InputError, Related, Severity, Sources};
-use crate::{
-    ast::{Entry, ItemKind, Module},
-    check, infer, parse, resolve,
-    token::Span,
-};
+use crate::{ast::Module, check, infer, parse, resolve, token::Span};
 use alloc::{
     collections::BTreeSet,
     string::{String, ToString},
@@ -40,7 +36,6 @@ const fn syntax(reason: parse::Reason) -> &'static str {
         parse::Reason::BindingValue => "syntax.binding-value",
         parse::Reason::EitherNot => "syntax.either-not",
         parse::Reason::UnattachedDoc => "syntax.unattached-doc",
-        parse::Reason::InnerDocPosition => "syntax.inner-doc-position",
     }
 }
 
@@ -245,49 +240,62 @@ pub(super) fn checked(
     Ok(diagnostic)
 }
 
-fn uses(module: &Module) -> impl Iterator<Item = (&str, Span)> {
-    module.entries.iter().flat_map(|entry| {
-        let names = match entry {
-            Entry::Item(item) => match &item.kind {
-                ItemKind::Use { names, .. } => names.as_slice(),
-                _ => &[],
-            },
-            Entry::Line(_) => &[],
-        };
-        names.iter().filter_map(|name| {
-            Some((name.segments.first()?.as_str(), name.span))
+fn uses(
+    module: &Module,
+    home: Option<&str>,
+    declarations: &crate::decl::Declarations,
+    files: &[(String, Module)],
+) -> Vec<(String, Span)> {
+    resolve::imported_modules(module)
+        .into_iter()
+        .filter_map(|(root, span)| {
+            if !root.starts_with("self.")
+                && declarations.get_module(&root).is_some()
+            {
+                return None;
+            }
+            resolve::module_key(home, &root)
+                .filter(|key| files.iter().any(|(name, _)| name == key))
+                .map(|key| (key, span))
         })
-    })
+        .collect()
 }
 
 pub(super) fn imports(
     diagnostic: &mut Diagnostic,
     module: &Module,
     files: &[(String, Module)],
+    declarations: &crate::decl::Declarations,
     sources: Sources<'_>,
 ) -> Result<(), InputError> {
     if diagnostic.location.source == sources.current {
         return Ok(());
     }
-    for (stem, span) in uses(module) {
+    for (stem, span) in uses(module, sources.current_file, declarations, files)
+    {
         let mut pending = alloc::vec![stem];
         let mut seen = BTreeSet::new();
         let mut reaches = false;
         while let Some(stem) = pending.pop() {
-            if !seen.insert(stem) {
+            if !seen.insert(stem.clone()) {
                 continue;
             }
-            let Some((_, file)) = files.iter().find(|(known, _)| known == stem)
+            let Some((_, file)) =
+                files.iter().find(|(known, _)| known == &stem)
             else {
                 continue;
             };
-            if sources.source(&resolve::Origin::File(String::from(stem)))?
+            if sources.source(&resolve::Origin::File(stem.clone()))?
                 == diagnostic.location.source
             {
                 reaches = true;
                 break;
             }
-            pending.extend(uses(file).map(|(stem, _)| stem));
+            pending.extend(
+                uses(file, Some(&stem), declarations, files)
+                    .into_iter()
+                    .map(|(stem, _)| stem),
+            );
         }
         if reaches {
             related(
@@ -392,7 +400,6 @@ mod catalog_tests {
             (parse::Reason::BindingValue, "syntax.binding-value"),
             (parse::Reason::EitherNot, "syntax.either-not"),
             (parse::Reason::UnattachedDoc, "syntax.unattached-doc"),
-            (parse::Reason::InnerDocPosition, "syntax.inner-doc-position"),
         ];
         for (reason, expected) in cases {
             assert_eq!(syntax(reason), expected);

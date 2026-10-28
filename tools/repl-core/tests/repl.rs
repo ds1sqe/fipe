@@ -908,12 +908,11 @@ fn type_echo_preserves_quote_bytes() {
 }
 
 #[test]
-fn empty_module_doc_has_a_tree() {
-    let text = written(test_feed(
-        &mut Repl::new(),
-        b"##! only a module doc\n\n:ast\n",
-    ));
-    assert!(text.contains("Module doc \"only a module doc\""), "{text}");
+fn interactive_docs_belong_to_the_definition_in_the_tree() {
+    let text =
+        written(test_feed(&mut Repl::new(), b"## A value\nx = 1\n\n:ast\n"));
+    assert!(text.contains("A value"), "{text}");
+    assert!(!text.contains("Module doc"), "{text}");
 }
 
 #[test]
@@ -1270,7 +1269,7 @@ fn source_controls_are_visible_and_carets_follow_rendered_columns() {
 }
 
 #[test]
-fn ast_shows_visibility_versions_and_member_annotations() {
+fn ast_shows_visibility_imports_and_member_annotations() {
     let mut repl = Repl::new();
     written(test_feed(&mut repl, b"pub type P { pub x: Integer }\n"));
     let text = written(test_feed(&mut repl, b":ast\n"));
@@ -1288,15 +1287,13 @@ fn ast_shows_visibility_versions_and_member_annotations() {
         "{text}"
     );
     let mut repl = Repl::new();
-    let outs = test_feed(&mut repl, b"use text 2\n\n");
+    let outs = test_feed(&mut repl, b"use text\n\n");
     let id = file_request(&outs, "text.fipe");
     let text = written(
         test_file(&mut repl, &id, "text.fipe", Some("pub x = 1\n")).unwrap(),
     );
     assert_ne!(text, "");
-    assert!(
-        written(test_feed(&mut repl, b":ast\n")).contains("Use text version 2")
-    );
+    assert!(written(test_feed(&mut repl, b":ast\n")).contains("Use text"));
 }
 
 #[test]
@@ -3404,4 +3401,49 @@ fn resource_owner_boundaries_commit_abandon_and_dispose_real_tables() {
     ]));
     assert!(repl.close().unwrap().is_empty());
     assert_eq!(owner.released, 2);
+}
+
+#[test]
+fn grouped_import_aliases_survive_file_resume_and_ast_queries() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b"use numbers.[a as first,b]\n\n");
+    let id = file_request(&outs, "numbers.fipe");
+    let text = written(
+        test_file(
+            &mut repl,
+            &id,
+            "numbers.fipe",
+            Some("pub a = 3\npub b = 4\npub c = 9"),
+        )
+        .unwrap(),
+    );
+    assert!(!text.contains("unknown"), "{text}");
+    assert_eq!(repl.complete("fir").candidates, ["first"]);
+    let tree = written(test_feed(&mut repl, b":ast\n"));
+    assert!(tree.contains("Use numbers.a as first numbers.b"), "{tree}");
+    let text = written(test_feed(&mut repl, b"first + b\n\n"));
+    assert!(text.contains("7\n"), "{text}");
+}
+
+#[test]
+fn load_maps_children_beside_the_original_named_file() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b":load project/01-feature.fipe\n");
+    assert_eq!(outs[0], Out::Write(b"01-feature as feature\n".to_vec()));
+    let id = file_request(&outs[1..], "project/01-feature.fipe");
+    let outs = repl
+        .file(&id, "project/01-feature.fipe", Some("pub use self.helper"))
+        .unwrap();
+    let outs = drain(&mut repl, outs);
+    let child = file_request(&outs, "project/01-feature/helper.fipe");
+    let outs = repl
+        .file(&child, "project/01-feature/helper.fipe", Some("pub x = 7"))
+        .unwrap();
+    drain(&mut repl, outs);
+    let text = written(test_feed(&mut repl, b"feature.helper.x\n\n"));
+    assert!(text.contains("7\n"), "{text}");
+    written(test_feed(&mut repl, b"use feature as renamed\n\n"));
+    assert_eq!(repl.complete("renamed.").candidates, ["helper"]);
+    assert_eq!(repl.complete("renamed.helper.").candidates, ["x"]);
+    assert_eq!(repl.complete("fea").candidates, ["feature"]);
 }

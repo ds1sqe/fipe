@@ -85,7 +85,12 @@ impl Repl {
                 }
             }
         }
-        names.extend(self.files.iter().map(|(stem, _)| stem.clone()));
+        names.extend(
+            self.files
+                .iter()
+                .filter(|(stem, _)| !stem.contains('.'))
+                .map(|(stem, _)| stem.clone()),
+        );
         let declarations = &self.declarations;
         names.extend(declarations.modules.iter().map(|ns| ns.name.clone()));
         if let Some(commands) = &declarations.commands {
@@ -97,44 +102,54 @@ impl Repl {
 
     /// The members after `head.`.
     fn members(&self, head: &str) -> Vec<String> {
-        let expanded = self.session.lines().find_map(|line| {
-            let module = parse_partial(lex(line));
-            module.entries.iter().find_map(|entry| {
-                let Entry::Item(Item {
-                    kind: ItemKind::Use { names, .. },
-                    ..
-                }) = entry
-                else {
-                    return None;
-                };
-                names.iter().find_map(|name| {
-                    let (first, rest) =
-                        head.split_once('.').unwrap_or((head, ""));
-                    let imported = name.segments.join(".");
-                    (name.segments.last().is_some_and(|name| name == first)
-                        && self.declarations.get_module(&imported).is_some())
-                    .then(|| {
-                        if rest.is_empty() {
-                            imported
-                        } else {
-                            alloc::format!("{imported}.{rest}")
-                        }
+        let Some(report) = self.query_head(head) else {
+            return Vec::new();
+        };
+        let Some(Entry::Line(id)) = report.entries().first() else {
+            return Vec::new();
+        };
+        if let Some(fipe::resolve::Target::Module(origin)) = report
+            .resolved
+            .as_ref()
+            .and_then(|resolved| resolved.expr(*id))
+        {
+            match origin {
+                fipe::resolve::Origin::File(key) => {
+                    return self.cached(key).map_or_else(Vec::new, |text| {
+                        exports(&parse_partial(lex(text)))
                     })
-                })
-            })
-        });
-        let head = expanded.as_deref().unwrap_or(head);
-        if let Some(namespace) = self.declarations.get_module(head) {
-            let mut names = public_names(namespace);
-            names.extend(self.declarations.submodules(head).filter_map(
-                |child| child.name.rsplit('.').next().map(String::from),
-            ));
-            return names;
+                }
+                fipe::resolve::Origin::Host(key) => {
+                    if let Some(namespace) = self.declarations.get_module(key) {
+                        let mut names = public_names(namespace);
+                        names.extend(
+                            self.declarations.submodules(key).filter_map(
+                                |child| {
+                                    child
+                                        .name
+                                        .rsplit('.')
+                                        .next()
+                                        .map(String::from)
+                                },
+                            ),
+                        );
+                        return names;
+                    }
+                }
+                _ => {}
+            }
         }
-        if let Some(text) = self.cached(head) {
-            return exports(&parse_partial(lex(text)));
+        if !report.diagnostics.is_empty() {
+            return Vec::new();
         }
-        let Some(ty) = self.type_of(head) else {
+        let Some(typed) = &report.typed else {
+            return Vec::new();
+        };
+        let Some(ty) = typed
+            .binding(*id)
+            .map(ToString::to_string)
+            .or_else(|| typed.expr(*id).map(ToString::to_string))
+        else {
             return Vec::new();
         };
         let name = type_head(&ty);
@@ -171,7 +186,7 @@ impl Repl {
     /// The type of `head` as a query prints it, on a copy of the session
     /// so nothing is accepted; a `use` it needs is answered from the
     /// files already read.
-    fn type_of(&self, head: &str) -> Option<String> {
+    fn query_head(&self, head: &str) -> Option<fipe::session::Report> {
         let mut session = self.session.clone();
         let mut outcome = session.query(head);
         let report = loop {
@@ -184,17 +199,7 @@ impl Repl {
                 Outcome::Done(report) => break report,
             }
         };
-        if !report.diagnostics.is_empty() {
-            return None;
-        }
-        let typed = report.typed.as_ref()?;
-        let Some(Entry::Line(id)) = report.entries().first() else {
-            return None;
-        };
-        typed
-            .binding(*id)
-            .map(ToString::to_string)
-            .or_else(|| typed.expr(*id).map(ToString::to_string))
+        Some(report)
     }
 }
 
@@ -213,13 +218,26 @@ fn in_text(before: &str) -> bool {
 
 /// The public names of a declared namespace; all of the prelude's.
 fn public_names(namespace: &Namespace) -> Vec<String> {
-    namespace
+    let mut names: Vec<_> = namespace
         .values
         .iter()
         .chain(&namespace.types)
         .filter(|declared| declared.public || namespace.name == "prelude")
         .map(|declared| declared.name.clone())
-        .collect()
+        .collect();
+    for entry in &namespace.module.entries {
+        if let Entry::Item(item) = entry {
+            if item.public && matches!(item.kind, ItemKind::Use { .. }) {
+                let mut imported = Vec::new();
+                item_names(item, &mut imported);
+                names.extend(imported.into_iter().filter(|name| {
+                    namespace.value(name).is_none()
+                        && namespace.ty(name).is_none()
+                }));
+            }
+        }
+    }
+    names
 }
 
 /// The public names a loaded file module exports.
@@ -230,12 +248,15 @@ fn exports(module: &Module) -> Vec<String> {
             Entry::Item(item) if item.public => item_names(item, &mut names),
             Entry::Line(id) => {
                 if let Some(ExprKind::Bind {
-                    public: true,
-                    pattern,
-                    ..
+                    public, pattern, ..
                 }) = module.expr(*id).map(|expr| &expr.kind)
                 {
-                    pattern_names(module, *pattern, &mut names);
+                    let mut bound = Vec::new();
+                    pattern_names(module, *pattern, &mut bound);
+                    names.retain(|name| !bound.contains(name));
+                    if *public {
+                        names.extend(bound);
+                    }
                 }
             }
             Entry::Item(_) => {}
@@ -256,9 +277,7 @@ fn item_names(item: &Item, names: &mut Vec<String>) {
             }
         }
         ItemKind::Use { names: used, .. } => {
-            names.extend(
-                used.iter().filter_map(|name| name.segments.last().cloned()),
-            );
+            names.extend(used.iter().map(|name| String::from(name.local())));
         }
         ItemKind::Declare { name, .. } => names.push(name.segments.join(".")),
         ItemKind::Impl { .. } => {}

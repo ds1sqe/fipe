@@ -5,15 +5,19 @@
    (01-lexical.md and the resource_modifier side condition below).
    INTEGER, FLOAT and STRING include a prefix or suffix; `b"…"` is a
    STRING with the prefix `b`. *)
-file = newlines, [ inner_doc ], { entry, NEWLINE, newlines }, [ entry ], EOF ;
-entry = [ doc ], [ "pub" ], ( item | declaration | line ) ;
-doc = DOC, newlines, { DOC, newlines } ;
-inner_doc = INNER_DOC, newlines, { INNER_DOC, newlines } ;
+file = newlines, [ doc, newlines ], { entry, NEWLINE, newlines }, [ entry ], EOF ;
+entry = [ doc, newlines ], [ "pub" ], ( item | declaration | line ) ;
+doc = DOC, { NEWLINE, DOC } ;
+(* The first doc block belongs to the module. Later blocks require a
+   documented owner, excluding imports and non-binding value lines. *)
 newlines = { NEWLINE } ;
 
 item = import | type_item | impl_item ;
 declaration = NAME, ":", annotation ;
-import = "use", NAME, { NAME }, [ INTEGER ] ;
+import = "use", import_path, { import_path } ;
+import_path = import_name | NAME, ".", "[", import_name,
+              { ",", import_name }, [ "," ], "]" ;
+import_name = NAME, [ "as", NAME ] ; (* alias is one segment; self requires a child segment *)
 type_item = "type", [ resource_modifier ], NAME, [ type_parameters ], [ type_body ] ;
 resource_modifier = "resource" ;
 (* Contextual NAME, not a keyword: recognized only when the next raw token is

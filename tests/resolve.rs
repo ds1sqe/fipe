@@ -27,6 +27,32 @@ fn module(text: &str) -> Module {
     parse(lex(text)).unwrap_or_else(|errors| panic!("{text:?}: {errors:?}"))
 }
 
+#[test]
+fn selected_and_aliased_file_imports_do_not_bind_original_type_roots() {
+    let files = [("library".into(), module("pub type Item { value: I64 }"))];
+    for source in [
+        "use library.Item\nf: library.Item -> Item = x => x",
+        "use library.[Item]\nf: library.Item -> Item = x => x",
+        "use library as alias\nf: library.Item -> alias.Item = x => x",
+    ] {
+        let (_, errors) =
+            fipe::resolve::resolve_partial(&module(source), &host(), &files);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.reason == Reason::UnknownType),
+            "{source}: {errors:?}"
+        );
+    }
+    for source in [
+        "use library\nf: library.Item -> library.Item = x => x",
+        "use library as alias\nf: alias.Item -> alias.Item = x => x",
+        "use library.[Item]\nf: Item -> Item = x => x",
+    ] {
+        resolve(&module(source), &host(), &files).unwrap();
+    }
+}
+
 fn ok(text: &str) -> (Module, Resolved) {
     let parsed = module(text);
     let resolved = resolve(&parsed, &host(), &[]).unwrap_or_else(|errors| {
@@ -575,7 +601,7 @@ fn use_forms_and_impl_placement_are_checked() {
     );
     assert!(check("type P { x: I64 }\nimpl P { nope = self => 1 }").is_ok());
     assert!(check("type P { x: I64 }\nimpl P { try_from: String -> Result<Self, ParseError> = s => Ok (Self 0) }").is_ok());
-    assert!(check("use text 2\nuse text.trim\ntrim \"x\"").is_ok());
+    assert!(check("use text\nuse text.trim\ntrim \"x\"").is_ok());
 }
 
 #[test]
@@ -991,4 +1017,88 @@ fn a_use_of_an_unexported_name_imports_nothing() {
         .any(|error| matches!(error.reason, Reason::NotExported)));
     assert_eq!(resolved.imports.len(), 1);
     assert_eq!(resolved.imports[0].targets, []);
+}
+
+#[test]
+fn selected_members_and_aliases_keep_original_source_spans() {
+    let text = "use text.[trim as clean, wrap]\nclean \" x \"";
+    let (_, resolved) = ok(text);
+    let imports = &resolved.imports;
+    assert_eq!(imports.len(), 2);
+    assert_eq!(
+        Source::new(text).slice(imports[0].module_span),
+        Some("text")
+    );
+    assert_eq!(
+        Source::new(text).slice(imports[0].name_span.unwrap()),
+        Some("trim")
+    );
+    assert_eq!(
+        Source::new(text).slice(imports[0].alias_span.unwrap()),
+        Some("clean")
+    );
+    assert_eq!(
+        Source::new(text).slice(imports[1].name_span.unwrap()),
+        Some("wrap")
+    );
+}
+
+#[test]
+fn alias_reference_sites_are_distinct_even_when_the_spelling_is_unchanged() {
+    let text = "use lib.x as x\nx\nf = x => x\nx = 9\nx";
+    let files = vec![("lib".into(), module("pub x = 7"))];
+    let parsed = module(text);
+    let resolved = resolve(&parsed, &Declarations::new(), &files).unwrap();
+    let sites: Vec<_> = resolved
+        .references
+        .iter()
+        .filter(|r| r.alias.is_some())
+        .map(|r| (r.span.start, r.span.end))
+        .collect();
+    assert_eq!(sites, [(13, 14), (15, 16)]);
+    assert!(resolved
+        .references
+        .iter()
+        .any(|r| r.span == Span { start: 8, end: 9 } && r.alias.is_none()));
+    assert!(resolved
+        .references
+        .iter()
+        .filter(|r| r.span.start > 16)
+        .all(|r| r.alias.is_none()));
+}
+
+#[test]
+fn exported_alias_provenance_survives_public_chains_and_new_local_aliases() {
+    let files = vec![
+        ("lib".into(), module("pub x = 7")),
+        ("facade".into(), module("pub use lib.x as x")),
+        ("bridge".into(), module("pub use facade.x")),
+    ];
+    let text = "use bridge.x\nx\nuse bridge.x as local\nlocal";
+    let parsed = module(text);
+    let resolved = resolve(&parsed, &Declarations::new(), &files).unwrap();
+    let imported = resolved
+        .references
+        .iter()
+        .find(|r| r.span.start == 13)
+        .unwrap();
+    assert_eq!(
+        imported.alias.as_ref().unwrap().origin,
+        Origin::File("facade".into())
+    );
+    assert_eq!(
+        imported.alias.as_ref().unwrap().site,
+        Span { start: 17, end: 18 }
+    );
+    let local = resolved.references.last().unwrap().alias.as_ref().unwrap();
+    assert_eq!(local.origin, Origin::This);
+    assert_eq!(local.site, Span { start: 31, end: 36 });
+    let target = Target::Value {
+        origin: Origin::File("lib".into()),
+        name: "x".into(),
+    };
+    assert!(resolved
+        .imports
+        .iter()
+        .all(|import| import.targets == [target.clone()]));
 }

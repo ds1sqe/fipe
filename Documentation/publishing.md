@@ -2,11 +2,11 @@
 
 Fipe's Rust packages are one workspace and are distributed independently on
 crates.io. The last published workspace release is `0.2.0-dev.2`, which added nested
-host namespaces and published the tools. The next prerelease candidate
-is `0.2.0-dev.3`; source versioning alone does not publish any package.
+host namespaces and published the tools. The current unpublished workspace version
+is `0.2.1`; source versioning alone does not publish any package.
 The earlier core prerelease `0.2.0-dev.1` remains available.
 
-The planned `0.2.0` release includes a Rust source compatibility change for
+The planned `0.2.1` release includes a Rust source compatibility change for
 `fipe::value::Guard`, not present in published `0.2.0-dev.2`: its new `Drop`
 implementation can reject owned field moves, destructuring and struct update
 with E0509. See the [embedding migration guidance](api/09-embed.md#opaque-resource-references)
@@ -84,7 +84,10 @@ contents or dependency compatibility. Record offline cache limits. Native
 compiler/runtime artifacts require exact Fipe version pairing; Windows and both
 macOS architectures still need actual VM/tooling runtime qualification.
 
-## Consumer prerelease candidate
+## Earlier consumer prerelease proposal
+
+The following `0.2.0-dev.3` proposal records the earlier bounded delivery
+scope; it is not the current `0.2.1` Foundations release scope.
 
 A bounded `0.2.0-dev.3` delivery can make current embedding and source continuation
 available for consumer testing before final `0.2.0` acceptance. Its minimum archive
@@ -147,3 +150,94 @@ checksums, and validate each copied/standalone graph with `--locked`. Root works
 lock success does not establish those independent locks are current. Keep examples
 explicit about source patches versus registry availability; an ABI number or a
 historical published-version command is not automatically part of this bump.
+
+## 0.2.1 Foundations source migration
+
+Numeric import versions are removed: replace `use text 2` with `use text`.
+An import no longer selects an API version; applications must provide matching
+Host declarations and implementations. The parser rejects the old spelling.
+
+For Rust AST consumers, `ast::ItemKind::Use` now contains only `names`;
+remove construction and matching of its former `version` field. Its names are
+`ast::ImportName` values, expanding grouped selections while retaining the
+complete target `segments`, selected source `span`, exact segment `parts`, and
+optional `alias`. Use `local()` and `binding_span()` for the introduced binding.
+`resolve::Import` retains exact module segment spans and a separate alias span
+for navigation; its targets continue to identify original declarations. The REPL AST
+view and tree-sitter import nodes likewise have no version metadata. This
+migration describes implemented changes; the remaining Foundations work is
+still in progress and no publication is implied.
+
+Import dependency discovery now follows earlier aliases. Rust consumers can use
+`resolve::imported_modules` for lexical dependency roots without performing I/O.
+`resolve::Import::root` retains the resolved initialization dependency before
+following public child bindings; `module` remains the final imported module.
+LSP's `loader::uses` now yields owned module names because an alias can name a
+root whose spelling is elsewhere in the source.
+
+Child imports are now explicit: in `feature.fipe`, write `use self.helper`
+(or `pub use self.helper`) for `feature/helper.fipe`. Bare imports retain
+Host/root lookup; there is no implicit companion search or sibling fallback.
+Groups and aliases compose with the prefix. `self` is not bound locally.
+
+Hosts supplying file modules use canonical child keys `owner.child` and pass
+an owner to `check::check_at` or `resolve::resolve_partial_at` for an entry file.
+The original `check`/`resolve_partial` APIs retain no file context.
+`analysis::Sources::current_file` also supplies this context. The pure helper
+`resolve::module_key` maps a lexical root from `imported_modules` to its one
+selected file identity, returning None for `self.child` without an owner.
+Anonymous Session input therefore rejects `self.child`; loaded files request
+children by canonical key. Filesystem Hosts, LSP and DAP resolve bare file roots
+beside their entry document. REPL `:load` preserves the original path for child
+lookup, including when it normalizes a filename into a binding name.
+
+Resolution now exposes exact source segments through `Resolved::references`.
+Each `Reference` retains its original runtime `target` and an optional `Alias`
+identified by source `origin` and declaration `site`. Use that provenance for
+editor renames: `use lib.x as x` creates an explicit alias even though its
+spelling and runtime target match the original. Public aliases preserve their
+source binding through re-export chains; a downstream explicit `as` introduces
+another binding. Runtime targets, nominal types and initialization identities
+retain their existing meanings.
+
+Documentation ownership changes in Foundations. The first `##` block before
+code is module documentation, ignoring leading blank lines and ordinary comments
+(including a shebang). A physical blank line ends a block; use an empty `##`
+line for a paragraph within a block. For first-definition docs without module
+prose, write an empty module block `##`, a blank line, then the definition docs.
+Replace the retired module marker `##!` with `##`; otherwise its `!` becomes
+literal documentation text. Leading definition docs in existing files need the
+empty module block to retain their ownership.
+
+Rust consumers must remove matches on `token::Kind::InnerDoc` and
+`parse::Reason::InnerDocPosition`. Use `parse::parse_line` or
+`parse::parse_partial_line` for interactive input whose leading docs belong to
+a definition; file parsers retain module ownership. The Session uses this
+distinction automatically. `ast::Module::documentation_at` exposes owned
+definition documentation without inheriting module prose.
+
+AST `doc` fields now contain `Option<documentation::Text>` rather than
+`Option<String>`. Existing `.as_deref()` readers still get `Option<&str>`;
+construct synthetic prose with `Text::from(string)` or `string.into()`.
+Use `.text` when consuming or editing the owned String. Replace or clear
+`.lines` after editing text so old source positions are not reused.
+
+`lex::Lexed` gains `doc_lines`, one content range per Doc token. Preserve this
+field when forwarding lexer output or shifting source coordinates. Hand-built
+Lexed values without Doc tokens use an empty vector; Doc tokens require valid
+matching content ranges or parsing returns `InvalidTokenStream`.
+`Kind::Doc(String)` stays unchanged. `Text::source_span`, `source_offset` and
+`text_offset` map normalized documentation locations to original source;
+`Module::documentation_blocks` exposes the actual syntax owners for tools.
+
+`Resolved::documentation_links` retains source spans, targets and separate link
+errors. Successful link segments also occur in `Resolved::references`, with the
+same alias provenance as code; source tools should include them in renames.
+`documentation_uses` reports documentation ranges without pretending they are
+program AST nodes. Link failures do not reject the program.
+
+Qualified file-type paths now require their module binding. After
+`use library.Item`, write `Item`; after `use library as alias`, write
+`alias.Item`. Import `library` itself to use `library.Item`. Selected imports
+and aliases no longer recover the original file root in type positions.
+Host declaration sources retain their supplied namespace qualification.

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
-use fipe::ast::{Entry, ItemKind, Module};
+use fipe::ast::Module;
 use fipe::decl::Declarations;
 use fipe::lex::lex;
 use fipe::parse::parse_partial;
@@ -272,59 +272,84 @@ pub struct File {
     pub path: PathBuf,
     pub text: String,
     pub module: Module,
+    /// A selected source that exists but could not be read; it blocks fallback.
+    pub read_error: Option<String>,
 }
 
 /// The stems the `use` lines of `module` name, with each name's span.
-pub fn uses(module: &Module) -> impl Iterator<Item = (&str, (usize, usize))> {
-    module.entries.iter().flat_map(|entry| {
-        let names = match entry {
-            Entry::Item(item) => match &item.kind {
-                ItemKind::Use { names, .. } => names.as_slice(),
-                _ => &[],
-            },
-            Entry::Line(_) => &[],
-        };
-        names.iter().filter_map(|name| {
-            let stem = name.segments.first()?;
-            Some((stem.as_str(), (name.span.start, name.span.end)))
-        })
-    })
+pub fn uses(module: &Module) -> impl Iterator<Item = (String, (usize, usize))> {
+    fipe::resolve::imported_modules(module)
+        .into_iter()
+        .map(|(root, span)| (root, (span.start, span.end)))
 }
 
-/// The file modules `module` reaches through `use`, from `dir`, each
-/// once.
+/// The file modules `module` reaches from the entry document at `path`.
 ///
-/// `open` gives an open document's text in place of the disk's. A host
-/// module's name is not a file, and a file that cannot be read is left
-/// out, so the check reports its `use`.
+/// Bare file roots are beside that document; `self.child` selects only
+/// the owning file's companion directory, recursively.
+///
+/// `open` overrides disk text. Missing files remain unresolved; selected
+/// unreadable files carry a read error and never select another source.
 pub fn files(
-    dir: &Path,
+    path: &Path,
     module: &Module,
     declarations: &Declarations,
     open: &dyn Fn(&Path) -> Option<String>,
 ) -> Vec<File> {
     let mut files: Vec<File> = Vec::new();
-    let mut pending: Vec<String> =
-        uses(module).map(|(stem, _)| String::from(stem)).collect();
-    while let Some(stem) = pending.pop() {
-        if declarations.get_module(&stem).is_some()
-            || files.iter().any(|file| file.stem == stem)
-        {
-            continue;
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let home = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut pending = vec![(
+        home,
+        path.to_path_buf(),
+        uses(module).map(|(root, _)| root).collect::<Vec<_>>(),
+    )];
+    while let Some((owner, path, roots)) = pending.pop() {
+        for root in roots {
+            if !root.starts_with("self.")
+                && declarations.get_module(&root).is_some()
+            {
+                continue;
+            }
+            let path = root.strip_prefix("self.").map_or_else(
+                || directory.join(format!("{root}.fipe")),
+                |child| path.with_extension("").join(format!("{child}.fipe")),
+            );
+            let Some(stem) = fipe::resolve::module_key(Some(&owner), &root)
+            else {
+                continue;
+            };
+            let (text, read_error) = if let Some(text) = open(&path) {
+                (text, None)
+            } else if path.exists() {
+                match fs::read_to_string(&path) {
+                    Ok(text) => (text, None),
+                    Err(error) => (String::new(), Some(error.to_string())),
+                }
+            } else {
+                continue;
+            };
+            if files.iter().any(|file| file.stem == stem) {
+                continue;
+            }
+            let module = parse_partial(lex(&text));
+            pending.push((
+                stem.clone(),
+                path.clone(),
+                uses(&module).map(|(root, _)| root).collect(),
+            ));
+            files.push(File {
+                stem,
+                path,
+                text,
+                module,
+                read_error,
+            });
         }
-        let path = dir.join(format!("{stem}.fipe"));
-        let Some(text) = open(&path).or_else(|| fs::read_to_string(&path).ok())
-        else {
-            continue;
-        };
-        let module = parse_partial(lex(&text));
-        pending.extend(uses(&module).map(|(stem, _)| String::from(stem)));
-        files.push(File {
-            stem,
-            path,
-            text,
-            module,
-        });
     }
     files
 }

@@ -2,6 +2,7 @@
 
 use crate::{
     ast::{self, Entry, ExprId, ExprKind, Module, Name, PatternId},
+    documentation::{Line, Text},
     lex::Lexed,
     token::{Keyword, Kind, Magnitude, Span, Symbol, Token},
 };
@@ -50,10 +51,8 @@ pub enum Reason {
     BindingValue,
     /// `|!` in a type, where either and not are written `| !`.
     EitherNot,
-    /// An outer doc has no eligible owner, or changes form.
+    /// A definition doc has no eligible owner.
     UnattachedDoc,
-    /// Module docs belong before the first module entry only.
-    InnerDocPosition,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,9 +101,6 @@ impl fmt::Display for Reason {
                 f.write_str("a binding's value is not a binding")
             }
             Self::UnattachedDoc => f.write_str("doc has no owner"),
-            Self::InnerDocPosition => {
-                f.write_str("module doc must precede all entries")
-            }
             Self::EitherNot => f.write_str("in a type, write `| !`"),
         }
     }
@@ -115,10 +111,22 @@ impl fmt::Display for Reason {
 /// # Errors
 /// Returns lexical or syntax diagnostics; a failed unit has no returned AST.
 pub fn parse(input: Lexed) -> Result<Module, Vec<Error>> {
+    parse_in(input, true)
+}
+
+/// Parse interactive input: documentation belongs to the next definition.
+///
+/// # Errors
+/// Returns lexical or syntax diagnostics, like [`parse`].
+pub fn parse_line(input: Lexed) -> Result<Module, Vec<Error>> {
+    parse_in(input, false)
+}
+
+fn parse_in(input: Lexed, module_docs: bool) -> Result<Module, Vec<Error>> {
     if !input.errors.is_empty() {
         return Err(lexical(input.errors));
     }
-    let module = parse_partial(input);
+    let module = parse_partial_in(input, module_docs);
     if module.errors.is_empty() {
         Ok(module)
     } else {
@@ -134,15 +142,33 @@ pub fn parse(input: Lexed) -> Result<Module, Vec<Error>> {
 /// token stream yields an empty module with that one error.
 #[must_use]
 pub fn parse_partial(input: Lexed) -> Module {
+    parse_partial_in(input, true)
+}
+
+/// Recover interactive input without assigning leading docs to a file module.
+#[must_use]
+pub fn parse_partial_line(input: Lexed) -> Module {
+    parse_partial_in(input, false)
+}
+
+fn parse_partial_in(input: Lexed, module_docs: bool) -> Module {
     let lexed = lexical(input.errors);
     let mut module = match validate(&input.tokens).and_then(|end| {
-        validate_comments(&input.comments, &input.tokens, end).map(|()| end)
+        validate_comments(&input.comments, &input.tokens, end)?;
+        validate_documentation(&input.doc_lines, &input.tokens)?;
+        Ok(end)
     }) {
         Err(error) => Module {
             errors: vec![error],
             ..Module::default()
         },
-        Ok(end) => read(input.tokens, input.comments, end),
+        Ok(end) => read(
+            input.tokens,
+            input.comments,
+            input.doc_lines,
+            end,
+            module_docs,
+        ),
     };
     if !lexed.is_empty() {
         let mut kept = Vec::new();
@@ -184,9 +210,16 @@ fn entry_span(module: &Module, entry: &Entry) -> Span {
     }
 }
 
-fn read(tokens: Vec<Token>, comments: Vec<Span>, end: usize) -> Module {
+fn read(
+    tokens: Vec<Token>,
+    comments: Vec<Span>,
+    doc_lines: Vec<Line>,
+    end: usize,
+    module_docs: bool,
+) -> Module {
     Parser {
         tokens,
+        doc_lines,
         position: 0,
         previous: Span::default(),
         depth: 0,
@@ -199,7 +232,7 @@ fn read(tokens: Vec<Token>, comments: Vec<Span>, end: usize) -> Module {
         },
         errors: Vec::new(),
     }
-    .file()
+    .file(module_docs)
 }
 
 fn validate(tokens: &[Token]) -> Result<usize, Error> {
@@ -261,6 +294,48 @@ fn validate_comments(
     Ok(())
 }
 
+fn validate_documentation(
+    lines: &[Line],
+    tokens: &[Token],
+) -> Result<(), Error> {
+    let mut lines = lines.iter();
+    for token in tokens {
+        let Kind::Doc(text) = &token.kind else {
+            continue;
+        };
+        let valid = lines.next().is_some_and(|line| {
+            line.text
+                == (Span {
+                    start: 0,
+                    end: text.len(),
+                })
+                && line.source.end.checked_sub(line.source.start)
+                    == Some(text.len())
+                && matches!(
+                    line.source.start.checked_sub(token.span.start),
+                    Some(2 | 3)
+                )
+                && matches!(
+                    token.span.end.checked_sub(line.source.end),
+                    Some(0 | 1)
+                )
+        });
+        if !valid {
+            return Err(Error {
+                span: token.span,
+                reason: Reason::InvalidTokenStream,
+            });
+        }
+    }
+    if let Some(line) = lines.next() {
+        return Err(Error {
+            span: line.source,
+            reason: Reason::InvalidTokenStream,
+        });
+    }
+    Ok(())
+}
+
 /// Where a line is being parsed; newlines are handled the same everywhere.
 /// Only the arm rule and the `if`/`with` body rule depend on it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -285,6 +360,7 @@ impl Context {
 
 struct Parser {
     tokens: Vec<Token>,
+    doc_lines: Vec<Line>,
     position: usize,
     previous: Span,
     depth: usize,
@@ -297,9 +373,9 @@ struct Parser {
 }
 
 impl Parser {
-    fn file(mut self) -> Module {
+    fn file(mut self, module_docs: bool) -> Module {
         self.newlines();
-        if matches!(self.peek(), Kind::InnerDoc(_)) {
+        if module_docs && matches!(self.peek(), Kind::Doc(_)) {
             match self.docs(true) {
                 Ok(doc) => self.module.doc = doc,
                 Err(error) => self.errors.push(error),
@@ -393,46 +469,36 @@ impl Parser {
         Ok(entry)
     }
 
-    fn docs(
-        &mut self,
-        inner: bool,
-    ) -> Result<Option<alloc::string::String>, Error> {
-        if matches!(self.peek(), Kind::InnerDoc(_)) && !inner {
-            return Err(self.error(Reason::InnerDocPosition));
-        }
+    fn docs(&mut self, module: bool) -> Result<Option<Text>, Error> {
         let mut text = None;
-        let mut paragraph = false;
-        loop {
-            let same = matches!(
-                (self.peek(), inner),
-                (Kind::Doc(_), false) | (Kind::InnerDoc(_), true)
-            );
-            if !same {
-                break;
-            }
+        while matches!(self.peek(), Kind::Doc(_)) {
             let token = self.bump();
-            let (Kind::Doc(line) | Kind::InnerDoc(line)) = token.kind else {
+            let Kind::Doc(line) = token.kind else {
                 unreachable!()
             };
             let first = text.is_none();
-            let joined = text.get_or_insert_with(alloc::string::String::new);
+            let joined = text.get_or_insert_with(Text::default);
             if !first {
-                joined.push('\n');
-                if paragraph {
-                    joined.push('\n');
-                }
+                joined.text.push('\n');
             }
-            joined.push_str(&line);
+            let start = joined.text.len();
+            joined.text.push_str(&line);
+            let index = self
+                .doc_lines
+                .partition_point(|line| line.source.start < token.span.start);
+            let mut location = self.doc_lines[index];
+            location.text = Span {
+                start,
+                end: joined.text.len(),
+            };
+            joined.lines.push(location);
             let before = self.position;
             self.newlines();
-            paragraph = self.position - before > 1;
+            if self.position - before > 1 {
+                break;
+            }
         }
-        if text.is_some()
-            && matches!((self.peek(), inner), (Kind::InnerDoc(_), false))
-        {
-            return Err(self.error(Reason::UnattachedDoc));
-        }
-        if !inner
+        if !module
             && text.is_some()
             && matches!(
                 self.peek(),
@@ -447,11 +513,7 @@ impl Parser {
         Ok(text)
     }
 
-    fn attach_doc(
-        &mut self,
-        id: ExprId,
-        text: alloc::string::String,
-    ) -> Result<(), Error> {
+    fn attach_doc(&mut self, id: ExprId, text: Text) -> Result<(), Error> {
         if let ExprKind::Bind { doc, .. } =
             &mut self.module.expressions[id.0].kind
         {

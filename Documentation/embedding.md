@@ -5,7 +5,7 @@ pure evaluation, then a host call, then a small no_std application Host with mem
 sources, private resource payloads and per-call permission checks. You do not need
 Standard, a terminal REPL, a native provider or an OS integration to embed Core.
 
-**Candidate:** this guide targets unpublished `0.2.0-dev.3`. The registry
+**Candidate:** this guide targets unpublished `0.2.1`. The registry
 commands require that exact version to be published first. For the published dev.2
 pure example, see the [README](../README.md#embed-in-rust).
 
@@ -23,8 +23,8 @@ Host, not something a custom Host must link or inherit. It is not a universal
 sandbox or permission check. Its current unmarked `Rd<Api>` path contract is not
 the marked `Value::Resource` carrier used by the application example below.
 
-Use matching published Core and Standard versions; do not mix Core dev.3 with
-Standard dev.2 or assume a Standard dev.3 package is available. See
+Use matching published Core and Standard versions; do not mix Core 0.2.1 with
+Standard 0.2.0-dev.2 or assume a Standard 0.2.1 package is available. See
 [layer ownership](architecture.md), the [Standard contract](../tools/host/README.md)
 and the [support policy](development.md#compatibility-and-support).
 Native/LLVM executables currently reject marked resource programs; the resource
@@ -54,7 +54,7 @@ project, `fipe-custom-host-proof`, with exactly one dependency:
 
 ```toml
 [dependencies]
-fipe = "=0.2.0-dev.3"
+fipe = "=0.2.1"
 ```
 
 Copy the whole manifest, including its independent `[workspace]`; do not add
@@ -64,7 +64,7 @@ application files must stand alone. For your own application, rename the package
 and its imports together after this baseline works.
 
 **Do not copy the fixture's Cargo.lock.** That lock was generated for a source-patched
-proof and has no registry source/checksum association for Fipe. After dev.3 is
+proof and has no registry source/checksum association for Fipe. After 0.2.1 is
 published, resolve a fresh lock from your external project directory:
 
 ```sh
@@ -213,7 +213,7 @@ After publication, check your fresh project's resolution:
 cargo +1.98.1 metadata --locked --format-version 1
 ```
 
-It should contain only your project and registry `fipe 0.2.0-dev.3`, without a
+It should contain only your project and registry `fipe 0.2.1`, without a
 path/Git override or Standard. Check the lock's registry checksum against the
 published artifact, then run the commands above. A source-patched success does
 not establish this registry association.
@@ -221,4 +221,20 @@ not establish this registry association.
 The [API reference](api/09-embed.md), [language specification](spec/README.md) and
 [publishing procedure](publishing.md) describe the detailed contracts. This guide
 adds no permission grant, payload schema or native resource transport, and does
-not announce a final `0.2.0` release.
+not announce a published `0.2.1` release.
+
+## Explicit child module sources
+
+For a file-backed entry with identity `feature`, `use self.helper` selects the
+supplied file key `feature.helper`. A child can in turn import `self.detail`,
+selecting `feature.helper.detail`. Pass the entry identity with
+`check::check_at(..., Some("feature"))` or `resolve::resolve_partial_at`;
+`analysis::Sources::current_file` serves the same purpose for analysis.
+`resolve::imported_modules` retains lexical roots such as `self.helper`, and
+`resolve::module_key` maps them using the owning file identity without any I/O.
+Your Host chooses how those keys map to memory, storage or files.
+
+`self.` selects exactly one child. It cannot fall back to a bare supplied root
+or same-named Host namespace. Anonymous Session lines have no file owner;
+loaded Session files request children by their canonical key. Existing bare
+imports and the original checking APIs keep their root lookup behavior.

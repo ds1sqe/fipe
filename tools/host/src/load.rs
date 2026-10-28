@@ -1,7 +1,7 @@
 //! A script and the file modules it `use`s, read, checked against the
 //! std host's declarations and compiled.
 use fipe::{
-    ast::{Entry, ItemKind, Module},
+    ast::Module,
     check,
     lex::lex,
     mir::Program,
@@ -81,9 +81,11 @@ struct File {
     text: String,
 }
 
-/// Load a script: read it and the file modules its `use` lines reach
-/// beside it (`<stem>.fipe`, a host module's name excepted), check the
-/// whole unit against the std host's declarations, and compile it.
+/// Load a script and its imports, check against the std host, and compile it.
+///
+/// Bare file roots are beside the entry script; `self.child` selects
+/// only the owning file's adjacent same-name directory. Host modules
+/// remain bare roots and do not intercept explicit child imports.
 ///
 /// # Errors
 /// [`LoadError`] when a file cannot be read or the unit does not
@@ -95,41 +97,69 @@ pub fn load(path: &Path) -> Result<Script, LoadError> {
             error,
         })
     };
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
     let text = read(path)?;
-    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    let home = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let declarations = crate::declarations();
     let main = parsed(path, &text)?;
     let mut files: Vec<File> = Vec::new();
     let mut modules: Vec<(String, Module)> = Vec::new();
-    let mut pending: Vec<String> = uses(&main).collect();
-    while let Some(stem) = pending.pop() {
-        let file = dir.join(format!("{stem}.fipe"));
-        if declarations.get_module(&stem).is_some()
-            || files.iter().any(|loaded| loaded.stem == stem)
-            || !file.exists()
-        {
-            continue;
+    let mut pending = vec![(
+        home.clone(),
+        path.to_path_buf(),
+        uses(&main).collect::<Vec<_>>(),
+    )];
+    while let Some((owner, path, roots)) = pending.pop() {
+        for root in roots {
+            if !root.starts_with("self.")
+                && declarations.get_module(&root).is_some()
+            {
+                continue;
+            }
+            let file = root.strip_prefix("self.").map_or_else(
+                || directory.join(format!("{root}.fipe")),
+                |child| path.with_extension("").join(format!("{child}.fipe")),
+            );
+            let Some(stem) = fipe::resolve::module_key(Some(&owner), &root)
+            else {
+                continue;
+            };
+            if !file.exists() {
+                continue;
+            }
+            if files.iter().any(|loaded| loaded.stem == stem) {
+                continue;
+            }
+            let text = read(&file)?;
+            let module = parsed(&file, &text)?;
+            pending.push((stem.clone(), file.clone(), uses(&module).collect()));
+            modules.push((stem.clone(), module));
+            files.push(File {
+                stem,
+                path: file,
+                text,
+            });
         }
-        let text = read(&file)?;
-        let module = parsed(&file, &text)?;
-        pending.extend(uses(&module));
-        modules.push((stem.clone(), module));
-        files.push(File {
-            stem,
-            path: file,
-            text,
-        });
     }
-    let unit =
-        check::check(&main, &declarations, &modules, check::Options::default())
-            .map_err(|errors| {
-                LoadError::Check(
-                    errors
-                        .iter()
-                        .map(|error| diagnostic(error, path, &text, &files))
-                        .collect(),
-                )
-            })?;
+    let unit = check::check_at(
+        &main,
+        &declarations,
+        &modules,
+        check::Options::default(),
+        Some(&home),
+    )
+    .map_err(|errors| {
+        LoadError::Check(
+            errors
+                .iter()
+                .map(|error| diagnostic(error, path, &text, &files))
+                .collect(),
+        )
+    })?;
     let mut sources = vec![(String::from("main"), text)];
     sources.extend(files.into_iter().map(|file| (file.stem, file.text)));
     Ok(Script {
@@ -153,19 +183,10 @@ fn parsed(path: &Path, text: &str) -> Result<Module, LoadError> {
 }
 
 /// The stems a module's `use` lines name.
-fn uses(module: &Module) -> impl Iterator<Item = String> + '_ {
-    module.entries.iter().flat_map(|entry| {
-        let names = match entry {
-            Entry::Item(item) => match &item.kind {
-                ItemKind::Use { names, .. } => names.as_slice(),
-                _ => &[],
-            },
-            Entry::Line(_) => &[],
-        };
-        names
-            .iter()
-            .filter_map(|name| name.segments.first().cloned())
-    })
+fn uses(module: &Module) -> impl Iterator<Item = String> {
+    fipe::resolve::imported_modules(module)
+        .into_iter()
+        .map(|(root, _)| root)
 }
 
 fn located(path: &Path, text: &str, span: Span, message: String) -> Diagnostic {

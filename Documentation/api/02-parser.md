@@ -8,6 +8,8 @@ representation and the implementation limits.
 ~~~text
 parse::parse(input: lex::Lexed) -> Result<ast::Module, Vec<parse::Error>>
 parse::parse_partial(input: lex::Lexed) -> ast::Module
+parse::parse_line(input: lex::Lexed) -> Result<ast::Module, Vec<parse::Error>>
+parse::parse_partial_line(input: lex::Lexed) -> ast::Module
 Error { span: token::Span, reason: parse::Reason }
 ast::Module::at(&self, offset: usize) -> Option<ast::Node>
 ast::Node = Expr(ExprId) | Pattern(PatternId) | Type(TypeId)
@@ -31,7 +33,9 @@ nodes are not reached.
 `Lexed` is publicly constructible: a missing, repeated or nonempty-span
 EOF, or overlapping or reversed spans, is `InvalidTokenStream`, never a
 panic. Comment spans must be nonempty, ordered, within EOF and disjoint
-from tokens. An empty file is a module; the module span runs from byte zero
+from tokens. Each Doc token must have one matching `Lexed::doc_lines` range
+with the right content length and marker bounds; missing, extra or malformed
+mappings are `InvalidTokenStream`. An empty file is a module; the module span runs from byte zero
 through EOF, including a skipped BOM.
 
 ## Representation
@@ -43,10 +47,21 @@ source nesting. Entries keep source order and separate items from lines.
 Every node, name, field, argument and operator keeps its byte span.
 The module keeps `comments: Vec<Span>` from the lexer for a later formatter.
 The module, items, fields, constructors, impl members and `Bind` expressions
-keep `doc: Option<String>`. A `use` item and constructor fields have none.
+keep `doc: Option<documentation::Text>`, with owned text and per-line source
+ranges. It dereferences to `str`, so `doc.as_deref()` still reads the prose.
+A `use` item and constructor fields have none.
 Docs do not participate in lookup or checking except declaration spot lists.
-`UnattachedDoc` diagnoses an outer doc without an owner or mixed forms;
-`InnerDocPosition` diagnoses a module doc after an entry or inside a body.
+The shared [documentation reader](02-documentation.md) extracts structural
+entries, examples and symbol-link spellings from these strings.
+`UnattachedDoc` diagnoses a definition doc without an owner. File parsing
+assigns the first block before code to the module, ignoring leading blanks
+and ordinary comments. A physical blank line ends a block. The `*_line`
+entry points instead attach leading docs to definitions for interactive input.
+`Module::documentation_at(offset)` retrieves a definition's owned documentation
+at its name; module docs are never inherited by the first definition.
+`documentation_text_at` retains source mappings for that same owner.
+`documentation_blocks` enumerates attached blocks, including module and unnamed
+impl owners, in parsed source order; malformed entries are excluded.
 
 | Form | Node |
 | --- | --- |

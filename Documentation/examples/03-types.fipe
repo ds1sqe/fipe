@@ -3,6 +3,8 @@
 
 # A record. Lowercase members are fields; `len` is private and computed
 # from the fields before it. A default is an operand, so a call is grouped.
+##
+
 ## A point with integer coordinates.
 pub type Point: Eq & Ord & Show & Read & TryFrom<Polar, RangeError> {
     ## The horizontal coordinate.

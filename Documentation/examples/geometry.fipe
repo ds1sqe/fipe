@@ -1,4 +1,6 @@
 # A library module: `05-modules.fipe` imports `Point` and `Polar` from it.
+##
+
 ## A point with integer coordinates.
 pub type Point: Eq & Ord & Show & Read {
     ## The horizontal coordinate.

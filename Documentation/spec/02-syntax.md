@@ -188,18 +188,40 @@ including a `with` value, is grouped.
 
 ## Definitions
 
-`##` documents the next item (except `use`), binding, field, constructor
-or impl member; a binding inside a body may have a doc too. Spacing and
-blank lines before the owner are allowed. Consecutive doc lines of one
-form join with LF. A doc with no owner or followed by the other form is
-a syntax error. `##!` documents the module, only before its first entry.
-Text is Markdown, opaque except the declaration spot check in
-[host](09-host.md); no doc changes meaning. There is no block doc or `@param`.
+`##` at the start of a file documents the module, ignoring leading blank
+lines and ordinary comments, including a shebang. Later blocks document the
+next item (except `use`), binding, field, constructor or impl member; a
+binding inside a body may have a doc too. A physical blank line ends a doc
+block; an empty `##` line inserts a paragraph within it. Spacing and blank
+lines before the owner are allowed, but another doc block cannot replace
+an unattached block. A later block with no owner is a syntax error.
+
+To document the first definition without module prose, start with an empty
+module block `##`, a blank line, then the definition block. Module-only
+files are valid. Interactive Session input has no module-doc block: its
+leading docs attach to the following definition. `##!` has no special
+meaning; its text starts with `!`.
+Text is Markdown; [documentation structure](02-documentation.md) defines
+parameter/return entries, fenced examples and symbol links. Declaration spot
+checking belongs to [host](09-host.md); no doc changes program meaning.
+There is no block doc or `@param`.
 Constructor fields and `use` lines take no docs ([open](11-open.md) L2).
 
 Items are module-level: `use`, `type`, `impl` and a declaration; `pub`
-exports a `type`, binding or declaration. `use x` imports a module, `use
-x.inc x.Point` names, `use text 2` an API version. A
+exports a `type`, binding, declaration or imported binding. `use x` imports a module, `use
+x.inc x.Point` names. `use x.[inc,Point]` selects those bindings without
+introducing `x`; `pub use` exports the introduced bindings. `as` is contextual
+inside imports: `use x as m`, `use x.inc as add` and
+`pub use x.[inc as add,Point as Position]` bind the alias, preserving the
+original target. Aliases have one segment and keep the target's case rule.
+Groups are nonempty and flat; selected names may be dotted, commas separate
+entries and carry line breaks, and a trailing comma is allowed. Alias each
+selected member individually; the group itself has no alias. Numeric import
+versions such as `use text 2` are rejected. `use self.child` explicitly
+selects a child module from the current file's companion directory;
+`pub use self.child.[a,b]` combines child lookup with public selection.
+`self` alone and leading-dot import paths are invalid. Bare imports do not
+implicitly search child directories. See [module lookup](09-host.md). A
 file-level binding whose value is syntactically an arm list is collected
 with the items, so it may recurse; every other binding is a line in order.
 
@@ -233,7 +255,7 @@ opaque type. [Types](03-types.md) §Type forms reads a lowercase name in a
 type.
 
 ```fipe
-##! Files: the shell reading of Fipe.
+## Files: the shell reading of Fipe.
 use fs
 
 ## The ten largest files under a directory, as names.

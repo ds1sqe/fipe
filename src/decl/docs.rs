@@ -40,7 +40,10 @@ fn spots(
 ) {
     let Some(doc) = doc else { return };
     let kind = signature(module, ty);
-    for name in doc.lines().filter_map(spot_head) {
+    for entry in crate::documentation::parse(doc).entries {
+        let crate::documentation::Kind::Parameter(name) = entry.kind else {
+            continue;
+        };
         let exists = matches!(&kind, Kind::Function { spots, .. }
             if spots.iter().any(|spot| spot.name.as_deref() == Some(name)));
         if !exists {
@@ -52,17 +55,4 @@ fn spots(
             });
         }
     }
-}
-
-/// Only the ruled Markdown head is meaningful; the rest remains opaque.
-fn spot_head(line: &str) -> Option<&str> {
-    let (name, text) = line.trim_start().strip_prefix("- ")?.split_once(':')?;
-    if !text.is_empty() && !text.starts_with(' ') {
-        return None;
-    }
-    let mut chars = name.chars();
-    let first = chars.next()?;
-    ((first.is_ascii_lowercase() || first == '_')
-        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
-    .then_some(name)
 }

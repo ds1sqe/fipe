@@ -1,4 +1,6 @@
 # Parsed by the crate; signature-only members are supplied by it.
+##
+
 ## An integer with no fixed width.
 pub type Integer
 ## A nonnegative integer.

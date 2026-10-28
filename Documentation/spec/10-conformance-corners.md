@@ -24,7 +24,7 @@ each once a defect: a row stays so the defect cannot return.
 | REPL 1 MB raw quote over 25 000 lines | only new lines scanned while open; enters in seconds |
 | REPL `g = f 1 \` LF `2`, `f = a b => a` | joined application; `g: Integer` |
 | REPL `:t 'a` LF `  b'` | echoed literal retains LF and indentation |
-| REPL `##! module` alone then `:ast` | accepted empty module; its doc is printed once |
+| REPL leading `## definition` then a binding and `:ast` | doc belongs to the binding, not an anonymous module |
 | REPL lines up to a blank line, types with mutual claims | one compilation unit; EOF also submits |
 | unannotated `From<Polar>.from = p => Self p.r p.t` | `p` is `Polar`; conversion is callable |
 | a claim member with missing/extra receiver | check error; every member has the required receiver |

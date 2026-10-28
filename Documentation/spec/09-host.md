@@ -20,20 +20,48 @@ Repeated imports and preceding session lines do not change that identity;
 the same source supplied under another stem belongs to another module.
 Backend table indices are local references, not persistent type identities
 or content fingerprints.
+
+Child imports use an explicit `self.` prefix. In `feature.fipe`,
+`use self.helper` selects `feature/helper.fipe`; inside that child,
+`use self.detail` selects `feature/helper/detail.fipe`. Aliases, selections
+and public imports compose: `pub use self.helper.[a as first,b]` exports
+`first` and `b` with their original identities. `self` introduces no binding.
+A directory alone is not a module, and children are not automatically exported.
+A missing child is an error; it never falls back to a bare root or Host module.
+
+Bare imports retain Host/root lookup and preceding module-alias bindings;
+they do not search companion directories. The filesystem Host, LSP and DAP
+map bare file roots beside their entry document, and explicit children beside
+the owning file in its same-name directory. Adding a child cannot change the
+meaning of an existing bare import. Explicit children can use the same name as
+a Host module without selecting that Host namespace.
+
+Core does not access the filesystem. Hosts supply child file identities as
+`owner.child`, recursively, and the current owner through `check::check_at`,
+`resolve::resolve_partial_at` or `analysis::Sources::current_file`. Session
+file requests use these identities; anonymous Session input has no `self`
+file context. A bare `use self` and leading-dot imports are invalid.
+
 Items are collected before the executable top-level lines, the implicit
-main. The whole unit checks before any effect; a source, API or version
+main. The whole unit checks before any effect; a source or API
 that fails to resolve is a check error. A Rust driver supplies lines and
 file sources through the [embedding API](../api/09-embed.md).
 
 `use module` runs a module once per unit, where its first `use` stands:
 its bindings in order, effects included; a later `use` of it only brings
-names into scope. `use module n` requests a host-declared API version.
+names into scope. Numeric API versions are not import syntax.
 A `use` path is followed through its module segments: `use text.open` binds
 `open` to the submodule of `text`; `use text.open.new` imports its public
 `new` declaration. Existing `use text.trim` imports `trim` when it is a
 public declaration rather than a submodule. `use text` binds the parent,
 so `text.open.new` names the same declaration. A module import binds its
-last segment, not the module's exports. Several paths may follow `use`. A session line whose unit
+last segment, not the module's exports. A path may have `as name`; subsequent
+imports can use an earlier module alias as their root. `use text.[trim,wrap]`
+binds just `trim` and `wrap`, while `pub use text.[trim as clean,wrap]` exports
+`clean` and `wrap`. Public aliases preserve original value/type identity and
+cannot bypass privacy. Duplicate import bindings in one namespace are errors;
+a later ordinary binding retains the existing sequential shadowing rule.
+Several paths may follow `use`. A session line whose unit
 dispatches on a session meaning no earlier line fixed is the check error
 naming it; any other line runs, and a value once computed is never
 recomputed when a later line fixes the meaning. A session line whose run
@@ -44,7 +72,10 @@ no main", and a `use` that reaches its own module is the check
 error "import cycle" at that `use`. What `pub` exports is
 [syntax](02-syntax.md)'s §Definitions; a module exports its final bindings, a
 name when its final binding is `pub`, and an exported host-callable
-signature is monomorphic. This draft has no `mod`.
+signature is monomorphic. `pub use module` re-exports the module binding;
+`pub use module.name` re-exports that name with its original identity and
+visibility. Public module chains retain their namespaces, for example
+`foo.bar.baz.x`. Re-exporting a private name is a check error. There is no `mod`.
 
 ## Nested host namespaces
 

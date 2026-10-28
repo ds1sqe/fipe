@@ -1,5 +1,7 @@
 # The std host's `cli` module, API version 2: the script's arguments
 # and the process environment.
+##
+
 ## A host operation error.
 pub type Error: Show {
     ## The error message.

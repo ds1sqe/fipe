@@ -2,7 +2,7 @@
 # The opening example lives in tests/fixtures/opening.fipe; this file
 # covers the remaining surface forms.
 use fs
-use text 2
+use text
 use fs.list fs.Entry
 
 dir = sys.lookup root /module/fs/root | Rd<fs>

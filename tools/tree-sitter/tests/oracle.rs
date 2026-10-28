@@ -84,12 +84,6 @@ impl Crate<'_> {
         }
     }
 
-    fn names(&mut self, names: &[Name]) {
-        for name in names {
-            self.name(name);
-        }
-    }
-
     fn fields(&mut self, fields: &[fipe::ast::Field]) {
         for field in fields {
             self.field(field);
@@ -397,6 +391,34 @@ impl Crate<'_> {
         }
     }
 
+    fn import_names(&mut self, names: &[fipe::ast::ImportName]) {
+        let mut written = Vec::new();
+        for import in names {
+            let mut path: Option<Name> = None;
+            for (segment, span) in import.segments.iter().zip(&import.parts) {
+                if let Some(name) =
+                    path.as_mut().filter(|name| name.span.end + 1 == span.start)
+                {
+                    name.segments.push(segment.clone());
+                    name.span.end = span.end;
+                } else {
+                    written.extend(path.take());
+                    path = Some(Name {
+                        segments: vec![segment.clone()],
+                        span: *span,
+                    });
+                }
+            }
+            written.extend(path);
+            written.extend(import.alias.clone());
+        }
+        written.sort_by_key(|name| (name.span.start, name.span.end));
+        written.dedup_by_key(|name| (name.span.start, name.span.end));
+        for name in written {
+            self.name(&name);
+        }
+    }
+
     fn entry(&mut self, entry: &Entry) {
         let item = match entry {
             Entry::Line(line) => return self.expr(*line),
@@ -405,7 +427,7 @@ impl Crate<'_> {
         match &item.kind {
             ItemKind::Use { names, .. } => {
                 self.push("import", item.span);
-                self.names(names);
+                self.import_names(names);
             }
             ItemKind::Type {
                 resource: _,
@@ -626,6 +648,19 @@ fn found(text: &str) -> Result<Vec<Node>, String> {
         if !node.is_named() {
             return;
         }
+        if matches!(node.kind(), "import_prefix" | "import_alias") {
+            let end =
+                node.end_byte() - usize::from(node.kind() == "import_prefix");
+            let word = &text[node.start_byte()..end];
+            let last = word.rsplit('.').next().unwrap();
+            let kind = if last.starts_with(char::is_uppercase) {
+                "upper_name"
+            } else {
+                "name"
+            };
+            nodes.push((kind, node.start_byte(), end));
+            return;
+        }
         let Some(kind) = kind(node.kind()) else {
             return;
         };
@@ -838,6 +873,18 @@ fn the_chapter_blocks_parse_as_the_crate_does() {
 /// Rows for every form the plan names, the continuation rules and the
 /// malformed rows; each runs as its own source.
 const ROWS: &[&str] = &[
+    "#!/path/to/fipe-runner\n# License\n\n## Module.\n\n## Function.\nf = x => x",
+    "## Module only.",
+    "##\n\n## First definition.\nx = 1",
+    "x = 1\n## Orphan.",
+    "x = 1\n## Orphan.\nuse fs",
+    "x = 1\n## First.\n\n## Second.\ny = 2",
+    "use self.helper",
+    "pub use self.helper.[a as first,Point]",
+    "use self.helper as h",
+    "use self",
+    "use .helper",
+    "use self..helper",
     // The root path and division.
     "ls /",
     "ls / b",
@@ -965,9 +1012,27 @@ const ROWS: &[&str] = &[
     "_ = x",
     "f = (a, b) [c, d] => a",
     // Items.
+    "use abc.[a,b]",
+    "pub use abc.[a as x,b,Type as Other,] other as renamed",
+    "use abc.[\n a,\n b,\n]",
+    "use abc.[]",
+    "use abc.[\n]",
+    "use abc.[a b]",
+    "use abc.[a,,b]",
+    "use abc.[a] as x",
+    "use abc.[sub.[x]]",
+    "use abc as x.y",
+    "use abc as",
+    "as = 1\nas",
+    "use as",
+    "pub use fs",
+    "pub use text.trim",
+    "use text 2",
+    "use text 0x2",
+    "use text -1",
     "use fs",
     "use x.inc x.Point",
-    "use text 2",
+    "use text",
     "type Point { pub x: I64, y: I64 = 0 }",
     "type Shape { Circle(r: F64), Rect(w: F64, h: F64), Dot }",
     "type Rd<Api>",

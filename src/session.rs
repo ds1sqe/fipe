@@ -5,7 +5,7 @@
 //! of a name shadows it for the lines after, never changing it.
 
 use crate::{
-    ast::{Entry, ItemKind, Module},
+    ast::{Entry, Module},
     check::{local, within},
     decl::Declarations,
     embed::{Outcome, Reply, Request},
@@ -474,12 +474,13 @@ impl Session {
 
     fn step(&mut self, mut pending: Pending) -> Outcome<Report> {
         let offset = self.source.len();
-        let module = match parse(shifted(lex(&pending.text), offset)) {
-            Ok(module) => module,
-            Err(errors) => {
-                return Outcome::Done(Report::syntax(errors, offset))
-            }
-        };
+        let module =
+            match parse::parse_line(shifted(lex(&pending.text), offset)) {
+                Ok(module) => module,
+                Err(errors) => {
+                    return Outcome::Done(Report::syntax(errors, offset))
+                }
+            };
         if let Some(stem) = self.missing(&module, &pending.absent) {
             pending.waiting = Some(stem.clone());
             self.pending = Some(pending);
@@ -507,7 +508,11 @@ impl Session {
                 strict: self.strict,
                 compile_budget: self.compile_budget,
             },
-            (if pending.accept { usize::MAX } else { offset }, offset),
+            (
+                if pending.accept { usize::MAX } else { offset },
+                offset,
+                None,
+            ),
         );
         diagnostics.extend(checked.diagnostics);
         let resolved = checked.resolved;
@@ -706,46 +711,52 @@ impl Session {
     /// nor answered absent. A use written in this line retries its imports.
     fn missing(&self, module: &Module, absent: &[String]) -> Option<String> {
         let retry = self.imports(module);
-        core::iter::once(module)
-            .chain(self.files.iter().map(|(_, file)| file))
-            .flat_map(|module| &module.entries)
-            .filter_map(|entry| match entry {
-                Entry::Item(item) => match &item.kind {
-                    ItemKind::Use { names, .. } => Some(names),
-                    _ => None,
-                },
-                Entry::Line(_) => None,
-            })
-            .flatten()
-            .filter_map(|name| name.segments.first())
-            .find(|stem| {
-                self.declarations.get_module(stem).is_none()
-                    && !self.files.iter().any(|(file, _)| file == *stem)
-                    && !absent.contains(stem)
-                    && (!self.absent.contains(stem) || retry.contains(*stem))
-            })
-            .cloned()
+        let scopes = core::iter::once((None, module, Some(&self.frame))).chain(
+            self.files
+                .iter()
+                .map(|(key, file)| (Some(key.as_str()), file, None)),
+        );
+        for (home, module, frame) in scopes {
+            for (root, _) in resolve::imported_modules_in(module, frame) {
+                if !root.starts_with("self.")
+                    && self.declarations.get_module(&root).is_some()
+                {
+                    continue;
+                }
+                let Some(key) = resolve::module_key(home, &root) else {
+                    continue;
+                };
+                if self.files.iter().any(|(file, _)| file == &key)
+                    || absent.contains(&key)
+                    || (self.absent.contains(&key) && !retry.contains(&key))
+                {
+                    continue;
+                }
+                return Some(key);
+            }
+        }
+        None
     }
     fn imports(&self, module: &Module) -> alloc::collections::BTreeSet<String> {
         let mut stems = alloc::collections::BTreeSet::new();
-        let mut pending = alloc::vec![module];
-        while let Some(module) = pending.pop() {
-            for entry in &module.entries {
-                let Entry::Item(item) = entry else { continue };
-                let ItemKind::Use { names, .. } = &item.kind else {
+        let mut pending = alloc::vec![(None, module, Some(&self.frame))];
+        while let Some((home, module, frame)) = pending.pop() {
+            for (root, _) in resolve::imported_modules_in(module, frame) {
+                if !root.starts_with("self.")
+                    && self.declarations.get_module(&root).is_some()
+                {
+                    continue;
+                }
+                let Some(key) = resolve::module_key(home, &root) else {
                     continue;
                 };
-                for name in names {
-                    let Some(stem) = name.segments.first() else {
-                        continue;
-                    };
-                    if stems.insert(stem.clone()) {
-                        if let Some((_, file)) =
-                            self.files.iter().find(|(name, _)| name == stem)
-                        {
-                            pending.push(file);
-                        }
-                    }
+                if !stems.insert(key.clone()) {
+                    continue;
+                }
+                if let Some((key, file)) =
+                    self.files.iter().find(|(name, _)| name == &key)
+                {
+                    pending.push((Some(key.as_str()), file, None));
                 }
             }
         }
@@ -775,6 +786,9 @@ fn shifted(mut lexed: Lexed, offset: usize) -> Lexed {
     for comment in &mut lexed.comments {
         shift(comment);
     }
+    for line in &mut lexed.doc_lines {
+        shift(&mut line.source);
+    }
     for token in &mut lexed.tokens {
         shift(&mut token.span);
     }
@@ -803,6 +817,7 @@ fn report_warnings(
 #[cfg(test)]
 mod publication_materialization_proof {
     use super::*;
+    use crate::ast::ItemKind;
     use crate::{
         infer::publication_proof::{self, Checked, Failure, Refusal},
         value::{

@@ -5,6 +5,5 @@
 ([
   (comment)
   (doc)
-  (inner_doc)
 ] @injection.content
   (#set! injection.language "comment"))

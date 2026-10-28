@@ -57,7 +57,6 @@ fn invalid_grammar_is_rejected_at_the_offending_token() {
         ("f(1", ""),
         ("= 1", "="),
         ("[1,,2]", ","),
-        ("pub use fs", "use"),
         ("pub ls", "ls"),
         ("f x = 3", "x"),
         ("Just e rest = v", "rest"),
@@ -113,6 +112,7 @@ fn malformed_token_streams_are_diagnostics() {
         ],
     ] {
         let result = parse(Lexed {
+            doc_lines: Vec::new(),
             comments: Vec::new(),
             tokens,
             errors: vec![],
@@ -292,6 +292,7 @@ fn an_entry_holding_a_lexical_error_is_malformed() {
 #[test]
 fn a_partial_parse_of_an_invalid_token_stream_is_an_empty_module() {
     let module = fipe::parse::parse_partial(Lexed {
+        doc_lines: Vec::new(),
         tokens: Vec::new(),
         comments: Vec::new(),
         errors: Vec::new(),
@@ -301,6 +302,25 @@ fn a_partial_parse_of_an_invalid_token_stream_is_an_empty_module() {
         module.errors.iter().map(|e| e.reason).collect::<Vec<_>>(),
         [Reason::InvalidTokenStream]
     );
+}
+
+#[test]
+fn malformed_documentation_maps_are_invalid_token_streams() {
+    let original = lex("## a\n\n## b\nx = 1");
+    for variant in 0..5 {
+        let mut input = original.clone();
+        match variant {
+            0 => {
+                input.doc_lines.pop();
+            }
+            1 => input.doc_lines.push(input.doc_lines[0]),
+            2 => input.doc_lines[0].source.start = usize::MAX,
+            3 => input.doc_lines[0].text.end += 1,
+            _ => input.doc_lines.swap(0, 1),
+        }
+        let errors = parse(input).unwrap_err();
+        assert_eq!(errors[0].reason, Reason::InvalidTokenStream);
+    }
 }
 
 #[test]

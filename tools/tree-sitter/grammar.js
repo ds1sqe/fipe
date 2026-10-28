@@ -191,7 +191,6 @@ export default grammar({
     $._join,
     $.comment,
     $.doc,
-    $.inner_doc,
     $.string,
     $.raw_string,
     ...PIPES,
@@ -211,6 +210,10 @@ export default grammar({
     // A selector touching the token before it.
     $.field_name,
     $.resource_modifier,
+    $.import_prefix,
+    $._import_as,
+    $.import_alias,
+    $._import_group_end,
   ],
 
   extras: $ => [
@@ -232,6 +235,8 @@ export default grammar({
 
   // GLR forks, each settled where its syntax rule says.
   conflicts: $ => [
+    // One LF may continue a doc block or end it before its owner.
+    [$._doc_block],
     // The binding and arm rules (02-syntax.md §Bindings, §Arms): a line
     // is a binding when a top-level `=` comes before its first `=>`,
     // pipe, comma or newline, and an arm list when a head comes before a
@@ -271,24 +276,33 @@ export default grammar({
   ],
 
   rules: {
-    // file = newlines, [ inner_doc ], { entry, NEWLINE, newlines },
-    // [ entry ], EOF. A doc is a line of its own before its owner.
+    // The first doc block belongs to the file; leading trivia is ignored.
     file: $ => seq(
-      repeat(choice(
-        $._newline, $.doc, $.inner_doc, seq($._entry, $._newline),
+      repeat($._newline),
+      optional(choice(
+        seq($._doc_block, repeat($._newline), optional(seq($._entry, optional($._entry_tail)))),
+        seq($._bare_entry, optional($._entry_tail)),
       )),
-      optional($._entry),
     ),
+    _entry_tail: $ => seq(
+      repeat1($._newline), optional(seq($._entry, optional($._entry_tail))),
+    ),
+    _doc_block: $ => seq($.doc, repeat(seq($._newline, $.doc))),
 
     // entry = [ doc ], [ "pub" ], ( item | declaration | line ). `pub`
     // stands outside the node it exports, as in the crate's spans.
-    _entry: $ => choice(
+    _entry: $ => choice($._bare_entry, seq($._doc_block, repeat1($._newline), $._documented_entry)),
+    _documented_entry: $ => choice(
+      $.type_item, $.impl_item, $.declaration, $.binding,
+      seq('pub', choice($.binding, $.type_item, $.declaration)),
+    ),
+    _bare_entry: $ => choice(
       $.import,
       $.type_item,
       $.impl_item,
       $.declaration,
       $._line,
-      seq('pub', choice($.binding, $.type_item, $.declaration)),
+      seq('pub', choice($.binding, $.type_item, $.declaration, $.import)),
     ),
 
     _comma: $ => seq(',', repeat($._newline)),
@@ -296,11 +310,19 @@ export default grammar({
 
     // ---- Items -------------------------------------------------------
 
-    // import = "use", NAME, { NAME }, [ INTEGER ].
+    // Paths bind their last segment; groups select names without a wrapper.
     import: $ => seq(
       'use',
-      repeat1(field('name', choice($.name, $.upper_name))),
-      optional(field('version', alias($.integer, $.version))),
+      repeat1(choice($._import_name, $.import_group)),
+    ),
+    _import_name: $ => seq(
+      field('name', choice($.name, $.upper_name)),
+      optional(seq(alias($._import_as, 'as'), field('alias', $.import_alias))),
+    ),
+    import_group: $ => seq(
+      field('prefix', $.import_prefix), '[', repeat($._newline),
+      $._import_name, repeat(seq($._comma, $._import_name)),
+      choice($._comma, repeat($._newline)), alias($._import_group_end, ']'),
     ),
 
     // declaration = NAME, ":", annotation.

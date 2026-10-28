@@ -100,6 +100,35 @@ fn shown(output: &Output) -> (String, String, i32) {
     )
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn shebang_script_runs_after_formatting_with_leading_module_docs() {
+    use std::os::unix::fs::{symlink, PermissionsExt as _};
+
+    let dir = scratch("shebang-docs");
+    symlink(env!("CARGO_BIN_EXE_fipe"), dir.join("fipe")).unwrap();
+    let script = dir.join("main.fipe");
+    fs::write(
+        &script,
+        "#!/usr/bin/env -S fipe run\n# License.\n\n## Module.\n\n## Identity.\npub identity = x => x\nidentity 42\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let formatted = fipe(&dir, &["fmt", "--body=expanded", "main.fipe"], b"");
+    assert!(formatted.status.success(), "{formatted:?}");
+    assert!(fs::read_to_string(&script)
+        .unwrap()
+        .starts_with("#!/usr/bin/env -S fipe run\n"));
+    let mut paths = vec![dir.clone()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let output = Command::new(&script)
+        .current_dir(&dir)
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(shown(&output), ("42\n".into(), String::new(), 0));
+}
+
 #[test]
 fn run_and_the_built_executable_give_equal_bytes_and_exit_codes() {
     let dir = scratch("agree");
@@ -535,6 +564,16 @@ fn fmt_unsupported_option_keeps_quotes_and_escaped_control_characters() {
     );
 }
 
+#[test]
+fn fmt_layout_option_errors_escape_control_characters() {
+    let output = fmt_command(&[std::ffi::OsStr::new("--bad\n\t=value")]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        output.stderr,
+        b"fipe fmt: bad\\n\\t: unknown formatting option or style\n"
+    );
+}
+
 /// Export paths stay OS strings, as formatting paths do.
 fn export_declarations(arguments: &[&std::ffi::OsStr]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_fipe"))
@@ -753,5 +792,58 @@ fn native_build_rejects_unsupported_hosts_before_effects() {
         arguments[0] = "ok.fipe";
         arguments[2] = "existing.exe";
         assert_unsupported_native_build(&dir, &arguments, None);
+    }
+}
+
+#[test]
+fn fmt_optional_layouts_share_core_options_and_validate_before_writing() {
+    let path = scratch("fmt-layout-options").join("input.fipe");
+    let source = "type C { short: I64, longer: String }\npub f: I64 -> I64 = x => if x == 0 { 1 } else { x }\nresult = xs | a |: b |! c || d && e\n";
+    for width in [17, 80] {
+        std::fs::write(&path, source).unwrap();
+        let width_flag = format!("--width={width}");
+        let mut args = vec![
+            "--signature=aligned-arrow".as_ref(),
+            "--fields=value-end".as_ref(),
+            "--body=expanded".as_ref(),
+            "--pipes=indented".as_ref(),
+            width_flag.as_ref(),
+            path.as_os_str(),
+        ];
+        let mut options = fipe::format::Options {
+            width,
+            ..fipe::format::Options::default()
+        };
+        for (key, value) in [
+            ("signature", "aligned-arrow"),
+            ("fields", "value-end"),
+            ("body", "expanded"),
+            ("pipes", "indented"),
+        ] {
+            options.set(key, value).unwrap();
+        }
+        let expected = fipe::format::format_with(source, options).unwrap();
+        args.insert(0, "--check".as_ref());
+        assert_eq!(fmt_command(&args).status.code(), Some(1));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        args.remove(0);
+        assert_eq!(fmt_command(&args).status.code(), Some(0));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        args.insert(0, "--check".as_ref());
+        assert_eq!(fmt_command(&args).status.code(), Some(0));
+        for invalid in [
+            "--body=wide",
+            "--fields=bad",
+            "--width=0",
+            "--unknown=value",
+        ] {
+            assert_eq!(
+                fmt_command(&[invalid.as_ref(), path.as_os_str()])
+                    .status
+                    .code(),
+                Some(2)
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        }
     }
 }

@@ -111,6 +111,7 @@ struct ReloadFailure {
 
 /// The server's state between messages.
 struct Server {
+    formatting: format::Options,
     host: Host,
     host_dir: Option<PathBuf>,
     interface_base: Host,
@@ -138,6 +139,7 @@ pub fn serve(
     options: &Options,
 ) -> io::Result<bool> {
     let mut server = Server {
+        formatting: format::Options::default(),
         host: loader::host(options.host.as_deref()),
         host_dir: options.host.clone(),
         interface_base: Host::default(),
@@ -333,6 +335,9 @@ impl Server {
     }
 
     fn initialize(&mut self, params: &Value) -> Answer {
+        let formatting =
+            format::options(params["initializationOptions"].get("formatting"))
+                .map_err(|error| (-32602, String::from(error)))?;
         let interfaces = initialize_interfaces(params)?;
         let selected_host = params["initializationOptions"].get("host");
         let host_dir = match selected_host {
@@ -387,6 +392,7 @@ impl Server {
                 Ok(SelectedInterface { input, canonical })
             })
             .collect::<Result<Vec<_>, (i64, String)>>()?;
+        self.formatting = formatting;
         self.interface_base = base;
         self.interfaces = selected;
         self.host = host;
@@ -1108,6 +1114,17 @@ impl Server {
             return Value::Null;
         };
         let document = &position.text_document.uri;
+        if let Some(alias) = analysis
+            .reference_at(offset)
+            .and_then(|reference| reference.alias.as_ref())
+        {
+            return self.alias_references(
+                document,
+                &analysis,
+                alias,
+                declaration,
+            );
+        }
         let mut located: Vec<Located> = Vec::new();
         let mut targets = analysis.targets_at(offset);
         if targets.is_empty() {
@@ -1122,10 +1139,12 @@ impl Server {
             }
             // The files beside the document that import what it defines.
             let shared = shared(&analysis, target);
-            if let (Some(Origin::This), Some(name)) =
+            if let (Some(Origin::This), Some(_)) =
                 (origin(&shared), rename::old_name(&analysis.text, target))
             {
-                importers.extend(self.importers(document, &shared, &name));
+                importers.extend(
+                    self.importers(document, &rename::Symbol::Target(shared)),
+                );
             }
         }
         let mut locations: Vec<Location> = located
@@ -1140,6 +1159,70 @@ impl Server {
             }
         }
         serde_json::to_value(locations).unwrap_or(Value::Null)
+    }
+
+    fn alias_references(
+        &self,
+        document: &Uri,
+        analysis: &Analysis,
+        alias: &fipe::resolve::Alias,
+        declaration: bool,
+    ) -> Value {
+        let symbol = rename::Symbol::Alias(alias.clone());
+        let mut locations: Vec<_> = analysis
+            .rename_references(&self.host, &symbol)
+            .iter()
+            .filter_map(|place| self.location(analysis, document, place))
+            .collect();
+        if alias.origin == Origin::This
+            && analysis
+                .resolved
+                .exports
+                .iter()
+                .any(|export| export.span == alias.site)
+        {
+            locations.extend(
+                self.importers(document, &symbol).into_iter().map(
+                    |(uri, text, span)| {
+                        Location::new(
+                            uri,
+                            position::range(&text, span, self.encoding),
+                        )
+                    },
+                ),
+            );
+        }
+        let source = match &alias.origin {
+            Origin::This => Some(Source::This),
+            Origin::File(key) => analysis
+                .files
+                .iter()
+                .position(|file| &file.stem == key)
+                .map(Source::File),
+            Origin::Host(key) => Some(Source::Host(key.clone())),
+            _ => None,
+        };
+        let definition = source.and_then(|source| {
+            self.location(
+                analysis,
+                document,
+                &(source, (alias.site.start, alias.site.end)),
+            )
+        });
+        if let Some(definition) = definition {
+            if declaration {
+                locations.push(definition);
+            } else {
+                locations.retain(|location| *location != definition);
+            }
+        }
+        let mut unique = Vec::new();
+        for location in locations {
+            if !unique.contains(&location) {
+                unique.push(location);
+            }
+        }
+        serde_json::to_value(unique).unwrap_or(Value::Null)
     }
 
     fn hover(&self, position: &TextDocumentPositionParams) -> Value {
@@ -1194,28 +1277,24 @@ impl Server {
         let (analysis, offset) = self
             .at(position)
             .ok_or_else(|| failed("the document is not open"))?;
-        // A top-level definition's own name is the document's value or
-        // type, which files beside it may import, not a local.
-        let declared = analysis.declaration_at(offset);
-        let target = declared
-            .clone()
-            .filter(|target| !matches!(target, Target::Local { .. }))
-            .or_else(|| analysis.targets_at(offset).into_iter().next())
-            .or(declared)
-            .ok_or_else(|| failed("nothing here can be renamed"))?;
-        // At a member chain, only its head's segment renames its head.
-        let on_head = analysis.target_at(offset).is_none_or(|(node, _)| {
-            let start = Analysis::span(&analysis.module, node).map(|s| s.0);
-            analysis::name_at(&analysis.text, offset).map(|s| s.0) == start
-        });
-        let target = rename::renamed(&target, on_head).map_err(failed)?;
-        let old = rename::old_name(&analysis.text, &target)
-            .ok_or_else(|| failed("nothing here can be renamed"))?;
+        let (symbol, old) =
+            rename::selected(&analysis, offset).map_err(failed)?;
         let new = params.new_name.as_str();
         if !rename::valid(&old, new) {
             return Err((
                 -32602,
                 format!("`{new}` is not a name of the same case as `{old}`"),
+            ));
+        }
+        if new == "self"
+            && analysis.reference_at(offset).is_some_and(|reference| {
+                reference.alias.is_some()
+                    && matches!(reference.target, Target::Module(_))
+            })
+        {
+            return Err((
+                -32602,
+                String::from("`self` is reserved for child import roots"),
             ));
         }
         // A name already written in the file might be captured or
@@ -1239,18 +1318,44 @@ impl Server {
                 entry.1.push(span);
             }
         };
-        for (source, span) in analysis.references(&self.host, &target, true) {
+        for (source, span) in analysis.rename_references(&self.host, &symbol) {
             if let Some((uri, text)) = self.place(&analysis, document, &source)
             {
-                add(&uri, text, rename::name_span(text, span, &old));
+                add(&uri, text, Some(span));
             }
         }
         // The document's own `use` segments are among the references.
-        let shared = shared(&analysis, &target);
-        if matches!(origin(&shared), Some(Origin::This)) {
-            for (uri, text, span) in self.importers(document, &shared, &old) {
+        let shared = match &symbol {
+            rename::Symbol::Target(target) => {
+                rename::Symbol::Target(shared(&analysis, target))
+            }
+            rename::Symbol::Alias(_) => symbol.clone(),
+        };
+        let own = match &shared {
+            rename::Symbol::Target(target) => {
+                matches!(origin(target), Some(Origin::This))
+            }
+            rename::Symbol::Alias(alias) => {
+                alias.origin == Origin::This
+                    && analysis
+                        .resolved
+                        .exports
+                        .iter()
+                        .any(|export| export.span == alias.site)
+            }
+        };
+        if own {
+            for (uri, text, span) in self.importers(document, &shared) {
                 add(&uri, &text, Some(span));
             }
+        }
+        if new != old
+            && edits.values().any(|(text, _)| rename::mentions(text, new))
+        {
+            return Err((
+                -32602,
+                format!("`{new}` is already used in an affected file"),
+            ));
         }
         let changes: serde_json::Map<String, Value> = edits
             .into_iter()
@@ -1271,59 +1376,89 @@ impl Server {
         Ok(json!({ "changes": changes }))
     }
 
-    /// The places in the files beside `document` that import `target`,
-    /// which `document` defines, by name: each file's URI, text and the
-    /// span of the name.
+    /// Editable uses in the root documents and their imported module graphs.
     fn importers(
         &self,
         document: &Uri,
-        target: &Target,
-        old: &str,
+        symbol: &rename::Symbol,
     ) -> Vec<(Uri, String, (usize, usize))> {
         let Some(path) = uri::path(document) else {
             return Vec::new();
         };
-        let (Some(stem), Some(dir)) =
-            (path.file_stem().and_then(|s| s.to_str()), path.parent())
-        else {
+        let open =
+            |path: &Path| self.documents.get(uri::of(path).as_str()).cloned();
+        let mut found = Vec::new();
+        for candidate in self.importer_paths(&path) {
+            let Some(text) = self.text_of(&candidate) else {
+                continue;
+            };
+            let other =
+                Analysis::new(&text, Some(&candidate), &self.host, &open);
+            let Some(file) = other.files.iter().find(|file| file.path == path)
+            else {
+                continue;
+            };
+            let imported = symbol.with_origin(Origin::File(file.stem.clone()));
+            let uri = uri::of(&candidate);
+            for (source, span) in other.rename_references(&self.host, &imported)
+            {
+                let Some((uri, text)) = self.place(&other, &uri, &source)
+                else {
+                    continue;
+                };
+                if uri == *document {
+                    continue;
+                }
+                let place = (uri, text.to_owned(), span);
+                if !found.contains(&place) {
+                    found.push(place);
+                }
+            }
+        }
+        found
+    }
+
+    /// Follow companion owners to the root, then examine only its source files.
+    fn importer_paths(&self, path: &Path) -> Vec<PathBuf> {
+        let mut root = path.to_path_buf();
+        while let Some(directory) = root.parent() {
+            let Some(name) =
+                directory.file_name().and_then(|name| name.to_str())
+            else {
+                break;
+            };
+            let owner = directory.with_file_name(format!("{name}.fipe"));
+            if !owner.is_file()
+                && !self.documents.contains_key(uri::of(&owner).as_str())
+            {
+                break;
+            }
+            root = owner;
+        }
+        let Some(directory) = root.parent() else {
             return Vec::new();
         };
-        let mut found = Vec::new();
-        let mut siblings: Vec<PathBuf> = std::fs::read_dir(dir)
+        let mut paths: Vec<_> = std::fs::read_dir(directory)
             .into_iter()
             .flatten()
             .flatten()
             .map(|entry| entry.path())
             .filter(|other| {
-                other.extension().is_some_and(|ext| ext == "fipe")
+                other
+                    .extension()
+                    .is_some_and(|extension| extension == "fipe")
                     && *other != path
             })
             .collect();
-        siblings.sort();
-        let open =
-            |path: &Path| self.documents.get(uri::of(path).as_str()).cloned();
-        let imported = analysis::with_origin(target, Origin::File(stem.into()));
-        for sibling in siblings {
-            let Some(text) = self.text_of(&sibling) else {
-                continue;
-            };
-            let other = Analysis::new(&text, Some(&sibling), &self.host, &open);
-            if !loader::uses(&other.module).any(|(used, _)| used == stem) {
-                continue;
-            }
-            let uri = uri::of(&sibling);
-            for node in other.resolved.uses(&imported) {
-                let span = Analysis::span(&other.module, node)
-                    .and_then(|span| rename::name_span(&other.text, span, old));
-                if let Some(span) = span {
-                    found.push((uri.clone(), other.text.clone(), span));
-                }
-            }
-            for span in analysis::import_spans(&other.resolved, &imported) {
-                found.push((uri.clone(), other.text.clone(), span));
-            }
-        }
-        found
+        paths.extend(self.documents.keys().filter_map(|document| {
+            let document = document.parse().ok()?;
+            let other = uri::path(&document)?;
+            (other != path && other.parent() == Some(directory))
+                .then_some(other)
+        }));
+        paths.sort();
+        paths.dedup();
+        paths
     }
 
     fn formatting(&self, document: &Uri) -> Answer {
@@ -1337,7 +1472,8 @@ impl Server {
             .analyse(document.as_str())
             .ok_or_else(|| failed("the document is not open"))?;
         let text = &analysis.text;
-        let formatted = format::format(text).map_err(failed)?;
+        let formatted =
+            format::format_with(text, self.formatting).map_err(failed)?;
         if formatted == *text {
             return Ok(json!([]));
         }
@@ -1440,6 +1576,7 @@ mod shared_diagnostic_tests {
 
     fn server() -> Server {
         Server {
+            formatting: format::Options::default(),
             host: Host::default(),
             host_dir: None,
             interface_base: Host::default(),
@@ -1513,6 +1650,7 @@ mod shared_diagnostic_tests {
             path: std::env::temp_dir().join("shared-diagnostic-broken.fipe"),
             text: String::from(file),
             module: parsed,
+            read_error: None,
         });
         analysis.common = snapshot.diagnostics;
         analysis.diagnostic_sources = vec![Source::This, Source::File(0)];

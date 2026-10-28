@@ -74,7 +74,13 @@ pub fn complete(
         partial = &word[dot + 1..];
         let head = &word[..dot];
         let head_end = line_start + word_start + dot;
-        offers = members(analysis, host, head, head_end, offset, reanalyse);
+        offers = if head == "self" && is_use(&prefix[..word_start]) {
+            analysis.path.as_ref().map_or_else(Vec::new, |path| {
+                file_modules(&path.with_extension(""))
+            })
+        } else {
+            members(analysis, host, head, head_end, offset, reanalyse)
+        };
     } else if word.starts_with('-') {
         partial = word;
         if let Some(command) = command(&prefix[..word_start]) {
@@ -83,6 +89,11 @@ pub fn complete(
     } else if is_use(&prefix[..word_start]) {
         partial = word;
         offers = modules(host, dir);
+        if let Some(path) = &analysis.path {
+            if path.with_extension("").is_dir() {
+                offers.push(Offer::new("self", CompletionItemKind::MODULE));
+            }
+        }
     } else {
         partial = word;
         offers = in_scope(analysis, host, offset);
@@ -172,18 +183,21 @@ pub(crate) fn spot_details(
         let Declared::Function { spots, .. } = &value.kind else {
             return None;
         };
-        let start = value.span.start.min(text.len());
-        let above = &text[..text[..start].rfind('\n').unwrap_or(0)];
-        let docs: Vec<&str> = above
-            .lines()
-            .rev()
-            .take_while(|line| line.trim_start().starts_with("##"))
-            .collect();
+        let docs = namespace
+            .module
+            .documentation_at(value.span.start)
+            .unwrap_or("");
+        let structure = fipe::documentation::parse(docs);
         let doc_of = |label: &str| {
-            docs.iter()
-                .map(|line| line.trim_start().trim_start_matches('#').trim())
-                .find(|line| line.starts_with(&format!("- {label}:")))
-                .map(String::from)
+            structure
+                .entries
+                .iter()
+                .find(|entry| {
+                    entry.kind == fipe::documentation::Kind::Parameter(label)
+                })
+                .map(|entry| {
+                    docs[entry.span.start..entry.span.end].trim().to_string()
+                })
         };
         Some(
             spots
@@ -276,7 +290,7 @@ fn in_text(text: &str, offset: usize) -> bool {
     lexed.comments.iter().any(|span| open(*span))
         || lexed.tokens.iter().any(|token| match token.kind {
             Token::Str { .. } | Token::Affixed(_) => closed(token.span),
-            Token::Doc(_) | Token::InnerDoc(_) => open(token.span),
+            Token::Doc(_) => open(token.span),
             _ => false,
         })
         || lexed.errors.iter().any(|error| {
@@ -300,24 +314,28 @@ fn modules(host: &Host, dir: Option<&Path>) -> Vec<Offer> {
         .map(|module| Offer::new(&module.name, CompletionItemKind::MODULE))
         .collect();
     if let Some(dir) = dir {
-        let mut stems: Vec<String> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let path = entry.path();
-                (path.extension()? == "fipe")
-                    .then(|| path.file_stem()?.to_str().map(String::from))?
-            })
-            .collect();
-        stems.sort();
-        offers.extend(
-            stems
-                .iter()
-                .map(|stem| Offer::new(stem, CompletionItemKind::MODULE)),
-        );
+        offers.extend(file_modules(dir));
     }
     offers
+}
+
+/// Only file modules, for an explicit `self.` completion.
+fn file_modules(dir: &Path) -> Vec<Offer> {
+    let mut stems: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            (path.extension()? == "fipe")
+                .then(|| path.file_stem()?.to_str().map(String::from))?
+        })
+        .collect();
+    stems.sort();
+    stems
+        .iter()
+        .map(|stem| Offer::new(stem, CompletionItemKind::MODULE))
+        .collect()
 }
 
 /// The command heading the stage that `before` ends inside, by its
@@ -510,6 +528,29 @@ fn members(
     let text = &analysis.text;
     let shortened = format!("{}{}", &text[..head_end], &text[offset..]);
     let again = reanalyse(&shortened);
+    if let Some(import) = again.resolved.imports.iter().find(|import| {
+        import.module_span.end == head_end && import.name_span.is_none()
+    }) {
+        match &import.module {
+            fipe::resolve::Origin::Host(name) => {
+                if let Some(namespace) = host.declarations.get_module(name) {
+                    return host_members(host, namespace);
+                }
+            }
+            fipe::resolve::Origin::File(key) => {
+                if let Some(index) =
+                    again.files.iter().position(|file| &file.stem == key)
+                {
+                    return again
+                        .file_exports(host, index)
+                        .into_iter()
+                        .map(|name| Offer::new(&name, kind_of(&name)))
+                        .collect();
+                }
+            }
+            _ => {}
+        }
+    }
     let Some(Node::Expr(id)) = again.module.at(head_end.saturating_sub(1))
     else {
         return Vec::new();
@@ -520,6 +561,20 @@ fn members(
     {
         if let Some(namespace) = host.declarations.get_module(name) {
             return host_members(host, namespace);
+        }
+    }
+    if let Some(fipe::resolve::Target::Module(fipe::resolve::Origin::File(
+        key,
+    ))) = again.resolved.expr(id)
+    {
+        if let Some(index) =
+            again.files.iter().position(|file| &file.stem == key)
+        {
+            return again
+                .file_exports(host, index)
+                .into_iter()
+                .map(|name| Offer::new(&name, kind_of(&name)))
+                .collect();
         }
     }
     let Some(ty) = again.typed.expr(id) else {
@@ -567,13 +622,26 @@ fn host_members(host: &Host, namespace: &Namespace) -> Vec<Offer> {
 }
 
 fn namespace_names(namespace: &Namespace) -> Vec<Offer> {
-    namespace
+    let mut offers: Vec<_> = namespace
         .values
         .iter()
         .chain(&namespace.types)
         .filter(|declared| declared.public || namespace.name == "prelude")
         .map(|declared| Offer::new(&declared.name, kind_of(&declared.name)))
-        .collect()
+        .collect();
+    for entry in &namespace.module.entries {
+        if let Entry::Item(item) = entry {
+            if item.public && matches!(item.kind, ItemKind::Use { .. }) {
+                let mut imported = Vec::new();
+                item_names(item, &mut imported);
+                offers.extend(imported.into_iter().filter(|offer| {
+                    namespace.value(&offer.label).is_none()
+                        && namespace.ty(&offer.label).is_none()
+                }));
+            }
+        }
+    }
+    offers
 }
 
 /// The fields and impl members of the type `name` in `module`, whose
@@ -693,14 +761,13 @@ fn item_names(item: &fipe::ast::Item, offers: &mut Vec<Offer>) {
         }
         ItemKind::Use { names, .. } => {
             for name in names {
-                if let Some(last) = name.segments.last() {
-                    let kind = if name.segments.len() == 1 {
-                        CompletionItemKind::MODULE
-                    } else {
-                        kind_of(last)
-                    };
-                    offers.push(Offer::new(last, kind));
-                }
+                let last = name.local();
+                let kind = if name.segments.len() == 1 {
+                    CompletionItemKind::MODULE
+                } else {
+                    kind_of(last)
+                };
+                offers.push(Offer::new(last, kind));
             }
         }
         ItemKind::Declare { name, .. } => {

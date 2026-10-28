@@ -21,6 +21,12 @@ use crate::parse::parse;
 use crate::token::{Kind, Symbol};
 use alloc::{string::String, vec::Vec};
 
+mod layout;
+mod options;
+mod syntax;
+
+pub use options::{BodyStyle, FieldStyle, Options, PipeStyle, SignatureStyle};
+
 /// What one item of a line is, for indentation and spacing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
@@ -46,25 +52,69 @@ struct Item {
 /// The text has a lexical or syntax error, or formatting would change
 /// what it reads as.
 pub fn format(text: &str) -> Result<String, &'static str> {
-    let original = lex(text);
-    if !original.errors.is_empty() || parse(lex(text)).is_err() {
-        return Err("the file has syntax errors");
+    format_with(text, Options::default())
+}
+
+/// Format with explicit layout choices, without resolving or running the source.
+///
+/// # Errors
+/// Syntax errors, invalid width, or any layout that would change parsed meaning.
+pub fn format_with(
+    text: &str,
+    options: Options,
+) -> Result<String, &'static str> {
+    if options.width == 0 {
+        return Err("format width must be positive");
     }
-    // The file's line ending is the one its first line uses.
+    let original = lex(text);
+    let parsed =
+        parse(original.clone()).map_err(|_| "the file has syntax errors")?;
+    let parsed = options.active().then_some(parsed);
     let crlf = text.find('\n').is_some_and(|at| text[..at].ends_with('\r'));
-    let formatted = if crlf {
-        format_lf(&text.replace("\r\n", "\n"))?.replace('\n', "\r\n")
+    let lf = if crlf {
+        text.replace("\r\n", "\n")
     } else {
-        format_lf(text)?
+        String::from(text)
     };
+    let mut formatted = format_lf(&lf)?;
+    if options.active() {
+        formatted = layout::format(&formatted, options)?;
+    }
+    if crlf {
+        formatted = formatted.replace('\n', "\r\n");
+    }
     let output = lex(&formatted);
-    if !output.errors.is_empty()
-        || shape(&original) != shape(&output)
-        || parse(lex(&formatted)).is_err()
-    {
+    let reparsed = parse(output.clone())
+        .map_err(|_| "formatting would change what the file reads as")?;
+    let preserved = parsed.map_or_else(
+        || shape(&original) == shape(&output),
+        |parsed| {
+            content(&original) == content(&output)
+                && syntax::shape(parsed) == syntax::shape(reparsed)
+                && comments(text, &original) == comments(&formatted, &output)
+        },
+    );
+    if !preserved {
         return Err("formatting would change what the file reads as");
     }
     Ok(formatted)
+}
+
+fn content(lexed: &Lexed) -> Vec<&Kind> {
+    lexed
+        .tokens
+        .iter()
+        .filter(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
+        .map(|token| &token.kind)
+        .collect()
+}
+
+fn comments<'a>(text: &'a str, lexed: &Lexed) -> Vec<&'a str> {
+    lexed
+        .comments
+        .iter()
+        .map(|span| text[span.start..span.end].trim_end())
+        .collect()
 }
 
 /// The formatted text of `text`, whose lines end in LF.
@@ -73,7 +123,7 @@ fn format_lf(text: &str) -> Result<String, &'static str> {
     if !lexed.errors.is_empty() {
         return Err("the file has syntax errors");
     }
-    Ok(lines(text, &items(&lexed)))
+    Ok(lines(text, &items(&lexed), &[]))
 }
 
 /// The tokens and comments of `lexed`, in source order.
@@ -112,13 +162,13 @@ const fn class(kind: &Kind) -> Class {
             | Symbol::Or
             | Symbol::And,
         ) => Class::Pipe,
-        Kind::Doc(_) | Kind::InnerDoc(_) => Class::Doc,
+        Kind::Doc(_) => Class::Doc,
         _ => Class::Other,
     }
 }
 
 /// The text of `text` laid out line by line from its `items`.
-fn lines(text: &str, items: &[Item]) -> String {
+fn lines(text: &str, items: &[Item], bodies: &[crate::token::Span]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut depth: usize = 0;
     let mut next = 0;
@@ -139,7 +189,13 @@ fn lines(text: &str, items: &[Item]) -> String {
             out.push_str(line.trim_end());
         } else if let Some(head) = on_line.first() {
             if line[..head.start - start].trim().is_empty() {
-                let mut level = depth;
+                let mut level = depth
+                    + bodies
+                        .iter()
+                        .filter(|span| {
+                            (span.start..span.end).contains(&head.start)
+                        })
+                        .count();
                 if head.class == Class::Close {
                     level = level.saturating_sub(1);
                 }

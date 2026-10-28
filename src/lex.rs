@@ -7,6 +7,8 @@ use core::{fmt, iter::Peekable, str::CharIndices};
 mod quoted;
 mod word;
 
+pub(crate) use word::name as name_parts;
+
 /// Successful tokens and all lexical diagnostics, in source order.
 ///
 /// A result always contains one final EOF token. A consumer must reject the
@@ -14,6 +16,8 @@ mod word;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lexed {
     pub tokens: Vec<Token>,
+    /// Source content ranges for Doc tokens, in the same order.
+    pub doc_lines: Vec<crate::documentation::Line>,
     /// Ordinary comments, including `#` but excluding LF, outside tokens.
     pub comments: Vec<Span>,
     pub errors: Vec<LexError>,
@@ -56,6 +60,7 @@ pub fn lex(text: &str) -> Lexed {
         continuation: false,
         output: Lexed {
             tokens: Vec::new(),
+            doc_lines: Vec::new(),
             comments: Vec::new(),
             errors: Vec::new(),
         },
@@ -158,10 +163,6 @@ impl Scanner<'_> {
         if doc {
             self.bump();
         }
-        let inner = doc && self.peek() == Some('!');
-        if inner {
-            self.bump();
-        }
         if doc && self.peek() == Some(' ') {
             self.bump();
         }
@@ -192,12 +193,15 @@ impl Scanner<'_> {
             } else {
                 self.offset
             };
-            let text = String::from(&self.text[text..end]);
-            let kind = if inner {
-                Kind::InnerDoc(text)
-            } else {
-                Kind::Doc(text)
-            };
+            let value = String::from(&self.text[text..end]);
+            self.output.doc_lines.push(crate::documentation::Line {
+                text: Span {
+                    start: 0,
+                    end: value.len(),
+                },
+                source: Span { start: text, end },
+            });
+            let kind = Kind::Doc(value);
             // A doc is blank for the line rule: preserve a preceding pipe.
             self.output.tokens.push(Token { kind, span });
         } else if !doc {

@@ -32,7 +32,7 @@ opening says how a row is read and what a mark means.
 | `type P { pub x: I64, y: I64 = 0 }` / `type S { C(r: F64), D }` | fields / constructors |
 | `impl P { x (y = 0) => Self { x, y }, f = p => … }` | constructor arm and member |
 | `impl P { f = a => 1, b => 2 }` / `impl P { f = a => 1 b => 2 }` | member then constructor arm / error: bracket the arms |
-| `use x.inc x.Point` / `use text 2` / `use fs ver 2` | names / version / error |
+| `use x.inc x.Point` / `use text 2` / `use fs ver 2` | names / error / error |
 | `foo 1`, `foo` / `cat foo` | unknown name / text |
 | `f 1` before `f = a => …` / `lookup` before `use sys.lookup` / `f = n => f n` / `impl P { a = … Self.b …, b = … Self.a … }` | unknown name, twice / self-recursion / members see each other through `Self` |
 | `pub x = 1` then `pub x = 2` in a file / `use a` inside `a` / a used module with a bare line | exports the final `x` / check error: import cycle / check error: no main |

@@ -125,6 +125,36 @@ fn initialize_takes_utf8_when_offered_and_utf16_otherwise() {
 }
 
 #[test]
+fn definition_navigates_unicode_documentation_links_but_not_code_examples() {
+    let document = uri(&root().join("scratch/doc-links.fipe"));
+    let text = "## Module.\r\n\r\n## 한 [`f`].\r\n## ```fipe\r\n## [`f`]\r\n## ```\r\nf = x => x\r\nf 1\r\n";
+    let offset = text.find("[`f`]").unwrap() + 2;
+    let start = text[..offset].rfind('\n').map_or(0, |at| at + 1);
+    let character =
+        u32::try_from(text[start..offset].encode_utf16().count()).unwrap();
+    let replies = exchange(
+        &[],
+        &[
+            open(&document, text),
+            at(1, "textDocument/definition", &document, 2, character),
+            at(2, "textDocument/definition", &document, 4, 5),
+            at(3, "textDocument/references", &document, 6, 0),
+        ],
+    );
+    assert_eq!(reply(&replies, 1)[0]["uri"], document);
+    assert_eq!(reply(&replies, 1)[0]["range"]["start"]["line"], 6);
+    assert!(reply(&replies, 2).is_null());
+    let references = reply(&replies, 3).as_array().unwrap();
+    assert_eq!(references.len(), 3, "{references:?}");
+    assert!(references
+        .iter()
+        .any(|reference| reference["range"]["start"]["line"] == 2));
+    assert!(!references
+        .iter()
+        .any(|reference| reference["range"]["start"]["line"] == 4));
+}
+
+#[test]
 fn a_check_error_is_published_at_its_span_and_cleared_when_fixed() {
     let path = root().join("scratch/guard.fipe");
     let uri = uri(&path);

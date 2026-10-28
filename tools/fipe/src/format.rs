@@ -10,6 +10,7 @@ pub fn run(arguments: &[OsString]) -> u8 {
     let mut check = false;
     let mut options = true;
     let mut paths = Vec::new();
+    let mut formatting = fipe::format::Options::default();
     for argument in arguments {
         if options && argument == "--" {
             options = false;
@@ -18,6 +19,19 @@ pub fn run(arguments: &[OsString]) -> u8 {
         if options && argument == "--check" && !check {
             check = true;
             continue;
+        }
+        if options {
+            if let Some((key, value)) = argument
+                .to_str()
+                .and_then(|argument| argument.strip_prefix("--"))
+                .and_then(|option| option.split_once('='))
+            {
+                if let Err(error) = formatting.set(key, value) {
+                    eprintln!("fipe fmt: {}: {error}", key.escape_debug());
+                    return 2;
+                }
+                continue;
+            }
         }
         if argument == "-"
             || (options && argument.as_encoded_bytes().starts_with(b"-"))
@@ -34,12 +48,12 @@ pub fn run(arguments: &[OsString]) -> u8 {
         paths.push(PathBuf::from(argument));
     }
     if paths.is_empty() {
-        eprintln!("usage: fipe fmt [--check] FILE...");
+        eprintln!("usage: fipe fmt [--check] [--signature=STYLE] [--fields=STYLE] [--body=STYLE] [--pipes=STYLE] [--width=N] FILE...");
         return 2;
     }
     let mut status = 0;
     for (index, path) in paths.iter().enumerate() {
-        match one(path, check, index) {
+        match one(path, check, index, formatting) {
             Ok(code) => status = status.max(code),
             Err(error) => {
                 eprintln!("{}: {error}", path.display());
@@ -50,7 +64,12 @@ pub fn run(arguments: &[OsString]) -> u8 {
     status
 }
 
-fn one(path: &Path, check: bool, index: usize) -> Result<u8, String> {
+fn one(
+    path: &Path,
+    check: bool,
+    index: usize,
+    formatting: fipe::format::Options,
+) -> Result<u8, String> {
     let metadata =
         fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if !metadata.file_type().is_file() {
@@ -60,7 +79,7 @@ fn one(path: &Path, check: bool, index: usize) -> Result<u8, String> {
     }
     let original =
         fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let formatted = match fipe::format::format(&original) {
+    let formatted = match fipe::format::format_with(&original, formatting) {
         Ok(formatted) => formatted,
         Err(error) => {
             eprintln!("{}: {error}", path.display());

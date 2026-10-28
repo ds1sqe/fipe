@@ -19,8 +19,19 @@ cargo build --locked --offline --release
 `text.open.fipe` registers the nested host module `text.open`; its parent
 namespace is created automatically. A client may name it
 instead in `initializationOptions` as `{"host": "<dir>"}`. File
-modules (`use geometry`) are `geometry.fipe` beside the document,
-read from the editor's open buffers first, then from disk.
+modules (`use geometry`) are `geometry.fipe` beside the entry document;
+`use self.geometry` selects `entry/geometry.fipe` for `entry.fipe`, recursively.
+An explicit child never falls back to a bare root or Host module. Aliases,
+groups and `pub use` compose with `self.`. Loaded child keys preserve the
+owning file identity. Sources are read from the editor's open buffers first,
+then from disk.
+
+Documentation symbol links such as `` [`Type`] ``, `` [`function`] `` and
+`` [`module.Type.field`] `` support go-to-definition and references. Resolution
+preserves import aliases and original module identities; renaming an alias also
+updates its explicit documentation links. Inline/fenced code stays literal.
+Foreign private members remain inaccessible. Markdown hover rendering and typed
+navigation of value-instance member tails are still under implementation.
 
 Dependencies: `lsp-types`, `serde`, `serde_json`. The transport
 (Content-Length framing, one thread, no async runtime) is written in
@@ -123,17 +134,37 @@ classification and its preservation require the shared resource contract.
   joins it with the grammar and has the smoke (hover, definition and
   a diagnostic, in Helix 25.07).
 
+## Explicit formatting layouts
+
+Set `initializationOptions.formatting` to select the same options as `fipe fmt`:
+
+```json
+{
+  "signature": "aligned",
+  "fields": "value-start",
+  "body": "expanded",
+  "pipes": "indented",
+  "width": 100
+}
+```
+
+The object is optional. Supported values are listed in the
+[CLI formatting options](../fipe/README.md). Unknown keys/styles, invalid types and
+nonpositive widths are rejected during initialization. Without explicit options,
+existing formatting behavior is retained while release defaults remain undecided.
+The formatter checks syntax preservation and does not resolve or execute code.
+
 ## Actions
 
 | Request | What it does |
 | --- | --- |
 | diagnostics | on every open and change, from `check`: syntax errors first, then the diagnostics of the rest of the file; a used file's errors are shown once at its `use`, and what the file's own errors cause in the document is not repeated |
 | definition | locals, the module's names, names from file modules, host and prelude declarations (the prelude is written once to a file under the system's temporary directory, since it has none), a type member (`Point.origin`) and a value's field or member (`p.dist`, `self.v`) by the head's type; on a `use` segment, the module's file or the imported name's declaration |
-| references | every use in the document and its file modules, the `use` segments that import the name (in the sibling files too, for a name the document defines), and the declaration when asked |
+| references | uses in the document and its imported graph, plus importing root documents for public names; explicit aliases have their own references and include their alias declaration when asked |
 | hover | a binding's inferred scheme, an expression's or a pattern's type, a declared name in an item (type, constructor, field, impl member) with its docs, a flag's spot with its doc line, or a host or prelude declaration with its docs; on a `use` segment, the module or the imported declaration |
 | completion | after `use`, after `.`, on a flag (`-label`, `-label=` for a non-Bool spot), at a flag's value (the names in scope), and the names in scope; nothing inside a quote, a comment or a doc |
-| rename | the declaration and every use across the document, its file modules and the sibling files that import the name |
-| formatting | the whole document: indentation by open brackets and continuing pipes, one space between tokens that do not touch; CRLF files keep CRLF |
+| rename | exact source segments across the document and importing module graphs; aliases, including same-spelled aliases, rename separately from original declarations; public aliases follow re-export chains while downstream explicit aliases retain their names |
+| formatting | the shared syntax formatter with explicit optional signature/field/body/pipe layouts; existing layout when none is selected; CRLF files keep CRLF |
 | signature help | on a space or `(` after a command with labeled spots (a host command, a module's function, a prelude or document function): one signature `name (label: type)…`, each spot a parameter with its doc line; the active spot is the first the checker left open at that call, else the count of operands written |
 | document symbols | the top-level bindings (functions by their scheme), signature-only declarations and types with their fields and constructors, hierarchical |
 | workspace symbols | the same symbols of every open document and the file modules beside them, matched by the query's characters in order, ignoring case |
@@ -144,19 +175,21 @@ Positions are UTF-8 when the client offers it, UTF-16 otherwise.
 
 What the actions do not do:
 
-- Formatting refuses a file with any diagnostic (syntax, resolution or
-  type), and a result whose tokens would differ from the input's. It
-  keeps the author's line breaks.
+- Formatting refuses lexical or syntax errors and any result whose tokens
+  would change parsed meaning. The existing layout keeps author line breaks;
+  explicit layout choices may move them after validating the resulting syntax.
 - Completion after a dot re-checks the document with the half-typed
   member removed, once per request: as costly as a full check.
 - Definition of a member chain longer than one member answers nothing:
   only the head's type is known.
-- Rename refuses prelude, host, command, session-line and module
-  names, a field or member (rename at the chain's head renames the
-  head), a new name of another case or not one segment, and a new name
-  already written in the file, which could capture or shadow it.
-- Workspace-wide operations stop at the document, its file modules
-  and the `.fipe` files beside it.
+- Rename refuses direct prelude, host, command, session-line and module-file
+  names, and fields or members. Explicit import aliases of Host/file modules
+  are editable. Replacements must retain case, have one segment and avoid
+  existing names in affected files. A module alias cannot become `self`, which
+  selects child imports.
+- Rename follows companion owners to the root directory, examines its `.fipe`
+  root documents (including open buffers), and follows their imported graphs.
+  Other workspace operations retain their document/import/sibling scope.
 - Signature help knows labeled spots only: a function of bare spots
   answers nothing. Inlay hints and the annotation action write the
   scheme as the crate spells it, with its variables and obligations.

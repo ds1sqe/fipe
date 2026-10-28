@@ -6,7 +6,8 @@ tree → checked, typed intermediate form → backend, and no effect occurs
 before the whole unit checks. The prelude is part of the language; host
 APIs are supplied declarations.
 
-This specification describes the experimental `0.2.0-dev.2` language. The
+This specification follows the `0.2.1` Foundations implementation; release
+qualification remains in progress. The
 implementation includes parsing, type inference, static checks, a VM and
 native execution. The [conformance chapters](10-conformance.md) describe the
 required observations; [open decisions](11-open.md) identify rules that remain
@@ -30,6 +31,7 @@ not language rules. Parsing never depends on checking.
 | --- | --- |
 | [01 Lexical](01-lexical.md), [EBNF](01-lexical.ebnf) | characters, tokens, literals, docs, spans, recovery |
 | [02 Syntax](02-syntax.md), [EBNF](02-syntax.ebnf), [corpus](02-syntax.fipe) | grammatical forms, precedence, disambiguation |
+| [Documentation](02-documentation.md) | structural parameter/return entries, fenced examples and symbol-link spelling |
 | [03 Types](03-types.md) | meanings, type forms and signs, identity, inference, fields, constructors, defaults, outcome types |
 | [04 Members](04-members.md) | members and member limits, the dot, derived members, packed types, conversions, `Form` and `Literal`, the number types |
 | [05 Containers](05-containers.md) | tuples, arrays, `Vec` and `Deque`, brackets, type parameters and their sums |

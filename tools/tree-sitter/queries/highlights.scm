@@ -34,6 +34,7 @@
 [
   "with"
   "where"
+  "as"
 ] @keyword
 
 ; ---- Operators and punctuation ---------------------------------------
@@ -118,7 +119,6 @@
 
 [
   (doc)
-  (inner_doc)
 ] @comment.documentation @spell
 
 ; ---- Modules ---------------------------------------------------------
@@ -126,7 +126,9 @@
 (import
   name: (_) @module)
 
-(version) @number
+
+(import_prefix) @module
+(import_alias) @variable
 
 ; ---- Types -----------------------------------------------------------
 

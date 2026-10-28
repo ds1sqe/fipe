@@ -64,7 +64,7 @@ fn identifier(part: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-fn name(word: &str) -> Option<Vec<String>> {
+pub fn name(word: &str) -> Option<Vec<String>> {
     word.split('.')
         .all(identifier)
         .then(|| word.split('.').map(ToString::to_string).collect())

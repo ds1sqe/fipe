@@ -52,6 +52,14 @@ fn walk(module: &Module, node: Node, depth: usize, out: &mut String) {
     }
 }
 
+fn imported(name: &fipe::ast::ImportName) -> String {
+    let mut path = name.segments.join(".");
+    if let Some(alias) = &name.alias {
+        let _ = write!(path, " as {}", dotted(alias));
+    }
+    path
+}
+
 fn dotted(name: &Name) -> String {
     name.segments.join(".")
 }
@@ -254,13 +262,9 @@ fn ty(kind: &TypeKind) -> (String, Vec<Node>) {
 fn item_node(kind: &ItemKind) -> Node {
     let label = |word: &str, name: &Name| format!("{word} {}", dotted(name));
     match kind {
-        ItemKind::Use { names, version } => {
-            let names: Vec<_> = names.iter().map(dotted).collect();
-            let mut label = format!("Use {}", names.join(" "));
-            if let Some(version) = version {
-                let _ = write!(label, " version {version}");
-            }
-            Node::L(label, Vec::new())
+        ItemKind::Use { names } => {
+            let names: Vec<_> = names.iter().map(imported).collect();
+            Node::L(format!("Use {}", names.join(" ")), Vec::new())
         }
         ItemKind::Type {
             resource: _,

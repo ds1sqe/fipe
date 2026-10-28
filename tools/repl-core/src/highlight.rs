@@ -77,7 +77,7 @@ fn class(kind: &Kind) -> Option<Class> {
             Written::Text { .. } => Class::String,
             _ => Class::Number,
         },
-        Kind::Doc(_) | Kind::InnerDoc(_) => Class::Comment,
+        Kind::Doc(_) => Class::Comment,
         Kind::Name(segments) => {
             let last = segments.last()?;
             if !last.starts_with(|c: char| c.is_ascii_uppercase()) {

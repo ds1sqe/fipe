@@ -7,7 +7,8 @@ Rust representation.
 
 ~~~text
 lex::lex(text: &str) -> Lexed
-Lexed { tokens: Vec<Token>, comments: Vec<Span>, errors: Vec<LexError> }
+Lexed { tokens: Vec<Token>, doc_lines: Vec<documentation::Line>,
+        comments: Vec<Span>, errors: Vec<LexError> }
 Token { kind: Kind, span: Span }
 Span { start: usize, end: usize }
 LexError { span: Span, reason: Reason }
@@ -17,6 +18,12 @@ Payloads are owned, so tokens and errors outlive the source; a span
 belongs to the text passed to that call. The result ends with one EOF.
 Invalid literals emit diagnostics instead of tokens, and the tokens around
 them remain; a unit with errors is never parsed or executed.
+
+`doc_lines` has one entry for each `Kind::Doc`, in token order. Its `text`
+range is `0..text.len()` and its `source` range covers the original content,
+excluding `##`, the optional stripped space and a CR before LF. These ranges
+preserve the distinction between `##text` and `## text` under CRLF without
+changing the owned `Kind::Doc(String)` payload.
 
 ## Representation
 
@@ -31,7 +38,7 @@ them remain; a unit with errors is never parsed or executed.
 | FLOAT | Float(String), exact spelling including separators/sign |
 | STRING | Str { value: String, raw: bool } |
 | with a prefix or suffix | Affixed(Box<Affixed>) |
-| docs | Doc(String), InnerDoc(String), one physical line per token |
+| docs | Doc(String), one physical line per token |
 | NEWLINE, EOF | Newline, Eof |
 
 `raw` distinguishes single quotes. `Magnitude` is an exact natural of
