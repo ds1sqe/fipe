@@ -405,7 +405,7 @@ mod documentation_tests {
         // Keep an active constructor dependency collector to detect accidental writes.
         cache.constructor_scopes.borrow_mut().push((
             (crate::resolve::Origin::This, crate::token::Span::default()),
-            Default::default(),
+            alloc::collections::BTreeSet::default(),
         ));
         let (mut typed, errors) = super::super::run(
             &module,
@@ -433,7 +433,7 @@ mod documentation_tests {
         let cache = FileCache::new();
         cache.constructor_scopes.borrow_mut().push((
             (crate::resolve::Origin::This, crate::token::Span::default()),
-            Default::default(),
+            alloc::collections::BTreeSet::default(),
         ));
         let (without, errors) = super::super::run(
             &plain,

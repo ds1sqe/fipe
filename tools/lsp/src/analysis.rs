@@ -903,15 +903,14 @@ impl Analysis {
         self.documentation(host, source, module.documentation_text_at(start)?)
     }
 
-    fn documentation(
-        &self,
+    fn documentation_resolved<'a>(
+        &'a self,
         host: &Host,
         source: &Source,
-        text: &fipe::documentation::Text,
-    ) -> Option<Documentation> {
+        module: &Module,
+    ) -> std::borrow::Cow<'a, Resolved> {
         use std::borrow::Cow;
-        let (module, _) = self.source(host, source)?;
-        let resolved = match source {
+        match source {
             Source::This => Cow::Borrowed(&self.resolved),
             Source::File(index) => Cow::Owned(self.file_resolved(host, *index)),
             Source::Host(name) => Cow::Owned(
@@ -934,18 +933,22 @@ impl Analysis {
                 )
                 .0,
             ),
-        };
-        let typed_links = match source {
+        }
+    }
+
+    fn typed_documentation(
+        &self,
+        host: &Host,
+        source: &Source,
+        module: &Module,
+        resolved: &Resolved,
+    ) -> Vec<fipe::typed::DocumentationLink> {
+        match source {
             Source::This => self.typed.documentation.clone(),
             Source::File(_) => {
-                infer_partial(
-                    module,
-                    &resolved,
-                    &host.declarations,
-                    &self.pairs,
-                )
-                .0
-                .documentation
+                infer_partial(module, resolved, &host.declarations, &self.pairs)
+                    .0
+                    .documentation
             }
             Source::Host(name) => fipe::infer::infer_declared_documentation(
                 &host.declarations,
@@ -959,7 +962,19 @@ impl Analysis {
                 &host.declarations,
                 &Origin::Prelude,
             ),
-        };
+        }
+    }
+
+    fn documentation(
+        &self,
+        host: &Host,
+        source: &Source,
+        text: &fipe::documentation::Text,
+    ) -> Option<Documentation> {
+        let (module, _) = self.source(host, source)?;
+        let resolved = self.documentation_resolved(host, source, module);
+        let typed_links =
+            self.typed_documentation(host, source, module, &resolved);
         let mut links: Vec<_> = resolved
             .documentation_links
             .iter()
