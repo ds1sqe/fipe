@@ -1,7 +1,7 @@
 # Working with Fipe as a coding agent
 
 Use the documentation and tools from the same Fipe version as the project.
-The current unpublished checkout is `0.2.1`; the last published release is
+The current unpublished checkout is `0.2.2-dev`; the last published release is
 `0.2.0-dev.2`. See the [source migrations](publishing.md#021-foundations-source-migration)
 when updating consumers. Published `0.1.0` has a different language. Do not infer
 Fipe syntax from shell, Rust or another language.

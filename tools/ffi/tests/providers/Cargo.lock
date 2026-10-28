@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "fipe"
-version = "0.2.1"
+version = "0.2.2-dev"
 
 [[package]]
 name = "fipe-ffi"
-version = "0.2.1"
+version = "0.2.2-dev"
 dependencies = [
  "fipe",
 ]

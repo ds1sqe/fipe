@@ -6,7 +6,7 @@ tree → checked, typed intermediate form → backend, and no effect occurs
 before the whole unit checks. The prelude is part of the language; host
 APIs are supplied declarations.
 
-This specification follows the `0.2.1` Foundations implementation; release
+This specification follows the `0.2.2-dev` development source; release
 qualification remains in progress. The
 implementation includes parsing, type inference, static checks, a VM and
 native execution. The [conformance chapters](10-conformance.md) describe the
