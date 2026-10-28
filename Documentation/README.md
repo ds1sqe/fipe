@@ -24,6 +24,9 @@ guarantees.
 
 ## Editors and tools
 
+- [Generated Markdown API docs](../tools/fipe/README.md#generate-markdown-api-documentation):
+  `fipe doc FILE -o DIR` writes checked public API pages to a fresh directory.
+
 - [Language server](../tools/lsp/README.md): checking, navigation and editor features;
   use the declarations matching your Host.
 - [Debug adapter](../tools/dap/README.md): current launch and Standard/trace behavior.

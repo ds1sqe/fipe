@@ -214,7 +214,8 @@ segment uses the same field/member visibility and chain completion as code.
 Rigid or ambiguous meanings and derived operations without a unique written
 provider remain unresolved. Failed links never change code errors, executable
 dependencies, defaults or initialization. Member navigation does not add field
-rename support. Generated documentation remains under implementation.
+rename support. The explicit `fipe doc FILE -o DIR` command renders checked public API Markdown
+using these identities; unknown or nonrendered destinations stay unlinked.
 
 Plain inline code stays code. An escaped opening bracket, an image, an
 ordinary Markdown link with an explicit destination or reference label, and
@@ -256,3 +257,22 @@ unavailable labels retain the current complete layout. A conversion does not
 repair an already invalid canonical declaration name. Ordinary Script formatting
 continues to use the selected actual argument identity. This input role does not
 change Host admission rules or choose a release formatting default.
+
+
+## Generated API artifacts
+
+The explicit `fipe doc FILE -o DIR` tool operation checks the original source
+graph and renders its final public exports, rather than every syntactic `pub`.
+Aliases keep introduced names and original destinations; type and constructor
+identities stay separate. Private structure and implementation bodies do not
+become API cards. All parameter presentations contribute the same logical prose
+once, including return entries and literal illustrative/test fences. Generation
+executes no entry program, Host effect or documentation example.
+
+Generated navigation and symbol destinations must reach actual generated pages
+and explicit unique anchors. Unknown, private, ambiguous and unavailable targets
+remain readable without fabricated URIs. Ordinary authored Markdown links stay
+literal; arbitrary linked assets are neither copied nor validated. Deterministic
+ASCII page names, anchors, fresh-directory output and errors belong to the
+[CLI contract](../../tools/fipe/README.md#generate-markdown-api-documentation).
+This operation does not choose a source formatting default.

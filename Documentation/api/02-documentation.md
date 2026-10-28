@@ -256,3 +256,34 @@ last code-content boundary before its trailing normalized newline. Unavailable
 maps are reported explicitly. A helper fault reports both the owning test and
 its actual original file. See the CLI README for exit statuses, budgets and Host
 policy limits. Ordinary documentation consumers do not execute examples.
+
+
+## Generated Markdown consumer
+
+`fipe doc FILE -o DIR` consumes the retained `fipe_host::Graph`, validates it with
+`check_at` in the original entry home, and uses each original file's final
+`Resolved::exports` to select API cards. Identical name/target/site exports are
+one identity even when a nominal predicate occupies both namespaces. Supplied
+homes use admitted `Namespace` public metadata and actual AST/source, since the
+declared resolver intentionally has no ordinary export vector.
+
+The generator consumes logical blocks and `parse_body` once per selected owner.
+It indexes canonical `Origin`/`Target` identities and original public name sites;
+`This` is normalized relative to each source. Re-export spellings get separate
+cards while destinations retain original identity. Type and constructor cards
+stay distinct even at one written span. Only explicitly public structural fields
+and written members are rendered; no whole type source or inferred shape is
+copied. Private field/default/body text cannot enter a card through signatures.
+
+Mapped symbol links use actual static targets or successful checked final
+member destinations, never a displayed type-name search. Nonrendered and
+ambiguous providers stay unlinked. The command verifies its generated
+navigation, alias and symbol destinations against actual output files and unique
+explicit anchors. It preserves ordinary authored Markdown links without copying
+or validating their targets. See the [CLI contract](../../tools/fipe/README.md#generate-markdown-api-documentation)
+for deterministic filenames/anchors, output refusal and exit statuses.
+
+Migration: this command is additive. Existing source documentation and raw/logical
+Rust APIs need no changes; existing output directories must be replaced by a new
+chosen destination, because generation never adopts or overwrites them. Neither
+parameter presentation default is selected by generation.

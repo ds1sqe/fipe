@@ -9,6 +9,8 @@
 //!   when one does not, 2 when one cannot be read.
 //! - `fipe repl [--strict] [--budget N] [--compile-budget N]
 //!   [--allow-write DIR]...` is the REPL over the std host.
+//! - `fipe doc FILE -o DIR` creates Markdown API pages in a fresh directory,
+//!   without running code or documentation tests.
 //! - `fipe help` (`--help`, `-h`) prints this usage.
 //! - `fipe build FILE -o EXE [--runtime LIB] [--llvm]` builds a native
 //!   executable that answers through the std host, its object from the
@@ -19,6 +21,7 @@
 //!   a supported host.
 #![forbid(unsafe_code)]
 
+mod doc;
 mod doctest;
 mod format;
 
@@ -35,6 +38,7 @@ const USAGE: &str = "\
 usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
        fipe host-declarations DIR
        fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]
+       fipe doc FILE -o DIR
        fipe check FILE...
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \
@@ -113,6 +117,9 @@ fn main() -> ExitCode {
                 ExitCode::from(code)
             }
         };
+    }
+    if raw.first().is_some_and(|command| command == "doc") {
+        return ExitCode::from(doc::run(&raw[1..]));
     }
     if raw.first().is_some_and(|command| command == "test") {
         return ExitCode::from(doctest::run(&raw[1..]));

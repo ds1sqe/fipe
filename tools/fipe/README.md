@@ -7,6 +7,7 @@ declarations, the sink policy, input, exit codes and write roots).
 ```sh
 fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
 fipe check FILE...
+fipe doc FILE -o DIR
 fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
 fipe build FILE -o EXE [--runtime LIB] [--llvm]
 fipe help
@@ -212,3 +213,59 @@ Runtime and per-evaluation compile budgets default to 1048576 steps each. They
 bound their existing counters, not all frontend work or blocking Host I/O; there
 is no hard wall-time guarantee. Parsing, normal run/check, formatting, editor help
 and documentation rendering never execute these fences.
+
+## Generate Markdown API documentation
+
+`fipe doc FILE -o DIR` checks the original entry and its reachable file modules
+against Standard, then writes Markdown API pages into a **new** directory.
+It never runs the entry, function bodies or example fences, including `fipe test`.
+Use `--` before an input path beginning with a dash (put `-o DIR` before `--`).
+Paths stay OS strings. Exit 0 means generation and generated-link verification
+succeeded, 1 means authoritative graph checking failed, and 2 means invalid
+arguments, source reads/parsing, output writes or artifact verification failed.
+
+Pages contain module prose, final public exports, introduced re-export names,
+public type structure and written public members. Rich definition, parameter and
+return prose is rendered once per logical owner, independent of all four source
+presentations. Signatures show written annotations when available; unannotated
+bindings show their exported name. Bodies, private structural fields, field
+default expressions and private members are omitted. Constructor identity does
+not promise that foreign construction is permitted: ordinary field privacy and
+constructor rules still apply. Duplicate resolver entries for one nominal identity
+produce one card. A syntactic `pub` without a final resolver export creates no
+card. Public destructured names share their real owner prose.
+
+The entry is `index.md`; reachable files use `file-HEX.md`, where HEX is lowercase
+hexadecimal UTF-8 of the canonical file key, including explicit child owners.
+Referenced supplied homes use `prelude.md`, `commands.md` or `host-HEX.md` and retain
+their actual declaration identity separately from same-named user files.
+Source labels identify canonical homes without embedding absolute source paths.
+
+Every page has explicit anchor `module`. Definition anchors are `KIND-HEXNAME`,
+where KIND is `value`, `type`, `constructor` or `module`; constructors append
+`-HEXTYPE`. Re-exports prepend `alias-`. Fields use `field-HEXOWNER-HEXNAME`,
+with a dotted type/constructor owner for sum fields; members use
+`member-HEXTYPE-HEXNAME`. Documented implementation groups use
+`implementation-HEXTYPE`. Distinct written providers append a source-order
+number when necessary. Parameter anchors append `-parameter-slot-N` to their
+owner; distinct arms append `-arm-N`. Unresolved attachments use
+`-parameter-unresolved-N`, preserving their prose and attachment warnings.
+Duplicate descriptions append an ordinal. Anchors do not depend on source byte
+offsets or a Markdown renderer's automatic heading slugs.
+
+Resolved `` [`symbol`] `` references become links only to precise, public,
+rendered destinations. Value-member chains require an issue-free checked final
+provider. Private, unknown, ambiguous, synthetic and unavailable destinations
+remain readable, unlinked source spellings. All generated navigation, re-export
+and symbol destinations are checked against the **written page bytes**: their
+page must be a regular output file and their explicit anchor must occur once.
+Ordinary authored Markdown links, code and fences remain literal. The command
+does not copy assets or check ordinary authored links such as `[guide](guide.md)`.
+
+An existing output file, directory or symlink is refused without overwriting.
+The command creates the directory exclusively and every page with `create_new`.
+Its parent must already exist. A later failure reports the actual failed path
+and leaves the incomplete new directory for inspection; it never removes it or
+unrelated files. The same sources produce identical bytes in fresh directories.
+Markdown generation is explicit: `check`, `run`, `fmt`, editor help and `test`
+do not create API pages or change the selected formatting defaults.
