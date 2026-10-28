@@ -8,6 +8,7 @@ use std::{
 
 pub fn run(arguments: &[OsString]) -> u8 {
     let mut check = false;
+    let mut declarations = false;
     let mut options = true;
     let mut paths = Vec::new();
     let mut formatting = fipe::format::Options::default();
@@ -18,6 +19,10 @@ pub fn run(arguments: &[OsString]) -> u8 {
         }
         if options && argument == "--check" && !check {
             check = true;
+            continue;
+        }
+        if options && argument == "--declarations" && !declarations {
+            declarations = true;
             continue;
         }
         if options {
@@ -48,12 +53,12 @@ pub fn run(arguments: &[OsString]) -> u8 {
         paths.push(PathBuf::from(argument));
     }
     if paths.is_empty() {
-        eprintln!("usage: fipe fmt [--check] [--signature=STYLE] [--fields=STYLE] [--body=STYLE] [--pipes=STYLE] [--width=N] FILE...");
+        eprintln!("usage: fipe fmt [--check] [--declarations] [--docs=STYLE] [--signature=STYLE] [--fields=STYLE] [--body=STYLE] [--pipes=STYLE] [--width=N] FILE...");
         return 2;
     }
     let mut status = 0;
     for (index, path) in paths.iter().enumerate() {
-        match one(path, check, index, formatting) {
+        match one(path, check, index, formatting, declarations) {
             Ok(code) => status = status.max(code),
             Err(error) => {
                 eprintln!("{}: {error}", path.display());
@@ -69,6 +74,7 @@ fn one(
     check: bool,
     index: usize,
     formatting: fipe::format::Options,
+    declarations: bool,
 ) -> Result<u8, String> {
     let metadata =
         fs::symlink_metadata(path).map_err(|error| error.to_string())?;
@@ -79,7 +85,12 @@ fn one(
     }
     let original =
         fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let formatted = match fipe::format::format_with(&original, formatting) {
+    let result = if declarations {
+        fipe::format::format_declarations_with(&original, formatting)
+    } else {
+        fipe::format::format_with(&original, formatting)
+    };
+    let formatted = match result {
         Ok(formatted) => formatted,
         Err(error) => {
             eprintln!("{}: {error}", path.display());

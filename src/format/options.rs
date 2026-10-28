@@ -42,6 +42,8 @@ pub enum PipeStyle {
 /// the Foundations release default remains a separate user decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
+    /// Explicit parameter documentation placement; `None` preserves its spelling.
+    pub docs: Option<crate::documentation::ParameterStyle>,
     pub signature: SignatureStyle,
     pub fields: FieldStyle,
     pub body: BodyStyle,
@@ -53,6 +55,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            docs: None,
             signature: SignatureStyle::Preserve,
             fields: FieldStyle::Preserve,
             body: BodyStyle::Preserve,
@@ -68,7 +71,17 @@ impl Options {
     /// # Errors
     /// An unknown option/style or a nonpositive width.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), &'static str> {
+        use crate::documentation::ParameterStyle;
         match (key, value) {
+            ("docs", "preserve") => self.docs = None,
+            ("docs", "entries") => self.docs = Some(ParameterStyle::Entries),
+            ("docs", "staircase") => {
+                self.docs = Some(ParameterStyle::Staircase);
+            }
+            ("docs", "staircase-named") => {
+                self.docs = Some(ParameterStyle::StaircaseNamed);
+            }
+            ("docs", "beside") => self.docs = Some(ParameterStyle::Beside),
             ("signature", "preserve") => {
                 self.signature = SignatureStyle::Preserve;
             }

@@ -146,6 +146,7 @@ Set `initializationOptions.formatting` to select the same options as `fipe fmt`:
 
 ```json
 {
+  "docs": "staircase-named",
   "signature": "aligned",
   "fields": "value-start",
   "body": "expanded",
@@ -159,6 +160,13 @@ The object is optional. Supported values are listed in the
 nonpositive widths are rejected during initialization. Without explicit options,
 existing formatting behavior is retained while release defaults remain undecided.
 The formatter checks syntax preservation and does not resolve or execute code.
+The optional `docs` setting has the same rich parameter-body conversion, complete
+identity fallback and first-definition framing as the CLI. Both staircase styles
+are supported. Reparsed output supplies the new symbol-link and parameter locations;
+the editor does not reuse offsets from the original layout.
+Ordinary LSP formatting uses Script input context. Selected interface formatting
+remains unavailable; the CLI's explicit declaration input role does not expand
+editor interface support.
 
 ## Actions
 
@@ -170,7 +178,7 @@ The formatter checks syntax preservation and does not resolve or execute code.
 | hover | a binding's inferred scheme, an expression's or a pattern's type, a declared name in an item (type, constructor, field, impl member) with its docs, a flag's spot with its doc line, or a host or prelude declaration with its docs; on a `use` segment, the module or the imported declaration |
 | completion | after `use`, after `.`, on a flag (`-label`, `-label=` for a non-Bool spot), at a flag's value (the names in scope), and the names in scope; nothing inside a quote, a comment or a doc |
 | rename | exact source segments across the document and importing module graphs; aliases, including same-spelled aliases, rename separately from original declarations; public aliases follow re-export chains while downstream explicit aliases retain their names |
-| formatting | the shared syntax formatter with explicit optional signature/field/body/pipe layouts; existing layout when none is selected; CRLF files keep CRLF |
+| formatting | the shared syntax formatter with explicit optional parameter-doc/signature/field/body/pipe layouts; existing layout when none is selected; CRLF files keep CRLF |
 | signature help | on a space or `(` after a command with labeled spots (a host command, a module's function, a prelude or document function): one signature `name (label: type)…`, each spot a parameter with its doc line; the active spot is the first the checker left open at that call, else the count of operands written |
 | document symbols | the top-level bindings (functions by their scheme), signature-only declarations and types with their fields and constructors, hierarchical |
 | workspace symbols | the same symbols of every open document and the file modules beside them, matched by the query's characters in order, ignoring case |

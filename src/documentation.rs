@@ -5,7 +5,7 @@ use alloc::{collections::BTreeMap, vec::Vec};
 
 mod logical;
 mod owners;
-pub(crate) use logical::definition_parts;
+pub(crate) use logical::{definition_parts, labels};
 pub use logical::{Issue, IssueReason, LogicalBlock, Parameter};
 mod header;
 pub(crate) use header::header;
@@ -210,7 +210,7 @@ fn closes(line: &str, marker: u8, length: usize) -> bool {
     count >= length && line[count..].trim().is_empty()
 }
 
-fn head(line: &str) -> Option<(Kind<'_>, &str)> {
+pub(crate) fn head(line: &str) -> Option<(Kind<'_>, &str)> {
     if let Some(description) = line.strip_prefix("->") {
         return description_body(description).map(|body| (Kind::Return, body));
     }

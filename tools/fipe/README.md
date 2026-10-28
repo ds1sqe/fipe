@@ -92,6 +92,7 @@ Explicit layouts use `--KEY=VALUE`; CLI and LSP share the same implementation:
 
 | Key | Available values |
 | --- | --- |
+| `docs` | `preserve`, `entries`, `staircase` (positional), `staircase-named`, `beside` |
 | `signature` | `preserve`, `aligned` (parameters under input types), `aligned-arrow` (also put the end of `=>` under `=`) |
 | `fields` | `preserve`, `value-start`, `name-end`, `value-end` |
 | `body` | `preserve`, `compact`, `expanded` |
@@ -102,6 +103,7 @@ For example:
 
 ```sh
 fipe fmt --signature=aligned --fields=value-start --body=expanded --pipes=indented script.fipe
+fipe fmt --docs=staircase-named --signature=aligned script.fipe
 ```
 
 No options retain the existing entry point's layout. Foundations release defaults
@@ -111,6 +113,37 @@ writing. Bodies retain their braces, grouping and statements. All five pipe
 operators retain their meaning. Alignment groups stop at blank lines/comments;
 multiline fields and headers that cannot fit retain a safe layout. Parameters
 follow actual lambda heads, including a function returning another function.
+
+`docs` converts parameter documentation between definition entries, either
+staircase and comments beside each parameter. Rich Markdown, empty descriptions,
+hard-break spaces, links and fenced examples travel with the same actual argument.
+Module/definition prose and `->` return documentation keep their owners. Formatting
+does not execute examples or tests.
+
+Beside placement uses one parameter per row and puts `=>` on a following row.
+An undocumented nonfinal row uses an existing line-join backslash where the grammar
+needs one. Signature alignment applies when the actual input types and width permit
+it; placement never invents parameter names or changes code. Moving docs before the
+first definition may add the empty module block `##` and its blank boundary.
+
+An owner with unknown/duplicate attachments or a target that cannot express its
+identity keeps its complete layout. For example, unnamed tuple arguments cannot
+become named entries, and a canonical body shared by several arms is not copied
+into each arm. Bare written constructors retain definition/header distinctions.
+This fallback preserves all bodies and examples rather than discarding content.
+
+Use `--declarations` for explicit Host/Prelude/commands declaration input:
+
+```sh
+fipe fmt --declarations --docs=entries host.fipe
+```
+
+Ordinary formatting treats the input as Script syntax; a role is not inferred
+from its filename. Declaration entries require actual public parameter labels.
+Without them, header descriptions retain their complete layout. Existing invalid
+canonical names keep their invalid admission state rather than becoming valid
+merely by moving to a header. The flag selects these documentation constraints;
+it does not load, resolve or admit a Host.
 
 Changed regular files are replaced through a sibling temporary with their
 original permissions. Symlinks/directories are refused; read-only files can be

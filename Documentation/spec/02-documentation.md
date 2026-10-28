@@ -218,3 +218,36 @@ become symbol references. Inline code may span consecutive prose lines.
 
 The shared Rust representation and offset convention are described by the
 [documentation API](../api/02-documentation.md).
+
+## Explicit formatting presentations
+
+The `docs` formatting option accepts `entries`, `staircase`,
+`staircase-named` or `beside` for the same proven parameter bodies. `preserve`
+retains the existing spelling. CLI and LSP share this option and its checks;
+Foundations release defaults remain undecided.
+
+Every body retains its Markdown bytes after defined transport prefixes are
+removed. Literal head-looking rows, tables, lists, quotes, fences, indentation,
+empty rows and hard-break spaces survive. Moving a body does not add argument
+bindings to its documentation scope or execute any fence.
+
+Beside formatting puts each complete parameter on its own row and the guard/arrow
+afterwards. An undocumented nonfinal row has an existing explicit line-join
+backslash when required by the grammar. Both staircase forms use actual slots and
+align their guides with eligible emitted parameter/type columns; columns do not
+select ownership. Other selected layouts compose without changing code meaning.
+
+Only complete, uniquely representable owner groups move. Unknown/duplicate
+attachments, unavailable named spellings and incompatible shared or anonymous
+identities retain their complete layout. A shared multi-arm example is not copied
+into several arms. Module/definition/return prose stays in its owner and order.
+When entries would become the file's initial docs, formatting inserts an empty
+module block and physical blank boundary, retaining BOM/shebang/license ordering.
+Physical blank rows remain boundaries; empty `##` rows remain Markdown paragraphs.
+
+Declaration input is explicitly selected with `--declarations`, rather than
+inferred from a path. Canonical declaration descriptions require public labels;
+unavailable labels retain the current complete layout. A conversion does not
+repair an already invalid canonical declaration name. Ordinary Script formatting
+continues to use the selected actual argument identity. This input role does not
+change Host admission rules or choose a release formatting default.

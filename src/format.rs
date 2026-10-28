@@ -21,6 +21,7 @@ use crate::parse::parse;
 use crate::token::{Kind, Symbol};
 use alloc::{string::String, vec::Vec};
 
+mod documentation;
 mod layout;
 mod options;
 mod syntax;
@@ -55,7 +56,7 @@ pub fn format(text: &str) -> Result<String, &'static str> {
     format_with(text, Options::default())
 }
 
-/// Format with explicit layout choices, without resolving or running the source.
+/// Format Script syntax with explicit layouts, without resolving or running it.
 ///
 /// # Errors
 /// Syntax errors, invalid width, or any layout that would change parsed meaning.
@@ -63,9 +64,52 @@ pub fn format_with(
     text: &str,
     options: Options,
 ) -> Result<String, &'static str> {
+    format_context(text, options, false)
+}
+
+/// Format declaration input, using public labels for parameter documentation.
+///
+/// This selects an explicit input role; it does not load or validate a Host.
+///
+/// # Errors
+/// Syntax errors, invalid width, or a transformation changing code/doc meaning.
+pub fn format_declarations_with(
+    text: &str,
+    options: Options,
+) -> Result<String, &'static str> {
+    format_context(text, options, true)
+}
+
+fn format_context(
+    text: &str,
+    options: Options,
+    declarations: bool,
+) -> Result<String, &'static str> {
     if options.width == 0 {
         return Err("format width must be positive");
     }
+    let Some(style) = options.docs else {
+        return layouts(text, options);
+    };
+    let crlf = text.find('\n').is_some_and(|at| text[..at].ends_with('\r'));
+    let lf = if crlf {
+        text.replace("\r\n", "\n")
+    } else {
+        String::from(text)
+    };
+    let converted = documentation::convert(&lf, style, options, declarations)?;
+    let formatted = layouts(&converted, options)?;
+    // Restore documentation columns after ordinary whitespace normalization.
+    let formatted =
+        documentation::convert(&formatted, style, options, declarations)?;
+    Ok(if crlf {
+        formatted.replace('\n', "\r\n")
+    } else {
+        formatted
+    })
+}
+
+fn layouts(text: &str, options: Options) -> Result<String, &'static str> {
     let original = lex(text);
     let parsed =
         parse(original.clone()).map_err(|_| "the file has syntax errors")?;
@@ -186,7 +230,7 @@ fn lines(text: &str, items: &[Item], bodies: &[crate::token::Span]) -> String {
         }
         let on_line = &items[first..next];
         if inside || joined {
-            out.push_str(line.trim_end());
+            out.push_str(trim_line(line, on_line));
         } else if let Some(head) = on_line.first() {
             if line[..head.start - start].trim().is_empty() {
                 let mut level = depth
@@ -205,7 +249,7 @@ fn lines(text: &str, items: &[Item], bodies: &[crate::token::Span]) -> String {
                 out.push_str(&"    ".repeat(level));
                 out.push_str(&body(text, on_line, end));
             } else {
-                out.push_str(line.trim_end());
+                out.push_str(trim_line(line, on_line));
             }
         }
         for item in on_line {
@@ -231,12 +275,20 @@ fn lines(text: &str, items: &[Item], bodies: &[crate::token::Span]) -> String {
     out
 }
 
+fn trim_line<'a>(line: &'a str, items: &[Item]) -> &'a str {
+    if items.iter().any(|item| item.class == Class::Doc) {
+        line
+    } else {
+        line.trim_end()
+    }
+}
+
 /// Whether the line's last item is a comment reaching its end, so a
 /// final backslash is the comment's and joins nothing.
 fn inside_comment(on_line: &[Item], end: usize) -> bool {
-    on_line
-        .last()
-        .is_some_and(|item| item.class == Class::Comment && item.end >= end)
+    on_line.last().is_some_and(|item| {
+        matches!(item.class, Class::Comment | Class::Doc) && item.end >= end
+    })
 }
 
 /// The items of one line with their gaps laid out, ending at `end`.

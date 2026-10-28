@@ -590,7 +590,7 @@ impl core::fmt::Display for IssueReason {
     }
 }
 
-fn labels(module: &Module, mut ty: TypeId) -> Vec<Option<String>> {
+pub fn labels(module: &Module, mut ty: TypeId) -> Vec<Option<String>> {
     if let Some(TypeKind::Qualified { ty: inner, .. }) =
         module.ty(ty).map(|node| &node.kind)
     {

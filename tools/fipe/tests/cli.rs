@@ -847,3 +847,94 @@ fn fmt_optional_layouts_share_core_options_and_validate_before_writing() {
         }
     }
 }
+
+#[test]
+fn fmt_docs_layouts_share_core_keep_rich_crlf_and_do_not_execute_fences() {
+    let directory = scratch("fmt-doc-layouts");
+    let path = directory.join("input.fipe");
+    let source = "## Arithmetic.\n\n## - x: Résumé [`f`] 😀  \n##   \\ \n##   \\ | Input | Meaning |\n##   \\ |---|---|\n##   \\ ```fipe test\n##   \\ false\n##   \\ ```\npub f: I64 -> I64 = x => x + 1\nf 2\n".replace('\n', "\r\n");
+    for style in [
+        "preserve",
+        "entries",
+        "staircase-named",
+        "staircase",
+        "beside",
+    ] {
+        fs::write(&path, &source).unwrap();
+        let flag = format!("--docs={style}");
+        let mut options = fipe::format::Options::default();
+        options.set("docs", style).unwrap();
+        options.set("signature", "aligned-arrow").unwrap();
+        options.set("body", "expanded").unwrap();
+        let expected = fipe::format::format_with(&source, options).unwrap();
+        let args = [
+            flag.as_ref(),
+            "--signature=aligned-arrow".as_ref(),
+            "--body=expanded".as_ref(),
+            path.as_os_str(),
+        ];
+        let mut check = vec!["--check".as_ref()];
+        check.extend(args);
+        assert_eq!(fmt_command(&check).status.code(), Some(1));
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        let output = fmt_command(&args);
+        assert_eq!(shown(&output), (String::new(), String::new(), 0));
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        assert_eq!(fmt_command(&check).status.code(), Some(0));
+        assert_eq!(
+            shown(&fipe(&directory, &["run", "input.fipe"], &[])),
+            ("3\n".into(), String::new(), 0)
+        );
+        for invalid in ["--docs=unknown", "--docs="] {
+            assert_eq!(
+                fmt_command(&[invalid.as_ref(), path.as_os_str()])
+                    .status
+                    .code(),
+                Some(2)
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        }
+        assert!(expected.replace("\r\n", "").find('\n').is_none());
+    }
+}
+
+#[test]
+fn fmt_declarations_role_is_explicit_and_preserves_public_spot_admission() {
+    let directory = scratch("fmt-declaration-role");
+    let path = directory.join("input.fipe");
+    for source in [
+        "pub f: I64 -> I64 =\n## - impl_arg: Input.\nimpl_arg => impl_arg\n",
+        "pub f: (api: I64) -> I64 =\n## - impl_arg: Input.\nimpl_arg => impl_arg\n",
+    ] {
+        let mut options = fipe::format::Options::default();
+        options.set("docs", "entries").unwrap();
+        let expected = fipe::format::format_declarations_with(source, options).unwrap();
+        fs::write(&path, source).unwrap();
+        let output = fmt_command(&["--declarations".as_ref(), "--docs=entries".as_ref(), path.as_os_str()]);
+        assert_eq!(shown(&output), (String::new(), String::new(), 0));
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        fipe::decl::Declarations::new().module("formatted", &expected).unwrap();
+        for invalid in [
+            vec!["--declarations".as_ref(), "--declarations".as_ref(), path.as_os_str()],
+            vec!["--declarations=script".as_ref(), path.as_os_str()],
+        ] {
+            assert_eq!(fmt_command(&invalid).status.code(), Some(2));
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        }
+    }
+    let source =
+        "pub f: I64 -> I64 =\n## - impl_arg: Input.\nimpl_arg => impl_arg\n";
+    fs::write(directory.join("--declarations"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_fipe"))
+        .current_dir(&directory)
+        .args(["fmt", "--docs=entries", "--", "--declarations"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let mut options = fipe::format::Options::default();
+    options.set("docs", "entries").unwrap();
+    assert_eq!(
+        fs::read_to_string(directory.join("--declarations")).unwrap(),
+        fipe::format::format_with(source, options).unwrap()
+    );
+}

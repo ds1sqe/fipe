@@ -192,3 +192,56 @@ Grouped simple patterns retain their binding name through the outer pattern
 identity. Constructor patterns, wildcards and destructuring retain whole-slot
 identity without inventing a binding name. A requested nonexistent depth never
 acquires a label from extra arrows describing a returned function.
+
+## Parameter documentation formatting
+
+`format::Options.docs: Option<documentation::ParameterStyle>` selects an
+explicit parameter presentation. `None` keeps the current spelling;
+`Some(Entries | Staircase | StaircaseNamed | Beside)` selects one of the four
+concrete forms. The shared option setter accepts
+`docs=preserve|entries|staircase|staircase-named|beside` for CLI/LSP callers.
+This compatibility default is not a selected Foundations release default.
+
+```rust
+let options = fipe::format::Options {
+    docs: Some(fipe::documentation::ParameterStyle::StaircaseNamed),
+    ..fipe::format::Options::default()
+};
+```
+
+Conversion preserves full normalized Markdown and actual owner/arm/slot identity,
+including empty bodies and hard-break spaces. Definition/module/return prose
+remains in its owner; links and fences occur once. Output is reparsed, so its
+`Text` mappings refer to the new physical payload rows. Formatting performs no
+resolution, inference, loading or execution.
+
+The explicit transform checks code AST, non-Doc lexemes, ordinary comments and
+logical documentation meaning. The ordinary formatter retains its separate
+Doc-token/touching/AST guards. Requested placement is applied before ordinary
+layouts and documentation columns are restored afterwards, so composition reaches
+a fixed point in one invocation. Width limits eligible alignment, not Markdown.
+
+Unknown/duplicate/unproven attachments retain the complete owner layout. A shared
+canonical multi-arm body is not duplicated into several header bodies; an anonymous
+arm without a definition attachment site cannot become entries. Named forms need
+a proven whole-argument spelling; canonical declaration entries use public labels,
+and named headers use actual implementation names. Bare constructor leading docs
+remain definition docs, so unsupported staircase placement retains its complete
+form. Undocumented nonfinal beside rows use existing explicit line joins where
+needed. These joins do not change historical incremental REPL completion policy.
+
+Migration: the public `format::Options` struct gains `docs`. Exhaustive Rust
+literals must set `docs: None` or use `..Options::default()`. The existing
+`format`/`format_with` entry points remain. Ordinary formatting now preserves
+actual Doc text on joined rows, including trailing Markdown spaces; a backslash
+inside a Doc does not join the next source row.
+
+`format_declarations_with(text, options)` is an additive facade for explicit
+declaration input. It shares the formatter and ordinary guards, but requires
+actual public labels when moving header descriptions to canonical entries. Missing
+labels retain the complete owner layout; existing canonical names without public
+label evidence remain invalid rather than being silently repaired by a move.
+It does not infer the file's role, resolve types, load or validate a Host.
+The CLI exposes this role as `fipe fmt --declarations`. Ordinary `format_with`
+and LSP formatting remain Script context; selected interface formatting stays
+unavailable. Input role is separate from the deferred layout-default decision.

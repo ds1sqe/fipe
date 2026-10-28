@@ -208,7 +208,7 @@ fn pipes(
     }
 }
 
-fn column(text: &str, at: usize) -> usize {
+pub(super) fn column(text: &str, at: usize) -> usize {
     let start = text[..at].rfind('\n').map_or(0, |at| at + 1);
     text[start..at].chars().count()
 }
@@ -639,7 +639,7 @@ fn symbol(text: &str, span: Span, symbol: Symbol) -> Option<Span> {
     })
 }
 
-fn parameter_columns(
+pub(super) fn parameter_columns(
     text: &str,
     module: &ast::Module,
     annotation: &ast::Type,

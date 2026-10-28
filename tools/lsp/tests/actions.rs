@@ -33,11 +33,19 @@ fn exchange_with_formatting(
     messages: &[Value],
     formatting: &Value,
 ) -> Vec<Value> {
+    exchange_with_encoding(messages, formatting, "utf-8")
+}
+
+fn exchange_with_encoding(
+    messages: &[Value],
+    formatting: &Value,
+    encoding: &str,
+) -> Vec<Value> {
     let mut input = Vec::new();
     let initialize = json!({
         "jsonrpc": "2.0", "id": 0, "method": "initialize",
         "params": {
-            "capabilities": {"general": {"positionEncodings": ["utf-8"]}},
+            "capabilities": {"general": {"positionEncodings": [encoding]}},
             "initializationOptions": {
                 "host": root().join("tests/fixtures/host"),
                 "formatting": formatting,
@@ -696,6 +704,8 @@ fn invalid_formatting_options_are_rejected_during_initialization() {
         json!({"width":0}),
         json!({"width":"80"}),
         json!({"signature":true}),
+        json!({"docs":"unknown"}),
+        json!({"docs":true}),
         json!([]),
     ] {
         let replies = exchange_with_formatting(&[], &formatting);
@@ -704,5 +714,72 @@ fn invalid_formatting_options_are_rejected_during_initialization() {
             -32602,
             "{replies:?}"
         );
+    }
+}
+
+#[test]
+fn documentation_styles_format_and_navigate_with_utf8_and_utf16_crlf() {
+    let path = root().join("scratch/doc-layout.fipe");
+    let document = uri(&path);
+    let source = "## Module.\n\n## - x: Résumé 😀 [`f`]  \n##   \\ \n##   \\ | Input | Meaning |\n##   \\ |---|---|\npub f: I64 -> I64 = x => x + 1\nf 2\n".replace('\n', "\r\n");
+    for style in ["entries", "staircase-named", "staircase", "beside"] {
+        let mut options = fipe::format::Options::default();
+        options.set("docs", style).unwrap();
+        options.set("signature", "aligned-arrow").unwrap();
+        options.set("body", "expanded").unwrap();
+        let expected = fipe::format::format_with(&source, options).unwrap();
+        for encoding in ["utf-8", "utf-16"] {
+            let position = |offset| {
+                let prefix = &expected[..offset];
+                let line = u32::try_from(prefix.matches('\n').count()).unwrap();
+                let row = prefix.rsplit('\n').next().unwrap();
+                let character = if encoding == "utf-16" {
+                    row.encode_utf16().count()
+                } else {
+                    row.len()
+                };
+                (line, u32::try_from(character).unwrap())
+            };
+            let link = position(expected.find("[`f`]").unwrap() + 2);
+            let declaration = position(expected.find("pub f:").unwrap() + 4);
+            let format = |id| json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/formatting", "params": { "textDocument": { "uri": document }, "options": { "tabSize": 4, "insertSpaces": true } } });
+            let replies = exchange_with_encoding(
+                &[
+                    open(&document, &source),
+                    format(1),
+                    open(&document, &expected),
+                    format(2),
+                    at(3, "textDocument/definition", &document, link),
+                    references(4, &document, declaration, true),
+                    at(5, "textDocument/hover", &document, declaration),
+                ],
+                &json!({"docs":style, "signature":"aligned-arrow", "body":"expanded"}),
+                encoding,
+            );
+            assert_eq!(message(&replies, 1)["result"][0]["newText"], expected);
+            assert_eq!(message(&replies, 2)["result"], json!([]));
+            assert_eq!(
+                message(&replies, 3)["result"][0]["uri"],
+                document,
+                "{replies:?}"
+            );
+            assert_eq!(
+                message(&replies, 3)["result"][0]["range"]["start"],
+                json!({"line": declaration.0, "character": declaration.1}),
+                "{replies:?}"
+            );
+            assert_eq!(
+                message(&replies, 4)["result"].as_array().unwrap().len(),
+                3,
+                "{replies:?}"
+            );
+            assert!(
+                message(&replies, 5)["result"]["contents"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Résumé"),
+                "{replies:?}"
+            );
+        }
     }
 }

@@ -2,19 +2,27 @@
 use crate::ast::{self, ExprKind, ItemKind, Member, PatternKind, TypeKind};
 use crate::token::Span;
 
-pub(super) fn shape(mut module: ast::Module) -> ast::Module {
+pub(super) fn shape(module: ast::Module) -> ast::Module {
+    normalize(module, true)
+}
+
+pub(super) fn code_shape(module: ast::Module) -> ast::Module {
+    normalize(module, false)
+}
+
+fn normalize(mut module: ast::Module, docs: bool) -> ast::Module {
     module.span = Span::default();
     module.comments.clear();
-    doc(&mut module.doc);
+    doc(&mut module.doc, docs);
     for entry in &mut module.entries {
         let ast::Entry::Item(item) = entry else {
             continue;
         };
-        item_shape(item);
+        item_shape(item, docs);
     }
     for expression in &mut module.expressions {
         expression.span = Span::default();
-        expression_shape(&mut expression.kind);
+        expression_shape(&mut expression.kind, docs);
     }
     for pattern in &mut module.patterns {
         pattern.span = Span::default();
@@ -76,9 +84,9 @@ pub(super) fn shape(mut module: ast::Module) -> ast::Module {
     module
 }
 
-fn item_shape(item: &mut ast::Item) {
+fn item_shape(item: &mut ast::Item, docs: bool) {
     item.span = Span::default();
-    doc(&mut item.doc);
+    doc(&mut item.doc, docs);
     match &mut item.kind {
         ItemKind::Use { names } => {
             for imported in names {
@@ -104,7 +112,7 @@ fn item_shape(item: &mut ast::Item) {
             }
             for member in members.iter_mut().flatten() {
                 match member {
-                    Member::Field(declared) => field(declared),
+                    Member::Field(declared) => field(declared, docs),
                     Member::Constructor {
                         name: declared,
                         fields,
@@ -113,10 +121,10 @@ fn item_shape(item: &mut ast::Item) {
                         ..
                     } => {
                         name(declared);
-                        doc(text);
+                        doc(text, docs);
                         *span = Span::default();
                         for declared in fields {
-                            field(declared);
+                            field(declared, docs);
                         }
                     }
                 }
@@ -141,15 +149,15 @@ fn item_shape(item: &mut ast::Item) {
                         ..
                     } => {
                         name(declared);
-                        doc(text);
+                        doc(text, docs);
                         *span = Span::default();
                     }
                     ast::ImplMember::Constructor {
                         arm: constructor,
                         doc: text,
                     } => {
-                        doc(text);
-                        arm(constructor);
+                        doc(text, docs);
+                        arm(constructor, docs);
                     }
                 }
             }
@@ -157,7 +165,7 @@ fn item_shape(item: &mut ast::Item) {
     }
 }
 
-fn expression_shape(kind: &mut ExprKind) {
+fn expression_shape(kind: &mut ExprKind, docs: bool) {
     match kind {
         ExprKind::Name(found)
         | ExprKind::Selector(found)
@@ -184,10 +192,10 @@ fn expression_shape(kind: &mut ExprKind) {
         | ExprKind::Pipe { operator, .. } => *operator = Span::default(),
         ExprKind::Arms(arms) => {
             for branch in arms {
-                arm(branch);
+                arm(branch, docs);
             }
         }
-        ExprKind::Bind { doc: text, .. } => doc(text),
+        ExprKind::Bind { doc: text, .. } => doc(text, docs),
         ExprKind::Literal(_)
         | ExprKind::Word(_)
         | ExprKind::Path(_)
@@ -203,20 +211,26 @@ fn expression_shape(kind: &mut ExprKind) {
 fn name(name: &mut ast::Name) {
     name.span = Span::default();
 }
-fn arm(arm: &mut ast::Arm) {
+fn arm(arm: &mut ast::Arm, docs: bool) {
     arm.span = Span::default();
+    if !docs {
+        arm.documentation.clear();
+    }
     for documentation in &mut arm.documentation {
         documentation.span = Span::default();
         documentation.text.lines.clear();
     }
 }
-fn field(field: &mut ast::Field) {
-    doc(&mut field.doc);
+fn field(field: &mut ast::Field, docs: bool) {
+    doc(&mut field.doc, docs);
     name(&mut field.name);
     field.span = Span::default();
 }
 
-fn doc(doc: &mut Option<crate::documentation::Text>) {
+fn doc(doc: &mut Option<crate::documentation::Text>, keep: bool) {
+    if !keep {
+        *doc = None;
+    }
     if let Some(doc) = doc {
         doc.lines.clear();
     }

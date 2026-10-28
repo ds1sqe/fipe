@@ -3558,3 +3558,40 @@ fn leading_documented_headers_evaluate_and_preserve_later_definitions() {
         }
     }
 }
+
+#[test]
+fn formatter_documentation_outputs_keep_real_feed_help_and_following_input() {
+    let source = "sentinel = 0\n## - x: Value.\nf = x => x\n";
+    for style in ["entries", "staircase-named", "staircase", "beside"] {
+        let mut options = fipe::format::Options::default();
+        options.set("docs", style).unwrap();
+        let formatted = fipe::format::format_with(source, options).unwrap();
+        for newline in ["\n", "\r\n"] {
+            let input =
+                format!("{formatted}\nnext = 2\n:t next\nf 3\n\n:help f\n")
+                    .replace('\n', newline);
+            let text =
+                unprompted(test_feed(&mut Repl::new(), input.as_bytes()));
+            assert!(
+                text.contains("next: Integer") && text.contains("Value."),
+                "{style}: {input:?}: {text}"
+            );
+            assert!(text.lines().any(|line| line == "3"), "{style}: {text}");
+            assert!(
+                !text.contains("expected") && !text.contains("unknown name"),
+                "{style}: {text}"
+            );
+            if matches!(style, "staircase" | "staircase-named") {
+                let mut repl = Repl::new();
+                let mut separate = String::new();
+                for row in input.split_inclusive('\n') {
+                    separate.push_str(&unprompted(test_feed(
+                        &mut repl,
+                        row.as_bytes(),
+                    )));
+                }
+                assert_eq!(separate, text, "{style}: {input:?}");
+            }
+        }
+    }
+}
