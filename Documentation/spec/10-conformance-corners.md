@@ -151,7 +151,7 @@ each once a defect: a row stays so the defect cannot return.
 | command-line host path contains LF | passed as a path, never interpreted as REPL commands |
 | `:t` followed by a tab and `1` | same query as a space-separated command |
 | source contains a tab or terminal escape | control bytes escaped; caret follows the displayed text |
-| `:ast` of public types, fields, members, or versioned imports | visibility, annotation and version are shown |
+| `:ast` of public types, fields, members, or imports | visibility and annotations are shown; imports show target paths and explicit aliases |
 | `:r x` | source line and column, name and readable target; no byte offsets |
 | REPL `y = 1` LF `  + 2` LF LF `:t y` | the blank line fires one entry: `Integer`, exact 3 |
 | REPL `y = 1` LF `:t y` | the command fires the entry before it, then answers |

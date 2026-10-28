@@ -104,10 +104,14 @@ Fipe. The floor stays fixed through final `0.2.x` patch releases.
 
 Final `0.2.x` patches preserve public Rust APIs (including public fields, enums
 and modules), language and host namespace/permission semantics, CLI flags and
-exit behavior, and advertised LSP/DAP behavior. The current `0.2.0-dev.2` is a
-prerelease: migrations before final `0.2.0` remain explicit and consumers should
-pin exact versions. No stable Rust memory ABI, persisted-session format or
-cross-version native codec is promised.
+exit behavior, and advertised LSP/DAP behavior. The unpublished `0.2.1`
+Foundations checkout is an explicit exception: it includes the documented
+[public API and language migrations](publishing.md#021-foundations-source-migration)
+from published `0.2.0-dev.2`, including removal of numeric import versions.
+Consumers should pin exact versions and follow the
+[publishing migration guidance](publishing.md) when updating. This exception does
+not change the compatibility commitment for later final patches. No stable Rust
+memory ABI, persisted-session format or cross-version native codec is promised.
 
 | Surface | Selected release targets | Qualification |
 | --- | --- | --- |

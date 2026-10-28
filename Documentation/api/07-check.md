@@ -94,7 +94,8 @@ Resolved::expr | pattern | ty (id) -> Option<&Target>
 Resolved::site(&self, target: &Target) -> Option<token::Span>
 Resolved::uses(&self, target: &Target) -> impl Iterator<Item = ast::Node>
 Resolved::exports: Vec<resolve::Export>
-Resolved::imports: Vec<resolve::Import { module, module_span, name_span,
+Resolved::imports: Vec<resolve::Import { root, module, module_span,
+                                         module_spans, name_span, alias_span,
                                          targets }>
 infer::infer_partial(module, resolved, declarations, files)
     -> (typed::Typed, Vec<infer::Error>)

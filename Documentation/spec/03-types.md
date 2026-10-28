@@ -34,9 +34,8 @@ operation on it. The meaning belongs to the value, the limits to the place:
 ```
 
 `C` names a declared meaning, `α` an inference variable, `Q` a set of
-member limits. Meanings are unified; limits take no part. An API
-reference includes the host-resolved version. An arm with n head patterns
-has an n-ary curried type; a zero-parameter function is `() -> T`.
+member limits. Meanings are unified; limits take no part. An arm with n
+head patterns has an n-ary curried type; a zero-parameter function is `() -> T`.
 
 A type name starts uppercase, the numeric ones included. A lowercase name
 in a type is a variable, a number parameter ([containers](05-containers.md)
