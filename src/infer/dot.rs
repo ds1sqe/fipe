@@ -990,7 +990,9 @@ impl<'a> Infer<'a> {
                         continue;
                     };
                     if super::last(name) != member
-                        || (!*public && !module.claim_member(name.span))
+                        || (!*public
+                            && !module.claim_member(name.span)
+                            && !self.private_owner(origin))
                     {
                         continue;
                     }
@@ -1366,6 +1368,13 @@ impl<'a> Infer<'a> {
         let Some((module, typed)) = self.file_typed(stem, span) else {
             return Callee::plain(self.fresh());
         };
+        if self.resolved.context_owner.as_deref() == Some(stem) {
+            if let Some(callee) =
+                self.contextual_value(stem, name, span, &typed)
+            {
+                return callee;
+            }
+        }
         // The module's final binding of the name is its export.
         let binding = module.entries.iter().rev().find_map(|entry| {
             let Entry::Line(id) = entry else { return None };
@@ -1402,6 +1411,38 @@ impl<'a> Infer<'a> {
         callee
     }
 
+    fn contextual_value(
+        &mut self,
+        stem: &str,
+        name: &str,
+        span: Span,
+        typed: &Typed,
+    ) -> Option<Callee> {
+        let checked = self.cached_file(stem)?;
+        let definition = checked
+            .resolved
+            .definitions
+            .iter()
+            .rev()
+            .find(|d| !d.ty && d.name == name)?;
+        let crate::resolve::Target::Local { site } = definition.target else {
+            return None;
+        };
+        let local = typed.frozen.iter().rev().find_map(|(at, local)| {
+            (*at == (site.start, site.end)).then_some(local)
+        })?;
+        let (ty, meanings, owner) = self.imported_member(local, stem, span);
+        let mut callee = self.with_heads(ty, local.heads.as_deref());
+        callee.meanings = meanings;
+        callee.owner = owner;
+        callee.home = Some(Origin::File(String::from(stem)));
+        callee.selected = Some(crate::typed::Selected::Value {
+            origin: Origin::File(String::from(stem)),
+            site,
+        });
+        Some(callee)
+    }
+
     /// Whether `ty` is a file module's type with a non-`pub` inherent
     /// member `member`: [`Self::self_function`] found no function for
     /// `member`, so a caller reports this instead of [`Reason::NoField`].
@@ -1412,7 +1453,8 @@ impl<'a> Infer<'a> {
         let Origin::File(stem) = &owner.origin else {
             return false;
         };
-        self.file_member_hidden(stem, &owner.name, member)
+        !self.private_owner(&owner.origin)
+            && self.file_member_hidden(stem, &owner.name, member)
     }
 
     /// Whether file module `stem`'s inherent impl of `ty` names `member`
@@ -1446,7 +1488,9 @@ impl<'a> Infer<'a> {
             super::lower::impls(module, ty).flatten().find_map(
                 |m| match m {
                     ImplMember::Named { public, name, .. }
-                        if (*public || module.claim_member(name.span))
+                        if (*public
+                            || module.claim_member(name.span)
+                            || self.private_owner(&origin))
                             && super::last(name) == member =>
                     {
                         Some(name.span)

@@ -1469,8 +1469,61 @@ impl Repl {
                 let reason = render::infer(&error.reason);
                 located(&path, text, error.span, &reason, out);
             }
-            Diagnostic::Compile { span, what, reason } => {
-                located("", line, *span, &render::compile(what, reason), out);
+            Diagnostic::Compile {
+                origin,
+                span,
+                what,
+                reason,
+            } => {
+                self.compile_diagnostic(
+                    origin,
+                    *span,
+                    &render::compile(what, reason),
+                    line,
+                    out,
+                );
+            }
+        }
+    }
+
+    fn compile_diagnostic(
+        &self,
+        origin: &fipe::resolve::Origin,
+        span: Span,
+        reason: &str,
+        line: &str,
+        out: &mut Outs,
+    ) {
+        use fipe::resolve::Origin;
+        match origin {
+            Origin::This => located("", line, span, reason, out),
+            Origin::Line(_) => {
+                located("", self.session.source(), span, reason, out);
+            }
+            Origin::File(stem) => {
+                let path = format!("{}:", self.path(stem));
+                located(
+                    &path,
+                    self.cached(stem).unwrap_or_default(),
+                    span,
+                    reason,
+                    out,
+                );
+            }
+            Origin::Prelude | Origin::Commands | Origin::Host(_) => {
+                let name = match origin {
+                    Origin::Host(name) => name.as_str(),
+                    Origin::Prelude => "prelude",
+                    _ => "commands",
+                };
+                if let Some((path, source)) = self.source_of(name) {
+                    located(&format!("{path}:"), source, span, reason, out);
+                } else {
+                    out.write(
+                        format!("{name}: {reason} (source unavailable)\n")
+                            .as_bytes(),
+                    );
+                }
             }
         }
     }

@@ -248,3 +248,19 @@ from: Integer -> Odd = n => n | {                 # the gate pattern tests
 }
 next: Odd -> Odd = p => from (p + 1)              # proved: declared result
 ```
+
+## Tool execution contexts
+
+An explicitly checked example fragment may use the final lexical declarations of
+its owning module, including private helpers. Imported owner declarations keep
+their original module identity; example setup and imports are separate from the
+ordinary owner graph. A fragment does not publish private definitions or grant
+its owner's private access to another module. An entry example runs original
+binding setup and its own expressions, not unrelated original standalone main
+expressions. Normal per-module initialization and per-evaluation compile budgets
+still apply. This is an explicit embedding/tool operation; documentation fences
+are not executed by ordinary checking or formatting.
+
+Diagnostics retain the actual source origin with their byte spans, including a
+fault in another module during compile-time evaluation. Source locations are not
+inferred by comparing spans from different source texts.

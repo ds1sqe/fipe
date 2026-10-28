@@ -692,6 +692,11 @@ impl State {
 }
 
 impl Infer<'_> {
+    fn private_owner(&self, origin: &Origin) -> bool {
+        matches!(origin, Origin::File(stem)
+            if self.resolved.context_owner.as_deref() == Some(stem))
+    }
+
     fn lexical_context(&self) -> Rc<LexicalContext> {
         Rc::new(LexicalContext {
             owner: self.state.lexical_owner.clone(),

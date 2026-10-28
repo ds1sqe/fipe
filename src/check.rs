@@ -1,6 +1,8 @@
 //! Shared checking diagnostics and policies for files and sessions.
+mod context;
 pub(crate) mod evaluate;
 pub(crate) mod lower;
+pub use context::{check_context, Context, ContextError, ContextUnit};
 
 use crate::{
     ast::{Entry, Module},
@@ -90,6 +92,8 @@ pub enum Error {
     /// A compile-time evaluation that refuted its test or Faulted
     /// (`07-checks.md` §What is known 1), at the place it settled.
     Compile {
+        /// Actual source owner; byte spans from different sources are unrelated.
+        origin: resolve::Origin,
         span: Span,
         what: Evaluated,
         reason: crate::value::Reason,
@@ -243,9 +247,10 @@ pub(crate) fn settle(
     typed: &mut crate::typed::Typed,
     module: &Module,
     phase: &evaluate::Phase,
+    origins: &[resolve::Origin],
 ) -> Vec<Settled> {
     let same = |check: &crate::typed::Check, entry: &crate::ir::Entry| {
-        check.place_origin == resolve::Origin::This
+        check.place_origin == origins[entry.namespace]
             && check.place == entry.span
             && check.name == entry.label
             && check.path == entry.path
@@ -271,8 +276,10 @@ pub(crate) fn settle(
             }
         }
     }
-    for (span, known) in &phase.prepared {
-        exact_from_now(typed, module, *span, known);
+    for (origin, span, known) in &phase.prepared {
+        if *origin == resolve::Origin::This {
+            exact_from_now(typed, module, *span, known);
+        }
     }
     settled
 }
@@ -338,7 +345,12 @@ pub(crate) fn unsettled(
                 && timed(&check.limit_origin, check.limit)
         })
         .map(|check| Error::Compile {
-            span: local(check.place, offset),
+            origin: check.place_origin.clone(),
+            span: if check.place_origin == resolve::Origin::This {
+                local(check.place, offset)
+            } else {
+                check.place
+            },
             what: Evaluated::Entry {
                 limit: check.name.clone(),
                 value: None,
@@ -390,8 +402,28 @@ pub(crate) fn stages(
     options: Options,
     (query, offset, home): (usize, usize, Option<&str>),
 ) -> Checked {
-    let (resolved, errors) =
+    let resolution =
         resolve::resolve_in_at(module, declarations, files, frame, home);
+    resolved_stages(
+        module,
+        declarations,
+        files,
+        frame,
+        cache,
+        (options, query, offset),
+        resolution,
+    )
+}
+
+fn resolved_stages(
+    module: &Module,
+    declarations: &Declarations,
+    files: &[(String, Module)],
+    frame: Option<&crate::frame::Frame>,
+    cache: &infer::files::FileCache,
+    (options, query, offset): (Options, usize, usize),
+    (resolved, errors): (resolve::Resolved, Vec<resolve::Error>),
+) -> Checked {
     if !errors.is_empty() {
         return Checked {
             resolved: None,
@@ -475,7 +507,7 @@ pub fn check_at(
     home: Option<&str>,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
     let cache = infer::files::FileCache::default();
-    let mut checked = stages(
+    let checked = stages(
         module,
         declarations,
         files,
@@ -484,13 +516,26 @@ pub fn check_at(
         options,
         (usize::MAX, 0, home),
     );
+    finish(module, declarations, files, options, &cache, checked, None)
+        .map(|context| context.unit)
+}
+
+fn finish(
+    module: &Module,
+    declarations: &Declarations,
+    files: &[(String, Module)],
+    options: Options,
+    cache: &infer::files::FileCache,
+    mut checked: Checked,
+    fragment_start: Option<usize>,
+) -> Result<ContextUnit, Vec<Error>> {
     let loaded: Vec<_> = cache.files.borrow().keys().cloned().collect();
     for stem in loaded {
         checked.diagnostics.extend(file_errors(
             &stem,
             declarations,
             files,
-            &cache,
+            cache,
         ));
     }
     // A module the parser could not read whole is no unit: its syntax
@@ -511,17 +556,26 @@ pub fn check_at(
     }
     let mut typed = checked.typed.expect("successful typing");
     let resolved = checked.resolved.expect("successful resolution");
-    let mut unit = lower::Index::default().emit(
+    let mut index = lower::Index::default();
+    index.fragment_start = fragment_start;
+    let mut unit = index.emit(
         module,
         resolved.clone(),
         typed.clone(),
         declarations,
         files,
-        &cache,
+        cache,
     );
+    let origins = index.origins();
     let demands = demands(module, &typed);
-    let phase = evaluate::run(&mut unit, 0, options.compile_budget, &demands)?;
-    settle(&mut typed, module, &phase);
+    let phase = evaluate::run(
+        &mut unit,
+        0,
+        options.compile_budget,
+        &demands,
+        &origins,
+    )?;
+    settle(&mut typed, module, &phase, &origins);
     let mut errors = unsettled(
         &typed,
         |origin, span| {
@@ -532,7 +586,7 @@ pub fn check_at(
     );
     errors.extend(open_errors(&typed.checks, options.strict, 0, true));
     if errors.is_empty() {
-        Ok(unit)
+        Ok(ContextUnit { unit, origins })
     } else {
         Err(errors)
     }

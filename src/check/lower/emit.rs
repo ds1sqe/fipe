@@ -479,6 +479,16 @@ impl Index {
             cache,
             self.store.source_modules(),
         )?;
+        if let Some(start) = self.fragment_start {
+            sources[0].roots.retain(|id| {
+                let expression = &module.expressions[id.0];
+                expression.span.start >= start
+                    || matches!(
+                        expression.kind,
+                        crate::ast::ExprKind::Bind { .. }
+                    )
+            });
+        }
         sources[0].parameters_home = home.clone();
         sources[0].home = home;
         sources.retain(|source| {

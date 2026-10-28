@@ -7,7 +7,8 @@ check::check(module, declarations, files, options)
     -> Result<ir::Unit, Vec<check::Error>>
 check::Options { strict: bool, compile_budget: u64 }
 check::COMPILE_BUDGET: u64
-check::Error::Compile { span, what: check::Evaluated, reason: value::Reason }
+check::Error::Compile { origin: resolve::Origin, span,
+                        what: check::Evaluated, reason: value::Reason }
 check::Evaluated = Entry { limit: String, value: Option<String> }
                  | Literal { meaning: String } | Demand
                  | Sequence { meaning: String }
@@ -35,6 +36,54 @@ error. A module or file module with error nodes ([parser](02-parser.md))
 is refused: its syntax errors come first, then the diagnostics of the
 rest of it. `resolve` and `infer` remain public; only `check` gives a unit.
 Lowering cannot fail: checking has already recorded every choice.
+
+## Contextual execution
+
+`check::check_context(context, declarations, files, options)` checks an executable
+fragment without reopening its original file as a different module. It returns
+`Result<ContextUnit, ContextError>`. Core performs no source loading or I/O.
+
+- `Context::File { stem, fragment }` takes a standalone parsed fragment and an
+  original canonical owner supplied unchanged in `files`. The fragment sees the
+  owner's final bindings, imports and private declarations. Its own bindings and
+  imports take precedence and remain separate from the owner's exports and import
+  graph. Original declarations retain `Origin::File(stem)` nominal identity;
+  fragment-local declarations retain `Origin::This`. Private access is restricted
+  to that owner and does not propagate into independently checked helper modules.
+- `Context::Entry { module, fragment_start, home }` takes the parsed original entry
+  text followed by a physical blank barrier and the fragment text. `fragment_start`
+  is the fragment's UTF-8 byte offset and must not cross a top-level entry. Earlier
+  bindings execute as setup; earlier standalone main expressions do not execute.
+  Original positions and `This` type identity remain unchanged. The caller owns
+  the real text and exact boundary; Core does not construct synthetic bindings.
+
+`ContextUnit.unit` is normal backend input. `ContextUnit.origins` maps each runtime
+`Fault.namespace` index to its exact `resolve::Origin`; use it instead of matching
+namespace display labels. In particular `This` and a real `File("main")` can both
+have the display label `main`. Every invocation owns a fresh file cache and emits
+normal module initialization once per original module instance, even if the
+fragment is constant. The caller supplies fresh VM and Host state for isolation.
+
+`ContextError::MissingOwner(stem)` and `Boundary` report invalid context requests
+without invented source spans. `Diagnostics(Vec<check::Error>)` carries normal
+located errors. Runtime and compile budgets retain their normal meanings; this
+operation is not a parser, inference or blocking-I/O wall-time limit.
+
+For file contexts, a `This` span belongs to the standalone fragment; a `File(stem)`
+span belongs to the unchanged supplied source. For entry contexts, `This` spans
+use the combined real source; the caller maps the fragment suffix through its
+original text mapping. Documentation fence extraction and mapping through
+`documentation::Text` belong to the explicit tool, not this checker API. Ordinary
+checking, formatting and documentation rendering never execute documentation.
+
+### Compile diagnostic migration
+
+`check::Error::Compile` now includes `origin: resolve::Origin`. Add that field when
+constructing diagnostics and accept it (or use `..`) in exhaustive patterns. Always
+interpret `span` in the named source; byte offsets from different sources cannot
+be compared. A fault in an imported helper keeps that helper's origin and fault
+span rather than being placed in the caller's text. Existing `check`, `check_at`
+and Session entry points retain their signatures.
 
 ## Queries
 

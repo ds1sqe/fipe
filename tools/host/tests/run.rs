@@ -687,3 +687,22 @@ fn explicit_children_cannot_retarget_bare_imports_or_fall_back() {
     let program = temp.file("script.fipe", "use self.absent");
     assert!(matches!(load(&program), Err(LoadError::Check(_))));
 }
+
+#[test]
+fn compile_fault_in_a_helper_reports_that_helpers_original_path_and_span() {
+    let temp = Temp::new();
+    let helper = "pub divide: Integer -> Integer = n => n / (n - n)\n";
+    let helper_path = temp.file("helper.fipe", helper);
+    let entry =
+        temp.file("script.fipe", "use helper\nCompile (helper.divide 7)\n");
+    let Err(LoadError::Check(errors)) = load(&entry) else {
+        panic!("expected helper compile fault")
+    };
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(error.path, helper_path);
+    let at = helper.find("(n - n)").unwrap();
+    assert_eq!((error.line, error.column), (1, at + 1));
+    assert!(error.message.contains("division by zero"), "{error:?}");
+}

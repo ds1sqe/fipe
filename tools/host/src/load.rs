@@ -232,8 +232,43 @@ fn diagnostic(
         check::Error::FileType { stem, error } => {
             in_file(stem, error.span, error.reason.to_string())
         }
-        check::Error::Compile { span, what, reason } => {
-            located(path, text, *span, what.describe(reason))
+        check::Error::Compile {
+            origin,
+            span,
+            what,
+            reason,
+        } => {
+            use fipe::resolve::Origin;
+            let message = what.describe(reason);
+            match origin {
+                Origin::File(stem) => in_file(stem, *span, message),
+                Origin::Prelude => located(
+                    Path::new("prelude.fipe"),
+                    fipe::decl::prelude_source(),
+                    *span,
+                    message,
+                ),
+                Origin::Commands | Origin::Host(_) => {
+                    let name = match origin {
+                        Origin::Host(name) => name.as_str(),
+                        _ => "commands",
+                    };
+                    let source = crate::sources()
+                        .iter()
+                        .find(|(key, _)| *key == name)
+                        .expect("loaded std declaration source")
+                        .1;
+                    located(
+                        Path::new(&format!("{name}.fipe")),
+                        source,
+                        *span,
+                        message,
+                    )
+                }
+                Origin::This | Origin::Line(_) => {
+                    located(path, text, *span, message)
+                }
+            }
         }
     }
 }

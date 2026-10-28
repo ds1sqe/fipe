@@ -16,6 +16,7 @@ use crate::{
     ir,
     limits::known::Known,
     mir,
+    resolve::Origin,
     token::Span,
     value::{self, Value},
     vm::{Fault, Machine},
@@ -41,7 +42,7 @@ pub struct Phase {
     pub unavailable: Vec<(Span, Unavailable)>,
     /// Demanded values prepared, by the span of the demand, with what is
     /// known of them now.
-    pub prepared: Vec<(Span, Known)>,
+    pub prepared: Vec<(Origin, Span, Known)>,
     /// Values computed but kept as code: they hold a closure or a
     /// witness, so they run at their own phase.
     pub code: Vec<Span>,
@@ -68,20 +69,21 @@ pub fn run(
     first: usize,
     budget: u64,
     demands: &[Span],
+    origins: &[Origin],
 ) -> Result<Phase, Vec<Error>> {
     let mut phase = Phase::default();
-    let mut errors = literals(unit, first, budget, &mut phase);
+    let mut errors = literals(unit, first, budget, &mut phase, origins);
     if errors.is_empty() {
-        errors = sequences(unit, first, budget, &mut phase);
+        errors = sequences(unit, first, budget, &mut phase, origins);
     }
     if !errors.is_empty() {
         return Err(errors);
     }
-    let errors = demanded(unit, first, budget, demands, &mut phase);
+    let errors = demanded(unit, first, budget, demands, &mut phase, origins);
     if !errors.is_empty() {
         return Err(errors);
     }
-    entries(unit, first, budget, &mut phase)?;
+    entries(unit, first, budget, &mut phase, origins)?;
     Ok(phase)
 }
 
@@ -92,6 +94,7 @@ fn literals(
     first: usize,
     budget: u64,
     phase: &mut Phase,
+    origins: &[Origin],
 ) -> Vec<Error> {
     let nodes: Vec<usize> = {
         let tables = unit.tables();
@@ -120,10 +123,11 @@ fn literals(
             Evaluation::Fault(fault) => errors.push(failure(
                 unit,
                 fault,
-                span,
+                (unit.tables().nodes[node].namespace, span),
                 Evaluated::Literal {
                     meaning: meaning_label(unit, node),
                 },
+                origins,
             )),
         }
     }
@@ -137,6 +141,7 @@ fn sequences(
     first: usize,
     budget: u64,
     phase: &mut Phase,
+    origins: &[Origin],
 ) -> Vec<Error> {
     let nodes: Vec<usize> = {
         let tables = unit.tables();
@@ -162,10 +167,11 @@ fn sequences(
             Evaluation::Fault(fault) => errors.push(failure(
                 unit,
                 fault,
-                span,
+                (unit.tables().nodes[node].namespace, span),
                 Evaluated::Sequence {
                     meaning: meaning_label(unit, node),
                 },
+                origins,
             )),
         }
     }
@@ -252,6 +258,7 @@ fn demanded(
     budget: u64,
     demands: &[Span],
     phase: &mut Phase,
+    origins: &[Origin],
 ) -> Vec<Error> {
     let nodes: Vec<usize> = {
         let tables = unit.tables();
@@ -267,9 +274,10 @@ fn demanded(
             })
             .collect();
         for span in demands {
-            let Some(mut node) = (first..tables.nodes.len())
-                .find(|node| tables.nodes[*node].span == *span)
-            else {
+            let Some(mut node) = (first..tables.nodes.len()).find(|node| {
+                tables.nodes[*node].span == *span
+                    && origins[tables.nodes[*node].namespace] == Origin::This
+            }) else {
                 continue;
             };
             while let ir::Kind::Enter { value, .. } = tables.nodes[node].kind {
@@ -290,7 +298,11 @@ fn demanded(
         match evaluate_context(unit, node, budget, &[]) {
             Evaluation::Value(value) => {
                 prepare(unit, node, &value, phase);
-                phase.prepared.push((span, known(&value, &unit.tables())));
+                phase.prepared.push((
+                    origins[unit.tables().nodes[node].namespace].clone(),
+                    span,
+                    known(&value, &unit.tables()),
+                ));
             }
             Evaluation::Inactive => {
                 unreachable!("standalone demand has no marked context")
@@ -301,7 +313,13 @@ fn demanded(
             // A demanded value that cannot be ready is a check error
             // (`07-checks.md` §Timing), the budget's end included.
             Evaluation::Fault(fault) => {
-                errors.push(failure(unit, fault, span, Evaluated::Demand));
+                errors.push(failure(
+                    unit,
+                    fault,
+                    (unit.tables().nodes[node].namespace, span),
+                    Evaluated::Demand,
+                    origins,
+                ));
             }
         }
     }
@@ -315,17 +333,28 @@ fn demanded(
 fn failure(
     unit: &ir::Unit,
     fault: Fault,
-    span: Span,
+    (namespace, span): (usize, Span),
     what: Evaluated,
+    origins: &[Origin],
 ) -> Error {
-    let at = if super::within(fault.span, span) {
+    let requested = &origins[namespace];
+    let actual = &origins[fault.namespace];
+    // Accepted Session lines share one source coordinate domain.
+    let session_source =
+        |origin: &Origin| matches!(origin, Origin::This | Origin::Line(_));
+    let foreign = requested != actual
+        && !(session_source(requested) && session_source(actual));
+    let origin =
+        origins[if foreign { fault.namespace } else { namespace }].clone();
+    let at = if foreign || super::within(fault.span, span) {
         fault.span
     } else {
         span
     };
     let value::Reason::Failed { entry, value } = &fault.reason else {
         return Error::Compile {
-            span,
+            origin,
+            span: if foreign { at } else { span },
             what,
             reason: fault.reason,
         };
@@ -334,12 +363,14 @@ fn failure(
     let entry = &tables.entries[*entry];
     if matches!(entry.predicate, ir::Predicate::Nonzero { .. }) {
         return Error::Compile {
+            origin,
             span: at,
             what,
             reason: value::Reason::DivideByZero,
         };
     }
     Error::Compile {
+        origin,
         span: at,
         what: Evaluated::Entry {
             limit: entry.label.clone(),
@@ -395,6 +426,7 @@ fn entries(
     first: usize,
     budget: u64,
     phase: &mut Phase,
+    origins: &[Origin],
 ) -> Result<(), Vec<Error>> {
     let mut errors = Vec::new();
     let entry_start = unit.tables().entries.len() - unit.plan.len();
@@ -411,7 +443,7 @@ fn entries(
             plan.push(entry);
             continue;
         };
-        match settle(unit, (node, value), (index, &entry), budget) {
+        match settle(unit, (node, value), (index, &entry), budget, origins) {
             Settled::Inactive => plan.push(entry),
             Settled::Proved(shown) => {
                 // The entry leaves the node; its value stays the one child.
@@ -467,6 +499,7 @@ fn settle(
     (node, value): (usize, usize),
     (index, entry): (usize, &ir::Entry),
     budget: u64,
+    origins: &[Origin],
 ) -> Settled {
     let span = unit.tables().nodes[value].span;
     let limit = |value| Evaluated::Entry {
@@ -485,7 +518,13 @@ fn settle(
             ..
         }) => return Settled::Exhausted,
         Evaluation::Fault(fault) => {
-            return Settled::Failed(failure(unit, fault, span, limit(None)))
+            return Settled::Failed(failure(
+                unit,
+                fault,
+                (unit.tables().nodes[value].namespace, span),
+                limit(None),
+                origins,
+            ))
         }
         Evaluation::Unavailable(what) => return Settled::Unavailable(what),
     };
@@ -519,17 +558,20 @@ fn settle(
             Settled::Failed(failure(
                 unit,
                 fault,
-                entry.span,
+                (entry.namespace, entry.span),
                 limit(Some(shown)),
+                origins,
             ))
         }
         // A test that Faults has failed (`07-checks.md` §What is known
         // 1); the reason says why.
-        Evaluation::Fault(fault) => Settled::Failed(Error::Compile {
-            span: entry.span,
-            what: limit(Some(shown)),
-            reason: fault.reason,
-        }),
+        Evaluation::Fault(fault) => Settled::Failed(failure(
+            unit,
+            fault,
+            (entry.namespace, entry.span),
+            limit(Some(shown)),
+            origins,
+        )),
         Evaluation::Unavailable(what) => Settled::Unavailable(what),
     }
 }

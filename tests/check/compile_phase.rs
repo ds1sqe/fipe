@@ -83,8 +83,9 @@ fn a_named_test_on_an_exact_value_is_proved_at_compile_time() {
 fn a_refuted_test_is_a_check_error_naming_the_limit_and_the_value() {
     let mut session = session(&PRIME);
     let report = line(&mut session, "p: Prime = 1");
-    let [Diagnostic::Compile { span, what, reason }] =
-        report.diagnostics.as_slice()
+    let [Diagnostic::Compile {
+        span, what, reason, ..
+    }] = report.diagnostics.as_slice()
     else {
         panic!("{:?}", report.diagnostics)
     };
@@ -248,8 +249,9 @@ fn a_program_reader_runs_at_compile_time_and_its_fault_is_a_check_error() {
     let unit = report.unit.unwrap();
     assert!(!unit.tables().prepared.is_empty());
     let report = line(&mut session, "k: Mask = 15");
-    let [Diagnostic::Compile { span, what, reason }] =
-        report.diagnostics.as_slice()
+    let [Diagnostic::Compile {
+        span, what, reason, ..
+    }] = report.diagnostics.as_slice()
     else {
         panic!("{:?}", report.diagnostics)
     };
@@ -467,8 +469,9 @@ fn a_program_sequence_runs_on_its_bracket() {
     // On exact elements the bracket is a constant, its Fault a check
     // error at the bracket.
     let report = line(&mut session, "p: Pos = [0]");
-    let [Diagnostic::Compile { span, what, reason }] =
-        report.diagnostics.as_slice()
+    let [Diagnostic::Compile {
+        span, what, reason, ..
+    }] = report.diagnostics.as_slice()
     else {
         panic!("{:?}", report.diagnostics)
     };

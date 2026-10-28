@@ -494,8 +494,20 @@ fn describe(error: &check::Error, files: &Files) -> String {
         check::Error::FileType { stem, error } => {
             format!("{}: {}", at(stem, error.span), error.reason)
         }
-        check::Error::Compile { span, what, reason } => {
-            format!("{}: {}", at("main", *span), what.describe(reason))
+        check::Error::Compile {
+            origin,
+            span,
+            what,
+            reason,
+        } => {
+            use fipe::resolve::Origin;
+            let source = match origin {
+                Origin::File(name) | Origin::Host(name) => name.as_str(),
+                Origin::Prelude => "prelude",
+                Origin::Commands => "commands",
+                Origin::This | Origin::Line(_) => "main",
+            };
+            format!("{}: {}", at(source, *span), what.describe(reason))
         }
     }
 }

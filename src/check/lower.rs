@@ -20,6 +20,7 @@ use core::cell::RefCell;
 
 #[derive(Clone, Debug, Default)]
 pub struct Index {
+    pub(super) fragment_start: Option<usize>,
     store: session::Store,
     namespaces: BTreeMap<Origin, usize>,
     meanings: BTreeMap<TypeName, usize>,
@@ -65,6 +66,14 @@ impl Index {
         let index = self.store.push_namespace(label);
         self.namespaces.insert(origin.clone(), index);
         index
+    }
+
+    pub(crate) fn origins(&self) -> Vec<Origin> {
+        let mut origins = alloc::vec![Origin::This; self.namespaces.len()];
+        for (origin, index) in &self.namespaces {
+            origins[*index] = origin.clone();
+        }
+        origins
     }
 
     fn meaning(&mut self, home: &Origin, name: &TypeName) -> usize {

@@ -90,6 +90,8 @@ pub enum Target {
 /// A module with every name bound; targets are indexed like the arenas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
+    /// Only this fragment may access the original file owner privately.
+    pub(crate) context_owner: Option<String>,
     /// Documentation links and their separate, non-program diagnostics.
     pub documentation_links: Vec<DocumentationLink>,
     /// Exact name segments and their source binding, independent of runtime identity.
@@ -406,6 +408,20 @@ pub(crate) fn resolve_in_at<'a>(
     let mut resolver = Resolver::new(module, declarations, files);
     resolver.frame_in = frame;
     resolver.lookup_home = home;
+    resolver.run()
+}
+
+pub(crate) fn resolve_context<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    files: &'a [(String, Module)],
+    stem: &'a str,
+    owner: &'a Resolved,
+) -> (Resolved, Vec<Error>) {
+    let mut resolver = Resolver::new(module, declarations, files);
+    resolver.lookup_home = Some(stem);
+    resolver.context = Some((stem, owner));
+    resolver.resolved.context_owner = Some(String::from(stem));
     resolver.run()
 }
 
@@ -813,6 +829,7 @@ struct Resolver<'a> {
     frame_index: [alloc::collections::BTreeMap<String, usize>; 2],
     /// A session's accepted lines, after the module frame.
     frame_in: Option<&'a Frame>,
+    context: Option<(&'a str, &'a Resolved)>,
     /// The file-level bindings after the walk.
     top: Vec<(String, Target)>,
     /// The stem of a used module being checked as one.
@@ -862,6 +879,7 @@ impl<'a> Resolver<'a> {
             declarations,
             files,
             resolved: Resolved {
+                context_owner: None,
                 documentation_links: Vec::new(),
                 references: Vec::new(),
                 expressions: vec![None; module.expressions.len()],
@@ -877,6 +895,7 @@ impl<'a> Resolver<'a> {
                 alloc::collections::BTreeMap::new(),
             ],
             frame_in: None,
+            context: None,
             top: Vec::new(),
             own: None,
             lookup_home: None,
@@ -1434,7 +1453,7 @@ impl<'a> Resolver<'a> {
                     self.file(stem)?,
                     name,
                     member,
-                    true,
+                    self.resolved.context_owner.as_deref() != Some(stem),
                 ));
             }
             _ => return None,
@@ -1766,6 +1785,9 @@ impl<'a> Resolver<'a> {
         if let Some(target) = self.frame_in.and_then(|f| f.values.get(name)) {
             return Some(target.clone());
         }
+        if let Some(target) = self.contextual(name, false) {
+            return Some(target);
+        }
         let declarations = self.declarations;
         namespace_value(&declarations.prelude, Origin::Prelude, name)
             .or_else(|| {
@@ -1793,6 +1815,9 @@ impl<'a> Resolver<'a> {
         if let Some(target) = self.frame_in.and_then(|f| f.types.get(name)) {
             return Some(target.clone());
         }
+        if let Some(target) = self.contextual(name, true) {
+            return Some(target);
+        }
         let declarations = self.declarations;
         namespace_type(&declarations.prelude, Origin::Prelude, name).or_else(
             || {
@@ -1801,6 +1826,21 @@ impl<'a> Resolver<'a> {
                 })
             },
         )
+    }
+
+    fn contextual(&self, name: &str, ty: bool) -> Option<Target> {
+        let (stem, owner) = self.context?;
+        let definition = owner.definitions.iter().rev().find(|definition| {
+            definition.name == name && definition.ty == ty
+        })?;
+        let origin = Origin::File(String::from(stem));
+        Some(match &definition.target {
+            Target::Local { .. } => Target::Value {
+                origin,
+                name: String::from(name),
+            },
+            target => contextual_target(target, &origin),
+        })
     }
 
     // ---- the walk ---------------------------------------------------
@@ -2334,7 +2374,12 @@ impl<'a> Resolver<'a> {
             // The session is one module for privacy.
             Origin::Line(_) => (self.frame_in?.module(origin)?, false),
         };
-        Some((module, foreign && !core::ptr::eq(module, self.module)))
+        let contextual = matches!(origin, Origin::File(stem)
+            if self.resolved.context_owner.as_deref() == Some(stem));
+        Some((
+            module,
+            foreign && !contextual && !core::ptr::eq(module, self.module),
+        ))
     }
 
     /// A head binds its parameters in order; a default sees the earlier
@@ -3403,5 +3448,44 @@ mod declared_signature_label_tests {
         .expect("ordinary annotation");
         let (_, errors) = resolve_partial(&module, &declarations, &[]);
         assert!(errors.iter().any(|error| error.reason == Reason::DeclarationForm), "ordinary annotations do not acquire declaration labels: {errors:?}");
+    }
+}
+
+fn contextual_target(target: &Target, owner: &Origin) -> Target {
+    let origin = |origin: &Origin| {
+        if *origin == Origin::This {
+            owner.clone()
+        } else {
+            origin.clone()
+        }
+    };
+    match target {
+        Target::Value { origin: at, name } => Target::Value {
+            origin: origin(at),
+            name: name.clone(),
+        },
+        Target::Type { origin: at, name } => Target::Type {
+            origin: origin(at),
+            name: name.clone(),
+        },
+        Target::Constructor {
+            origin: at,
+            ty,
+            name,
+        } => Target::Constructor {
+            origin: origin(at),
+            ty: ty.clone(),
+            name: name.clone(),
+        },
+        Target::Module(at) => Target::Module(origin(at)),
+        Target::Members { head, members } => Target::Members {
+            head: Box::new(contextual_target(head, owner)),
+            members: members.clone(),
+        },
+        Target::TypeMember { ty, member } => Target::TypeMember {
+            ty: Box::new(contextual_target(ty, owner)),
+            member: member.clone(),
+        },
+        other => other.clone(),
     }
 }

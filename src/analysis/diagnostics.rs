@@ -183,7 +183,13 @@ pub(super) fn checked(
             origin = resolve::Origin::File(stem.clone());
             (error.span, typing(&error.reason), error.reason.to_string())
         }
-        check::Error::Compile { span, what, reason } => {
+        check::Error::Compile {
+            origin: at,
+            span,
+            what,
+            reason,
+        } => {
+            origin.clone_from(at);
             (*span, compile(reason), what.describe(reason))
         }
     };
@@ -866,11 +872,29 @@ mod catalog_tests {
             },
         ] {
             let error = check::Error::Compile {
+                origin: resolve::Origin::This,
                 span: Span::default(),
                 what,
                 reason: crate::value::Reason::Budget,
             };
             assert_eq!(checked(&error, sources).unwrap().code, "check.budget");
+            let check::Error::Compile { origin, .. } = &error else {
+                unreachable!()
+            };
+            assert_eq!(*origin, resolve::Origin::This);
+            let check::Error::Compile {
+                span, what, reason, ..
+            } = error
+            else {
+                unreachable!()
+            };
+            let foreign = check::Error::Compile {
+                origin: resolve::Origin::File(String::from("file")),
+                span,
+                what,
+                reason,
+            };
+            assert_eq!(checked(&foreign, sources).unwrap().location.source, 1);
         }
     }
 

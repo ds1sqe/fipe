@@ -28,7 +28,7 @@ pub fn infer(reason: &infer::Reason) -> String {
 pub enum Placed {
     /// In the document, at a byte span.
     Here((usize, usize), String),
-    /// In the file module `stem`, at a byte span of its text.
+    /// In the named source namespace, at a byte span of its text.
     File(String, (usize, usize), String),
 }
 
@@ -56,9 +56,22 @@ pub fn check(error: &Error) -> Placed {
             Placed::File(stem.clone(), span(error.span), infer(&error.reason))
         }
         Error::Compile {
+            origin,
             span: at,
             what,
             reason,
-        } => Placed::Here(span(*at), what.describe(reason)),
+        } => {
+            let source = match origin {
+                resolve::Origin::This | resolve::Origin::Line(_) => {
+                    return Placed::Here(span(*at), what.describe(reason))
+                }
+                resolve::Origin::File(name) | resolve::Origin::Host(name) => {
+                    name.clone()
+                }
+                resolve::Origin::Prelude => String::from("prelude"),
+                resolve::Origin::Commands => String::from("commands"),
+            };
+            Placed::File(source, span(*at), what.describe(reason))
+        }
     }
 }

@@ -1014,6 +1014,7 @@ impl<'a> Infer<'a> {
             _ => None,
         });
         let inside = private
+            || self.private_owner(origin)
             || core::ptr::eq(module, self.module)
             || matches!(origin, Origin::This | Origin::Line(_));
         let fields: Vec<&crate::ast::Field> = if let Some(fields) = sum {
@@ -1190,6 +1191,7 @@ impl<'a> Infer<'a> {
                     name: super::last(&field.name),
                     ty,
                     public: field.public
+                        || self.private_owner(&name.origin)
                         || core::ptr::eq(module, self.module)
                         || matches!(
                             name.origin,

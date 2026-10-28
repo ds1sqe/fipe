@@ -1,0 +1,395 @@
+//! Contextual fragments preserve canonical modules instead of copying them as main.
+use fipe::{
+    ast::Module,
+    check::{self, Context, ContextError, ContextUnit, Options},
+    compile,
+    decl::Declarations,
+    embed::{Outcome, Reply, Request},
+    lex::lex,
+    parse::parse,
+    resolve::Origin,
+    value::{Prelude, Value},
+    vm::Machine,
+};
+
+fn module(source: &str) -> Module {
+    parse(lex(source)).unwrap_or_else(|errors| panic!("{source}: {errors:?}"))
+}
+
+fn files(sources: &[(&str, &str)]) -> Vec<(String, Module)> {
+    sources
+        .iter()
+        .map(|(stem, source)| ((*stem).into(), module(source)))
+        .collect()
+}
+
+fn contextual(
+    stem: &str,
+    source: &str,
+    files: &[(String, Module)],
+) -> ContextUnit {
+    check::check_context(
+        Context::File {
+            stem,
+            fragment: &module(source),
+        },
+        &Declarations::new(),
+        files,
+        Options::default(),
+    )
+    .unwrap_or_else(|errors| panic!("{stem}: {source}: {errors:?}"))
+}
+
+fn assert_true(context: &ContextUnit) {
+    let program = compile::compile(&context.unit);
+    let mut machine = Machine::new(Some(1 << 20));
+    let Outcome::Done(Ok(value)) = machine.run(&program) else {
+        panic!("expected pure successful context")
+    };
+    assert!(
+        Prelude::new(&program.tables.borrow()).is_true(&value),
+        "{value:?}"
+    );
+}
+
+#[test]
+fn private_owner_calls_and_imported_signatures_share_the_original_nominal_type()
+{
+    let files = files(&[
+        ("foo", "pub type T { pub x: Integer }\nmake: Integer -> T = x => T { x: x }"),
+        ("bar", "use foo\npub accept: foo.T -> Bool = t => t.x == 7"),
+    ]);
+    for source in [
+        "use bar\nbar.accept (make 7)",
+        "use bar as helper\nhelper.accept (make 7)",
+        "use foo as canonical\nuse bar\nbar.accept (canonical.T { x: 7 })",
+    ] {
+        let context = contextual("foo", source, &files);
+        assert_true(&context);
+        assert!(context.origins.contains(&Origin::File("foo".into())));
+        assert!(context.origins.contains(&Origin::File("bar".into())));
+        let tables = context.unit.tables();
+        let meanings: Vec<_> = tables
+            .meanings
+            .iter()
+            .filter(|meaning| meaning.label == "T")
+            .collect();
+        assert_eq!(meanings.len(), 1);
+        assert_eq!(tables.namespaces[meanings[0].namespace], "foo");
+    }
+    let fragment = module("use foo\nfoo.make 7");
+    assert!(check::check_context(
+        Context::File {
+            stem: "bar",
+            fragment: &fragment
+        },
+        &Declarations::new(),
+        &files,
+        Options::default()
+    )
+    .is_err());
+}
+
+#[test]
+fn private_destructured_values_and_final_shadowing_are_real_owner_bindings() {
+    let files = files(&[("foo", "(first, second) = (3, 4)\nfirst = 9")]);
+    assert_true(&contextual("foo", "first == 9 && second == 4", &files));
+    assert_true(&contextual(
+        "foo",
+        "first = 7\nfirst == 7 && second == 4",
+        &files,
+    ));
+}
+
+#[test]
+fn owner_private_fields_and_members_do_not_escape_to_helpers() {
+    let owner = "pub type T { x: Integer }\nmake = x => T { x: x }\nimpl T { read = self => self.x }";
+    let files = files(&[
+        ("foo", owner),
+        ("bar", "use foo\npub bad = t => foo.T.read t"),
+    ]);
+    for source in [
+        "(make 7).x == 7",
+        "(T.read (make 7)) == 7",
+        "(T { x: 7 }).read == 7",
+    ] {
+        assert_true(&contextual("foo", source, &files[..1]));
+    }
+    let fragment = module("use bar\nTrue");
+    let Err(ContextError::Diagnostics(errors)) = check::check_context(
+        Context::File {
+            stem: "foo",
+            fragment: &fragment,
+        },
+        &Declarations::new(),
+        &files,
+        Options::default(),
+    ) else {
+        panic!("foreign helper must not gain owner privacy")
+    };
+    assert!(errors.iter().any(|error| matches!(error,
+        check::Error::FileResolve { stem, error }
+            if stem == "bar" && matches!(error.reason,
+                fipe::resolve::Reason::PrivateMember { .. }))));
+    let foreign = vec![
+        ("foo".into(), module(owner)),
+        ("bar".into(), module("pub value = 0")),
+    ];
+    let fragment = module("use foo\nfoo.T { x: 7 }");
+    let Err(ContextError::Diagnostics(errors)) = check::check_context(
+        Context::File {
+            stem: "bar",
+            fragment: &fragment,
+        },
+        &Declarations::new(),
+        &foreign,
+        Options::default(),
+    ) else {
+        panic!("another owner must not gain private field access")
+    };
+    assert!(errors.iter().any(|error| matches!(error,
+        check::Error::Resolve(error)
+            if matches!(error.reason, fipe::resolve::Reason::PrivateField { .. }))));
+}
+
+#[test]
+fn fragment_types_and_explicit_children_keep_separate_identities() {
+    let files = files(&[
+        (
+            "foo",
+            "pub type T { pub x: Integer }\nuse self.child as helper",
+        ),
+        ("foo.child", "pub value = 7"),
+        ("child", "pub value = 99"),
+    ]);
+    assert_true(&contextual("foo", "use helper.value as x\nx == 7", &files));
+    assert_true(&contextual(
+        "foo",
+        "use self.child\nchild.value == 7",
+        &files,
+    ));
+    assert_true(&contextual(
+        "foo",
+        "type U { x: Integer }\n(U { x: 7 }).x == 7",
+        &files,
+    ));
+    let source = "use foo\ntype U { x: Integer }\nx: foo.T = U { x: 7 }\nTrue";
+    let Err(ContextError::Diagnostics(errors)) = check::check_context(
+        Context::File {
+            stem: "foo",
+            fragment: &module(source),
+        },
+        &Declarations::new(),
+        &files,
+        Options::default(),
+    ) else {
+        panic!("fragment-local type must remain distinct")
+    };
+    assert!(errors.iter().any(|error| matches!(error,
+        check::Error::Type(fipe::infer::Error { reason: fipe::infer::Reason::Mismatch {
+            expected: fipe::types::Type::Named { name: expected, .. },
+            actual: fipe::types::Type::Named { name: actual, .. }, .. }, .. })
+        if expected.origin == Origin::File("foo".into()) && actual.origin == Origin::This)));
+}
+
+#[test]
+fn entry_context_keeps_bindings_but_does_not_run_earlier_main_expressions() {
+    let mut declarations = Declarations::new();
+    declarations
+        .module("effect", "##\n\n## Observe setup.\npub ping: Integer -> ()")
+        .unwrap();
+    let original = "use effect\neffect.ping 99\nseed = 7\n";
+    let source = format!("{original}\nseed == 7\n");
+    let context = check::check_context(
+        Context::Entry {
+            module: &module(&source),
+            fragment_start: original.len() + 1,
+            home: Some("entry"),
+        },
+        &declarations,
+        &[],
+        Options::default(),
+    )
+    .unwrap();
+    assert_true(&context);
+    let ordinary =
+        check::check(&module(original), &declarations, &[], Options::default())
+            .unwrap();
+    let program = compile::compile(&ordinary);
+    assert!(matches!(
+        Machine::new(Some(1 << 20)).run(&program),
+        Outcome::Request(Request::Call { .. })
+    ));
+}
+
+#[test]
+fn owner_initializes_once_even_for_constant_fragments_and_two_aliases() {
+    let mut declarations = Declarations::new();
+    declarations
+        .module(
+            "effect",
+            "##\n\n## Count module setup.\npub ping: Integer -> Integer",
+        )
+        .unwrap();
+    let files = files(&[("foo", "use effect\npub seed = effect.ping 7")]);
+    for source in ["True", "use foo as a\nuse foo as b\na.seed == b.seed"] {
+        let context = check::check_context(
+            Context::File {
+                stem: "foo",
+                fragment: &module(source),
+            },
+            &declarations,
+            &files,
+            Options::default(),
+        )
+        .unwrap();
+        let program = compile::compile(&context.unit);
+        let mut machine = Machine::new(Some(1 << 20));
+        let Outcome::Request(Request::Call { arguments, .. }) =
+            machine.run(&program)
+        else {
+            panic!("owner setup must run")
+        };
+        assert_eq!(arguments, [Value::Int(7)]);
+        let Outcome::Done(Ok(value)) =
+            machine.reply(&program, Reply::Value(Ok(Value::Int(7))))
+        else {
+            panic!("setup must run only once")
+        };
+        assert!(Prelude::new(&program.tables.borrow()).is_true(&value));
+    }
+}
+
+#[test]
+fn missing_owners_and_crossed_entry_boundaries_are_context_errors() {
+    let fragment = module("True");
+    assert!(
+        matches!(check::check_context(Context::File { stem: "missing", fragment: &fragment },
+        &Declarations::new(), &[], Options::default()), Err(ContextError::MissingOwner(stem)) if stem == "missing")
+    );
+    assert!(matches!(
+        check::check_context(
+            Context::Entry {
+                module: &module("x = 1\nx == 1"),
+                fragment_start: 2,
+                home: None
+            },
+            &Declarations::new(),
+            &[],
+            Options::default()
+        ),
+        Err(ContextError::Boundary)
+    ));
+}
+
+#[test]
+fn helper_runtime_and_compile_faults_keep_actual_foreign_source_spans() {
+    let bar =
+        "use foo\npub accept: foo.T -> Bool = t => t.x / (t.x - 7) == 0\n";
+    let files = files(&[
+        (
+            "foo",
+            "pub type T { pub x: Integer }\nmake = x => T { x: x }",
+        ),
+        ("bar", bar),
+    ]);
+    let context = contextual("foo", "use bar\nbar.accept (make 7)", &files);
+    let program = compile::compile(&context.unit);
+    let Outcome::Done(Err(fault)) = Machine::new(Some(1 << 20)).run(&program)
+    else {
+        panic!("expected foreign helper fault")
+    };
+    assert_eq!(context.origins[fault.namespace], Origin::File("bar".into()));
+    assert_eq!(&bar[fault.span.start..fault.span.end], "(t.x - 7)");
+    let source = "use bar\nCompile (bar.accept (make 7))";
+    let Err(ContextError::Diagnostics(errors)) = check::check_context(
+        Context::File {
+            stem: "foo",
+            fragment: &module(source),
+        },
+        &Declarations::new(),
+        &files,
+        Options::default(),
+    ) else {
+        panic!("expected foreign compile fault")
+    };
+    let [check::Error::Compile {
+        origin,
+        span,
+        what,
+        reason,
+    }] = errors.as_slice()
+    else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(*origin, Origin::File("bar".into()));
+    assert_eq!(&bar[span.start..span.end], "(t.x - 7)");
+    assert_eq!(*what, check::Evaluated::Demand);
+    assert_eq!(*reason, fipe::value::Reason::DivideByZero);
+}
+
+#[test]
+fn file_named_main_and_fragment_namespace_are_not_display_label_aliases() {
+    let files = files(&[
+        ("foo", "pub value = 7"),
+        ("main", "pub fail: Integer -> Integer = n => n / (n - n)"),
+    ]);
+    let context = contextual("foo", "use main\nmain.fail 7", &files);
+    let program = compile::compile(&context.unit);
+    let Outcome::Done(Err(fault)) = Machine::new(Some(1 << 20)).run(&program)
+    else {
+        panic!("expected file fault")
+    };
+    assert_eq!(
+        context.origins[fault.namespace],
+        Origin::File("main".into())
+    );
+    let this = context
+        .origins
+        .iter()
+        .position(|origin| *origin == Origin::This)
+        .unwrap();
+    assert_ne!(this, fault.namespace);
+    let tables = context.unit.tables();
+    assert_eq!(tables.namespaces[this], "main");
+    assert_eq!(tables.namespaces[fault.namespace], "main");
+}
+
+#[test]
+fn identical_owner_and_fragment_binding_spans_have_distinct_selected_origins() {
+    let files = files(&[("foo", "pub value = 4")]);
+    assert_true(&contextual(
+        "foo",
+        "pub value = 7\nuse foo as owner\nvalue == 7 && owner.value == 4",
+        &files,
+    ));
+}
+
+#[test]
+fn entry_compile_spans_keep_original_utf8_and_crlf_offsets() {
+    for newline in ["\n", "\r\n"] {
+        let original =
+            "label = \"λ😀\"\nzero = n => n - n\n".replace('\n', newline);
+        let source =
+            format!("{original}{newline}Compile (7 / (zero 7)){newline}");
+        let Err(ContextError::Diagnostics(errors)) = check::check_context(
+            Context::Entry {
+                module: &module(&source),
+                fragment_start: original.len() + newline.len(),
+                home: None,
+            },
+            &Declarations::new(),
+            &[],
+            Options::default(),
+        ) else {
+            panic!("expected explicit compile demand fault")
+        };
+        let [check::Error::Compile { origin, span, .. }] = errors.as_slice()
+        else {
+            panic!("{errors:?}")
+        };
+        assert_eq!(*origin, Origin::This);
+        assert_eq!(&source[span.start..span.end], "(zero 7)");
+        assert_eq!(span.start, source.find("(zero 7)").unwrap());
+    }
+}

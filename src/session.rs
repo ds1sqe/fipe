@@ -611,8 +611,24 @@ impl Session {
         index.session(lines, typed);
         let first = index.tables().nodes.len();
         let mut unit = index.emit_prepared(prepared);
-        let judged =
-            self.judge(&mut unit, first, (module, resolved), typed, offset);
+        let origins: Vec<_> = index
+            .origins()
+            .into_iter()
+            .map(|origin| {
+                if origin == resolve::Origin::Line(lines) {
+                    resolve::Origin::This
+                } else {
+                    origin
+                }
+            })
+            .collect();
+        let judged = self.judge(
+            &mut unit,
+            first,
+            (module, resolved),
+            typed,
+            (offset, &origins),
+        );
         let mut journal = None;
         if accept {
             let index = self.index.as_mut().expect("the session's index");
@@ -633,7 +649,7 @@ impl Session {
         first: usize,
         (module, resolved): (&Module, &Resolved),
         typed: &mut Typed,
-        offset: usize,
+        (offset, origins): (usize, &[resolve::Origin]),
     ) -> Result<Vec<crate::check::Settled>, Vec<Diagnostic>> {
         let demands = crate::check::demands(module, typed);
         let phase = crate::check::evaluate::run(
@@ -641,6 +657,7 @@ impl Session {
             first,
             self.compile_budget,
             &demands,
+            origins,
         )
         .map_err(|errors| {
             errors
@@ -648,7 +665,7 @@ impl Session {
                 .map(|error| relocated(error, offset))
                 .collect::<Vec<_>>()
         })?;
-        let settled = crate::check::settle(typed, module, &phase);
+        let settled = crate::check::settle(typed, module, &phase, origins);
         let frame = &self.frame;
         let mut errors = crate::check::unsettled(
             typed,
@@ -767,8 +784,18 @@ impl Session {
 /// A compile-phase diagnostic moved into the line's text.
 fn relocated(error: crate::check::Error, offset: usize) -> Diagnostic {
     match error {
-        Diagnostic::Compile { span, what, reason } => Diagnostic::Compile {
-            span: local(span, offset),
+        Diagnostic::Compile {
+            origin,
+            span,
+            what,
+            reason,
+        } => Diagnostic::Compile {
+            span: if origin == resolve::Origin::This {
+                local(span, offset)
+            } else {
+                span
+            },
+            origin,
             what,
             reason,
         },
