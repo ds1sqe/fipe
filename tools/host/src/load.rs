@@ -75,7 +75,8 @@ impl fmt::Display for LoadError {
 impl std::error::Error for LoadError {}
 
 /// A file read and parsed: its path, text and module.
-struct File {
+#[derive(Clone, Debug)]
+pub struct File {
     stem: String,
     path: PathBuf,
     text: String,
@@ -91,80 +92,228 @@ struct File {
 /// [`LoadError`] when a file cannot be read or the unit does not
 /// check.
 pub fn load(path: &Path) -> Result<Script, LoadError> {
-    let read = |path: &Path| {
-        fs::read_to_string(path).map_err(|error| LoadError::Read {
-            path: path.to_path_buf(),
-            error,
-        })
-    };
-    let directory = path.parent().unwrap_or_else(|| Path::new("."));
-    let text = read(path)?;
-    let home = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let declarations = crate::declarations();
-    let main = parsed(path, &text)?;
-    let mut files: Vec<File> = Vec::new();
-    let mut modules: Vec<(String, Module)> = Vec::new();
-    let mut pending = vec![(
-        home.clone(),
-        path.to_path_buf(),
-        uses(&main).collect::<Vec<_>>(),
-    )];
-    while let Some((owner, path, roots)) = pending.pop() {
-        for root in roots {
-            if !root.starts_with("self.")
-                && declarations.get_module(&root).is_some()
-            {
-                continue;
-            }
-            let file = root.strip_prefix("self.").map_or_else(
-                || directory.join(format!("{root}.fipe")),
-                |child| path.with_extension("").join(format!("{child}.fipe")),
-            );
-            let Some(stem) = fipe::resolve::module_key(Some(&owner), &root)
-            else {
-                continue;
-            };
-            if !file.exists() {
-                continue;
-            }
-            if files.iter().any(|loaded| loaded.stem == stem) {
-                continue;
-            }
-            let text = read(&file)?;
-            let module = parsed(&file, &text)?;
-            pending.push((stem.clone(), file.clone(), uses(&module).collect()));
-            modules.push((stem.clone(), module));
-            files.push(File {
-                stem,
-                path: file,
-                text,
-            });
-        }
-    }
+    let graph = Graph::read(path)?;
     let unit = check::check_at(
-        &main,
-        &declarations,
-        &modules,
+        &graph.main,
+        &crate::declarations(),
+        &graph.modules,
         check::Options::default(),
-        Some(&home),
+        Some(&graph.home),
     )
     .map_err(|errors| {
         LoadError::Check(
-            errors
-                .iter()
-                .map(|error| diagnostic(error, path, &text, &files))
-                .collect(),
+            errors.iter().map(|error| graph.diagnostic(error)).collect(),
         )
     })?;
-    let mut sources = vec![(String::from("main"), text)];
-    sources.extend(files.into_iter().map(|file| (file.stem, file.text)));
+    let mut sources = vec![(String::from("main"), graph.entry.text)];
+    sources.extend(graph.files.into_iter().map(|file| (file.stem, file.text)));
     Ok(Script {
         program: fipe::compile::compile(&unit),
         sources,
+    })
+}
+
+impl File {
+    /// Canonical file identity (the entry uses its original filename stem).
+    #[must_use]
+    pub fn stem(&self) -> &str {
+        &self.stem
+    }
+    /// Original path used to read this file.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    /// Original source bytes, kept coherent with the graph's parsed module.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// Immutable original source graph, shared by execution and documentation tools.
+#[derive(Clone, Debug)]
+pub struct Graph {
+    entry: File,
+    main: Module,
+    directory: PathBuf,
+    home: String,
+    files: Vec<File>,
+    modules: Vec<(String, Module)>,
+}
+
+impl Graph {
+    /// Read and parse the entry and reachable imports using ordinary load rules.
+    ///
+    /// # Errors
+    /// An unreadable file or syntax diagnostics in the original graph.
+    pub fn read(path: &Path) -> Result<Self, LoadError> {
+        let text = read(path)?;
+        let main = parsed(path, &text)?;
+        let home = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mut graph = Self {
+            entry: File {
+                stem: home.clone(),
+                path: path.to_path_buf(),
+                text,
+            },
+            main,
+            directory: path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf(),
+            home,
+            files: Vec::new(),
+            modules: Vec::new(),
+        };
+        graph.discover(
+            graph.home.clone(),
+            path.to_path_buf(),
+            uses(&graph.main).collect(),
+        )?;
+        Ok(graph)
+    }
+
+    /// The entry's original source and parsed module.
+    #[must_use]
+    pub const fn entry(&self) -> (&File, &Module) {
+        (&self.entry, &self.main)
+    }
+    /// Reachable canonical files in deterministic loader order.
+    pub fn files(&self) -> impl Iterator<Item = (&File, &Module)> {
+        self.files
+            .iter()
+            .zip(self.modules.iter().map(|(_, module)| module))
+    }
+    /// Coherent supplied modules for Core checking.
+    #[must_use]
+    pub fn modules(&self) -> &[(String, Module)] {
+        &self.modules
+    }
+    /// Find the original source for a canonical file identity.
+    #[must_use]
+    pub fn file(&self, stem: &str) -> Option<&File> {
+        self.files.iter().find(|file| file.stem == stem)
+    }
+
+    /// Independent overlay for a fragment, seeded by its owner's private scope.
+    /// Original modules, exports and import edges remain unchanged.
+    ///
+    /// # Errors
+    /// Owner resolution, source reads or syntax diagnostics.
+    pub fn with_imports(
+        &self,
+        owner: Option<&str>,
+        fragment: &Module,
+    ) -> Result<Self, LoadError> {
+        let (file, module) = match owner {
+            None => self.entry(),
+            Some(stem) => self
+                .files()
+                .find(|(file, _)| file.stem == stem)
+                .ok_or_else(|| LoadError::Read {
+                    path: self.entry.path.clone(),
+                    error: io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("missing original graph owner {stem}"),
+                    ),
+                })?,
+        };
+        let (prior, errors) = fipe::resolve::resolve_partial_at(
+            module,
+            &crate::declarations(),
+            &self.modules,
+            Some(&file.stem),
+        );
+        if !errors.is_empty() {
+            return Err(LoadError::Check(
+                errors
+                    .iter()
+                    .map(|error| {
+                        located(
+                            &file.path,
+                            &file.text,
+                            error.span,
+                            error.reason.to_string(),
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+        let roots = fipe::resolve::imported_modules_after(fragment, &prior)
+            .into_iter()
+            .map(|(root, _)| root)
+            .collect();
+        let mut overlay = self.clone();
+        overlay.discover(file.stem.clone(), file.path.clone(), roots)?;
+        Ok(overlay)
+    }
+
+    fn discover(
+        &mut self,
+        owner: String,
+        path: PathBuf,
+        roots: Vec<String>,
+    ) -> Result<(), LoadError> {
+        let declarations = crate::declarations();
+        let mut pending = vec![(owner, path, roots)];
+        while let Some((owner, path, roots)) = pending.pop() {
+            for root in roots {
+                if !root.starts_with("self.")
+                    && declarations.get_module(&root).is_some()
+                {
+                    continue;
+                }
+                let Some(stem) = fipe::resolve::module_key(Some(&owner), &root)
+                else {
+                    continue;
+                };
+                // An inherited alias can already name a child with a non-root path.
+                if self.files.iter().any(|loaded| loaded.stem == stem) {
+                    continue;
+                }
+                let file = root.strip_prefix("self.").map_or_else(
+                    || self.directory.join(format!("{root}.fipe")),
+                    |child| {
+                        path.with_extension("").join(format!("{child}.fipe"))
+                    },
+                );
+                if !file.exists() {
+                    continue;
+                }
+                let text = read(&file)?;
+                let module = parsed(&file, &text)?;
+                pending.push((
+                    stem.clone(),
+                    file.clone(),
+                    uses(&module).collect(),
+                ));
+                self.modules.push((stem.clone(), module));
+                self.files.push(File {
+                    stem,
+                    path: file,
+                    text,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Locate an ordinary Core diagnostic in this graph.
+    #[must_use]
+    pub fn diagnostic(&self, error: &check::Error) -> Diagnostic {
+        diagnostic(error, &self.entry.path, &self.entry.text, &self.files)
+    }
+}
+
+fn read(path: &Path) -> Result<String, LoadError> {
+    fs::read_to_string(path).map_err(|error| LoadError::Read {
+        path: path.to_path_buf(),
+        error,
     })
 }
 

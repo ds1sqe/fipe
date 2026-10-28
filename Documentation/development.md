@@ -162,3 +162,12 @@ Neither/both REPL features must fail with the intended feature diagnostic, and
 the `linux` feature must reject non-Linux/x86-64 targets. Missing target components
 are prerequisites, not successful negative tests. Do not use workspace
 `--all-features` as a passing gate.
+
+The Foundations documentation runner adds `fipe test FILE` and borrowed Standard
+Host `Graph`/`File` APIs. Existing `load`/`Script`, normal commands and formatting
+defaults retain their behavior. Documentation tests are opt-in; installing this
+version does not execute previously illustrative fences. Only exact `fipe test`
+metadata selects execution. Embedders may use `imported_modules_after` with the
+owner's actual final resolution for private lexical import discovery, without
+changing the public export policy. See the CLI reference for runtime/compile
+budgets and the explicit Standard Host authority limits.

@@ -245,3 +245,14 @@ It does not infer the file's role, resolve types, load or validate a Host.
 The CLI exposes this role as `fipe fmt --declarations`. Ordinary `format_with`
 and LSP formatting remain Script context; selected interface formatting stays
 unavailable. Input role is separate from the deferred layout-default decision.
+
+`fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]` is the
+explicit execution consumer. It enumerates `logical_documentation_blocks` and
+`parse_body` exactly once, selects `Example::is_test`, then checks each case using
+`check_context` over the retained Host graph. It uses semantic namespace origins
+and `Prelude::is_true`, never displayed namespace labels or printed values.
+Source maps validate fragment spans through `Text`; an EOF diagnostic maps to the
+last code-content boundary before its trailing normalized newline. Unavailable
+maps are reported explicitly. A helper fault reports both the owning test and
+its actual original file. See the CLI README for exit statuses, budgets and Host
+policy limits. Ordinary documentation consumers do not execute examples.

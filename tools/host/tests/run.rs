@@ -732,3 +732,51 @@ fn file_prelude_is_neither_builtin_input_nor_builtin_fault_source() {
     assert_eq!(ran.exit, 1);
     assert_eq!(ran.error, "fault in prelude at 2:19: user source\n");
 }
+
+#[test]
+fn retained_graph_keeps_paths_modules_and_case_overlays_coherent() {
+    let temp = Temp::new();
+    let path = temp.file("actual.fipe", "use self.owner\nTrue\n");
+    temp.file("actual/owner.fipe", "use self.child as alias\n");
+    temp.file("actual/owner/child.fipe", "pub n = 7\n");
+    temp.file("extra.fipe", "pub n = 8\n");
+    temp.file("alias.fipe", "broken syntax (\n");
+    let graph = fipe_host::Graph::read(&path).unwrap();
+    assert_eq!(graph.entry().0.path(), path);
+    let owner = graph.file("actual.owner").unwrap();
+    assert_eq!(owner.path(), temp.path("actual/owner.fipe"));
+    assert_eq!(graph.files().count(), graph.modules().len());
+    let fragment =
+        fipe::parse::parse(fipe::lex::lex("use alias.n\nuse extra\nTrue"))
+            .unwrap();
+    let overlay = graph.with_imports(Some("actual.owner"), &fragment).unwrap();
+    assert_eq!(overlay.modules().len(), graph.modules().len() + 1);
+    assert!(graph.file("extra").is_none());
+    assert!(overlay.file("extra").is_some());
+    assert_eq!(overlay.file("actual.owner").unwrap().text(), owner.text());
+    for pattern in ["(alias)", "(alias, other)", "Box { alias }"] {
+        let fragment = fipe::parse::parse(fipe::lex::lex(&format!(
+            "{pattern} = value\nuse alias.n\nTrue"
+        )))
+        .unwrap();
+        let overlay =
+            graph.with_imports(Some("actual.owner"), &fragment).unwrap();
+        assert_eq!(overlay.modules(), graph.modules(), "{pattern}");
+    }
+}
+
+#[test]
+fn grouped_tuple_and_record_shadows_never_read_decoy_files() {
+    let temp = Temp::new();
+    let path = temp.file("entry.fipe", "seed = 7\n");
+    temp.file("shadow.fipe", "broken syntax (\n");
+    let graph = fipe_host::Graph::read(&path).unwrap();
+    for pattern in ["(shadow)", "(shadow, other)", "Box { shadow }"] {
+        let fragment = fipe::parse::parse(fipe::lex::lex(&format!(
+            "{pattern} = value\nuse shadow.n\nTrue"
+        )))
+        .unwrap();
+        let overlay = graph.with_imports(None, &fragment).unwrap();
+        assert!(overlay.modules().is_empty(), "{pattern}");
+    }
+}

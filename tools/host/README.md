@@ -143,3 +143,17 @@ cargo clippy --locked --offline --all-targets -- -D warnings \
   -D clippy::all -D clippy::pedantic -D clippy::nursery
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --offline --no-deps
 ```
+
+## Retained source graph
+
+`Graph::read(path)` retains the entry and reachable original paths, source text,
+canonical identities and parsed modules using the same traversal as `load`.
+Borrowed `entry`, `files` and `modules` access keeps these records coherent for
+documentation consumers. `with_imports(owner, fragment)` creates an independent
+source overlay using the owner's final lexical bindings, the original entry root
+and the owner's actual companion path. It does not edit the original graph or
+widen the exports visible through explicit module imports.
+
+The CLI's explicit `fipe test` command checks these overlays with Core's context
+API. Standard mode gets a fresh policy cwd per case; the ordinary Standard
+read/effect authority and nontransactional behavior still apply.

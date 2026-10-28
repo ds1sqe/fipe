@@ -19,6 +19,7 @@
 //!   a supported host.
 #![forbid(unsafe_code)]
 
+mod doctest;
 mod format;
 
 use fipe_host::{load, Host, LoadError, Policy};
@@ -33,6 +34,7 @@ use std::{
 const USAGE: &str = "\
 usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
        fipe host-declarations DIR
+       fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]
        fipe check FILE...
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \
@@ -111,6 +113,9 @@ fn main() -> ExitCode {
                 ExitCode::from(code)
             }
         };
+    }
+    if raw.first().is_some_and(|command| command == "test") {
+        return ExitCode::from(doctest::run(&raw[1..]));
     }
     if raw.first().is_some_and(|command| command == "fmt") {
         return ExitCode::from(format::run(&raw[1..]));

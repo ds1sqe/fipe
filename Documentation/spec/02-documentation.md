@@ -171,8 +171,13 @@ The trimmed metadata `fipe` identifies an illustrative example. Exactly the
 two words `fipe test` identify a doctest; whitespace between the words is
 allowed, extra words do not select a test. Neither form runs while parsing,
 checking ordinary code or formatting. An unclosed fence retains its code and
-is marked unclosed for presentation and runner diagnostics. The explicit test
-runner is still under implementation.
+is marked unclosed for presentation and runner diagnostics. The explicit
+`fipe test FILE` command executes selected fences in fresh original-owner
+contexts. Only actual builtin Bool True passes; false, non-Bool, empty, unclosed,
+checking and runtime errors fail. Normal operations never execute examples.
+The command defaults to refusing Host requests; explicit Standard mode uses the
+existing policy with a fresh case cwd. Its budgets are VM and per-evaluation
+compile counters, not a wall-time limit or transactional effect sandbox.
 
 Parameter heads, return heads and symbol-looking text inside a fence remain
 literal code. Quoted and indented code blocks do not select doctests.

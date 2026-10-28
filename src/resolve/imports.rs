@@ -1,5 +1,5 @@
 //! Lexical import roots shared by dependency discovery and initialization.
-use super::{Origin, Target};
+use super::{Origin, Resolved, Target};
 use crate::{
     ast::{Entry, ExprKind, ImportName, ItemKind, Module, PatternKind},
     frame::Frame,
@@ -32,6 +32,35 @@ pub fn imported_modules_in(
             roots.insert(name.clone(), root);
         }
     }
+    scan(module, roots)
+}
+
+/// Import roots after the owner's final lexical value bindings, including private
+/// aliases and nonmodule shadows. This performs no source I/O or export widening.
+#[must_use]
+pub fn imported_modules_after(
+    module: &Module,
+    prior: &Resolved,
+) -> Vec<(String, Span)> {
+    let mut roots = BTreeMap::new();
+    for definition in &prior.definitions {
+        if !definition.ty {
+            let root = match &definition.target {
+                Target::Module(Origin::File(root) | Origin::Host(root)) => {
+                    Some(root.clone())
+                }
+                _ => None,
+            };
+            roots.insert(definition.name.clone(), root);
+        }
+    }
+    scan(module, roots)
+}
+
+fn scan(
+    module: &Module,
+    mut roots: BTreeMap<String, Option<String>>,
+) -> Vec<(String, Span)> {
     let mut imports = Vec::new();
     for entry in &module.entries {
         match entry {
@@ -59,13 +88,7 @@ pub fn imported_modules_in(
                 if let ExprKind::Bind { pattern, .. } =
                     &module.expressions[id.0].kind
                 {
-                    if let PatternKind::Name(name) =
-                        &module.patterns[pattern.0].kind
-                    {
-                        if let Some(name) = name.segments.first() {
-                            roots.insert(name.clone(), None);
-                        }
-                    }
+                    shadow(module, *pattern, &mut roots);
                 }
             }
         }
@@ -93,4 +116,26 @@ pub fn module_key(home: Option<&str>, name: &str) -> Option<String> {
         return home.map(|home| alloc::format!("{home}.{child}"));
     }
     (name != "self").then(|| String::from(name))
+}
+
+fn shadow(
+    module: &Module,
+    id: crate::ast::PatternId,
+    roots: &mut BTreeMap<String, Option<String>>,
+) {
+    super::bindings::walk(module, id, &mut |site| {
+        let name = match site {
+            super::bindings::Site::Shorthand(name) => Some(name),
+            super::bindings::Site::Pattern(id) => match &module.patterns[id.0]
+                .kind
+            {
+                PatternKind::Name(name) if !name.is_uppercase() => Some(name),
+                PatternKind::Default { name, .. } => Some(name),
+                _ => None,
+            },
+        };
+        if let Some(name) = name {
+            roots.insert(super::last(name), None);
+        }
+    });
 }

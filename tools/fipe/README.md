@@ -171,3 +171,44 @@ including symlinks; their files are not overwritten. Export is not transactional
 if a later file write fails, the diagnostic identifies the incomplete destination
 left in place. Inspect or remove it yourself before retrying into a new directory.
 No automatic deletion or durability guarantee is provided.
+
+## Explicit documentation tests
+
+`fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]`
+executes only fences whose metadata is exactly the two words `fipe test`.
+It visits the entry and reachable file modules once, including all supported
+parameter documentation presentations. Examples run in their original module's
+private lexical scope; they supply their own function arguments and local setup.
+Original file exports and imports remain unchanged. Earlier entry bindings run
+as setup, but earlier standalone entry expressions do not run.
+
+````fipe
+## Divide two numbers.
+## - numerator: Dividend.
+## - denominator: Nonzero divisor.
+## -> Quotient.
+## ```fipe
+## divide 8.0 2.0
+## ```
+## ```fipe test
+## (divide 8.0 2.0) == 4.0
+## ```
+pub divide: F64 -> F64 -> F64 = numerator denominator => numerator / denominator
+````
+
+Only the actual builtin Bool `True` passes. False, non-Bool values, missing final
+expressions, malformed or unclosed tests, checking errors and runtime faults
+fail. Each case receives a fresh checker, VM and Host state. The report identifies
+both the owning fence and the actual failing source, then continues independent
+cases. Exit 0 means all selected tests passed (also for a clear zero-test report),
+1 means tests failed, and 2 means usage, source-read or setup failure.
+
+The default `--host none` refuses Host calls. Explicit `--host standard` uses the
+existing Standard policy with a fresh temporary working directory per case;
+it never changes the process working directory or redirects source loading there.
+This policy permits reads and explicit external effects; it is neither a read
+sandbox nor a transaction, and those external effects are not rolled back.
+Runtime and per-evaluation compile budgets default to 1048576 steps each. They
+bound their existing counters, not all frontend work or blocking Host I/O; there
+is no hard wall-time guarantee. Parsing, normal run/check, formatting, editor help
+and documentation rendering never execute these fences.

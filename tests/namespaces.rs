@@ -610,3 +610,52 @@ fn explicit_child_lookup_never_retargets_a_bare_root_or_host() {
             .is_err()
     );
 }
+
+#[test]
+fn import_discovery_uses_actual_pattern_bindings_and_final_private_owner_scope()
+{
+    let declarations = Declarations::new();
+    let files = [("original".into(), parse(lex("pub n = 7")).unwrap())];
+    let prior =
+        parse(lex("use original as alias\n(private, other) = (1, 2)\n"))
+            .unwrap();
+    let (resolved, errors) = fipe::resolve::resolve_partial_at(
+        &prior,
+        &declarations,
+        &files,
+        Some("owner"),
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let fragment = parse(lex("use alias.n\nuse private.n\n")).unwrap();
+    let roots = fipe::resolve::imported_modules_after(&fragment, &resolved);
+    assert_eq!(
+        roots
+            .iter()
+            .map(|(root, _)| root.as_str())
+            .collect::<Vec<_>>(),
+        ["original"]
+    );
+    for pattern in [
+        "(alias)",
+        "(alias, other)",
+        "[alias]",
+        "Box { alias }",
+        "Box { field: alias }",
+        "Some alias",
+        "Ok alias",
+    ] {
+        let source =
+            format!("use original as alias\n{pattern} = value\nuse alias.n\n");
+        let module = parse(lex(&source))
+            .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let roots = fipe::resolve::imported_modules(&module);
+        assert_eq!(
+            roots
+                .iter()
+                .map(|(root, _)| root.as_str())
+                .collect::<Vec<_>>(),
+            ["original"],
+            "{source}"
+        );
+    }
+}

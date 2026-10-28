@@ -15,7 +15,7 @@ mod load;
 mod policy;
 mod sink;
 
-pub use load::{load, Diagnostic, LoadError, Script};
+pub use load::{load, Diagnostic, File, Graph, LoadError, Script};
 pub use policy::Policy;
 pub use sink::{located, Sink};
 

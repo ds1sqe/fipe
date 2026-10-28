@@ -158,3 +158,7 @@ guide or reference before changing a language rule or tool.
 
 Licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
 at your option.
+
+Run explicit documentation tests with `fipe test FILE`; only exact `fipe test`
+fences execute. See [CLI documentation](tools/fipe/README.md#explicit-documentation-tests)
+for isolation, budgets and opt-in Standard Host policy.

@@ -19,12 +19,13 @@ use alloc::{
     vec::Vec,
 };
 
+mod bindings;
 mod documentation;
 mod imports;
 mod references;
 mod unchecked;
 pub(crate) use imports::imported_modules_in;
-pub use imports::{imported_modules, module_key};
+pub use imports::{imported_modules, imported_modules_after, module_key};
 
 pub use unchecked::Unchecked;
 pub(crate) use unchecked::{bytes, scan};
@@ -2406,6 +2407,14 @@ impl<'a> Resolver<'a> {
     /// Bind a pattern's names in the innermost scope; constructor and
     /// type names in it resolve.
     fn bind(&mut self, id: PatternId) {
+        let module = self.module;
+        bindings::walk(module, id, &mut |site| match site {
+            bindings::Site::Shorthand(name) => self.local(name),
+            bindings::Site::Pattern(id) => self.bind_node(id),
+        });
+    }
+
+    fn bind_node(&mut self, id: PatternId) {
         let pattern = &self.module.patterns[id.0];
         match &pattern.kind {
             PatternKind::Literal(Literal::Affixed(affixed))
@@ -2413,17 +2422,15 @@ impl<'a> Resolver<'a> {
             {
                 self.unchecked(pattern.span, Unchecked::Affix);
             }
-            PatternKind::Wildcard | PatternKind::Literal(_) => {}
             PatternKind::Name(name) => {
                 if name.is_uppercase() {
-                    // A bare constructor, such as `Nothing`.
                     let target = self.value_name(name, Position::Other);
                     self.resolved.patterns[id.0] = target;
                 } else {
                     self.local(name);
                 }
             }
-            PatternKind::Constructor { name, payload } => {
+            PatternKind::Constructor { name, .. } => {
                 if self.gate(name) {
                     let target = self.lookup_type(&name.segments[0]);
                     self.reference_name(name, Space::Type);
@@ -2432,35 +2439,18 @@ impl<'a> Resolver<'a> {
                     let target = self.value_name(name, Position::Other);
                     self.resolved.patterns[id.0] = target;
                 }
-                self.bind(*payload);
             }
             PatternKind::Default { name, value } => {
                 self.default_expression(*value);
                 self.local(name);
-            }
-            PatternKind::Group(inner) => self.bind(*inner),
-            PatternKind::Tuple(items) | PatternKind::List(items) => {
-                for item in items {
-                    self.bind(*item);
-                }
-            }
-            PatternKind::Outcome { payload, .. } => {
-                if let Some(payload) = payload {
-                    self.bind(*payload);
-                }
             }
             PatternKind::Record { name, fields, .. } => {
                 let target = self.record_name(name);
                 let names: Vec<_> = fields.iter().map(|f| &f.name).collect();
                 self.fields(target.as_ref(), &names);
                 self.resolved.patterns[id.0] = target;
-                for field in fields {
-                    match field.pattern {
-                        Some(pattern) => self.bind(pattern),
-                        None => self.local(&field.name),
-                    }
-                }
             }
+            _ => {}
         }
     }
 

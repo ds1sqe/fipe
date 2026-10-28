@@ -341,3 +341,10 @@ presents one summary per broken used file: its first record supplies the
 primary code/severity, and every actual grouped error is preserved with its
 own source location/message in related information. This grouping changes
 presentation only; library consumers retain the full per-record vector.
+
+The std Host's `Graph` retains actual paths/text/parsed modules through its
+existing loader. Its independent `with_imports` overlay uses
+`resolve::imported_modules_after(fragment, prior)` to discover fragment imports
+after the owner's final private lexical value definitions. The helper shares
+ordinary lexical import scanning and pattern binding traversal, including
+nonmodule shadows; it performs no source I/O or export widening.
