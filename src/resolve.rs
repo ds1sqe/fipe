@@ -2914,25 +2914,39 @@ fn file_export(
     })
 }
 
-/// Each file-level `name = …` binding: its name, whether it is `pub`,
-/// and its site, in order.
+/// Each file-level pattern binding: its name, visibility and exact site,
+/// in written order.
 fn top_bindings(
     module: &Module,
 ) -> impl Iterator<Item = (String, bool, Span)> + '_ {
-    module.entries.iter().filter_map(|entry| {
-        let Entry::Line(id) = entry else { return None };
-        let ExprKind::Bind {
-            public, pattern, ..
-        } = &module.expressions[id.0].kind
-        else {
-            return None;
-        };
-        match &module.patterns[pattern.0].kind {
-            PatternKind::Name(bound) if !bound.is_uppercase() => {
-                Some((last(bound), *public, bound.span))
+    module.entries.iter().flat_map(|entry| {
+        let mut names = Vec::new();
+        if let Entry::Line(id) = entry {
+            if let ExprKind::Bind {
+                public, pattern, ..
+            } = &module.expressions[id.0].kind
+            {
+                bindings::walk(module, *pattern, &mut |site| {
+                    let name = match site {
+                        bindings::Site::Shorthand(name) => Some(name),
+                        bindings::Site::Pattern(id) => match &module.patterns
+                            [id.0]
+                            .kind
+                        {
+                            PatternKind::Name(name) if !name.is_uppercase() => {
+                                Some(name)
+                            }
+                            PatternKind::Default { name, .. } => Some(name),
+                            _ => None,
+                        },
+                    };
+                    if let Some(name) = name {
+                        names.push((last(name), *public, name.span));
+                    }
+                });
             }
-            _ => None,
         }
+        names
     })
 }
 

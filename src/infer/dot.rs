@@ -1370,11 +1370,19 @@ impl<'a> Infer<'a> {
         };
         if self.resolved.context_owner.as_deref() == Some(stem) {
             if let Some(callee) =
-                self.contextual_value(stem, name, span, &typed)
+                self.file_local_value(stem, name, span, &typed)
             {
                 return callee;
             }
         }
+        let final_site = self.cached_file(stem).and_then(|checked| {
+            checked
+                .resolved
+                .exports
+                .iter()
+                .find(|export| export.name == name)
+                .map(|export| export.span)
+        });
         // The module's final binding of the name is its export.
         let binding = module.entries.iter().rev().find_map(|entry| {
             let Entry::Line(id) = entry else { return None };
@@ -1384,14 +1392,16 @@ impl<'a> Infer<'a> {
                 return None;
             };
             match &module.patterns[pattern.0].kind {
-                PatternKind::Name(n) if super::last(n) == name => {
+                PatternKind::Name(n) if Some(n.span) == final_site => {
                     Some((*id, *value, n.span))
                 }
                 _ => None,
             }
         });
         let Some((id, value, site)) = binding else {
-            return Callee::plain(self.fresh());
+            return self
+                .file_local_value(stem, name, span, &typed)
+                .unwrap_or_else(|| Callee::plain(self.fresh()));
         };
         let Some(scheme) = typed.binding(id) else {
             return Callee::plain(self.fresh());
@@ -1411,7 +1421,7 @@ impl<'a> Infer<'a> {
         callee
     }
 
-    fn contextual_value(
+    fn file_local_value(
         &mut self,
         stem: &str,
         name: &str,

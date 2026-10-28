@@ -659,3 +659,111 @@ fn import_discovery_uses_actual_pattern_bindings_and_final_private_owner_scope()
         );
     }
 }
+
+#[test]
+fn patterned_file_exports_keep_leaf_sites_and_original_values() {
+    let host = Declarations::new();
+    for (source, names, expression, expected) in [
+        ("pub (a) = 7", vec!["a"], "a", 7),
+        ("pub Just a = Just 7", vec!["a"], "a", 7),
+        ("pub Just (a, b) = Just (3, 4)", vec!["a", "b"], "a + b", 7),
+        ("pub [:a]: Maybe<I64> = Just 7", vec!["a"], "a", 7),
+        ("type Single { pub value: I64 }\npub Single a = Single 7", vec!["a"], "a", 7),
+        ("pub (a, (b, _)) = (3, (4, 99))", vec!["a", "b"], "a + b", 7),
+        ("pub [a, b] = [3, 4]", vec!["a", "b"], "a + b", 7),
+        ("type Box { pub value: I64 }\npub (a, _) = (Box 7, 0)", vec!["a"], "a.value", 7),
+        ("pub (a, _) = ((x => x + 1), 0)", vec!["a"], "a 6", 7),
+        ("(seed, _) = (7, 0)\npub f = n (x = seed) => n + x", vec!["f"], "f 0", 7),
+        ("type Pair { pub x: I64, pub y: I64 }\npub Pair { x: a, y: b } = Pair 3 4", vec!["a", "b"], "a + b", 7),
+        ("type Pair { pub a: I64, pub b: I64 }\npub Pair { a, b } = Pair 3 4", vec!["a", "b"], "a + b", 7),
+    ] {
+        let files = vec![
+            ("data".into(), parse(lex(source)).unwrap()),
+            ("facade".into(), parse(lex(&format!("pub use data.[{}]", names.join(",")))).unwrap()),
+        ];
+        let resolved = fipe::resolve::resolve(&files[0].1, &host, &files).unwrap();
+        assert_eq!(resolved.exports.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), names, "{source}");
+        for export in &resolved.exports {
+            assert_eq!(&source[export.span.start..export.span.end], export.name);
+        }
+        for entry in [format!("use data.[{}]\n{expression}", names.join(",")), format!("use facade.[{}]\n{expression}", names.join(","))] {
+            let module = parse(lex(&entry)).unwrap();
+            let unit = check::check(&module, &host, &files, check::Options::default()).unwrap_or_else(|errors| panic!("{source}: {entry}: {errors:?}"));
+            assert!(matches!(Machine::new(Some(10_000)).run(&compile::compile(&unit)), Outcome::Done(Ok(Value::Int(value))) if value == expected), "{source}: {entry}");
+        }
+    }
+}
+
+#[test]
+fn patterned_final_bindings_replace_visibility_in_source_order() {
+    let host = Declarations::new();
+    for binding in [
+        "(a) = 9",
+        "Just a = Just 9",
+        "[:a]: Maybe<I64> = Just 9",
+        "(a, _) = (9, 0)",
+        "[a] = [9]",
+        "Pair { value: a } = Pair 9",
+        "Named { a } = Named 9",
+    ] {
+        for introduction in ["pub use base.a", "pub a = 7"] {
+            let source = format!("type Pair {{ pub value: I64 }}\ntype Named {{ pub a: I64 }}\n{introduction}\n{binding}");
+            let files = [
+                ("base".into(), parse(lex("pub a = 7")).unwrap()),
+                ("facade".into(), parse(lex(&source)).unwrap()),
+            ];
+            let resolved =
+                fipe::resolve::resolve(&files[1].1, &host, &files).unwrap();
+            assert!(
+                !resolved.exports.iter().any(|e| e.name == "a"),
+                "{source}"
+            );
+            let module = parse(lex("use facade.[a]\na")).unwrap();
+            assert!(
+                check::check(&module, &host, &files, check::Options::default())
+                    .is_err(),
+                "{source}"
+            );
+        }
+    }
+    let files = [(
+        "data".into(),
+        parse(lex("pub a = 1\n(a, _) = (2, 0)\npub (a) = 7")).unwrap(),
+    )];
+    let module = parse(lex("use data.[a]\na")).unwrap();
+    let unit = check::check(&module, &host, &files, check::Options::default())
+        .unwrap();
+    assert!(matches!(
+        Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+        Outcome::Done(Ok(Value::Int(7)))
+    ));
+}
+
+#[test]
+fn patterned_reexports_initialize_the_original_module_once() {
+    let mut host = Declarations::new();
+    host.module("counter", "pub next: Integer -> Integer")
+        .unwrap();
+    let files: Vec<_> = [
+        ("data", "pub (answer, _) = (counter.next 0, 99)"),
+        ("facade", "pub use data.answer"),
+    ]
+    .into_iter()
+    .map(|(name, source)| (name.into(), parse(lex(source)).unwrap()))
+    .collect();
+    let module =
+        parse(lex("use data\nuse facade\ndata.answer + facade.answer"))
+            .unwrap();
+    let unit = check::check(&module, &host, &files, check::Options::default())
+        .unwrap();
+    let program = compile::compile(&unit);
+    let mut machine = Machine::new(Some(10_000));
+    assert!(matches!(
+        machine.run(&program),
+        Outcome::Request(Request::Call { .. })
+    ));
+    assert!(matches!(
+        machine.reply(&program, Reply::Value(Ok(Value::Int(7)))),
+        Outcome::Done(Ok(Value::Int(14)))
+    ));
+}

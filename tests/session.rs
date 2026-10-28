@@ -771,9 +771,11 @@ fn a_module_exports_its_final_bindings() {
     let Outcome::Request(_) = session.line("use m") else {
         panic!()
     };
-    let m = "pub x = 1\npub x = \"two\"\npub y = 1\ny = 2\n";
+    let m = "pub x = 1\npub x = \"two\"\npub y = 1\ny = 2\npub (left, right) = (3, \"leaf\")\n";
     done(session.reply(Reply::File(Some(m.into()))));
     assert_eq!(query(&mut session, "m.x"), "String");
+    assert_eq!(query(&mut session, "m.left"), "Integer");
+    assert_eq!(query(&mut session, "m.right"), "String");
     let report = done(session.query("m.y"));
     assert_eq!(only_resolve(&report), (Reason::UnknownMember, span(0, 3)));
 }

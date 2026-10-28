@@ -1102,3 +1102,20 @@ fn exported_alias_provenance_survives_public_chains_and_new_local_aliases() {
         .iter()
         .all(|import| import.targets == [target.clone()]));
 }
+
+#[test]
+fn file_pattern_exports_are_only_lexical_binders_with_exact_sites() {
+    let text = "type Pair { pub x: I64 * I64, pub y: I64 }\npub (Just (a, _), [:b], Pair { x: (c, _), y }, Nothing) = (Just (1, 2), Just 3, Pair (4, 5) 6, Nothing)\npub f = (inside = 1) => { nested = inside\n nested }";
+    let (_, resolved) = ok(text);
+    assert_eq!(
+        resolved
+            .exports
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c", "y", "f"]
+    );
+    for export in &resolved.exports {
+        assert_eq!(&text[export.span.start..export.span.end], export.name);
+    }
+}
