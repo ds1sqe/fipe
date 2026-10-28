@@ -221,3 +221,256 @@ fn parentheses_in_ordinary_link_labels_never_expose_rename_references() {
         }
     }
 }
+
+fn checked(source: &str, files: &[(String, Module)]) -> fipe::typed::Typed {
+    let parsed = module(source);
+    let declarations = Declarations::new();
+    let resolved = resolve(&parsed, &declarations, files).unwrap();
+    fipe::infer::infer(&parsed, &resolved, &declarations, files).unwrap()
+}
+
+#[test]
+fn typed_tails_preserve_nominal_origins_aliases_and_each_segment() {
+    let left = "pub type Box { pub value: I64 }\npub item = Box 1";
+    let right = "pub type Box { pub value: String }\npub item = Box \"r\"";
+    let source = "## Module.\n\nuse facade.item as chosen\nuse right\n## [`chosen.value`] [`right.item.value`]\nf = x => x";
+    for files in [
+        vec![
+            ("left".into(), module(left)),
+            ("right".into(), module(right)),
+            ("facade".into(), module("pub use self.child.item")),
+            ("facade.child".into(), module("pub use left.item")),
+        ],
+        vec![
+            ("right".into(), module(right)),
+            ("left".into(), module(left)),
+            ("facade.child".into(), module("pub use left.item")),
+            ("facade".into(), module("pub use self.child.item")),
+        ],
+    ] {
+        let typed = checked(source, &files);
+        assert_eq!(typed.documentation.len(), 2);
+        for (link, (home, text)) in typed
+            .documentation
+            .iter()
+            .zip([("left", left), ("right", right)])
+        {
+            assert!(link.issues.is_empty(), "{link:?}");
+            let member = link.members.last().unwrap();
+            assert_eq!(&source[member.span.start..member.span.end], "value");
+            let (origin, site) = member.destination.as_ref().unwrap();
+            assert_eq!(*origin, Origin::File(home.into()));
+            assert_eq!(&text[site.start..site.end], "value");
+        }
+    }
+}
+
+#[test]
+fn typed_generic_chains_shadowing_methods_and_private_tails() {
+    let api = "pub type Leaf { pub value: I64, hidden: I64 }\npub type Box<T> { pub child: T }\npub item = Box (Leaf 1 2)\nimpl Box<T> { pub get = self => self.child }";
+    let source = "## Module.\n\nuse api\ntype Other { value: String }\nx = api.item\nf = arg => {\n## [`x.child.value`] [`x.get.value`] [`x.child.hidden`]\nbefore = x\nx = Other \"local\"\n## [`x.value`]\nafter = x\nafter\n}\n## [`x.child.value`]\nend = x";
+    let typed = checked(source, &[("api".into(), module(api))]);
+    assert_eq!(typed.documentation.len(), 5);
+    for index in [0, 1, 3, 4] {
+        let link = &typed.documentation[index];
+        assert!(link.issues.is_empty(), "{index}: {link:?}");
+        assert!(link
+            .members
+            .iter()
+            .all(|member| member.destination.is_some()));
+    }
+    let method = typed.documentation[1].members[0]
+        .destination
+        .as_ref()
+        .unwrap();
+    assert_eq!(method.0, Origin::File("api".into()));
+    assert_eq!(&api[method.1.start..method.1.end], "get");
+    let private = &typed.documentation[2];
+    assert!(private.members[0].destination.is_some());
+    assert!(private.members[1].destination.is_none());
+    assert!(!private.issues.is_empty());
+    assert_eq!(
+        typed.documentation[3].members[0]
+            .destination
+            .as_ref()
+            .unwrap()
+            .0,
+        Origin::This
+    );
+}
+
+#[test]
+fn rigid_and_derived_doc_members_have_separate_issues() {
+    let source = "## Module.\n\nf: a -> a = arg => {\n## [`arg.unknown`]\nx = arg\nx\n}\ntype Box: Eq { value: I64 }\nvalue = Box 1\n## [`value.eq`]\nend = value";
+    let typed = checked(source, &[]);
+    assert_eq!(typed.documentation.len(), 2);
+    assert!(
+        typed
+            .documentation
+            .iter()
+            .all(|link| !link.issues.is_empty()
+                && link
+                    .members
+                    .iter()
+                    .all(|member| member.destination.is_none())),
+        "{:?}",
+        typed.documentation
+    );
+}
+
+#[test]
+fn supplied_documentation_uses_its_actual_home_and_private_scope() {
+    let source = "pub type Leaf { hidden: I64 }\npub item: Leaf\n## [`item.hidden`]\npub keep: Leaf -> Leaf";
+    let mut declarations = Declarations::new();
+    declarations.module("api", source).unwrap();
+    let links = fipe::infer::infer_declared_documentation(
+        &declarations,
+        &Origin::Host("api".into()),
+    );
+    assert_eq!(links.len(), 1);
+    assert!(links[0].issues.is_empty(), "{links:?}");
+    let (origin, site) = links[0].members[0].destination.as_ref().unwrap();
+    assert_eq!(*origin, Origin::Host("api".into()));
+    assert_eq!(&source[site.start..site.end], "hidden");
+    let main = "## Module.\n\nuse api\n## [`api.item.hidden`]\nx = 1";
+    let parsed = module(main);
+    let resolved = resolve(&parsed, &declarations, &[]).unwrap();
+    let typed =
+        fipe::infer::infer(&parsed, &resolved, &declarations, &[]).unwrap();
+    assert!(typed.documentation[0].members[0].destination.is_none());
+    assert!(!typed.documentation[0].issues.is_empty());
+    declarations.prelude = fipe::decl::Namespace::parse(
+        "prelude",
+        &format!("{}\n{}", fipe::decl::prelude_source(), source),
+    )
+    .unwrap();
+    let prelude = fipe::infer::infer_declared_documentation(
+        &declarations,
+        &Origin::Prelude,
+    );
+    assert!(prelude[0].issues.is_empty(), "{prelude:?}");
+    assert_eq!(
+        prelude[0].members[0].destination.as_ref().unwrap().0,
+        Origin::Prelude
+    );
+    declarations.commands(source).unwrap();
+    assert!(fipe::infer::infer_declared_documentation(
+        &declarations,
+        &Origin::Commands
+    )[0]
+    .issues
+    .is_empty());
+}
+
+#[test]
+fn documentation_queries_leave_all_executable_typed_decisions_unchanged() {
+    let source = "## Module.\n\ntype Box { value: I64 }\nimpl Box { get = self => self.value }\nx = Box 1\n## [`x.value`] [`x.get`] [`x.missing`]\nend = x";
+    let mut with = checked(source, &[]);
+    let without = checked(&source.replace("[`", "(`"), &[]);
+    assert_eq!(with.documentation.len(), 3);
+    with.documentation.clear();
+    assert_eq!(with, without);
+}
+
+#[test]
+fn docs_do_not_add_lazy_provider_defaults_constructor_dependencies_or_calls() {
+    use fipe::{check, compile, embed::Outcome, value::Value, vm::Machine};
+    let mut declarations = Declarations::new();
+    declarations.module("probe", "pub echo: I64 -> I64\npub type B { pub n: I64 }\npub type A { pub seed: I64 }\nimpl A { pub step: (self: Self) -> (n: I64 = (echo 7)) -> B = self n => B n }\npub value: A = A 0").unwrap();
+    let source = "## Module.\n\nuse probe\n## [`probe.value.step.n`] [`probe.value.step.missing`]\nf = x => x\n1";
+    let plain = source.replace("[`", "(`");
+    let units: Vec<_> = [source, &plain]
+        .into_iter()
+        .map(|text| {
+            check::check(
+                &module(text),
+                &declarations,
+                &[],
+                check::Options::default(),
+            )
+            .unwrap()
+        })
+        .collect();
+    assert_eq!(units[0], units[1]);
+    for unit in units {
+        let program = compile::compile(&unit);
+        assert!(matches!(
+            Machine::new(Some(10_000)).run(&program),
+            Outcome::Done(Ok(Value::Int(1)))
+        ));
+    }
+}
+
+#[test]
+fn imported_type_aliases_preserve_private_fields_and_member_visibility() {
+    let api = "pub type Box { pub value: I64, hidden: I64 }\nimpl Box { private = self => self.hidden }\npub item = Box 1 2\n## [`item.hidden`] [`item.private`]\npub keep = x => x";
+    let own = checked(api, &[]);
+    assert!(
+        own.documentation.iter().all(|link| link.issues.is_empty()),
+        "{:?}",
+        own.documentation
+    );
+    let source = "## Module.\n\nuse api.[Box as Alias,item]\nx: Alias = item\n## [`x.value`] [`x.hidden`] [`x.private`]\nf = y => y";
+    let typed = checked(source, &[("api".into(), module(api))]);
+    assert!(typed.documentation[0].issues.is_empty());
+    for link in &typed.documentation[1..] {
+        assert!(!link.issues.is_empty(), "{link:?}");
+        assert!(link.members[0].destination.is_none());
+    }
+}
+
+#[test]
+fn doc_failures_leave_existing_program_errors_and_types_unchanged() {
+    let source = "## Module.\n\ntype Box { value: I64 }\nx = Box 1\n## [`x.value`] [`x.missing`]\nbad: I64 = True";
+    let declarations = Declarations::new();
+    let infer = |text: &str| {
+        let parsed = module(text);
+        let resolved = resolve(&parsed, &declarations, &[]).unwrap();
+        fipe::infer::infer_partial(&parsed, &resolved, &declarations, &[])
+    };
+    let (mut with, errors) = infer(source);
+    let (without, plain_errors) = infer(&source.replace("[`", "(`"));
+    assert!(!errors.is_empty());
+    assert_eq!(errors, plain_errors);
+    assert!(with.documentation[0].issues.is_empty());
+    assert!(!with.documentation[1].issues.is_empty());
+    with.documentation.clear();
+    assert_eq!(with, without);
+}
+
+#[test]
+fn chained_methods_do_not_invent_required_arguments() {
+    let typed = checked("## Module.\n\ntype Box { value: I64 }\nimpl Box { need = self n => self }\nx = Box 1\n## [`x.need.value`]\nend = x", &[]);
+    let link = &typed.documentation[0];
+    assert!(link.members[0].destination.is_some());
+    assert!(link.members[1].destination.is_none());
+    assert!(!link.issues.is_empty());
+}
+
+#[test]
+fn unknown_receivers_do_not_adopt_the_only_concrete_extension_provider() {
+    let typed = checked("## Module.\n\ntype Only { value: I64 }\nimpl Only { only = self => self.value }\nf = arg => {\n## [`arg.only`]\nx = arg\nx\n}\ng: a -> a = arg => {\n## [`arg.only`]\nx = arg\nx\n}\nknown = Only 1\n## [`known.only`]\nend = known", &[]);
+    assert_eq!(typed.documentation.len(), 3);
+    for link in &typed.documentation[..2] {
+        assert!(link.members[0].destination.is_none(), "{link:?}");
+        assert!(!link.issues.is_empty());
+    }
+    assert!(typed.documentation[2].issues.is_empty());
+    assert!(typed.documentation[2].members[0].destination.is_some());
+}
+
+#[test]
+fn untyped_lazy_supplied_body_locals_do_not_supply_checked_evidence() {
+    let source = "pub type Box { pub value: I64 }\npub item: Box\nprivate: Box -> Box = arg => {\n## [`arg.value`]\nx = arg\nx\n}\n## [`item.value`]\npub keep: Box -> Box";
+    let mut declarations = Declarations::new();
+    declarations.module("api", source).unwrap();
+    let links = fipe::infer::infer_declared_documentation(
+        &declarations,
+        &Origin::Host("api".into()),
+    );
+    assert_eq!(links.len(), 2, "{links:?}");
+    assert!(links[0].members[0].destination.is_none());
+    assert!(!links[0].issues.is_empty());
+    assert!(links[1].members[0].destination.is_some());
+    assert!(links[1].issues.is_empty());
+}

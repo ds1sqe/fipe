@@ -16,6 +16,8 @@ use alloc::vec::Vec;
 /// a variable left in them is unsolved.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Typed {
+    /// Checked value-member documentation, separate from executable decisions.
+    pub documentation: Vec<DocumentationLink>,
     /// Declaration contracts at exact instantiated member uses, separate from meanings.
     pub member_contracts:
         alloc::collections::BTreeMap<MemberContractUse, MemberContract>,
@@ -103,6 +105,29 @@ pub struct Typed {
     /// The weak variables after this module: those its frozen
     /// monomorphic types share with the lines after it.
     pub(crate) weak: Subst,
+}
+
+/// A value-member link in original source coordinates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentationLink {
+    pub span: crate::token::Span,
+    pub members: Vec<DocumentationMember>,
+    /// Tooling issues never enter the program's type errors.
+    pub issues: Vec<DocumentationIssue>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentationMember {
+    pub span: crate::token::Span,
+    /// The actual written provider, never a displayed-type name match.
+    pub destination: Option<(crate::resolve::Origin, crate::token::Span)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocumentationIssue {
+    Inference(crate::infer::Error),
+    /// The checked meaning has no unique written provider.
+    NoWrittenProvider(crate::token::Span),
 }
 
 impl Typed {

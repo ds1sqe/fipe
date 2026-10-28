@@ -83,6 +83,53 @@ fn clean(messages: &[Value]) {
 }
 
 #[test]
+fn typed_doc_destinations_use_selected_sources_and_drop_stale_locations() {
+    let dir = directory("typed-doc-members");
+    let path = dir.join("api.fipi");
+    let text = "pub type Box { pub value: I64 }\npub item: Box\n## Original [`item.value`].\npub get: I64 -> I64\n";
+    fs::write(&path, text).unwrap();
+    let client = dir.join("client.fipe");
+    let replies = run(&[
+        initialize(0, &json!({"interfaces":[{"module":"api","path":path}]})),
+        open(
+            &client,
+            "use api\n## [`api.item.value`]\nf = x => x\nf 1\napi.get 1",
+        ),
+        at(1, "textDocument/definition", &client, 1, 14),
+        at(2, "textDocument/hover", &client, 4, 5),
+        at(3, "textDocument/hover", &client, 3, 0),
+        open(&path, text),
+        at(6, "textDocument/definition", &path, 2, 19),
+        at(7, "textDocument/hover", &path, 2, 19),
+        changed(&path, "pub type Box {"),
+        at(4, "textDocument/definition", &client, 1, 14),
+        at(5, "textDocument/hover", &client, 3, 0),
+    ]);
+    assert_eq!(response(&replies, 1)["result"][0]["uri"], uri(&path));
+    assert_eq!(
+        response(&replies, 1)["result"][0]["range"],
+        json!({"start":{"line":0,"character":19},"end":{"line":0,"character":24}})
+    );
+    for (id, spelling) in [(2, "item.value"), (3, "api.item.value")] {
+        let card = response(&replies, id)["result"]["contents"]["value"]
+            .as_str()
+            .unwrap();
+        assert!(
+            card.contains(&format!("[`{spelling}`](<{}#L1,20>)", uri(&path))),
+            "{card}"
+        );
+    }
+    no_location(&replies, 4);
+    no_location(&replies, 6);
+    assert!(response(&replies, 7)["result"].is_null());
+    let card = response(&replies, 5)["result"]["contents"]["value"]
+        .as_str()
+        .unwrap();
+    assert!(card.contains("[`api.item.value`]"), "{card}");
+    assert!(!card.contains("api.fipi#"), "{card}");
+}
+
+#[test]
 fn offline_metadata_drives_editor_actions_and_preserves_exact_sources() {
     let dir = directory("actions");
     let path = dir.join("arithmetic.fipi");

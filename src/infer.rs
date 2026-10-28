@@ -17,6 +17,7 @@ mod claims;
 mod containers;
 mod conversions;
 mod dispatch;
+mod documentation;
 mod dot;
 mod expr;
 pub(crate) mod files;
@@ -29,6 +30,7 @@ mod record;
 mod spots;
 mod test;
 mod trial;
+pub use documentation::infer_declared_documentation;
 pub(crate) use spots::{SourceNodes, Supply};
 
 use crate::{
@@ -1794,8 +1796,10 @@ impl Infer<'_> {
         let (frozen, weak, session_variables) = self.frozen();
         let decisions = self.record_decisions();
         let inputs = self.limit_inputs();
+        let documentation = self.documentation();
         let subst = &self.state.subst;
         let mut typed = Typed {
+            documentation,
             dispatch,
             shapes,
             declared: self.file_cache.used(),

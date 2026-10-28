@@ -452,6 +452,54 @@ impl Analysis {
             .collect()
     }
 
+    /// Definitions at a source offset, including checked documentation tails.
+    #[must_use]
+    pub fn definitions_at(&self, host: &Host, offset: usize) -> Vec<Located> {
+        if let Some(member) = self
+            .typed
+            .documentation
+            .iter()
+            .flat_map(|link| &link.members)
+            .find(|member| {
+                member.span.start <= offset && offset <= member.span.end
+            })
+        {
+            return member
+                .destination
+                .as_ref()
+                .and_then(|destination| {
+                    self.documentation_destination(&Source::This, destination)
+                })
+                .into_iter()
+                .collect();
+        }
+        let mut places = Vec::new();
+        for target in self.targets_at(offset) {
+            for place in self.definition(host, &target) {
+                if !places.contains(&place) {
+                    places.push(place);
+                }
+            }
+        }
+        places
+    }
+
+    fn documentation_destination(
+        &self,
+        owner: &Source,
+        (origin, span): &(Origin, fipe::token::Span),
+    ) -> Option<Located> {
+        let source = match origin {
+            Origin::This => owner.clone(),
+            Origin::File(stem) => Source::File(self.file_index(stem)?),
+            Origin::Host(name) => Source::Host(name.clone()),
+            Origin::Commands => Source::Host("commands".into()),
+            Origin::Prelude => Source::Prelude,
+            Origin::Line(_) => return None,
+        };
+        Some((source, (span.start, span.end)))
+    }
+
     /// Where `target` is defined.
     #[must_use]
     pub fn definition(&self, host: &Host, target: &Target) -> Vec<Located> {
@@ -726,6 +774,16 @@ impl Analysis {
         host: &Host,
         offset: usize,
     ) -> Option<Content> {
+        if self.documentation_link_at(offset).is_some() {
+            if let Some(target @ Target::Module(_)) =
+                self.targets_at(offset).first()
+            {
+                return self.module_hover(host, target);
+            }
+            let (source, (start, _)) =
+                self.definitions_at(host, offset).into_iter().next()?;
+            return self.content_at(host, &source, start);
+        }
         if let Some(start) = self.item_name_at(offset) {
             return self.content_at(host, &Source::This, start);
         }
@@ -877,6 +935,31 @@ impl Analysis {
                 .0,
             ),
         };
+        let typed_links = match source {
+            Source::This => self.typed.documentation.clone(),
+            Source::File(_) => {
+                infer_partial(
+                    module,
+                    &resolved,
+                    &host.declarations,
+                    &self.pairs,
+                )
+                .0
+                .documentation
+            }
+            Source::Host(name) => fipe::infer::infer_declared_documentation(
+                &host.declarations,
+                &if name == "commands" {
+                    Origin::Commands
+                } else {
+                    Origin::Host(name.clone())
+                },
+            ),
+            Source::Prelude => fipe::infer::infer_declared_documentation(
+                &host.declarations,
+                &Origin::Prelude,
+            ),
+        };
         let mut links: Vec<_> = resolved
             .documentation_links
             .iter()
@@ -929,7 +1012,17 @@ impl Analysis {
                     Target::Module(Origin::This) => {
                         Some((source.clone(), (0, 0)))
                     }
-                    Target::Members { .. } => None,
+                    Target::Members { .. } => typed_links
+                        .iter()
+                        .find(|checked| {
+                            checked.span == link.span
+                                && checked.issues.is_empty()
+                        })
+                        .and_then(|checked| checked.members.last())
+                        .and_then(|member| member.destination.as_ref())
+                        .and_then(|destination| {
+                            self.documentation_destination(source, destination)
+                        }),
                     _ => self.definition(host, target).into_iter().next(),
                 }?;
                 Some((span, place))

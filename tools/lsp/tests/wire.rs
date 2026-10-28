@@ -155,6 +155,53 @@ fn definition_navigates_unicode_documentation_links_but_not_code_examples() {
 }
 
 #[test]
+fn typed_doc_navigation_and_markdown_keep_utf16_crlf_source_ranges() {
+    let document = uri(&root().join("scratch/typed-doc-links.fipe"));
+    let text = "## Module.\r\n\r\ntype Leaf {\r\n## Field prose.\r\nvalue: I64\r\n}\r\ntype Box<T> { child: T }\r\nx = Box (Leaf 1)\r\n## 한 😀 [`x.child.value`] [`x.child.missing`].\r\nf = y => y\r\nf 1\r\n";
+    let offset = text.find("value`]").unwrap();
+    let start = text[..offset].rfind('\n').unwrap() + 1;
+    let character =
+        u32::try_from(text[start..offset].encode_utf16().count()).unwrap();
+    let missing = text.find("missing`]").unwrap();
+    let missing_character =
+        u32::try_from(text[start..missing].encode_utf16().count()).unwrap();
+    let replies = exchange(
+        &[],
+        &[
+            open(&document, text),
+            at(1, "textDocument/definition", &document, 8, character),
+            at(2, "textDocument/hover", &document, 8, character),
+            at(3, "textDocument/hover", &document, 10, 0),
+            at(
+                4,
+                "textDocument/definition",
+                &document,
+                8,
+                missing_character,
+            ),
+        ],
+    );
+    let location = &reply(&replies, 1)[0];
+    assert_eq!(location["uri"], document);
+    assert_eq!(
+        location["range"],
+        json!({"start":{"line":4,"character":0},"end":{"line":4,"character":5}})
+    );
+    assert!(reply(&replies, 2)["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .contains("Field prose."));
+    let card = reply(&replies, 3)["contents"]["value"].as_str().unwrap();
+    assert!(
+        card.contains(&format!("[`x.child.value`](<{document}#L5,1>)")),
+        "{card}"
+    );
+    assert!(card.contains("[`x.child.missing`]"), "{card}");
+    assert!(!card.contains("[`x.child.missing`]("), "{card}");
+    assert!(reply(&replies, 4).is_null());
+}
+
+#[test]
 fn a_check_error_is_published_at_its_span_and_cleared_when_fixed() {
     let path = root().join("scratch/guard.fipe");
     let uri = uri(&path);
@@ -347,7 +394,7 @@ fn hover_on_reexports_resolves_documentation_in_the_original_file() {
     let dir =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("hover-original-owner");
     std::fs::create_dir_all(&dir).unwrap();
-    let api = "## Module [`apply`].\r\n\r\npub type Box { pub value: I64, hidden: I64 }\r\n## API [`apply`] [`Box.value`] [`Box`] [`missing`].\r\npub apply = x => x\r\n";
+    let api = "## Module [`apply`].\r\n\r\npub type Box { pub value: I64, hidden: I64 }\r\npub item = Box 1 2\r\n## API [`apply`] [`Box.value`] [`item.value`] [`Box`] [`missing`].\r\npub apply = x => x\r\n";
     let api_path = dir.join("api.fipe");
     std::fs::write(&api_path, api).unwrap();
     std::fs::write(
@@ -374,12 +421,20 @@ fn hover_on_reexports_resolves_documentation_in_the_original_file() {
     for id in [1, 2] {
         let card = reply(&replies, id)["contents"]["value"].as_str().unwrap();
         assert!(
-            card.contains(&format!("[`apply`](<{api_uri}#L5,5>)")),
+            card.contains(&format!("[`apply`](<{api_uri}#L6,5>)")),
             "{card}"
         );
         assert!(
             card.contains(&format!(
                 "[`Box.value`](<{api_uri}#L{},{}>)",
+                line + 1,
+                column + 1
+            )),
+            "{card}"
+        );
+        assert!(
+            card.contains(&format!(
+                "[`item.value`](<{api_uri}#L{},{}>)",
                 line + 1,
                 column + 1
             )),

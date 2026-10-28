@@ -72,8 +72,13 @@ Resolved symbol links point to their original source when both owner and target
 locations are trustworthy; unresolved links retain their spelling. Parameter
 cards show the matching entry rather than unrelated definition prose. Selected
 interface source checks also apply to these destinations.
-Typed navigation of value-instance member tails and generated documentation
-remain under implementation.
+Value-instance tails such as `` [`value.child.field`] `` follow the resolved
+head's inferred nominal identity, type arguments and lexical binding. Each
+segment uses the same field/member visibility and chain completion as code.
+Rigid or ambiguous meanings and derived operations without a unique written
+provider remain unresolved. Failed links never change code errors, executable
+dependencies, defaults or initialization. Member navigation does not add field
+rename support. Generated documentation remains under implementation.
 
 Plain inline code stays code. An escaped opening bracket, an image, an
 ordinary Markdown link with an explicit destination or reference label, and

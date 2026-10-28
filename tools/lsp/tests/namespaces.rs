@@ -431,6 +431,56 @@ fn documentation_links_navigate_by_origin_and_keep_alias_rename_identity() {
 }
 
 #[test]
+fn typed_doc_tails_navigate_exact_fields_without_enabling_field_rename() {
+    use fipe_lsp::{actions::rename, analysis::Source};
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp-typed-doc-links");
+    fs::create_dir_all(&dir).unwrap();
+    let api = "pub type Leaf {\n## The actual field.\npub value: I64, hidden: I64\n}\npub type Box<T> { pub child: T }\npub item = Box (Leaf 1 2)";
+    fs::write(dir.join("api.fipe"), api).unwrap();
+    fs::write(
+        dir.join("other.fipe"),
+        "pub type Leaf { pub value: String }",
+    )
+    .unwrap();
+    let text = "## Module.\n\nuse api.item as alias\nuse other\n## [`alias.child.value`] [`alias.child.hidden`]\nf = x => x";
+    let host = loader::Host::default();
+    let analysis =
+        Analysis::new(text, Some(&dir.join("main.fipe")), &host, &|_| None);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let offset = text.find("value`]").unwrap();
+    let places = analysis.definitions_at(&host, offset);
+    let [(Source::File(index), (start, end))] = places.as_slice() else {
+        panic!("{places:?}")
+    };
+    assert_eq!(analysis.files[*index].stem, "api");
+    assert_eq!(&api[*start..*end], "value");
+    assert!(analysis
+        .hover(&host, offset)
+        .unwrap()
+        .contains("actual field"));
+    assert!(rename::selected(&analysis, offset).is_err());
+    assert!(analysis
+        .definitions_at(&host, text.find("hidden`]").unwrap())
+        .is_empty());
+    assert_eq!(
+        analysis
+            .definitions_at(&host, text.find("child.value").unwrap())
+            .len(),
+        1
+    );
+    let (symbol, old) =
+        rename::selected(&analysis, text.find("alias.child").unwrap()).unwrap();
+    assert!(matches!(symbol, rename::Symbol::Alias(_)));
+    assert_eq!(old, "alias");
+    assert_eq!(analysis.rename_references(&host, &symbol).len(), 3);
+}
+
+#[test]
 fn import_quick_fixes_preserve_headers_and_documentation_ownership() {
     let mut host = loader::Host::default();
     host.sources.push((

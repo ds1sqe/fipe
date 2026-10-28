@@ -65,7 +65,22 @@ their import-alias provenance. `documentation_uses(target)` returns exact
 documentation spelling ranges, including the member segment of a type-qualified
 field or method. These are source references, not AST expressions: `uses` still
 iterates program nodes. A `Target::Members` chain requires typing before its
-member tail can be navigated; the editor currently leaves that tail unresolved.
+member tail can be navigated.
+
+`Typed::documentation` records checked value-member links separately from
+executable decisions. Each `typed::DocumentationLink` retains the original
+bracketed `span`, per-tail `DocumentationMember { span, destination }` records,
+and separate `issues`. A destination is the actual provider's `(Origin, Span)`;
+field selection uses the inferred nominal owner, arguments and field index.
+Unresolved, rigid or derived meanings without a unique written provider retain
+`None` and a `DocumentationIssue`, rather than a guessed declaration. Earlier
+proven segments remain navigable when a later segment fails; the whole Markdown
+link resolves only when every tail is proven without issues.
+
+Queries reuse code's member selection and visibility in a disposable inference
+context and independently owned cache. They cannot add executable types,
+obligations, defaults, constructor dependencies or initialization. `Core` remains
+dependency-free and performs no I/O or evaluation.
 
 `resolve::resolve_declared_source(module, declarations, home)` resolves an
 admitted declaration AST in its actual `Origin::Prelude`, `Origin::Commands` or
@@ -74,6 +89,14 @@ per-lazy-group errors. Documentation links retain the declaration's namespace
 and type/impl `Self` scope; their errors stay separate. This operation performs
 no I/O or evaluation. Pass the actual namespace's AST rather than treating a
 declaration file as an ordinary script.
+
+`infer::infer_declared_documentation(declarations, home)` provides the same
+checked member-link records for an admitted prelude, command or Host namespace
+in its actual home. It returns no records for an absent or unsupported home.
+An implementation-local head without checked lexical type facts stays
+unresolved; documentation lookup does not pre-type unrelated lazy bodies to
+manufacture those facts. Checked main/file locals retain their exact schemes
+and binding sites.
 
 ## Editor presentation
 
@@ -87,3 +110,6 @@ before a link is emitted; stale selected-interface metadata cannot invent a
 destination. Unresolved links and literal Markdown remain readable. The legacy
 `Analysis::hover` String API remains available; the wire representation is
 Markdown with separately fenced Fipe code.
+`Analysis::definitions_at(host, offset)` includes checked documentation tails;
+`targets_at` retains resolver identities for references and head/alias rename.
+Field rename remains unsupported.

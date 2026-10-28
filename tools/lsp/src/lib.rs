@@ -1086,18 +1086,10 @@ impl Server {
         let Some((analysis, offset)) = self.at(position) else {
             return Value::Null;
         };
-        let targets = analysis.targets_at(offset);
-        if targets.is_empty() {
-            return Value::Null;
-        }
         let document = &position.text_document.uri;
-        let mut located: Vec<Located> = Vec::new();
-        for target in &targets {
-            for place in analysis.definition(&self.host, target) {
-                if !located.contains(&place) {
-                    located.push(place);
-                }
-            }
+        let located = analysis.definitions_at(&self.host, offset);
+        if located.is_empty() {
+            return Value::Null;
         }
         let locations: Vec<Location> = located
             .iter()

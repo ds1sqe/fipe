@@ -236,6 +236,14 @@ same alias provenance as code; source tools should include them in renames.
 `documentation_uses` reports documentation ranges without pretending they are
 program AST nodes. Link failures do not reject the program.
 
+`Typed` gains `documentation`, a vector of checked value-member link records
+with per-segment original spans, optional `(Origin, Span)` providers and separate
+issues. Struct literals using `..Typed::default()` need no change. Tools should
+consume these destinations instead of inferring providers from displayed types.
+`infer::infer_declared_documentation` checks admitted supplied namespaces in
+their actual home. LSP `Analysis::definitions_at` includes these member tails;
+resolver targets and head/alias rename identities retain their existing meaning.
+
 Qualified file-type paths now require their module binding. After
 `use library.Item`, write `Item`; after `use library as alias`, write
 `alias.Item`. Import `library` itself to use `library.Item`. Selected imports
