@@ -1,7 +1,7 @@
 (* Token grammar; continuation, adjacency, the binding rule, the case rule
    and the list newline rule are in syntax.md. `newlines` marks where a
    list admits line breaks. A quoted keyword is a token spelling, except
-   "where" and contextual "resource", which remain NAME tokens
+   contextual "where", "resource" and "as", which remain NAME tokens
    (01-lexical.md and the resource_modifier side condition below).
    INTEGER, FLOAT and STRING include a prefix or suffix; `b"…"` is a
    STRING with the prefix `b`. *)
@@ -15,8 +15,8 @@ newlines = { NEWLINE } ;
 item = import | type_item | impl_item ;
 declaration = NAME, ":", annotation ;
 import = "use", import_path, { import_path } ;
-import_path = import_name | NAME, ".", "[", import_name,
-              { ",", import_name }, [ "," ], "]" ;
+import_path = import_name | NAME, ".", "[", newlines, import_name,
+              { ",", newlines, import_name }, [ "," ], newlines, "]" ;
 import_name = NAME, [ "as", NAME ] ; (* alias is one segment; self requires a child segment *)
 type_item = "type", [ resource_modifier ], NAME, [ type_parameters ], [ type_body ] ;
 resource_modifier = "resource" ;
