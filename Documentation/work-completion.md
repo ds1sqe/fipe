@@ -22,9 +22,11 @@ resource identity. `Execution::run` refuses while a call is pending.
 The language surface is `app.work` (imported as `work`):
 
 ```fipe
-{ stream = work.stream "input"
-  operation = work.start_stream_read stream
-  work.wait operation }
+{
+    stream = work.stream "input"
+    operation = work.start_stream_read stream
+    work.wait operation
+}
 ```
 
 `file: String -> File`, `stream: String -> Stream`, `start_read: File -> Work`,
@@ -52,11 +54,13 @@ execution memory are separately scoped. Diagnostic attempt/delivery counters
 saturate; identity/accounting counters do not.
 
 `Context::reset(&mut Host)` preflights generations, invalidates observers and
-abandons their Machines before revoking resources. A returned WouldBlock has no
+abandons their Machines before revoking resources and returns bounded old logical
+statuses. Pending work reports Abandoned. A returned WouldBlock has no
 outstanding kernel access, so reset drops that stream job and stops attempts.
 A blocked File read remains owned. Retain `Host::retirement()` outside wrappers
 and call its `drive` until physical debt is zero, supplying FIFO peer progress
-when needed. Late old results are returned as retirement records, never cached
+when needed. Retirement records retain native cleanup handles, so failed cleanup
+can still be explicitly drained. Late old results are returned as records, never cached
 or delivered into the fresh context. Host drop applies the same logical
 abandonment; it does not interrupt a syscall. Close/revocation prevents future
 starts but preserves an already accepted read permit.

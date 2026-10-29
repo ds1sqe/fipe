@@ -598,6 +598,7 @@ fn wrapper_loss_retains_actual_worker_and_explicit_retirement_joins_once() {
     drop(c);
     drop(h);
     assert_eq!(retirement.physical(), 1);
+    assert_eq!(retirement.pending()[0].terminal, Some(Terminal::Abandoned));
     fifo.blocked();
     fifo.write(b"end");
     let mut records = vec![];
@@ -681,17 +682,36 @@ fn sequential_pending_requests_keep_original_source_and_distinct_tokens() {
     assert_eq!(h.drive().published, 1);
     let second = pending(execution.observe(&mut h, &first).unwrap());
     assert_eq!(h.physical(), 1);
-    assert_eq!(execution.observe(&mut h, &first).err(), Some(Refusal::Association));
-    assert_eq!(execution.run(&c, &mut h, &checked, None).err(), Some(Refusal::Busy));
+    assert_eq!(
+        execution.observe(&mut h, &first).err(),
+        Some(Refusal::Association)
+    );
+    assert_eq!(
+        execution.run(&c, &mut h, &checked, None).err(),
+        Some(Refusal::Busy)
+    );
     peer.write_all(b"def").unwrap();
     assert_eq!(h.drive().published, 1);
-    assert_eq!(value(execution.observe(&mut h, &second).unwrap()), Value::Tuple(std::rc::Rc::new(vec![Value::text("abc"), Value::text("def")])));
-    assert_eq!(execution.observe(&mut h, &second).err(), Some(Refusal::Association));
+    assert_eq!(
+        value(execution.observe(&mut h, &second).unwrap()),
+        Value::Tuple(std::rc::Rc::new(vec![
+            Value::text("abc"),
+            Value::text("def")
+        ]))
+    );
+    assert_eq!(
+        execution.observe(&mut h, &second).err(),
+        Some(Refusal::Association)
+    );
     let statuses = h.retirement().status();
     assert_eq!(statuses.len(), 2);
     assert_ne!(statuses[0].start.span, statuses[1].start.span);
     for status in statuses {
-        assert_eq!(&status.start.source[status.start.span.start..status.start.span.end], "work.start_stream_read s");
+        assert_eq!(
+            &status.start.source
+                [status.start.span.start..status.start.span.end],
+            "work.start_stream_read s"
+        );
         assert_eq!((status.publications, status.deliveries), (1, 1));
     }
 }
@@ -704,8 +724,14 @@ fn file_setup_refusal_is_source_located_and_restores_reserved_storage() {
     h.grant_start("a", true).unwrap();
     h.grant_observe(true);
     h.inject_setup_failure();
-    let f = fault(run(&mut c, &mut h, "work.start_read (work.file \"a\")").1, "Setup");
-    assert_eq!(&c.source()[f.span.start..f.span.end], "work.start_read (work.file \"a\")");
+    let f = fault(
+        run(&mut c, &mut h, "work.start_read (work.file \"a\")").1,
+        "Setup",
+    );
+    assert_eq!(
+        &c.source()[f.span.start..f.span.end],
+        "work.start_read (work.file \"a\")"
+    );
     assert_eq!(h.physical(), 0);
     let native = h.native_retirement("a").unwrap();
     assert_eq!(native.status().events, [Event::Open]);
@@ -713,8 +739,19 @@ fn file_setup_refusal_is_source_located_and_restores_reserved_storage() {
     assert_eq!(h.status(&w).unwrap().id, 1);
     complete(&mut h);
     let wait = c.prepare("work.wait").unwrap();
-    assert_eq!(value(c.execute(&mut h, &wait, Some(w)).unwrap().1), Value::text(""));
+    assert_eq!(
+        value(c.execute(&mut h, &wait, Some(w)).unwrap().1),
+        Value::text("")
+    );
     h.close("a").unwrap();
     assert_eq!(native.status().cleanup, Cleanup::Closed);
-    assert_eq!(native.status().events.iter().filter(|e| **e == Event::Start).count(), 1);
+    assert_eq!(
+        native
+            .status()
+            .events
+            .iter()
+            .filter(|e| **e == Event::Start)
+            .count(),
+        1
+    );
 }
