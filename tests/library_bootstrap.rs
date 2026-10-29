@@ -26,14 +26,16 @@ count: json.Value -> Result<Integer, json.ConversionError> = doc => {
     Ok entry = required "entry" doc
     result: Result<Integer, json.ConversionError> = {
         Ok value = required "count" entry
+        field: Vec<json.Step> = [json.Field "count"]
         json.integer i value | {
             Ok n => Ok n,
-            Err error => Err (json.ConversionError error.reason ([json.Field "count"] ++ error.path)),
+            Err error => Err (json.ConversionError error.reason (field ++ error.path)),
         }
     }
+    field: Vec<json.Step> = [json.Field "entry"]
     result | {
         Ok n => Ok n,
-        Err error => Err (json.ConversionError error.reason ([json.Field "entry"] ++ error.path)),
+        Err error => Err (json.ConversionError error.reason (field ++ error.path)),
     }
 }
 "#;
@@ -64,7 +66,11 @@ fn files(sources: &[Source<'_>]) -> Vec<(String, fipe::ast::Module)> {
         .unwrap()
 }
 
-fn run(source: &str, input: &str, modules: &[(String, fipe::ast::Module)]) -> Value {
+fn run(
+    source: &str,
+    input: &str,
+    modules: &[(String, fipe::ast::Module)],
+) -> Value {
     let module = parse(lex(source)).unwrap();
     let unit = check::check(
         &module,
@@ -83,15 +89,28 @@ fn run(source: &str, input: &str, modules: &[(String, fipe::ast::Module)]) -> Va
 }
 
 fn yes(body: &str, input: &str) {
-    let value = run(&format!("{CONVERTER}\ninput => {{\n{body}\n}}"), input, &files(SOURCES));
-    assert!(matches!(value, Value::Record(ref record) if record.constructor == 0 && record.fields.is_empty()), "{value:?}");
+    let value = run(
+        &format!("{CONVERTER}\ninput => {{\n{body}\n}}"),
+        input,
+        &files(SOURCES),
+    );
+    assert!(
+        matches!(value, Value::Record(ref record) if record.constructor == 0 && record.fields.is_empty()),
+        "{value:?}"
+    );
 }
 
 #[test]
 fn nested_unicode_and_exact_integer_transform_without_host() {
     let input = r#"{"base":"logs/../reports","entry":{"name":"r\u00e9sum\u00e9.json","count":9007199254740993}}"#;
-    let value = run(&format!("{CONVERTER}\n{TRANSFORM}"), input, &files(SOURCES));
-    assert_eq!(value, Value::text(r#"{"path":"reports/résumé.json","count":9007199254740994}"#));
+    let value =
+        run(&format!("{CONVERTER}\n{TRANSFORM}"), input, &files(SOURCES));
+    assert_eq!(
+        value,
+        Value::text(
+            r#"{"path":"reports/résumé.json","count":9007199254740994}"#
+        )
+    );
 }
 
 #[test]
@@ -100,29 +119,72 @@ fn explicit_nested_conversion_policy_and_absolute_join_refuse() {
         (r#"{"entry":{}}"#, "MissingField"),
         (r#"{"entry":{"count":"two"}}"#, "WrongType"),
     ] {
-        yes(&format!(r#"json.decode count p input | {{ Err (json.DecodeFailed error) => (error.reason, error.path) == (json.{reason}, [json.Field "entry", json.Field "count"]), _ => False }}"#), input);
+        yes(
+            &format!(
+                r#"expected: Vec<json.Step> = [json.Field "entry", json.Field "count"]
+json.decode count p input | {{ Err (json.DecodeFailed error) => (error.reason, error.path) == (json.{reason}, expected), _ => False }}"#
+            ),
+            input,
+        );
     }
-    yes(r#"json.decode count p input | { Err (json.DecodeFailed error) => (error.reason, error.path) == (json.MissingField, [json.Field "entry"]), _ => False }"#, "{}");
-    yes(r#"(path.join (path.Path "reports") (path.Path "/private")) == (Err path.AbsoluteRight)"#, "");
+    yes(
+        r#"expected: Vec<json.Step> = [json.Field "entry"]
+json.decode count p input | { Err (json.DecodeFailed error) => (error.reason, error.path) == (json.MissingField, expected), _ => False }"#,
+        "{}",
+    );
+    yes(
+        r#"(path.join (path.Path "reports") (path.Path "/private")) == (Err path.AbsoluteRight)"#,
+        "",
+    );
 }
 
 #[test]
 fn canonical_closures_and_independent_profiles() {
-    assert_eq!(SOURCES.iter().map(|source| (source.name, source.dependencies)).collect::<Vec<_>>(), [
-        ("std", &["std.path", "std.codec"][..]),
-        ("std.path", &[][..]),
-        ("std.codec", &["std.codec.json"][..]),
-        ("std.codec.json", &[][..]),
-    ]);
+    assert_eq!(
+        SOURCES
+            .iter()
+            .map(|source| (source.name, source.dependencies))
+            .collect::<Vec<_>>(),
+        [
+            ("std", &["std.path", "std.codec"][..]),
+            ("std.path", &[][..]),
+            ("std.codec", &["std.codec.json"][..]),
+            ("std.codec.json", &[][..]),
+        ]
+    );
     for (sources, expected, absent) in [
-        (SOURCES, vec!["std.path", "std.codec.json", "std.codec", "std"], None),
-        (library::path::SOURCES, vec!["std.path", "std"], Some("use std.codec")),
-        (library::json::SOURCES, vec!["std.codec.json", "std.codec", "std"], Some("use std.path")),
+        (
+            SOURCES,
+            vec!["std.path", "std.codec.json", "std.codec", "std"],
+            None,
+        ),
+        (
+            library::path::SOURCES,
+            vec!["std.path", "std"],
+            Some("use std.codec"),
+        ),
+        (
+            library::json::SOURCES,
+            vec!["std.codec.json", "std.codec", "std"],
+            Some("use std.path"),
+        ),
     ] {
         let modules = files(sources);
-        assert_eq!(modules.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            modules
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
         if let Some(source) = absent {
-            assert!(check::check(&parse(lex(source)).unwrap(), &Declarations::new(), &modules, check::Options::default()).is_err());
+            assert!(check::check(
+                &parse(lex(source)).unwrap(),
+                &Declarations::new(),
+                &modules,
+                check::Options::default()
+            )
+            .is_err());
         }
     }
 }
@@ -133,9 +195,15 @@ fn reexports_retain_original_nominal_and_callable_identity() {
     sources.push(Source {
         name: "bridge",
         text: "pub use std.path.Path\npub use std.path.text\npub use std.codec.json.Value\npub use std.codec.json.integer",
-        dependencies: &["std.path", "std.codec.json"],
+        dependencies: &["std"],
     });
-    let modules = library::prepare(&sources, &["std", "bridge"], &Declarations::new(), limits(&sources)).unwrap();
+    let modules = library::prepare(
+        &sources,
+        &["std", "bridge"],
+        &Declarations::new(),
+        limits(&sources),
+    )
+    .unwrap();
     let source = r#"
 use std.path
 use std.codec.json
@@ -150,17 +218,47 @@ input => {
 }
 "#;
     let value = run(source, "reports/résumé.json", &modules);
-    assert!(matches!(value, Value::Record(ref record) if record.constructor == 0 && record.fields.is_empty()), "{value:?}");
+    assert!(
+        matches!(value, Value::Record(ref record) if record.constructor == 0 && record.fields.is_empty()),
+        "{value:?}"
+    );
 }
 
 #[test]
 fn registration_refusals_happen_before_initialization() {
-    let prepare = |sources: &[Source<'_>], limits| library::prepare(sources, &["std"], &Declarations::new(), limits).unwrap_err();
-    assert_eq!(prepare(&SOURCES[..3], limits(SOURCES)), library::Error::Missing("std.codec.json".into()));
+    let prepare = |sources: &[Source<'_>], limits| {
+        library::prepare(sources, &["std"], &Declarations::new(), limits)
+            .unwrap_err()
+    };
+    assert_eq!(
+        prepare(&SOURCES[..3], limits(SOURCES)),
+        library::Error::Missing("std.codec.json".into())
+    );
     let naive = [library::path::SOURCES, library::json::SOURCES].concat();
-    assert_eq!(prepare(&naive, limits(&naive)), library::Error::Duplicate("std".into()));
+    assert_eq!(
+        prepare(&naive, limits(&naive)),
+        library::Error::Duplicate("std".into())
+    );
     let exact = limits(SOURCES);
-    assert_eq!(prepare(SOURCES, Limits { modules: exact.modules - 1, ..exact }), library::Error::ModuleLimit);
-    assert_eq!(prepare(SOURCES, Limits { source_bytes: exact.source_bytes - 1, ..exact }), library::Error::SourceByteLimit);
+    assert_eq!(
+        prepare(
+            SOURCES,
+            Limits {
+                modules: exact.modules - 1,
+                ..exact
+            }
+        ),
+        library::Error::ModuleLimit
+    );
+    assert_eq!(
+        prepare(
+            SOURCES,
+            Limits {
+                source_bytes: exact.source_bytes - 1,
+                ..exact
+            }
+        ),
+        library::Error::SourceByteLimit
+    );
     assert_eq!(files(SOURCES).len(), 4);
 }

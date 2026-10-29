@@ -17,7 +17,7 @@ pub const SOURCES: &[Source<'static>] = &[
 ];
 
 pub(super) const PATH: Source<'static> = Source {
-        name: "std.path",
-        text: include_str!("../../library/std/path.fipe"),
-        dependencies: &[],
-    };
+    name: "std.path",
+    text: include_str!("../../library/std/path.fipe"),
+    dependencies: &[],
+};
