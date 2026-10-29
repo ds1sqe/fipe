@@ -3599,10 +3599,7 @@ fn charge_arm(arm: &ast::Arm, meter: &mut Meter) -> Result<(), Error> {
     Ok(())
 }
 // Charge each arena/list slot before visiting it, plus copied bytes; duplicates count.
-fn charge_module(
-    module: &ast::Module,
-    meter: &mut Meter,
-) -> Result<(), Error> {
+fn charge_module(module: &ast::Module, meter: &mut Meter) -> Result<(), Error> {
     meter.nodes(module.comments.len())?;
     charge_doc(module.doc.as_ref(), meter)?;
     meter.work(module.expressions.len() as u64)?;
