@@ -7,7 +7,7 @@ use crate::{
     resolve::{self, Origin, Resolved, Target},
     token::Span,
     typed::{self, Selected},
-    types::{Obligation, Scheme, Type, TypeName, Var},
+    types::{Obligation, Type, TypeName, Var},
 };
 use alloc::{collections::{BTreeMap, BTreeSet}, rc::Rc, string::String, vec, vec::Vec};
 
@@ -50,6 +50,7 @@ pub(crate) fn check(declarations: &Declarations, files: &[(String, ast::Module)]
     let resolved = resolve::resolve(&empty, declarations, files).map_err(|e| invalid(0,e.first().map_or(Span::default(), |e| e.span)))?;
     let cache = FileCache::new();
     let mut sources = Vec::new();
+    let mut checked = Vec::new();
     for (module_index, (home, namespace)) in declarations.commands.iter().map(|n| (Origin::Commands,n))
         .chain(declarations.modules.iter().map(|n| (Origin::Host(n.name.clone()),n))).enumerate() {
         let module = &namespace.module;
@@ -64,8 +65,18 @@ pub(crate) fn check(declarations: &Declarations, files: &[(String, ast::Module)]
             if matches!(declaration.kind,Kind::Type { .. }) { continue; }
             meter.members(1)?;
             meter.work(1)?;
-            let callee = query.declared_value(&home,&declaration.name,declaration.span);
-            let Some(source) = callee.source_contract else { return Err(invalid(module_index,declaration.span)); };
+            let source = if matches!(declaration.kind,Kind::Binding {..}) {
+                query.declared_value(&home,&declaration.name,declaration.span).source_contract
+            } else {
+                let annotation = module.entries.iter().find_map(|entry| match entry {
+                    Entry::Item(ast::Item {kind:ItemKind::Declare {name,ty},..}) if super::last(name)==declaration.name=>Some(*ty),_=>None
+                }).ok_or_else(||invalid(module_index,declaration.span))?;
+                let mut vars=super::lower::Vars::new(super::lower::SelfKind::None);
+                let scope=query.scope(&home).ok_or_else(||invalid(module_index,declaration.span))?;
+                let (slots,result,self_spot)=query.signature(&scope,annotation,&mut vars);
+                query.original_signature(crate::admission::Member {origin:home.clone(),owner:None,name:declaration.name.clone(),declaration:declaration.span,claim:None,provider:true},&slots,&result,self_spot,&vars)
+            };
+            let Some(source) = source else { return Err(invalid(module_index,declaration.span)); };
             sources.push(source);
         }
         for entry in &module.entries {
@@ -86,10 +97,33 @@ pub(crate) fn check(declarations: &Declarations, files: &[(String, ast::Module)]
             }
         }
         if let Some(error) = query.state.errors.first() { return Err(invalid(module_index,error.span)); }
+        let (typed, errors)=query.finish();
+        if let Some(error)=errors.first(){return Err(invalid(module_index,error.span));}
+        let typed=Rc::new(typed);
+        let source_resolved=Rc::new(source_resolved);
+        for source in &sources {
+            if source.member.origin==home {
+                if let Some(body)=&source.body {
+                    checked.push(typed::DeclaredExpression {origin:home.clone(),value:body.value,resolved:Rc::clone(&source_resolved),typed:Rc::clone(&typed)});
+                }
+            }
+        }
     }
     // These are actual checked decisions produced while obtaining original
     // schemes; parsed defaults are kept parsed when the checker never used them.
-    let checked: Vec<_> = cache.expressions.borrow().values().cloned().collect();
+    checked.extend(cache.expressions.borrow().values().cloned());
+    for (stem,file) in cache.files.borrow().iter(){
+        let home=Origin::File(stem.clone());
+        if let Some((_,module))=files.iter().find(|(name,_)|name==stem){
+            for entry in &module.entries {
+                if let Entry::Line(id)=entry {
+                    if let ExprKind::Bind{value,..}=module.expressions[id.0].kind {
+                        checked.push(typed::DeclaredExpression{origin:home.clone(),value,resolved:Rc::clone(&file.resolved),typed:Rc::clone(&file.typed)});
+                    }
+                }
+            }
+        }
+    }
     let mut projections = Vec::new();
     for source in &sources {
         let mut projector = Projector::new(declarations,files,&sources,&checked,&mut meter);
