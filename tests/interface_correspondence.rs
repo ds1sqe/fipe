@@ -480,3 +480,64 @@ fn generic_supplied_resource_and_container_helper_code_is_selected() {
         "f",
     );
 }
+
+#[test]
+fn inclusive_module_member_limits_and_symbolic_omitted_owner() {
+    let declarations = host("pub ping: () -> ()");
+    let exact = Limits {
+        modules: 1,
+        members: 1,
+        ..Limits::default()
+    };
+    let required = Interface::check(&declarations, &[], exact).unwrap();
+    let target = Interface::check(&declarations, &[], exact).unwrap();
+    target.compatible(&required, &[0], exact).unwrap();
+    for limits in [
+        Limits {
+            modules: 0,
+            ..exact
+        },
+        Limits {
+            members: 0,
+            ..exact
+        },
+    ] {
+        assert!(matches!(
+            Interface::check(&declarations, &[], limits),
+            Err(Error::LimitExceeded { .. })
+        ));
+        assert!(matches!(
+            target.compatible(&required, &[0], limits),
+            Err(Error::LimitExceeded { .. })
+        ));
+    }
+    let bare =
+        "pub type resource Rd<T>\nimpl Rd {inspect: (self: Rd<a>) -> Integer}";
+    let original = interface(bare);
+    let owner = &original.members()[index(&original, "inspect")].member.owner;
+    assert!(
+        matches!(owner, Some(Type::Named { arguments, .. }) if arguments == &[Type::Var(Var(0))])
+    );
+    matches(bare, &bare.replace("Rd<T>", "Rd<U>"), "inspect");
+}
+#[test]
+fn overloaded_members_require_original_claim_and_shape() {
+    let required = interface(
+        "pub type resource R\nimpl R: From<Integer> {from: Integer -> Self}",
+    );
+    let target = interface("pub type resource R\nimpl R: From<String> {from: String -> Self}\nimpl R: From<Integer> {from: Integer -> Self}");
+    target
+        .compatible(&required, &[index(&required, "from")], Limits::default())
+        .unwrap();
+    let wrong = interface(
+        "pub type resource R\nimpl R: From<String> {from: String -> Self}",
+    );
+    assert!(matches!(
+        wrong.compatible(
+            &required,
+            &[index(&required, "from")],
+            Limits::default()
+        ),
+        Err(Error::MissingMember { .. })
+    ));
+}
