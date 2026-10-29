@@ -331,19 +331,51 @@ impl Namespace {
     }
 
     fn collect(&mut self, index: usize) -> Result<(), Error> {
-        let (types, values) = match &self.module.entries[index] {
-            Entry::Item(item) => item_names(&self.module, item),
-            Entry::Line(id) => {
-                (Vec::new(), alloc::vec![binding(&self.module, *id)?])
-            }
+        Self::collect_into(
+            &self.module,
+            index,
+            &mut self.types,
+            &mut self.values,
+        )
+    }
+
+    fn collect_into(
+        module: &Module,
+        index: usize,
+        type_table: &mut Vec<Declared>,
+        value_table: &mut Vec<Declared>,
+    ) -> Result<(), Error> {
+        let (types, values) = match &module.entries[index] {
+            Entry::Item(item) => item_names(module, item),
+            Entry::Line(id) => (Vec::new(), alloc::vec![binding(module, *id)?]),
         };
         for declared in types {
-            Self::push(&mut self.types, declared)?;
+            Self::push(type_table, declared)?;
         }
         for declared in values {
-            Self::push(&mut self.values, declared)?;
+            Self::push(value_table, declared)?;
         }
         Ok(())
+    }
+
+    // The fallible interface boundary checks tables before trusted checker use.
+    pub(crate) fn metadata_matches_source(&self) -> bool {
+        let mut types = Vec::new();
+        let mut values = Vec::new();
+        for index in 0..self.module.entries.len() {
+            if Self::collect_into(&self.module, index, &mut types, &mut values)
+                .is_err()
+            {
+                return false;
+            }
+        }
+        fn matches(expected: &mut [Declared], actual: &[Declared]) -> bool {
+            let mut actual: Vec<_> = actual.iter().collect();
+            expected.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+            actual.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+            expected.iter().eq(actual)
+        }
+        matches(&mut types, &self.types) && matches(&mut values, &self.values)
     }
 
     fn push(

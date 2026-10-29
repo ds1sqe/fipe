@@ -646,3 +646,240 @@ fn parsed_generic_arguments_retain_original_binder_positions() {
     );
     refuses(source, &source.replace("probe<a>", "probe<b>"), "keep");
 }
+
+#[test]
+fn public_namespace_metadata_must_match_its_source() {
+    use fipe::decl::Kind;
+    let original = host("pub x = 1\npub f: (n: Integer = x) -> Integer\npub g: String -> String\npub v: Integer\npub type R {pub x: Integer}");
+    let rejected = |d: &Declarations| {
+        assert!(matches!(
+            Interface::check(d, &[], Limits::default()),
+            Err(Error::InvalidContract { .. })
+        ));
+    };
+    let donor = host(&format!("pub a: {}Integer", "Integer -> ".repeat(20)));
+    let Kind::Function {
+        result: foreign, ..
+    } = donor.modules[0].values[0].kind
+    else {
+        panic!()
+    };
+    let mut d = original.clone();
+    d.modules[0].values[0].kind = Kind::Binding {
+        annotation: Some(foreign),
+    };
+    rejected(&d);
+    // Genuine in-range IDs from a different source declaration are not coherent.
+    let Kind::Function { result: wrong, .. } =
+        original.modules[0].values[2].kind
+    else {
+        panic!()
+    };
+    for replacement in [
+        Kind::Binding {
+            annotation: Some(wrong),
+        },
+        Kind::Value { ty: wrong },
+    ] {
+        let mut d = original.clone();
+        d.modules[0].values[0].kind = replacement;
+        rejected(&d);
+    }
+    for id in [foreign, wrong] {
+        let mut d = original.clone();
+        d.modules[0].values[3].kind = Kind::Value { ty: id };
+        rejected(&d);
+    }
+    let parsed = parse(lex("x = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9")).unwrap();
+    let fipe::ast::Entry::Line(default) = parsed.entries[0] else {
+        panic!()
+    };
+    for replacement in [Some(default), None] {
+        let mut d = original.clone();
+        let Kind::Function { spots, .. } = &mut d.modules[0].values[1].kind
+        else {
+            panic!()
+        };
+        spots[0].default = replacement;
+        rejected(&d);
+    }
+    for mutation in 0..8 {
+        let mut d = original.clone();
+        let f = &mut d.modules[0].values[1];
+        let Kind::Function {
+            constraints,
+            spots,
+            result,
+        } = &mut f.kind
+        else {
+            panic!()
+        };
+        match mutation {
+            0 => *result = foreign,
+            1 => *result = wrong,
+            2 => spots[0].ty = foreign,
+            3 => spots[0].ty = wrong,
+            4 => spots[0].default = None,
+            5 => spots[0].span.end += 1,
+            6 => spots[0].name = Some("other".into()),
+            _ => *constraints += 1,
+        }
+        rejected(&d);
+    }
+    for mutation in 0..9 {
+        let mut d = original.clone();
+        match mutation {
+            0 => d.modules[0].values[0].name = "other".into(),
+            1 => d.modules[0].values[0].public = false,
+            2 => {
+                let copy = d.modules[0].values[0].clone();
+                d.modules[0].values.push(copy);
+            }
+            3 => {
+                d.modules[0].values.pop();
+            }
+            _ => {
+                let Kind::Type {
+                    resource,
+                    parameters,
+                    opaque,
+                    constructors,
+                } = &mut d.modules[0].types[0].kind
+                else {
+                    panic!()
+                };
+                match mutation {
+                    4 => *resource = true,
+                    5 => *parameters += 1,
+                    6 => *opaque = true,
+                    7 => constructors.push("Other".into()),
+                    _ => constructors[0] = "Other".into(),
+                }
+            }
+        }
+        rejected(&d);
+    }
+    let mut d = original.clone();
+    d.prelude.values[0].name = "forged".into();
+    rejected(&d);
+    let mut d = original.clone();
+    d.commands("pub f: Integer -> Integer").unwrap();
+    d.commands.as_mut().unwrap().values[0].public = false;
+    rejected(&d);
+    let mut d = original.clone();
+    d.modules[0].values.reverse();
+    d.modules[0].types.reverse();
+    Interface::check(&d, &[], Limits::default()).unwrap();
+}
+
+#[test]
+fn public_nested_edges_are_charged_before_traversal() {
+    use fipe::{
+        ast::{Entry, ItemKind},
+        decl::Kind,
+    };
+    let original = host("pub type Small: Integer where self < 10");
+    let mut low = 0;
+    let mut high = Limits::default().work;
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match Interface::check(
+            &original,
+            &[],
+            Limits {
+                work: middle,
+                ..Limits::default()
+            },
+        ) {
+            Ok(_) => high = middle,
+            Err(Error::LimitExceeded { bound: Bound::Work }) => {
+                low = middle + 1
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert!(Interface::check(
+        &original,
+        &[],
+        Limits {
+            work: low,
+            ..Limits::default()
+        }
+    )
+    .is_ok());
+    assert!(matches!(
+        Interface::check(
+            &original,
+            &[],
+            Limits {
+                work: low - 1,
+                ..Limits::default()
+            }
+        ),
+        Err(Error::LimitExceeded { bound: Bound::Work })
+    ));
+    let mut d = original.clone();
+    let Entry::Item(item) = &mut d.modules[0].module.entries[0] else {
+        panic!()
+    };
+    let ItemKind::Type { limits, .. } = &mut item.kind else {
+        panic!()
+    };
+    limits.resize(100_000, limits[0].clone());
+    assert!(matches!(
+        Interface::check(
+            &d,
+            &[],
+            Limits {
+                work: low,
+                ..Limits::default()
+            }
+        ),
+        Err(Error::LimitExceeded { bound: Bound::Work })
+    ));
+    let mut d = host("pub f: (n: Integer = 1) -> Integer");
+    let Kind::Function { spots, .. } = &mut d.modules[0].values[0].kind else {
+        panic!()
+    };
+    spots.resize(100_000, spots[0].clone());
+    assert!(matches!(
+        Interface::check(
+            &d,
+            &[],
+            Limits {
+                work: low,
+                ..Limits::default()
+            }
+        ),
+        Err(Error::LimitExceeded { bound: Bound::Work })
+    ));
+    let mut d = original;
+    let Entry::Item(item) = &mut d.modules[0].module.entries[0] else {
+        panic!()
+    };
+    let ItemKind::Type { parameters, .. } = &mut item.kind else {
+        panic!()
+    };
+    let donor = host("pub type Box<T> {pub x: T}");
+    let Entry::Item(item) = &donor.modules[0].module.entries[0] else {
+        panic!()
+    };
+    let ItemKind::Type {
+        parameters: seed, ..
+    } = &item.kind
+    else {
+        panic!()
+    };
+    parameters.resize(100_000, seed[0].clone());
+    assert!(matches!(
+        Interface::check(
+            &d,
+            &[],
+            Limits {
+                work: low,
+                ..Limits::default()
+            }
+        ),
+        Err(Error::LimitExceeded { bound: Bound::Work })
+    ));
+}

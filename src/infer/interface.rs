@@ -128,6 +128,24 @@ pub(crate) fn check(
     {
         validate(module, index, &mut meter)?;
     }
+    for (index, namespace) in core::iter::once(&declarations.prelude)
+        .chain(declarations.commands.iter())
+        .chain(declarations.modules.iter())
+        .enumerate()
+    {
+        charge_metadata(namespace, &mut meter)?;
+        if !namespace.metadata_matches_source() {
+            return Err(invalid(index, namespace.module.span));
+        }
+    }
+    if declarations.prelude.name != "prelude"
+        || declarations
+            .commands
+            .as_ref()
+            .is_some_and(|n| n.name != "commands")
+    {
+        return Err(invalid(0, declarations.prelude.module.span));
+    }
     let mut homes = BTreeSet::new();
     for namespace in &declarations.modules {
         meter.work(namespace.name.len() as u64)?;
@@ -480,16 +498,16 @@ fn validate(
     index: usize,
     meter: &mut Meter,
 ) -> Result<(), Error> {
-    charge_strings(module, meter)?;
-    if !module.malformed.is_empty() || !module.errors.is_empty() {
-        return Err(invalid(index, module.span));
-    }
     meter.nodes(
         module.expressions.len()
             + module.patterns.len()
             + module.types.len()
             + module.entries.len(),
     )?;
+    charge_module(module, meter)?;
+    if !module.malformed.is_empty() || !module.errors.is_empty() {
+        return Err(invalid(index, module.span));
+    }
     meter.work(module.span.end as u64)?;
     let expr = |id: ExprId| {
         module
@@ -509,12 +527,14 @@ fn validate(
             .map(|_| ())
             .ok_or_else(|| invalid(index, module.span))
     };
+    meter.work(module.expressions.len() as u64)?;
     for expression in &module.expressions {
         match &expression.kind {
             ExprKind::Group(ids)
             | ExprKind::Block(ids)
             | ExprKind::Tuple(ids)
             | ExprKind::List(ids) => {
+                meter.work(ids.len() as u64)?;
                 for id in ids {
                     expr(*id)?;
                 }
@@ -525,11 +545,13 @@ fn validate(
                 expr(*id)?;
             }
             ExprKind::Instance { arguments, .. } => {
+                meter.work(arguments.len() as u64)?;
                 for id in arguments {
                     ty(*id)?;
                 }
             }
             ExprKind::Record { fields, .. } => {
+                meter.work(fields.len() as u64)?;
                 for field in fields {
                     expr(field.value)?;
                 }
@@ -538,6 +560,7 @@ fn validate(
                 callee, arguments, ..
             } => {
                 expr(*callee)?;
+                meter.work(arguments.len() as u64)?;
                 for arg in arguments {
                     match arg.kind {
                         ast::ArgumentKind::Positional(id)
@@ -584,7 +607,9 @@ fn validate(
                 }
             }
             ExprKind::Arms(arms) => {
+                meter.work(arms.len() as u64)?;
                 for arm in arms {
+                    meter.work(arm.patterns.len() as u64)?;
                     for id in &arm.patterns {
                         pattern(*id)?;
                     }
@@ -597,12 +622,14 @@ fn validate(
             _ => {}
         }
     }
+    meter.work(module.patterns.len() as u64)?;
     for p in &module.patterns {
         match &p.kind {
             PatternKind::Constructor { payload, .. }
             | PatternKind::Group(payload) => pattern(*payload)?,
             PatternKind::Default { value, .. } => expr(*value)?,
             PatternKind::Tuple(ids) | PatternKind::List(ids) => {
+                meter.work(ids.len() as u64)?;
                 for id in ids {
                     pattern(*id)?;
                 }
@@ -611,6 +638,7 @@ fn validate(
                 payload: Some(id), ..
             } => pattern(*id)?,
             PatternKind::Record { fields, .. } => {
+                meter.work(fields.len() as u64)?;
                 for field in fields {
                     if let Some(id) = field.pattern {
                         pattern(id)?;
@@ -620,6 +648,7 @@ fn validate(
             _ => {}
         }
     }
+    meter.work(module.types.len() as u64)?;
     for t in &module.types {
         match &t.kind {
             TypeKind::Named { arguments, .. }
@@ -627,6 +656,7 @@ fn validate(
             | TypeKind::Tuple(arguments)
             | TypeKind::Both(arguments)
             | TypeKind::Either(arguments) => {
+                meter.work(arguments.len() as u64)?;
                 for id in arguments {
                     ty(*id)?;
                 }
@@ -645,6 +675,7 @@ fn validate(
                 ty: id,
             } => {
                 ty(*id)?;
+                meter.work(constraints.len() as u64)?;
                 for c in constraints {
                     match c.kind {
                         ast::ConstraintKind::Named { class, .. } => ty(class)?,
@@ -663,11 +694,13 @@ fn validate(
             _ => {}
         }
     }
+    meter.work(module.entries.len() as u64)?;
     for entry in &module.entries {
         match entry {
             Entry::Line(id) => expr(*id)?,
             Entry::Item(item) => match &item.kind {
                 ItemKind::Use { names } => {
+                    meter.work(names.len() as u64)?;
                     for name in names {
                         if name.segments.is_empty()
                             || name.parts.len() != name.segments.len()
@@ -684,6 +717,7 @@ fn validate(
                     limits,
                     ..
                 } => {
+                    meter.work(parameters.len() as u64)?;
                     for p in parameters {
                         if let Some(id) = p.bound {
                             ty(id)?;
@@ -695,6 +729,7 @@ fn validate(
                     if let Some(id) = base {
                         ty(*id)?;
                     }
+                    meter.work(members.as_ref().map_or(0, Vec::len) as u64)?;
                     for member in members.iter().flatten() {
                         match member {
                             ast::Member::Field(field) => {
@@ -704,6 +739,7 @@ fn validate(
                                 }
                             }
                             ast::Member::Constructor { fields, .. } => {
+                                meter.work(fields.len() as u64)?;
                                 for field in fields {
                                     ty(field.ty)?;
                                     if let Some(id) = field.default {
@@ -713,6 +749,7 @@ fn validate(
                             }
                         }
                     }
+                    meter.work(limits.len() as u64)?;
                     for limit in limits {
                         match limit {
                             ast::Limit::Test(id) => expr(*id)?,
@@ -729,6 +766,7 @@ fn validate(
                     if let Some(id) = claim {
                         ty(*id)?;
                     }
+                    meter.work(members.len() as u64)?;
                     for member in members {
                         match member {
                             ast::ImplMember::Named {
@@ -744,6 +782,7 @@ fn validate(
                                 }
                             }
                             ast::ImplMember::Constructor { arm, .. } => {
+                                meter.work(arm.patterns.len() as u64)?;
                                 for id in &arm.patterns {
                                     pattern(*id)?;
                                 }
@@ -1068,7 +1107,7 @@ impl<'a> Projector<'a> {
         let module = self
             .module(origin)
             .ok_or_else(|| invalid(0, Span::default()))?;
-        charge_strings(module, self.meter)?;
+        charge_module(module, self.meter)?;
         let module = Rc::new(module.clone());
         self.arenas.insert(origin.clone(), Rc::clone(&module));
         Ok(module)
@@ -2011,7 +2050,7 @@ impl<'a> Projector<'a> {
         site: Span,
     ) -> Result<Rc<SourceContract>, Error> {
         let module = self.module(origin).ok_or_else(|| invalid(0, site))?;
-        charge_strings(module, self.meter)?;
+        charge_module(module, self.meter)?;
         self.meter.work(
             (module.expressions.len()
                 + module.patterns.len()
@@ -3478,7 +3517,56 @@ fn obligation_cost(obligation: &Obligation) -> u64 {
     }
 }
 
+fn charge_metadata(
+    namespace: &crate::decl::Namespace,
+    meter: &mut Meter,
+) -> Result<(), Error> {
+    meter.work(namespace.name.len() as u64)?;
+    // Collection checks duplicate names quadratically; precharge before rebuilding.
+    let entries = namespace.module.entries.len() as u64;
+    let width = entries
+        .checked_add(namespace.module.types.len() as u64)
+        .and_then(|n| n.checked_add(namespace.module.patterns.len() as u64))
+        .and_then(|n| n.checked_add(1));
+    let cost = width.and_then(|n| entries.checked_mul(n)).ok_or(
+        Error::LimitExceeded {
+            bound: crate::admission::Bound::Work,
+        },
+    )?;
+    meter.work(cost)?;
+    for table in [&namespace.types, &namespace.values] {
+        let count = table.len() as u64;
+        meter.work(count.checked_mul(count).ok_or(
+            Error::LimitExceeded {
+                bound: crate::admission::Bound::Work,
+            },
+        )?)?;
+        for declaration in table {
+            meter.work(declaration.name.len() as u64)?;
+            match &declaration.kind {
+                Kind::Type { constructors, .. } => {
+                    meter.work(constructors.len() as u64)?;
+                    for name in constructors {
+                        meter.work(name.len() as u64)?;
+                    }
+                }
+                Kind::Function { spots, .. } => {
+                    meter.work(spots.len() as u64)?;
+                    for spot in spots {
+                        meter
+                            .work(spot.name.as_ref().map_or(0, String::len)
+                                as u64)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 fn charge_name(name: &ast::Name, meter: &mut Meter) -> Result<(), Error> {
+    meter.work(name.segments.len() as u64)?;
     for part in &name.segments {
         meter.work(part.len() as u64 + 1)?;
     }
@@ -3499,6 +3587,8 @@ fn charge_field(field: &ast::Field, meter: &mut Meter) -> Result<(), Error> {
     charge_doc(field.doc.as_ref(), meter)
 }
 fn charge_arm(arm: &ast::Arm, meter: &mut Meter) -> Result<(), Error> {
+    meter.work(arm.patterns.len() as u64)?;
+    meter.work(arm.documentation.len() as u64)?;
     for doc in &arm.documentation {
         charge_doc(Some(&doc.text), meter)?;
         if let crate::documentation::ParameterTarget::Named(name) = &doc.target
@@ -3508,21 +3598,33 @@ fn charge_arm(arm: &ast::Arm, meter: &mut Meter) -> Result<(), Error> {
     }
     Ok(())
 }
-fn charge_strings(
+// Charge each arena/list slot before visiting it, plus copied bytes; duplicates count.
+fn charge_module(
     module: &ast::Module,
     meter: &mut Meter,
 ) -> Result<(), Error> {
     meter.nodes(module.comments.len())?;
     charge_doc(module.doc.as_ref(), meter)?;
+    meter.work(module.expressions.len() as u64)?;
     for expr in &module.expressions {
         match &expr.kind {
+            ExprKind::Group(ids)
+            | ExprKind::Block(ids)
+            | ExprKind::Tuple(ids)
+            | ExprKind::List(ids) => {
+                meter.work(ids.len() as u64)?;
+            }
+            ExprKind::Instance { name, arguments } => {
+                meter.work(arguments.len() as u64)?;
+                charge_name(name, meter)?;
+            }
             ExprKind::Literal(literal) => meter.work(literal_cost(literal))?,
             ExprKind::Name(name)
             | ExprKind::Selector(name)
-            | ExprKind::Instance { name, .. }
             | ExprKind::With { key: name, .. } => charge_name(name, meter)?,
             ExprKind::Record { name, fields } => {
                 charge_name(name, meter)?;
+                meter.work(fields.len() as u64)?;
                 for field in fields {
                     charge_name(&field.name, meter)?;
                 }
@@ -3532,6 +3634,7 @@ fn charge_strings(
                 meter.work(text.len() as u64)?
             }
             ExprKind::Call { arguments, .. } => {
+                meter.work(arguments.len() as u64)?;
                 for arg in arguments {
                     if let ast::ArgumentKind::Flag { name, .. } = &arg.kind {
                         meter.work(name.len() as u64)?;
@@ -3540,6 +3643,7 @@ fn charge_strings(
             }
             ExprKind::Bind { doc, .. } => charge_doc(doc.as_ref(), meter)?,
             ExprKind::Arms(arms) => {
+                meter.work(arms.len() as u64)?;
                 for arm in arms {
                     charge_arm(arm, meter)?;
                 }
@@ -3547,8 +3651,12 @@ fn charge_strings(
             _ => {}
         }
     }
+    meter.work(module.patterns.len() as u64)?;
     for pattern in &module.patterns {
         match &pattern.kind {
+            PatternKind::Tuple(ids) | PatternKind::List(ids) => {
+                meter.work(ids.len() as u64)?;
+            }
             PatternKind::Name(name)
             | PatternKind::Constructor { name, .. }
             | PatternKind::Default { name, .. } => charge_name(name, meter)?,
@@ -3557,6 +3665,7 @@ fn charge_strings(
             }
             PatternKind::Record { name, fields, .. } => {
                 charge_name(name, meter)?;
+                meter.work(fields.len() as u64)?;
                 for field in fields {
                     charge_name(&field.name, meter)?;
                 }
@@ -3564,15 +3673,25 @@ fn charge_strings(
             _ => {}
         }
     }
+    meter.work(module.types.len() as u64)?;
     for ty in &module.types {
         match &ty.kind {
-            TypeKind::Named { name, .. } | TypeKind::Labeled { name, .. } => {
-                charge_name(name, meter)?
+            TypeKind::Sum(ids)
+            | TypeKind::Tuple(ids)
+            | TypeKind::Both(ids)
+            | TypeKind::Either(ids) => {
+                meter.work(ids.len() as u64)?;
             }
+            TypeKind::Named { name, arguments } => {
+                meter.work(arguments.len() as u64)?;
+                charge_name(name, meter)?;
+            }
+            TypeKind::Labeled { name, .. } => charge_name(name, meter)?,
             TypeKind::Number(number) => {
                 meter.work(number.bit_length() as u64)?
             }
             TypeKind::Qualified { constraints, .. } => {
+                meter.work(constraints.len() as u64)?;
                 for constraint in constraints {
                     match &constraint.kind {
                         ast::ConstraintKind::Named { variable, .. } => {
@@ -3587,12 +3706,16 @@ fn charge_strings(
             _ => {}
         }
     }
+    meter.work(module.entries.len() as u64)?;
     for entry in &module.entries {
         if let Entry::Item(item) = entry {
             charge_doc(item.doc.as_ref(), meter)?;
             match &item.kind {
                 ItemKind::Use { names } => {
+                    meter.work(names.len() as u64)?;
                     for name in names {
+                        meter.work(name.parts.len() as u64)?;
+                        meter.work(name.segments.len() as u64)?;
                         for part in &name.segments {
                             meter.work(part.len() as u64)?;
                         }
@@ -3610,9 +3733,11 @@ fn charge_strings(
                     ..
                 } => {
                     charge_name(name, meter)?;
+                    meter.work(parameters.len() as u64)?;
                     for p in parameters {
                         charge_name(&p.name, meter)?;
                     }
+                    meter.work(members.as_ref().map_or(0, Vec::len) as u64)?;
                     for member in members.iter().flatten() {
                         match member {
                             ast::Member::Field(field) => {
@@ -3626,12 +3751,14 @@ fn charge_strings(
                             } => {
                                 charge_name(name, meter)?;
                                 charge_doc(doc.as_ref(), meter)?;
+                                meter.work(fields.len() as u64)?;
                                 for field in fields {
                                     charge_field(field, meter)?;
                                 }
                             }
                         }
                     }
+                    meter.work(limits.len() as u64)?;
                     for limit in limits {
                         if let ast::Limit::Member { name, .. } = limit {
                             charge_name(name, meter)?;
@@ -3639,6 +3766,7 @@ fn charge_strings(
                     }
                 }
                 ItemKind::Impl { members, .. } => {
+                    meter.work(members.len() as u64)?;
                     for member in members {
                         match member {
                             ast::ImplMember::Named { name, doc, .. } => {
