@@ -1086,6 +1086,12 @@ impl<'a> Projector<'a> {
         let old_locals = core::mem::take(&mut self.locals);
         let old_variables = core::mem::take(&mut self.variables);
         let old_rigids = core::mem::take(&mut self.rigids);
+        let source = SourceExpression {
+            origin: home.clone(),
+            module: self.arena(home)?,
+            value: expression.value,
+        };
+        self.rigids = self.code_binders(&source)?.0;
         for (_, site) in code_scope(module, expression.value).0 {
             let index = self.locals.len();
             self.locals.insert(site, index);
@@ -1151,7 +1157,11 @@ impl<'a> Projector<'a> {
                 &cache,
             );
             query.capture_contracts = false;
-            return Ok(query.source_binders(contract));
+            let binders = query.source_binders(contract);
+            if let Some(error) = query.state.errors.first() {
+                return Err(invalid(0, error.span));
+            }
+            return Ok(binders);
         }
         for named in &self.named_contexts {
             let relevant = named.predicates.iter().any(|p| p.origin == source.origin && p.value == source.value)
