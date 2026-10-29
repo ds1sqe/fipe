@@ -5,12 +5,15 @@ pub type Heap<T> {
     limits: Limits
 }
 pub empty:
-    Limits ->                                                                    Heap<a> =
+    Limits ->                                                                              Heap<a> =
     limits =>
     Heap [] limits
-pub peek: Heap<a> -> Result<Maybe<a>, Error> = heap => Ok (first heap.items)
+pub peek:
+    Heap<a> ->                                                             Result<Maybe<a>, Error> =
+    heap =>
+    Ok (first heap.items)
 pub pop:
-    Heap<a> ->                                           Result<Maybe<a * Heap<a>>, Error> =
+    Heap<a> ->                                                   Result<Maybe<a * Heap<a>>, Error> =
     heap => {
     n = len heap.items
     if n == 0 {

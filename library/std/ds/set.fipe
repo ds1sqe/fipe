@@ -5,7 +5,7 @@ pub type Set<T> {
     limits: Limits
 }
 pub empty:
-    Limits ->                                                                     Set<a> =
+    Limits ->                                                                               Set<a> =
     limits =>
     Set [] limits
 
