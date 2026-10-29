@@ -167,4 +167,4 @@ select: Eq a => Set<a> -> Set<a> -> Bool -> Result<Set<a>, Error> = left right m
 pub intersection: Eq a => Set<a> -> Set<a> -> Result<Set<a>, Error> = left right =>
     select left right --matching
 pub difference: Eq a => Set<a> -> Set<a> -> Result<Set<a>, Error> = left right =>
-    select left right --no-matching
+    select left right --matching=False
