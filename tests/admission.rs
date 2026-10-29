@@ -278,8 +278,26 @@ fn queued_written_defaults_keep_checked_code_dependencies() {
     assert!(!build.member.provider);
     assert_eq!(build.scheme.variables, [Var(0)]);
     let module = &build.body.as_ref().unwrap().module;
-    assert!(module.expressions.iter().any(|expression| matches!(&expression.kind, ExprKind::Name(name) if name.segments == ["helper"])));
-    assert!(requirements.checked_expressions().iter().any(|expression| expression.typed.selected.values().any(|selected| matches!(selected, fipe::typed::Selected::Value { origin: Origin::Host(name), .. } if name == "host"))));
+    let helper_site = module
+        .entries
+        .iter()
+        .find_map(|entry| {
+            let fipe::ast::Entry::Line(value) = entry else {
+                return None;
+            };
+            let ExprKind::Bind { pattern, .. } = &module.expr(*value)?.kind
+            else {
+                return None;
+            };
+            let fipe::ast::PatternKind::Name(name) =
+                &module.pattern(*pattern)?.kind
+            else {
+                return None;
+            };
+            (name.segments == ["helper"]).then_some(name.span)
+        })
+        .expect("original helper body remains in source owner");
+    assert!(requirements.checked_expressions().iter().any(|expression| expression.typed.selected.values().any(|selected| matches!(selected, fipe::typed::Selected::Value { site, .. } if *site == helper_site))));
 }
 
 #[test]
