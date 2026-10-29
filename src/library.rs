@@ -1,5 +1,6 @@
 //! Bounded, in-memory source module preparation without initialization or I/O.
 
+pub mod json;
 pub mod path;
 
 use crate::{

@@ -328,3 +328,79 @@ Passing a portable Path to a future filesystem adapter still requires that
 adapter's explicit flavor support and current permission. These bounds do not
 promise constant allocation, a hardware port, or that the compiler/VM fits a
 particular embedded heap.
+
+## Portable JSON from supplied text
+
+The `fipe::library::json::SOURCES` bundle contains the `std` and `std.codec`
+facades and the ordinary `std.codec.json` implementation. Prepare it with the
+`std` root, empty application declarations and enough source-byte allowance; it
+has no path, filesystem, Standard, network or C FFI dependency.
+
+```fipe
+use std.codec.json
+limits = json.ParseLimits 4096 32 1024 1000000
+json.parse limits "{\"count\":2}"
+```
+
+The result is `Ok (json.Object [("count", json.Number "2")])`. Documents need no
+schema merely to inspect them: `Value` has `Null`, `Boolean`, `Number`, `Text`,
+`Array` and ordered `Object` alternatives. `get key document` returns
+`Ok Nothing` for a missing key, `Ok (Just Null)` for a present null, and a typed
+conversion error for the wrong container or duplicate object keys. No lookup
+loads external data.
+
+`Number` retains the exact JSON numeric spelling; document equality compares
+that spelling, so use checked numeric conversion for numerical comparisons. `integer` validates a manually
+constructed number and converts integral decimal/exponent values exactly,
+including values beyond i64; fractions refuse rather than round through a float.
+Its `IntegerLimits digits work` bounds expanded decimal digits before allocation.
+Zero requires one digit and does not expand a large exponent. Invalid manual
+numbers also refuse during encoding; a public data constructor is not a bypass.
+
+Explicit checked converters provide typed `decode` and `encode` without
+reflection or an implicit schema:
+
+```fipe
+use std.codec.json
+parse_limits = json.ParseLimits 4096 32 1024 1000000
+integer_limits = json.IntegerLimits 128 1000000
+encode_limits = json.EncodeLimits 4096 32 1024 1000000
+json.decode (json.integer integer_limits) parse_limits "9007199254740993"
+json.encode (n => Ok (json.Number (show n))) encode_limits 42
+```
+
+These return `Ok 9007199254740993` and `Ok "42"`. The conversion functions are
+explicit application code: their effects and work belong to the caller.
+`DecodeError` separates parse failures from conversion failures. `EncodeError`
+preserves a converter's `ConversionError` in its `conversion` field; encoding
+failures carry their own reason and field/index path. Explicit converters may
+report `MissingField`, `UnknownField` or `InvalidValue` without an automatic
+unknown-field policy. A field decoder prefixes its own field/index context to
+a nested conversion error; `integer` itself reports a root conversion path.
+
+Parsing follows [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html), with an
+explicit stricter profile: duplicate keys, BOM and unpaired surrogate escapes
+refuse. Only JSON whitespace is accepted; the whole input must be one complete
+value. Parse errors include a byte offset and 1-based line/Unicode-scalar column.
+The encoder preserves object order and numeric spelling, emits no insignificant
+whitespace, leaves non-ASCII UTF-8 intact, and uses lowercase `\u00xx` escapes
+for control characters. It validates and measures the complete document before
+rendering, including hand-built values and duplicate keys.
+
+`ParseLimits` bounds `input_bytes`, `depth`, `nodes` and logical `work`;
+`EncodeLimits` bounds `output_bytes`, `depth`, `nodes` and `work`. Bounds are
+inclusive. The root has depth one; every value and object key counts as a node.
+Parsing charges byte visits, key comparisons and immutable buffer copies before
+the work. Parsing, number validation and quote measurement conservatively charge
+four units per Unicode scalar before creating each UTF-8 byte vector. Scalar
+ingress validation is a separately bounded scan; these units are not exact CPU
+accounting or hard preemption. Encoding measures first and reserves `8 * measured_output_bytes * (measured_nodes + 1)`
+work units for nested rendering copies; VM fuel remains a separate limit.
+`IntegerLimits` additionally charges digit scanning/copying, zero expansion and
+a conservative quadratic bound before parsing an expanded integer.
+
+Input validation checks scalar length before expanding UTF-8 bytes, then checks
+the exact byte count. This temporary vector can contain up to four times the
+input-byte limit in runtime byte values. Structural/work bounds constrain copies;
+they are not an exact allocator-byte ceiling or a throughput promise. No partial
+document or successful partial output is returned on refusal.

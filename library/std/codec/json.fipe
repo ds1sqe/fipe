@@ -1,0 +1,1200 @@
+## Bounded JSON documents, independent of filesystem, networking and Host calls.
+pub type Value: Eq {
+    Null,
+    Boolean(value: Bool),
+    Number(lexeme: String),
+    Text(value: String),
+    Array(values: Vec<Value>),
+    Object(entries: Vec<String * Value>),
+}
+pub type Reason: Eq {
+    Syntax, InvalidEscape, InvalidSurrogate, InvalidNumber, DuplicateKey,
+    InputLimit, OutputLimit, DepthLimit, NodeLimit, WorkLimit, WrongType,
+    NonIntegral, DigitLimit, MissingField, UnknownField, InvalidValue,
+}
+pub type Step: Eq { Field(name: String), Index(index: Natural) }
+pub type ParseLimits {
+    pub input_bytes: Natural,
+    pub depth:       Natural,
+    pub nodes:       Natural,
+    pub work:        Natural
+}
+pub type EncodeLimits {
+    pub output_bytes: Natural,
+    pub depth:        Natural,
+    pub nodes:        Natural,
+    pub work:         Natural
+}
+pub type IntegerLimits {
+    pub digits: Natural,
+    pub work:   Natural
+}
+pub type ParseError: Eq {
+    pub reason:  Reason,
+    pub offset: Natural,
+    pub line:   Natural,
+    pub column: Natural
+}
+pub type ConversionError: Eq {
+    pub reason:    Reason,
+    pub path:   Vec<Step>
+}
+pub type EncodeError: Eq {
+    pub reason:                     Reason,
+    pub path:                    Vec<Step>,
+    pub conversion: Maybe<ConversionError>
+}
+pub type DecodeError: Eq { ParseFailed(error: ParseError), DecodeFailed(error: ConversionError) }
+type Failure {
+    reason:  Reason,
+    offset: Natural
+}
+type State {
+    input:     Vec<U8>,
+    pos:       Natural,
+    work:      Natural,
+    nodes:     Natural,
+    max_depth: Natural,
+    max_nodes: Natural
+}
+byte:
+    Natural ->                                 Vec<U8> ->                                 Integer =
+    i                                          bs =>
+    nth i bs
+        | { Just b =>
+            b, _ =>
+            -1 }
+one_byte:
+    U8 ->                                                                                  Vec<U8> =
+    b =>
+    [b]
+peek:
+    State ->                                                                               Integer =
+    s =>
+    byte s.pos s.input
+move:
+    Natural ->                                   State ->                                   State =
+    n                                            s =>
+    State s.input (s.pos + n) s.work s.nodes s.max_depth s.max_nodes
+spend:
+    Natural ->                           State ->                           Result<State, Failure> =
+    n                                    s => {
+    if n > s.work {
+        Err (Failure WorkLimit s.pos)
+    }
+    else {
+        Ok (State s.input s.pos (s.work - n) s.nodes s.max_depth s.max_nodes)
+    }
+}
+node:
+    State ->                                                                Result<State, Failure> =
+    s => {
+    if s.nodes >= s.max_nodes {
+        Err (Failure NodeLimit s.pos)
+    }
+    else {
+        Ok (State s.input s.pos s.work (s.nodes + 1) s.max_depth s.max_nodes)
+    }
+}
+digit:
+    Integer ->                                                                                Bool =
+    b =>
+    if b >= 48 {
+        b <= 57
+    } else {
+        False
+    }
+nonzero:
+    Integer ->                                                                                Bool =
+    b =>
+    if b >= 49 {
+        b <= 57
+    } else {
+        False
+    }
+white:
+    Integer ->                                                                                Bool =
+    b =>
+    if b == 32 {
+        True
+    } else if b == 9 {
+        True
+    } else if b == 10 {
+        True
+    } else {
+        b == 13
+    }
+space:
+    State ->                                                                Result<State, Failure> =
+    s => {
+    Ok s = spend 1 s
+    if white (peek s) {
+        space (move 1 s)
+    } else {
+        Ok s
+    }
+}
+expect:
+    Integer ->                           State ->                           Result<State, Failure> =
+    b                                    s => {
+    Ok s = spend 1 s
+    if (peek s) == b {
+        Ok (move 1 s)
+    } else {
+        Err (Failure Syntax s.pos)
+    }
+}
+digits:
+    State ->                                                                Result<State, Failure> =
+    s => {
+    Ok s = spend 1 s
+    if digit (peek s) {
+        digits (move 1 s)
+    } else {
+        Ok s
+    }
+}
+scan_number:
+    State ->                                                                Result<State, Failure> =
+    s => {
+    Ok s = spend 1 s
+    s = if (peek s) == 45 {
+        move 1 s
+    } else {
+        s
+    }
+    Ok s = spend 1 s
+    b = peek s
+    Ok s = if b == 48 {
+        Ok (move 1 s)
+    }
+    else if nonzero b {
+        digits (move 1 s)
+    }
+    else {
+        Err (Failure InvalidNumber s.pos)
+    }
+    Ok s = spend 1 s
+    Ok s = if (peek s) == 46 {
+        s = move 1 s
+        Ok s = spend 1 s
+        if digit (peek s) {
+            digits (move 1 s)
+        } else {
+            Err (Failure InvalidNumber s.pos)
+        }
+    } else {
+        Ok s
+    }
+    Ok s = spend 1 s
+    b = peek s
+    if (if b == 101 {
+            True
+        } else {
+            b == 69
+        }) {
+        s = move 1 s
+        Ok s = spend 1 s
+        b = peek s
+        s = if (if b == 43 {
+                True
+            } else {
+                b == 45
+            }) {
+            move 1 s
+        } else {
+            s
+        }
+        Ok s = spend 1 s
+        if digit (peek s) {
+            digits (move 1 s)
+        } else {
+            Err (Failure InvalidNumber s.pos)
+        }
+    } else {
+        Ok s
+    }
+}
+slice:
+    Natural ->           Natural ->           State ->           Result<String * State, Failure> =
+    start                count                s => {
+    Ok s = spend (((len s.input) - start) + count) s
+    text = drop start s.input
+               | take count
+               | utf8
+    text
+        | { Ok text =>
+            Ok (text, s), Err _ =>
+            Err (Failure Syntax start) }
+}
+hex:
+    Integer ->                                                                             Integer =
+    b => {
+    if digit b {
+        b - 48
+    }
+    else if b >= 65 {
+        if b <= 70 {
+            b - 55
+        } else if b >= 97 {
+            if b <= 102 {
+                b - 87
+            } else {
+                -1
+            }
+        } else {
+            -1
+        }
+    }
+    else {
+        -1
+    }
+}
+hex4:
+    Natural ->           Integer ->           State ->           Result<Integer * State, Failure> =
+    n                    value                s => {
+    if n == 0 {
+        Ok (value, s)
+    }
+    else {
+        Ok s = spend 1 s
+        h = hex (peek s)
+        if h < 0 {
+            Err (Failure InvalidEscape s.pos)
+        }
+        else {
+            hex4 (n - 1) (value * 16 + h) (move 1 s)
+        }
+    }
+}
+scalar_bytes:
+    Integer ->                                                                             Vec<U8> =
+    code => {
+    if code < 128 {
+        [code
+             | to<U8>]
+    }
+    else if code < 2048 {
+        [(192 + code / 64)
+             | to<U8>, (128 + code % 64)
+                              | to<U8>]
+    }
+    else if code < 65536 {
+        [(224 + code / 4096)
+             | to<U8>, (128 + (code / 64) % 64)
+                              | to<U8>, (128 + code % 64)
+                              | to<U8>]
+    }
+    else {
+        [(240 + code / 262144)
+             | to<U8>, (128 + (code / 4096) % 64)
+                              | to<U8>, (128 + (code / 64) % 64)
+                              | to<U8>, (128 + code % 64)
+                              | to<U8>]
+    }
+}
+escape:
+    State ->                                                      Result<Vec<U8> * State, Failure> =
+    s => {
+    Ok s = spend 1 s
+    b = peek s
+    s = move 1 s
+    if b == 34 {
+        Ok (one_byte 34, s)
+    }
+    else if b == 92 {
+        Ok (one_byte 92, s)
+    }
+    else if b == 47 {
+        Ok (one_byte 47, s)
+    }
+    else if b == 98 {
+        Ok (one_byte 8, s)
+    }
+    else if b == 102 {
+        Ok (one_byte 12, s)
+    }
+    else if b == 110 {
+        Ok (one_byte 10, s)
+    }
+    else if b == 114 {
+        Ok (one_byte 13, s)
+    }
+    else if b == 116 {
+        Ok (one_byte 9, s)
+    }
+    else if b != 117 {
+        Err (Failure InvalidEscape (s.pos - 1))
+    }
+    else {
+        Ok (code, s) = hex4 4 0 s
+        if code >= 55296 {
+            if code <= 56319 {
+                if (peek s) != 92 {
+                    Err (Failure InvalidSurrogate s.pos)
+                }
+                else {
+                    Ok s = spend 2 s
+                    s = move 1 s
+                    if (peek s) != 117 {
+                        Err (Failure InvalidSurrogate s.pos)
+                    }
+                    else {
+                        Ok (low, s) = hex4 4 0 (move 1 s)
+                        if low < 56320 {
+                            Err (Failure InvalidSurrogate s.pos)
+                        }
+                        else if low > 57343 {
+                            Err (Failure InvalidSurrogate s.pos)
+                        }
+                        else {
+                            Ok (scalar_bytes (65536 + (code - 55296) * 1024 + low - 56320), s)
+                        }
+                    }
+                }
+            } else if code <= 57343 {
+                Err (Failure InvalidSurrogate s.pos)
+            }
+            else {
+                Ok (scalar_bytes code, s)
+            }
+        } else {
+            Ok (scalar_bytes code, s)
+        }
+    }
+}
+string_body:
+    Vec<U8> ->                      State ->                      Result<String * State, Failure> =
+    out                             s => {
+    Ok s = spend 1 s
+    b = peek s
+    if b == 34 {
+        Ok s = spend (len out) s
+        utf8 out
+            | { Ok text =>
+                Ok (text, move 1 s), Err _ =>
+                Err (Failure Syntax s.pos) }
+    } else if b < 32 {
+        Err (Failure Syntax s.pos)
+    }
+    else {
+        Ok (part, s) = if b == 92 {
+            escape (move 1 s)
+        } else {
+            Ok (one_byte (b
+                              | to<U8>), move 1 s)
+        }
+        Ok s = spend ((len out) + (len part)) s
+        string_body (out ++ part) s
+    }
+}
+string:
+    State ->                                                       Result<String * State, Failure> =
+    s => {
+    Ok s = expect 34 s
+    empty: Vec<U8> = []
+    string_body empty s
+}
+word:
+    Vec<U8> ->              Natural ->              State ->              Result<State, Failure> =
+    expected                i                       s => {
+    if i >= (len expected) {
+        Ok s
+    }
+    else {
+        b = byte i expected
+        Ok s = expect b s
+        word expected (i + 1) s
+    }
+}
+key_absent:
+    String ->     Vec<String * Value> ->     Natural ->     State ->     Result<State, Failure> =
+    key           entries                    i              s => {
+    if i >= (len entries) {
+        Ok s
+    }
+    else {
+        (k, _) = nth i entries
+                     | { Just entry =>
+                entry, _ =>
+                fault "internal JSON object index" }
+        Ok s = spend (1 + 4 * ((len key) + (len k))) s
+        if k == key {
+            Err (Failure DuplicateKey s.pos)
+        }
+        else {
+            key_absent key entries (i + 1) s
+        }
+    }
+}
+value_at:
+    Natural ->                       State ->                       Result<Value * State, Failure> =
+    depth                            s => {
+    array_items:
+        Natural ->         Vec<Value> ->         State ->         Result<Value * State, Failure> =
+        depth              items                 s => {
+        Ok (value, s) = value_at (depth + 1) s
+        Ok s = spend ((len items) + 1) s
+        items = items ++ [value]
+        Ok s = space s
+        b = peek s
+        if b == 93 {
+            Ok (Array items, move 1 s)
+        }
+        else if b == 44 {
+            Ok s = space (move 1 s)
+            array_items depth items s
+        } else {
+            Err (Failure Syntax s.pos)
+        }
+    }
+    object_items:
+        Natural ->      Vec<String * Value> ->      State ->      Result<Value * State, Failure> =
+        depth           entries                     s => {
+        Ok s = node s
+        Ok (key, s) = string s
+        Ok s = key_absent key entries 0 s
+        Ok s = space s
+        Ok s = expect 58 s
+        Ok s = space s
+        Ok (value, s) = value_at (depth + 1) s
+        Ok s = spend ((len entries) + 1) s
+        entries = entries ++ [(key, value)]
+        Ok s = space s
+        b = peek s
+        if b == 125 {
+            Ok (Object entries, move 1 s)
+        }
+        else if b == 44 {
+            Ok s = space (move 1 s)
+            object_items depth entries s
+        } else {
+            Err (Failure Syntax s.pos)
+        }
+    }
+
+    if depth > s.max_depth {
+        Err (Failure DepthLimit s.pos)
+    }
+    else {
+        Ok s = node s
+        Ok s = spend 1 s
+        b = peek s
+        if b == 110 {
+            Ok s = word [110, 117, 108, 108] 0 s
+            Ok (Null, s)
+        }
+        else if b == 116 {
+            Ok s = word [116, 114, 117, 101] 0 s
+            Ok (Boolean -value=True, s)
+        }
+        else if b == 102 {
+            Ok s = word [102, 97, 108, 115, 101] 0 s
+            Ok (Boolean -value=False, s)
+        }
+        else if b == 34 {
+            Ok (text, s) = string s
+            Ok (Text text, s)
+        }
+        else if b == 91 {
+            Ok s = space (move 1 s)
+            empty: Vec<Value> = []
+            if (peek s) == 93 {
+                Ok (Array empty, move 1 s)
+            }
+            else {
+                array_items depth empty s
+            }
+        } else if b == 123 {
+            Ok s = space (move 1 s)
+            empty: Vec<String * Value> = []
+            if (peek s) == 125 {
+                Ok (Object empty, move 1 s)
+            }
+            else {
+                object_items depth empty s
+            }
+        } else if (if b == 45 {
+                True
+            } else {
+                digit b
+            }) {
+            start = s.pos
+            Ok s = scan_number s
+            Ok (text, s) = slice start (s.pos - start) s
+            Ok (Number text, s)
+        } else {
+            Err (Failure Syntax s.pos)
+        }
+    }
+}
+location: Vec<U8> -> Natural -> Natural -> Natural -> Natural -> (Natural * Natural) = bs stop pos line column => {
+    if pos >= stop {
+        (line, column)
+    }
+    else {
+        b = byte pos bs
+        width: Natural = if b < 128 {
+            1
+        } else if b < 224 {
+            2
+        } else if b < 240 {
+            3
+        } else {
+            4
+        }
+        if (pos + width) > stop {
+            (line, column)
+        }
+        else if b == 10 {
+            location bs stop (pos + 1) (line + 1) 1
+        }
+        else {
+            location bs stop (pos + width) line (column + 1)
+        }
+    }
+}
+## Parse exactly one JSON value. Work includes byte visits, comparisons and copies.
+pub parse:
+    ParseLimits ->                       String ->                       Result<Value, ParseError> =
+    limits                               text => {
+    if (len text) > limits.input_bytes {
+        Err (ParseError InputLimit 0 1 1)
+    }
+    else if (4 * (len text)) > limits.work {
+        Err (ParseError WorkLimit 0 1 1)
+    }
+    else {
+        expansion = 4 * (len text)
+        bs = bytes text
+        if (len bs) > limits.input_bytes {
+            Err (ParseError InputLimit 0 1 1)
+        }
+        else {
+            s = State bs 0 (limits.work - expansion) 0 limits.depth limits.nodes
+            result = {
+                Ok s = space s
+                Ok (value, s) = value_at 1 s
+                Ok s = space s
+                if s.pos == (len bs) {
+                    Ok value
+                } else {
+                    Err (Failure Syntax s.pos)
+                }
+            }
+            result
+                | {
+                Ok value =>
+                    Ok value,
+                Err e => {
+                    (line, column) = location bs e.offset 0 1 1
+                    Err (ParseError e.reason e.offset line column)
+                },
+            }
+        }
+    }
+}
+
+number_work:
+    Natural ->                          String ->                          Result<Natural, Reason> =
+    work                                text => {
+    expansion = 4 * (len text)
+    if expansion > work {
+        Err WorkLimit
+    }
+    else {
+        bs = bytes text
+        if (len bs) > work {
+            Err WorkLimit
+        }
+        else {
+            s = State bs 0 (work - expansion) 0 1 1
+            scan_number s
+                | {
+                Ok s if s.pos == (len bs) =>
+                    Ok s.work,
+                Ok _ =>
+                    Err InvalidNumber,
+                Err e =>
+                    Err e.reason,
+            }
+        }
+    }
+}
+unique_after:
+    String ->                Vec<String * Value> ->                Natural ->                Bool =
+    key                      entries                               i => {
+    if i >= (len entries) {
+        True
+    }
+    else {
+        (k, _) = nth i entries
+                     | { Just entry =>
+                entry, _ =>
+                fault "internal JSON lookup index" }
+        if k == key {
+            False
+        } else {
+            unique_after key entries (i + 1)
+        }
+    }
+}
+unique:
+    Vec<String * Value> ->                             Natural ->                             Bool =
+    entries                                            i => {
+    if i >= (len entries) {
+        True
+    }
+    else {
+        (key, _) = nth i entries
+                       | { Just entry =>
+                entry, _ =>
+                fault "internal JSON lookup index" }
+        if unique_after key entries (i + 1) {
+            unique entries (i + 1)
+        } else {
+            False
+        }
+    }
+}
+## Look up an object key. Missing differs from null; ambiguous objects refuse.
+pub get:
+    String ->                    Value ->                    Result<Maybe<Value>, ConversionError> =
+    key                          value =>
+    value
+        | {
+        Object entries => {
+            if unique entries 0 {
+                Ok (entries
+                        | fold Nothing (found (k, v) =>
+                            if k == key {
+                                Just v
+                            } else {
+                                found
+                            }))
+            } else {
+                Err (ConversionError DuplicateKey [Field key])
+            }
+        },
+        _ =>
+            Err (ConversionError WrongType [Field key]),
+    }
+
+type EState {
+    work:  Natural,
+    nodes: Natural,
+    size:  Natural
+}
+encoding_error:
+    Reason ->                               Vec<Step> ->                               EncodeError =
+    reason                                  path =>
+    EncodeError reason path Nothing
+espend:
+    Natural ->            Vec<Step> ->            EState ->            Result<EState, EncodeError> =
+    n                     path                    s => {
+    if n > s.work {
+        Err (encoding_error WorkLimit path)
+    }
+    else {
+        Ok (EState (s.work - n) s.nodes s.size)
+    }
+}
+enode:
+    EncodeLimits ->          Vec<Step> ->          EState ->          Result<EState, EncodeError> =
+    limits                   path                  s => {
+    if s.nodes >= limits.nodes {
+        Err (encoding_error NodeLimit path)
+    }
+    else {
+        Ok (EState s.work (s.nodes + 1) s.size)
+    }
+}
+output:
+    Natural ->     EncodeLimits ->     Vec<Step> ->     EState ->     Result<EState, EncodeError> =
+    n              limits              path             s => {
+    if n > (limits.output_bytes - s.size) {
+        Err (encoding_error OutputLimit path)
+    }
+    else {
+        Ok (EState s.work s.nodes (s.size + n))
+    }
+}
+quoted_bytes:
+    Vec<U8> ->  Natural ->  EncodeLimits ->  Vec<Step> ->  EState ->  Result<EState, EncodeError> =
+    bs          i           limits           path          s => {
+    if i >= (len bs) {
+        Ok s
+    }
+    else {
+        Ok s = espend 1 path s
+        b = byte i bs
+        n: Natural = if b < 32 {
+            6
+        } else if b == 34 {
+            2
+        } else if b == 92 {
+            2
+        } else {
+            1
+        }
+        Ok s = output n limits path s
+        quoted_bytes bs (i + 1) limits path s
+    }
+}
+quoted_measure:
+    String ->     EncodeLimits ->     Vec<Step> ->     EState ->     Result<EState, EncodeError> =
+    text          limits              path             s => {
+    Ok s = output 2 limits path s
+    if (len text) > (limits.output_bytes - s.size) {
+        Err (encoding_error OutputLimit path)
+    }
+    else {
+        Ok s = espend (4 * (len text)) path s
+        quoted_bytes (bytes text) 0 limits path s
+    }
+}
+encode_unique: String -> Vec<String * Value> -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = key entries i limits path s => {
+    if i >= (len entries) {
+        Ok s
+    }
+    else {
+        (k, _) = nth i entries
+                     | { Just entry =>
+                entry, _ =>
+                fault "internal JSON encoding index" }
+        Ok s = espend (1 + (len path) + 4 * ((len key) + (len k))) path s
+        if k == key {
+            Err (encoding_error DuplicateKey (path ++ [Field key]))
+        }
+        else {
+            encode_unique key entries (i + 1) limits path s
+        }
+    }
+}
+measure:
+    Value ->  Natural ->  EncodeLimits ->  Vec<Step> ->  EState ->  Result<EState, EncodeError> =
+    value     depth       limits           path          s => {
+    measure_array: Vec<Value> -> Natural -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = items i depth limits path s => {
+        if i >= (len items) {
+            Ok s
+        }
+        else if depth >= limits.depth {
+            Err (encoding_error DepthLimit path)
+        }
+        else {
+            Ok s = espend (1 + (len path)) path s
+            item = nth i items
+                       | { Just item =>
+                    item, _ =>
+                    fault "internal JSON array index" }
+            Ok s = measure item (depth + 1) limits (path ++ [Index i]) s
+            measure_array items (i + 1) depth limits path s
+        }
+    }
+    measure_object: Vec<String * Value> -> Natural -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = entries i depth limits path s => {
+        if i >= (len entries) {
+            Ok s
+        }
+        else if depth >= limits.depth {
+            Err (encoding_error DepthLimit path)
+        }
+        else {
+            (key, item) = nth i entries
+                              | { Just entry =>
+                    entry, _ =>
+                    fault "internal JSON object index" }
+            Ok s = espend (1 + (len path)) path s
+            child = path ++ [Field key]
+            Ok s = enode limits child s
+            Ok s = encode_unique key entries (i + 1) limits path s
+            Ok s = quoted_measure key limits child s
+            Ok s = measure item (depth + 1) limits child s
+            measure_object entries (i + 1) depth limits path s
+        }
+    }
+
+    if depth > limits.depth {
+        Err (encoding_error DepthLimit path)
+    }
+    else {
+        Ok s = enode limits path s
+        Ok s = espend 1 path s
+        value
+            | {
+            Null =>
+                output 4 limits path s,
+            Boolean b =>
+                output (if b {
+                        4
+                    } else {
+                        5
+                    }) limits path s,
+            Number text => {
+                if (len text) > (limits.output_bytes - s.size) {
+                    Err (encoding_error OutputLimit path)
+                }
+                else {
+                    number_work s.work text
+                        | {
+                        Ok remaining =>
+                            output (len text) limits path (EState remaining s.nodes s.size),
+                        Err reason =>
+                            Err (encoding_error reason path),
+                    }
+                }
+            },
+            Text text =>
+                quoted_measure text limits path s,
+            Array items => {
+                n = len items
+                Ok s = output (2 + (if n == 0 {
+                            0
+                        } else {
+                            n - 1
+                        })) limits path s
+                measure_array items 0 depth limits path s
+            },
+            Object entries => {
+                n = len entries
+                Ok s = output (2 + n + (if n == 0 {
+                            0
+                        } else {
+                            n - 1
+                        })) limits path s
+                measure_object entries 0 depth limits path s
+            },
+        }
+    }
+}
+hex_digits = bytes "0123456789abcdef"
+escape_byte:
+    U8 ->                                                                                  Vec<U8> =
+    b => {
+    if b == 34 {
+        [92, 34]
+    }
+    else if b == 92 {
+        [92, 92]
+    }
+    else if b < 32 {
+        [92, 117, 48, 48, (nth (b / 16) hex_digits
+                               | { Just h =>
+                        h, _ =>
+                        48 }), (nth (b % 16) hex_digits
+                                    | { Just h =>
+                        h, _ =>
+                        48 })]
+    }
+    else {
+        [b]
+    }
+}
+quote:
+    String ->                                                                               String =
+    text => {
+    mark: Vec<U8> = [34]
+    utf8 (mark ++ (bytes text
+                       | map escape_byte
+                       | flatten) ++ mark)
+        | { Ok text =>
+            text, Err _ =>
+            fault "internal JSON UTF8 encoding" }
+}
+render:
+    Value ->                                                                                String =
+    value =>
+    value
+        | {
+        Null =>
+            "null",
+        Boolean b =>
+            if b {
+                "true"
+            } else {
+                "false"
+            },
+        Number text =>
+            text,
+        Text text =>
+            quote text,
+        Array items =>
+            "[" ++ (items
+                        | map render
+                        | join ",") ++ "]",
+        Object entries =>
+            "{" ++ (entries
+                        | map ((key, item) =>
+                        (quote key) ++ ":" ++ (render item))
+                        | join ",") ++ "}",
+    }
+## Validate and measure before rendering. Controls use lowercase JSON \u00xx escapes.
+pub stringify:
+    EncodeLimits ->                      Value ->                      Result<String, EncodeError> =
+    limits                               value => {
+    path: Vec<Step> = []
+    Ok measured = measure value 1 limits path (EState limits.work 0 0)
+    # Reserve a conservative bound for rendering nested concatenations and escapes.
+    Ok _ = espend (8 * measured.size * (measured.nodes + 1)) path measured
+    Ok (render value)
+}
+## Apply an explicit checked decoder after parsing; no schema or reflection is implicit.
+pub decode: (Value -> Result<a, ConversionError>) -> ParseLimits -> String -> Result<a, DecodeError> = convert limits text => {
+    parse limits text
+        | {
+        Err e =>
+            Err (ParseFailed e),
+        Ok value =>
+            convert value
+                | { Ok value =>
+                    Ok value, Err e =>
+                    Err (DecodeFailed e) },
+    }
+}
+## Apply an explicit converter, then validate and encode its document.
+pub encode: (a -> Result<Value, ConversionError>) -> EncodeLimits -> a -> Result<String, EncodeError> = convert limits input => {
+    convert input
+        | {
+        Ok value =>
+            stringify limits value,
+        Err e =>
+            Err (EncodeError e.reason e.path (Just e)),
+    }
+}
+
+conversion_error:
+    Reason ->                                                                      ConversionError =
+    reason => {
+    path: Vec<Step> = []
+    ConversionError reason path
+}
+all_zero:
+    Vec<U8> ->                                                                                Bool =
+    bs =>
+    bs
+        | fold True (zero b =>
+            if b == 48 {
+                zero
+            } else {
+                False
+            })
+leading_zeroes:
+    Vec<U8> ->                                 Natural ->                                 Natural =
+    bs                                         i => {
+    if (byte i bs) == 48 {
+        leading_zeroes bs (i + 1)
+    } else {
+        i
+    }
+}
+unsigned_exponent:
+    Vec<U8> ->          Natural ->          Natural ->          Natural ->          Maybe<Natural> =
+    bs                  i                   value               maximum => {
+    if i >= (len bs) {
+        Just value
+    }
+    else {
+        d = (byte i bs) - 48
+        next = value * 10 + d
+        if next > maximum {
+            Nothing
+        }
+        else {
+            unsigned_exponent bs (i + 1) (next
+                                              | to<Natural>) maximum
+        }
+    }
+}
+zero_text:
+    Natural ->           String ->           Natural ->           Result<String * Natural, Reason> =
+    n                    out                 work => {
+    if n == 0 {
+        Ok (out, work)
+    }
+    else {
+        cost = (len out) + 1
+        if cost > work {
+            Err WorkLimit
+        }
+        else {
+            zero_text (n - 1) (out ++ "0") (work - cost)
+        }
+    }
+}
+integer_text:
+    IntegerLimits ->                  String ->                  Result<Integer, ConversionError> =
+    limits                            text => {
+    result = {
+        Ok work = number_work limits.work text
+        n = len text
+        copy_work = 8 * n
+        if copy_work > work {
+            Err WorkLimit
+        }
+        else {
+            work = work - copy_work
+            parts = split "e" (lower text)
+            mantissa = head parts
+            exponent = nth 1 parts
+                           | { Just text =>
+                    text, _ =>
+                    "0" }
+            negative = starts_with "-" mantissa
+            unsigned = if negative {
+                bytes mantissa
+                    | drop 1
+                    | utf8
+                    | { Ok s =>
+                        s, _ =>
+                        fault "internal JSON mantissa" }
+            } else {
+                mantissa
+            }
+            decimal = split "." unsigned
+            fraction = nth 1 decimal
+                           | { Just text =>
+                    text, _ =>
+                    "" }
+            digits_text = (head decimal) ++ fraction
+            ds = bytes digits_text
+            if all_zero ds {
+                if limits.digits == 0 {
+                    Err DigitLimit
+                } else {
+                    Ok 0
+                }
+            } else {
+                exp_negative = starts_with "-" exponent
+                exp_sign = if exp_negative {
+                    True
+                } else {
+                    starts_with "+" exponent
+                }
+                exp_bytes = bytes exponent
+                start: Natural = if exp_sign {
+                    1
+                } else {
+                    0
+                }
+                maximum = limits.digits + (len ds) + (len fraction) + 1
+                exp = unsigned_exponent exp_bytes start 0 maximum
+                exp
+                    | {
+                    Nothing =>
+                        Err (if exp_negative {
+                                NonIntegral
+                            } else {
+                                DigitLimit
+                            }),
+                    Just e => {
+                        shift: Integer = (if exp_negative {
+                                0 - e
+                            } else {
+                                e
+                            }) - (len fraction)
+                        significant = drop (leading_zeroes ds 0) ds
+                        Ok (body, work) = if shift >= 0 {
+                            size = (len significant) + shift
+                            if size > limits.digits {
+                                Err DigitLimit
+                            }
+                            else {
+                                extra: Natural = shift
+                                                     | to<Natural>
+                                signed = size + (if negative {
+                                        1
+                                    } else {
+                                        0
+                                    })
+                                required = extra * (extra + 1) / 2 + size + signed * signed + signed * 4
+                                if required > work {
+                                    Err WorkLimit
+                                }
+                                else {
+                                    Ok (zeroes, work) = zero_text extra "" (work - size)
+                                    prefix = utf8 significant
+                                                 | { Ok s =>
+                                            s, _ =>
+                                            fault "internal JSON digits" }
+                                    Ok (prefix ++ zeroes, work)
+                                }
+                            }
+                        } else {
+                            remove: Natural = (0 - shift)
+                                                  | to<Natural>
+                            if remove >= (len significant) {
+                                Err NonIntegral
+                            }
+                            else {
+                                kept = (len significant) - remove
+                                if (all_zero (drop kept significant)) == False {
+                                    Err NonIntegral
+                                }
+                                else if kept > limits.digits {
+                                    Err DigitLimit
+                                }
+                                else if ((kept + (if negative {
+                                                1
+                                            } else {
+                                                0
+                                            })) * (kept + (if negative {
+                                                1
+                                            } else {
+                                                0
+                                            })) + (kept + (if negative {
+                                                1
+                                            } else {
+                                                0
+                                            })) * 4) > work {
+                                    Err WorkLimit
+                                }
+                                else {
+                                    body = take kept significant
+                                               | utf8
+                                               | { Ok s =>
+                                            s, _ =>
+                                            fault "internal JSON integral digits" }
+                                    Ok (body, work)
+                                }
+                            }
+                        }
+                        size = (len body) + (if negative {
+                                1
+                            } else {
+                                0
+                            })
+                        read_work = size * size + size * 4
+                        if read_work > work {
+                            Err WorkLimit
+                        }
+                        else {
+                            written = if negative {
+                                "-" ++ body
+                            } else {
+                                body
+                            }
+                            read<Integer> written
+                                | { Ok n =>
+                                    Ok n, Err _ =>
+                                    Err InvalidNumber }
+                        }
+                    },
+                }
+            }
+        }
+    }
+    result
+        | { Ok n =>
+            Ok n, Err reason =>
+            Err (conversion_error reason) }
+}
+## Convert an integral JSON number exactly, bounding expanded decimal digits first.
+pub integer:
+    IntegerLimits ->                   Value ->                   Result<Integer, ConversionError> =
+    limits                             value =>
+    value
+        | {
+        Number text =>
+            integer_text limits text,
+        _ =>
+            Err (conversion_error WrongType),
+    }
