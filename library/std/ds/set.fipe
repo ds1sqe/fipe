@@ -1,5 +1,5 @@
 ## Unique insertion-ordered values; binary operations retain left limits.
-use std.ds.limits.{Limits, Error, InvalidKey, EntryLimit, WorkLimit}
+use std.ds.limits.[Limits, Error, InvalidKey, EntryLimit, WorkLimit]
 pub type Set<T> { items: Vec<T>, limits: Limits }
 pub empty: (limits: Limits) -> Set<a> = limits => Set [] limits
 

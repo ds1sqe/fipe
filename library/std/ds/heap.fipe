@@ -1,5 +1,5 @@
 ## Immutable bounded stable sorted minimum queue over canonical Vec.
-use std.ds.limits.{Limits, Error, InvalidKey, InvalidOrder, EntryLimit, WorkLimit}
+use std.ds.limits.[Limits, Error, InvalidKey, InvalidOrder, EntryLimit, WorkLimit]
 pub type Heap<T> { items: Vec<T>, limits: Limits }
 pub empty: (limits: Limits) -> Heap<a> = limits => Heap [] limits
 pub peek: (heap: Heap<a>) -> Result<Maybe<a>, Error> = heap => {

@@ -1,5 +1,5 @@
 ## Insertion-ordered immutable dictionaries. Keys require stable lawful Eq.
-use std.ds.limits.{Limits, Error, InvalidKey, EntryLimit, WorkLimit}
+use std.ds.limits.[Limits, Error, InvalidKey, EntryLimit, WorkLimit]
 pub type Dict<K, V> { items: Vec<K * V>, limits: Limits }
 pub empty: (limits: Limits) -> Dict<k, v> = limits => Dict [] limits
 
@@ -65,9 +65,9 @@ pub remove: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Dict<k, v>, Error> 
     }
 }
 pub keys: (dict: Dict<k, v>) -> Result<Vec<k>, Error> = dict => {
-    if dict.limits.work < 2 * len dict.items { Err WorkLimit } else { Ok (dict.items | map ((key, _) => key)) }
+    if dict.limits.work < 2 * (len dict.items) { Err WorkLimit } else { Ok (dict.items | map ((key, _) => key)) }
 }
 pub values: (dict: Dict<k, v>) -> Result<Vec<v>, Error> = dict => {
-    if dict.limits.work < 2 * len dict.items { Err WorkLimit } else { Ok (dict.items | map ((_, value) => value)) }
+    if dict.limits.work < 2 * (len dict.items) { Err WorkLimit } else { Ok (dict.items | map ((_, value) => value)) }
 }
 pub entries: (dict: Dict<k, v>) -> Result<Vec<k * v>, Error> = dict => Ok dict.items
