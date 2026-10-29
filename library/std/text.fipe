@@ -10,7 +10,7 @@ pub lines = lines
 ## Interior text and U+180E, U+200B and U+FEFF are preserved.
 pub trim: String -> String = s => {
     parts = split "" s
-    whitespace = "\t\n\x0b\x0c\r                  　"
+    whitespace = "\t\n\x0b\x0c\r \xc2\x85                 　"
     step: (Natural * Natural * Natural) -> String -> (Natural * Natural * Natural) =
         (index, start, end) part => {
             if contains part whitespace {
