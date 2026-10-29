@@ -610,6 +610,7 @@ impl Parser {
                                     tokens[index - 1].kind,
                                     Kind::Symbol(
                                         Symbol::Arrow
+                                            | Symbol::Colon
                                             | Symbol::FatArrow
                                             | Symbol::Ampersand
                                             | Symbol::Pipe

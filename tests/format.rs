@@ -50,6 +50,9 @@ fn syntax_only_formatting_preserves_touching_docs_and_comment_alignment() {
 
 fn styled(source: &str, choices: &[(&str, &str)]) -> String {
     let mut options = existing::Options::default();
+    for key in ["docs", "signature", "fields", "body", "pipes"] {
+        options.set(key, "preserve").unwrap();
+    }
     for (key, value) in choices {
         options.set(key, value).unwrap();
     }
@@ -223,12 +226,12 @@ fn narrow_widths_preserve_safe_header_and_pipe_layouts() {
     let signature = "f: I64 -> I64 = x => x\n";
     assert_eq!(
         styled(signature, &[("signature", "aligned"), ("width", "1")]),
-        existing::format(signature).unwrap()
+        styled(signature, &[])
     );
     let pipes = "out = xs\n    | map f\n    | fold 0 add\n";
     assert_eq!(
         styled(pipes, &[("pipes", "inline"), ("width", "1")]),
-        existing::format(pipes).unwrap()
+        styled(pipes, &[])
     );
     assert_eq!(
         styled(

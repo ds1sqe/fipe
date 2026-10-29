@@ -1,0 +1,16 @@
+# Fipe formatter settings. CLI flags override this file.
+# The nearest fipefmt.yaml above each input is used; ancestor files are not merged.
+
+# Shared type/argument columns. Alternatives: compact, aligned, aligned-arrow, preserve.
+signature: shared
+# Argument descriptions below the signature; examples and tests above.
+# Alternatives: entries, staircase (unnamed), beside, preserve.
+docs: staircase-named
+# Align field values at their right edge. Alternatives: value-start, name-end, preserve.
+fields: value-end
+# Body starts below => at the argument indentation. Alternatives: compact, preserve.
+body: expanded
+# Indent multiline pipes. Alternatives: inline, aligned, preserve.
+pipes: indented
+# Character width, 1 through 4096; unbreakable literal content can exceed it.
+width: 100

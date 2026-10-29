@@ -230,10 +230,14 @@ The shared Rust representation and offset convention are described by the
 The `docs` formatting option accepts `entries`, `staircase`,
 `staircase-named` or `beside` for the same proven parameter bodies. `preserve`
 retains the existing spelling. CLI and LSP share this option and its checks;
-Foundations release defaults remain undecided.
+The default is the named staircase with shared type/argument/guide columns,
+value-end fields, expanded bodies and indented pipes at width100.
 
-Every body retains its Markdown bytes after defined transport prefixes are
-removed. Literal head-looking rows, tables, lists, quotes, fences, indentation,
+Explicit preserve/aligned styles retain Markdown bytes after defined transport
+prefixes are removed. The shared-column style additionally soft-wraps ordinary
+prose and promotes closed parameter fences above the signature in their original
+order, within the same enclosing definition and file checking context. Fence
+metadata/code and literal Markdown remain exact. Literal head-looking rows, tables, lists, quotes, fences, indentation,
 empty rows and hard-break spaces survive. Moving a body does not add argument
 bindings to its documentation scope or execute any fence.
 
@@ -256,7 +260,7 @@ inferred from a path. Canonical declaration descriptions require public labels;
 unavailable labels retain the current complete layout. A conversion does not
 repair an already invalid canonical declaration name. Ordinary Script formatting
 continues to use the selected actual argument identity. This input role does not
-change Host admission rules or choose a release formatting default.
+change Host admission rules.
 
 
 ## Generated API artifacts

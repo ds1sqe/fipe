@@ -536,6 +536,14 @@ fn signature(
     let first = module.pattern(arm.patterns[0]).unwrap().span;
     let last = module.pattern(*arm.patterns.last().unwrap()).unwrap().span;
     let body = module.expr(arm.body).unwrap().span;
+    if options.signature == SignatureStyle::Shared {
+        shared_signature(text, module, annotation, arm, options, edits);
+        return;
+    }
+    if options.signature == SignatureStyle::Compact {
+        compact_signature(text, module, arm, edits);
+        return;
+    }
     let span = Span {
         start: annotation.span.start,
         end: body.start,
@@ -662,4 +670,226 @@ pub(super) fn parameter_columns(
         ty = module.ty(result)?;
     }
     Some(positions)
+}
+
+fn compact_signature(
+    text: &str,
+    module: &ast::Module,
+    arm: &ast::Arm,
+    edits: &mut Vec<Edit>,
+) {
+    let spans: Vec<_> = arm
+        .patterns
+        .iter()
+        .map(|pattern| module.pattern(*pattern).unwrap().span)
+        .collect();
+    let Some(first) = spans.first() else { return };
+    let before = text[..first.start].rfind('=').map(|at| at + 1);
+    if let Some(before) = before {
+        gap(text, before, first.start, "\n    ", edits);
+    }
+    for pair in spans.windows(2) {
+        gap(text, pair[0].end, pair[1].start, " ", edits);
+    }
+}
+
+pub(super) fn shared_types(
+    module: &ast::Module,
+    annotation: &ast::Type,
+    arm: &ast::Arm,
+) -> Option<Vec<Span>> {
+    let mut ty = annotation;
+    let mut types = Vec::new();
+    for _ in &arm.patterns {
+        let TypeKind::Function { parameter, result } = ty.kind else {
+            return None;
+        };
+        types.push(module.ty(parameter)?.span);
+        ty = module.ty(result)?;
+    }
+    types.push(ty.span);
+    Some(types)
+}
+
+pub(super) fn shared_base(text: &str, annotation: &ast::Type) -> usize {
+    let before = &text[..annotation.span.start];
+    let colon = before.rfind(':').unwrap_or(annotation.span.start);
+    let start = text[..colon].rfind('\n').map_or(0, |at| at + 1);
+    text[start..colon]
+        .chars()
+        .take_while(|character| matches!(character, ' ' | '\t'))
+        .count()
+        + 4
+}
+
+pub(super) fn shared_columns(
+    text: &str,
+    module: &ast::Module,
+    annotation: &ast::Type,
+    arm: &ast::Arm,
+    width: usize,
+) -> Option<Vec<usize>> {
+    let types = shared_types(module, annotation, arm)?;
+    if types.first()?.start != annotation.span.start
+        || types.last()?.end != annotation.span.end
+    {
+        return None;
+    }
+    let patterns: Vec<_> = arm
+        .patterns
+        .iter()
+        .map(|pattern| module.pattern(*pattern).unwrap().span)
+        .collect();
+    if types
+        .iter()
+        .chain(&patterns)
+        .any(|span| text[span.start..span.end].contains('\n'))
+    {
+        return None;
+    }
+    let base = shared_base(text, annotation);
+    let mut positions = alloc::vec![base];
+    for (ty, pattern) in types.iter().zip(&patterns) {
+        let step = (text[ty.start..ty.end].chars().count() + 4)
+            .max(text[pattern.start..pattern.end].chars().count() + 1);
+        positions.push(positions.last()? + step);
+    }
+    let last_type = types.last()?;
+    let mut limit = width.checked_sub(
+        positions.last()?
+            + text[last_type.start..last_type.end].chars().count()
+            + 2,
+    )? / patterns.len();
+    for (slot, requirement) in
+        super::documentation::shared_requirements(module, arm)
+    {
+        let available =
+            width.checked_sub(positions.get(slot)? + requirement)?;
+        if let Some(padding) = available.checked_div(slot) {
+            limit = limit.min(padding);
+        }
+    }
+    for (slot, pattern) in patterns.iter().enumerate() {
+        let required = positions[slot]
+            + text[pattern.start..pattern.end].chars().count()
+            + if slot + 1 == patterns.len() { 3 } else { 0 };
+        let available = width.checked_sub(required)?;
+        if let Some(padding) = available.checked_div(slot) {
+            limit = limit.min(padding);
+        }
+    }
+    for (slot, position) in positions.iter_mut().enumerate() {
+        *position += slot * limit;
+    }
+    Some(positions)
+}
+
+fn shared_signature(
+    text: &str,
+    module: &ast::Module,
+    annotation: &ast::Type,
+    arm: &ast::Arm,
+    options: Options,
+    edits: &mut Vec<Edit>,
+) {
+    let Some(types) = shared_types(module, annotation, arm) else {
+        return;
+    };
+    let Some(positions) =
+        shared_columns(text, module, annotation, arm, options.width)
+    else {
+        return;
+    };
+    let Some(first) = arm
+        .patterns
+        .first()
+        .and_then(|pattern| module.pattern(*pattern))
+    else {
+        return;
+    };
+    let Some(last) = arm
+        .patterns
+        .last()
+        .and_then(|pattern| module.pattern(*pattern))
+    else {
+        return;
+    };
+    let body = module.expr(arm.body).unwrap().span;
+    let Some(equals) = symbol(
+        text,
+        Span {
+            start: annotation.span.end,
+            end: first.span.start,
+        },
+        Symbol::Assign,
+    ) else {
+        return;
+    };
+    let Some(arrow) = symbol(
+        text,
+        Span {
+            start: last.span.end,
+            end: body.start,
+        },
+        Symbol::FatArrow,
+    ) else {
+        return;
+    };
+    let Some(colon) = text[..annotation.span.start].rfind(':') else {
+        return;
+    };
+    gap(
+        text,
+        colon + 1,
+        annotation.span.start,
+        &alloc::format!("\n{}", " ".repeat(positions[0])),
+        edits,
+    );
+    for (slot, pair) in types.windows(2).enumerate() {
+        let Some(operator) = symbol(
+            text,
+            Span {
+                start: pair[0].end,
+                end: pair[1].start,
+            },
+            Symbol::Arrow,
+        ) else {
+            return;
+        };
+        gap(text, pair[0].end, operator.start, " ", edits);
+        let end = positions[slot]
+            + text[pair[0].start..pair[0].end].chars().count()
+            + 3;
+        gap(
+            text,
+            operator.end,
+            pair[1].start,
+            &" ".repeat(positions[slot + 1].saturating_sub(end)),
+            edits,
+        );
+    }
+    gap(
+        text,
+        equals.end,
+        first.span.start,
+        &alloc::format!("\n{}", " ".repeat(positions[0])),
+        edits,
+    );
+    let spans: Vec<_> = arm
+        .patterns
+        .iter()
+        .map(|pattern| module.pattern(*pattern).unwrap().span)
+        .collect();
+    for (slot, pair) in spans.windows(2).enumerate() {
+        let end =
+            positions[slot] + text[pair[0].start..pair[0].end].chars().count();
+        gap(
+            text,
+            pair[0].end,
+            pair[1].start,
+            &" ".repeat(positions[slot + 1].saturating_sub(end)),
+            edits,
+        );
+    }
+    gap(text, last.span.end, arrow.start, " ", edits);
 }

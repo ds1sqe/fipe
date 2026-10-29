@@ -23,6 +23,7 @@ use alloc::{string::String, vec::Vec};
 
 mod documentation;
 mod layout;
+mod markdown;
 mod options;
 mod syntax;
 
@@ -85,8 +86,8 @@ fn format_context(
     options: Options,
     declarations: bool,
 ) -> Result<String, &'static str> {
-    if options.width == 0 {
-        return Err("format width must be positive");
+    if !(1..=options::MAX_WIDTH).contains(&options.width) {
+        return Err("format width must be an integer between 1 and 4096");
     }
     let Some(style) = options.docs else {
         return layouts(text, options);
@@ -102,11 +103,19 @@ fn format_context(
     // Restore documentation columns after ordinary whitespace normalization.
     let formatted =
         documentation::convert(&formatted, style, options, declarations)?;
-    Ok(if crlf {
+    let formatted = if crlf {
         formatted.replace('\n', "\r\n")
     } else {
         formatted
-    })
+    };
+    let input_tokens = lex(text);
+    let output_tokens = lex(&formatted);
+    if documentation::lexemes(text, &input_tokens)
+        != documentation::lexemes(&formatted, &output_tokens)
+    {
+        return Err("formatting would change original token content");
+    }
+    Ok(formatted)
 }
 
 fn layouts(text: &str, options: Options) -> Result<String, &'static str> {

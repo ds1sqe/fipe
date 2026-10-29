@@ -94,11 +94,11 @@ Explicit layouts use `--KEY=VALUE`; CLI and LSP share the same implementation:
 | Key | Available values |
 | --- | --- |
 | `docs` | `preserve`, `entries`, `staircase` (positional), `staircase-named`, `beside` |
-| `signature` | `preserve`, `aligned` (parameters under input types), `aligned-arrow` (also put the end of `=>` under `=`) |
+| `signature` | `shared` (types/arguments/guides in width-fitting columns), `compact`, `preserve`, `aligned` (parameters under input types), `aligned-arrow` (also put the end of `=>` under `=`) |
 | `fields` | `preserve`, `value-start`, `name-end`, `value-end` |
 | `body` | `preserve`, `compact`, `expanded` |
 | `pipes` | `preserve`, `inline`, `aligned` (under the input), `indented` (four spaces beyond it) |
-| `width` | Positive integer; eligibility bound for aligned/inline fragments, not global automatic wrapping |
+| `width` | Character width from 1 through 4096; shared-column prose wraps, literal Markdown may exceed it |
 
 For example:
 
@@ -107,8 +107,53 @@ fipe fmt --signature=aligned --fields=value-start --body=expanded --pipes=indent
 fipe fmt --docs=staircase-named --signature=aligned script.fipe
 ```
 
-No options retain the existing entry point's layout. Foundations release defaults
-will be discussed after the options are finished; no new default policy is selected.
+The selected defaults are `signature=shared`, `docs=staircase-named`,
+`fields=value-end`, `body=expanded`, `pipes=indented`, and `width=100`.
+The type row starts below the binding name. Input types, arguments and staircase
+guides share columns; the body starts below `=>` at the argument indentation.
+Branch contents indent one level further. Only argument descriptions go below
+the signature; definition/return docs, examples and tests stay above.
+
+For `shared`, each input column step is at least the larger of the input type's
+character length plus ` -> `, or the argument pattern's length plus one space.
+The formatter adds the largest common padding that fits the return type plus `=`,
+arguments plus `=>`, and each description's longest indivisible prose unit or
+literal Markdown row (including its named-head allowance). Width counts Unicode
+scalar values, not display-cell widths. Ordinary prose soft-wraps at spaces;
+inline code/links, structural Markdown, hard breaks and fenced code stay intact.
+Unrepresentable headers, ambiguous owners, unclosed fences and too-small widths
+keep a safe layout instead of changing meaning. Explicit `compact`, `aligned`,
+`aligned-arrow` and `preserve` signature styles remain available.
+
+Create a commented configuration with default values and alternative examples:
+
+```sh
+fipe fmt --generate-config
+```
+
+This standalone command exclusively creates `fipefmt.yaml` in the current
+directory; existing files, directories and symlinks are refused. It accepts no
+formatting paths/options, loads no configuration and executes no Fipe code.
+An incomplete file is left for inspection if writing fails.
+
+For ordinary formatting, the nearest `fipefmt.yaml` in an input file's directory
+or an ancestor supplies settings; ancestor files are not merged. Existing input
+directories are canonicalized before lookup, so directory symlinks and `..` use
+the actual directory ancestry. Missing keys use
+the selected defaults. Explicit `--KEY=VALUE` flags override the file. The schema
+is one YAML mapping of the keys in the table, with string styles and an integer
+width. Unknown/duplicate keys, wrong types, malformed YAML and widths outside1..4096
+are errors. All input configurations are validated before any source file is
+written. Later source/I/O failures still retain earlier successful writes.
+
+```yaml
+signature: shared
+docs: staircase-named
+fields: value-end
+body: expanded
+pipes: indented
+width: 100
+```
 Optional layouts are checked against both token content and parsed syntax before
 writing. Bodies retain their braces, grouping and statements. All five pipe
 operators retain their meaning. Alignment groups stop at blank lines/comments;
@@ -117,7 +162,10 @@ follow actual lambda heads, including a function returning another function.
 
 `docs` converts parameter documentation between definition entries, either
 staircase and comments beside each parameter. Rich Markdown, empty descriptions,
-hard-break spaces, links and fenced examples travel with the same actual argument.
+hard-break spaces and links retain their actual argument. With `shared`, fenced
+examples move above the signature in their original order and enclosing owner;
+the exact fence metadata and executable code stay unchanged. Other signature
+styles retain fences inside their argument descriptions.
 Module/definition prose and `->` return documentation keep their owners. Formatting
 does not execute examples or tests.
 

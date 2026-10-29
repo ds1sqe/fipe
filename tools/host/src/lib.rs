@@ -10,6 +10,8 @@
 //! [`Host::streaming`] the output reaches its writers as it is made.
 #![forbid(unsafe_code)]
 
+pub mod format;
+
 mod answer;
 mod load;
 mod policy;

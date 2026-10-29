@@ -27,7 +27,7 @@ closer or EOF ends the last line. There is no terminator, layout rule,
 fixed-array type. A line continues across one newline exactly when:
 
 - **After a trailing operator**: a pipe, `+ - * % ++`, a comparison, `=`,
-  `->` or `=>`, and `& | *` in a type. A trailing `/` is the root path, not a
+  `->` or `=>`, after the `:` introducing an annotation, and `& | *` in a type. A trailing `/` is the root path, not a
   continuation, so `ls /` ends there.
 - **Before a leading operator**, when no blank line intervenes: a pipe,
   `+ - * % ++`, `/` followed by an operand, a comparison, `=>` or `=`, so
@@ -90,7 +90,9 @@ visible from its line to the end of its scope, so a second `x = …`
 shadows; an arm binding's own name is in scope in its arms. `cmd -c=80` is
 a call and `x => y = 1` an arm whose body binds. The value is a whole line:
 `add = a b => a + b` binds an arm list, `f: A -> B = x => …` puts the
-signature on the binding. `pub` before a file-level binding exports it;
+signature on the binding. One newline may follow the annotation colon, so
+`f:\n    A -> B = x => …` has the same signature. A blank line still ends
+that continuation. `pub` before a file-level binding exports it;
 elsewhere it is an error.
 
 ## Arms

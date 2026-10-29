@@ -294,7 +294,7 @@ fn links<'a>(
 }
 
 // Index matching backtick runs once, including escaped runs that can close code.
-fn code_spans(bytes: &[u8]) -> Vec<Span> {
+pub(crate) fn code_spans(bytes: &[u8]) -> Vec<Span> {
     let mut runs = Vec::new();
     let mut at = 0;
     let mut escaped = false;
@@ -340,7 +340,7 @@ fn symbol_name(name: &str) -> bool {
     })
 }
 
-fn markdown_links(
+pub(crate) fn markdown_links(
     bytes: &[u8],
     candidates: &[Span],
 ) -> (Vec<(usize, usize)>, Vec<Span>) {

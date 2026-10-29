@@ -175,3 +175,14 @@ metadata selects execution. Embedders may use `imported_modules_after` with the
 owner's actual final resolution for private lexical import discovery, without
 changing the public export policy. See the CLI reference for runtime/compile
 budgets and the explicit Standard Host authority limits.
+
+
+The 0.2.1 formatter now selects named staircases, shared width-fitting type and
+argument columns, value-end fields, expanded bodies and indented pipes by default.
+Callers requiring the earlier policy must explicitly select preserve for docs,
+signature, fields, body and pipes. `SignatureStyle` adds `Shared` and `Compact`;
+update exhaustive matches. One newline after an annotation colon is now accepted
+(a blank line is still refused), allowing the type row below the binding name.
+Widths are limited to1..4096 to bound shared-column padding allocation.
+`fipefmt.yaml` settings use defaults < nearest config < explicit CLI/editor keys;
+`fipe fmt --generate-config` creates a commented default file without overwriting.

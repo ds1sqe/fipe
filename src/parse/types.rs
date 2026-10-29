@@ -12,6 +12,7 @@ impl Parser {
     /// The type of an annotation: `Show a, b.age: c => type`, or a type.
     /// Constraints live only here, at the top; a nested type has none.
     pub(super) fn annotation(&mut self) -> Result<TypeId, Error> {
+        self.skip_newline();
         if !self.constraints_ahead() {
             return self.type_syntax();
         }

@@ -938,3 +938,173 @@ fn fmt_declarations_role_is_explicit_and_preserves_public_spot_admission() {
         fipe::format::format_with(source, options).unwrap()
     );
 }
+
+#[test]
+fn fmt_generates_commented_defaults_without_overwriting() {
+    let directory = scratch("fmt-generate-config");
+    let path = directory.join("fipefmt.yaml");
+    let generated = fipe(&directory, &["fmt", "--generate-config"], &[]);
+    assert_eq!(shown(&generated), (String::new(), String::new(), 0));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        fipe_host::format::TEMPLATE
+    );
+    assert_eq!(
+        fipe_host::format::options(&directory.join("example.fipe")).unwrap(),
+        fipe::format::Options::default()
+    );
+    let checked_sample =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fipefmt.yaml");
+    assert_eq!(
+        fs::read_to_string(checked_sample).unwrap(),
+        fipe_host::format::TEMPLATE
+    );
+    fs::write(&path, "width: broken\n").unwrap();
+    assert_eq!(
+        fipe(&directory, &["fmt", "--generate-config"], &[])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "width: broken\n");
+    fs::remove_file(&path).unwrap();
+    assert_eq!(
+        fipe(&directory, &["fmt", "--generate-config", "--width=80"], &[])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert!(!path.exists());
+    fs::create_dir(&path).unwrap();
+    assert_eq!(
+        fipe(&directory, &["fmt", "--generate-config"], &[])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert!(path.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn fmt_generation_refuses_symlinks_without_touching_targets() {
+    let directory = scratch("fmt-generate-symlink");
+    let target = directory.join("target");
+    fs::write(&target, "sentinel").unwrap();
+    std::os::unix::fs::symlink(&target, directory.join("fipefmt.yaml"))
+        .unwrap();
+    assert_eq!(
+        fipe(&directory, &["fmt", "--generate-config"], &[])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "sentinel");
+}
+
+#[test]
+fn fmt_config_nearest_file_overrides_and_preflights_every_input() {
+    let directory = scratch("fmt-config-precedence");
+    let child = directory.join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(
+        directory.join("fipefmt.yaml"),
+        "signature: compact\nbody: compact\nwidth: 72\n",
+    )
+    .unwrap();
+    let source = "f: I64 -> I64 = x => if x == 0 { 1 } else { x }\n";
+    fs::write(directory.join("first.fipe"), source).unwrap();
+    fs::write(child.join("second.fipe"), source).unwrap();
+    fs::write(child.join("fipefmt.yaml"), "width: 0\n").unwrap();
+    assert_eq!(
+        fipe(&directory, &["fmt", "first.fipe", "child/second.fipe"], &[])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        fs::read_to_string(directory.join("first.fipe")).unwrap(),
+        source
+    );
+    fs::write(child.join("fipefmt.yaml"), "width: 60\n").unwrap();
+    let formatted =
+        fipe(&directory, &["fmt", "first.fipe", "child/second.fipe"], &[]);
+    assert_eq!(shown(&formatted), (String::new(), String::new(), 0));
+    let mut root_options = fipe::format::Options {
+        width: 72,
+        ..fipe::format::Options::default()
+    };
+    root_options.set("signature", "compact").unwrap();
+    root_options.set("body", "compact").unwrap();
+    assert_eq!(
+        fs::read_to_string(directory.join("first.fipe")).unwrap(),
+        fipe::format::format_with(source, root_options).unwrap()
+    );
+    let child_options = fipe::format::Options {
+        width: 60,
+        ..fipe::format::Options::default()
+    };
+    assert_eq!(
+        fs::read_to_string(child.join("second.fipe")).unwrap(),
+        fipe::format::format_with(source, child_options).unwrap()
+    );
+    fs::write(child.join("second.fipe"), source).unwrap();
+    assert_eq!(
+        fipe(
+            &directory,
+            &[
+                "fmt",
+                "--signature=compact",
+                "--body=compact",
+                "--width=72",
+                "child/second.fipe"
+            ],
+            &[]
+        )
+        .status
+        .code(),
+        Some(0)
+    );
+    assert_eq!(
+        fs::read_to_string(child.join("second.fipe")).unwrap(),
+        fipe::format::format_with(source, root_options).unwrap()
+    );
+}
+
+#[test]
+fn fmt_selected_default_keeps_imported_doctest_context() {
+    let directory = scratch("fmt-default-doctest-context");
+    fs::write(
+        directory.join("main.fipe"),
+        "use helper\nhelper.blend 1 2\n",
+    )
+    .unwrap();
+    let source = "## Helper.\n\nanswer = 7\n## Add inputs.\n## - x: First [`blend`] input.\n## - y: Second input.\n##   \\ ```fipe test\n##   \\ answer == 7\n##   \\ ```\npub blend: I64 -> I64 -> I64 = x y => if x == 0 { y } else { x + y }\n";
+    fs::write(directory.join("helper.fipe"), source).unwrap();
+    let before =
+        fipe(&directory, &["test", "main.fipe", "--host", "none"], &[]);
+    assert_eq!(
+        before.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&before.stderr)
+    );
+    assert_eq!(
+        shown(&fipe(&directory, &["fmt", "helper.fipe"], &[])),
+        (String::new(), String::new(), 0)
+    );
+    let formatted = fs::read_to_string(directory.join("helper.fipe")).unwrap();
+    assert!(
+        formatted.find("## answer == 7").unwrap()
+            < formatted.find("pub blend:").unwrap()
+    );
+    let after = fipe(&directory, &["test", "main.fipe", "--host", "none"], &[]);
+    assert_eq!(
+        after.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&after.stderr)
+    );
+    assert!(String::from_utf8_lossy(&before.stdout).contains("1 passed"));
+    assert!(String::from_utf8_lossy(&after.stdout).contains("1 passed"));
+}

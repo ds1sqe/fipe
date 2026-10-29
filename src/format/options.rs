@@ -1,5 +1,7 @@
 //! Explicit layouts. Preserve variants retain the pre-Foundations entry point.
 
+pub(super) const MAX_WIDTH: usize = 4096;
+
 /// Correspondence between annotated inputs and actual lambda parameters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SignatureStyle {
@@ -7,6 +9,10 @@ pub enum SignatureStyle {
     Preserve,
     Aligned,
     AlignedArrow,
+    /// Shared width-fitting columns below the binding name.
+    Shared,
+    /// Compact parameter rows independent of their authored columns.
+    Compact,
 }
 
 /// Align names and their types/values within one record field group.
@@ -38,8 +44,7 @@ pub enum PipeStyle {
     Indented,
 }
 
-/// Optional formatter layouts. Defaults retain the existing formatter behavior;
-/// the Foundations release default remains a separate user decision.
+/// Shared formatter policy; explicit preserve styles retain authored layouts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Explicit parameter documentation placement; `None` preserves its spelling.
@@ -48,18 +53,18 @@ pub struct Options {
     pub fields: FieldStyle,
     pub body: BodyStyle,
     pub pipes: PipeStyle,
-    /// Alignment and inline-layout width; longer forms retain a safe layout.
+    /// Character width in 1 through 4096; longer literal forms retain a safe layout.
     pub width: usize,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
-            docs: None,
-            signature: SignatureStyle::Preserve,
-            fields: FieldStyle::Preserve,
-            body: BodyStyle::Preserve,
-            pipes: PipeStyle::Preserve,
+            docs: Some(crate::documentation::ParameterStyle::StaircaseNamed),
+            signature: SignatureStyle::Shared,
+            fields: FieldStyle::ValueEnd,
+            body: BodyStyle::Expanded,
+            pipes: PipeStyle::Indented,
             width: 100,
         }
     }
@@ -69,7 +74,7 @@ impl Options {
     /// Set a shared CLI/editor option by its documented spelling.
     ///
     /// # Errors
-    /// An unknown option/style or a nonpositive width.
+    /// An unknown option/style or a width outside 1 through 4096.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), &'static str> {
         use crate::documentation::ParameterStyle;
         match (key, value) {
@@ -84,6 +89,10 @@ impl Options {
             ("docs", "beside") => self.docs = Some(ParameterStyle::Beside),
             ("signature", "preserve") => {
                 self.signature = SignatureStyle::Preserve;
+            }
+            ("signature", "shared") => self.signature = SignatureStyle::Shared,
+            ("signature", "compact") => {
+                self.signature = SignatureStyle::Compact;
             }
             ("signature", "aligned") => {
                 self.signature = SignatureStyle::Aligned;
@@ -106,8 +115,10 @@ impl Options {
                 let width = value
                     .parse()
                     .ok()
-                    .filter(|width| *width > 0)
-                    .ok_or("format width must be a positive integer")?;
+                    .filter(|width| (1..=MAX_WIDTH).contains(width))
+                    .ok_or(
+                        "format width must be an integer between 1 and 4096",
+                    )?;
                 self.width = width;
             }
             _ => return Err("unknown formatting option or style"),

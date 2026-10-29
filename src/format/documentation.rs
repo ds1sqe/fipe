@@ -1,5 +1,5 @@
 //! Explicit documentation placement, checked independently of ordinary layouts.
-use super::{layout, syntax, Options, SignatureStyle};
+use super::{layout, markdown, syntax, Options, SignatureStyle};
 use crate::{
     ast::{
         self, Arm, ExprKind, ImplMember, ItemKind, Module, PatternKind, TypeId,
@@ -83,13 +83,22 @@ pub(super) fn convert(
     if edits.is_empty() {
         return Ok(String::from(text));
     }
-    let before = meaning(&module, &original);
+    let before = meaning(
+        &module,
+        &original,
+        options.signature == SignatureStyle::Shared,
+    );
     let output = apply(text, edits)?;
     let lexed = lex(&output);
     let reparsed = parsed(lexed.clone())?;
     if lexemes(text, &original) != lexemes(&output, &lexed)
         || super::comments(text, &original) != super::comments(&output, &lexed)
-        || before != meaning(&reparsed, &lexed)
+        || before
+            != meaning(
+                &reparsed,
+                &lexed,
+                options.signature == SignatureStyle::Shared,
+            )
         || syntax::code_shape(module) != syntax::code_shape(reparsed)
     {
         return Err(
@@ -198,6 +207,11 @@ fn owner(
     }) {
         return None;
     }
+    if options.signature == SignatureStyle::Shared
+        && !shareable_owner(text, module, site, parameters, options.width)
+    {
+        return None;
+    }
     let mut ordered = parameters.to_vec();
     ordered.sort_by_key(|block| {
         let parameter = block.parameter.as_ref().unwrap();
@@ -253,8 +267,40 @@ fn owner(
         }
         edits.push(header(text, lexed, module, site, arm, &blocks, options)?);
     }
-    definition(text, lexed, module, site, &ordered, style, &mut edits)?;
+    definition(text, lexed, module, site, &ordered, options, &mut edits)?;
     Some(edits)
+}
+
+fn shareable_owner(
+    text: &str,
+    module: &Module,
+    site: &Site<'_>,
+    parameters: &[&LogicalBlock<'_>],
+    width: usize,
+) -> bool {
+    if site.arms.len() != 1 || !site.canonical {
+        return false;
+    }
+    if parameters.iter().any(|block| {
+        documentation::parse_body(&block.text)
+            .examples
+            .iter()
+            .any(|example| {
+                !example.closed
+                    || block.text[example.span.start..example.span.end]
+                        .starts_with(char::is_whitespace)
+            })
+    }) {
+        return false;
+    }
+    site.annotation
+        .and_then(|annotation| module.ty(annotation))
+        .is_none_or(|annotation| {
+            site.arms.iter().all(|arm| {
+                layout::shared_columns(text, module, annotation, arm, width)
+                    .is_some()
+            })
+        })
 }
 
 fn spelling<'a>(
@@ -288,18 +334,25 @@ fn definition(
     module: &Module,
     site: &Site<'_>,
     parameters: &[&LogicalBlock<'_>],
-    style: ParameterStyle,
+    options: Options,
     edits: &mut Vec<Edit>,
 ) -> Option<()> {
-    let mut parent = site.definition.and_then(|definition| {
-        let parts: Vec<_> = documentation::definition_parts(definition)
-            .into_iter()
-            .filter_map(|(parameter, text)| {
-                parameter.is_none().then_some(text.text.clone())
-            })
-            .collect();
-        (!parts.is_empty()).then(|| parts.join("\n"))
-    });
+    let style = options.docs?;
+    let mut parent = if options.signature == SignatureStyle::Shared
+        && style != ParameterStyle::Entries
+    {
+        promoted_parent(module, site)
+    } else {
+        site.definition.and_then(|definition| {
+            let parts: Vec<_> = documentation::definition_parts(definition)
+                .into_iter()
+                .filter_map(|(parameter, text)| {
+                    parameter.is_none().then_some(text.text.clone())
+                })
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        })
+    };
     if style == ParameterStyle::Entries {
         let entries = parameters
             .iter()
@@ -366,6 +419,31 @@ fn definition(
         edits.push((Span { start, end: start }, replacement, Vec::new()));
     }
     Some(())
+}
+
+fn promoted_parent(module: &Module, site: &Site<'_>) -> Option<String> {
+    let parts: Vec<_> = module
+        .logical_documentation_blocks()
+        .into_iter()
+        .filter(|block| block.owner == Some(site.owner))
+        .filter_map(|block| {
+            let text = if block.parameter.is_none() {
+                block.text.to_string()
+            } else {
+                documentation::parse_body(&block.text)
+                    .examples
+                    .iter()
+                    .map(|example| {
+                        block.text[example.span.start..example.span.end]
+                            .trim_end_matches('\n')
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            (!text.is_empty()).then_some(text)
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
 fn definition_span(
@@ -496,13 +574,13 @@ fn header(
             &patterns,
             &positions,
             parameters,
-            0,
+            options,
             &mut output,
             &mut sources,
         );
     } else {
         if style != ParameterStyle::Entries {
-            staircase(module, parameters, style, &positions, 0, &mut output)?;
+            staircase(module, parameters, &positions, 0, options, &mut output)?;
             output.push('\n');
         }
         pattern_row(text, &patterns, &positions, 0, &mut output, &mut sources);
@@ -527,7 +605,23 @@ fn columns(
     style: ParameterStyle,
     options: Options,
 ) -> (Vec<usize>, usize) {
-    let base = layout::column(text, patterns[0].start);
+    if options.signature == SignatureStyle::Shared {
+        if let Some(columns) = shared_header_columns(
+            text,
+            module,
+            site,
+            arm,
+            patterns,
+            options.width,
+        ) {
+            return columns;
+        }
+    }
+    let base = if options.signature == SignatureStyle::Compact {
+        4
+    } else {
+        layout::column(text, patterns[0].start)
+    };
     let base = if text[line_start(text, patterns[0].start)..patterns[0].start]
         .trim()
         .is_empty()
@@ -540,8 +634,10 @@ fn columns(
         .annotation
         .and_then(|annotation| module.ty(annotation))
         .filter(|annotation| {
-            options.signature != SignatureStyle::Preserve
-                && site.arms.len() == 1
+            matches!(
+                options.signature,
+                SignatureStyle::Aligned | SignatureStyle::AlignedArrow
+            ) && site.arms.len() == 1
                 && arm.guard.is_none()
                 && !text[annotation.span.start..annotation.span.end]
                     .contains('\n')
@@ -605,6 +701,25 @@ fn columns(
     (positions, arrow)
 }
 
+fn shared_header_columns(
+    text: &str,
+    module: &Module,
+    site: &Site<'_>,
+    arm: &Arm,
+    patterns: &[Span],
+    width: usize,
+) -> Option<(Vec<usize>, usize)> {
+    let annotation = module.ty(site.annotation?)?;
+    let positions: Vec<_> =
+        layout::shared_columns(text, module, annotation, arm, width)?
+            .into_iter()
+            .take(patterns.len())
+            .collect();
+    let last = patterns.last()?;
+    let end = positions.last()? + text[last.start..last.end].chars().count();
+    Some((positions, end + 1))
+}
+
 fn pattern_row(
     text: &str,
     patterns: &[Span],
@@ -656,11 +771,11 @@ fn beside(
     patterns: &[Span],
     positions: &[usize],
     parameters: &[&LogicalBlock<'_>],
-    initial: usize,
+    options: Options,
     output: &mut String,
     sources: &mut Vec<(Span, usize)>,
 ) {
-    let mut column = initial;
+    let mut column = 0;
     for (slot, (pattern, target)) in patterns.iter().zip(positions).enumerate()
     {
         if slot > 0 {
@@ -677,7 +792,16 @@ fn beside(
             output.push_str("  ");
             let indent =
                 target + text[pattern.start..pattern.end].chars().count() + 2;
-            output.push_str(&rows(&block.text, indent));
+            let body = if options.signature == SignatureStyle::Shared {
+                markdown::wrap(
+                    &markdown::without_examples(&block.text),
+                    options.width.saturating_sub(indent),
+                    0,
+                )
+            } else {
+                block.text.to_string()
+            };
+            output.push_str(&rows(&body, indent));
         } else if slot + 1 < patterns.len() {
             // Only a following doc or an explicit join carries a pattern row.
             output.push_str(" \\");
@@ -688,15 +812,32 @@ fn beside(
 fn staircase(
     module: &Module,
     parameters: &[&LogicalBlock<'_>],
-    style: ParameterStyle,
     positions: &[usize],
     initial: usize,
+    options: Options,
     output: &mut String,
 ) -> Option<()> {
-    let indent = positions[0].saturating_sub(3);
+    let style = options.docs?;
+    let shared = options.signature == SignatureStyle::Shared;
+    let indent = positions[0].saturating_sub(if shared { 4 } else { 3 });
     for (entry, block) in parameters.iter().enumerate() {
         let slot = block.parameter.as_ref()?.slot?;
-        for (row, payload) in block.text.split('\n').enumerate() {
+        let body = if shared {
+            let body = markdown::without_examples(&block.text);
+            let prefix = if style == ParameterStyle::StaircaseNamed {
+                spelling(module, block, style)?.chars().count() + 4
+            } else {
+                0
+            };
+            markdown::wrap(
+                &body,
+                options.width.saturating_sub(positions[slot]),
+                prefix,
+            )
+        } else {
+            block.text.to_string()
+        };
+        for (row, payload) in body.split('\n').enumerate() {
             let first = entry == 0 && row == 0;
             if !first {
                 output.push('\n');
@@ -706,7 +847,7 @@ fn staircase(
             } else {
                 0
             })));
-            output.push_str("## ");
+            output.push_str(if shared { "##  " } else { "## " });
             for pair in positions[..=slot].windows(2) {
                 output.push('|');
                 output.push_str(
@@ -820,7 +961,10 @@ fn guard_text(lexed: &Lexed, guard: Option<Span>, last: Span) -> Option<Span> {
         })
 }
 
-fn lexemes<'a>(text: &'a str, lexed: &'a Lexed) -> Vec<(&'a Kind, &'a str)> {
+pub(super) fn lexemes<'a>(
+    text: &'a str,
+    lexed: &'a Lexed,
+) -> Vec<(&'a Kind, &'a str)> {
     lexed
         .tokens
         .iter()
@@ -834,6 +978,7 @@ struct Meaning {
     prose: BTreeMap<Option<Range>, String>,
     parameters: Vec<ParameterMeaning>,
     issues: Vec<String>,
+    examples: BTreeMap<Option<Range>, Vec<(String, String, bool)>>,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -846,7 +991,7 @@ struct ParameterMeaning {
     markdown: String,
 }
 
-fn meaning(module: &Module, lexed: &Lexed) -> Meaning {
+fn meaning(module: &Module, lexed: &Lexed, shared: bool) -> Meaning {
     let tokens: Vec<_> =
         lexed.tokens.iter().filter(|token| code(token)).collect();
     let coordinates = |span: Span| {
@@ -858,6 +1003,7 @@ fn meaning(module: &Module, lexed: &Lexed) -> Meaning {
     let mut result = Meaning {
         prose: BTreeMap::new(),
         parameters: Vec::new(),
+        examples: BTreeMap::new(),
         issues: module
             .documentation_issues()
             .into_iter()
@@ -866,6 +1012,18 @@ fn meaning(module: &Module, lexed: &Lexed) -> Meaning {
     };
     for block in module.logical_documentation_blocks() {
         let owner = block.owner.map(coordinates);
+        let markdown = if shared {
+            for example in documentation::parse_body(&block.text).examples {
+                result.examples.entry(owner).or_default().push((
+                    example.info.to_string(),
+                    example.code.to_string(),
+                    example.closed,
+                ));
+            }
+            markdown::canonical(&markdown::without_examples(&block.text))
+        } else {
+            block.text.to_string()
+        };
         if let Some(parameter) = block.parameter {
             result.parameters.push(ParameterMeaning {
                 owner: owner.unwrap(),
@@ -875,23 +1033,51 @@ fn meaning(module: &Module, lexed: &Lexed) -> Meaning {
                 unknown_name: parameter
                     .name
                     .filter(|_| parameter.slot.is_none()),
-                markdown: block.text.text.clone(),
+                markdown,
             });
         } else if owner.is_some() || !block.text.is_empty() {
             match result.prose.entry(owner) {
                 Entry::Vacant(entry) => {
-                    entry.insert(block.text.text.clone());
+                    entry.insert(markdown);
                 }
                 Entry::Occupied(mut entry) => {
                     entry.get_mut().push('\n');
-                    entry.get_mut().push_str(&block.text);
+                    entry.get_mut().push_str(&markdown);
                 }
             }
         }
     }
+    if shared {
+        result.prose.retain(|_, prose| {
+            *prose = markdown::canonical(prose);
+            !prose.is_empty()
+        });
+    }
     result.parameters.sort();
     result.issues.sort();
     result
+}
+
+pub(super) fn shared_requirements(
+    module: &Module,
+    arm: &Arm,
+) -> Vec<(usize, usize)> {
+    module
+        .logical_documentation_blocks()
+        .into_iter()
+        .filter_map(|block| {
+            let parameter = block.parameter.as_ref()?;
+            if parameter.arm != Some(arm.span) {
+                return None;
+            }
+            let slot = parameter.slot?;
+            let body = markdown::without_examples(&block.text);
+            let prefix =
+                spelling(module, &block, ParameterStyle::StaircaseNamed)
+                    .map_or(0, |name| name.chars().count() + 4);
+            Some((slot, markdown::requirement(&body) + prefix))
+        })
+        .collect()
 }
 
 #[cfg(test)]

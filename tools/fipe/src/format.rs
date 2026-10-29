@@ -7,11 +7,23 @@ use std::{
 };
 
 pub fn run(arguments: &[OsString]) -> u8 {
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "--generate-config")
+    {
+        if arguments.len() != 1 {
+            eprintln!("fipe fmt: --generate-config must be used alone");
+            return 2;
+        }
+        return generate();
+    }
+
     let mut check = false;
     let mut declarations = false;
     let mut options = true;
     let mut paths = Vec::new();
-    let mut formatting = fipe::format::Options::default();
+    let mut overrides = Vec::new();
+    let mut validation = fipe::format::Options::default();
     for argument in arguments {
         if options && argument == "--" {
             options = false;
@@ -31,10 +43,11 @@ pub fn run(arguments: &[OsString]) -> u8 {
                 .and_then(|argument| argument.strip_prefix("--"))
                 .and_then(|option| option.split_once('='))
             {
-                if let Err(error) = formatting.set(key, value) {
+                if let Err(error) = validation.set(key, value) {
                     eprintln!("fipe fmt: {}: {error}", key.escape_debug());
                     return 2;
                 }
+                overrides.push((key.to_owned(), value.to_owned()));
                 continue;
             }
         }
@@ -53,11 +66,29 @@ pub fn run(arguments: &[OsString]) -> u8 {
         paths.push(PathBuf::from(argument));
     }
     if paths.is_empty() {
-        eprintln!("usage: fipe fmt [--check] [--declarations] [--docs=STYLE] [--signature=STYLE] [--fields=STYLE] [--body=STYLE] [--pipes=STYLE] [--width=N] FILE...");
+        eprintln!("usage: fipe fmt --generate-config\n       fipe fmt [--check] [--declarations] [--docs=STYLE] [--signature=STYLE] [--fields=STYLE] [--body=STYLE] [--pipes=STYLE] [--width=N] FILE...");
         return 2;
     }
+    let configured = paths
+        .iter()
+        .map(|path| {
+            let mut formatting = fipe_host::format::options(path)?;
+            for (key, value) in &overrides {
+                formatting.set(key, value).map_err(str::to_owned)?;
+            }
+            Ok(formatting)
+        })
+        .collect::<Result<Vec<_>, String>>();
+    let configured = match configured {
+        Ok(configured) => configured,
+        Err(error) => {
+            eprintln!("fipe fmt: {error}");
+            return 2;
+        }
+    };
     let mut status = 0;
-    for (index, path) in paths.iter().enumerate() {
+    for (index, (path, formatting)) in paths.iter().zip(configured).enumerate()
+    {
         match one(path, check, index, formatting, declarations) {
             Ok(code) => status = status.max(code),
             Err(error) => {
@@ -67,6 +98,28 @@ pub fn run(arguments: &[OsString]) -> u8 {
         }
     }
     status
+}
+
+fn generate() -> u8 {
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open("fipefmt.yaml")
+    {
+        Ok(mut file) => {
+            match file.write_all(fipe_host::format::TEMPLATE.as_bytes()) {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("fipe fmt: fipefmt.yaml: {error}; incomplete file left in place");
+                    2
+                }
+            }
+        }
+        Err(error) => {
+            eprintln!("fipe fmt: fipefmt.yaml: {error}");
+            2
+        }
+    }
 }
 
 fn one(

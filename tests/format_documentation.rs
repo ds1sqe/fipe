@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use fipe::{
     documentation::{parse_body, ParameterStyle},
-    format::{format, format_declarations_with, format_with, Options},
+    format::{format_declarations_with, format_with, Options},
     lex::lex,
     parse::parse,
 };
@@ -69,8 +69,15 @@ fn input(style: ParameterStyle) -> String {
     source
 }
 
+fn preserved(text: &str) -> Result<String, &'static str> {
+    format_with(text, options("preserve"))
+}
+
 fn options(style: &str) -> Options {
     let mut options = Options::default();
+    for key in ["docs", "signature", "fields", "body", "pipes"] {
+        options.set(key, "preserve").unwrap();
+    }
     options.set("docs", style).unwrap();
     options
 }
@@ -162,10 +169,9 @@ fn four_rich_presentations_swap_without_changing_owners_markdown_or_runtime() {
 fn preserve_is_compatible_and_unknown_style_keeps_options_unchanged() {
     for (_, style) in STYLES {
         let source = input(style);
-        assert_eq!(
-            format_with(&source, options("preserve")).unwrap(),
-            format(&source).unwrap()
-        );
+        let output = format_with(&source, options("preserve")).unwrap();
+        verify(&output, style);
+        assert_eq!(preserved(&output).unwrap(), output);
     }
     let mut options = options("beside");
     let before = options;
@@ -176,19 +182,19 @@ fn preserve_is_compatible_and_unknown_style_keeps_options_unchanged() {
 #[test]
 fn joined_pattern_row_preserves_actual_documentation_hard_breaks() {
     let source = "f = x \\\n    y ## A hard break.  \n    => x + y\n";
-    let output = format(source).unwrap();
+    let output = preserved(source).unwrap();
     let module = parse(lex(&output)).unwrap();
     assert_eq!(
         &*module.logical_documentation_blocks()[0].text,
         "A hard break.  "
     );
-    assert_eq!(format(&output).unwrap(), output);
+    assert_eq!(preserved(&output).unwrap(), output);
 }
 
 #[test]
 fn documentation_backslash_does_not_join_the_next_comment_row() {
     let source = "## A literal backslash: \\\n## Next hard break.  \n";
-    let output = format(source).unwrap();
+    let output = preserved(source).unwrap();
     assert_eq!(output, source);
 }
 
@@ -406,7 +412,7 @@ fn unsafe_identity_conversions_preserve_complete_owner_and_once_only_examples()
         "## Module.\n\n## - x: Shared.\n##   \\ ```fipe test\n##   \\ true\n##   \\ ```\nf = x => x, x => x\n",
         "## Module.\n\n## - x: Ambiguous.\nf = x => x, y => y\n",
     ] {
-        let expected = format(source).unwrap();
+        let expected = preserved(source).unwrap();
         for (name, _) in STYLES {
             assert_eq!(format_with(source, options(name)).unwrap(), expected, "{name}\n{source}");
         }
@@ -415,7 +421,7 @@ fn unsafe_identity_conversions_preserve_complete_owner_and_once_only_examples()
     for name in ["entries", "staircase-named"] {
         assert_eq!(
             format_with(source, options(name)).unwrap(),
-            format(source).unwrap()
+            preserved(source).unwrap()
         );
     }
     for name in ["staircase", "beside"] {
@@ -488,7 +494,7 @@ fn definition_prose_return_examples_and_ordinary_comments_are_preserved() {
     for (name, _) in STYLES {
         assert_eq!(
             format_with(source, options(name)).unwrap(),
-            format(source).unwrap()
+            preserved(source).unwrap()
         );
     }
 }
@@ -523,13 +529,13 @@ fn constructors_and_anonymous_headers_keep_their_actual_attachment_sites() {
     for name in ["staircase", "staircase-named"] {
         assert_eq!(
             format_with(&beside, options(name)).unwrap(),
-            format(&beside).unwrap()
+            preserved(&beside).unwrap()
         );
     }
     let anonymous = "1 | ## Input.\nx => x\n";
     assert_eq!(
         format_with(anonymous, options("entries")).unwrap(),
-        format(anonymous).unwrap()
+        preserved(anonymous).unwrap()
     );
     for (name, _) in STYLES.into_iter().skip(1) {
         let output = format_with(anonymous, options(name)).unwrap();
@@ -562,7 +568,7 @@ fn explicit_declaration_context_preserves_admission_without_guessing_script_role
     );
     let output =
         format_declarations_with(unlabelled, options("entries")).unwrap();
-    assert_eq!(output, format(unlabelled).unwrap());
+    assert_eq!(output, preserved(unlabelled).unwrap());
     fipe::decl::Declarations::new()
         .module("plain", &output)
         .unwrap();
@@ -594,7 +600,7 @@ fn declaration_context_does_not_repair_unknown_canonical_spots_by_moving_them()
         assert!(errors.iter().any(|error| matches!(error.reason, fipe::decl::Reason::UnknownDocSpot { .. })));
         for (name, _) in STYLES {
             let output = format_declarations_with(source, options(name)).unwrap();
-            assert_eq!(output, format(source).unwrap());
+            assert_eq!(output, preserved(source).unwrap());
             let errors = fipe::decl::Declarations::new().module("invalid", &output).unwrap_err();
             assert!(errors.iter().any(|error| matches!(error.reason, fipe::decl::Reason::UnknownDocSpot { .. })));
         }
@@ -605,7 +611,7 @@ fn declaration_context_does_not_repair_unknown_canonical_spots_by_moving_them()
         fipe::decl::Declarations::new()
             .module("defaulted", &output)
             .unwrap();
-        assert_eq!(output, format(source).unwrap());
+        assert_eq!(output, preserved(source).unwrap());
     }
 }
 

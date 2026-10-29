@@ -112,7 +112,7 @@ struct ReloadFailure {
 
 /// The server's state between messages.
 struct Server {
-    formatting: format::Options,
+    formatting: Option<Value>,
     host: Host,
     host_dir: Option<PathBuf>,
     interface_base: Host,
@@ -140,7 +140,7 @@ pub fn serve(
     options: &Options,
 ) -> io::Result<bool> {
     let mut server = Server {
-        formatting: format::Options::default(),
+        formatting: None,
         host: loader::host(options.host.as_deref()),
         host_dir: options.host.clone(),
         interface_base: Host::default(),
@@ -336,9 +336,8 @@ impl Server {
     }
 
     fn initialize(&mut self, params: &Value) -> Answer {
-        let formatting =
-            format::options(params["initializationOptions"].get("formatting"))
-                .map_err(|error| (-32602, String::from(error)))?;
+        format::options(params["initializationOptions"].get("formatting"))
+            .map_err(|error| (-32602, String::from(error)))?;
         let interfaces = initialize_interfaces(params)?;
         let selected_host = params["initializationOptions"].get("host");
         let host_dir = match selected_host {
@@ -393,7 +392,8 @@ impl Server {
                 Ok(SelectedInterface { input, canonical })
             })
             .collect::<Result<Vec<_>, (i64, String)>>()?;
-        self.formatting = formatting;
+        self.formatting =
+            params["initializationOptions"].get("formatting").cloned();
         self.interface_base = base;
         self.interfaces = selected;
         self.host = host;
@@ -1487,8 +1487,14 @@ impl Server {
             .analyse(document.as_str())
             .ok_or_else(|| failed("the document is not open"))?;
         let text = &analysis.text;
-        let formatted =
-            format::format_with(text, self.formatting).map_err(failed)?;
+        let mut options = match uri::path(document) {
+            Some(path) => fipe_host::format::options(&path)
+                .map_err(|error| failed(&error))?,
+            None => format::Options::default(),
+        };
+        format::apply(&mut options, self.formatting.as_ref())
+            .map_err(failed)?;
+        let formatted = format::format_with(text, options).map_err(failed)?;
         if formatted == *text {
             return Ok(json!([]));
         }
@@ -1591,7 +1597,7 @@ mod shared_diagnostic_tests {
 
     fn server() -> Server {
         Server {
-            formatting: format::Options::default(),
+            formatting: None,
             host: Host::default(),
             host_dir: None,
             interface_base: Host::default(),

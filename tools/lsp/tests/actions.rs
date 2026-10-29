@@ -414,15 +414,20 @@ fn dirty_layout_retains_lf_and_crlf_fixed_points() {
 }
 
 #[test]
-fn the_examples_are_at_a_fixed_point_and_come_back_to_it() {
+fn the_examples_converge_to_the_selected_default_and_stay_there() {
     for entry in std::fs::read_dir(examples()).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|ext| ext != "fipe") {
             continue;
         }
-        let text = std::fs::read_to_string(&path).unwrap();
-        let formatted = fipe_lsp::format::format(&text).unwrap();
-        assert_eq!(formatted, text, "{}", path.display());
+        let authored = std::fs::read_to_string(&path).unwrap();
+        let text = fipe_lsp::format::format(&authored).unwrap();
+        assert_eq!(
+            fipe_lsp::format::format(&text).unwrap(),
+            text,
+            "{}",
+            path.display()
+        );
         // Flattened indentation and spread gaps come back to the same
         // text, which therefore parses to the same tree.
         // A doc's trailing spaces are its own (a Markdown line break).
@@ -782,4 +787,50 @@ fn documentation_styles_format_and_navigate_with_utf8_and_utf16_crlf() {
             );
         }
     }
+}
+
+#[test]
+fn formatter_file_config_is_shared_and_explicit_editor_keys_override_it() {
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("format-file-config");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("fipefmt.yaml"),
+        "signature: compact\nbody: compact\nwidth: 72\n",
+    )
+    .unwrap();
+    let document = uri(&directory.join("input.fipe"));
+    let source = "f: I64 -> I64 = x => if x == 0 { 1 } else { x }\n";
+    let mut configured = fipe::format::Options {
+        width: 72,
+        ..fipe::format::Options::default()
+    };
+    configured.set("signature", "compact").unwrap();
+    configured.set("body", "compact").unwrap();
+    let expected = fipe::format::format_with(source, configured).unwrap();
+    let replies =
+        exchange(&[open(&document, source), formatting(1, &document)]);
+    assert_eq!(
+        message(&replies, 1)["result"][0]["newText"],
+        expected,
+        "{replies:?}"
+    );
+    configured.set("signature", "shared").unwrap();
+    configured.set("body", "expanded").unwrap();
+    let expected = fipe::format::format_with(source, configured).unwrap();
+    let replies = exchange_with_formatting(
+        &[open(&document, source), formatting(1, &document)],
+        &json!({"signature":"shared", "body":"expanded"}),
+    );
+    assert_eq!(
+        message(&replies, 1)["result"][0]["newText"],
+        expected,
+        "{replies:?}"
+    );
+    std::fs::write(directory.join("fipefmt.yaml"), "width: 0\n").unwrap();
+    let replies =
+        exchange(&[open(&document, source), formatting(1, &document)]);
+    assert_eq!(message(&replies, 1)["error"]["code"], -32803, "{replies:?}");
+    std::fs::remove_dir_all(directory).unwrap();
 }

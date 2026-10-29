@@ -200,7 +200,9 @@ explicit parameter presentation. `None` keeps the current spelling;
 `Some(Entries | Staircase | StaircaseNamed | Beside)` selects one of the four
 concrete forms. The shared option setter accepts
 `docs=preserve|entries|staircase|staircase-named|beside` for CLI/LSP callers.
-This compatibility default is not a selected Foundations release default.
+The selected default is `Some(StaircaseNamed)`. The other defaults are
+`signature=shared`, `fields=value-end`, `body=expanded`, `pipes=indented`, width100.
+Explicit preserve styles retain the earlier formatting policy.
 
 ```rust
 let options = fipe::format::Options {
@@ -211,7 +213,10 @@ let options = fipe::format::Options {
 
 Conversion preserves full normalized Markdown and actual owner/arm/slot identity,
 including empty bodies and hard-break spaces. Definition/module/return prose
-remains in its owner; links and fences occur once. Output is reparsed, so its
+remains in its owner; links and fences occur once. The shared-column style may
+soft-wrap ordinary prose and promotes closed parameter fences into the same
+owner's definition docs, preserving their ordered metadata and exact code. Other
+signature styles retain the original full parameter Markdown. Output is reparsed, so its
 `Text` mappings refer to the new physical payload rows. Formatting performs no
 resolution, inference, loading or execution.
 
@@ -219,7 +224,11 @@ The explicit transform checks code AST, non-Doc lexemes, ordinary comments and
 logical documentation meaning. The ordinary formatter retains its separate
 Doc-token/touching/AST guards. Requested placement is applied before ordinary
 layouts and documentation columns are restored afterwards, so composition reaches
-a fixed point in one invocation. Width limits eligible alignment, not Markdown.
+a fixed point in one invocation. Shared columns use width-fitting padding and
+wrap only ordinary prose; other layouts use width as an eligibility bound.
+Width must be in1..4096; the bound prevents unbounded padding allocation.
+Core remains dependency-free/no_std. Filesystem/YAML configuration loading is
+`fipe_host::format::options(path)`; CLI and LSP layer explicit overrides over it.
 
 Unknown/duplicate/unproven attachments retain the complete owner layout. A shared
 canonical multi-arm body is not duplicated into several header bodies; an anonymous
@@ -232,7 +241,9 @@ needed. These joins do not change historical incremental REPL completion policy.
 
 Migration: the public `format::Options` struct gains `docs`. Exhaustive Rust
 literals must set `docs: None` or use `..Options::default()`. The existing
-`format`/`format_with` entry points remain. Ordinary formatting now preserves
+`format`/`format_with` entry points remain, with the selected defaults. Exhaustive
+`SignatureStyle` matches must handle the additive `Shared` and `Compact` variants.
+Use explicit preserve styles for the previous policy. Ordinary formatting now preserves
 actual Doc text on joined rows, including trailing Markdown spaces; a backslash
 inside a Doc does not join the next source row.
 
