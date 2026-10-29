@@ -24,7 +24,8 @@ fn files() -> Vec<(String, fipe::ast::Module)> {
 
 fn program(entry: &str) -> fipe::mir::Program {
     let source = format!("use std.text\n{entry}");
-    let module = parse(lex(&source)).unwrap_or_else(|e| panic!("{entry}: {e:?}"));
+    let module =
+        parse(lex(&source)).unwrap_or_else(|e| panic!("{entry}: {e:?}"));
     let unit = check::check(
         &module,
         &Declarations::new(),
@@ -171,7 +172,8 @@ fn exact_closure_and_prepare_refusals() {
         ),
     ] {
         assert_eq!(
-            library::prepare(SOURCES, &["std"], &Declarations::new(), limits).unwrap_err(),
+            library::prepare(SOURCES, &["std"], &Declarations::new(), limits)
+                .unwrap_err(),
             error
         );
     }
