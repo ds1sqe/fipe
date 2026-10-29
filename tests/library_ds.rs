@@ -536,14 +536,26 @@ e: dict.Dict<Integer,Integer> = dict.empty (same (canonical.Limits 0 1))
 
 #[test]
 fn binary_set_and_nonempty_heap_work_is_shared_and_inclusive() {
-    for (operation, key, exact) in [("union",2,8),("intersection",1,7),("difference",2,7)] {
+    for (operation, key, exact) in [
+        ("union", 2, 8),
+        ("intersection", 1, 7),
+        ("difference", 2, 7),
+    ] {
         for work in [exact - 1, exact] {
-            let expected = if work == exact { "Ok _" } else { "Err limits.WorkLimit" };
+            let expected = if work == exact {
+                "Ok _"
+            } else {
+                "Err limits.WorkLimit"
+            };
             check(&format!("e: set.Set<Integer> = set.empty (limits.Limits 2 {work})\nr: set.Set<Integer> = set.empty (limits.Limits 3 1000)\na = unwrap (set.insert e 1)\nb = unwrap (set.insert r {key})\n(set.{operation} a b) | {{ {expected} => (set.contains a 1, set.contains b {key}) == (Ok True, Ok True), _ => False }}"));
         }
     }
-    for work in [33,34] {
-        let expected = if work == 34 { "Ok _" } else { "Err limits.WorkLimit" };
+    for work in [33, 34] {
+        let expected = if work == 34 {
+            "Ok _"
+        } else {
+            "Err limits.WorkLimit"
+        };
         check(&format!("e: heap.Heap<Integer> = heap.empty (limits.Limits 2 {work})\na = unwrap (heap.push e 1)\n(heap.push a 2) | {{ {expected} => (heap.peek a) == (Ok (Just 1)), _ => False }}"));
     }
 }
@@ -561,26 +573,31 @@ d = unwrap (dict.insert e (7, "seven") Nothing)
 
 #[test]
 fn set_tuple_keys_keep_generic_witnesses() {
-    check(r#"
+    check(
+        r#"
 e: set.Set<Integer * String> = set.empty (limits.Limits 2 1000)
 a = unwrap (set.insert e (1, "one"))
 (set.contains a (1, "one")) == (Ok True)
-"#);
+"#,
+    );
 }
 
 #[test]
 fn heap_tuple_values_keep_generic_witnesses() {
-    check(r#"
+    check(
+        r#"
 e: heap.Heap<Integer * String> = heap.empty (limits.Limits 3 10000)
 a = unwrap (heap.push e (2, "two"))
 b = unwrap (heap.push a (1, "one"))
 (heap.peek b, heap.peek a) == (Ok (Just (1, "one")), Ok (Just (2, "two")))
-"#);
+"#,
+    );
 }
 
 #[test]
 fn set_keeps_first_custom_representatives() {
-    let source = format!(r#"
+    let source = format!(
+        r#"
 use std.ds.[set, limits]
 {HELPERS}
 type Key: Eq {{ n: Integer, tag: String }}
@@ -590,30 +607,55 @@ a = unwrap (set.insert e (Key 1 "left"))
 b = unwrap (set.insert a (Key 1 "duplicate"))
 r = unwrap (set.insert (unwrap (set.insert e (Key 1 "right"))) (Key 2 "second"))
 unwrap (set.union b r)
-"#);
+"#
+    );
     let module = fixture(&source).unwrap();
-    let unit = check::check(&module, &Declarations::new(), &files(false), check::Options::default()).unwrap();
-    let Outcome::Done(Ok(Value::Record(set))) = Machine::new(Some(1_000_000)).run(&compile::compile(&unit)) else { panic!("set result") };
-    let Value::Seq(keys) = &set.fields[0] else { panic!("canonical Vec") };
-    let tags: Vec<_> = keys.iter().map(|value| { let Value::Record(key) = value else { panic!("Key") }; key.fields[1].clone() }).collect();
+    let unit = check::check(
+        &module,
+        &Declarations::new(),
+        &files(false),
+        check::Options::default(),
+    )
+    .unwrap();
+    let Outcome::Done(Ok(Value::Record(set))) =
+        Machine::new(Some(1_000_000)).run(&compile::compile(&unit))
+    else {
+        panic!("set result")
+    };
+    let Value::Seq(keys) = &set.fields[0] else {
+        panic!("canonical Vec")
+    };
+    let tags: Vec<_> = keys
+        .iter()
+        .map(|value| {
+            let Value::Record(key) = value else {
+                panic!("Key")
+            };
+            key.fields[1].clone()
+        })
+        .collect();
     assert_eq!(tags, [Value::text("left"), Value::text("second")]);
 }
 
 #[test]
 fn invalid_set_merge_and_heap_self_order_preserve_originals() {
-    check(r#"
+    check(
+        r#"
 type Key: Eq { n: Integer }
 impl Key: Eq { eq = other self => self.n == other.n || self.n == 2 || other.n == 2 }
 e: set.Set<Key> = set.empty (limits.Limits 3 1000)
 a = unwrap (set.insert (unwrap (set.insert e (Key 1))) (Key 3))
 b = unwrap (set.insert e (Key 2))
 (set.union a b) | { Err limits.InvalidKey => (set.contains a (Key 1), set.contains b (Key 2)) == (Ok True, Ok True), _ => False }
-"#);
-    check(r#"
+"#,
+    );
+    check(
+        r#"
 type Key: Eq & Ord { n: Integer }
 impl Key: Eq { eq = other self => False }
 impl Key: Ord { cmp = other self => Equal }
 e: heap.Heap<Key> = heap.empty (limits.Limits 1 100)
 (heap.push e (Key 1)) | { Err limits.InvalidKey => heap.peek e | { Ok Nothing => True, _ => False }, _ => False }
-"#);
+"#,
+    );
 }
