@@ -1,5 +1,5 @@
 ## Insertion-ordered immutable dictionaries. Keys require stable lawful Eq.
-use std.ds.limits.[Limits, Error, InvalidKey, EntryLimit, WorkLimit]
+use ds_limits.[Limits, Error, InvalidKey, EntryLimit, WorkLimit]
 pub type Dict<K, V> { items: Vec<K * V>, limits: Limits }
 pub empty: (limits: Limits) -> Dict<k, v> = limits => Dict [] limits
 

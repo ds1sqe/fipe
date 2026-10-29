@@ -1,5 +1,5 @@
 ## Immutable bounded FIFO over canonical Vec.
-use std.ds.limits.[Limits, Error, InvalidKey, InvalidOrder, EntryLimit, WorkLimit]
+use ds_limits.[Limits, Error, InvalidKey, InvalidOrder, EntryLimit, WorkLimit]
 pub type Queue<T> { items: Vec<T>, limits: Limits }
 pub empty: (limits: Limits) -> Queue<a> = limits => Queue [] limits
 pub peek: (queue: Queue<a>) -> Result<Maybe<a>, Error> = queue => {

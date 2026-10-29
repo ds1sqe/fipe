@@ -161,3 +161,139 @@ h: heap.Heap<Integer> = heap.empty (limits.Limits 0 0)
 (queue.peek e, queue.pop e, heap.peek h, heap.pop h) == (Ok Nothing, Ok Nothing, Ok Nothing, Ok Nothing)
 "#);
 }
+
+#[test]
+fn private_constructor_storage_and_profile_identity() {
+    let modules = files(false);
+    for source in [
+        "use std.ds.dict\nx: dict.Dict<Integer, Integer> = dict.Dict []",
+        "use std.ds.set\nx: set.Set<Integer> = set.Set []",
+        "use std.ds.queue\nx: queue.Queue<Integer> = queue.Queue []",
+        "use std.ds.heap\nx: heap.Heap<Integer> = heap.Heap []",
+        "use std.ds.dict\nf: dict.Dict<Integer, Integer> -> Vec<Integer * Integer> = d => d.items",
+        "use std.ds.set\nf: set.Set<Integer> -> Vec<Integer> = d => d.items",
+        "use std.ds.queue\nf: queue.Queue<Integer> -> Vec<Integer> = d => d.items",
+        "use std.ds.heap\nf: heap.Heap<Integer> -> Vec<Integer> = d => d.items",
+    ] {
+        let module = parse(lex(source)).unwrap();
+        let errors = check::check(&module, &Declarations::new(), &modules, check::Options::default()).err().expect("private storage must refuse");
+        assert!(format!("{errors:?}").contains("PrivateField"), "{source}: {errors:?}");
+    }
+    assert_eq!(library::SOURCES.len(), 4);
+    assert_eq!(library::json::SOURCES.len(), 3);
+    assert_eq!(library::path::SOURCES.len(), 2);
+    assert_eq!(library::text::SOURCES.len(), 2);
+    for child in library::json::SOURCES.iter().skip(1) {
+        let combined = ds::JSON_SOURCES.iter().find(|s| s.name == child.name).unwrap();
+        assert_eq!(combined.text, child.text);
+        assert_eq!(combined.dependencies, child.dependencies);
+    }
+    check(r#"
+use std.ds.dict.Dict as Direct
+use std.ds as facade
+use std.ds.dict.empty as create
+pass: Direct<Integer, String> -> facade.dict.Dict<Integer, String> = x => x
+(dict.entries (pass (create (limits.Limits 0 0)))) == Ok []
+"#);
+}
+
+#[test]
+fn real_json_record_consumer() {
+    let source = format!(r#"
+use std.ds.[dict, limits]
+use std.codec.json
+{HELPERS}
+parsed = json.parse (json.ParseLimits 4096 16 128 1000000) "{{\"empty\":null,\"count\":2}}"
+xs = parsed | {{ Ok (json.Object values) => values, _ => fault "parse fixture" }}
+e: dict.Dict<String, json.Value> = dict.empty (limits.Limits 8 10000)
+original = xs | fold e (d (k, v) => unwrap (dict.insert d k v))
+alias = original
+updated = unwrap (dict.insert original "count" (json.Number "3"))
+replaced = unwrap (dict.insert updated "empty" (json.Text "set"))
+appended = unwrap (dict.insert replaced "new" json.Null)
+removed = unwrap (dict.remove appended "missing")
+reinserted = unwrap (dict.insert (unwrap (dict.remove removed "empty")) "empty" json.Null)
+(dict.get original "missing", dict.get original "empty", dict.get alias "count", dict.get updated "count", json.stringify (json.EncodeLimits 4096 16 128 1000000) (json.Object (unwrap (dict.entries replaced))), dict.keys appended, dict.keys reinserted) ==
+(Ok Nothing, Ok (Just json.Null), Ok (Just (json.Number "2")), Ok (Just (json.Number "3")), Ok "{{\"empty\":\"set\",\"count\":3}}", Ok ["empty", "count", "new"], Ok ["count", "new", "empty"])
+"#);
+    let module = parse(lex(&source)).unwrap();
+    let unit = check::check(&module, &Declarations::new(), &files(true), check::Options::default()).unwrap();
+    let result = Machine::new(Some(50_000_000)).run(&compile::compile(&unit));
+    assert!(matches!(result, Outcome::Done(Ok(Value::Record(ref v))) if v.constructor == 0 && v.fields.is_empty()), "{result:?}");
+}
+
+#[test]
+fn injected_nonreflexive_float_and_comparator_fault() {
+    for ty in ["F64", "F64 * Integer"] {
+        let source = format!("use std.ds.[dict, limits]\nf: {ty} -> Bool = key => {{\n d: dict.Dict<{ty}, Integer> = dict.empty (limits.Limits 1 100)\n (dict.insert d key 1) | {{ Err limits.InvalidKey => (dict.entries d) == Ok [], _ => False }}\n}}\nf");
+        let module = parse(lex(&source)).unwrap();
+        let unit = check::check(&module, &Declarations::new(), &files(false), check::Options::default()).unwrap();
+        let input = if ty == "F64" { Value::F64(f64::NAN) } else { Value::Tuple(vec![Value::F64(f64::NAN), Value::Int(1)].into()) };
+        let result = Machine::new(Some(1_000_000)).run_with_input(&compile::compile(&unit), input).unwrap();
+        assert!(matches!(result, Outcome::Done(Ok(Value::Record(ref v))) if v.constructor == 0 && v.fields.is_empty()), "{result:?}");
+    }
+    let source = "use std.ds.[dict, limits]\ntype Key { n: Integer }\nimpl Key: Eq { eq = other self => fault \"comparator fault\" }\ne: dict.Dict<Key, Integer> = dict.empty (limits.Limits 1 100)\ndict.insert e (Key 1) 1";
+    let module = parse(lex(source)).unwrap();
+    let unit = check::check(&module, &Declarations::new(), &files(false), check::Options::default()).unwrap();
+    assert!(matches!(Machine::new(Some(1_000_000)).run(&compile::compile(&unit)), Outcome::Done(Err(_))));
+}
+
+#[test]
+fn set_operations_order_representatives_and_left_bounds() {
+    let source = format!(r#"
+use std.ds.[set, limits]
+{HELPERS}
+e: set.Set<Integer> = set.empty (limits.Limits 6 10000)
+a = unwrap (set.insert (unwrap (set.insert e 2)) 1)
+b = unwrap (set.insert (unwrap (set.insert e 1)) 3)
+duplicate = unwrap (set.insert a 2)
+removed = unwrap (set.remove a 2)
+reinserted = unwrap (set.insert removed 2)
+(unwrap (set.union a b), unwrap (set.intersection a b), unwrap (set.difference a b), duplicate, unwrap (set.remove a 99), reinserted)
+"#);
+    let module = parse(lex(&source)).unwrap();
+    let unit = check::check(&module, &Declarations::new(), &files(false), check::Options::default()).unwrap();
+    let Outcome::Done(Ok(Value::Tuple(results))) = Machine::new(Some(1_000_000)).run(&compile::compile(&unit)) else { panic!("set tuple") };
+    for (result, expected) in results.iter().zip([vec![2,1,3], vec![1], vec![2], vec![2,1], vec![2,1], vec![1,2]]) {
+        let Value::Record(set) = result else { panic!("Set") };
+        assert_eq!(set.fields[0], Value::seq(expected.into_iter().map(Value::Int).collect()));
+    }
+    check(r#"
+small: set.Set<Integer> = set.empty (limits.Limits 1 100)
+big: set.Set<Integer> = set.empty (limits.Limits 5 10000)
+a = unwrap (set.insert small 1)
+b = unwrap (set.insert big 2)
+(set.union a b) | { Err limits.EntryLimit => (set.contains a 2, set.contains b 2) == (Ok False, Ok True), _ => False }
+"#);
+    check(r#"
+e: set.Set<Integer> = set.empty (limits.Limits 1 3)
+a = unwrap (set.insert e 1)
+right: set.Set<Integer> = set.empty (limits.Limits 0 0)
+(set.union a right) | { Ok result => (set.insert result 2) | { Err limits.WorkLimit => True, _ => False }, _ => False }
+"#);
+    // Union must use a single fresh left budget across all right elements.
+    check(r#"
+e: set.Set<Integer> = set.empty (limits.Limits 3 9)
+r: set.Set<Integer> = set.empty (limits.Limits 3 1000)
+b = unwrap (set.insert (unwrap (set.insert r 1)) 2)
+(set.union e b) | { Err limits.WorkLimit => (set.contains e 1, set.contains b 2) == (Ok False, Ok True), _ => False }
+"#);
+}
+
+#[test]
+fn deliberately_effectful_comparison_keeps_producer_request() {
+    let mut declarations = Declarations::new();
+    declarations.module("producer", "pub compare: Integer -> Integer -> Bool").unwrap();
+    let modules = library::prepare(ds::SOURCES, &["std"], &declarations, Limits { modules: 7, source_bytes: 131072 }).unwrap();
+    let source = "use producer\nuse std.ds.[dict, limits]\ntype Key { n: Integer }\nimpl Key: Eq { eq = other self => producer.compare self.n other.n }\ne: dict.Dict<Key, Integer> = dict.empty (limits.Limits 1 100)\n(dict.insert e (Key 7) 1) | { Ok _ => (dict.entries e) == Ok [], _ => False }";
+    let module = parse(lex(source)).unwrap();
+    let unit = check::check(&module, &declarations, &modules, check::Options::default()).unwrap();
+    let program = compile::compile(&unit);
+    let mut machine = Machine::new(Some(1_000_000));
+    let Outcome::Request(fipe::embed::Request::Call { declaration, arguments, .. }) = machine.run(&program) else { panic!("producer comparison request") };
+    assert_eq!(program.tables.borrow().declarations[declaration].label, "compare");
+    assert_eq!(arguments, [Value::Int(7), Value::Int(7)]);
+    let yes = fipe::value::Prelude::new(&program.tables.borrow()).bool(true);
+    let outcome = machine.reply(&program, fipe::embed::Reply::Value(Ok(yes)));
+    assert!(matches!(outcome, Outcome::Done(Ok(Value::Record(ref v))) if v.constructor == 0 && v.fields.is_empty()), "{outcome:?}");
+}
