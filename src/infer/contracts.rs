@@ -528,9 +528,18 @@ impl<'a> Infer<'a> {
                     for parameter in parameters {
                         parameter_contracts.push((
                             parameter.name.is_uppercase(),
-                            parameter
-                                .bound
-                                .map(|id| query.lower(&scope, id, &mut vars)),
+                            parameter.bound.map_or_else(Vec::new, |id| {
+                                let parts = match &module.types[id.0].kind {
+                                    ast::TypeKind::Both(parts) => parts.clone(),
+                                    _ => alloc::vec![id],
+                                };
+                                parts
+                                    .iter()
+                                    .map(|id| {
+                                        query.lower(&scope, *id, &mut vars)
+                                    })
+                                    .collect()
+                            }),
                             parameter
                                 .default
                                 .map(|id| query.lower(&scope, id, &mut vars)),
@@ -689,7 +698,7 @@ fn normalize_named(named: &mut Named) {
     }
     let normalize = normalizer(&names, &origin);
     for (_, bound, default) in &mut named.parameters {
-        *bound = bound.as_ref().map(&normalize);
+        *bound = bound.iter().map(&normalize).collect();
         *default = default.as_ref().map(&normalize);
     }
     named.shape.ty = normalize(&named.shape.ty);

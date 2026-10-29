@@ -50,7 +50,7 @@ pub struct Named {
     pub module: Rc<ast::Module>,
     pub shape: typed::Shape,
     /// Source parameter kind, bound and omitted-argument default, in binder order.
-    pub parameters: Vec<(bool, Option<Type>, Option<Type>)>,
+    pub parameters: Vec<(bool, Vec<Type>, Option<Type>)>,
     pub members: Vec<crate::types::Obligation>,
     pub predicates: Vec<SourceExpression>,
 }

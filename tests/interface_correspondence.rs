@@ -11,7 +11,8 @@ fn host(text: &str) -> Declarations {
     d
 }
 fn interface(text: &str) -> Interface {
-    Interface::check(&host(text), &[], Limits::default()).unwrap_or_else(|error|panic!("{text}: {error:?}"))
+    Interface::check(&host(text), &[], Limits::default())
+        .unwrap_or_else(|error| panic!("{text}: {error:?}"))
 }
 fn index(interface: &Interface, name: &str) -> usize {
     interface
@@ -396,12 +397,48 @@ fn defaults_and_initializers_request_no_execution() {
     let source = "pub effect: () -> Integer\npub initializer: Integer = (effect ())\npub f: (value: Integer = (effect ())) -> Integer\npub fault: (value: Integer = (1 / 0)) -> Integer";
     let a = interface(source);
     let b = interface(source);
-    b.compatible(&a, &[index(&a, "f"), index(&a, "fault")], Limits::default()).unwrap();
-    assert!(a.members().iter().find(|s|s.member.name=="effect").unwrap().member.provider);
+    b.compatible(&a, &[index(&a, "f"), index(&a, "fault")], Limits::default())
+        .unwrap();
+    assert!(
+        a.members()
+            .iter()
+            .find(|s| s.member.name == "effect")
+            .unwrap()
+            .member
+            .provider
+    );
 }
 
 #[test]
 fn non_callable_source_cycles_remain_invalid() {
     let declarations = host("pub bad: Integer = bad");
-    assert!(matches!(Interface::check(&declarations, &[], Limits::default()), Err(Error::InvalidContract { .. })));
+    assert!(matches!(
+        Interface::check(&declarations, &[], Limits::default()),
+        Err(Error::InvalidContract { .. })
+    ));
+}
+
+#[test]
+fn public_source_visibility_and_owned_string_budgets() {
+    refuses("pub f: Integer -> Integer", "f: Integer -> Integer", "f");
+    refuses(
+        "pub type R {pub n: Integer}\npub f: R -> Integer",
+        "type R {pub n: Integer}\npub f: R -> Integer",
+        "f",
+    );
+    let mut d = host("pub f: Integer -> Integer");
+    let limits = Limits {
+        work: 500_000,
+        ..Limits::default()
+    };
+    assert!(Interface::check(&d, &[], limits).is_ok());
+    d.modules[0].module.span.end = 0;
+    d.modules[0].module.doc = Some(fipe::documentation::Text {
+        text: "x".repeat(1_000_000),
+        lines: vec![],
+    });
+    assert!(matches!(
+        Interface::check(&d, &[], limits),
+        Err(Error::LimitExceeded { bound: Bound::Work })
+    ));
 }

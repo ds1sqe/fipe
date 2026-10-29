@@ -56,6 +56,7 @@ impl Identity {
 #[derive(Clone, Debug)]
 pub(crate) struct Projection {
     identity: Identity,
+    available: bool,
     atoms: Vec<Atom>,
     modules: usize,
     members: usize,
@@ -79,6 +80,7 @@ enum Atom {
     Derived(crate::ir::Derived),
     Cast(typed::CastRow),
     Forms(crate::types::Lit),
+    Bounds(Vec<Type>),
 }
 
 fn invalid(module: usize, site: Span) -> Error {
@@ -330,6 +332,7 @@ pub(crate) fn check(
         projector.contract(source)?;
         projections.push(Projection {
             identity: Identity::new(source),
+            available: source_available(source, declarations),
             atoms: projector.atoms,
             modules: projector.modules.len(),
             members: projector.dependencies.len() + 1,
@@ -372,6 +375,9 @@ pub(crate) fn compatible(
                 continue;
             }
             has_identity = true;
+            if required.available && !candidate.available {
+                continue;
+            }
             if equivalent(&candidate.atoms, &required.atoms, &mut meter)? {
                 matched += 1;
             }
@@ -398,6 +404,24 @@ fn equivalent(
     for (a, b) in a.iter().zip(b) {
         meter.work(atom_cost(a) + atom_cost(b))?;
         match (a, b) {
+            (Atom::Bounds(a), Atom::Bounds(b)) => {
+                if a.len() != b.len() {
+                    return Ok(false);
+                }
+                let mut used = vec![false; b.len()];
+                for x in a {
+                    let mut found = None;
+                    for (i, y) in b.iter().enumerate() {
+                        meter.work(type_cost(x) + type_cost(y))?;
+                        if !used[i] && x == y {
+                            found = Some(i);
+                            break;
+                        }
+                    }
+                    let Some(i) = found else { return Ok(false) };
+                    used[i] = true;
+                }
+            }
             (Atom::Obligations(a), Atom::Obligations(b)) => {
                 if a.len() != b.len() {
                     return Ok(false);
@@ -428,6 +452,7 @@ fn validate(
     index: usize,
     meter: &mut Meter,
 ) -> Result<(), Error> {
+    charge_strings(module, meter)?;
     if !module.malformed.is_empty() || !module.errors.is_empty() {
         return Err(invalid(index, module.span));
     }
@@ -815,11 +840,31 @@ impl<'a> Projector<'a> {
         self.count(named.len())?;
         for named in named {
             self.source_type(&named.shape.ty)?;
+            let public = named
+                .module
+                .entries
+                .iter()
+                .find_map(|entry| match entry {
+                    Entry::Item(item) => match &item.kind {
+                        ItemKind::Type { name, .. }
+                            if nominal(&named.shape.ty).is_some_and(|ty| {
+                                ty.name == super::last(name)
+                            }) =>
+                        {
+                            Some(item.public)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap_or(false);
+            self.boolean(public)?;
             self.boolean(named.shape.resource)?;
             self.count(named.parameters.len())?;
             for (kind, bound, default) in &named.parameters {
                 self.boolean(*kind)?;
-                self.optional_type(bound.as_ref())?;
+                self.meter.work(bound.iter().map(type_cost).sum())?;
+                self.atom(Atom::Bounds(bound.clone()))?;
                 self.optional_type(default.as_ref())?;
             }
             self.count(named.shape.bases.len())?;
@@ -1180,6 +1225,7 @@ impl<'a> Projector<'a> {
         site: Span,
     ) -> Result<Rc<SourceContract>, Error> {
         let module = self.module(origin).ok_or_else(|| invalid(0, site))?;
+        charge_strings(module, self.meter)?;
         self.meter.work(
             (module.expressions.len()
                 + module.patterns.len()
@@ -1200,22 +1246,63 @@ impl<'a> Projector<'a> {
             &cache,
         );
         query.capture_contracts = false;
-        if let Origin::File(stem)=origin {
-            if !self.checked.iter().any(|c|c.origin==*origin) {
-                let checked=super::files::check_file(stem,self.declarations,self.files,&cache,&[]).ok_or_else(||invalid(0,site))?;
-                if !checked.resolve_errors.is_empty() || !checked.type_errors.is_empty(){return Err(invalid(0,site));}
+        if let Origin::File(stem) = origin {
+            if !self.checked.iter().any(|c| c.origin == *origin) {
+                let checked = super::files::check_file(
+                    stem,
+                    self.declarations,
+                    self.files,
+                    &cache,
+                    &[],
+                )
+                .ok_or_else(|| invalid(0, site))?;
+                if !checked.resolve_errors.is_empty()
+                    || !checked.type_errors.is_empty()
+                {
+                    return Err(invalid(0, site));
+                }
                 for entry in &module.entries {
                     match entry {
-                        Entry::Line(id)=>if let ExprKind::Bind{value,..}=module.expressions[id.0].kind {
-                            self.checked.push(typed::DeclaredExpression{origin:origin.clone(),value,resolved:Rc::clone(&checked.resolved),typed:Rc::clone(&checked.typed)});
-                        },
-                        Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>for member in members{
-                            if let ast::ImplMember::Named{value:Some(value),..}=member{self.checked.push(typed::DeclaredExpression{origin:origin.clone(),value:*value,resolved:Rc::clone(&checked.resolved),typed:Rc::clone(&checked.typed)});}
-                        },
-                        _=>{}
+                        Entry::Line(id) => {
+                            if let ExprKind::Bind { value, .. } =
+                                module.expressions[id.0].kind
+                            {
+                                self.checked.push(typed::DeclaredExpression {
+                                    origin: origin.clone(),
+                                    value,
+                                    resolved: Rc::clone(&checked.resolved),
+                                    typed: Rc::clone(&checked.typed),
+                                });
+                            }
+                        }
+                        Entry::Item(ast::Item {
+                            kind: ItemKind::Impl { members, .. },
+                            ..
+                        }) => {
+                            for member in members {
+                                if let ast::ImplMember::Named {
+                                    value: Some(value),
+                                    ..
+                                } = member
+                                {
+                                    self.checked.push(
+                                        typed::DeclaredExpression {
+                                            origin: origin.clone(),
+                                            value: *value,
+                                            resolved: Rc::clone(
+                                                &checked.resolved,
+                                            ),
+                                            typed: Rc::clone(&checked.typed),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                self.checked.extend(cache.expressions.borrow().values().cloned());
+                self.checked
+                    .extend(cache.expressions.borrow().values().cloned());
             }
         }
         if let Some((name, value)) = written_at(module, site) {
@@ -1245,7 +1332,14 @@ impl<'a> Projector<'a> {
                     site,
                     value,
                     &scheme.rehome(origin),
-                    checked.typed.frozen.iter().find(|(key,_)|*key==(site.start,site.end)).and_then(|(_,local)|local.owner.as_ref().map(|ty|ty.rehome(origin))),
+                    checked
+                        .typed
+                        .frozen
+                        .iter()
+                        .find(|(key, _)| *key == (site.start, site.end))
+                        .and_then(|(_, local)| {
+                            local.owner.as_ref().map(|ty| ty.rehome(origin))
+                        }),
                 )
                 .ok_or_else(|| invalid(0, site));
         }
@@ -2156,6 +2250,7 @@ fn type_cost(ty: &Type) -> u64 {
                 + arguments.iter().map(type_cost).sum::<u64>()
         }
         Type::Rigid(name) => name.len() as u64,
+        Type::Number(number) => number.bit_length() as u64,
         Type::Sum(parts)
         | Type::Tuple(parts)
         | Type::Either(parts)
@@ -2362,6 +2457,7 @@ fn identity_cost(identity: &Identity) -> u64 {
 }
 fn literal_cost(literal: &ast::Literal) -> u64 {
     1 + match literal {
+        ast::Literal::Int { magnitude, .. } => magnitude.bit_length() as u64,
         ast::Literal::Float(text) | ast::Literal::Str { value: text, .. } => {
             text.len() as u64
         }
@@ -2389,6 +2485,7 @@ fn atom_cost(atom: &Atom) -> u64 {
         Atom::Type(ty) => type_cost(ty),
         Atom::Global(identity) => identity_cost(identity),
         Atom::Origin(origin) => origin_cost(origin),
+        Atom::Bounds(bounds) => bounds.iter().map(type_cost).sum(),
         Atom::Obligations(obligations) => {
             obligations.iter().map(obligation_cost).sum()
         }
@@ -2405,4 +2502,232 @@ fn obligation_cost(obligation: &Obligation) -> u64 {
             1 + type_cost(head) + name.len() as u64 + type_cost(ty)
         }
     }
+}
+
+fn charge_name(name: &ast::Name, meter: &mut Meter) -> Result<(), Error> {
+    for part in &name.segments {
+        meter.work(part.len() as u64 + 1)?;
+    }
+    Ok(())
+}
+fn charge_doc(
+    doc: Option<&crate::documentation::Text>,
+    meter: &mut Meter,
+) -> Result<(), Error> {
+    if let Some(doc) = doc {
+        meter.nodes(doc.lines.len())?;
+        meter.work(doc.text.len() as u64)?;
+    }
+    Ok(())
+}
+fn charge_field(field: &ast::Field, meter: &mut Meter) -> Result<(), Error> {
+    charge_name(&field.name, meter)?;
+    charge_doc(field.doc.as_ref(), meter)
+}
+fn charge_arm(arm: &ast::Arm, meter: &mut Meter) -> Result<(), Error> {
+    for doc in &arm.documentation {
+        charge_doc(Some(&doc.text), meter)?;
+        if let crate::documentation::ParameterTarget::Named(name) = &doc.target
+        {
+            meter.work(name.len() as u64)?;
+        }
+    }
+    Ok(())
+}
+fn charge_strings(
+    module: &ast::Module,
+    meter: &mut Meter,
+) -> Result<(), Error> {
+    meter.nodes(module.comments.len())?;
+    charge_doc(module.doc.as_ref(), meter)?;
+    for expr in &module.expressions {
+        match &expr.kind {
+            ExprKind::Literal(literal) => meter.work(literal_cost(literal))?,
+            ExprKind::Name(name)
+            | ExprKind::Selector(name)
+            | ExprKind::Instance { name, .. }
+            | ExprKind::With { key: name, .. } => charge_name(name, meter)?,
+            ExprKind::Record { name, fields } => {
+                charge_name(name, meter)?;
+                for field in fields {
+                    charge_name(&field.name, meter)?;
+                }
+            }
+            ExprKind::Field { field, .. } => charge_name(field, meter)?,
+            ExprKind::Word(text) | ExprKind::Path(text) => {
+                meter.work(text.len() as u64)?
+            }
+            ExprKind::Call { arguments, .. } => {
+                for arg in arguments {
+                    if let ast::ArgumentKind::Flag { name, .. } = &arg.kind {
+                        meter.work(name.len() as u64)?;
+                    }
+                }
+            }
+            ExprKind::Bind { doc, .. } => charge_doc(doc.as_ref(), meter)?,
+            ExprKind::Arms(arms) => {
+                for arm in arms {
+                    charge_arm(arm, meter)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    for pattern in &module.patterns {
+        match &pattern.kind {
+            PatternKind::Name(name)
+            | PatternKind::Constructor { name, .. }
+            | PatternKind::Default { name, .. } => charge_name(name, meter)?,
+            PatternKind::Literal(literal) => {
+                meter.work(literal_cost(literal))?
+            }
+            PatternKind::Record { name, fields, .. } => {
+                charge_name(name, meter)?;
+                for field in fields {
+                    charge_name(&field.name, meter)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    for ty in &module.types {
+        match &ty.kind {
+            TypeKind::Named { name, .. } | TypeKind::Labeled { name, .. } => {
+                charge_name(name, meter)?
+            }
+            TypeKind::Number(number) => {
+                meter.work(number.bit_length() as u64)?
+            }
+            TypeKind::Qualified { constraints, .. } => {
+                for constraint in constraints {
+                    match &constraint.kind {
+                        ast::ConstraintKind::Named { variable, .. } => {
+                            charge_name(variable, meter)?
+                        }
+                        ast::ConstraintKind::Member { member, .. } => {
+                            charge_name(member, meter)?
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for entry in &module.entries {
+        if let Entry::Item(item) = entry {
+            charge_doc(item.doc.as_ref(), meter)?;
+            match &item.kind {
+                ItemKind::Use { names } => {
+                    for name in names {
+                        for part in &name.segments {
+                            meter.work(part.len() as u64)?;
+                        }
+                        if let Some(alias) = &name.alias {
+                            charge_name(alias, meter)?;
+                        }
+                    }
+                }
+                ItemKind::Declare { name, .. } => charge_name(name, meter)?,
+                ItemKind::Type {
+                    name,
+                    parameters,
+                    members,
+                    limits,
+                    ..
+                } => {
+                    charge_name(name, meter)?;
+                    for p in parameters {
+                        charge_name(&p.name, meter)?;
+                    }
+                    for member in members.iter().flatten() {
+                        match member {
+                            ast::Member::Field(field) => {
+                                charge_field(field, meter)?
+                            }
+                            ast::Member::Constructor {
+                                name,
+                                fields,
+                                doc,
+                                ..
+                            } => {
+                                charge_name(name, meter)?;
+                                charge_doc(doc.as_ref(), meter)?;
+                                for field in fields {
+                                    charge_field(field, meter)?;
+                                }
+                            }
+                        }
+                    }
+                    for limit in limits {
+                        if let ast::Limit::Member { name, .. } = limit {
+                            charge_name(name, meter)?;
+                        }
+                    }
+                }
+                ItemKind::Impl { members, .. } => {
+                    for member in members {
+                        match member {
+                            ast::ImplMember::Named { name, doc, .. } => {
+                                charge_name(name, meter)?;
+                                charge_doc(doc.as_ref(), meter)?;
+                            }
+                            ast::ImplMember::Constructor { arm, doc } => {
+                                charge_arm(arm, meter)?;
+                                charge_doc(doc.as_ref(), meter)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn source_available(
+    source: &SourceContract,
+    declarations: &Declarations,
+) -> bool {
+    if source.member.origin == Origin::Commands {
+        return true;
+    }
+    let module = match &source.member.origin {
+        Origin::Host(name) => declarations.get_module(name).map(|n| &n.module),
+        _ => None,
+    };
+    let Some(module) = module else { return false };
+    module
+        .entries
+        .iter()
+        .find_map(|entry| match entry {
+            Entry::Item(item) => match &item.kind {
+                ItemKind::Declare { name, .. }
+                    if name.span == source.member.declaration =>
+                {
+                    Some(item.public)
+                }
+                ItemKind::Impl { members, claim, .. } => {
+                    members.iter().find_map(|member| match member {
+                        ast::ImplMember::Named { name, public, .. }
+                            if name.span == source.member.declaration =>
+                        {
+                            Some(*public || claim.is_some())
+                        }
+                        _ => None,
+                    })
+                }
+                _ => None,
+            },
+            Entry::Line(id) => match &module.expressions[id.0].kind {
+                ExprKind::Bind {
+                    pattern, public, ..
+                } if module.patterns[pattern.0].span
+                    == source.member.declaration =>
+                {
+                    Some(*public)
+                }
+                _ => None,
+            },
+        })
+        .unwrap_or(false)
 }
