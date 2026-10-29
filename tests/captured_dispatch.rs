@@ -1,6 +1,6 @@
 use fipe::{
-    check, compile, decl::Declarations, embed::Outcome, lex::lex, parse::parse, value::Prelude,
-    vm::Machine,
+    check, compile, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+    value::Prelude, vm::Machine,
 };
 
 fn succeeds(source: &str) {
@@ -71,7 +71,8 @@ fn captured_composite_resource_keeps_identity_and_host_refusal() {
         .unwrap();
     let source = "use csv\nquery: Eq k => k -> Bool = key => [0] | fold True (found _ => key == key)\nx = csv.open\nquery (x, 1)";
     let module = parse(lex(source)).unwrap();
-    let unit = check::check(&module, &host, &[], check::Options::default()).unwrap();
+    let unit =
+        check::check(&module, &host, &[], check::Options::default()).unwrap();
     let program = compile::compile(&unit);
     for allowed in [true, false] {
         let mut machine = Machine::new(Some(1_000_000));
@@ -99,7 +100,9 @@ fn captured_composite_resource_keeps_identity_and_host_refusal() {
         let result = machine.reply(&program, Reply::Value(reply));
         if allowed {
             let expected = Prelude::new(&program.tables.borrow()).bool(true);
-            assert!(matches!(result, Outcome::Done(Ok(ref value)) if value == &expected));
+            assert!(
+                matches!(result, Outcome::Done(Ok(ref value)) if value == &expected)
+            );
         } else {
             assert!(
                 matches!(result, Outcome::Done(Err(ref fault)) if matches!(&fault.reason, Reason::Host(message) if message == "permission revoked"))

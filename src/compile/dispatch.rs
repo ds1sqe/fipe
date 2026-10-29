@@ -49,10 +49,16 @@ pub fn select(
 
 /// Whether a row's type matches an actual one, binding the row's
 /// parameters consistently.
-fn unify(pattern: &Type, actual: &Type, bindings: &mut Vec<(usize, Type)>) -> bool {
+fn unify(
+    pattern: &Type,
+    actual: &Type,
+    bindings: &mut Vec<(usize, Type)>,
+) -> bool {
     match (pattern, actual) {
         (Type::Parameter(parameter), actual) => {
-            if let Some((_, bound)) = bindings.iter().find(|(bound, _)| bound == parameter) {
+            if let Some((_, bound)) =
+                bindings.iter().find(|(bound, _)| bound == parameter)
+            {
                 bound == actual
             } else {
                 bindings.push((*parameter, actual.clone()));
@@ -101,7 +107,11 @@ fn unify(pattern: &Type, actual: &Type, bindings: &mut Vec<(usize, Type)>) -> bo
     }
 }
 
-fn all(patterns: &[Type], actuals: &[Type], bindings: &mut Vec<(usize, Type)>) -> bool {
+fn all(
+    patterns: &[Type],
+    actuals: &[Type],
+    bindings: &mut Vec<(usize, Type)>,
+) -> bool {
     patterns.len() == actuals.len()
         && patterns
             .iter()
@@ -113,7 +123,11 @@ fn all(patterns: &[Type], actuals: &[Type], bindings: &mut Vec<(usize, Type)>) -
 /// meaning of its type: the first row whose receiver is that meaning,
 /// a field row winning; the row's parameters stay unbound.
 #[must_use]
-pub fn select_by_head(tables: &ir::Tables, member: usize, meaning: usize) -> Option<Selected> {
+pub fn select_by_head(
+    tables: &ir::Tables,
+    member: usize,
+    meaning: usize,
+) -> Option<Selected> {
     let mut found = None;
     for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
         let head = match &row.receiver {
@@ -142,11 +156,16 @@ pub fn concrete(ty: &Type) -> bool {
         Type::Parameter(_) | Type::Session(_) => false,
         Type::Unit | Type::Number(_) => true,
         Type::Meaning { arguments, .. } => arguments.iter().all(concrete),
-        Type::Tuple(parts) | Type::Packed(parts) | Type::All(parts) | Type::Sum(parts) => {
-            parts.iter().all(concrete)
+        Type::Tuple(parts)
+        | Type::Packed(parts)
+        | Type::All(parts)
+        | Type::Sum(parts) => parts.iter().all(concrete),
+        Type::Array { element, length } => {
+            concrete(element) && concrete(length)
         }
-        Type::Array { element, length } => concrete(element) && concrete(length),
-        Type::Function { parameter, result } => concrete(parameter) && concrete(result),
+        Type::Function { parameter, result } => {
+            concrete(parameter) && concrete(result)
+        }
         Type::Not(inner) => concrete(inner),
     }
 }
@@ -155,7 +174,9 @@ pub fn concrete(ty: &Type) -> bool {
 /// unfixed session meaning counts as its slot.
 fn unbound(ty: &Type, hidden: &[usize]) -> Option<usize> {
     match ty {
-        Type::Parameter(parameter) => (!hidden.contains(parameter)).then_some(*parameter),
+        Type::Parameter(parameter) => {
+            (!hidden.contains(parameter)).then_some(*parameter)
+        }
         Type::Session(slot) => Some(*slot),
         Type::Unit | Type::Number(_) => None,
         Type::Meaning {
@@ -164,7 +185,9 @@ fn unbound(ty: &Type, hidden: &[usize]) -> Option<usize> {
         | Type::Tuple(parts)
         | Type::Packed(parts)
         | Type::All(parts)
-        | Type::Sum(parts) => parts.iter().find_map(|part| unbound(part, hidden)),
+        | Type::Sum(parts) => {
+            parts.iter().find_map(|part| unbound(part, hidden))
+        }
         Type::Array {
             element: first,
             length: second,
@@ -205,7 +228,10 @@ fn map(ty: &Type, leaf: &dyn Fn(&Type) -> Option<Type>) -> Type {
     }
     let parts = |parts: &[Type]| parts.iter().map(|ty| map(ty, leaf)).collect();
     match ty {
-        Type::Unit | Type::Parameter(_) | Type::Session(_) | Type::Number(_) => ty.clone(),
+        Type::Unit
+        | Type::Parameter(_)
+        | Type::Session(_)
+        | Type::Number(_) => ty.clone(),
         Type::Meaning { index, arguments } => Type::Meaning {
             index: *index,
             arguments: parts(arguments),
@@ -263,26 +289,31 @@ impl Builder<'_, '_> {
         node: usize,
     ) -> Option<Callee> {
         let row = &self.tables().dispatch[member].rows[selected.row];
-        let body = self.lowering.receiver_adapter(member, selected.row, node)?;
-        let mut witnesses = alloc::vec![substitute(&row.receiver, &selected.bindings)];
+        let body =
+            self.lowering.receiver_adapter(member, selected.row, node)?;
+        let mut witnesses =
+            alloc::vec![substitute(&row.receiver, &selected.bindings)];
         if let ir::Implementation::Definition { meanings, .. } = &row.target {
-            witnesses.extend(meanings.iter().map(|ty| substitute(ty, &selected.bindings)));
+            witnesses.extend(
+                meanings.iter().map(|ty| substitute(ty, &selected.bindings)),
+            );
         } else {
             let mut hidden = super::thunks::type_parameters(&row.ty);
             if let Some(entry) = row.input_contract {
-                for id in super::thunks::input_parameters(&self.tables().entries[entry].predicate) {
+                for id in super::thunks::input_parameters(
+                    &self.tables().entries[entry].predicate,
+                ) {
                     if !hidden.contains(&id) {
                         hidden.push(id);
                     }
                 }
             }
-            witnesses.extend(
-                hidden
-                    .into_iter()
-                    .map(|id| substitute(&Type::Parameter(id), &selected.bindings)),
-            );
+            witnesses.extend(hidden.into_iter().map(|id| {
+                substitute(&Type::Parameter(id), &selected.bindings)
+            }));
         }
-        let function_type = callable.0.first().expect("checked caller callable").clone();
+        let function_type =
+            callable.0.first().expect("checked caller callable").clone();
         if matches!(row.target, ir::Implementation::Declared(_)) {
             witnesses.push(
                 callable
@@ -316,7 +347,8 @@ impl Builder<'_, '_> {
     ) -> Option<(Callee, Vec<ir::Type>)> {
         Some(match &row.target {
             ir::Implementation::Field(index) => {
-                let value = arguments.args.remove(row.receiver_spot.unwrap_or(0));
+                let value =
+                    arguments.args.remove(row.receiver_spot.unwrap_or(0));
                 if arguments.args.is_empty() {
                     self.assign(dest, Rvalue::Field(value, *index), node);
                     return None;
@@ -324,19 +356,25 @@ impl Builder<'_, '_> {
                 let ir::Type::Meaning { index: meaning, .. } = witness else {
                     unreachable!("a field dispatch receiver is a record")
                 };
-                let ty = field_type(self.tables(), witness, *meaning, 0, *index);
+                let ty =
+                    field_type(self.tables(), witness, *meaning, 0, *index);
                 let local = self.local(ty, None);
                 self.assign(local, Rvalue::Field(value, *index), node);
                 (Callee::Value(Operand::Local(local)), Vec::new())
             }
             ir::Implementation::Definition { index, meanings } => {
-                let meanings = meanings.iter().map(|ty| substitute(ty, bindings)).collect();
+                let meanings = meanings
+                    .iter()
+                    .map(|ty| substitute(ty, bindings))
+                    .collect();
                 self.lowering.function_body(*index).map_or_else(
                     || (Callee::Value(Operand::Global(*index)), Vec::new()),
                     |body| (Callee::Body(body), meanings),
                 )
             }
-            ir::Implementation::Declared(index) => (self.declared(*index), Vec::new()),
+            ir::Implementation::Declared(index) => {
+                (self.declared(*index), Vec::new())
+            }
             ir::Implementation::Derived { kind, ty } => {
                 let ty = substitute(ty, bindings);
                 (self.derived(*kind, ty), Vec::new())
@@ -358,13 +396,17 @@ impl Builder<'_, '_> {
     ) -> Option<(Callee, Vec<ir::Type>)> {
         let source_receiver = if matches!(by, ir::Receiver::Value(_)) {
             arguments.receiver.map(|receiver| {
-                let mut positions = arguments
-                    .args
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(spot, operand)| (*operand == receiver).then_some(spot));
+                let mut positions =
+                    arguments.args.iter().enumerate().filter_map(
+                        |(spot, operand)| {
+                            (*operand == receiver).then_some(spot)
+                        },
+                    );
                 let spot = positions.next().expect("a receiver is an argument");
-                assert!(positions.next().is_none(), "a receiver operand is unique");
+                assert!(
+                    positions.next().is_none(),
+                    "a receiver operand is unique"
+                );
                 spot
             })
         } else {
@@ -382,29 +424,44 @@ impl Builder<'_, '_> {
         let argument = arguments.argument.as_ref();
         let witness = match by {
             ir::Receiver::Meaning(ty) => self.lowering.fixed(ty),
-            ir::Receiver::Value(value) => self.lowering.fixed(&tables.nodes[*value].ty),
+            ir::Receiver::Value(value) => {
+                self.lowering.fixed(&tables.nodes[*value].ty)
+            }
         };
         let selected = concrete(&witness)
             .then(|| select(tables, member, &witness, argument))
             .flatten()
-            .filter(|selected| selected_input_witnesses_bound(tables, member, selected));
+            .filter(|selected| {
+                selected_input_witnesses_bound(tables, member, selected)
+            });
         let Some(selected) = selected else {
-            for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
+            for (index, row) in tables.dispatch[member].rows.iter().enumerate()
+            {
                 self.lowering.receiver_adapter(member, index, node);
-                if let ir::Implementation::Definition { index, .. } = row.target {
+                if let ir::Implementation::Definition { index, .. } = row.target
+                {
                     self.lowering.function_body(index);
                 }
             }
             let witness = match by {
                 ir::Receiver::Value(_) => {
-                    let receiver = arguments.receiver.expect("a value receiver is supplied");
+                    let receiver = arguments
+                        .receiver
+                        .expect("a value receiver is supplied");
                     // A capture needs a typed local to retain inherited meanings.
                     let receiver = if matches!(receiver, Operand::Capture(_)) {
-                        self.materialize(Rvalue::Use(receiver), None, &witness, node)
+                        self.materialize(
+                            Rvalue::Use(receiver),
+                            None,
+                            &witness,
+                            node,
+                        )
                     } else {
                         receiver
                     };
-                    arguments.args[source_receiver.expect("a value receiver position")] = receiver;
+                    arguments.args
+                        [source_receiver.expect("a value receiver position")] =
+                        receiver;
                     arguments.receiver = Some(receiver);
                     mir::Witness::Value(receiver)
                 }
@@ -450,11 +507,22 @@ impl Builder<'_, '_> {
                 arguments.args[to..=from].rotate_right(1);
             }
         }
-        self.selected_target(row, &selected.bindings, &witness, arguments, dest, node)
+        self.selected_target(
+            row,
+            &selected.bindings,
+            &witness,
+            arguments,
+            dest,
+            node,
+        )
     }
 }
 
-fn selected_input_witnesses_bound(tables: &ir::Tables, member: usize, selected: &Selected) -> bool {
+fn selected_input_witnesses_bound(
+    tables: &ir::Tables,
+    member: usize,
+    selected: &Selected,
+) -> bool {
     let row = &tables.dispatch[member].rows[selected.row];
     row.input_contract.is_none_or(|entry| {
         super::thunks::input_parameters(&tables.entries[entry].predicate)
@@ -464,7 +532,11 @@ fn selected_input_witnesses_bound(tables: &ir::Tables, member: usize, selected: 
 }
 
 /// Canonicalize exactly the actual supplied prefix; excess arrows are results.
-fn canonical_callable(signature: Type, supplied: usize, receiver: usize) -> Type {
+fn canonical_callable(
+    signature: Type,
+    supplied: usize,
+    receiver: usize,
+) -> Type {
     let mut tail = crate::value::resource::Forest(alloc::vec![signature]);
     let mut parameters = crate::value::resource::Forest::default();
     for _ in 0..supplied {
