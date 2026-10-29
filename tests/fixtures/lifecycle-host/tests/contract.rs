@@ -238,7 +238,9 @@ fn reset_pending_rejects_stale_reply_to_fresh_waiting_machine() {
     let mut driver = Driver::default();
     fixture.pending(driver.start(&mut owner, READ, None).unwrap());
     blocked(&owner);
-    assert_eq!(driver.reset(&mut owner), Ok(Cleanup::Pending));
+    let reset = driver.reset(&mut owner).unwrap();
+    assert_eq!(reset.cleanup, Cleanup::Pending);
+    assert!(reset.active);
     assert!(owner.status().active);
     assert_eq!(count(&owner.status(), Event::Released), 0);
     let mut fresh_fixture = Fixture::new();
@@ -337,7 +339,9 @@ fn grants_identity_alias_drop_and_borrowed_disposal() {
     let stale = issue(reference.key().to_vec());
     drop(alias);
     assert_eq!(count(&owner.status(), Event::Released), 0);
-    assert_eq!(owner.dispose(), Ok(Cleanup::Open));
+    let disposal = owner.dispose().unwrap();
+    assert_eq!(disposal.cleanup, Cleanup::Open);
+    assert!(!disposal.active);
     assert_eq!(owner.begin_read(&stale).err(), Some(Refusal::Session));
     let file = owner.take_borrowed().unwrap();
     drop(file);
@@ -428,7 +432,12 @@ fn borrowed_pending_disposal_returns_payload_explicitly() {
     let mut driver = Driver::default();
     fixture.pending(driver.start(&mut owner, READ, None).unwrap());
     blocked(&owner);
-    assert_eq!(driver.reset(&mut owner), Ok(Cleanup::Open));
+    let reset = driver.reset(&mut owner).unwrap();
+    assert_eq!(reset.cleanup, Cleanup::Open);
+    assert!(
+        reset.active,
+        "borrowed cleanup remains Open but reset retains physical debt"
+    );
     assert_eq!(owner.take_borrowed().err().unwrap(), Refusal::Busy);
     assert_eq!(count(&owner.status(), Event::Released), 0);
     let completion = fixture.complete();

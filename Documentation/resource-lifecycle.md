@@ -52,7 +52,11 @@ association before VM reply; duplicates and stale/cross-driver completions canno
 reply to a fresh waiting Machine. Core Reply itself is untagged.
 
 `Driver::reset` invalidates that association before `Machine::abandon` and disposes
-session ownership. Pending storage remains in the worker/shared retirement state;
+session ownership. Both reset and Owner disposal return the existing Status
+snapshot: cleanup and active physical use are separate. A borrowed pending reset
+returns cleanup Open with active=true; Open preserves application ownership and
+does not mean the reset's physical debt is complete. Owned pending cleanup is
+Pending with active=true. Pending storage remains in the worker/shared retirement state;
 the outer application still supplies peer completion, joins the saved job and
 observes its saved retirement handle. Owner wrapper loss requests session cleanup
 but cannot free worker storage. Dropping a job handle does not cancel the native

@@ -250,12 +250,13 @@ impl Owner {
         Ok(native.status.cleanup)
     }
     /// Invalidates session use before revoking owned payloads; accepted reads continue.
-    pub fn dispose(&mut self) -> Result<Cleanup, Refusal> {
+    /// Returned active=true reports physical debt even when borrowed cleanup stays Open.
+    pub fn dispose(&mut self) -> Result<Status, Refusal> {
         self.session = self.session.checked_add(1).ok_or(Refusal::Exhausted)?;
         if self.ownership == Ownership::Session {
             self.native.0.lock().unwrap().close();
         }
-        Ok(self.status().cleanup)
+        Ok(self.status())
     }
     /// Return application-borrowed storage explicitly, only after physical retirement.
     pub fn take_borrowed(&mut self) -> Result<File, Refusal> {
@@ -594,9 +595,9 @@ impl Driver {
     }
     /// Invalidate association before abandoning the Machine; the caller retains
     /// each ReadJob/Retirement and supplies peer completion before joining it.
-    pub fn reset(&mut self, owner: &mut Owner) -> Result<Cleanup, Refusal> {
+    pub fn reset(&mut self, owner: &mut Owner) -> Result<Status, Refusal> {
         let run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
-        let cleanup = owner.dispose()?;
+        let status = owner.dispose()?;
         self.run = run;
         self.pending = None;
         let _ = self.machine.abandon();
@@ -604,7 +605,7 @@ impl Driver {
             run,
             ..Self::default()
         };
-        Ok(cleanup)
+        Ok(status)
     }
 }
 
