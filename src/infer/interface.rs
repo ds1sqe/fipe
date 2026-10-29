@@ -691,7 +691,7 @@ mod interface_projection_tests {
         let mut b=Declarations::new();b.module("host","## shifted\npub other: String\npub f: (value: Integer = 10) -> Integer").unwrap();
         let a=check(&a,&[],Limits::default()).unwrap();let b=check(&b,&[],Limits::default()).unwrap();
         let a=&a.projections[0].atoms;let b=&b.projections[1].atoms;
-        for (i,(a,b)) in a.iter().zip(b).enumerate(){assert_eq!(a,b,"projection position {i}");}
+        for (i,(x,y)) in a.iter().zip(b).enumerate(){assert_eq!(x,y,"projection position {i}; prior A {:?}; prior B {:?}", &a[i.saturating_sub(12)..i], &b[i.saturating_sub(12)..i]);}
         assert_eq!(a.len(),b.len());
     }
 }
