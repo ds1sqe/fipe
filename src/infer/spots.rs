@@ -1907,12 +1907,22 @@ impl<'a> Infer<'a> {
             Scheme::mono(self.apply(&slot.ty))
         } else {
             let annotated = self.module.entries.iter().any(|entry| {
-                let crate::ast::Entry::Line(id) = entry else { return false };
+                let crate::ast::Entry::Line(id) = entry else {
+                    return false;
+                };
                 let crate::ast::ExprKind::Bind {
-                    pattern, annotation: Some(_), value: bound, ..
-                } = &self.module.expressions[id.0].kind else { return false };
+                    pattern,
+                    annotation: Some(_),
+                    value: bound,
+                    ..
+                } = &self.module.expressions[id.0].kind
+                else {
+                    return false;
+                };
                 let pattern = &self.module.patterns[pattern.0];
-                if *bound != value { return false; }
+                if *bound != value {
+                    return false;
+                }
                 pattern.span == slot.site
                     && matches!(&pattern.kind, crate::ast::PatternKind::Name(name)
                         if name.segments.last().map(String::as_str) == slot.name.as_deref())
@@ -3420,17 +3430,22 @@ impl Infer<'_> {
                 return None;
             };
             match &self.module.expressions[argument.0].kind {
-                ExprKind::Group(parts) => parts.last().and_then(|value| self.contract_formal(binding, *value, visited)),
+                ExprKind::Group(parts) => parts
+                    .last()
+                    .and_then(|value| self.contract_formal(binding, *value, visited)),
                 ExprKind::Name(_) => match self.resolved.expr(argument) {
-                    Some(Target::Local { site }) => {
-                        arm.patterns.iter().position(|pattern| {
+                    Some(Target::Local { site }) => arm
+                        .patterns
+                        .iter()
+                        .position(|pattern| {
                             matches!(&self.module.patterns[pattern.0].kind,
                                 crate::ast::PatternKind::Name(name) if name.span == *site)
-                        }).or_else(|| {
-                            crate::limits::Bindings::of(self.module).site(*site)
-                                .and_then(|value| self.contract_formal(binding, value, visited))
                         })
-                    }
+                        .or_else(|| {
+                            crate::limits::Bindings::of(self.module)
+                                .site(*site)
+                                .and_then(|value| self.contract_formal(binding, value, visited))
+                        }),
                     _ => None,
                 },
                 _ => None,

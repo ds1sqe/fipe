@@ -1,121 +1,302 @@
 //! Queries use original declarations and disposable inference/cache state.
 use super::{files::FileCache, Infer};
 use crate::{
-    admission::{Error, Interface, Limits, Meter, SourceContract, SourceExpression},
-    ast::{self, Entry, ExprId, ExprKind, ItemKind, PatternId, PatternKind, TypeId, TypeKind},
+    admission::{
+        Error, Interface, Limits, Meter, SourceContract, SourceExpression,
+    },
+    ast::{
+        self, Entry, ExprId, ExprKind, ItemKind, PatternId, PatternKind,
+        TypeId, TypeKind,
+    },
     decl::{Declarations, Kind},
     resolve::{self, Origin, Resolved, Target},
     token::Span,
     typed::{self, Selected},
     types::{Obligation, Type, TypeName, Var},
 };
-use alloc::{collections::{BTreeMap, BTreeSet}, rc::Rc, string::String, vec, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    string::String,
+    vec,
+    vec::Vec,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Identity { origin: Origin, owner: Option<TypeName>, name: String, claim: Option<Type>, shape:Type, owner_shape:Option<Type>, binders:usize }
+struct Identity {
+    origin: Origin,
+    owner: Option<TypeName>,
+    name: String,
+    claim: Option<Type>,
+    shape: Type,
+    owner_shape: Option<Type>,
+    binders: usize,
+}
 fn nominal(ty: &Type) -> Option<TypeName> {
-    match ty { Type::Named { name, .. } => Some(name.clone()), Type::Limited { name, .. } => nominal(name), _ => None }
+    match ty {
+        Type::Named { name, .. } => Some(name.clone()),
+        Type::Limited { name, .. } => nominal(name),
+        _ => None,
+    }
 }
 impl Identity {
     fn new(source: &SourceContract) -> Self {
-        Self { origin: source.member.origin.clone(), owner: source.member.owner.as_ref().and_then(nominal), name: source.member.name.clone(), claim: source.member.claim.clone(),shape:source.scheme.ty.clone(),owner_shape:source.member.owner.clone(),binders:source.scheme.variables.len() }
+        Self {
+            origin: source.member.origin.clone(),
+            owner: source.member.owner.as_ref().and_then(nominal),
+            name: source.member.name.clone(),
+            claim: source.member.claim.clone(),
+            shape: source.scheme.ty.clone(),
+            owner_shape: source.member.owner.clone(),
+            binders: source.scheme.variables.len(),
+        }
     }
 }
 /// A flat structural projection, with its own traversal order rather than AST IDs.
 #[derive(Clone, Debug)]
-pub(crate) struct Projection { identity: Identity, atoms: Vec<Atom>, modules: usize, members: usize }
+pub(crate) struct Projection {
+    identity: Identity,
+    atoms: Vec<Atom>,
+    modules: usize,
+    members: usize,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Atom {
-    Tag(u8), Count(usize), Bool(bool), Text(String), Literal(ast::Literal),
-    Binary(ast::BinaryOp), Pipe(ast::PipeOp), Call(ast::CallStyle),
-    Type(Type), Obligations(Vec<Obligation>), Place(typed::Place),
-    Global(Identity), Origin(Origin), Local(usize), Derived(crate::ir::Derived),
-    Cast(typed::CastRow), Forms(crate::types::Lit),
+    Tag(u8),
+    Count(usize),
+    Bool(bool),
+    Text(String),
+    Literal(ast::Literal),
+    Binary(ast::BinaryOp),
+    Pipe(ast::PipeOp),
+    Call(ast::CallStyle),
+    Type(Type),
+    Obligations(Vec<Obligation>),
+    Place(typed::Place),
+    Global(Identity),
+    Origin(Origin),
+    Local(usize),
+    Derived(crate::ir::Derived),
+    Cast(typed::CastRow),
+    Forms(crate::types::Lit),
 }
 
-fn invalid(module: usize, site: Span) -> Error { Error::InvalidContract { module, site } }
+fn invalid(module: usize, site: Span) -> Error {
+    Error::InvalidContract { module, site }
+}
 
-pub(crate) fn check(declarations: &Declarations, files: &[(String, ast::Module)], limits: Limits) -> Result<Interface, Error> {
+pub(crate) fn check(
+    declarations: &Declarations,
+    files: &[(String, ast::Module)],
+    limits: Limits,
+) -> Result<Interface, Error> {
     let mut meter = Meter::new(limits);
-    meter.modules(declarations.modules.len() + usize::from(declarations.commands.is_some()) + files.len())?;
+    meter.modules(
+        declarations.modules.len()
+            + usize::from(declarations.commands.is_some())
+            + files.len(),
+    )?;
     // Preflight public source containers before invoking the checker, whose arena
     // indexing assumes parser-produced references.
     for (index, module) in core::iter::once(&declarations.prelude.module)
         .chain(declarations.commands.iter().map(|n| &n.module))
         .chain(declarations.modules.iter().map(|n| &n.module))
-        .chain(files.iter().map(|(_, m)| m)).enumerate() {
+        .chain(files.iter().map(|(_, m)| m))
+        .enumerate()
+    {
         validate(module, index, &mut meter)?;
     }
-    let mut homes=BTreeSet::new();
+    let mut homes = BTreeSet::new();
     for namespace in &declarations.modules {
         meter.work(namespace.name.len() as u64)?;
-        if namespace.name.is_empty() || !homes.insert(namespace.name.as_str()) {return Err(invalid(0,namespace.module.span));}
+        if namespace.name.is_empty() || !homes.insert(namespace.name.as_str()) {
+            return Err(invalid(0, namespace.module.span));
+        }
     }
-    let mut stems=BTreeSet::new();
-    for (stem,module) in files {
+    let mut stems = BTreeSet::new();
+    for (stem, module) in files {
         meter.work(stem.len() as u64)?;
-        if stem.is_empty() || !stems.insert(stem.as_str()) {return Err(invalid(0,module.span));}
+        if stem.is_empty() || !stems.insert(stem.as_str()) {
+            return Err(invalid(0, module.span));
+        }
     }
     let empty = ast::Module::default();
-    let resolved = resolve::resolve(&empty, declarations, files).map_err(|e| invalid(0,e.first().map_or(Span::default(), |e| e.span)))?;
+    let resolved =
+        resolve::resolve(&empty, declarations, files).map_err(|e| {
+            invalid(0, e.first().map_or(Span::default(), |e| e.span))
+        })?;
     let cache = FileCache::new();
     let mut sources = Vec::new();
     let mut checked = Vec::new();
-    for (module_index, (home, namespace)) in declarations.commands.iter().map(|n| (Origin::Commands,n))
-        .chain(declarations.modules.iter().map(|n| (Origin::Host(n.name.clone()),n))).enumerate() {
+    for (module_index, (home, namespace)) in declarations
+        .commands
+        .iter()
+        .map(|n| (Origin::Commands, n))
+        .chain(
+            declarations
+                .modules
+                .iter()
+                .map(|n| (Origin::Host(n.name.clone()), n)),
+        )
+        .enumerate()
+    {
         let module = &namespace.module;
-        meter.work((module.expressions.len()+module.patterns.len()+module.types.len()+1) as u64)?;
-        if let Some(error)=resolve::resolve_declared_catalog(module,declarations,&home,files).first(){return Err(invalid(module_index,error.span));}
-        let (source_resolved, errors) = resolve::resolve_declared_source_in(module, declarations, &home, files);
-        if let Some((site,_)) = errors.iter().find(|(_,errors)| !errors.is_empty()) { return Err(invalid(module_index,*site)); }
-        let mut query = Infer::new(module, &source_resolved, declarations, files, None, &[], &cache);
+        meter.work(
+            (module.expressions.len()
+                + module.patterns.len()
+                + module.types.len()
+                + 1) as u64,
+        )?;
+        if let Some(error) = resolve::resolve_declared_catalog(
+            module,
+            declarations,
+            &home,
+            files,
+        )
+        .first()
+        {
+            return Err(invalid(module_index, error.span));
+        }
+        let (source_resolved, errors) = resolve::resolve_declared_source_in(
+            module,
+            declarations,
+            &home,
+            files,
+        );
+        if let Some((site, _)) =
+            errors.iter().find(|(_, errors)| !errors.is_empty())
+        {
+            return Err(invalid(module_index, *site));
+        }
+        let mut query = Infer::new(
+            module,
+            &source_resolved,
+            declarations,
+            files,
+            None,
+            &[],
+            &cache,
+        );
         query.declared_home = Some(home.clone());
         query.declare();
         query.declare_source_bindings();
         for declaration in &namespace.values {
-            if matches!(declaration.kind,Kind::Type { .. }) { continue; }
+            if matches!(declaration.kind, Kind::Type { .. }) {
+                continue;
+            }
             meter.members(1)?;
             meter.work(1)?;
-            let source = if matches!(declaration.kind,Kind::Binding {..}) {
-                query.declared_value(&home,&declaration.name,declaration.span).source_contract
+            let source = if matches!(declaration.kind, Kind::Binding { .. }) {
+                query
+                    .declared_value(&home, &declaration.name, declaration.span)
+                    .source_contract
             } else {
-                let annotation = module.entries.iter().find_map(|entry| match entry {
-                    Entry::Item(ast::Item {kind:ItemKind::Declare {name,ty},..}) if super::last(name)==declaration.name=>Some(*ty),_=>None
-                }).ok_or_else(||invalid(module_index,declaration.span))?;
-                let mut vars=super::lower::Vars::new(super::lower::SelfKind::None);
-                let scope=query.scope(&home).ok_or_else(||invalid(module_index,declaration.span))?;
-                let (slots,result,self_spot)=query.signature(&scope,annotation,&mut vars);
-                query.original_signature(crate::admission::Member {origin:home.clone(),owner:None,name:declaration.name.clone(),declaration:declaration.span,claim:None,provider:true},&slots,&result,self_spot,&vars)
+                let annotation = module
+                    .entries
+                    .iter()
+                    .find_map(|entry| match entry {
+                        Entry::Item(ast::Item {
+                            kind: ItemKind::Declare { name, ty },
+                            ..
+                        }) if super::last(name) == declaration.name => {
+                            Some(*ty)
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| invalid(module_index, declaration.span))?;
+                let mut vars =
+                    super::lower::Vars::new(super::lower::SelfKind::None);
+                let scope = query
+                    .scope(&home)
+                    .ok_or_else(|| invalid(module_index, declaration.span))?;
+                let (slots, result, self_spot) =
+                    query.signature(&scope, annotation, &mut vars);
+                query.original_signature(
+                    crate::admission::Member {
+                        origin: home.clone(),
+                        owner: None,
+                        name: declaration.name.clone(),
+                        declaration: declaration.span,
+                        claim: None,
+                        provider: true,
+                    },
+                    &slots,
+                    &result,
+                    self_spot,
+                    &vars,
+                )
             };
-            let Some(source) = source else { return Err(invalid(module_index,declaration.span)); };
+            let Some(source) = source else {
+                return Err(invalid(module_index, declaration.span));
+            };
             sources.push(source);
         }
         for entry in &module.entries {
-            if let Entry::Item(ast::Item { kind: ItemKind::Impl { target, members, .. }, .. }) = entry {
-                let owner = super::lower::named(module,*target).ok_or_else(|| invalid(module_index,module.types[target.0].span))?;
+            if let Entry::Item(ast::Item {
+                kind:
+                    ItemKind::Impl {
+                        target, members, ..
+                    },
+                ..
+            }) = entry
+            {
+                let owner =
+                    super::lower::named(module, *target).ok_or_else(|| {
+                        invalid(module_index, module.types[target.0].span)
+                    })?;
                 for member in members {
-                    let ast::ImplMember::Named { name, annotation, value, .. } = member else { continue };
+                    let ast::ImplMember::Named {
+                        name,
+                        annotation,
+                        value,
+                        ..
+                    } = member
+                    else {
+                        continue;
+                    };
                     meter.members(1)?;
                     meter.work(1)?;
                     let source = if value.is_none() {
-                        query.original_supplied(&home,&owner,module,annotation.ok_or_else(|| invalid(module_index,name.span))?,name)
+                        query.original_supplied(
+                            &home,
+                            &owner,
+                            module,
+                            annotation.ok_or_else(|| {
+                                invalid(module_index, name.span)
+                            })?,
+                            name,
+                        )
                     } else {
-                        let index = query.items.iter().position(|item| item.site == name.span).ok_or_else(|| invalid(module_index,name.span))?;
-                        query.item_callee(index,name.span).source_contract
-                    }.ok_or_else(|| invalid(module_index,name.span))?;
+                        let index = query
+                            .items
+                            .iter()
+                            .position(|item| item.site == name.span)
+                            .ok_or_else(|| invalid(module_index, name.span))?;
+                        query.item_callee(index, name.span).source_contract
+                    }
+                    .ok_or_else(|| invalid(module_index, name.span))?;
                     sources.push(source);
                 }
             }
         }
-        if let Some(error) = query.state.errors.first() { return Err(invalid(module_index,error.span)); }
-        let (typed, errors)=query.finish();
-        if let Some(error)=errors.first(){return Err(invalid(module_index,error.span));}
-        let typed=Rc::new(typed);
-        let source_resolved=Rc::new(source_resolved);
+        if let Some(error) = query.state.errors.first() {
+            return Err(invalid(module_index, error.span));
+        }
+        let (typed, errors) = query.finish();
+        if let Some(error) = errors.first() {
+            return Err(invalid(module_index, error.span));
+        }
+        let typed = Rc::new(typed);
+        let source_resolved = Rc::new(source_resolved);
         for source in &sources {
-            if source.member.origin==home {
-                if let Some(body)=&source.body {
-                    checked.push(typed::DeclaredExpression {origin:home.clone(),value:body.value,resolved:Rc::clone(&source_resolved),typed:Rc::clone(&typed)});
+            if source.member.origin == home {
+                if let Some(body) = &source.body {
+                    checked.push(typed::DeclaredExpression {
+                        origin: home.clone(),
+                        value: body.value,
+                        resolved: Rc::clone(&source_resolved),
+                        typed: Rc::clone(&typed),
+                    });
                 }
             }
         }
@@ -123,13 +304,20 @@ pub(crate) fn check(declarations: &Declarations, files: &[(String, ast::Module)]
     // These are actual checked decisions produced while obtaining original
     // schemes; parsed defaults are kept parsed when the checker never used them.
     checked.extend(cache.expressions.borrow().values().cloned());
-    for (stem,file) in cache.files.borrow().iter(){
-        let home=Origin::File(stem.clone());
-        if let Some((_,module))=files.iter().find(|(name,_)|name==stem){
+    for (stem, file) in cache.files.borrow().iter() {
+        let home = Origin::File(stem.clone());
+        if let Some((_, module)) = files.iter().find(|(name, _)| name == stem) {
             for entry in &module.entries {
-                if let Entry::Line(id)=entry {
-                    if let ExprKind::Bind{value,..}=module.expressions[id.0].kind {
-                        checked.push(typed::DeclaredExpression{origin:home.clone(),value,resolved:Rc::clone(&file.resolved),typed:Rc::clone(&file.typed)});
+                if let Entry::Line(id) = entry {
+                    if let ExprKind::Bind { value, .. } =
+                        module.expressions[id.0].kind
+                    {
+                        checked.push(typed::DeclaredExpression {
+                            origin: home.clone(),
+                            value,
+                            resolved: Rc::clone(&file.resolved),
+                            typed: Rc::clone(&file.typed),
+                        });
                     }
                 }
             }
@@ -137,50 +325,97 @@ pub(crate) fn check(declarations: &Declarations, files: &[(String, ast::Module)]
     }
     let mut projections = Vec::new();
     for source in &sources {
-        let mut projector = Projector::new(declarations,files,&sources,&checked,&mut meter);
+        let mut projector =
+            Projector::new(declarations, files, &sources, &checked, &mut meter);
         projector.contract(source)?;
-        projections.push(Projection { identity: Identity::new(source), atoms: projector.atoms, modules: projector.modules.len(), members: projector.dependencies.len()+1 });
+        projections.push(Projection {
+            identity: Identity::new(source),
+            atoms: projector.atoms,
+            modules: projector.modules.len(),
+            members: projector.dependencies.len() + 1,
+        });
     }
     let _ = resolved;
-    Ok(Interface { members: sources, projections })
+    Ok(Interface {
+        members: sources,
+        projections,
+    })
 }
 
-pub(crate) fn compatible(target: &Interface, required: &Interface, selected: &[usize], limits: Limits) -> Result<(), Error> {
+pub(crate) fn compatible(
+    target: &Interface,
+    required: &Interface,
+    selected: &[usize],
+    limits: Limits,
+) -> Result<(), Error> {
     let mut meter = Meter::new(limits);
     for &index in selected {
         meter.work(1)?;
-        let required = required.projections.get(index).ok_or(Error::InvalidMember { required: index })?;
+        let required = required
+            .projections
+            .get(index)
+            .ok_or(Error::InvalidMember { required: index })?;
         meter.members(required.members)?;
         meter.modules(required.modules)?;
-        let mut matched=0;
-        let mut has_identity=false;
+        let mut matched = 0;
+        let mut has_identity = false;
         for candidate in &target.projections {
-            meter.work(identity_cost(&candidate.identity)+identity_cost(&required.identity))?;
-            if candidate.identity.origin!=required.identity.origin || candidate.identity.owner!=required.identity.owner || candidate.identity.name!=required.identity.name || candidate.identity.claim!=required.identity.claim {continue;}
-            has_identity=true;
-            if equivalent(&candidate.atoms,&required.atoms,&mut meter)? {matched+=1;}
+            meter.work(
+                identity_cost(&candidate.identity)
+                    + identity_cost(&required.identity),
+            )?;
+            if candidate.identity.origin != required.identity.origin
+                || candidate.identity.owner != required.identity.owner
+                || candidate.identity.name != required.identity.name
+                || candidate.identity.claim != required.identity.claim
+            {
+                continue;
+            }
+            has_identity = true;
+            if equivalent(&candidate.atoms, &required.atoms, &mut meter)? {
+                matched += 1;
+            }
         }
-        if matched!=1 {
-            return Err(if has_identity {Error::IncompatibleInterface {required:index}} else {Error::MissingMember {required:index}});
+        if matched != 1 {
+            return Err(if has_identity {
+                Error::IncompatibleInterface { required: index }
+            } else {
+                Error::MissingMember { required: index }
+            });
         }
     }
     Ok(())
 }
-fn equivalent(a: &[Atom], b: &[Atom], meter: &mut Meter) -> Result<bool,Error> {
+fn equivalent(
+    a: &[Atom],
+    b: &[Atom],
+    meter: &mut Meter,
+) -> Result<bool, Error> {
     meter.nodes(a.len().max(b.len()))?;
-    if a.len() != b.len() { return Ok(false); }
-    for (a,b) in a.iter().zip(b) {
-        meter.work(atom_cost(a)+atom_cost(b))?;
-        match (a,b) {
-            (Atom::Obligations(a),Atom::Obligations(b)) => {
-                if a.len()!=b.len() { return Ok(false); }
-                let mut used = vec![false;b.len()];
+    if a.len() != b.len() {
+        return Ok(false);
+    }
+    for (a, b) in a.iter().zip(b) {
+        meter.work(atom_cost(a) + atom_cost(b))?;
+        match (a, b) {
+            (Atom::Obligations(a), Atom::Obligations(b)) => {
+                if a.len() != b.len() {
+                    return Ok(false);
+                }
+                let mut used = vec![false; b.len()];
                 for x in a {
                     let mut found = None;
-                    for (i,y) in b.iter().enumerate() { meter.work(obligation_cost(x)+obligation_cost(y))?; if !used[i] && x==y { found=Some(i); break; } }
-                    let Some(i)=found else { return Ok(false) }; used[i]=true;
+                    for (i, y) in b.iter().enumerate() {
+                        meter.work(obligation_cost(x) + obligation_cost(y))?;
+                        if !used[i] && x == y {
+                            found = Some(i);
+                            break;
+                        }
+                    }
+                    let Some(i) = found else { return Ok(false) };
+                    used[i] = true;
                 }
-            },
+            }
             _ if a != b => return Ok(false),
             _ => {}
         }
@@ -188,67 +423,286 @@ fn equivalent(a: &[Atom], b: &[Atom], meter: &mut Meter) -> Result<bool,Error> {
     Ok(true)
 }
 
-fn validate(module: &ast::Module, index: usize, meter: &mut Meter) -> Result<(),Error> {
-    if !module.malformed.is_empty() || !module.errors.is_empty() { return Err(invalid(index,module.span)); }
-    meter.nodes(module.expressions.len()+module.patterns.len()+module.types.len()+module.entries.len())?;
+fn validate(
+    module: &ast::Module,
+    index: usize,
+    meter: &mut Meter,
+) -> Result<(), Error> {
+    if !module.malformed.is_empty() || !module.errors.is_empty() {
+        return Err(invalid(index, module.span));
+    }
+    meter.nodes(
+        module.expressions.len()
+            + module.patterns.len()
+            + module.types.len()
+            + module.entries.len(),
+    )?;
     meter.work(module.span.end as u64)?;
-    let expr = |id: ExprId| module.expr(id).map(|_| ()).ok_or_else(|| invalid(index,module.span));
-    let pattern = |id: PatternId| module.pattern(id).map(|_| ()).ok_or_else(|| invalid(index,module.span));
-    let ty = |id: TypeId| module.ty(id).map(|_| ()).ok_or_else(|| invalid(index,module.span));
+    let expr = |id: ExprId| {
+        module
+            .expr(id)
+            .map(|_| ())
+            .ok_or_else(|| invalid(index, module.span))
+    };
+    let pattern = |id: PatternId| {
+        module
+            .pattern(id)
+            .map(|_| ())
+            .ok_or_else(|| invalid(index, module.span))
+    };
+    let ty = |id: TypeId| {
+        module
+            .ty(id)
+            .map(|_| ())
+            .ok_or_else(|| invalid(index, module.span))
+    };
     for expression in &module.expressions {
         match &expression.kind {
-            ExprKind::Group(ids)|ExprKind::Block(ids)|ExprKind::Tuple(ids)|ExprKind::List(ids) => for id in ids { expr(*id)?; },
-            ExprKind::Outcome { payload, .. } => if let Some(id)=payload { expr(*id)?; },
-            ExprKind::Instance { arguments, .. } => for id in arguments { ty(*id)?; },
-            ExprKind::Record { fields, .. } => for field in fields { expr(field.value)?; },
-            ExprKind::Call { callee, arguments, .. } => { expr(*callee)?; for arg in arguments { match arg.kind { ast::ArgumentKind::Positional(id)|ast::ArgumentKind::Flag { value: Some(id), .. }=>expr(id)?,_=>{} } } },
-            ExprKind::Field { value, .. }|ExprKind::Not { value, .. } => expr(*value)?,
-            ExprKind::Binary { left,right,.. }|ExprKind::Pipe { left,right,.. } => { expr(*left)?;expr(*right)?; },
-            ExprKind::Bind { pattern:p,annotation,value,.. } => { pattern(*p)?; if let Some(id)=annotation { ty(*id)?; } expr(*value)?; },
-            ExprKind::With { value,body,.. } => {expr(*value)?;expr(*body)?;},
-            ExprKind::If { condition,then_body,else_body } => {expr(*condition)?;expr(*then_body)?;if let Some(id)=else_body{expr(*id)?;}},
-            ExprKind::Arms(arms) => for arm in arms { for id in &arm.patterns { pattern(*id)?; } if let Some(id)=arm.guard {expr(id)?;} expr(arm.body)?; },
-            _=>{}
+            ExprKind::Group(ids)
+            | ExprKind::Block(ids)
+            | ExprKind::Tuple(ids)
+            | ExprKind::List(ids) => {
+                for id in ids {
+                    expr(*id)?;
+                }
+            }
+            ExprKind::Outcome { payload, .. } => {
+                if let Some(id) = payload {
+                    expr(*id)?;
+                }
+            }
+            ExprKind::Instance { arguments, .. } => {
+                for id in arguments {
+                    ty(*id)?;
+                }
+            }
+            ExprKind::Record { fields, .. } => {
+                for field in fields {
+                    expr(field.value)?;
+                }
+            }
+            ExprKind::Call {
+                callee, arguments, ..
+            } => {
+                expr(*callee)?;
+                for arg in arguments {
+                    match arg.kind {
+                        ast::ArgumentKind::Positional(id)
+                        | ast::ArgumentKind::Flag {
+                            value: Some(id), ..
+                        } => expr(id)?,
+                        _ => {}
+                    }
+                }
+            }
+            ExprKind::Field { value, .. } | ExprKind::Not { value, .. } => {
+                expr(*value)?
+            }
+            ExprKind::Binary { left, right, .. }
+            | ExprKind::Pipe { left, right, .. } => {
+                expr(*left)?;
+                expr(*right)?;
+            }
+            ExprKind::Bind {
+                pattern: p,
+                annotation,
+                value,
+                ..
+            } => {
+                pattern(*p)?;
+                if let Some(id) = annotation {
+                    ty(*id)?;
+                }
+                expr(*value)?;
+            }
+            ExprKind::With { value, body, .. } => {
+                expr(*value)?;
+                expr(*body)?;
+            }
+            ExprKind::If {
+                condition,
+                then_body,
+                else_body,
+            } => {
+                expr(*condition)?;
+                expr(*then_body)?;
+                if let Some(id) = else_body {
+                    expr(*id)?;
+                }
+            }
+            ExprKind::Arms(arms) => {
+                for arm in arms {
+                    for id in &arm.patterns {
+                        pattern(*id)?;
+                    }
+                    if let Some(id) = arm.guard {
+                        expr(id)?;
+                    }
+                    expr(arm.body)?;
+                }
+            }
+            _ => {}
         }
     }
     for p in &module.patterns {
         match &p.kind {
-            PatternKind::Constructor { payload,.. }|PatternKind::Group(payload) => pattern(*payload)?,
-            PatternKind::Default { value,.. } => expr(*value)?,
-            PatternKind::Tuple(ids)|PatternKind::List(ids) => for id in ids {pattern(*id)?;},
-            PatternKind::Outcome { payload:Some(id),.. } => pattern(*id)?,
-            PatternKind::Record { fields,.. } => for field in fields { if let Some(id)=field.pattern { pattern(id)?; } },
-            _=>{}
+            PatternKind::Constructor { payload, .. }
+            | PatternKind::Group(payload) => pattern(*payload)?,
+            PatternKind::Default { value, .. } => expr(*value)?,
+            PatternKind::Tuple(ids) | PatternKind::List(ids) => {
+                for id in ids {
+                    pattern(*id)?;
+                }
+            }
+            PatternKind::Outcome {
+                payload: Some(id), ..
+            } => pattern(*id)?,
+            PatternKind::Record { fields, .. } => {
+                for field in fields {
+                    if let Some(id) = field.pattern {
+                        pattern(id)?;
+                    }
+                }
+            }
+            _ => {}
         }
     }
     for t in &module.types {
         match &t.kind {
-            TypeKind::Named { arguments,.. }|TypeKind::Sum(arguments)|TypeKind::Tuple(arguments)|TypeKind::Both(arguments)|TypeKind::Either(arguments) => for id in arguments {ty(*id)?;},
-            TypeKind::Array { element,length } => {ty(*element)?;ty(*length)?;},
-            TypeKind::Not(id)=>ty(*id)?,
-            TypeKind::Function { parameter,result }=>{ty(*parameter)?;ty(*result)?;},
-            TypeKind::Qualified { constraints,ty:id }=>{ty(*id)?;for c in constraints { match c.kind {ast::ConstraintKind::Named {class,..}=>ty(class)?,ast::ConstraintKind::Member {ty:id,..}=>ty(id)?} }},
-            TypeKind::Labeled { ty:id,default,.. }=>{ty(*id)?;if let Some(id)=default {expr(*id)?;}},
-            _=>{}
+            TypeKind::Named { arguments, .. }
+            | TypeKind::Sum(arguments)
+            | TypeKind::Tuple(arguments)
+            | TypeKind::Both(arguments)
+            | TypeKind::Either(arguments) => {
+                for id in arguments {
+                    ty(*id)?;
+                }
+            }
+            TypeKind::Array { element, length } => {
+                ty(*element)?;
+                ty(*length)?;
+            }
+            TypeKind::Not(id) => ty(*id)?,
+            TypeKind::Function { parameter, result } => {
+                ty(*parameter)?;
+                ty(*result)?;
+            }
+            TypeKind::Qualified {
+                constraints,
+                ty: id,
+            } => {
+                ty(*id)?;
+                for c in constraints {
+                    match c.kind {
+                        ast::ConstraintKind::Named { class, .. } => ty(class)?,
+                        ast::ConstraintKind::Member { ty: id, .. } => ty(id)?,
+                    }
+                }
+            }
+            TypeKind::Labeled {
+                ty: id, default, ..
+            } => {
+                ty(*id)?;
+                if let Some(id) = default {
+                    expr(*id)?;
+                }
+            }
+            _ => {}
         }
     }
     for entry in &module.entries {
         match entry {
-            Entry::Line(id)=>expr(*id)?,
-            Entry::Item(item)=>match &item.kind {
-                ItemKind::Use {names}=>for name in names { if name.segments.is_empty() || name.parts.len()!=name.segments.len() {return Err(invalid(index,item.span));} },
-                ItemKind::Declare {ty:id,..}=>ty(*id)?,
-                ItemKind::Type {parameters,base,members,limits,..}=>{
-                    for p in parameters {if let Some(id)=p.bound{ty(id)?;}if let Some(id)=p.default{ty(id)?;}}
-                    if let Some(id)=base{ty(*id)?;}
-                    for member in members.iter().flatten() { match member {ast::Member::Field(field)=>{ty(field.ty)?;if let Some(id)=field.default{expr(id)?;}},ast::Member::Constructor {fields,..}=>for field in fields {ty(field.ty)?;if let Some(id)=field.default{expr(id)?;}}} }
-                    for limit in limits {match limit {ast::Limit::Test(id)=>expr(*id)?,ast::Limit::Member {ty:id,..}=>ty(*id)?}}
-                },
-                ItemKind::Impl {target,claim,members}=>{
-                    ty(*target)?;if let Some(id)=claim{ty(*id)?;}
-                    for member in members {match member {ast::ImplMember::Named {annotation,value,..}=>{if let Some(id)=annotation{ty(*id)?;}if let Some(id)=value{expr(*id)?;}},ast::ImplMember::Constructor {arm,..}=>{for id in &arm.patterns{pattern(*id)?;}if let Some(id)=arm.guard{expr(id)?;}expr(arm.body)?;}}}
+            Entry::Line(id) => expr(*id)?,
+            Entry::Item(item) => match &item.kind {
+                ItemKind::Use { names } => {
+                    for name in names {
+                        if name.segments.is_empty()
+                            || name.parts.len() != name.segments.len()
+                        {
+                            return Err(invalid(index, item.span));
+                        }
+                    }
                 }
-            }
+                ItemKind::Declare { ty: id, .. } => ty(*id)?,
+                ItemKind::Type {
+                    parameters,
+                    base,
+                    members,
+                    limits,
+                    ..
+                } => {
+                    for p in parameters {
+                        if let Some(id) = p.bound {
+                            ty(id)?;
+                        }
+                        if let Some(id) = p.default {
+                            ty(id)?;
+                        }
+                    }
+                    if let Some(id) = base {
+                        ty(*id)?;
+                    }
+                    for member in members.iter().flatten() {
+                        match member {
+                            ast::Member::Field(field) => {
+                                ty(field.ty)?;
+                                if let Some(id) = field.default {
+                                    expr(id)?;
+                                }
+                            }
+                            ast::Member::Constructor { fields, .. } => {
+                                for field in fields {
+                                    ty(field.ty)?;
+                                    if let Some(id) = field.default {
+                                        expr(id)?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for limit in limits {
+                        match limit {
+                            ast::Limit::Test(id) => expr(*id)?,
+                            ast::Limit::Member { ty: id, .. } => ty(*id)?,
+                        }
+                    }
+                }
+                ItemKind::Impl {
+                    target,
+                    claim,
+                    members,
+                } => {
+                    ty(*target)?;
+                    if let Some(id) = claim {
+                        ty(*id)?;
+                    }
+                    for member in members {
+                        match member {
+                            ast::ImplMember::Named {
+                                annotation,
+                                value,
+                                ..
+                            } => {
+                                if let Some(id) = annotation {
+                                    ty(*id)?;
+                                }
+                                if let Some(id) = value {
+                                    expr(*id)?;
+                                }
+                            }
+                            ast::ImplMember::Constructor { arm, .. } => {
+                                for id in &arm.patterns {
+                                    pattern(*id)?;
+                                }
+                                if let Some(id) = arm.guard {
+                                    expr(id)?;
+                                }
+                                expr(arm.body)?;
+                            }
+                        }
+                    }
+                }
+            },
         }
     }
     Ok(())
@@ -256,33 +710,82 @@ fn validate(module: &ast::Module, index: usize, meter: &mut Meter) -> Result<(),
 
 struct Projector<'a> {
     declarations: &'a Declarations,
-    files: &'a [(String,ast::Module)],
+    files: &'a [(String, ast::Module)],
     sources: &'a [Rc<SourceContract>],
     checked: Vec<typed::DeclaredExpression>,
-    code_active: BTreeSet<(Origin,usize)>,
+    code_active: BTreeSet<(Origin, usize)>,
     contexts: Vec<SourceContract>,
     meter: &'a mut Meter,
     atoms: Vec<Atom>,
-    dependencies: Vec<(Origin,Span)>,
+    dependencies: Vec<(Origin, Span)>,
     modules: BTreeSet<Origin>,
-    locals: BTreeMap<Span,usize>,
-    variables: Vec<(Var,Var)>,
-    rigids: Vec<(String,Var)>,
+    locals: BTreeMap<Span, usize>,
+    variables: Vec<(Var, Var)>,
+    rigids: Vec<(String, Var)>,
 }
 impl<'a> Projector<'a> {
-    fn new(declarations: &'a Declarations, files: &'a [(String,ast::Module)], sources: &'a [Rc<SourceContract>], checked: &'a [typed::DeclaredExpression], meter: &'a mut Meter) -> Self {
-        Self { declarations,files,sources,checked:checked.to_vec(),code_active:BTreeSet::new(),contexts:Vec::new(),meter,atoms:Vec::new(),dependencies:Vec::new(),modules:BTreeSet::new(),locals:BTreeMap::new(),variables:Vec::new(),rigids:Vec::new() }
+    fn new(
+        declarations: &'a Declarations,
+        files: &'a [(String, ast::Module)],
+        sources: &'a [Rc<SourceContract>],
+        checked: &'a [typed::DeclaredExpression],
+        meter: &'a mut Meter,
+    ) -> Self {
+        Self {
+            declarations,
+            files,
+            sources,
+            checked: checked.to_vec(),
+            code_active: BTreeSet::new(),
+            contexts: Vec::new(),
+            meter,
+            atoms: Vec::new(),
+            dependencies: Vec::new(),
+            modules: BTreeSet::new(),
+            locals: BTreeMap::new(),
+            variables: Vec::new(),
+            rigids: Vec::new(),
+        }
     }
-    fn atom(&mut self, atom: Atom) -> Result<(),Error> {self.meter.nodes(1)?;self.atoms.push(atom);Ok(())}
-    fn tag(&mut self, tag:u8) -> Result<(),Error> {self.atom(Atom::Tag(tag))}
-    fn text(&mut self, text:&str) -> Result<(),Error> {self.meter.work(text.len() as u64)?;self.atom(Atom::Text(text.into()))}
-    fn count(&mut self, count:usize) -> Result<(),Error> {self.atom(Atom::Count(count))}
-    fn boolean(&mut self, value:bool) -> Result<(),Error> {self.atom(Atom::Bool(value))}
-    fn optional_type(&mut self, ty:Option<&Type>) -> Result<(),Error> {self.boolean(ty.is_some())?;if let Some(ty)=ty{self.source_type(ty)?;}Ok(())}
-    fn source_type(&mut self, ty:&Type) -> Result<(),Error> {self.meter.work(type_cost(ty))?;self.atom(Atom::Type(ty.clone()))}
-    fn obligations(&mut self, obligations:&[Obligation]) -> Result<(),Error> {self.meter.work(obligations.len() as u64)?;self.atom(Atom::Obligations(obligations.to_vec()))}
-    fn contract(&mut self, source:&SourceContract) -> Result<(),Error> {
-        self.meter.work(type_cost(&source.scheme.ty)+source.named.len() as u64+source.places.len() as u64)?;
+    fn atom(&mut self, atom: Atom) -> Result<(), Error> {
+        self.meter.nodes(1)?;
+        self.atoms.push(atom);
+        Ok(())
+    }
+    fn tag(&mut self, tag: u8) -> Result<(), Error> {
+        self.atom(Atom::Tag(tag))
+    }
+    fn text(&mut self, text: &str) -> Result<(), Error> {
+        self.meter.work(text.len() as u64)?;
+        self.atom(Atom::Text(text.into()))
+    }
+    fn count(&mut self, count: usize) -> Result<(), Error> {
+        self.atom(Atom::Count(count))
+    }
+    fn boolean(&mut self, value: bool) -> Result<(), Error> {
+        self.atom(Atom::Bool(value))
+    }
+    fn optional_type(&mut self, ty: Option<&Type>) -> Result<(), Error> {
+        self.boolean(ty.is_some())?;
+        if let Some(ty) = ty {
+            self.source_type(ty)?;
+        }
+        Ok(())
+    }
+    fn source_type(&mut self, ty: &Type) -> Result<(), Error> {
+        self.meter.work(type_cost(ty))?;
+        self.atom(Atom::Type(ty.clone()))
+    }
+    fn obligations(&mut self, obligations: &[Obligation]) -> Result<(), Error> {
+        self.meter.work(obligations.len() as u64)?;
+        self.atom(Atom::Obligations(obligations.to_vec()))
+    }
+    fn contract(&mut self, source: &SourceContract) -> Result<(), Error> {
+        self.meter.work(
+            type_cost(&source.scheme.ty)
+                + source.named.len() as u64
+                + source.places.len() as u64,
+        )?;
         self.contexts.push(source.clone());
         self.modules.insert(source.member.origin.clone());
         self.atom(Atom::Global(Identity::new(source)))?;
@@ -293,138 +796,347 @@ impl<'a> Projector<'a> {
         self.source_type(&source.scheme.ty)?;
         self.obligations(&source.scheme.obligations)?;
         self.count(source.scheme.literals.len())?;
-        for (ty,form,_) in &source.scheme.literals {self.source_type(ty)?;self.atom(Atom::Forms(form.clone()))?;}
+        for (ty, form, _) in &source.scheme.literals {
+            self.source_type(ty)?;
+            self.atom(Atom::Forms(form.clone()))?;
+        }
         self.count(source.self_spot.unwrap_or(usize::MAX))?;
         self.count(source.places.len())?;
         for place in &source.places {
             self.atom(Atom::Place(place.place.clone()))?;
             self.source_type(&place.ty)?;
             self.boolean(place.default.is_some())?;
-            if let Some(value)=&place.default {self.code(value)?;}
+            if let Some(value) = &place.default {
+                self.code(value)?;
+            }
         }
-        let mut named:Vec<_>=source.named.iter().collect();
+        let mut named: Vec<_> = source.named.iter().collect();
         named.sort_by_key(|named| nominal(&named.shape.ty));
         self.count(named.len())?;
         for named in named {
             self.source_type(&named.shape.ty)?;
             self.boolean(named.shape.resource)?;
             self.count(named.parameters.len())?;
-            for (kind,bound,default) in &named.parameters {self.boolean(*kind)?;self.optional_type(bound.as_ref())?;self.optional_type(default.as_ref())?;}
+            for (kind, bound, default) in &named.parameters {
+                self.boolean(*kind)?;
+                self.optional_type(bound.as_ref())?;
+                self.optional_type(default.as_ref())?;
+            }
             self.count(named.shape.bases.len())?;
-            for base in &named.shape.bases {self.source_type(base)?;}
+            for base in &named.shape.bases {
+                self.source_type(base)?;
+            }
             self.obligations(&named.members)?;
             self.count(named.shape.constructors.len())?;
             for constructor in &named.shape.constructors {
                 self.text(&constructor.name)?;
                 self.count(constructor.fields.len())?;
                 for field in &constructor.fields {
-                    self.text(&field.name)?;self.boolean(field.public)?;self.source_type(&field.ty)?;
+                    self.text(&field.name)?;
+                    self.boolean(field.public)?;
+                    self.source_type(&field.ty)?;
                     self.boolean(field.default.is_some())?;
-                    if let Some(default)=&field.default {self.default(default,&source.member.origin,&named.module)?;}
+                    if let Some(default) = &field.default {
+                        self.default(
+                            default,
+                            &source.member.origin,
+                            &named.module,
+                        )?;
+                    }
                 }
             }
             self.count(named.predicates.len())?;
-            for predicate in &named.predicates {self.code(predicate)?;}
+            for predicate in &named.predicates {
+                self.code(predicate)?;
+            }
         }
         Ok(())
     }
-    fn module(&self, origin:&Origin) -> Option<&'a ast::Module> {
-        match origin {Origin::Prelude=>Some(&self.declarations.prelude.module),Origin::Commands=>self.declarations.commands.as_ref().map(|n| &n.module),Origin::Host(name)=>self.declarations.get_module(name).map(|n| &n.module),Origin::File(name)=>self.files.iter().find(|(n,_)|n==name).map(|(_,m)|m),_=>None}
+    fn module(&self, origin: &Origin) -> Option<&'a ast::Module> {
+        match origin {
+            Origin::Prelude => Some(&self.declarations.prelude.module),
+            Origin::Commands => {
+                self.declarations.commands.as_ref().map(|n| &n.module)
+            }
+            Origin::Host(name) => {
+                self.declarations.get_module(name).map(|n| &n.module)
+            }
+            Origin::File(name) => {
+                self.files.iter().find(|(n, _)| n == name).map(|(_, m)| m)
+            }
+            _ => None,
+        }
     }
-    fn code(&mut self, source:&SourceExpression) -> Result<(),Error> {
+    fn code(&mut self, source: &SourceExpression) -> Result<(), Error> {
         self.modules.insert(source.origin.clone());
-        if !self.code_active.insert((source.origin.clone(),source.value.0)) {
+        if !self
+            .code_active
+            .insert((source.origin.clone(), source.value.0))
+        {
             self.tag(222)?;
             return Ok(());
         }
-        let old_locals=core::mem::take(&mut self.locals);
-        let old_variables=core::mem::take(&mut self.variables);
-        let old_rigids=core::mem::take(&mut self.rigids);
-        let (spots,owner)=code_scope(&source.module,source.value);
-        for (_,site) in &spots {let index=self.locals.len();self.locals.insert(*site,index);}
-        let checked=self.checked.iter().find(|c|c.origin==source.origin && c.value==source.value).cloned();
-        let is_body=is_written_body(&source.module,source.value)
-            || self.sources.iter().any(|s|s.body.as_ref().is_some_and(|b|b.origin==source.origin && b.value==source.value));
+        let old_locals = core::mem::take(&mut self.locals);
+        let old_variables = core::mem::take(&mut self.variables);
+        let old_rigids = core::mem::take(&mut self.rigids);
+        let (spots, owner) = code_scope(&source.module, source.value);
+        for (_, site) in &spots {
+            let index = self.locals.len();
+            self.locals.insert(*site, index);
+        }
+        let checked = self
+            .checked
+            .iter()
+            .find(|c| c.origin == source.origin && c.value == source.value)
+            .cloned();
+        let is_body = is_written_body(&source.module, source.value)
+            || self.sources.iter().any(|s| {
+                s.body.as_ref().is_some_and(|b| {
+                    b.origin == source.origin && b.value == source.value
+                })
+            });
         if is_body {
-            let checked=checked.ok_or_else(||invalid(0,source.module.span))?;
+            let checked =
+                checked.ok_or_else(|| invalid(0, source.module.span))?;
             self.tag(220)?;
-            self.expr(&source.module,&source.origin,&checked.resolved,Some(&checked.typed),source.value)?;
+            self.expr(
+                &source.module,
+                &source.origin,
+                &checked.resolved,
+                Some(&checked.typed),
+                source.value,
+            )?;
         } else {
             // The source stays parsed. A disposable real checker query supplies
             // decisions without marking a lazy expression consumed or valid.
             self.tag(221)?;
-            let (resolved,_)=resolve::resolve_declared_expression_in(&source.module,self.declarations,&source.origin,source.value,&spots,owner.as_deref(),self.files);
-            self.expr(&source.module,&source.origin,&resolved,None,source.value)?;
-            let probe=self.probe(source,&spots)?;
+            let (resolved, _) = resolve::resolve_declared_expression_in(
+                &source.module,
+                self.declarations,
+                &source.origin,
+                source.value,
+                &spots,
+                owner.as_deref(),
+                self.files,
+            );
+            self.expr(
+                &source.module,
+                &source.origin,
+                &resolved,
+                None,
+                source.value,
+            )?;
+            let probe = self.probe(source, &spots)?;
             self.boolean(probe.is_some())?;
-            if let Some(probe)=probe {
-                self.locals.clear();self.variables.clear();self.rigids.clear();
-                for (_,site) in &spots {let index=self.locals.len();self.locals.insert(*site,index);}
-                self.expr(&source.module,&source.origin,&probe.resolved,Some(&probe.typed),source.value)?;
+            if let Some(probe) = probe {
+                self.locals.clear();
+                self.variables.clear();
+                self.rigids.clear();
+                for (_, site) in &spots {
+                    let index = self.locals.len();
+                    self.locals.insert(*site, index);
+                }
+                self.expr(
+                    &source.module,
+                    &source.origin,
+                    &probe.resolved,
+                    Some(&probe.typed),
+                    source.value,
+                )?;
             }
         }
-        self.locals=old_locals;self.variables=old_variables;self.rigids=old_rigids;
-        self.code_active.remove(&(source.origin.clone(),source.value.0));
+        self.locals = old_locals;
+        self.variables = old_variables;
+        self.rigids = old_rigids;
+        self.code_active
+            .remove(&(source.origin.clone(), source.value.0));
         Ok(())
     }
-    fn probe(&mut self,source:&SourceExpression,spots:&[(String,Span)]) -> Result<Option<typed::DeclaredExpression>,Error> {
-        let mut context=None;
+    fn probe(
+        &mut self,
+        source: &SourceExpression,
+        spots: &[(String, Span)],
+    ) -> Result<Option<typed::DeclaredExpression>, Error> {
+        let mut context = None;
         for contract in self.contexts.iter().rev() {
-            for (index,place) in contract.places.iter().enumerate() {
-                if place.default.as_ref().is_some_and(|d|d.origin==source.origin && d.value==source.value) {
-                    let earlier=contract.places[..index].iter().filter_map(|p| {
-                        let typed::Place::Parameter(Some(name))=&p.place else{return None};
-                        let site=spots.iter().find(|(n,_)|n==name)?.1;
-                        Some(super::Slot {place_kind:p.place.clone(),name:Some(name.clone()),ty:p.ty.clone(),default:false,value:None,site})
-                    }).collect::<Vec<_>>();
-                    context=Some((place.ty.clone(),earlier,contract.member.owner.clone(),false));break;
+            for (index, place) in contract.places.iter().enumerate() {
+                if place.default.as_ref().is_some_and(|d| {
+                    d.origin == source.origin && d.value == source.value
+                }) {
+                    let earlier = contract.places[..index]
+                        .iter()
+                        .filter_map(|p| {
+                            let typed::Place::Parameter(Some(name)) = &p.place
+                            else {
+                                return None;
+                            };
+                            let site = spots.iter().find(|(n, _)| n == name)?.1;
+                            Some(super::Slot {
+                                place_kind: p.place.clone(),
+                                name: Some(name.clone()),
+                                ty: p.ty.clone(),
+                                default: false,
+                                value: None,
+                                site,
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    context = Some((
+                        place.ty.clone(),
+                        earlier,
+                        contract.member.owner.clone(),
+                        false,
+                    ));
+                    break;
                 }
             }
-            if context.is_some(){break;}
+            if context.is_some() {
+                break;
+            }
             for named in &contract.named {
-                if named.predicates.iter().any(|d|d.origin==source.origin && d.value==source.value) {
-                    context=Some((super::prelude("Bool"),Vec::new(),Some(named.shape.ty.clone()),true));break;
+                if named.predicates.iter().any(|d| {
+                    d.origin == source.origin && d.value == source.value
+                }) {
+                    context = Some((
+                        super::prelude("Bool"),
+                        Vec::new(),
+                        Some(named.shape.ty.clone()),
+                        true,
+                    ));
+                    break;
                 }
                 for constructor in &named.shape.constructors {
                     for field in &constructor.fields {
-                        if matches!(&field.default,Some(typed::DefaultValue::Declared{origin,value}) if *origin==source.origin && *value==source.value) {
-                            let earlier=constructor.fields.iter().filter_map(|f| {
-                                let site=spots.iter().find(|(n,_)|*n==f.name)?.1;
-                                Some(super::Slot{place_kind:typed::Place::Field{owner:nominal(&named.shape.ty)?.name,name:f.name.clone()},name:Some(f.name.clone()),ty:f.ty.clone(),default:false,value:None,site})
-                            }).collect();
-                            context=Some((field.ty.clone(),earlier,Some(named.shape.ty.clone()),false));break;
+                        if matches!(&field.default,Some(typed::DefaultValue::Declared{origin,value}) if *origin==source.origin && *value==source.value)
+                        {
+                            let earlier = constructor
+                                .fields
+                                .iter()
+                                .filter_map(|f| {
+                                    let site = spots
+                                        .iter()
+                                        .find(|(n, _)| *n == f.name)?
+                                        .1;
+                                    Some(super::Slot {
+                                        place_kind: typed::Place::Field {
+                                            owner: nominal(&named.shape.ty)?
+                                                .name,
+                                            name: f.name.clone(),
+                                        },
+                                        name: Some(f.name.clone()),
+                                        ty: f.ty.clone(),
+                                        default: false,
+                                        value: None,
+                                        site,
+                                    })
+                                })
+                                .collect();
+                            context = Some((
+                                field.ty.clone(),
+                                earlier,
+                                Some(named.shape.ty.clone()),
+                                false,
+                            ));
+                            break;
                         }
                     }
                 }
             }
         }
-        let Some((ty,mut earlier,owner,predicate))=context else{return Ok(None)};
-        self.meter.work((source.module.expressions.len()+source.module.types.len()+source.module.patterns.len()+1) as u64)?;
-        let empty=ast::Module::default();
-        let resolved=resolve::resolve(&empty,self.declarations,self.files).map_err(|_|invalid(0,source.module.span))?;
-        let cache=FileCache::new();
-        let mut query=Infer::new(&empty,&resolved,self.declarations,self.files,None,&[],&cache);
-        query.capture_contracts=false;
-        let mut variables=Vec::new();ty.variables(&mut variables);
-        for slot in &earlier{slot.ty.variables(&mut variables);}
-        if let Some(owner)=&owner{owner.variables(&mut variables);}
-        if let Some(max)=variables.iter().map(|v|v.0).max(){for _ in 0..=max{query.fresh();}}
-        if let Some(owner)=owner.as_ref().filter(|_|predicate) {
-            let limited=query.limited(owner.clone());
-            earlier.push(super::Slot {place_kind:typed::Place::Parameter(Some(String::from("self"))),name:Some(String::from("self")),ty:super::meaning(&limited).clone(),default:false,value:None,site:spots.first().map_or(Span::default(),|(_,site)|*site)});
+        let Some((ty, mut earlier, owner, predicate)) = context else {
+            return Ok(None);
+        };
+        self.meter.work(
+            (source.module.expressions.len()
+                + source.module.types.len()
+                + source.module.patterns.len()
+                + 1) as u64,
+        )?;
+        let empty = ast::Module::default();
+        let resolved = resolve::resolve(&empty, self.declarations, self.files)
+            .map_err(|_| invalid(0, source.module.span))?;
+        let cache = FileCache::new();
+        let mut query = Infer::new(
+            &empty,
+            &resolved,
+            self.declarations,
+            self.files,
+            None,
+            &[],
+            &cache,
+        );
+        query.capture_contracts = false;
+        let mut variables = Vec::new();
+        ty.variables(&mut variables);
+        for slot in &earlier {
+            slot.ty.variables(&mut variables);
         }
-        let slot=super::Slot {place_kind:typed::Place::Result,name:None,ty,default:true,value:Some(source.value),site:source.module.expr(source.value).map_or(Span::default(),|e|e.span)};
-        let (_,valid)=query.declared_context(&source.origin,&slot,&earlier,slot.site,true,owner.as_ref());
-        if valid.is_err(){return if predicate{Err(invalid(0,slot.site))}else{Ok(None)};}
-        let result=cache.expressions.borrow().get(&(source.origin.clone(),source.value.0)).cloned();
-        self.checked.extend(cache.expressions.borrow().values().cloned());
-        for (stem,file) in cache.files.borrow().iter(){
-            let origin=Origin::File(stem.clone());
-            if let Some(module)=self.module(&origin){
+        if let Some(owner) = &owner {
+            owner.variables(&mut variables);
+        }
+        if let Some(max) = variables.iter().map(|v| v.0).max() {
+            for _ in 0..=max {
+                query.fresh();
+            }
+        }
+        if let Some(owner) = owner.as_ref().filter(|_| predicate) {
+            let limited = query.limited(owner.clone());
+            earlier.push(super::Slot {
+                place_kind: typed::Place::Parameter(Some(String::from("self"))),
+                name: Some(String::from("self")),
+                ty: super::meaning(&limited).clone(),
+                default: false,
+                value: None,
+                site: spots.first().map_or(Span::default(), |(_, site)| *site),
+            });
+        }
+        let slot = super::Slot {
+            place_kind: typed::Place::Result,
+            name: None,
+            ty,
+            default: true,
+            value: Some(source.value),
+            site: source
+                .module
+                .expr(source.value)
+                .map_or(Span::default(), |e| e.span),
+        };
+        let (_, valid) = query.declared_context(
+            &source.origin,
+            &slot,
+            &earlier,
+            slot.site,
+            true,
+            owner.as_ref(),
+        );
+        if valid.is_err() {
+            return if predicate {
+                Err(invalid(0, slot.site))
+            } else {
+                Ok(None)
+            };
+        }
+        let result = cache
+            .expressions
+            .borrow()
+            .get(&(source.origin.clone(), source.value.0))
+            .cloned();
+        self.checked
+            .extend(cache.expressions.borrow().values().cloned());
+        for (stem, file) in cache.files.borrow().iter() {
+            let origin = Origin::File(stem.clone());
+            if let Some(module) = self.module(&origin) {
                 for entry in &module.entries {
-                    if let Entry::Line(id)=entry {
-                        if let ExprKind::Bind{value,..}=module.expressions[id.0].kind {
-                            self.checked.push(typed::DeclaredExpression{origin:origin.clone(),value,resolved:Rc::clone(&file.resolved),typed:Rc::clone(&file.typed)});
+                    if let Entry::Line(id) = entry {
+                        if let ExprKind::Bind { value, .. } =
+                            module.expressions[id.0].kind
+                        {
+                            self.checked.push(typed::DeclaredExpression {
+                                origin: origin.clone(),
+                                value,
+                                resolved: Rc::clone(&file.resolved),
+                                typed: Rc::clone(&file.typed),
+                            });
                         }
                     }
                 }
@@ -432,286 +1144,1247 @@ impl<'a> Projector<'a> {
         }
         Ok(result)
     }
-    fn dependency(&mut self, origin:&Origin, site:Span) -> Result<(),Error> {
-        if let Some(source)=self.sources.iter().find(|s|s.member.origin==*origin && s.member.declaration==site) {
-            let identity=Identity::new(source);
+    fn dependency(&mut self, origin: &Origin, site: Span) -> Result<(), Error> {
+        if let Some(source) = self.sources.iter().find(|s| {
+            s.member.origin == *origin && s.member.declaration == site
+        }) {
+            let identity = Identity::new(source);
             self.atom(Atom::Global(identity.clone()))?;
-            if self.dependencies.contains(&(origin.clone(),site)) {return Ok(());}
+            if self.dependencies.contains(&(origin.clone(), site)) {
+                return Ok(());
+            }
             self.meter.members(1)?;
-            self.dependencies.push((origin.clone(),site));
+            self.dependencies.push((origin.clone(), site));
             self.contract(source)?;
-            if let Some(body)=&source.body {self.code(body)?;}
+            if let Some(body) = &source.body {
+                self.code(body)?;
+            }
         } else {
-            let source=self.foreign_contract(origin,site)?;
-            let identity=Identity::new(&source);
+            let source = self.foreign_contract(origin, site)?;
+            let identity = Identity::new(&source);
             self.atom(Atom::Global(identity.clone()))?;
-            if !self.dependencies.contains(&(origin.clone(),site)) {
-                self.meter.members(1)?;self.dependencies.push((origin.clone(),site));
+            if !self.dependencies.contains(&(origin.clone(), site)) {
+                self.meter.members(1)?;
+                self.dependencies.push((origin.clone(), site));
                 self.contract(&source)?;
-                if let Some(body)=&source.body{self.code(body)?;}
+                if let Some(body) = &source.body {
+                    self.code(body)?;
+                }
             }
         }
         Ok(())
     }
-    fn foreign_contract(&mut self,origin:&Origin,site:Span)->Result<Rc<SourceContract>,Error>{
-        let module=self.module(origin).ok_or_else(||invalid(0,site))?;
-        self.meter.work((module.expressions.len()+module.patterns.len()+module.types.len()+1) as u64)?;
-        let empty=ast::Module::default();
-        let resolved=resolve::resolve(&empty,self.declarations,self.files).map_err(|_|invalid(0,site))?;
-        let cache=FileCache::new();
-        let mut query=Infer::new(&empty,&resolved,self.declarations,self.files,None,&[],&cache);
-        query.capture_contracts=false;
-        if let Some((name,value))=written_at(module,site){
-            let checked=self.checked.iter().find(|c|c.origin==*origin && c.value==value).ok_or_else(||invalid(0,site))?;
-            let scheme=checked.typed.schemes.get(&(site.start,site.end)).cloned()
-                .or_else(||checked.typed.frozen.iter().find(|(key,_)|*key==(site.start,site.end)).map(|(_,local)|local.scheme.clone()))
-                .ok_or_else(||invalid(0,site))?;
-            return query.query_original_written(origin,&name,site,value,&scheme.rehome(origin),None).ok_or_else(||invalid(0,site));
+    fn foreign_contract(
+        &mut self,
+        origin: &Origin,
+        site: Span,
+    ) -> Result<Rc<SourceContract>, Error> {
+        let module = self.module(origin).ok_or_else(|| invalid(0, site))?;
+        self.meter.work(
+            (module.expressions.len()
+                + module.patterns.len()
+                + module.types.len()
+                + 1) as u64,
+        )?;
+        let empty = ast::Module::default();
+        let resolved = resolve::resolve(&empty, self.declarations, self.files)
+            .map_err(|_| invalid(0, site))?;
+        let cache = FileCache::new();
+        let mut query = Infer::new(
+            &empty,
+            &resolved,
+            self.declarations,
+            self.files,
+            None,
+            &[],
+            &cache,
+        );
+        query.capture_contracts = false;
+        if let Some((name, value)) = written_at(module, site) {
+            let checked = self
+                .checked
+                .iter()
+                .find(|c| c.origin == *origin && c.value == value)
+                .ok_or_else(|| invalid(0, site))?;
+            let scheme = checked
+                .typed
+                .schemes
+                .get(&(site.start, site.end))
+                .cloned()
+                .or_else(|| {
+                    checked
+                        .typed
+                        .frozen
+                        .iter()
+                        .find(|(key, _)| *key == (site.start, site.end))
+                        .map(|(_, local)| local.scheme.clone())
+                })
+                .ok_or_else(|| invalid(0, site))?;
+            return query
+                .query_original_written(
+                    origin,
+                    &name,
+                    site,
+                    value,
+                    &scheme.rehome(origin),
+                    None,
+                )
+                .ok_or_else(|| invalid(0, site));
         }
-        let found=module.entries.iter().find_map(|entry|match entry{
-            Entry::Item(ast::Item{kind:ItemKind::Declare{name,ty},..}) if name.span==site=>Some((name,*ty,None,None)),
-            Entry::Item(ast::Item{kind:ItemKind::Impl{target,claim,members},..})=>members.iter().find_map(|m|match m{ast::ImplMember::Named{name,annotation:Some(ty),value:None,..} if name.span==site=>Some((name,*ty,Some(*target),*claim)),_=>None}),_=>None
-        }).ok_or_else(||invalid(0,site))?;
-        let (name,annotation,target,claim)=found;
-        let scope=query.scope(origin).ok_or_else(||invalid(0,site))?;
-        let mut vars=super::lower::Vars::new(super::lower::SelfKind::None);
-        let owner=target.map(|target|query.lower(&scope,target,&mut vars));
-        if let Some(owner)=&owner{vars.self_kind=super::lower::SelfKind::Type(owner.clone());}
-        let claim=claim.map(|claim|query.lower(&scope,claim,&mut vars));
-        let (slots,result,explicit)=query.signature(&scope,annotation,&mut vars);
-        let self_spot=if owner.is_some(){super::contracts::supplied_self_spot(&super::last(name),&slots,explicit)}else{explicit};
-        let names=vars.names.iter().map(|(_,ty)|ty.clone()).collect();
-        let mut scheme=crate::types::Scheme::mono(slots.iter().rev().fold(result,|result,slot|Type::function(slot.ty.clone(),result)));
-        scheme.obligations=vars.obligations;
-        let owned=Rc::new(module.clone());
-        let places=slots.iter().map(|slot|crate::admission::Place{place:slot.place_kind.clone(),ty:slot.ty.clone(),default:slot.value.map(|value|SourceExpression{origin:origin.clone(),module:Rc::clone(&owned),value})}).collect();
-        Ok(query.finish_source_contract(crate::admission::Member{origin:origin.clone(),owner,name:super::last(name),declaration:site,claim,provider:true},scheme,names,places,self_spot,None))
+        let found = module
+            .entries
+            .iter()
+            .find_map(|entry| match entry {
+                Entry::Item(ast::Item {
+                    kind: ItemKind::Declare { name, ty },
+                    ..
+                }) if name.span == site => Some((name, *ty, None, None)),
+                Entry::Item(ast::Item {
+                    kind:
+                        ItemKind::Impl {
+                            target,
+                            claim,
+                            members,
+                        },
+                    ..
+                }) => members.iter().find_map(|m| match m {
+                    ast::ImplMember::Named {
+                        name,
+                        annotation: Some(ty),
+                        value: None,
+                        ..
+                    } if name.span == site => {
+                        Some((name, *ty, Some(*target), *claim))
+                    }
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .ok_or_else(|| invalid(0, site))?;
+        let (name, annotation, target, claim) = found;
+        let scope = query.scope(origin).ok_or_else(|| invalid(0, site))?;
+        let mut vars = super::lower::Vars::new(super::lower::SelfKind::None);
+        let owner = target.map(|target| query.lower(&scope, target, &mut vars));
+        if let Some(owner) = &owner {
+            vars.self_kind = super::lower::SelfKind::Type(owner.clone());
+        }
+        let claim = claim.map(|claim| query.lower(&scope, claim, &mut vars));
+        let (slots, result, explicit) =
+            query.signature(&scope, annotation, &mut vars);
+        let self_spot = if owner.is_some() {
+            super::contracts::supplied_self_spot(
+                &super::last(name),
+                &slots,
+                explicit,
+            )
+        } else {
+            explicit
+        };
+        let names = vars.names.iter().map(|(_, ty)| ty.clone()).collect();
+        let mut scheme = crate::types::Scheme::mono(
+            slots.iter().rev().fold(result, |result, slot| {
+                Type::function(slot.ty.clone(), result)
+            }),
+        );
+        scheme.obligations = vars.obligations;
+        let owned = Rc::new(module.clone());
+        let places = slots
+            .iter()
+            .map(|slot| crate::admission::Place {
+                place: slot.place_kind.clone(),
+                ty: slot.ty.clone(),
+                default: slot.value.map(|value| SourceExpression {
+                    origin: origin.clone(),
+                    module: Rc::clone(&owned),
+                    value,
+                }),
+            })
+            .collect();
+        Ok(query.finish_source_contract(
+            crate::admission::Member {
+                origin: origin.clone(),
+                owner,
+                name: super::last(name),
+                declaration: site,
+                claim,
+                provider: true,
+            },
+            scheme,
+            names,
+            places,
+            self_spot,
+            None,
+        ))
     }
-    fn target(&mut self, module:&ast::Module, home:&Origin, target:&Target) -> Result<(),Error> {
+    fn target(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        target: &Target,
+    ) -> Result<(), Error> {
         match target {
-            Target::Local {site}=>{
-                if written_at(module,*site).is_some() {self.dependency(home,*site)?;} else {let next=self.locals.len();let index=*self.locals.entry(*site).or_insert(next);self.atom(Atom::Local(index))?;}
-            },
-            Target::Value {origin,name}=>{
-                let origin=if *origin==Origin::This {home}else{origin};
-                if let Some(source)=self.sources.iter().find(|s|s.member.origin==*origin && s.member.owner.is_none() && s.member.name==*name) {self.dependency(origin,source.member.declaration)?;}
-                else if let Some(module)=self.module(origin) {
-                    if let Some((site,_))=binding_named(module,name) {self.dependency(origin,site)?;}
-                    else if let Some(site)=module.entries.iter().find_map(|entry|match entry{Entry::Item(ast::Item{kind:ItemKind::Declare{name:n,..},..}) if super::last(n)==*name=>Some(n.span),_=>None}){self.dependency(origin,site)?;}
-                    else {return Err(invalid(0,module.span));}
-                } else {return Err(invalid(0,module.span));}
-            },
-            Target::Constructor {origin,ty,name}=>{self.tag(181)?;self.atom(Atom::Origin(origin.clone()))?;self.text(ty)?;self.text(name)?;},
-            Target::Type {origin,name}=>{self.tag(182)?;self.atom(Atom::Origin(origin.clone()))?;self.text(name)?;},
-            Target::Module(origin)=>{self.tag(183)?;self.atom(Atom::Origin(origin.clone()))?;},
-            Target::Variable(name)=>{let index=if let Some((_,index))=self.rigids.iter().find(|(n,_)|n==name){*index}else{let index=Var((self.variables.len()+self.rigids.len()) as u32);self.rigids.push((name.clone(),index));index};self.tag(184)?;self.count(index.0 as usize)?;},
-            Target::SelfType=>self.tag(185)?,
-            Target::Members {head,members}=>{self.tag(186)?;self.target(module,home,head)?;self.count(members.len())?;for member in members{self.text(member)?;}},
-            Target::TypeMember {ty,member}=>{self.tag(187)?;self.target(module,home,ty)?;self.text(member)?;},
-            Target::Word=>self.tag(188)?,
+            Target::Local { site } => {
+                if written_at(module, *site).is_some() {
+                    self.dependency(home, *site)?;
+                } else {
+                    let next = self.locals.len();
+                    let index = *self.locals.entry(*site).or_insert(next);
+                    self.atom(Atom::Local(index))?;
+                }
+            }
+            Target::Value { origin, name } => {
+                let origin = if *origin == Origin::This {
+                    home
+                } else {
+                    origin
+                };
+                if let Some(source) = self.sources.iter().find(|s| {
+                    s.member.origin == *origin
+                        && s.member.owner.is_none()
+                        && s.member.name == *name
+                }) {
+                    self.dependency(origin, source.member.declaration)?;
+                } else if let Some(module) = self.module(origin) {
+                    if let Some((site, _)) = binding_named(module, name) {
+                        self.dependency(origin, site)?;
+                    } else if let Some(site) =
+                        module.entries.iter().find_map(|entry| match entry {
+                            Entry::Item(ast::Item {
+                                kind: ItemKind::Declare { name: n, .. },
+                                ..
+                            }) if super::last(n) == *name => Some(n.span),
+                            _ => None,
+                        })
+                    {
+                        self.dependency(origin, site)?;
+                    } else {
+                        return Err(invalid(0, module.span));
+                    }
+                } else {
+                    return Err(invalid(0, module.span));
+                }
+            }
+            Target::Constructor { origin, ty, name } => {
+                self.tag(181)?;
+                self.atom(Atom::Origin(origin.clone()))?;
+                self.text(ty)?;
+                self.text(name)?;
+            }
+            Target::Type { origin, name } => {
+                self.tag(182)?;
+                self.atom(Atom::Origin(origin.clone()))?;
+                self.text(name)?;
+            }
+            Target::Module(origin) => {
+                self.tag(183)?;
+                self.atom(Atom::Origin(origin.clone()))?;
+            }
+            Target::Variable(name) => {
+                let index = if let Some((_, index)) =
+                    self.rigids.iter().find(|(n, _)| n == name)
+                {
+                    *index
+                } else {
+                    let index =
+                        Var((self.variables.len() + self.rigids.len()) as u32);
+                    self.rigids.push((name.clone(), index));
+                    index
+                };
+                self.tag(184)?;
+                self.count(index.0 as usize)?;
+            }
+            Target::SelfType => self.tag(185)?,
+            Target::Members { head, members } => {
+                self.tag(186)?;
+                self.target(module, home, head)?;
+                self.count(members.len())?;
+                for member in members {
+                    self.text(member)?;
+                }
+            }
+            Target::TypeMember { ty, member } => {
+                self.tag(187)?;
+                self.target(module, home, ty)?;
+                self.text(member)?;
+            }
+            Target::Word => self.tag(188)?,
         }
         Ok(())
     }
-    fn checked_type(&mut self, ty:&Type, home:&Origin) -> Result<(),Error> {
+    fn checked_type(&mut self, ty: &Type, home: &Origin) -> Result<(), Error> {
         self.meter.work(type_cost(ty))?;
-        let mut variables=Vec::new();ty.variables(&mut variables);
-        for variable in variables {if !self.variables.iter().any(|(v,_)|*v==variable){let index=Var((self.variables.len()+self.rigids.len()) as u32);self.variables.push((variable,index));}}
-        fn rigids(ty:&Type, names:&mut Vec<String>) {
-            match ty {
-                Type::Rigid(name)=>if !names.contains(name){names.push(name.clone());},
-                Type::Named {arguments,..}|Type::Sum(arguments)|Type::Tuple(arguments)|Type::Either(arguments)|Type::Both(arguments)=>for part in arguments{rigids(part,names);},
-                Type::Not(inner)=>rigids(inner,names),
-                Type::Limited {name,meaning}=>{rigids(name,names);rigids(meaning,names);},
-                Type::Array {element,length}|Type::Function {parameter:element,result:length}=>{rigids(element,names);rigids(length,names);},
-                _=>{}
+        let mut variables = Vec::new();
+        ty.variables(&mut variables);
+        for variable in variables {
+            if !self.variables.iter().any(|(v, _)| *v == variable) {
+                let index =
+                    Var((self.variables.len() + self.rigids.len()) as u32);
+                self.variables.push((variable, index));
             }
         }
-        let mut names=Vec::new();rigids(ty,&mut names);
-        for name in names {if !self.rigids.iter().any(|(n,_)|*n==name){let index=Var((self.variables.len()+self.rigids.len()) as u32);self.rigids.push((name,index));}}
-        let rigid=self.rigids.clone();
-        let variables:Vec<_>=self.variables.iter().map(|(v,index)|(*v,Type::Var(*index))).collect();
-        let ty=crate::types::replace(&super::canonical_body_type(ty,&rigid),&variables).rehome(home);
+        fn rigids(ty: &Type, names: &mut Vec<String>) {
+            match ty {
+                Type::Rigid(name) => {
+                    if !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+                Type::Named { arguments, .. }
+                | Type::Sum(arguments)
+                | Type::Tuple(arguments)
+                | Type::Either(arguments)
+                | Type::Both(arguments) => {
+                    for part in arguments {
+                        rigids(part, names);
+                    }
+                }
+                Type::Not(inner) => rigids(inner, names),
+                Type::Limited { name, meaning } => {
+                    rigids(name, names);
+                    rigids(meaning, names);
+                }
+                Type::Array { element, length }
+                | Type::Function {
+                    parameter: element,
+                    result: length,
+                } => {
+                    rigids(element, names);
+                    rigids(length, names);
+                }
+                _ => {}
+            }
+        }
+        let mut names = Vec::new();
+        rigids(ty, &mut names);
+        for name in names {
+            if !self.rigids.iter().any(|(n, _)| *n == name) {
+                let index =
+                    Var((self.variables.len() + self.rigids.len()) as u32);
+                self.rigids.push((name, index));
+            }
+        }
+        let rigid = self.rigids.clone();
+        let variables: Vec<_> = self
+            .variables
+            .iter()
+            .map(|(v, index)| (*v, Type::Var(*index)))
+            .collect();
+        let ty = crate::types::replace(
+            &super::canonical_body_type(ty, &rigid),
+            &variables,
+        )
+        .rehome(home);
         self.atom(Atom::Type(ty))
     }
-    fn selected(&mut self, _module:&ast::Module,home:&Origin,selected:&Selected)->Result<(),Error>{
+    fn selected(
+        &mut self,
+        _module: &ast::Module,
+        home: &Origin,
+        selected: &Selected,
+    ) -> Result<(), Error> {
         match selected {
-            Selected::Value {origin,site}|Selected::Declared {origin,site}=>{
-                self.tag(if matches!(selected,Selected::Value {..}){190}else{191})?;
-                let origin=if *origin==Origin::This{home}else{origin};
-                if self.sources.iter().any(|s|s.member.origin==*origin && s.member.declaration==*site) || self.module(origin).is_some_and(|m|written_at(m,*site).is_some()) {self.dependency(origin,*site)?;}
-                else if self.module(origin).is_some_and(|m|m.entries.iter().any(|entry|match entry{Entry::Item(ast::Item{kind:ItemKind::Declare{name,..},..})=>name.span==*site,Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().any(|m|matches!(m,ast::ImplMember::Named{name,..} if name.span==*site)),_=>false})){self.dependency(origin,*site)?;}
-                else {let next=self.locals.len();let index=*self.locals.entry(*site).or_insert(next);self.atom(Atom::Local(index))?;}
-            },
-            Selected::Static {head,name}=>{self.tag(192)?;self.checked_type(head,home)?;self.text(name)?;},
-            Selected::Field {head,index}=>{self.tag(193)?;self.checked_type(head,home)?;self.count(*index)?;},
-            Selected::Member {head,name,argument}=>{self.tag(194)?;self.checked_type(head,home)?;self.text(name)?;self.boolean(argument.is_some())?;if let Some(argument)=argument{self.checked_type(argument,home)?;}},
-            Selected::Constructor {ty,name}=>{self.tag(195)?;self.checked_type(ty,home)?;self.text(name)?;},
-            Selected::Derived {ty,kind}=>{self.tag(196)?;self.checked_type(ty,home)?;self.atom(Atom::Derived(*kind))?;}
+            Selected::Value { origin, site }
+            | Selected::Declared { origin, site } => {
+                self.tag(if matches!(selected, Selected::Value { .. }) {
+                    190
+                } else {
+                    191
+                })?;
+                let origin = if *origin == Origin::This {
+                    home
+                } else {
+                    origin
+                };
+                if self
+                    .sources
+                    .iter()
+                    .any(|s| s.member.origin == *origin && s.member.declaration == *site)
+                    || self
+                        .module(origin)
+                        .is_some_and(|m| written_at(m, *site).is_some())
+                {
+                    self.dependency(origin, *site)?;
+                } else if self.module(origin).is_some_and(|m| {
+                    m.entries.iter().any(|entry| match entry {
+                        Entry::Item(ast::Item {
+                            kind: ItemKind::Declare { name, .. },
+                            ..
+                        }) => name.span == *site,
+                        Entry::Item(ast::Item {
+                            kind: ItemKind::Impl { members, .. },
+                            ..
+                        }) => members.iter().any(
+                            |m| matches!(m,ast::ImplMember::Named{name,..} if name.span==*site),
+                        ),
+                        _ => false,
+                    })
+                }) {
+                    self.dependency(origin, *site)?;
+                } else {
+                    let next = self.locals.len();
+                    let index = *self.locals.entry(*site).or_insert(next);
+                    self.atom(Atom::Local(index))?;
+                }
+            }
+            Selected::Static { head, name } => {
+                self.tag(192)?;
+                self.checked_type(head, home)?;
+                self.text(name)?;
+            }
+            Selected::Field { head, index } => {
+                self.tag(193)?;
+                self.checked_type(head, home)?;
+                self.count(*index)?;
+            }
+            Selected::Member {
+                head,
+                name,
+                argument,
+            } => {
+                self.tag(194)?;
+                self.checked_type(head, home)?;
+                self.text(name)?;
+                self.boolean(argument.is_some())?;
+                if let Some(argument) = argument {
+                    self.checked_type(argument, home)?;
+                }
+            }
+            Selected::Constructor { ty, name } => {
+                self.tag(195)?;
+                self.checked_type(ty, home)?;
+                self.text(name)?;
+            }
+            Selected::Derived { ty, kind } => {
+                self.tag(196)?;
+                self.checked_type(ty, home)?;
+                self.atom(Atom::Derived(*kind))?;
+            }
         }
         Ok(())
     }
-    fn default(&mut self,default:&typed::DefaultValue,home:&Origin,module:&Rc<ast::Module>)->Result<(),Error>{
+    fn default(
+        &mut self,
+        default: &typed::DefaultValue,
+        home: &Origin,
+        module: &Rc<ast::Module>,
+    ) -> Result<(), Error> {
         match default {
-            typed::DefaultValue::Record {ty,fields}=>{self.tag(200)?;self.checked_type(ty,home)?;self.count(fields.len())?;for (_,ty,default) in fields {self.checked_type(ty,home)?;self.default(default,home,module)?;}},
-            typed::DefaultValue::Array {ty,element}=>{self.tag(201)?;self.checked_type(ty,home)?;self.default(element,home,module)?;},
-            typed::DefaultValue::Type(ty)=>{self.tag(202)?;self.checked_type(ty,home)?;},
-            typed::DefaultValue::Declared {origin,value}=>{self.tag(203)?;let owned=self.module(origin).map_or_else(||Rc::clone(module),|m|Rc::new(m.clone()));self.code(&SourceExpression{origin:origin.clone(),module:owned,value:*value})?;},
-            typed::DefaultValue::Expression(expression)=>{self.tag(204)?;let owned=self.module(&expression.origin).map_or_else(||Rc::clone(module),|m|Rc::new(m.clone()));self.boolean(true)?;self.expr(&owned,&expression.origin,&expression.resolved,Some(&expression.typed),expression.value)?;},
-            typed::DefaultValue::Prepared {contract,selected,meanings,ty}=>{self.tag(205)?;self.selected(module,home,selected)?;self.checked_type(ty,home)?;self.count(meanings.len())?;for ty in meanings {self.checked_type(ty,home)?;}if let Some(contract)=contract{self.contract(&contract.source)?;}}
+            typed::DefaultValue::Record { ty, fields } => {
+                self.tag(200)?;
+                self.checked_type(ty, home)?;
+                self.count(fields.len())?;
+                for (_, ty, default) in fields {
+                    self.checked_type(ty, home)?;
+                    self.default(default, home, module)?;
+                }
+            }
+            typed::DefaultValue::Array { ty, element } => {
+                self.tag(201)?;
+                self.checked_type(ty, home)?;
+                self.default(element, home, module)?;
+            }
+            typed::DefaultValue::Type(ty) => {
+                self.tag(202)?;
+                self.checked_type(ty, home)?;
+            }
+            typed::DefaultValue::Declared { origin, value } => {
+                self.tag(203)?;
+                let owned = self
+                    .module(origin)
+                    .map_or_else(|| Rc::clone(module), |m| Rc::new(m.clone()));
+                self.code(&SourceExpression {
+                    origin: origin.clone(),
+                    module: owned,
+                    value: *value,
+                })?;
+            }
+            typed::DefaultValue::Expression(expression) => {
+                self.tag(204)?;
+                let owned = self
+                    .module(&expression.origin)
+                    .map_or_else(|| Rc::clone(module), |m| Rc::new(m.clone()));
+                self.boolean(true)?;
+                self.expr(
+                    &owned,
+                    &expression.origin,
+                    &expression.resolved,
+                    Some(&expression.typed),
+                    expression.value,
+                )?;
+            }
+            typed::DefaultValue::Prepared {
+                contract,
+                selected,
+                meanings,
+                ty,
+            } => {
+                self.tag(205)?;
+                self.selected(module, home, selected)?;
+                self.checked_type(ty, home)?;
+                self.count(meanings.len())?;
+                for ty in meanings {
+                    self.checked_type(ty, home)?;
+                }
+                if let Some(contract) = contract {
+                    self.contract(&contract.source)?;
+                }
+            }
         }
         Ok(())
     }
-    fn decisions(&mut self,module:&ast::Module,home:&Origin,typed:&typed::Typed,span:Span)->Result<(),Error>{
-        let key=(span.start,span.end);
+    fn decisions(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        typed: &typed::Typed,
+        span: Span,
+    ) -> Result<(), Error> {
+        let key = (span.start, span.end);
         self.boolean(typed.selected.contains_key(&key))?;
-        if let Some(selected)=typed.selected.get(&key){self.selected(module,home,selected)?;}
-        if let Some(accesses)=typed.accesses.get(&key){self.count(accesses.len())?;for access in accesses{self.selected(module,home,&access.selected)?;self.checked_type(&access.head,home)?;self.checked_type(&access.callee,home)?;self.checked_type(&access.result,home)?;for meaning in &access.meanings{self.checked_type(meaning,home)?;}}}else{self.count(0)?;}
-        if let Some(bound)=typed.bound.get(&key){
-            self.boolean(true)?;self.count(bound.spots.len())?;for (_,ty) in &bound.spots{self.checked_type(ty,home)?;}
-            self.count(bound.supplies.len())?;for (index,supply) in &bound.supplies{self.count(*index)?;self.tag(match supply{typed::Supply::Expression(_)=>210,typed::Supply::Flag(_)=>211,typed::Supply::Pipe(_)=>212,typed::Supply::Head(_)=>213,typed::Supply::Element(_)=>214})?;}
-            self.count(bound.open.len())?;for index in &bound.open{self.count(*index)?;}
-            self.count(bound.defaults.len())?;let owned=Rc::new(module.clone());for (index,default) in &bound.defaults{self.count(*index)?;self.default(default,home,&owned)?;}
-            self.count(bound.applied.len())?;for (ty,_) in &bound.applied{self.checked_type(ty,home)?;}
-        }else{self.boolean(false)?;}
-        self.count(typed.meaning_arguments.get(&key).map_or(0,Vec::len))?;
-        if let Some(meanings)=typed.meaning_arguments.get(&key){for meaning in meanings{self.checked_type(meaning,home)?;}}
-        self.boolean(typed.callee_types.contains_key(&key))?;if let Some(ty)=typed.callee_types.get(&key){self.checked_type(ty,home)?;}
+        if let Some(selected) = typed.selected.get(&key) {
+            self.selected(module, home, selected)?;
+        }
+        if let Some(accesses) = typed.accesses.get(&key) {
+            self.count(accesses.len())?;
+            for access in accesses {
+                self.selected(module, home, &access.selected)?;
+                self.checked_type(&access.head, home)?;
+                self.checked_type(&access.callee, home)?;
+                self.checked_type(&access.result, home)?;
+                for meaning in &access.meanings {
+                    self.checked_type(meaning, home)?;
+                }
+            }
+        } else {
+            self.count(0)?;
+        }
+        if let Some(bound) = typed.bound.get(&key) {
+            self.boolean(true)?;
+            self.count(bound.spots.len())?;
+            for (_, ty) in &bound.spots {
+                self.checked_type(ty, home)?;
+            }
+            self.count(bound.supplies.len())?;
+            for (index, supply) in &bound.supplies {
+                self.count(*index)?;
+                self.tag(match supply {
+                    typed::Supply::Expression(_) => 210,
+                    typed::Supply::Flag(_) => 211,
+                    typed::Supply::Pipe(_) => 212,
+                    typed::Supply::Head(_) => 213,
+                    typed::Supply::Element(_) => 214,
+                })?;
+            }
+            self.count(bound.open.len())?;
+            for index in &bound.open {
+                self.count(*index)?;
+            }
+            self.count(bound.defaults.len())?;
+            let owned = Rc::new(module.clone());
+            for (index, default) in &bound.defaults {
+                self.count(*index)?;
+                self.default(default, home, &owned)?;
+            }
+            self.count(bound.applied.len())?;
+            for (ty, _) in &bound.applied {
+                self.checked_type(ty, home)?;
+            }
+        } else {
+            self.boolean(false)?;
+        }
+        self.count(typed.meaning_arguments.get(&key).map_or(0, Vec::len))?;
+        if let Some(meanings) = typed.meaning_arguments.get(&key) {
+            for meaning in meanings {
+                self.checked_type(meaning, home)?;
+            }
+        }
+        self.boolean(typed.callee_types.contains_key(&key))?;
+        if let Some(ty) = typed.callee_types.get(&key) {
+            self.checked_type(ty, home)?;
+        }
         Ok(())
     }
-    fn expr(&mut self,module:&ast::Module,home:&Origin,resolved:&Resolved,typed:Option<&typed::Typed>,id:ExprId)->Result<(),Error>{
+    fn expr(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        resolved: &Resolved,
+        typed: Option<&typed::Typed>,
+        id: ExprId,
+    ) -> Result<(), Error> {
         self.meter.work(1)?;
-        let expression=module.expr(id).ok_or_else(||invalid(0,module.span))?;
-        if let Some(typed)=typed{
+        let expression =
+            module.expr(id).ok_or_else(|| invalid(0, module.span))?;
+        if let Some(typed) = typed {
             self.boolean(typed.expr(id).is_some())?;
-            if let Some(ty)=typed.expr(id){self.checked_type(ty,home)?;}
-            self.decisions(module,home,typed,expression.span)?;
-            if let Some(cast)=typed.casts.get(id.0).and_then(Option::as_ref){self.boolean(true)?;self.atom(Atom::Cast(cast.row))?;self.checked_type(&cast.from,home)?;self.checked_type(&cast.to,home)?;if let Some(operation)=&cast.operation{self.selected(module,home,&operation.selected)?;self.checked_type(&operation.ty,home)?;self.count(operation.self_slot)?;for meaning in &operation.meanings{self.checked_type(meaning,home)?;}}}else{self.boolean(false)?;}
+            if let Some(ty) = typed.expr(id) {
+                self.checked_type(ty, home)?;
+            }
+            self.decisions(module, home, typed, expression.span)?;
+            if let Some(cast) = typed.casts.get(id.0).and_then(Option::as_ref) {
+                self.boolean(true)?;
+                self.atom(Atom::Cast(cast.row))?;
+                self.checked_type(&cast.from, home)?;
+                self.checked_type(&cast.to, home)?;
+                if let Some(operation) = &cast.operation {
+                    self.selected(module, home, &operation.selected)?;
+                    self.checked_type(&operation.ty, home)?;
+                    self.count(operation.self_slot)?;
+                    for meaning in &operation.meanings {
+                        self.checked_type(meaning, home)?;
+                    }
+                }
+            } else {
+                self.boolean(false)?;
+            }
         }
         match &expression.kind {
-            ExprKind::Literal(literal)=>{self.tag(1)?;self.atom(Atom::Literal(literal.clone()))?;},
-            ExprKind::Name(name)|ExprKind::Selector(name)=>{self.tag(if matches!(expression.kind,ExprKind::Name(_)){2}else{3})?;if let Some(target)=resolved.expr(id){self.target(module,home,target)?;if *target==Target::Word{for part in &name.segments{self.text(part)?;}}}else{self.tag(0)?;self.count(name.segments.len())?;for part in &name.segments{self.text(part)?;}}},
-            ExprKind::Word(word)|ExprKind::Path(word)=>{self.tag(if matches!(expression.kind,ExprKind::Word(_)){4}else{5})?;self.text(word)?;},
-            ExprKind::Group(ids)|ExprKind::Tuple(ids)|ExprKind::List(ids)|ExprKind::Block(ids)=>{self.tag(match expression.kind{ExprKind::Group(_)=>6,ExprKind::Tuple(_)=>7,ExprKind::List(_)=>8,_=>9})?;self.count(ids.len())?;for id in ids{self.expr(module,home,resolved,typed,*id)?;}},
-            ExprKind::Outcome {good,payload}=>{self.tag(10)?;self.boolean(*good)?;self.boolean(payload.is_some())?;if let Some(id)=payload{self.expr(module,home,resolved,typed,*id)?;}},
-            ExprKind::Instance {name,arguments}=>{self.tag(11)?;if let Some(target)=resolved.expr(id){self.target(module,home,target)?;}else{for part in &name.segments{self.text(part)?;}}self.count(arguments.len())?;for id in arguments{self.syntax_type(module,home,resolved,*id)?;}},
-            ExprKind::Record {name,fields}=>{self.tag(12)?;if let Some(target)=resolved.expr(id){self.target(module,home,target)?;}else{for part in &name.segments{self.text(part)?;}}self.count(fields.len())?;for field in fields{self.text(&super::last(&field.name))?;self.expr(module,home,resolved,typed,field.value)?;}},
-            ExprKind::Call {callee,arguments,style}=>{self.tag(13)?;self.atom(Atom::Call(*style))?;self.expr(module,home,resolved,typed,*callee)?;self.count(arguments.len())?;for argument in arguments{match &argument.kind{ast::ArgumentKind::Positional(id)=>{self.tag(0)?;self.expr(module,home,resolved,typed,*id)?;},ast::ArgumentKind::Flag {name,value}=>{self.tag(1)?;self.text(name)?;self.boolean(value.is_some())?;if let Some(id)=value{self.expr(module,home,resolved,typed,*id)?;}}}}},
-            ExprKind::Field {value,field}=>{self.tag(14)?;self.expr(module,home,resolved,typed,*value)?;self.text(&super::last(field))?;},
-            ExprKind::Not {operator,value}=>{self.tag(15)?;if let Some(typed)=typed{self.decisions(module,home,typed,*operator)?;}self.expr(module,home,resolved,typed,*value)?;},
-            ExprKind::Binary {op,operator,left,right}=>{self.tag(16)?;self.atom(Atom::Binary(*op))?;if let Some(typed)=typed{self.decisions(module,home,typed,*operator)?;}self.expr(module,home,resolved,typed,*left)?;self.expr(module,home,resolved,typed,*right)?;},
-            ExprKind::Pipe {op,left,right,..}=>{self.tag(17)?;self.atom(Atom::Pipe(*op))?;self.expr(module,home,resolved,typed,*left)?;self.expr(module,home,resolved,typed,*right)?;},
-            ExprKind::Bind {pattern,annotation,value,..}=>{self.tag(18)?;self.pattern(module,home,resolved,typed,*pattern)?;self.boolean(annotation.is_some())?;if let Some(id)=annotation{self.syntax_type(module,home,resolved,*id)?;}self.expr(module,home,resolved,typed,*value)?;},
-            ExprKind::With {key,value,body}=>{self.tag(19)?;self.text(&super::last(key))?;self.expr(module,home,resolved,typed,*value)?;self.expr(module,home,resolved,typed,*body)?;},
-            ExprKind::If {condition,then_body,else_body}=>{self.tag(20)?;self.expr(module,home,resolved,typed,*condition)?;self.expr(module,home,resolved,typed,*then_body)?;self.boolean(else_body.is_some())?;if let Some(id)=else_body{self.expr(module,home,resolved,typed,*id)?;}},
-            ExprKind::Arms(arms)=>{self.tag(21)?;self.count(arms.len())?;for arm in arms{self.count(arm.patterns.len())?;for id in &arm.patterns{self.pattern(module,home,resolved,typed,*id)?;}self.boolean(arm.guard.is_some())?;if let Some(id)=arm.guard{self.expr(module,home,resolved,typed,id)?;}self.expr(module,home,resolved,typed,arm.body)?;}}
-        }
-        Ok(())
-    }
-    fn pattern(&mut self,module:&ast::Module,home:&Origin,resolved:&Resolved,typed:Option<&typed::Typed>,id:PatternId)->Result<(),Error>{
-        let p=module.pattern(id).ok_or_else(||invalid(0,module.span))?;
-        match &p.kind{
-            PatternKind::Wildcard=>self.tag(30)?,
-            PatternKind::Name(name)=>{self.tag(31)?;let next=self.locals.len();let index=*self.locals.entry(name.span).or_insert(next);self.count(index)?;},
-            PatternKind::Literal(literal)=>{self.tag(32)?;self.atom(Atom::Literal(literal.clone()))?;},
-            PatternKind::Constructor {name,payload}=>{self.tag(33)?;if let Some(target)=resolved.pattern(id){self.target(module,home,target)?;}else{for part in &name.segments{self.text(part)?;}}self.pattern(module,home,resolved,typed,*payload)?;},
-            PatternKind::Default {name,value}=>{self.tag(34)?;self.expr(module,home,resolved,typed,*value)?;let next=self.locals.len();let index=*self.locals.entry(name.span).or_insert(next);self.count(index)?;},
-            PatternKind::Group(id)=>{self.tag(35)?;self.pattern(module,home,resolved,typed,*id)?;},
-            PatternKind::Tuple(ids)|PatternKind::List(ids)=>{self.tag(if matches!(p.kind,PatternKind::Tuple(_)){36}else{37})?;self.count(ids.len())?;for id in ids{self.pattern(module,home,resolved,typed,*id)?;}},
-            PatternKind::Outcome {good,payload}=>{self.tag(38)?;self.boolean(*good)?;self.boolean(payload.is_some())?;if let Some(id)=payload{self.pattern(module,home,resolved,typed,*id)?;}},
-            PatternKind::Record {name,fields,rest}=>{self.tag(39)?;if let Some(target)=resolved.pattern(id){self.target(module,home,target)?;}else{for part in &name.segments{self.text(part)?;}}self.boolean(rest.is_some())?;self.count(fields.len())?;for field in fields{self.text(&super::last(&field.name))?;self.boolean(field.pattern.is_some())?;if let Some(id)=field.pattern{self.pattern(module,home,resolved,typed,id)?;}else{let next=self.locals.len();let index=*self.locals.entry(field.name.span).or_insert(next);self.count(index)?;}}}
-        }
-        Ok(())
-    }
-    fn syntax_type(&mut self,module:&ast::Module,home:&Origin,resolved:&Resolved,id:TypeId)->Result<(),Error>{
-        let ty=module.ty(id).ok_or_else(||invalid(0,module.span))?;
-        match &ty.kind{
-            TypeKind::Unit=>self.tag(40)?,
-            TypeKind::Named {name,arguments}=>{self.tag(41)?;if let Some(target)=resolved.ty(id){self.target(module,home,target)?;}else{for part in &name.segments{self.text(part)?;}}self.count(arguments.len())?;for id in arguments{self.syntax_type(module,home,resolved,*id)?;}},
-            TypeKind::Number(number)=>{self.tag(42)?;self.source_type(&Type::Number(number.clone()))?;},
-            TypeKind::Sum(ids)|TypeKind::Tuple(ids)|TypeKind::Either(ids)|TypeKind::Both(ids)=>{self.tag(match ty.kind{TypeKind::Sum(_)=>43,TypeKind::Tuple(_)=>44,TypeKind::Either(_)=>45,_=>46})?;self.count(ids.len())?;for id in ids{self.syntax_type(module,home,resolved,*id)?;}},
-            TypeKind::Not(id)=>{self.tag(47)?;self.syntax_type(module,home,resolved,*id)?;},
-            TypeKind::Array {element,length}=>{self.tag(48)?;self.syntax_type(module,home,resolved,*element)?;self.syntax_type(module,home,resolved,*length)?;},
-            TypeKind::Function {parameter,result}=>{self.tag(49)?;self.syntax_type(module,home,resolved,*parameter)?;self.syntax_type(module,home,resolved,*result)?;},
-            TypeKind::Qualified {constraints,ty}=>{self.tag(50)?;self.count(constraints.len())?;for constraint in constraints{match &constraint.kind{ast::ConstraintKind::Named {class,variable}=>{self.tag(0)?;self.syntax_type(module,home,resolved,*class)?;self.target(module,home,&Target::Variable(super::last(variable)))?;},ast::ConstraintKind::Member {member,ty}=>{self.tag(1)?;self.target(module,home,&Target::Variable(member.segments.first().cloned().unwrap_or_default()))?;for part in member.segments.iter().skip(1){self.text(part)?;}self.syntax_type(module,home,resolved,*ty)?;}}}self.syntax_type(module,home,resolved,*ty)?;},
-            TypeKind::Labeled {name,ty,default}=>{self.tag(51)?;self.text(&super::last(name))?;self.syntax_type(module,home,resolved,*ty)?;self.boolean(default.is_some())?;if let Some(id)=default{self.expr(module,home,resolved,None,*id)?;}}
-        }
-        Ok(())
-    }
-}
-
-fn type_cost(ty:&Type)->u64{
-    1+match ty{
-        Type::Named {name,arguments}=>name.name.len() as u64+arguments.iter().map(type_cost).sum::<u64>(),
-        Type::Rigid(name)=>name.len() as u64,
-        Type::Sum(parts)|Type::Tuple(parts)|Type::Either(parts)|Type::Both(parts)=>parts.iter().map(type_cost).sum(),
-        Type::Not(inner)=>type_cost(inner),
-        Type::Limited {name,meaning}=>type_cost(name)+type_cost(meaning),
-        Type::Array {element,length}|Type::Function {parameter:element,result:length}=>type_cost(element)+type_cost(length),
-        _=>0
-    }
-}
-fn written_at(module:&ast::Module,site:Span)->Option<(String,ExprId)>{
-    module.entries.iter().find_map(|entry|match entry{
-        Entry::Line(id)=>match &module.expr(*id)?.kind{ExprKind::Bind {pattern,value,..} if module.pattern(*pattern)?.span==site=>match &module.pattern(*pattern)?.kind{PatternKind::Name(name)=>Some((super::last(name),*value)),_=>None},_=>None},
-        Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().find_map(|m|match m{ast::ImplMember::Named{name,value:Some(value),..} if name.span==site=>Some((super::last(name),*value)),_=>None}),
-        _=>None
-    })
-}
-fn binding_named(module:&ast::Module,name:&str)->Option<(Span,ExprId)>{
-    module.entries.iter().find_map(|entry|{
-        let Entry::Line(id)=entry else{return None};
-        let ExprKind::Bind{pattern,value,..}=module.expr(*id)?.kind else{return None};
-        let p=module.pattern(pattern)?;let PatternKind::Name(n)=&p.kind else{return None};
-        (super::last(n)==name).then_some((p.span,value))
-    })
-}
-fn code_scope(module:&ast::Module,value:ExprId)->(Vec<(String,Span)>,Option<String>){
-    fn signature(module:&ast::Module,id:TypeId,value:ExprId)->Option<Vec<(String,Span)>>{
-        let mut earlier=Vec::new();let mut id=id;
-        loop{match &module.ty(id)?.kind{
-            TypeKind::Qualified{ty,..}=>id=*ty,
-            TypeKind::Function{parameter,result}=>{
-                if let TypeKind::Labeled{name,default,..}=&module.ty(*parameter)?.kind{
-                    if *default==Some(value){return Some(earlier);}
-                    earlier.push((super::last(name),name.span));
+            ExprKind::Literal(literal) => {
+                self.tag(1)?;
+                self.atom(Atom::Literal(literal.clone()))?;
+            }
+            ExprKind::Name(name) | ExprKind::Selector(name) => {
+                self.tag(if matches!(expression.kind, ExprKind::Name(_)) {
+                    2
+                } else {
+                    3
+                })?;
+                if let Some(target) = resolved.expr(id) {
+                    self.target(module, home, target)?;
+                    if *target == Target::Word {
+                        for part in &name.segments {
+                            self.text(part)?;
+                        }
+                    }
+                } else {
+                    self.tag(0)?;
+                    self.count(name.segments.len())?;
+                    for part in &name.segments {
+                        self.text(part)?;
+                    }
                 }
-                id=*result;
-            },_=>return None
-        }}
+            }
+            ExprKind::Word(word) | ExprKind::Path(word) => {
+                self.tag(if matches!(expression.kind, ExprKind::Word(_)) {
+                    4
+                } else {
+                    5
+                })?;
+                self.text(word)?;
+            }
+            ExprKind::Group(ids)
+            | ExprKind::Tuple(ids)
+            | ExprKind::List(ids)
+            | ExprKind::Block(ids) => {
+                self.tag(match expression.kind {
+                    ExprKind::Group(_) => 6,
+                    ExprKind::Tuple(_) => 7,
+                    ExprKind::List(_) => 8,
+                    _ => 9,
+                })?;
+                self.count(ids.len())?;
+                for id in ids {
+                    self.expr(module, home, resolved, typed, *id)?;
+                }
+            }
+            ExprKind::Outcome { good, payload } => {
+                self.tag(10)?;
+                self.boolean(*good)?;
+                self.boolean(payload.is_some())?;
+                if let Some(id) = payload {
+                    self.expr(module, home, resolved, typed, *id)?;
+                }
+            }
+            ExprKind::Instance { name, arguments } => {
+                self.tag(11)?;
+                if let Some(target) = resolved.expr(id) {
+                    self.target(module, home, target)?;
+                } else {
+                    for part in &name.segments {
+                        self.text(part)?;
+                    }
+                }
+                self.count(arguments.len())?;
+                for id in arguments {
+                    self.syntax_type(module, home, resolved, *id)?;
+                }
+            }
+            ExprKind::Record { name, fields } => {
+                self.tag(12)?;
+                if let Some(target) = resolved.expr(id) {
+                    self.target(module, home, target)?;
+                } else {
+                    for part in &name.segments {
+                        self.text(part)?;
+                    }
+                }
+                self.count(fields.len())?;
+                for field in fields {
+                    self.text(&super::last(&field.name))?;
+                    self.expr(module, home, resolved, typed, field.value)?;
+                }
+            }
+            ExprKind::Call {
+                callee,
+                arguments,
+                style,
+            } => {
+                self.tag(13)?;
+                self.atom(Atom::Call(*style))?;
+                self.expr(module, home, resolved, typed, *callee)?;
+                self.count(arguments.len())?;
+                for argument in arguments {
+                    match &argument.kind {
+                        ast::ArgumentKind::Positional(id) => {
+                            self.tag(0)?;
+                            self.expr(module, home, resolved, typed, *id)?;
+                        }
+                        ast::ArgumentKind::Flag { name, value } => {
+                            self.tag(1)?;
+                            self.text(name)?;
+                            self.boolean(value.is_some())?;
+                            if let Some(id) = value {
+                                self.expr(module, home, resolved, typed, *id)?;
+                            }
+                        }
+                    }
+                }
+            }
+            ExprKind::Field { value, field } => {
+                self.tag(14)?;
+                self.expr(module, home, resolved, typed, *value)?;
+                self.text(&super::last(field))?;
+            }
+            ExprKind::Not { operator, value } => {
+                self.tag(15)?;
+                if let Some(typed) = typed {
+                    self.decisions(module, home, typed, *operator)?;
+                }
+                self.expr(module, home, resolved, typed, *value)?;
+            }
+            ExprKind::Binary {
+                op,
+                operator,
+                left,
+                right,
+            } => {
+                self.tag(16)?;
+                self.atom(Atom::Binary(*op))?;
+                if let Some(typed) = typed {
+                    self.decisions(module, home, typed, *operator)?;
+                }
+                self.expr(module, home, resolved, typed, *left)?;
+                self.expr(module, home, resolved, typed, *right)?;
+            }
+            ExprKind::Pipe {
+                op, left, right, ..
+            } => {
+                self.tag(17)?;
+                self.atom(Atom::Pipe(*op))?;
+                self.expr(module, home, resolved, typed, *left)?;
+                self.expr(module, home, resolved, typed, *right)?;
+            }
+            ExprKind::Bind {
+                pattern,
+                annotation,
+                value,
+                ..
+            } => {
+                self.tag(18)?;
+                self.pattern(module, home, resolved, typed, *pattern)?;
+                self.boolean(annotation.is_some())?;
+                if let Some(id) = annotation {
+                    self.syntax_type(module, home, resolved, *id)?;
+                }
+                self.expr(module, home, resolved, typed, *value)?;
+            }
+            ExprKind::With { key, value, body } => {
+                self.tag(19)?;
+                self.text(&super::last(key))?;
+                self.expr(module, home, resolved, typed, *value)?;
+                self.expr(module, home, resolved, typed, *body)?;
+            }
+            ExprKind::If {
+                condition,
+                then_body,
+                else_body,
+            } => {
+                self.tag(20)?;
+                self.expr(module, home, resolved, typed, *condition)?;
+                self.expr(module, home, resolved, typed, *then_body)?;
+                self.boolean(else_body.is_some())?;
+                if let Some(id) = else_body {
+                    self.expr(module, home, resolved, typed, *id)?;
+                }
+            }
+            ExprKind::Arms(arms) => {
+                self.tag(21)?;
+                self.count(arms.len())?;
+                for arm in arms {
+                    self.count(arm.patterns.len())?;
+                    for id in &arm.patterns {
+                        self.pattern(module, home, resolved, typed, *id)?;
+                    }
+                    self.boolean(arm.guard.is_some())?;
+                    if let Some(id) = arm.guard {
+                        self.expr(module, home, resolved, typed, id)?;
+                    }
+                    self.expr(module, home, resolved, typed, arm.body)?;
+                }
+            }
+        }
+        Ok(())
     }
-    for entry in &module.entries{
-        if let Entry::Item(item)=entry{match &item.kind{
-            ItemKind::Declare{ty,..}=>if let Some(scope)=signature(module,*ty,value){return(scope,None);},
-            ItemKind::Impl{target,members,..}=>for member in members{if let ast::ImplMember::Named{annotation:Some(ty),..}=member{if let Some(scope)=signature(module,*ty,value){return(scope,super::lower::named(module,*target));}}},
-            ItemKind::Type{name,members,limits,..}=>{
-                if limits.iter().any(|l|matches!(l,ast::Limit::Test(id) if *id==value)){return(vec![(String::from("self"),name.span)],Some(super::last(name)));}
-                let fields:Vec<_>=members.iter().flatten().flat_map(|m|match m{ast::Member::Field(f)=>core::slice::from_ref(f),ast::Member::Constructor{fields,..}=>fields.as_slice()}).collect();
-                let mut earlier=Vec::new();for field in fields{if field.default==Some(value){return(earlier,Some(super::last(name)));}earlier.push((super::last(&field.name),field.name.span));}
-            },_=>{}
-        }}
+    fn pattern(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        resolved: &Resolved,
+        typed: Option<&typed::Typed>,
+        id: PatternId,
+    ) -> Result<(), Error> {
+        let p = module.pattern(id).ok_or_else(|| invalid(0, module.span))?;
+        match &p.kind {
+            PatternKind::Wildcard => self.tag(30)?,
+            PatternKind::Name(name) => {
+                self.tag(31)?;
+                let next = self.locals.len();
+                let index = *self.locals.entry(name.span).or_insert(next);
+                self.count(index)?;
+            }
+            PatternKind::Literal(literal) => {
+                self.tag(32)?;
+                self.atom(Atom::Literal(literal.clone()))?;
+            }
+            PatternKind::Constructor { name, payload } => {
+                self.tag(33)?;
+                if let Some(target) = resolved.pattern(id) {
+                    self.target(module, home, target)?;
+                } else {
+                    for part in &name.segments {
+                        self.text(part)?;
+                    }
+                }
+                self.pattern(module, home, resolved, typed, *payload)?;
+            }
+            PatternKind::Default { name, value } => {
+                self.tag(34)?;
+                self.expr(module, home, resolved, typed, *value)?;
+                let next = self.locals.len();
+                let index = *self.locals.entry(name.span).or_insert(next);
+                self.count(index)?;
+            }
+            PatternKind::Group(id) => {
+                self.tag(35)?;
+                self.pattern(module, home, resolved, typed, *id)?;
+            }
+            PatternKind::Tuple(ids) | PatternKind::List(ids) => {
+                self.tag(if matches!(p.kind, PatternKind::Tuple(_)) {
+                    36
+                } else {
+                    37
+                })?;
+                self.count(ids.len())?;
+                for id in ids {
+                    self.pattern(module, home, resolved, typed, *id)?;
+                }
+            }
+            PatternKind::Outcome { good, payload } => {
+                self.tag(38)?;
+                self.boolean(*good)?;
+                self.boolean(payload.is_some())?;
+                if let Some(id) = payload {
+                    self.pattern(module, home, resolved, typed, *id)?;
+                }
+            }
+            PatternKind::Record { name, fields, rest } => {
+                self.tag(39)?;
+                if let Some(target) = resolved.pattern(id) {
+                    self.target(module, home, target)?;
+                } else {
+                    for part in &name.segments {
+                        self.text(part)?;
+                    }
+                }
+                self.boolean(rest.is_some())?;
+                self.count(fields.len())?;
+                for field in fields {
+                    self.text(&super::last(&field.name))?;
+                    self.boolean(field.pattern.is_some())?;
+                    if let Some(id) = field.pattern {
+                        self.pattern(module, home, resolved, typed, id)?;
+                    } else {
+                        let next = self.locals.len();
+                        let index =
+                            *self.locals.entry(field.name.span).or_insert(next);
+                        self.count(index)?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
-    (Vec::new(),None)
+    fn syntax_type(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        resolved: &Resolved,
+        id: TypeId,
+    ) -> Result<(), Error> {
+        let ty = module.ty(id).ok_or_else(|| invalid(0, module.span))?;
+        match &ty.kind {
+            TypeKind::Unit => self.tag(40)?,
+            TypeKind::Named { name, arguments } => {
+                self.tag(41)?;
+                if let Some(target) = resolved.ty(id) {
+                    self.target(module, home, target)?;
+                } else {
+                    for part in &name.segments {
+                        self.text(part)?;
+                    }
+                }
+                self.count(arguments.len())?;
+                for id in arguments {
+                    self.syntax_type(module, home, resolved, *id)?;
+                }
+            }
+            TypeKind::Number(number) => {
+                self.tag(42)?;
+                self.source_type(&Type::Number(number.clone()))?;
+            }
+            TypeKind::Sum(ids)
+            | TypeKind::Tuple(ids)
+            | TypeKind::Either(ids)
+            | TypeKind::Both(ids) => {
+                self.tag(match ty.kind {
+                    TypeKind::Sum(_) => 43,
+                    TypeKind::Tuple(_) => 44,
+                    TypeKind::Either(_) => 45,
+                    _ => 46,
+                })?;
+                self.count(ids.len())?;
+                for id in ids {
+                    self.syntax_type(module, home, resolved, *id)?;
+                }
+            }
+            TypeKind::Not(id) => {
+                self.tag(47)?;
+                self.syntax_type(module, home, resolved, *id)?;
+            }
+            TypeKind::Array { element, length } => {
+                self.tag(48)?;
+                self.syntax_type(module, home, resolved, *element)?;
+                self.syntax_type(module, home, resolved, *length)?;
+            }
+            TypeKind::Function { parameter, result } => {
+                self.tag(49)?;
+                self.syntax_type(module, home, resolved, *parameter)?;
+                self.syntax_type(module, home, resolved, *result)?;
+            }
+            TypeKind::Qualified { constraints, ty } => {
+                self.tag(50)?;
+                self.count(constraints.len())?;
+                for constraint in constraints {
+                    match &constraint.kind {
+                        ast::ConstraintKind::Named { class, variable } => {
+                            self.tag(0)?;
+                            self.syntax_type(module, home, resolved, *class)?;
+                            self.target(
+                                module,
+                                home,
+                                &Target::Variable(super::last(variable)),
+                            )?;
+                        }
+                        ast::ConstraintKind::Member { member, ty } => {
+                            self.tag(1)?;
+                            self.target(
+                                module,
+                                home,
+                                &Target::Variable(
+                                    member
+                                        .segments
+                                        .first()
+                                        .cloned()
+                                        .unwrap_or_default(),
+                                ),
+                            )?;
+                            for part in member.segments.iter().skip(1) {
+                                self.text(part)?;
+                            }
+                            self.syntax_type(module, home, resolved, *ty)?;
+                        }
+                    }
+                }
+                self.syntax_type(module, home, resolved, *ty)?;
+            }
+            TypeKind::Labeled { name, ty, default } => {
+                self.tag(51)?;
+                self.text(&super::last(name))?;
+                self.syntax_type(module, home, resolved, *ty)?;
+                self.boolean(default.is_some())?;
+                if let Some(id) = default {
+                    self.expr(module, home, resolved, None, *id)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
-fn is_written_body(module:&ast::Module,value:ExprId)->bool{module.entries.iter().any(|entry|match entry{Entry::Line(id)=>matches!(module.expr(*id).map(|e|&e.kind),Some(ExprKind::Bind{value:body,..}) if *body==value),Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().any(|m|matches!(m,ast::ImplMember::Named{value:Some(body),..} if *body==value)),_=>false})}
+fn type_cost(ty: &Type) -> u64 {
+    1 + match ty {
+        Type::Named { name, arguments } => {
+            name.name.len() as u64
+                + arguments.iter().map(type_cost).sum::<u64>()
+        }
+        Type::Rigid(name) => name.len() as u64,
+        Type::Sum(parts)
+        | Type::Tuple(parts)
+        | Type::Either(parts)
+        | Type::Both(parts) => parts.iter().map(type_cost).sum(),
+        Type::Not(inner) => type_cost(inner),
+        Type::Limited { name, meaning } => type_cost(name) + type_cost(meaning),
+        Type::Array { element, length }
+        | Type::Function {
+            parameter: element,
+            result: length,
+        } => type_cost(element) + type_cost(length),
+        _ => 0,
+    }
+}
+fn written_at(module: &ast::Module, site: Span) -> Option<(String, ExprId)> {
+    module.entries.iter().find_map(|entry| match entry {
+        Entry::Line(id) => match &module.expr(*id)?.kind {
+            ExprKind::Bind { pattern, value, .. }
+                if module.pattern(*pattern)?.span == site =>
+            {
+                match &module.pattern(*pattern)?.kind {
+                    PatternKind::Name(name) => {
+                        Some((super::last(name), *value))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        Entry::Item(ast::Item {
+            kind: ItemKind::Impl { members, .. },
+            ..
+        }) => members.iter().find_map(|m| match m {
+            ast::ImplMember::Named {
+                name,
+                value: Some(value),
+                ..
+            } if name.span == site => Some((super::last(name), *value)),
+            _ => None,
+        }),
+        _ => None,
+    })
+}
+fn binding_named(module: &ast::Module, name: &str) -> Option<(Span, ExprId)> {
+    module.entries.iter().find_map(|entry| {
+        let Entry::Line(id) = entry else { return None };
+        let ExprKind::Bind { pattern, value, .. } = module.expr(*id)?.kind
+        else {
+            return None;
+        };
+        let p = module.pattern(pattern)?;
+        let PatternKind::Name(n) = &p.kind else {
+            return None;
+        };
+        (super::last(n) == name).then_some((p.span, value))
+    })
+}
+fn code_scope(
+    module: &ast::Module,
+    value: ExprId,
+) -> (Vec<(String, Span)>, Option<String>) {
+    fn signature(
+        module: &ast::Module,
+        id: TypeId,
+        value: ExprId,
+    ) -> Option<Vec<(String, Span)>> {
+        let mut earlier = Vec::new();
+        let mut id = id;
+        loop {
+            match &module.ty(id)?.kind {
+                TypeKind::Qualified { ty, .. } => id = *ty,
+                TypeKind::Function { parameter, result } => {
+                    if let TypeKind::Labeled { name, default, .. } =
+                        &module.ty(*parameter)?.kind
+                    {
+                        if *default == Some(value) {
+                            return Some(earlier);
+                        }
+                        earlier.push((super::last(name), name.span));
+                    }
+                    id = *result;
+                }
+                _ => return None,
+            }
+        }
+    }
+    for entry in &module.entries {
+        if let Entry::Item(item) = entry {
+            match &item.kind {
+                ItemKind::Declare { ty, .. } => {
+                    if let Some(scope) = signature(module, *ty, value) {
+                        return (scope, None);
+                    }
+                }
+                ItemKind::Impl {
+                    target, members, ..
+                } => {
+                    for member in members {
+                        if let ast::ImplMember::Named {
+                            annotation: Some(ty),
+                            ..
+                        } = member
+                        {
+                            if let Some(scope) = signature(module, *ty, value) {
+                                return (
+                                    scope,
+                                    super::lower::named(module, *target),
+                                );
+                            }
+                        }
+                    }
+                }
+                ItemKind::Type {
+                    name,
+                    members,
+                    limits,
+                    ..
+                } => {
+                    if limits
+                        .iter()
+                        .any(|l| matches!(l,ast::Limit::Test(id) if *id==value))
+                    {
+                        return (
+                            vec![(String::from("self"), name.span)],
+                            Some(super::last(name)),
+                        );
+                    }
+                    let fields: Vec<_> = members
+                        .iter()
+                        .flatten()
+                        .flat_map(|m| match m {
+                            ast::Member::Field(f) => core::slice::from_ref(f),
+                            ast::Member::Constructor { fields, .. } => {
+                                fields.as_slice()
+                            }
+                        })
+                        .collect();
+                    let mut earlier = Vec::new();
+                    for field in fields {
+                        if field.default == Some(value) {
+                            return (earlier, Some(super::last(name)));
+                        }
+                        earlier
+                            .push((super::last(&field.name), field.name.span));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (Vec::new(), None)
+}
+
+fn is_written_body(module: &ast::Module, value: ExprId) -> bool {
+    module.entries.iter().any(|entry|match entry{Entry::Line(id)=>matches!(module.expr(*id).map(|e|&e.kind),Some(ExprKind::Bind{value:body,..}) if *body==value),Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().any(|m|matches!(m,ast::ImplMember::Named{value:Some(body),..} if *body==value)),_=>false})
+}
 
 #[cfg(test)]
 mod interface_projection_tests {
     use super::*;
     #[test]
     fn shifted_default_has_identical_projection() {
-        let mut a=Declarations::new();a.module("host","pub f: (value: Integer = 10) -> Integer").unwrap();
-        let mut b=Declarations::new();b.module("host","## shifted\npub other: String\npub f: (value: Integer = 10) -> Integer").unwrap();
-        let a=check(&a,&[],Limits::default()).unwrap();let b=check(&b,&[],Limits::default()).unwrap();
-        let a=&a.projections[0].atoms;let b=&b.projections[1].atoms;
-        for (i,(x,y)) in a.iter().zip(b).enumerate(){assert_eq!(x,y,"projection position {i}; prior A {:?}; prior B {:?}", &a[i.saturating_sub(12)..i], &b[i.saturating_sub(12)..i]);}
-        assert_eq!(a.len(),b.len());
+        let mut a = Declarations::new();
+        a.module("host", "pub f: (value: Integer = 10) -> Integer")
+            .unwrap();
+        let mut b = Declarations::new();
+        b.module(
+            "host",
+            "## shifted\npub other: String\npub f: (value: Integer = 10) -> Integer",
+        )
+        .unwrap();
+        let a = check(&a, &[], Limits::default()).unwrap();
+        let b = check(&b, &[], Limits::default()).unwrap();
+        let a = &a.projections[0].atoms;
+        let b = &b.projections[1].atoms;
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            assert_eq!(
+                x,
+                y,
+                "projection position {i}; prior A {:?}; prior B {:?}",
+                &a[i.saturating_sub(12)..i],
+                &b[i.saturating_sub(12)..i]
+            );
+        }
+        assert_eq!(a.len(), b.len());
     }
 }
 
-fn origin_cost(origin:&Origin)->u64 {1+match origin{Origin::Host(name)|Origin::File(name)=>name.len() as u64,_=>0}}
-fn identity_cost(identity:&Identity)->u64 {origin_cost(&identity.origin)+identity.name.len() as u64+identity.owner.as_ref().map_or(0,|name|origin_cost(&name.origin)+name.name.len() as u64)+identity.claim.as_ref().map_or(0,type_cost)+type_cost(&identity.shape)+identity.owner_shape.as_ref().map_or(0,type_cost)}
-fn literal_cost(literal:&ast::Literal)->u64 {1+match literal{ast::Literal::Float(text)|ast::Literal::Str{value:text,..}=>text.len() as u64,ast::Literal::Affixed(a)=>a.prefix.len() as u64+a.suffix.len() as u64+match &a.form{crate::token::Written::Float(text)|crate::token::Written::Digits{digits:text,..}=>text.len() as u64,crate::token::Written::Text{value,..}=>value.len() as u64,_=>1},_=>1}}
-fn atom_cost(atom:&Atom)->u64 {1+match atom{Atom::Text(text)=>text.len() as u64,Atom::Literal(literal)=>literal_cost(literal),Atom::Type(ty)=>type_cost(ty),Atom::Global(identity)=>identity_cost(identity),Atom::Origin(origin)=>origin_cost(origin),Atom::Obligations(obligations)=>obligations.iter().map(obligation_cost).sum(),_=>0}}
+fn origin_cost(origin: &Origin) -> u64 {
+    1 + match origin {
+        Origin::Host(name) | Origin::File(name) => name.len() as u64,
+        _ => 0,
+    }
+}
+fn identity_cost(identity: &Identity) -> u64 {
+    origin_cost(&identity.origin)
+        + identity.name.len() as u64
+        + identity.owner.as_ref().map_or(0, |name| {
+            origin_cost(&name.origin) + name.name.len() as u64
+        })
+        + identity.claim.as_ref().map_or(0, type_cost)
+        + type_cost(&identity.shape)
+        + identity.owner_shape.as_ref().map_or(0, type_cost)
+}
+fn literal_cost(literal: &ast::Literal) -> u64 {
+    1 + match literal {
+        ast::Literal::Float(text) | ast::Literal::Str { value: text, .. } => {
+            text.len() as u64
+        }
+        ast::Literal::Affixed(a) => {
+            a.prefix.len() as u64
+                + a.suffix.len() as u64
+                + match &a.form {
+                    crate::token::Written::Float(text)
+                    | crate::token::Written::Digits { digits: text, .. } => {
+                        text.len() as u64
+                    }
+                    crate::token::Written::Text { value, .. } => {
+                        value.len() as u64
+                    }
+                    _ => 1,
+                }
+        }
+        _ => 1,
+    }
+}
+fn atom_cost(atom: &Atom) -> u64 {
+    1 + match atom {
+        Atom::Text(text) => text.len() as u64,
+        Atom::Literal(literal) => literal_cost(literal),
+        Atom::Type(ty) => type_cost(ty),
+        Atom::Global(identity) => identity_cost(identity),
+        Atom::Origin(origin) => origin_cost(origin),
+        Atom::Obligations(obligations) => {
+            obligations.iter().map(obligation_cost).sum()
+        }
+        _ => 0,
+    }
+}
 
-fn obligation_cost(obligation:&Obligation)->u64{match obligation{Obligation::Claim{head,class,..}=>1+type_cost(head)+type_cost(class),Obligation::Member{head,name,ty,..}=>1+type_cost(head)+name.len() as u64+type_cost(ty)}}
+fn obligation_cost(obligation: &Obligation) -> u64 {
+    match obligation {
+        Obligation::Claim { head, class, .. } => {
+            1 + type_cost(head) + type_cost(class)
+        }
+        Obligation::Member { head, name, ty, .. } => {
+            1 + type_cost(head) + name.len() as u64 + type_cost(ty)
+        }
+    }
+}

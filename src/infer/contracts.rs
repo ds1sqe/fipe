@@ -359,18 +359,29 @@ impl<'a> Infer<'a> {
                 members.iter().any(|entry|matches!(entry,ast::ImplMember::Named{name,..} if name.span==member.span)).then_some((*target,*claim))
             });
             let mut vars = Vars::new(SelfKind::None);
-            let named = if let Some((target,_))=implementation {
-                query.lower(&scope,target,&mut vars)
+            let named = if let Some((target, _)) = implementation {
+                query.lower(&scope, target, &mut vars)
             } else {
-                let parameters=query.type_item(module,owner).map_or(&[][..],|(p,_)|p);
-                let arguments:Vec<_>=parameters.iter().map(|_|query.fresh()).collect();
-                vars.names.extend(parameters.iter().zip(arguments.iter()).map(|(p,a)|(super::last(&p.name),a.clone())));
-                Type::named(origin.clone(),owner,arguments)
+                let parameters =
+                    query.type_item(module, owner).map_or(&[][..], |(p, _)| p);
+                let arguments: Vec<_> =
+                    parameters.iter().map(|_| query.fresh()).collect();
+                vars.names.extend(
+                    parameters
+                        .iter()
+                        .zip(arguments.iter())
+                        .map(|(p, a)| (super::last(&p.name), a.clone())),
+                );
+                Type::named(origin.clone(), owner, arguments)
             };
-            vars.self_kind=SelfKind::Type(named.clone());
-            let (slots, result, explicit) = query.signature(&scope, annotation, &mut vars);
-            let self_spot = supplied_self_spot(&super::last(member), &slots, explicit);
-            let claim=implementation.and_then(|(_,claim)|claim).map(|claim|query.lower(&scope,claim,&mut vars));
+            vars.self_kind = SelfKind::Type(named.clone());
+            let (slots, result, explicit) =
+                query.signature(&scope, annotation, &mut vars);
+            let self_spot =
+                supplied_self_spot(&super::last(member), &slots, explicit);
+            let claim = implementation
+                .and_then(|(_, claim)| claim)
+                .map(|claim| query.lower(&scope, claim, &mut vars));
             (named, slots, result, self_spot, vars, claim)
         };
         // The query owns fresh variables beyond the caller's substitution. Copy its
@@ -517,8 +528,12 @@ impl<'a> Infer<'a> {
                     for parameter in parameters {
                         parameter_contracts.push((
                             parameter.name.is_uppercase(),
-                            parameter.bound.map(|id| query.lower(&scope, id, &mut vars)),
-                            parameter.default.map(|id| query.lower(&scope, id, &mut vars)),
+                            parameter
+                                .bound
+                                .map(|id| query.lower(&scope, id, &mut vars)),
+                            parameter
+                                .default
+                                .map(|id| query.lower(&scope, id, &mut vars)),
                         ));
                     }
                     for limit in limits {

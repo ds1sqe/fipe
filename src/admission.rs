@@ -1,8 +1,8 @@
 //! Immutable source Host-contract capture. This is metadata, not admission proof.
 
 mod interface;
-pub use interface::{Bound, Error, Interface, Limits};
 pub(crate) use interface::Meter;
+pub use interface::{Bound, Error, Interface, Limits};
 
 use crate::{
     ast, ir,

@@ -73,6 +73,47 @@ preserves captured metadata when it joins bodies from successive session program
 Later table edits cannot mutate an existing snapshot, but arbitrary mutation of
 public MIR is not validated by this API.
 
+## Compare independently checked source interfaces
+
+`admission::Interface::check(&declarations, &files, limits)` constructs an
+owned source catalog without executing Fipe or requesting a provider. `files`
+is ordinary in-memory source context. `members()` exposes the original
+`Rc<SourceContract>` schemas, retaining source generic binders, callable place
+labels/defaults, receiver policy, named layouts, resource markers, parameter
+bounds/default type arguments and constraints. The implicit Prelude is not an
+external provider catalog.
+
+```rust
+use fipe::{admission::{Interface, Limits}, decl::Declarations};
+let mut required = Declarations::new();
+required.module("app", "pub echo: a -> a").unwrap();
+let mut target = Declarations::new();
+target.module("app", "pub extra: Bool\npub echo: b -> b").unwrap();
+let required = Interface::check(&required, &[], Limits::default()).unwrap();
+let target = Interface::check(&target, &[], Limits::default()).unwrap();
+let echo = required.members().iter()
+    .position(|member| member.member.name == "echo").unwrap();
+target.compatible(&required, &[echo], Limits::default()).unwrap();
+```
+
+Selectors belong to the required catalog. Comparison follows exactly those
+selected source contracts and their named/default/predicate dependencies;
+unrelated target APIs and source offsets do not change correspondence.
+Referenced written helpers contribute canonical rooted code and actual checker
+selections. A written callable's implementation body otherwise remains outside
+signature correspondence. Parsed lazy defaults remain parsed: disposable checker
+queries provide selection evidence where valid without consuming or evaluating
+them. Identical invalid unused defaults can therefore correspond without a claim
+that they will execute successfully.
+
+`Limits` bounds module/member visits, source/projection nodes and logical work,
+including source queries, string copying and comparison. Bounds are inclusive;
+`LimitExceeded` is a typed refusal, not an allocator or elapsed-time guarantee.
+Other typed refusals distinguish invalid source/catalog selectors, missing
+members and incompatible contracts. Interface success proves source
+correspondence only. Actual implementation membership, transport, program
+reachability, resource authority and safe execution admission remain separate.
+
 ## Requests and replies
 
 ~~~text

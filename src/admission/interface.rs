@@ -13,12 +13,22 @@ pub struct Limits {
 }
 impl Default for Limits {
     fn default() -> Self {
-        Self { modules: 1024, members: 65536, nodes: 1_000_000, work: 100_000_000 }
+        Self {
+            modules: 1024,
+            members: 65536,
+            nodes: 1_000_000,
+            work: 100_000_000,
+        }
     }
 }
 /// The exhausted logical budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bound { Modules, Members, Nodes, Work }
+pub enum Bound {
+    Modules,
+    Members,
+    Nodes,
+    Work,
+}
 /// Refusals retain bounded locators rather than source dumps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -39,31 +49,80 @@ pub struct Interface {
 impl Interface {
     /// Check original source signatures without invoking any Fipe or Host code.
     /// Supplied files provide ordinary in-memory name/type context.
-    pub fn check(declarations: &Declarations, files: &[(String, ast::Module)], limits: Limits) -> Result<Self, Error> {
+    pub fn check(
+        declarations: &Declarations,
+        files: &[(String, ast::Module)],
+        limits: Limits,
+    ) -> Result<Self, Error> {
         crate::infer::interface::check(declarations, files, limits)
     }
     #[must_use]
-    pub fn members(&self) -> &[Rc<SourceContract>] { &self.members }
+    pub fn members(&self) -> &[Rc<SourceContract>] {
+        &self.members
+    }
     /// Compare exactly the selected required catalog entries and their contract
     /// dependencies. Written implementation bodies matter only when referenced
     /// by contract code. This does not inspect a program or authorize execution.
-    pub fn compatible(&self, required: &Self, required_members: &[usize], limits: Limits) -> Result<(), Error> {
-        crate::infer::interface::compatible(self, required, required_members, limits)
+    pub fn compatible(
+        &self,
+        required: &Self,
+        required_members: &[usize],
+        limits: Limits,
+    ) -> Result<(), Error> {
+        crate::infer::interface::compatible(
+            self,
+            required,
+            required_members,
+            limits,
+        )
     }
 }
 
-pub(crate) struct Meter { limits: Limits, modules: usize, members: usize, nodes: usize, work: u64 }
+pub(crate) struct Meter {
+    limits: Limits,
+    modules: usize,
+    members: usize,
+    nodes: usize,
+    work: u64,
+}
 impl Meter {
-    pub(crate) fn new(limits: Limits) -> Self { Self { limits, modules: 0, members: 0, nodes: 0, work: 0 } }
-    fn count(current: &mut usize, amount: usize, maximum: usize, bound: Bound) -> Result<(), Error> {
-        *current = current.checked_add(amount).filter(|n| *n <= maximum).ok_or(Error::LimitExceeded { bound })?;
+    pub(crate) fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            modules: 0,
+            members: 0,
+            nodes: 0,
+            work: 0,
+        }
+    }
+    fn count(
+        current: &mut usize,
+        amount: usize,
+        maximum: usize,
+        bound: Bound,
+    ) -> Result<(), Error> {
+        *current = current
+            .checked_add(amount)
+            .filter(|n| *n <= maximum)
+            .ok_or(Error::LimitExceeded { bound })?;
         Ok(())
     }
-    pub(crate) fn modules(&mut self, n: usize) -> Result<(), Error> { Self::count(&mut self.modules,n,self.limits.modules,Bound::Modules) }
-    pub(crate) fn members(&mut self, n: usize) -> Result<(), Error> { Self::count(&mut self.members,n,self.limits.members,Bound::Members) }
-    pub(crate) fn nodes(&mut self, n: usize) -> Result<(), Error> { Self::count(&mut self.nodes,n,self.limits.nodes,Bound::Nodes)?; self.work(n as u64) }
+    pub(crate) fn modules(&mut self, n: usize) -> Result<(), Error> {
+        Self::count(&mut self.modules, n, self.limits.modules, Bound::Modules)
+    }
+    pub(crate) fn members(&mut self, n: usize) -> Result<(), Error> {
+        Self::count(&mut self.members, n, self.limits.members, Bound::Members)
+    }
+    pub(crate) fn nodes(&mut self, n: usize) -> Result<(), Error> {
+        Self::count(&mut self.nodes, n, self.limits.nodes, Bound::Nodes)?;
+        self.work(n as u64)
+    }
     pub(crate) fn work(&mut self, n: u64) -> Result<(), Error> {
-        self.work = self.work.checked_add(n).filter(|n| *n <= self.limits.work).ok_or(Error::LimitExceeded { bound: Bound::Work })?;
+        self.work = self
+            .work
+            .checked_add(n)
+            .filter(|n| *n <= self.limits.work)
+            .ok_or(Error::LimitExceeded { bound: Bound::Work })?;
         Ok(())
     }
 }

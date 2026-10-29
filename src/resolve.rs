@@ -688,7 +688,8 @@ pub(crate) fn resolve_declared_source_in(
     home: &Origin,
     files: &[(String, Module)],
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
-    let mut resolver = declared_resolver(module, declarations, home, None, files);
+    let mut resolver =
+        declared_resolver(module, declarations, home, None, files);
     let mut errors = Vec::new();
     for entry in &module.entries {
         let before = resolver.errors.len();
@@ -740,32 +741,96 @@ pub(crate) fn resolve_declared_source_in(
 
 /// Check schema names without resolving or consuming lazy expression defaults.
 pub(crate) fn resolve_declared_catalog(
-    module:&Module, declarations:&Declarations, home:&Origin, files:&[(String,Module)],
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    files: &[(String, Module)],
 ) -> Vec<Error> {
-    let mut resolver=declared_resolver(module,declarations,home,None,files);
+    let mut resolver =
+        declared_resolver(module, declarations, home, None, files);
     for entry in &module.entries {
-        let Entry::Item(item)=entry else{continue};
+        let Entry::Item(item) = entry else { continue };
         match &item.kind {
-            ItemKind::Declare{ty,..}=>resolver.declared_signature(*ty),
-            ItemKind::Type{name,parameters,base,members,limits,..}=>{
-                resolver.self_type=Some(last(name));
-                resolver.parameters=parameters.iter().map(|p|last(&p.name)).collect();
-                for p in parameters {if let Some(id)=p.bound{resolver.ty(id);}if let Some(id)=p.default{resolver.ty(id);}}
-                if let Some(id)=base{resolver.ty(*id);}
-                for member in members.iter().flatten(){match member{Member::Field(field)=>resolver.ty(field.ty),Member::Constructor{fields,..}=>for field in fields{resolver.ty(field.ty);}}}
-                for limit in limits {if let crate::ast::Limit::Member{ty,..}=limit{resolver.ty(*ty);}}
-                resolver.self_type=None;resolver.parameters.clear();
-            },
-            ItemKind::Impl{target,claim,members}=>{
-                if let TypeKind::Named{arguments,..}=&module.types[target.0].kind {
-                    resolver.parameters=arguments.iter().filter_map(|id|match &module.types[id.0].kind{TypeKind::Named{name,arguments} if arguments.is_empty() && name.segments.len()==1=>Some(last(name)),_=>None}).collect();
+            ItemKind::Declare { ty, .. } => resolver.declared_signature(*ty),
+            ItemKind::Type {
+                name,
+                parameters,
+                base,
+                members,
+                limits,
+                ..
+            } => {
+                resolver.self_type = Some(last(name));
+                resolver.parameters =
+                    parameters.iter().map(|p| last(&p.name)).collect();
+                for p in parameters {
+                    if let Some(id) = p.bound {
+                        resolver.ty(id);
+                    }
+                    if let Some(id) = p.default {
+                        resolver.ty(id);
+                    }
                 }
-                resolver.ty(*target);resolver.self_type=named(module,*target);
-                if let Some(id)=claim{resolver.ty(*id);}
-                for member in members {if let ImplMember::Named{annotation:Some(id),..}=member{resolver.declared_signature(*id);}}
-                resolver.self_type=None;resolver.parameters.clear();
-            },
-            ItemKind::Use{..}=>{}
+                if let Some(id) = base {
+                    resolver.ty(*id);
+                }
+                for member in members.iter().flatten() {
+                    match member {
+                        Member::Field(field) => resolver.ty(field.ty),
+                        Member::Constructor { fields, .. } => {
+                            for field in fields {
+                                resolver.ty(field.ty);
+                            }
+                        }
+                    }
+                }
+                for limit in limits {
+                    if let crate::ast::Limit::Member { ty, .. } = limit {
+                        resolver.ty(*ty);
+                    }
+                }
+                resolver.self_type = None;
+                resolver.parameters.clear();
+            }
+            ItemKind::Impl {
+                target,
+                claim,
+                members,
+            } => {
+                if let TypeKind::Named { arguments, .. } =
+                    &module.types[target.0].kind
+                {
+                    resolver.parameters = arguments
+                        .iter()
+                        .filter_map(|id| match &module.types[id.0].kind {
+                            TypeKind::Named { name, arguments }
+                                if arguments.is_empty()
+                                    && name.segments.len() == 1 =>
+                            {
+                                Some(last(name))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                }
+                resolver.ty(*target);
+                resolver.self_type = named(module, *target);
+                if let Some(id) = claim {
+                    resolver.ty(*id);
+                }
+                for member in members {
+                    if let ImplMember::Named {
+                        annotation: Some(id),
+                        ..
+                    } = member
+                    {
+                        resolver.declared_signature(*id);
+                    }
+                }
+                resolver.self_type = None;
+                resolver.parameters.clear();
+            }
+            ItemKind::Use { .. } => {}
         }
     }
     resolver.errors
@@ -798,10 +863,22 @@ pub(crate) fn declared_overlay(base: &Resolved, extra: &Resolved) -> Resolved {
 /// prelude's and the commands'; what does not resolve stays unresolved.
 #[cfg(test)]
 fn resolve_declared_expression(
-    module: &Module, declarations: &Declarations, home: &Origin,
-    value: ExprId, spots: &[(String, Span)], owner: Option<&str>,
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    value: ExprId,
+    spots: &[(String, Span)],
+    owner: Option<&str>,
 ) -> (Resolved, Vec<Error>) {
-    resolve_declared_expression_in(module, declarations, home, value, spots, owner, &[])
+    resolve_declared_expression_in(
+        module,
+        declarations,
+        home,
+        value,
+        spots,
+        owner,
+        &[],
+    )
 }
 
 pub(crate) fn resolve_declared_expression_in(
@@ -813,7 +890,8 @@ pub(crate) fn resolve_declared_expression_in(
     owner: Option<&str>,
     files: &[(String, Module)],
 ) -> (Resolved, Vec<Error>) {
-    let mut resolver = declared_resolver(module, declarations, home, owner, files);
+    let mut resolver =
+        declared_resolver(module, declarations, home, owner, files);
     let scope = spots
         .iter()
         .map(|(name, site)| (name.clone(), Target::Local { site: *site }))
@@ -2935,9 +3013,9 @@ fn file_export(
                         .flatten()
                         .any(|m| matches!(m, Member::Constructor { .. }));
                     let constructor = if sum {
-                        members.iter().flatten().any(|m| {
-                            matches!(m, Member::Constructor { name: c, .. } if last(c) == name)
-                        })
+                        members.iter().flatten().any(
+                            |m| matches!(m, Member::Constructor { name: c, .. } if last(c) == name),
+                        )
                     } else {
                         last(ty) == name
                     };
@@ -3481,7 +3559,8 @@ mod declared_signature_label_tests {
     #[test]
     fn declared_unknown_labeled_type_stays_in_its_group_and_ordinary_labels_stay_illegal(
     ) {
-        let text = "pub good: (n: Integer) -> Integer = n => n\npub bad: (n: Missing) -> Integer = n => 0";
+        let text =
+            "pub good: (n: Integer) -> Integer = n => n\npub bad: (n: Missing) -> Integer = n => 0";
         let module = crate::parse::parse(crate::lex::lex(text))
             .expect("raw declaration");
         let declarations = Declarations::new();
@@ -3503,7 +3582,12 @@ mod declared_signature_label_tests {
         ))
         .expect("ordinary annotation");
         let (_, errors) = resolve_partial(&module, &declarations, &[]);
-        assert!(errors.iter().any(|error| error.reason == Reason::DeclarationForm), "ordinary annotations do not acquire declaration labels: {errors:?}");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.reason == Reason::DeclarationForm),
+            "ordinary annotations do not acquire declaration labels: {errors:?}"
+        );
     }
 }
 
