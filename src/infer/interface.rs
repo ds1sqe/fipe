@@ -75,7 +75,7 @@ pub(crate) struct Projection {
     identity: Identity,
     available: bool,
     atoms: Vec<Atom>,
-    modules: usize,
+    modules: Vec<Origin>,
     members: usize,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -350,7 +350,11 @@ pub(crate) fn check(
             identity: Identity::new(source),
             available: source_available(source, declarations),
             atoms: projector.atoms,
-            modules: projector.modules.len(),
+            modules: projector
+                .modules
+                .into_iter()
+                .filter(|origin| *origin != Origin::Prelude)
+                .collect(),
             members: projector.dependencies.len()
                 + projector.instances.len()
                 + 1,
@@ -369,6 +373,7 @@ pub(crate) fn compatible(
     limits: Limits,
 ) -> Result<(), Error> {
     let mut meter = Meter::new(limits);
+    let mut modules = BTreeSet::new();
     for &index in selected {
         meter.work(1)?;
         let required = required
@@ -376,7 +381,13 @@ pub(crate) fn compatible(
             .get(index)
             .ok_or(Error::InvalidMember { required: index })?;
         meter.members(required.members)?;
-        meter.modules(required.modules)?;
+        for origin in &required.modules {
+            meter.work(origin_cost(origin))?;
+            if !modules.contains(origin) {
+                meter.modules(1)?;
+                modules.insert(origin);
+            }
+        }
         let mut matched = 0;
         let mut has_identity = false;
         for candidate in &target.projections {
@@ -914,6 +925,7 @@ impl<'a> Projector<'a> {
         named: &crate::admission::Named,
     ) -> Result<(), Error> {
         if let Some(name) = nominal(&named.shape.ty) {
+            self.modules.insert(name.origin.clone());
             self.arenas
                 .entry(name.origin)
                 .or_insert_with(|| Rc::clone(&named.module));

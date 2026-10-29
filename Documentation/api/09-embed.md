@@ -106,8 +106,10 @@ queries provide selection evidence where valid without consuming or evaluating
 them. Identical invalid unused defaults can therefore correspond without a claim
 that they will execute successfully.
 
-`Limits` bounds module/member visits, source/projection nodes and logical work,
-including source queries, string copying and comparison. Bounds are inclusive;
+`Limits` bounds distinct explicit Host/commands/file contexts, catalog entries
+and transitive contract/instance visits, source/projection nodes and logical
+work, including source queries, string copying and comparison. Implicit Prelude
+nodes and work count without consuming an explicit module slot. Bounds are inclusive;
 `LimitExceeded` is a typed refusal, not an allocator or elapsed-time guarantee.
 Other typed refusals distinguish invalid source/catalog selectors, missing
 members and incompatible contracts. Interface success proves source

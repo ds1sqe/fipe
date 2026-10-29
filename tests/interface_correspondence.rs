@@ -541,3 +541,45 @@ fn overloaded_members_require_original_claim_and_shape() {
         Err(Error::MissingMember { .. })
     ));
 }
+
+#[test]
+fn selected_layout_dependencies_count_distinct_source_modules() {
+    let mut declarations = Declarations::new();
+    declarations
+        .module("source", "pub type R {pub n: Integer}")
+        .unwrap();
+    declarations
+        .module(
+            "host",
+            "pub f: source.R -> Integer\npub g: source.R -> Integer",
+        )
+        .unwrap();
+    let required =
+        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let target =
+        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let selected = [index(&required, "f"), index(&required, "g")];
+    target
+        .compatible(
+            &required,
+            &selected,
+            Limits {
+                modules: 2,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        target.compatible(
+            &required,
+            &selected,
+            Limits {
+                modules: 1,
+                ..Limits::default()
+            }
+        ),
+        Err(Error::LimitExceeded {
+            bound: Bound::Modules
+        })
+    ));
+}

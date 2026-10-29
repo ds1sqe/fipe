@@ -6,7 +6,9 @@ use alloc::{rc::Rc, string::String, vec::Vec};
 /// Inclusive logical limits, independent of allocator and wall-clock behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
+    /// Explicit Host/commands/file contexts; implicit Prelude nodes/work still count.
     pub modules: usize,
+    /// Original catalog entries and transitive code-contract/instance visits.
     pub members: usize,
     pub nodes: usize,
     pub work: u64,
