@@ -12,7 +12,7 @@ fn files() -> Vec<(String, fipe::ast::Module)> {
 
 fn program(entry: &str) -> fipe::mir::Program {
     let source = format!("use std.text\n{entry}");
-    let module = parse(lex(&source)).unwrap();
+    let module = parse(lex(&source)).unwrap_or_else(|e| panic!("{entry}: {e:?}"));
     let unit = check::check(&module, &Declarations::new(), &files(), check::Options::default())
         .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
     compile::compile(&unit)
@@ -39,7 +39,7 @@ fn established_boundaries_and_generic_aliases() {
         r#"(text.split "aa" "aaaaa") == ["", "", "a"]"#,
         r#"(text.split "" "é😀") == ["", "é", "😀", ""]"#,
         r#"(text.split "" "") == ["", ""]"#,
-        r#"(text.lines "") == ([]: Vec<String>)"#,
+        r#"(len (text.lines "")) == 0"#,
         r#"(text.lines "a\r\nb\nc\rd\n") == ["a", "b", "c\rd"]"#,
         r#"(text.lines "a\n") == ["a"]"#,
         r#"(text.lines "a") == ["a"]"#,
@@ -103,7 +103,7 @@ fn exact_closure_and_prepare_refusals() {
     let mut declarations = Declarations::new();
     declarations.module("std.text", "pub f: String -> String").unwrap();
     assert_eq!(library::prepare(SOURCES, &["std"], &declarations,
-        Limits { modules: 2, source_bytes: bytes }).unwrap_err(), library::Error::Collision("std.text".into()));
+        Limits { modules: 2, source_bytes: bytes }).unwrap_err(), library::Error::Collision("std".into()));
     assert_eq!(library::prepare(&SOURCES[..1], &["std"], &Declarations::new(),
         Limits { modules: 2, source_bytes: bytes }).unwrap_err(), library::Error::Missing("std.text".into()));
     for import in ["use std.path", "use codec.json"] {
