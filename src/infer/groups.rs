@@ -72,7 +72,16 @@ impl Infer<'_> {
         });
         if let Some(home) = self.declared_home.clone() {
             let site = self.items[index].site;
-            if let Status::Done(member) = self.state.status[index].clone() {
+            let original = match self.state.status[index].clone() {
+                Status::Done(member) => Some(*member),
+                Status::Pending | Status::Typing
+                    if self.declared_item_annotation(site).is_some() => Some(super::Generalized {
+                        scheme: Scheme::mono(self.items[index].ty.clone()),
+                        owner: self.groups[self.items[index].group].self_type.clone(),
+                    }),
+                _ => None,
+            };
+            if let Some(member) = original.filter(|_| self.capture_contracts) {
                 let value = self.module.entries.iter().find_map(|entry| match entry {
                     crate::ast::Entry::Line(id) => match self.module.expressions[id.0].kind {
                         crate::ast::ExprKind::Bind { pattern, value, .. }
