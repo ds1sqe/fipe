@@ -604,7 +604,7 @@ fn written_annotation_and_head_defaults_keep_earlier_bindings() {
     refuses(signature, &signature.replace("= x)", "= y)"), "keep");
     let head = "seed = True\npub keep: Integer -> Integer -> Integer = seed (copy = seed) => copy";
     matches(head, &head.replace("seed = True", "seed = False"), "keep");
-    let tuple = "pub keep: (Integer, Integer) -> Integer -> Integer = (x, y) (copy = x) => copy";
+    let tuple = "pub keep: (Integer * Integer) -> Integer -> Integer = (x, y) (copy = x) => copy";
     matches(
         tuple,
         &tuple.replace("(x, y) (copy = x)", "(a, b) (copy = a)"),
