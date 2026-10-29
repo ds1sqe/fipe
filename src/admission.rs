@@ -479,19 +479,62 @@ mod tests {
         });
         let mut captured = Requirements::new();
         captured.row_identities.insert((0, 0), old);
-        captured.rows.push(Row { dispatch: 0, row: 0, usage: 1 });
+        captured.rows.push(Row {
+            dispatch: 0,
+            row: 0,
+            usage: 1,
+        });
         captured.bodies.push(vec![0, 1]);
         captured.operations.push(vec![
-            BodyOperation { usage: 0, operation: Operation::Source { node: 0 } },
-            BodyOperation { usage: 0, operation: Operation::Call { block: 0 } },
-            BodyOperation { usage: 1, operation: Operation::SelectedRow { block: 0, dispatch: 0, row: 0, receiver: ir::Type::Unit, bindings: Vec::new() } },
-            BodyOperation { usage: 1, operation: Operation::DynamicRow { block: 0, dispatch: 0, row: 0 } },
-            BodyOperation { usage: 1, operation: Operation::WalkedRow { block: 0, dispatch: 0, row: 0 } },
-            BodyOperation { usage: 1, operation: Operation::ReceiverAdapter { dispatch: 0, row: 0 } },
+            BodyOperation {
+                usage: 0,
+                operation: Operation::Source { node: 0 },
+            },
+            BodyOperation {
+                usage: 0,
+                operation: Operation::Call { block: 0 },
+            },
+            BodyOperation {
+                usage: 1,
+                operation: Operation::SelectedRow {
+                    block: 0,
+                    dispatch: 0,
+                    row: 0,
+                    receiver: ir::Type::Unit,
+                    bindings: Vec::new(),
+                },
+            },
+            BodyOperation {
+                usage: 1,
+                operation: Operation::DynamicRow {
+                    block: 0,
+                    dispatch: 0,
+                    row: 0,
+                },
+            },
+            BodyOperation {
+                usage: 1,
+                operation: Operation::WalkedRow {
+                    block: 0,
+                    dispatch: 0,
+                    row: 0,
+                },
+            },
+            BodyOperation {
+                usage: 1,
+                operation: Operation::ReceiverAdapter {
+                    dispatch: 0,
+                    row: 0,
+                },
+            },
         ]);
         let fixed = captured.operations[0][..2].to_vec();
         captured.retain_rows(&tables);
-        assert_eq!(captured.operations[0].len(), 6, "live target retains contexts");
+        assert_eq!(
+            captured.operations[0].len(),
+            6,
+            "live target retains contexts"
+        );
         tables.dispatch[0].rows[0].target = ir::Implementation::Declared(1);
         captured.retain_rows(&tables);
         assert!(captured.rows().is_empty());
