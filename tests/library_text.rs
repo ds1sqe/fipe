@@ -78,6 +78,8 @@ fn established_boundaries_and_generic_aliases() {
         r#"(text.split --at "," "a,b") == ["a", "b"]"#,
         r#"(text.join --sep "," ["a", "b"]) == "a,b""#,
         r#"(text.replace --to "x" --from "a" "aa") == "xx""#,
+        r#"text.starts_with --prefix "é" "éλ""#,
+        r#"text.ends_with --suffix "λ" "éλ""#,
         r#"use std.text.split as partition
 use std.text.join as glue
 (glue ":" (partition "," "a,b")) == "a:b""#,

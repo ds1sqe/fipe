@@ -1,10 +1,10 @@
 ## Pure UTF-8 text operations using canonical prelude text and collections.
-pub split = split
-pub join = join
-pub replace = replace
-pub starts_with = starts_with
-pub ends_with = ends_with
-pub lines = lines
+pub split: (at: String) -> String -> Vec<String> = split
+pub join: Items<String> c => (sep: String) -> c -> String = join
+pub replace: (from: String) -> (to: String) -> String -> String = replace
+pub starts_with: (prefix: String) -> String -> Bool = starts_with
+pub ends_with: (suffix: String) -> String -> Bool = ends_with
+pub lines: String -> Vec<String> = lines
 
 ## Remove leading and trailing Unicode 6.3.0 White_Space (25 scalars).
 ## Interior text and U+180E, U+200B and U+FEFF are preserved.
