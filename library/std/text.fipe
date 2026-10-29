@@ -1,0 +1,24 @@
+## Pure UTF-8 text operations using canonical prelude text and collections.
+pub split = split
+pub join = join
+pub replace = replace
+pub starts_with = starts_with
+pub ends_with = ends_with
+pub lines = lines
+
+## Remove leading and trailing Unicode 6.3.0 White_Space (25 scalars).
+## Interior text and U+180E, U+200B and U+FEFF are preserved.
+pub trim: String -> String = s => {
+    parts = split "" s
+    whitespace = "\t\n\v\f\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
+    step: (Natural * Natural * Natural) -> String -> (Natural * Natural * Natural) =
+        (index, start, end) part => {
+            if contains part whitespace {
+                (index + 1, start, end)
+            } else {
+                (index + 1, if end == 0 { index } else { start }, index + 1)
+            }
+        }
+    (_, start, end) = fold (0, 0, 0) step parts
+    parts | take end | drop start | join ""
+}

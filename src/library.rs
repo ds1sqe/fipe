@@ -2,6 +2,7 @@
 
 pub mod json;
 pub mod path;
+pub mod text;
 
 use crate::{
     ast::Module,
