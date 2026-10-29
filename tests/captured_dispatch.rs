@@ -1,16 +1,24 @@
 use fipe::{
-    check, compile, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
-    value::Prelude, vm::Machine,
+    check, compile, decl::Declarations, embed::Outcome, lex::lex, parse::parse, value::Prelude,
+    vm::Machine,
 };
 
 fn succeeds(source: &str) {
     let module = parse(lex(source)).expect("parse");
-    let unit = check::check(&module, &Declarations::new(), &[], check::Options::default())
-        .unwrap_or_else(|error| panic!("{source}\n{error:?}"));
+    let unit = check::check(
+        &module,
+        &Declarations::new(),
+        &[],
+        check::Options::default(),
+    )
+    .unwrap_or_else(|error| panic!("{source}\n{error:?}"));
     let program = compile::compile(&unit);
     let result = Machine::new(Some(1_000_000)).run(&program);
     let expected = Prelude::new(&program.tables.borrow()).bool(true);
-    assert!(matches!(&result, Outcome::Done(Ok(value)) if value == &expected), "{source}\n{result:?}");
+    assert!(
+        matches!(&result, Outcome::Done(Ok(value)) if value == &expected),
+        "{source}\n{result:?}"
+    );
 }
 
 #[test]
@@ -33,7 +41,10 @@ fn nested_result_branch_capture() {
 #[test]
 fn captured_shapes_keep_their_inherited_meanings() {
     for value in [
-        "7", "(1, \"one\")", "[(1, \"one\")]", "Just (1, \"one\")",
+        "7",
+        "(1, \"one\")",
+        "[(1, \"one\")]",
+        "Just (1, \"one\")",
         "Box (1, \"one\")",
     ] {
         succeeds(&format!("type Box<T: Eq>: Eq {{ value: T }}\nquery: Eq k => k -> Bool = key => [1, 2] | fold True (found _ => found && key == key)\nquery ({value})"));
@@ -67,10 +78,18 @@ fn captured_composite_resource_keeps_identity_and_host_refusal() {
         assert!(matches!(machine.run(&program), Outcome::Request(_)));
         let ty = machine.pending_resource_type().unwrap();
         let alias = ResourceDomain::new().issue(&ty, Rc::from(&b"owned"[..]));
-        let Outcome::Request(Request::Call { declaration, arguments, .. }) =
-            machine.reply(&program, Reply::Value(Ok(alias.clone())))
-        else { panic!("captured comparison must reach the actual Host row") };
-        assert_eq!(program.tables.borrow().declarations[declaration].label, "eq");
+        let Outcome::Request(Request::Call {
+            declaration,
+            arguments,
+            ..
+        }) = machine.reply(&program, Reply::Value(Ok(alias.clone())))
+        else {
+            panic!("captured comparison must reach the actual Host row")
+        };
+        assert_eq!(
+            program.tables.borrow().declarations[declaration].label,
+            "eq"
+        );
         assert_eq!(arguments, [alias.clone(), alias]);
         let reply = if allowed {
             Ok(Prelude::new(&program.tables.borrow()).bool(true))
@@ -82,7 +101,9 @@ fn captured_composite_resource_keeps_identity_and_host_refusal() {
             let expected = Prelude::new(&program.tables.borrow()).bool(true);
             assert!(matches!(result, Outcome::Done(Ok(ref value)) if value == &expected));
         } else {
-            assert!(matches!(result, Outcome::Done(Err(ref fault)) if matches!(&fault.reason, Reason::Host(message) if message == "permission revoked")));
+            assert!(
+                matches!(result, Outcome::Done(Err(ref fault)) if matches!(&fault.reason, Reason::Host(message) if message == "permission revoked"))
+            );
         }
         // No duplicate acquisition or comparison request is accepted above.
     }
