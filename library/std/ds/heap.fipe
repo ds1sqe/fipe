@@ -3,7 +3,7 @@ use ds_limits.[Limits, Error, InvalidKey, InvalidOrder, EntryLimit, WorkLimit]
 pub type Heap<T> { items: Vec<T>, limits: Limits }
 pub empty: (limits: Limits) -> Heap<a> = limits => Heap [] limits
 pub peek: (heap: Heap<a>) -> Result<Maybe<a>, Error> = heap => {
-    if len heap.items == 0 { Ok Nothing } else if heap.limits.work < 1 { Err WorkLimit } else { Ok (first heap.items) }
+    if (len heap.items) == 0 { Ok Nothing } else if heap.limits.work < 1 { Err WorkLimit } else { Ok (first heap.items) }
 }
 pub pop: (heap: Heap<a>) -> Result<Maybe<a * Heap<a>>, Error> = heap => {
     n = len heap.items

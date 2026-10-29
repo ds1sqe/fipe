@@ -3,7 +3,7 @@ use ds_limits.[Limits, Error, InvalidKey, InvalidOrder, EntryLimit, WorkLimit]
 pub type Queue<T> { items: Vec<T>, limits: Limits }
 pub empty: (limits: Limits) -> Queue<a> = limits => Queue [] limits
 pub peek: (queue: Queue<a>) -> Result<Maybe<a>, Error> = queue => {
-    if len queue.items == 0 { Ok Nothing } else if queue.limits.work < 1 { Err WorkLimit } else { Ok (first queue.items) }
+    if (len queue.items) == 0 { Ok Nothing } else if queue.limits.work < 1 { Err WorkLimit } else { Ok (first queue.items) }
 }
 pub pop: (queue: Queue<a>) -> Result<Maybe<a * Queue<a>>, Error> = queue => {
     n = len queue.items
