@@ -418,7 +418,7 @@ impl<'a> Projector<'a> {
             self.boolean(typed.expr(id).is_some())?;
             if let Some(ty)=typed.expr(id){self.checked_type(ty,home)?;}
             self.decisions(module,home,typed,expression.span)?;
-            if let Some(cast)=typed.casts.get(id.0).and_then(Option::as_ref){self.boolean(true)?;self.atom(Atom::Cast(cast.row))?;self.checked_type(&cast.from,home)?;self.checked_type(&cast.to,home)?;if let Some(operation)=&cast.operation{self.selected(module,home,&operation.selected)?;self.checked_type(&operation.ty,home)?;self.count(operation.self_slot)?;for meaning in &operation.meanings{self.checked_type(meaning,home)?;}}else{self.boolean(false)?;}
+            if let Some(cast)=typed.casts.get(id.0).and_then(Option::as_ref){self.boolean(true)?;self.atom(Atom::Cast(cast.row))?;self.checked_type(&cast.from,home)?;self.checked_type(&cast.to,home)?;if let Some(operation)=&cast.operation{self.selected(module,home,&operation.selected)?;self.checked_type(&operation.ty,home)?;self.count(operation.self_slot)?;for meaning in &operation.meanings{self.checked_type(meaning,home)?;}}}else{self.boolean(false)?;}
         }
         match &expression.kind {
             ExprKind::Literal(literal)=>{self.tag(1)?;self.atom(Atom::Literal(literal.clone()))?;},
