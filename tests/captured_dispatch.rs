@@ -35,7 +35,7 @@ fn captured_generic_tuple_in_fold() {
 
 #[test]
 fn nested_result_branch_capture() {
-    succeeds("query: Eq k => Vec<k * v> -> k -> Result<Bool, String> = items key => items | fold (Ok True) (state (stored, _) => state | { Ok _ => Ok (stored == key), Err e => Err e })\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\n(query items (1, \"one\")) == Ok True");
+    succeeds("query: Eq k => Vec<k * v> -> k -> Result<Bool, String> = items key => items | fold (Ok True) (state (stored, _) => state | { Ok _ => Ok (stored == key), Err e => Err e })\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\n(query items (1, \"one\")) | { Ok found => found, Err _ => False }");
 }
 
 #[test]
