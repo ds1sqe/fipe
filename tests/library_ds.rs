@@ -540,3 +540,35 @@ e: dict.Dict<Integer,Integer> = dict.empty (same (canonical.Limits 0 1))
 "#,
     );
 }
+
+#[test]
+fn binary_set_and_nonempty_heap_work_is_shared_and_inclusive() {
+    for (operation, key, exact) in [("union",2,8),("intersection",1,7),("difference",2,7)] {
+        for work in [exact - 1, exact] {
+            let expected = if work == exact { "Ok _" } else { "Err limits.WorkLimit" };
+            check(&format!("e: set.Set<Integer> = set.empty (limits.Limits 2 {work})\nr: set.Set<Integer> = set.empty (limits.Limits 3 1000)\na = unwrap (set.insert e 1)\nb = unwrap (set.insert r {key})\n(set.{operation} a b) | {{ {expected} => (set.contains a 1, set.contains b {key}) == (Ok True, Ok True), _ => False }}"));
+        }
+    }
+    for work in [33,34] {
+        let expected = if work == 34 { "Ok _" } else { "Err limits.WorkLimit" };
+        check(&format!("e: heap.Heap<Integer> = heap.empty (limits.Limits 2 {work})\na = unwrap (heap.push e 1)\n(heap.push a 2) | {{ {expected} => (heap.peek a) == (Ok (Just 1)), _ => False }}"));
+    }
+}
+
+#[test]
+fn generic_tuple_witness_controls() {
+    for (name, body) in [
+        ("direct", "key: Integer * String = (1, \"one\")\nkey == key"),
+        ("generic", "same: Eq k => k -> k -> Bool = a b => a == b\nsame (1, \"one\") (1, \"one\")"),
+        ("fold", "query: Eq k => Vec<k * v> -> k -> Bool = items key => items | fold True (found (stored, _) => stored == key)\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
+        ("typed_fold", "query: Eq k => Vec<k * v> -> k -> Bool = items key => items | fold True (found (stored, _) => {\n typed: k = stored\n typed == key\n})\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
+        ("helper_fold", "same: Eq k => k -> k -> Bool = a b => a == b\nquery: Eq k => Vec<k * v> -> k -> Bool = items key => items | fold True (found (stored, _) => same stored key)\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
+        ("captured_fold", "query: Eq k => Vec<k * v> -> k -> Bool = items key => items | fold True (found (stored, _) => key == key)\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
+    ] {
+        let module = parse(lex(body)).unwrap();
+        let unit = check::check(&module, &Declarations::new(), &[], check::Options::default()).unwrap();
+        let program = compile::compile(&unit);
+        let result = Machine::new(Some(1_000_000)).run(&program);
+        println!("TUPLE CONTROL {name}\n{body}\n{result:?}");
+    }
+}
