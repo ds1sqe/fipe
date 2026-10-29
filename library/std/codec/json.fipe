@@ -751,13 +751,18 @@ quoted_measure:
     else {
         Ok s = espend (4 * (len text)) path s
         bs = bytes text
-        quoted_bytes: Natural -> EState -> Result<EState, EncodeError> = i s => {
+        quoted_bytes:
+            Natural ->                    EState ->                    Result<EState, EncodeError> =
+            i                             s => {
             if i >= (len bs) {
                 Ok s
             }
             else {
                 Ok s = espend 1 path s
-                b = nth i bs | { Just b => b, _ => fault "internal JSON quote index" }
+                b = nth i bs
+                        | { Just b =>
+                        b, _ =>
+                        fault "internal JSON quote index" }
                 n: Natural = if b < 32 {
                     6
                 } else if b == 34 {
@@ -1070,19 +1075,24 @@ integer_text:
                     0
                 }
                 maximum = limits.digits + (len ds) + (len fraction) + 1
-                unsigned_exponent: Natural -> Natural -> Maybe<Natural> = i value => {
+                unsigned_exponent:
+                    Natural ->                      Natural ->                      Maybe<Natural> =
+                    i                               value => {
                     if i >= (len exp_bytes) {
                         Just value
                     }
                     else {
-                        d = (nth i exp_bytes | { Just b => b, _ => fault "internal JSON exponent index" }) - 48
+                        d = (nth i exp_bytes
+                                 | { Just b =>
+                                    b, _ =>
+                                    fault "internal JSON exponent index" }) - 48
                         next = value * 10 + d
                         if next > maximum {
                             Nothing
                         }
                         else {
                             unsigned_exponent (i + 1) (next
-                                                              | to<Natural>)
+                                                           | to<Natural>)
                         }
                     }
                 }
@@ -1101,8 +1111,13 @@ integer_text:
                             } else {
                                 e
                             }) - (len fraction)
-                        leading_zeroes: Natural -> Natural = i => {
-                            if (nth i ds | { Just b => b, _ => -1 }) == 48 {
+                        leading_zeroes:
+                            Natural ->                                                     Natural =
+                            i => {
+                            if (nth i ds
+                                    | { Just b =>
+                                        b, _ =>
+                                        -1 }) == 48 {
                                 leading_zeroes (i + 1)
                             } else {
                                 i
