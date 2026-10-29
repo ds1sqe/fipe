@@ -17,7 +17,7 @@ fn labels_defaults_receiver_and_lazy_invalid_defaults(){
  matches("pub f: (value: Integer = 10) -> Integer","## shifted\npub other: String\npub f: (value: Integer = 10) -> Integer","f");
  refuses("pub f: (value: Integer = 10) -> Integer","pub f: (value: Integer = 11) -> Integer","f");
  refuses("pub f: (value: Integer) -> Integer","pub f: (other: Integer) -> Integer","f");
- matches("pub f: (value: Integer = nonexistent ()) -> Integer","pub f: (value: Integer = nonexistent ()) -> Integer","f");
+ matches("pub f: (value: Integer = (nonexistent ())) -> Integer","pub f: (value: Integer = (nonexistent ())) -> Integer","f");
 }
 #[test]
 fn named_limits_layout_resource_and_parameters(){
@@ -28,9 +28,9 @@ fn named_limits_layout_resource_and_parameters(){
 }
 #[test]
 fn helper_bodies_are_rooted_and_local_binders_are_canonical(){
- matches("helper = x -> x + 1\nother = x -> x + 2\npub f: (value: Integer = helper 3) -> Integer","## shift\nhelper = y -> y + 1\nother = x -> x + 900\npub f: (value: Integer = helper 3) -> Integer","f");
- refuses("helper = x -> x + 1\npub f: (value: Integer = helper 3) -> Integer","helper = x -> x + 2\npub f: (value: Integer = helper 3) -> Integer","f");
- matches("pub f: Integer -> Integer = x -> x + 1","pub f: Integer -> Integer = x -> x + 2","f");
+ matches("helper = x => (local = x + 1; local)\nother = x => x + 2\npub f: (value: Integer = (helper 3)) -> Integer","## shift\nhelper = x => (renamed = x + 1; renamed)\nother = x => x + 900\npub f: (value: Integer = (helper 3)) -> Integer","f");
+ refuses("helper = x => x + 1\npub f: (value: Integer = (helper 3)) -> Integer","helper = x => x + 2\npub f: (value: Integer = (helper 3)) -> Integer","f");
+ matches("pub f: Integer -> Integer = x => x + 1","pub f: Integer -> Integer = x => x + 2","f");
 }
 #[test]
 fn checked_catalog_owns_snapshots_and_refuses_indices_and_bounds(){

@@ -763,6 +763,14 @@ pub(crate) fn declared_overlay(base: &Resolved, extra: &Resolved) -> Resolved {
 /// Resolve one declared spot default of a declaration module, with the
 /// spots before it in scope by name and site. Its other names are the
 /// prelude's and the commands'; what does not resolve stays unresolved.
+#[cfg(test)]
+fn resolve_declared_expression(
+    module: &Module, declarations: &Declarations, home: &Origin,
+    value: ExprId, spots: &[(String, Span)], owner: Option<&str>,
+) -> (Resolved, Vec<Error>) {
+    resolve_declared_expression_in(module, declarations, home, value, spots, owner, &[])
+}
+
 pub(crate) fn resolve_declared_expression_in(
     module: &Module,
     declarations: &Declarations,

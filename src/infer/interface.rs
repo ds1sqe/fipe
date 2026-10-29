@@ -248,7 +248,8 @@ struct Projector<'a> {
     declarations: &'a Declarations,
     files: &'a [(String,ast::Module)],
     sources: &'a [Rc<SourceContract>],
-    checked: &'a [typed::DeclaredExpression],
+    checked: Vec<typed::DeclaredExpression>,
+    code_active: BTreeSet<(Origin,usize)>,
     meter: &'a mut Meter,
     atoms: Vec<Atom>,
     dependencies: Vec<Identity>,
@@ -259,7 +260,7 @@ struct Projector<'a> {
 }
 impl<'a> Projector<'a> {
     fn new(declarations: &'a Declarations, files: &'a [(String,ast::Module)], sources: &'a [Rc<SourceContract>], checked: &'a [typed::DeclaredExpression], meter: &'a mut Meter) -> Self {
-        Self { declarations,files,sources,checked,meter,atoms:Vec::new(),dependencies:Vec::new(),modules:BTreeSet::new(),locals:BTreeMap::new(),variables:Vec::new(),rigids:Vec::new() }
+        Self { declarations,files,sources,checked:checked.to_vec(),code_active:BTreeSet::new(),meter,atoms:Vec::new(),dependencies:Vec::new(),modules:BTreeSet::new(),locals:BTreeMap::new(),variables:Vec::new(),rigids:Vec::new() }
     }
     fn atom(&mut self, atom: Atom) -> Result<(),Error> {self.meter.nodes(1)?;self.atoms.push(atom);Ok(())}
     fn tag(&mut self, tag:u8) -> Result<(),Error> {self.atom(Atom::Tag(tag))}
@@ -317,21 +318,104 @@ impl<'a> Projector<'a> {
     }
     fn code(&mut self, source:&SourceExpression) -> Result<(),Error> {
         self.modules.insert(source.origin.clone());
+        if !self.code_active.insert((source.origin.clone(),source.value.0)) {
+            self.tag(222)?;
+            return Ok(());
+        }
         let old_locals=core::mem::take(&mut self.locals);
         let old_variables=core::mem::take(&mut self.variables);
         let old_rigids=core::mem::take(&mut self.rigids);
-        let checked=self.checked.iter().find(|c|c.origin==source.origin && c.value==source.value);
-        self.boolean(checked.is_some())?;
-        if let Some(checked)=checked {
+        let (spots,owner)=code_scope(&source.module,source.value);
+        for (_,site) in &spots {let index=self.locals.len();self.locals.insert(*site,index);}
+        let checked=self.checked.iter().find(|c|c.origin==source.origin && c.value==source.value).cloned();
+        let is_body=is_written_body(&source.module,source.value)
+            || self.sources.iter().any(|s|s.body.as_ref().is_some_and(|b|b.origin==source.origin && b.value==source.value));
+        if is_body {
+            let checked=checked.ok_or_else(||invalid(0,source.module.span))?;
+            self.tag(220)?;
             self.expr(&source.module,&source.origin,&checked.resolved,Some(&checked.typed),source.value)?;
         } else {
-            let (spots,owner)=code_scope(&source.module,source.value);
-            for (_,site) in &spots { let index=self.locals.len();self.locals.insert(*site,index); }
+            // The source stays parsed. A disposable real checker query supplies
+            // decisions without marking a lazy expression consumed or valid.
+            self.tag(221)?;
             let (resolved,_)=resolve::resolve_declared_expression_in(&source.module,self.declarations,&source.origin,source.value,&spots,owner.as_deref(),self.files);
             self.expr(&source.module,&source.origin,&resolved,None,source.value)?;
+            let probe=self.probe(source,&spots)?;
+            self.boolean(probe.is_some())?;
+            if let Some(probe)=probe {
+                self.locals.clear();self.variables.clear();self.rigids.clear();
+                for (_,site) in &spots {let index=self.locals.len();self.locals.insert(*site,index);}
+                self.expr(&source.module,&source.origin,&probe.resolved,Some(&probe.typed),source.value)?;
+            }
         }
         self.locals=old_locals;self.variables=old_variables;self.rigids=old_rigids;
+        self.code_active.remove(&(source.origin.clone(),source.value.0));
         Ok(())
+    }
+    fn probe(&mut self,source:&SourceExpression,spots:&[(String,Span)]) -> Result<Option<typed::DeclaredExpression>,Error> {
+        let mut context=None;
+        for contract in self.sources {
+            for (index,place) in contract.places.iter().enumerate() {
+                if place.default.as_ref().is_some_and(|d|d.origin==source.origin && d.value==source.value) {
+                    let earlier=contract.places[..index].iter().filter_map(|p| {
+                        let typed::Place::Parameter(Some(name))=&p.place else{return None};
+                        let site=spots.iter().find(|(n,_)|n==name)?.1;
+                        Some(super::Slot {place_kind:p.place.clone(),name:Some(name.clone()),ty:p.ty.clone(),default:false,value:None,site})
+                    }).collect::<Vec<_>>();
+                    context=Some((place.ty.clone(),earlier,contract.member.owner.clone(),false));break;
+                }
+            }
+            if context.is_some(){break;}
+            for named in &contract.named {
+                if named.predicates.iter().any(|d|d.origin==source.origin && d.value==source.value) {
+                    context=Some((super::prelude("Bool"),Vec::new(),Some(named.shape.ty.clone()),true));break;
+                }
+                for constructor in &named.shape.constructors {
+                    for field in &constructor.fields {
+                        if matches!(&field.default,Some(typed::DefaultValue::Declared{origin,value}) if *origin==source.origin && *value==source.value) {
+                            let earlier=constructor.fields.iter().filter_map(|f| {
+                                let site=spots.iter().find(|(n,_)|*n==f.name)?.1;
+                                Some(super::Slot{place_kind:typed::Place::Field{owner:nominal(&named.shape.ty)?.name,name:f.name.clone()},name:Some(f.name.clone()),ty:f.ty.clone(),default:false,value:None,site})
+                            }).collect();
+                            context=Some((field.ty.clone(),earlier,Some(named.shape.ty.clone()),false));break;
+                        }
+                    }
+                }
+            }
+        }
+        let Some((ty,mut earlier,owner,predicate))=context else{return Ok(None)};
+        self.meter.work((source.module.expressions.len()+source.module.types.len()+source.module.patterns.len()+1) as u64)?;
+        let empty=ast::Module::default();
+        let resolved=resolve::resolve(&empty,self.declarations,self.files).map_err(|_|invalid(0,source.module.span))?;
+        let cache=FileCache::new();
+        let mut query=Infer::new(&empty,&resolved,self.declarations,self.files,None,&[],&cache);
+        query.capture_contracts=false;
+        let mut variables=Vec::new();ty.variables(&mut variables);
+        for slot in &earlier{slot.ty.variables(&mut variables);}
+        if let Some(owner)=&owner{owner.variables(&mut variables);}
+        if let Some(max)=variables.iter().map(|v|v.0).max(){for _ in 0..=max{query.fresh();}}
+        if let Some(owner)=owner.as_ref().filter(|_|predicate) {
+            let limited=query.limited(owner.clone());
+            earlier.push(super::Slot {place_kind:typed::Place::Parameter(Some(String::from("self"))),name:Some(String::from("self")),ty:super::meaning(&limited).clone(),default:false,value:None,site:spots.first().map_or(Span::default(),|(_,site)|*site)});
+        }
+        let slot=super::Slot {place_kind:typed::Place::Result,name:None,ty,default:true,value:Some(source.value),site:source.module.expr(source.value).map_or(Span::default(),|e|e.span)};
+        let (_,valid)=query.declared_context(&source.origin,&slot,&earlier,slot.site,true,owner.as_ref());
+        if valid.is_err(){return Ok(None);}
+        let result=cache.expressions.borrow().get(&(source.origin.clone(),source.value.0)).cloned();
+        self.checked.extend(cache.expressions.borrow().values().cloned());
+        for (stem,file) in cache.files.borrow().iter(){
+            let origin=Origin::File(stem.clone());
+            if let Some(module)=self.module(&origin){
+                for entry in &module.entries {
+                    if let Entry::Line(id)=entry {
+                        if let ExprKind::Bind{value,..}=module.expressions[id.0].kind {
+                            self.checked.push(typed::DeclaredExpression{origin:origin.clone(),value,resolved:Rc::clone(&file.resolved),typed:Rc::clone(&file.typed)});
+                        }
+                    }
+                }
+            }
+        }
+        Ok(result)
     }
     fn dependency(&mut self, origin:&Origin, site:Span) -> Result<(),Error> {
         if let Some(source)=self.sources.iter().find(|s|s.member.origin==*origin && s.member.declaration==site) {
@@ -559,3 +643,5 @@ fn code_scope(module:&ast::Module,value:ExprId)->(Vec<(String,Span)>,Option<Stri
     }
     (Vec::new(),None)
 }
+
+fn is_written_body(module:&ast::Module,value:ExprId)->bool{module.entries.iter().any(|entry|match entry{Entry::Line(id)=>matches!(module.expr(*id).map(|e|&e.kind),Some(ExprKind::Bind{value:body,..}) if *body==value),Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().any(|m|matches!(m,ast::ImplMember::Named{value:Some(body),..} if *body==value)),_=>false})}
