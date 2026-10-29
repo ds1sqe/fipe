@@ -55,7 +55,7 @@ fn captured_shapes_keep_their_inherited_meanings() {
 fn captured_order_and_custom_rows_preserve_receiver_order() {
     let custom = "type Rank: Eq & Ord { n: Integer }\nimpl Rank: Eq { eq = other self => self.n % 10 == other.n % 10 }\nimpl Rank: Ord { cmp = other self => (self.n % 10).cmp (other.n % 10) }\n";
     succeeds(&format!("{custom}query: Eq k => k -> k -> Bool = key other => [0] | fold True (found _ => key == other)\nquery (Rank 11, \"x\") (Rank 1, \"x\")"));
-    succeeds(&format!("{custom}query: Ord k => k -> k -> Bool = key other => [0] | fold True (found _ => key.cmp other == Less)\nquery (Rank 21, \"x\") (Rank 12, \"x\")"));
+    succeeds(&format!("{custom}query: Ord k => k -> k -> Bool = key other => [0] | fold True (found _ => (key.cmp other) == Less)\nquery (Rank 21, \"x\") (Rank 12, \"x\")"));
 }
 
 #[test]
