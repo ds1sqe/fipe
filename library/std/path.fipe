@@ -1,0 +1,182 @@
+## Portable UTF-8 slash paths, independent of any filesystem or permission.
+## Paths contain at most 4096 Unicode scalars; normalization is purely lexical.
+join_text = join
+## A NUL-free portable slash path of at most 4096 Unicode scalars.
+pub type Path: String where (len self) <= 4096, (contains "\0" self) == False
+## Invalid text, absolute join operand, or the portable size limit.
+pub type Error: Eq & Show { InvalidPath, AbsoluteRight, LimitExceeded }
+## Validate text without changing separators, dot components or spelling.
+pub parse:
+    String ->                                                                  Result<Path, Error> =
+    s => {
+    if (len s) > 4096 {
+        Err LimitExceeded
+    }
+    else if contains "\0" s {
+        Err InvalidPath
+    }
+    else {
+        Ok (Path s)
+    }
+}
+## Return the original lexical spelling.
+pub text:
+    Path ->                                                                                 String =
+    p =>
+    p
+## Nonempty slash-separated components, retaining literal `.` and `..`.
+pub components:
+    Path ->                                                                            Vec<String> =
+    p =>
+    split "/" p
+        | filter (s =>
+            s != "")
+## Final non-dot component, ignoring trailing separators.
+pub name:
+    Path ->                                                                          Maybe<String> =
+    p => {
+    n = components p
+            | last
+    n
+        | { Just s if s != "." =>
+            if s != ".." {
+                Just s
+            } else {
+                Nothing
+            }, _ =>
+            Nothing }
+}
+## Append a relative right path, refusing absolute input or oversized output.
+pub join:
+    Path ->                              Path ->                              Result<Path, Error> =
+    p                                    q => {
+    if starts_with "/" q {
+        Err AbsoluteRight
+    }
+    else if p == "" {
+        Ok q
+    }
+    else if q == "" {
+        Ok p
+    }
+    else {
+        separator = if ends_with "/" p {
+            ""
+        } else {
+            "/"
+        }
+        if ((len p) + (len q) + (len separator)) > 4096 {
+            Err LimitExceeded
+        }
+        else {
+            Ok (Path (p ++ separator ++ q))
+        }
+    }
+}
+## Remove dot components and cancel parents without filesystem resolution.
+pub normalize:
+    Path ->                                                                                   Path =
+    p => {
+    rooted = starts_with "/" p
+    step:
+        Vec<String> ->                            String ->                            Vec<String> =
+        xs                                        x => {
+        if x == "." {
+            xs
+        }
+        else if x != ".." {
+            xs ++ [x]
+        }
+        else {
+            previous = last xs
+            previous
+                | {
+                Just s if s != ".." =>
+                    take ((len xs) - 1) xs,
+                _ if rooted =>
+                    xs,
+                _ =>
+                    xs ++ [x],
+            }
+        }
+    }
+    empty: Vec<String> = []
+    parts = components p
+                | fold empty step
+    body = join_text "/" parts
+    Path (if rooted {
+            "/" ++ body
+        } else {
+            body
+        })
+}
+## Remove the last lexical component, preserving rootedness.
+pub parent:
+    Path ->                                                                            Maybe<Path> =
+    p => {
+    parts = components p
+    if (len parts) == 0 {
+        Nothing
+    }
+    else {
+        body = take ((len parts) - 1) parts
+                   | join_text "/"
+        Just (Path (if starts_with "/" p {
+                    "/" ++ body
+                } else {
+                    body
+                }))
+    }
+}
+suffix:
+    String ->                                                               Maybe<String * String> =
+    n => {
+    pieces = split "." n
+    if (len pieces) < 2 {
+        Nothing
+    }
+    else {
+        before = take ((len pieces) - 1) pieces
+        nonempty = filter (s =>
+                s != "") before
+        if (len nonempty) == 0 {
+            Nothing
+        }
+        else {
+            stem = join_text "." before
+            last pieces
+                | { Just e =>
+                    Just (stem, e), _ =>
+                    Nothing }
+        }
+    }
+}
+
+## Final name before its last extension, preserving dotfile-only names.
+pub stem:
+    Path ->                                                                          Maybe<String> =
+    p =>
+    name p
+        | {
+        Just n =>
+            suffix n
+                | { Just (s, _) =>
+                    Just s, _ =>
+                    Just n },
+        _ =>
+            Nothing,
+    }
+## Final extension without a dot; a trailing dot has an empty extension.
+pub extension:
+    Path ->                                                                          Maybe<String> =
+    p =>
+    name p
+        | {
+        Just n =>
+            suffix n
+                | { Just (_, e) =>
+                    Just e, _ =>
+                    Nothing },
+        _ =>
+            Nothing,
+    }

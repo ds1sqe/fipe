@@ -289,3 +289,42 @@ A selected source cannot replace a same-name Host namespace. Compose shared
 source/effect facades under an explicit identity contract. This API accepts source
 bytes only: it neither reads `.fipei` interfaces nor admits a checked program on a
 different Host profile. Current authority and liveness remain the driver's checks.
+
+
+## Portable slash paths without a filesystem
+
+The shipped `fipe::library::path::SOURCES` bundle contains only the `std` facade
+and ordinary `std.path` source. Prepare it from memory with the `std` root and
+empty application declarations, then check and run this source normally:
+
+```fipe
+use std.path
+p = path.parse "assets/config.json" | {
+    Ok value => value,
+    Err _ => fault "invalid path",
+}
+(path.text p, path.name p, path.extension p)
+```
+
+The result is `("assets/config.json", Just "config.json", Just "json")` with no
+Host call, Standard adapter, filesystem, codec, scheduler or C FFI dependency.
+`parse`/`text` preserve spelling; `components`, `parent`, `name`, `stem`,
+`extension` and `normalize` are lexical. `join base right` refuses an absolute
+right operand. Dotfile-only names have no extension; a trailing dot has an empty
+extension. Normalization preserves leading relative `..` and clamps parents at
+the portable root. It proves neither confinement nor filesystem equivalence.
+
+`Path` uses UTF-8 text with `/` as its only separator. Backslash and colon are
+ordinary characters. Its checked constructor rejects NUL and more than **4096
+Unicode scalars**, independently of native OS path limits. `parse` returns typed
+`InvalidPath` or `LimitExceeded`; `join` reports `AbsoluteRight` or refuses an
+oversized result before constructing it. A direct invalid `Path` constructor
+refuses at its normal checked entry, which may be a runtime Fault. The size bound
+permits up to 16384 UTF-8 bytes; VM fuel is a separate execution limit. Windows
+and opaque non-text native paths need a separately supported representation.
+
+The path-only facade exports no codec module and needs no filesystem grant.
+Passing a portable Path to a future filesystem adapter still requires that
+adapter's explicit flavor support and current permission. These bounds do not
+promise constant allocation, a hardware port, or that the compiler/VM fits a
+particular embedded heap.

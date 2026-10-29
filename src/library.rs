@@ -1,5 +1,7 @@
 //! Bounded, in-memory source module preparation without initialization or I/O.
 
+pub mod path;
+
 use crate::{
     ast::Module,
     check,
