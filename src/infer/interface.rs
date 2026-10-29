@@ -3204,23 +3204,34 @@ fn code_scope(
                             Some(super::last(name)),
                         );
                     }
-                    let fields: Vec<_> = members
-                        .iter()
-                        .flatten()
-                        .flat_map(|m| match m {
-                            ast::Member::Field(f) => core::slice::from_ref(f),
-                            ast::Member::Constructor { fields, .. } => {
-                                fields.as_slice()
-                            }
-                        })
-                        .collect();
                     let mut earlier = Vec::new();
-                    for field in fields {
-                        if field.default == Some(value) {
-                            return (earlier, Some(super::last(name)));
+                    for member in members.iter().flatten() {
+                        match member {
+                            ast::Member::Field(field) => {
+                                if field.default == Some(value) {
+                                    return (earlier, Some(super::last(name)));
+                                }
+                                earlier.push((
+                                    super::last(&field.name),
+                                    field.name.span,
+                                ));
+                            }
+                            ast::Member::Constructor { fields, .. } => {
+                                let mut earlier = Vec::new();
+                                for field in fields {
+                                    if field.default == Some(value) {
+                                        return (
+                                            earlier,
+                                            Some(super::last(name)),
+                                        );
+                                    }
+                                    earlier.push((
+                                        super::last(&field.name),
+                                        field.name.span,
+                                    ));
+                                }
+                            }
                         }
-                        earlier
-                            .push((super::last(&field.name), field.name.span));
                     }
                 }
                 _ => {}

@@ -583,3 +583,11 @@ fn selected_layout_dependencies_count_distinct_source_modules() {
         })
     ));
 }
+
+#[test]
+fn lazy_constructor_defaults_see_only_their_own_earlier_fields() {
+    let source =
+        "n = True\npub type S {A(n: Bool), B(x: Integer = n)}\npub f: S -> ()";
+    matches(source, source, "f");
+    refuses(source, &source.replace("n = True", "n = False"), "f");
+}
