@@ -16,7 +16,7 @@ use crate::{
 };
 use alloc::{
     boxed::Box,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     rc::Rc,
     string::String,
     vec,
@@ -53,7 +53,6 @@ impl Identity {
         }
     }
 }
-#[derive(Clone)]
 enum Work {
     Source {
         source: Rc<SourceContract>,
@@ -762,7 +761,7 @@ struct Projector<'a> {
     named_seen: BTreeSet<TypeName>,
     arenas: BTreeMap<Origin, Rc<ast::Module>>,
     source_cache: BTreeMap<(Origin, Span), Rc<SourceContract>>,
-    pending: Vec<Work>,
+    pending: VecDeque<Work>,
     instances: Vec<(Origin, Span, Vec<Type>)>,
     walked: Vec<(Type, crate::ir::Derived)>,
     bindings: Vec<(Type, Type)>,
@@ -794,7 +793,7 @@ impl<'a> Projector<'a> {
             named_seen: BTreeSet::new(),
             arenas: BTreeMap::new(),
             source_cache: BTreeMap::new(),
-            pending: Vec::new(),
+            pending: VecDeque::new(),
             instances: Vec::new(),
             walked: Vec::new(),
             bindings: Vec::new(),
@@ -1414,7 +1413,7 @@ impl<'a> Projector<'a> {
             self.meter.members(1)?;
             self.dependencies.push((origin.clone(), site));
             self.meter.nodes(1)?;
-            self.pending.push(Work::Source {
+            self.pending.push_back(Work::Source {
                 source,
                 arguments: Vec::new(),
             });
@@ -1489,13 +1488,11 @@ impl<'a> Projector<'a> {
         self.meter.members(1)?;
         self.instances.push(key);
         self.meter.nodes(1)?;
-        self.pending.push(Work::Source { source, arguments });
+        self.pending.push_back(Work::Source { source, arguments });
         Ok(())
     }
     fn drain(&mut self) -> Result<(), Error> {
-        let mut cursor = 0;
-        while let Some(work) = self.pending.get(cursor).cloned() {
-            cursor += 1;
+        while let Some(work) = self.pending.pop_front() {
             self.meter.work(1)?;
             match work {
                 Work::Source { source, arguments } => {
@@ -1604,7 +1601,7 @@ impl<'a> Projector<'a> {
                     if !self.builtins.contains(&key) {
                         self.meter.nodes(1)?;
                         self.builtins.push(key);
-                        self.pending.push(Work::Builtin {
+                        self.pending.push_back(Work::Builtin {
                             source,
                             callable,
                             home: home.clone(),
@@ -1797,7 +1794,7 @@ impl<'a> Projector<'a> {
         }
         self.walked.push((ty.clone(), kind));
         self.meter.nodes(1)?;
-        self.pending.push(Work::Derived {
+        self.pending.push_back(Work::Derived {
             ty,
             kind,
             home: home.clone(),

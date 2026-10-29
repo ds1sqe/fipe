@@ -466,3 +466,17 @@ fn derived_helper_walk_and_code_only_layout_are_checked() {
     matches(record, record, "f");
     refuses(record, &record.replace("pub n:", "n:"), "f");
 }
+
+#[test]
+fn generic_supplied_resource_and_container_helper_code_is_selected() {
+    let resource = "pub type resource Rd<T>\npub get: Rd<Integer>\nimpl Rd<a>: Show {show: (self: Self) -> String = self => \"before\"}\nhelper: Show a => a -> String = value => show value\npub f: (value: String = (helper get)) -> String";
+    matches(resource, resource, "f");
+    refuses(resource, &resource.replace("\"before\"", "\"after\""), "f");
+    let container = "pub type R: Show {pub n: Integer}\nimpl R: Show {show: (self: Self) -> String = self => \"before\"}\nhelper: Show a => a -> String = value => show value\npub f: (value: String = (helper [R 1])) -> String";
+    matches(container, container, "f");
+    refuses(
+        container,
+        &container.replace("\"before\"", "\"after\""),
+        "f",
+    );
+}
