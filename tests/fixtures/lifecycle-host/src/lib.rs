@@ -200,13 +200,13 @@ impl Owner {
             self.witness = Some(witness);
         }
         drop(native);
-        Ok(self.alias())
+        Ok(self.alias().unwrap())
     }
-    fn alias(&self) -> Value {
+    pub fn alias(&self) -> Option<Value> {
+        let witness = self.witness.as_ref()?;
         let mut bytes = 0_u64.to_le_bytes().to_vec();
         bytes.extend(self.generation.to_le_bytes());
-        self.domain
-            .issue(self.witness.as_ref().unwrap(), Rc::from(bytes))
+        Some(self.domain.issue(witness, Rc::from(bytes)))
     }
     fn identity(&self, alias: &Value) -> Result<(), Refusal> {
         let Value::Resource(reference) = alias else {
@@ -339,7 +339,7 @@ impl Drop for Buffer {
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Association {
-    driver: Rc<()>,
+    driver: ResourceDomain,
     run: u64,
     request: u64,
 }
@@ -378,7 +378,7 @@ pub struct Driver {
     session: Session,
     machine: Machine,
     program: Option<Program>,
-    identity: Rc<()>,
+    identity: ResourceDomain,
     run: u64,
     request: u64,
     pending: Option<Association>,
@@ -391,7 +391,7 @@ impl Default for Driver {
             session: Session::new(declarations),
             machine: Machine::new(Some(100_000)),
             program: None,
-            identity: Rc::new(()),
+            identity: ResourceDomain::new(),
             run: 0,
             request: 0,
             pending: None,
@@ -416,6 +416,32 @@ impl Driver {
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
         let program = compile::compile(report.unit.as_ref().unwrap());
+        self.execute(owner, program, alias)
+    }
+    /// Execute the identical checked program in a second explicitly owned Machine,
+    /// preserving its nominal stamps instead of inventing a compatible witness.
+    pub fn replay(
+        &mut self,
+        checked: &Self,
+        owner: &mut Owner,
+        alias: Value,
+    ) -> Result<Progress, Refusal> {
+        if self.pending.is_some() {
+            return Err(Refusal::Busy);
+        }
+        self.run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
+        self.execute(
+            owner,
+            checked.program.as_ref().unwrap().clone(),
+            Some(alias),
+        )
+    }
+    fn execute(
+        &mut self,
+        owner: &mut Owner,
+        program: Program,
+        alias: Option<Value>,
+    ) -> Result<Progress, Refusal> {
         let mut outcome = self.machine.run(&program);
         loop {
             match outcome {
@@ -514,11 +540,47 @@ impl Driver {
         let cleanup = owner.dispose()?;
         self.run = run;
         self.pending = None;
-        self.machine.abandon();
+        let _ = self.machine.abandon();
         *self = Self {
             run,
             ..Self::default()
         };
         Ok(cleanup)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn generation_counters_refuse_exhaustion_without_effects() {
+        let mut owner =
+            Owner::new(PathBuf::from("never-open"), Ownership::Session);
+        let mut driver = Driver {
+            run: u64::MAX,
+            ..Driver::default()
+        };
+        assert_eq!(
+            driver.start(&mut owner, "io.acquire ()", None).err(),
+            Some(Refusal::Exhausted)
+        );
+        assert!(owner.status().events.is_empty());
+        owner.session = u64::MAX;
+        assert_eq!(owner.dispose(), Err(Refusal::Exhausted));
+        assert_eq!(owner.status().cleanup, Cleanup::Open);
+        let mut owner =
+            Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
+        owner.grant_read(true);
+        let mut driver = Driver {
+            request: u64::MAX,
+            ..Driver::default()
+        };
+        assert_eq!(
+            driver
+                .start(&mut owner, "f = io.acquire ()\nio.read f", None)
+                .err(),
+            Some(Refusal::Exhausted)
+        );
+        assert_eq!(owner.status().events, [Event::Open]);
     }
 }

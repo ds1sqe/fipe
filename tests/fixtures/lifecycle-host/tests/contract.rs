@@ -186,14 +186,18 @@ fn physical_fifo_alias_close_refusal_and_stable_retirement() {
     let mut owner = owner(fixture.fifo(), Ownership::Session);
     let mut driver = Driver::default();
     fixture.pending(driver.start(&mut owner, READ, None).unwrap());
-    let alias = acquired(&mut Driver::default(), &mut owner);
+    let alias = owner.alias().unwrap();
     let copy = alias.clone();
     drop(copy);
     blocked(&owner);
     assert_eq!(owner.close(&alias), Ok(Cleanup::Pending));
     assert_eq!(owner.close(&alias), Ok(Cleanup::Pending));
     let mut second = Driver::default();
-    refused(second.start(&mut owner, READ, Some(alias.clone())).unwrap());
+    let refusal = second.replay(&driver, &mut owner, alias.clone()).unwrap();
+    let Progress::Done(Err(fault)) = refusal else {
+        panic!("checked close refusal");
+    };
+    assert_eq!(fault.reason, fipe::value::Reason::Host("Closed".into()));
     assert_eq!(owner.begin_read(&alias).err(), Some(Refusal::Closed));
     assert_eq!(count(&owner.status(), Event::Start), 1);
     let completion = fixture.complete();
@@ -320,9 +324,18 @@ fn read_error_and_injected_cleanup_failure_remain_separate() {
     let fixture = Fixture::new();
     // Linux read(2) on an opened directory returns a real IsADirectory error.
     let mut owner = owner(fixture.dir.clone(), Ownership::Session);
-    let alias = acquired(&mut Driver::default(), &mut owner);
+    let mut driver = Driver::default();
     owner.inject_cleanup_failure();
-    let completion = owner.begin_read(&alias).unwrap().finish();
+    let Progress::Pending(job) = driver.start(&mut owner, READ, None).unwrap()
+    else {
+        panic!("directory read");
+    };
+    let alias = owner.alias().unwrap();
+    let completion = job.finish();
+    assert!(matches!(
+        driver.deliver(&completion).unwrap(),
+        Outcome::Done(Err(_))
+    ));
     assert_eq!(completion.result, Err(io::ErrorKind::IsADirectory));
     owner.grant_read(false);
     assert_eq!(owner.close(&alias), Ok(Cleanup::Failed));
@@ -356,4 +369,71 @@ fn grant_before_open_and_owner_cleanup_after_revocation() {
     assert_eq!(owner.close(&alias), Ok(Cleanup::Closed));
     assert_eq!(count(&owner.status(), Event::Start), 0);
     assert_eq!(count(&owner.status(), Event::Released), 1);
+}
+
+#[test]
+fn cross_driver_completion_refuses_while_another_machine_waits() {
+    let mut first = Fixture::new();
+    let mut first_owner = owner(first.fifo(), Ownership::Session);
+    let mut first_driver = Driver::default();
+    first.pending(first_driver.start(&mut first_owner, READ, None).unwrap());
+    blocked(&first_owner);
+    let mut second = Fixture::new();
+    let mut second_owner = owner(second.fifo(), Ownership::Session);
+    let mut second_driver = Driver::default();
+    second.pending(second_driver.start(&mut second_owner, READ, None).unwrap());
+    blocked(&second_owner);
+    let first_completion = first.complete();
+    assert_eq!(
+        second_driver.deliver(&first_completion).err(),
+        Some(Refusal::Association)
+    );
+    assert_eq!(count(&first_owner.status(), Event::Published), 0);
+    success(&mut first_driver, &first_completion);
+    success(&mut second_driver, &second.complete());
+    first_owner.dispose().unwrap();
+    second_owner.dispose().unwrap();
+    retired(&first_owner.status());
+    retired(&second_owner.status());
+}
+#[test]
+fn borrowed_pending_disposal_returns_payload_explicitly() {
+    let mut fixture = Fixture::new();
+    let mut owner = owner(fixture.fifo(), Ownership::Borrowed);
+    let mut driver = Driver::default();
+    fixture.pending(driver.start(&mut owner, READ, None).unwrap());
+    blocked(&owner);
+    assert_eq!(driver.reset(&mut owner), Ok(Cleanup::Open));
+    assert_eq!(owner.take_borrowed().err().unwrap(), Refusal::Busy);
+    assert_eq!(count(&owner.status(), Event::Released), 0);
+    let completion = fixture.complete();
+    assert_eq!(
+        driver.deliver(&completion).err(),
+        Some(Refusal::Association)
+    );
+    assert_eq!(count(&owner.status(), Event::Released), 0);
+    let mut file = owner.take_borrowed().unwrap();
+    fixture.writer.as_mut().unwrap().write_all(b"def").unwrap();
+    let mut bytes = [0; 3];
+    std::io::Read::read_exact(&mut file, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"def");
+    drop(file);
+    assert_eq!(owner.status().cleanup, Cleanup::Closed);
+}
+#[test]
+fn dropping_all_aliases_and_language_state_keeps_owner_file() {
+    let fixture = Fixture::new();
+    let mut owner = owner(fixture.regular(), Ownership::Session);
+    let mut driver = Driver::default();
+    let alias = acquired(&mut driver, &mut owner);
+    drop(alias);
+    drop(driver);
+    assert_eq!(count(&owner.status(), Event::Released), 0);
+    let alias = owner.alias().unwrap();
+    assert_eq!(
+        owner.begin_read(&alias).unwrap().finish().result,
+        Ok(b"abc".to_vec())
+    );
+    owner.close(&alias).unwrap();
+    retired(&owner.status());
 }
