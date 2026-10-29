@@ -414,6 +414,7 @@ pub struct Driver {
     run: u64,
     request: u64,
     pending: Option<Association>,
+    replayed: bool,
 }
 impl Default for Driver {
     fn default() -> Self {
@@ -427,6 +428,7 @@ impl Default for Driver {
             run: 0,
             request: 0,
             pending: None,
+            replayed: false,
         }
     }
 }
@@ -441,6 +443,9 @@ impl Driver {
     ) -> Result<Progress, Refusal> {
         if self.pending.is_some() {
             return Err(Refusal::Busy);
+        }
+        if self.replayed {
+            return Err(Refusal::Profile);
         }
         let run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
         let mut session = self.session.clone();
@@ -464,8 +469,8 @@ impl Driver {
         self.run = run;
         self.execute(owner, program, alias)
     }
-    /// Execute the identical checked program in a second explicitly owned Machine,
-    /// preserving its nominal stamps instead of inventing a compatible witness.
+    /// Replay a first accepted cell in a fresh second Machine for the refusal
+    /// probe. Later cells/used targets return Profile; reset before source use.
     pub fn replay(
         &mut self,
         checked: &Self,
@@ -480,7 +485,11 @@ impl Driver {
             .as_ref()
             .ok_or(Refusal::Association)?
             .clone();
+        if self.program.is_some() || checked.session.lines().count() != 1 {
+            return Err(Refusal::Profile);
+        }
         self.run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
+        self.replayed = true;
         self.execute(owner, program, Some(alias))
     }
 

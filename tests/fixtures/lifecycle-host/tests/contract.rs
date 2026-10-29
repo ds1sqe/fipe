@@ -538,3 +538,44 @@ fn invalid_source_profile_and_empty_replay_preserve_checked_state() {
     owner.dispose().unwrap();
     retired(&owner.status());
 }
+
+#[test]
+fn stateful_replay_is_refused_without_poisoning_source_execution() {
+    let fixture = Fixture::new();
+    let mut owner = owner(fixture.regular(), Ownership::Session);
+    let mut checked = Driver::default();
+    let alias = acquired(&mut checked, &mut owner);
+    let mut replay = Driver::default();
+    assert!(matches!(
+        replay.replay(&checked, &mut owner, alias.clone()).unwrap(),
+        Progress::Done(Ok(_))
+    ));
+    assert_eq!(
+        replay.start(&mut owner, "1", None).err(),
+        Some(Refusal::Profile)
+    );
+    assert_eq!(
+        replay.replay(&checked, &mut owner, alias.clone()).err(),
+        Some(Refusal::Profile)
+    );
+    assert!(matches!(
+        checked.start(&mut owner, "7", None).unwrap(),
+        Progress::Done(Ok(Value::Int(7)))
+    ));
+    let mut target = Driver::default();
+    assert_eq!(
+        target.replay(&checked, &mut owner, alias.clone()).err(),
+        Some(Refusal::Profile)
+    );
+    assert!(matches!(
+        target.start(&mut owner, "3", None).unwrap(),
+        Progress::Done(Ok(Value::Int(3)))
+    ));
+    assert_eq!(count(&owner.status(), Event::Start), 0);
+    replay.reset(&mut owner).unwrap();
+    assert!(matches!(
+        replay.start(&mut owner, "4", None).unwrap(),
+        Progress::Done(Ok(Value::Int(4)))
+    ));
+    assert_eq!(owner.close(&alias), Ok(Cleanup::Closed));
+}
