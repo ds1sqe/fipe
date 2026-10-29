@@ -477,6 +477,7 @@ impl<'a> Infer<'a> {
                     Span::default(),
                     &mut Vec::new(),
                 );
+                let mut parameter_contracts = Vec::new();
                 if let Some((parameters, limits)) =
                     module.entries.iter().find_map(|entry| match entry {
                         Entry::Item(ast::Item {
@@ -503,6 +504,13 @@ impl<'a> Infer<'a> {
                     let scope = query
                         .scope(&name.origin)
                         .expect("named contract owner");
+                    for parameter in parameters {
+                        parameter_contracts.push((
+                            parameter.name.is_uppercase(),
+                            parameter.bound.map(|id| query.lower(&scope, id, &mut vars)),
+                            parameter.default.map(|id| query.lower(&scope, id, &mut vars)),
+                        ));
+                    }
                     for limit in limits {
                         if let ast::Limit::Member {
                             name: member, ty, ..
@@ -522,6 +530,9 @@ impl<'a> Infer<'a> {
                     }
                 }
                 let mut dependencies = Vec::new();
+                for (_, bound, default) in &parameter_contracts {
+                    dependencies.extend(bound.iter().chain(default).cloned());
+                }
                 for member in &members {
                     let _ = member.map(|ty| {
                         dependencies.push(ty.clone());
@@ -532,6 +543,7 @@ impl<'a> Infer<'a> {
                 named.push(Named {
                     module,
                     shape,
+                    parameters: parameter_contracts,
                     members,
                     predicates,
                 });
@@ -651,6 +663,10 @@ fn normalize_named(named: &mut Named) {
         }
     }
     let normalize = normalizer(&names, &origin);
+    for (_, bound, default) in &mut named.parameters {
+        *bound = bound.as_ref().map(&normalize);
+        *default = default.as_ref().map(&normalize);
+    }
     named.shape.ty = normalize(&named.shape.ty);
     named.shape.bases = named.shape.bases.iter().map(&normalize).collect();
     for constructor in &mut named.shape.constructors {

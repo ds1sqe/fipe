@@ -580,8 +580,9 @@ fn declared_resolver<'a>(
     declarations: &'a Declarations,
     home: &Origin,
     owner: Option<&str>,
+    files: &'a [(String, Module)],
 ) -> Resolver<'a> {
-    let mut resolver = Resolver::new(module, declarations, &[]);
+    let mut resolver = Resolver::new(module, declarations, files);
     resolver.namespace_roots = true;
     resolver.self_type = owner.map(String::from);
     if let Some(owner) = owner {
@@ -678,7 +679,16 @@ pub fn resolve_declared_source(
     declarations: &Declarations,
     home: &Origin,
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
-    let mut resolver = declared_resolver(module, declarations, home, None);
+    resolve_declared_source_in(module, declarations, home, &[])
+}
+
+pub(crate) fn resolve_declared_source_in(
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    files: &[(String, Module)],
+) -> (Resolved, Vec<(Span, Vec<Error>)>) {
+    let mut resolver = declared_resolver(module, declarations, home, None, files);
     let mut errors = Vec::new();
     for entry in &module.entries {
         let before = resolver.errors.len();
@@ -761,7 +771,19 @@ pub(crate) fn resolve_declared_expression(
     spots: &[(String, Span)],
     owner: Option<&str>,
 ) -> (Resolved, Vec<Error>) {
-    let mut resolver = declared_resolver(module, declarations, home, owner);
+    resolve_declared_expression_in(module, declarations, home, value, spots, owner, &[])
+}
+
+pub(crate) fn resolve_declared_expression_in(
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    value: ExprId,
+    spots: &[(String, Span)],
+    owner: Option<&str>,
+    files: &[(String, Module)],
+) -> (Resolved, Vec<Error>) {
+    let mut resolver = declared_resolver(module, declarations, home, owner, files);
     let scope = spots
         .iter()
         .map(|(name, site)| (name.clone(), Target::Local { site: *site }))

@@ -25,6 +25,7 @@ pub(crate) mod files;
 mod groups;
 mod hidden;
 mod index;
+pub(crate) mod interface;
 mod lower;
 mod outcome;
 mod record;

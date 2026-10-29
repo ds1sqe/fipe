@@ -1,5 +1,9 @@
 //! Immutable source Host-contract capture. This is metadata, not admission proof.
 
+mod interface;
+pub use interface::{Bound, Error, Interface, Limits};
+pub(crate) use interface::Meter;
+
 use crate::{
     ast, ir,
     resolve::Origin,
@@ -45,6 +49,8 @@ pub struct Named {
     /// Original arena for parsed field defaults in shape.
     pub module: Rc<ast::Module>,
     pub shape: typed::Shape,
+    /// Source parameter kind, bound and omitted-argument default, in binder order.
+    pub parameters: Vec<(bool, Option<Type>, Option<Type>)>,
     pub members: Vec<crate::types::Obligation>,
     pub predicates: Vec<SourceExpression>,
 }
