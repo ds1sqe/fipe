@@ -7,14 +7,18 @@ pub const SOURCES: &[Source<'static>] = &[
         text: "pub use self.codec",
         dependencies: &["std.codec"],
     },
-    Source {
-        name: "std.codec",
-        text: "pub use self.json",
-        dependencies: &["std.codec.json"],
-    },
-    Source {
-        name: "std.codec.json",
-        text: include_str!("../../library/std/codec/json.fipe"),
-        dependencies: &[],
-    },
+    CODEC,
+    JSON,
 ];
+
+pub(super) const CODEC: Source<'static> = Source {
+    name: "std.codec",
+    text: "pub use self.json",
+    dependencies: &["std.codec.json"],
+};
+
+pub(super) const JSON: Source<'static> = Source {
+    name: "std.codec.json",
+    text: include_str!("../../library/std/codec/json.fipe"),
+    dependencies: &[],
+};

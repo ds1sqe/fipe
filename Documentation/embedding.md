@@ -428,3 +428,47 @@ the existing fallible `utf8` boundary. These functions require no provider calls
 Trim splits once into scalar strings, folds bounds, then takes, drops and joins;
 it allocates intermediate collections and uses the existing VM fuel budget.
 This is no zero-copy, allocator ceiling, throughput, or hardware-fit guarantee.
+
+## Combined path-and-JSON source profile
+
+`fipe::library::SOURCES` supplies one canonical source each for `std`, `std.path`,
+`std.codec` and `std.codec.json`. Its `std` facade explicitly exports both path
+and codec; codec exports json. This selected path-and-JSON profile does not claim
+to contain every portable module. Prepare it from memory:
+
+```rust
+use fipe::{decl::Declarations, library::{self, Limits, SOURCES}};
+
+let modules = library::prepare(
+    SOURCES,
+    &["std"],
+    &Declarations::new(),
+    Limits {
+        modules: SOURCES.len(),
+        source_bytes: SOURCES.iter().map(|source| source.text.len()).sum(),
+    },
+)?;
+# Ok::<(), library::Error>(())
+```
+
+Check ordinary source importing `std.path` and `std.codec.json` against `modules`
+and run its compiled program. The focused `library_bootstrap` integration test
+parses a nested escaped-Unicode record, normalizes and joins its path, converts
+`9007199254740993` exactly, and emits
+`{"path":"reports/résumé.json","count":9007199254740994}` without a Host request.
+Its application converter explicitly adds `Field("entry"), Field("count")`
+context and distinguishes missing fields from wrong types. Callback conversion
+policy remains application code.
+
+The independent `path::SOURCES` and `json::SOURCES` bundles keep their separate
+closures. Choose one profile; concatenating those two bundles refuses their
+conflicting `std` identities. Aliases and reexports preserve the original Path
+and Value identities. No OS adapter, provider, filesystem, network or C ABI is
+required. Path operations remain lexical and grant no confinement or permission.
+
+Registration checks the same parsed source bytes; it accepts no separately
+supplied `.fipei` and makes no stale-interface or authority claim. Selected source
+bytes, package contents and final linked-image contents are separate properties:
+the package contains all shipped assets even when a consumer selects path only.
+Hosted release-image measurements and bare-target compilation do not establish
+an allocator ceiling, hardware execution or production throughput.

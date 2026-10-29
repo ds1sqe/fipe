@@ -30,6 +30,25 @@ pub struct Source<'a> {
     pub dependencies: &'a [&'a str],
 }
 
+/// The shipped path-and-JSON profile: `std`, `std.path`, `std.codec` and
+/// `std.codec.json`. This is not a bundle of every portable module.
+///
+/// Prepare the `std` root with [`prepare`]. The independent [`path::SOURCES`]
+/// and [`json::SOURCES`] profiles remain available; do not concatenate them,
+/// because each supplies its own `std` facade. Preparation performs no I/O or
+/// initialization, and correspondence derives from the same parsed sources,
+/// without a separately supplied `.fipei` interface.
+pub const SOURCES: &[Source<'static>] = &[
+    Source {
+        name: "std",
+        text: "pub use self.path\npub use self.codec",
+        dependencies: &["std.path", "std.codec"],
+    },
+    path::PATH,
+    json::CODEC,
+    json::JSON,
+];
+
 /// Inclusive bounds on the unique selected closure, charged before parsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
