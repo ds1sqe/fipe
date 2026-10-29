@@ -413,8 +413,51 @@ fn provider_calls_are_associated_with_the_actual_compiled_body() {
 
 #[test]
 fn concrete_row_context_keeps_receiver_and_bindings() {
-    let declarations = host("pub type resource Rd<T>\npub first: Rd<Integer>\npub second: Rd<Integer>\nimpl Rd<a>: Eq { eq: Self -> (self: Self) -> Bool }");
-    let program = program(&declarations, "host.first == host.second");
+    let declarations = host("pub type Probe where self.inspect: Integer\npub type resource Rd<T>\npub first: Rd<Integer>\nimpl Rd<a>: Probe { inspect: (self: Self) -> Integer }");
+    let module = parse(lex(
+        "g: host.Probe -> Integer = x => x.inspect\ng host.first",
+    ))
+    .unwrap();
+    let unit =
+        check::check(&module, &declarations, &[], check::Options::default())
+            .unwrap();
+    let initial = compile::compile(&unit);
+    // Specialize a checked IR fixture to exercise the compiler's concrete row path.
+    {
+        let mut tables = initial.tables.borrow_mut();
+        let rd = tables
+            .meanings
+            .iter()
+            .position(|meaning| meaning.label == "Rd")
+            .unwrap();
+        let integer = tables
+            .meanings
+            .iter()
+            .position(|meaning| meaning.label == "Integer")
+            .unwrap();
+        let receivers: Vec<_> = tables
+            .nodes
+            .iter()
+            .filter_map(|node| match node.kind {
+                fipe::ir::Kind::Dispatch {
+                    member,
+                    receiver: fipe::ir::Receiver::Value(value),
+                } if tables.dispatch[member].label == "inspect" => Some(value),
+                _ => None,
+            })
+            .collect();
+        assert!(!receivers.is_empty());
+        for receiver in receivers {
+            tables.nodes[receiver].ty = fipe::ir::Type::Meaning {
+                index: rd,
+                arguments: vec![fipe::ir::Type::Meaning {
+                    index: integer,
+                    arguments: vec![],
+                }],
+            };
+        }
+    }
+    let program = compile::compile(&unit);
     let requirements = capture(&program);
     let rows: Vec<_> = (0..program.bodies.len())
         .flat_map(|body| requirements.body_operations(body).unwrap())
