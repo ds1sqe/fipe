@@ -484,64 +484,138 @@ fn withdrawal_prunes_row_contexts_before_slots_are_reused() {
     let declarations = host("pub echo: a -> a\npub type resource Rd<T>\npub first: Rd<()>\nimpl Rd<a>: Show { show: (self: Self) -> String }\npub type resource Other<T>\npub second: Other<()>\nimpl Other<a>: Show { show: (self: Self) -> String }");
     let mut session = Session::new(declarations);
     let mut machine = fipe::vm::Machine::new(None);
-    let Outcome::Done(prefix) = session.line("kept = x => host.echo x") else { panic!() };
+    let Outcome::Done(prefix) = session.line("kept = x => host.echo x") else {
+        panic!()
+    };
     let prefix = compile::compile(prefix.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&prefix), Outcome::Done(Ok(_))));
-    let Outcome::Done(line) = session.line("x = host.first\nshow [x]") else { panic!() };
+    let Outcome::Done(line) = session.line("x = host.first\nshow [x]") else {
+        panic!()
+    };
     let failed = compile::compile(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&failed), Outcome::Request(_)));
-    assert!(matches!(machine.reply(&failed, fipe::embed::Reply::Value(Err("provider refusal".into()))), Outcome::Done(Err(_))));
-    let before = machine.program().unwrap().host_contracts.as_ref().unwrap().clone();
+    assert!(matches!(
+        machine.reply(
+            &failed,
+            fipe::embed::Reply::Value(Err("provider refusal".into()))
+        ),
+        Outcome::Done(Err(_))
+    ));
+    let before = machine
+        .program()
+        .unwrap()
+        .host_contracts
+        .as_ref()
+        .unwrap()
+        .clone();
     let old_bodies = machine.program().unwrap().bodies.len();
     assert!(!before.rows().is_empty());
     let withdrawn = session.withdraw(line.accepted.unwrap()).unwrap();
     machine.withdraw(&withdrawn);
-    let row_context = |op: &Operation| matches!(op, Operation::SelectedRow { .. } | Operation::DynamicRow { .. } | Operation::WalkedRow { .. } | Operation::ReceiverAdapter { .. });
+    let row_context = |op: &Operation| {
+        matches!(
+            op,
+            Operation::SelectedRow { .. }
+                | Operation::DynamicRow { .. }
+                | Operation::WalkedRow { .. }
+                | Operation::ReceiverAdapter { .. }
+        )
+    };
     let after = capture(machine.program().unwrap());
     assert!(after.rows().is_empty());
-    assert!(!before.rows().is_empty(), "issued snapshot remains immutable");
+    assert!(
+        !before.rows().is_empty(),
+        "issued snapshot remains immutable"
+    );
     for body in 0..old_bodies {
-        let expected: Vec<_> = before.body_operations(body).unwrap().iter().filter(|op| !row_context(&op.operation)).cloned().collect();
+        let expected: Vec<_> = before
+            .body_operations(body)
+            .unwrap()
+            .iter()
+            .filter(|op| !row_context(&op.operation))
+            .cloned()
+            .collect();
         assert_eq!(after.body_operations(body).unwrap(), expected);
         for usage in after.body_uses(body).unwrap() {
             assert!(expected.iter().any(|op| op.usage == *usage));
         }
     }
-    let Outcome::Done(line) = session.line("42") else { panic!() };
+    let Outcome::Done(line) = session.line("42") else {
+        panic!()
+    };
     let pure = compile::compile(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&pure), Outcome::Done(Ok(_))));
     assert!(capture(machine.program().unwrap()).rows().is_empty());
-    let Outcome::Done(line) = session.line("y = host.second\nshow [y]") else { panic!() };
+    let Outcome::Done(line) = session.line("y = host.second\nshow [y]") else {
+        panic!()
+    };
     let reused = compile::compile(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&reused), Outcome::Request(_)));
-    assert!(matches!(machine.reply(&reused, fipe::embed::Reply::Value(Err("second refusal".into()))), Outcome::Done(Err(_))));
+    assert!(matches!(
+        machine.reply(
+            &reused,
+            fipe::embed::Reply::Value(Err("second refusal".into()))
+        ),
+        Outcome::Done(Err(_))
+    ));
     let joined = machine.program().unwrap();
     let requirements = capture(joined);
     assert!(!requirements.rows().is_empty());
     for body in 0..old_bodies {
-        assert!(requirements.body_operations(body).unwrap().iter().all(|op| !row_context(&op.operation)));
+        assert!(requirements
+            .body_operations(body)
+            .unwrap()
+            .iter()
+            .all(|op| !row_context(&op.operation)));
     }
     for row in requirements.rows() {
-        assert!(joined.tables.borrow().dispatch.get(row.dispatch).and_then(|d| d.rows.get(row.row)).is_some());
-        let source = &requirements.sources()[requirements.uses()[row.usage].source];
-        assert!(!matches!(&source.member.owner, Some(Type::Named { name, .. }) if name.name == "Rd"));
+        assert!(joined
+            .tables
+            .borrow()
+            .dispatch
+            .get(row.dispatch)
+            .and_then(|d| d.rows.get(row.row))
+            .is_some());
+        let source =
+            &requirements.sources()[requirements.uses()[row.usage].source];
+        assert!(
+            !matches!(&source.member.owner, Some(Type::Named { name, .. }) if name.name == "Rd")
+        );
     }
-    assert!(requirements.sources().iter().any(|s| s.member.name == "echo"), "retained prefix provenance");
+    assert!(
+        requirements
+            .sources()
+            .iter()
+            .any(|s| s.member.name == "echo"),
+        "retained prefix provenance"
+    );
 }
 
 #[test]
 fn written_annotation_retains_constraints_labels_and_parsed_defaults() {
     let declarations = host("pub keep: Eq a => (seed: a) -> (copy: a = seed) -> a = seed copy => copy\npub unused: (value: Integer = missing) -> Integer = value => value");
-    for text in ["host.keep 7", "use host.keep as alias\nalias 7", "(host.keep 7, host.keep \"s\")"] {
+    for text in [
+        "host.keep 7",
+        "use host.keep as alias\nalias 7",
+        "(host.keep 7, host.keep \"s\")",
+    ] {
         let program = program(&declarations, text);
         let original = source(capture(&program), "keep");
         assert!(!original.member.provider);
         assert_eq!(original.scheme.variables, [Var(0)]);
         assert!(!original.scheme.obligations.is_empty());
-        assert_eq!(original.places[0].place, fipe::typed::Place::Parameter(Some("seed".into())));
-        assert_eq!(original.places[1].place, fipe::typed::Place::Parameter(Some("copy".into())));
+        assert_eq!(
+            original.places[0].place,
+            fipe::typed::Place::Parameter(Some("seed".into()))
+        );
+        assert_eq!(
+            original.places[1].place,
+            fipe::typed::Place::Parameter(Some("copy".into()))
+        );
         let default = original.places[1].default.as_ref().unwrap();
-        assert!(matches!(&default.module.expr(default.value).unwrap().kind, ExprKind::Name(name) if name.segments == ["seed"]));
+        assert!(
+            matches!(&default.module.expr(default.value).unwrap().kind, ExprKind::Name(name) if name.segments == ["seed"])
+        );
         assert!(original.body.is_some());
     }
 }
@@ -549,19 +623,43 @@ fn written_annotation_retains_constraints_labels_and_parsed_defaults() {
 #[test]
 fn written_members_keep_symbolic_owner_claim_receiver_and_default() {
     let declarations = host("pub type Cell<T>: Show { pub value: T }\nimpl Cell<a>: Show { show: (self: Self) -> String = self => \"cell\" }\nimpl Cell<a> { pub pick: (self: Self) -> (copy: a = self.value) -> a = self copy => copy, pub via: (self: Self) -> a = self => self.pick }\npub get: Cell<a> -> a = x => x.via");
-    for text in ["(host.Cell 7).pick", "host.get (host.Cell 7)", "(host.Cell \"s\").pick", "show [host.Cell 7]"] {
+    for text in [
+        "(host.Cell 7).pick",
+        "host.get (host.Cell 7)",
+        "(host.Cell \"s\").pick",
+        "show [host.Cell 7]",
+    ] {
         let program = program(&declarations, text);
         let requirements = capture(&program);
-        let name = if text.starts_with("show") { "show" } else { "pick" };
-        let originals: Vec<_> = requirements.sources().iter().map(|s| &**s)
-            .chain(requirements.checked_expressions().iter().flat_map(|e| e.typed.host_uses.values().map(|u| &*u.source)))
-            .filter(|s| s.member.name == name).collect();
-        assert!(!originals.is_empty(), "{name}: checked same-owner path retained");
+        let name = if text.starts_with("show") {
+            "show"
+        } else {
+            "pick"
+        };
+        let originals: Vec<_> =
+            requirements
+                .sources()
+                .iter()
+                .map(|s| &**s)
+                .chain(requirements.checked_expressions().iter().flat_map(
+                    |e| e.typed.host_uses.values().map(|u| &*u.source),
+                ))
+                .filter(|s| s.member.name == name)
+                .collect();
+        assert!(
+            !originals.is_empty(),
+            "{name}: checked same-owner path retained"
+        );
         for original in originals {
             assert!(!original.member.provider);
-            assert!(matches!(&original.member.owner, Some(Type::Named { name, arguments }) if name.name == "Cell" && name.origin == Origin::Host("host".into()) && arguments == &[Type::Var(Var(0))]));
+            assert!(
+                matches!(&original.member.owner, Some(Type::Named { name, arguments }) if name.name == "Cell" && name.origin == Origin::Host("host".into()) && arguments == &[Type::Var(Var(0))])
+            );
             assert_eq!(original.self_spot, Some(0));
-            assert_eq!(original.places[0].place, fipe::typed::Place::Parameter(Some("self".into())));
+            assert_eq!(
+                original.places[0].place,
+                fipe::typed::Place::Parameter(Some("self".into()))
+            );
             if name == "show" {
                 assert!(original.member.claim.is_some());
             } else {
@@ -574,17 +672,32 @@ fn written_members_keep_symbolic_owner_claim_receiver_and_default() {
 }
 
 #[test]
-fn annotation_only_named_constraint_and_unused_default_survive_written_capture() {
+fn annotation_only_named_constraint_and_unused_default_survive_written_capture()
+{
     let declarations = host("pub type Mark where self.mark: Integer\npub type V { pub mark: Integer }\npub keep: Mark a => (seed: a) -> (copy: a = seed) -> a = seed copy => copy\npub unused: (value: Integer = missing) -> Integer = value => value\npub call: V -> V = x => keep x");
-    let program = program(&declarations, "(host.keep (host.V 1), host.call (host.V 2), host.unused 4)");
+    let program = program(
+        &declarations,
+        "(host.keep (host.V 1), host.call (host.V 2), host.unused 4)",
+    );
     let requirements = capture(&program);
     let original = source(requirements, "keep");
     assert!(!original.scheme.obligations.is_empty());
     assert!(original.named.iter().any(|n| matches!(&n.shape.ty, Type::Named { name, .. } if name.name == "Mark") && !n.members.is_empty()));
     let unused = source(requirements, "unused");
     let default = unused.places[0].default.as_ref().unwrap();
-    assert!(matches!(&default.module.expr(default.value).unwrap().kind, ExprKind::Name(name) if name.segments == ["missing"]));
-    assert!(requirements.checked_expressions().iter().any(|e| e.typed.host_uses.values().any(|u| u.source.member.name == "keep" && !u.source.scheme.obligations.is_empty() && u.source.places[1].default.is_some())), "same-owner original annotation");
+    assert!(
+        matches!(&default.module.expr(default.value).unwrap().kind, ExprKind::Name(name) if name.segments == ["missing"])
+    );
+    assert!(
+        requirements.checked_expressions().iter().any(|e| e
+            .typed
+            .host_uses
+            .values()
+            .any(|u| u.source.member.name == "keep"
+                && !u.source.scheme.obligations.is_empty()
+                && u.source.places[1].default.is_some())),
+        "same-owner original annotation"
+    );
 }
 
 #[test]
@@ -592,16 +705,31 @@ fn withdrawal_preserves_live_prefix_row_contexts() {
     let declarations = host("pub type resource Rd<T>\npub first: Rd<()>\nimpl Rd<a>: Show { show: (self: Self) -> String }\npub second: Integer");
     let mut session = Session::new(declarations);
     let mut machine = fipe::vm::Machine::new(None);
-    let Outcome::Done(line) = session.line("kept = _ => show [host.first]") else { panic!() };
+    let Outcome::Done(line) = session.line("kept = _ => show [host.first]")
+    else {
+        panic!()
+    };
     let prefix = compile::compile(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&prefix), Outcome::Done(Ok(_))));
-    let before = machine.program().unwrap().host_contracts.as_ref().unwrap().clone();
+    let before = machine
+        .program()
+        .unwrap()
+        .host_contracts
+        .as_ref()
+        .unwrap()
+        .clone();
     assert!(!before.rows().is_empty());
     let prefix_bodies = machine.program().unwrap().bodies.len();
-    let Outcome::Done(line) = session.line("host.second") else { panic!() };
+    let Outcome::Done(line) = session.line("host.second") else {
+        panic!()
+    };
     let failed = compile::compile(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&failed), Outcome::Request(_)));
-    assert!(matches!(machine.reply(&failed, fipe::embed::Reply::Value(Err("refusal".into()))), Outcome::Done(Err(_))));
+    assert!(matches!(
+        machine
+            .reply(&failed, fipe::embed::Reply::Value(Err("refusal".into()))),
+        Outcome::Done(Err(_))
+    ));
     let withdrawn = session.withdraw(line.accepted.unwrap()).unwrap();
     machine.withdraw(&withdrawn);
     let after = capture(machine.program().unwrap());
@@ -612,15 +740,25 @@ fn withdrawal_preserves_live_prefix_row_contexts() {
     }
 }
 
-
 #[test]
 fn written_returned_function_keeps_raw_head_boundary() {
-    let declarations = host("pub factory: (seed: a) -> (copy: a) -> a = seed => { copy => copy }");
+    let declarations = host(
+        "pub factory: (seed: a) -> (copy: a) -> a = seed => { copy => copy }",
+    );
     let program = program(&declarations, "host.factory 7");
     let original = source(capture(&program), "factory");
     assert_eq!(original.places.len(), 1);
-    assert_eq!(original.places[0].place, fipe::typed::Place::Parameter(Some("seed".into())));
-    assert_eq!(original.scheme.ty, Type::function(Type::Var(Var(0)), Type::function(Type::Var(Var(0)), Type::Var(Var(0)))));
+    assert_eq!(
+        original.places[0].place,
+        fipe::typed::Place::Parameter(Some("seed".into()))
+    );
+    assert_eq!(
+        original.scheme.ty,
+        Type::function(
+            Type::Var(Var(0)),
+            Type::function(Type::Var(Var(0)), Type::Var(Var(0)))
+        )
+    );
 }
 
 #[test]
@@ -630,8 +768,13 @@ fn unannotated_written_member_shares_inferred_owner_binders() {
     let original = source(capture(&program), "raw");
     assert_eq!(original.scheme.variables, [Var(0)]);
     let owner = original.member.owner.as_ref().unwrap();
-    assert!(matches!(owner, Type::Named { arguments, .. } if arguments == &[Type::Var(Var(0))]));
-    assert_eq!(original.scheme.ty, Type::function(owner.clone(), Type::Var(Var(0))));
+    assert!(
+        matches!(owner, Type::Named { arguments, .. } if arguments == &[Type::Var(Var(0))])
+    );
+    assert_eq!(
+        original.scheme.ty,
+        Type::function(owner.clone(), Type::Var(Var(0)))
+    );
     assert_eq!(original.places.len(), 1);
     assert_eq!(&original.places[0].ty, owner);
     assert_eq!(original.self_spot, Some(0));

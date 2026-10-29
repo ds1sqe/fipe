@@ -414,7 +414,9 @@ impl Requirements {
                 ..row.clone()
             });
         }
-        result.row_identities.extend(incoming.row_identities.clone());
+        result
+            .row_identities
+            .extend(incoming.row_identities.clone());
         result.checked.extend(incoming.checked.iter().cloned());
         result.retain_rows(tables);
         Some(Rc::new(result))
@@ -425,14 +427,19 @@ impl Requirements {
             tables.dispatch.get(dispatch).and_then(|d| d.rows.get(row))
                 == Some(identity)
         });
-        let live = |dispatch, row| self.row_identities.contains_key(&(dispatch, row));
+        let live =
+            |dispatch, row| self.row_identities.contains_key(&(dispatch, row));
         self.rows.retain(|row| live(row.dispatch, row.row));
-        for (operations, uses) in self.operations.iter_mut().zip(&mut self.bodies) {
+        for (operations, uses) in
+            self.operations.iter_mut().zip(&mut self.bodies)
+        {
             operations.retain(|record| match record.operation {
                 Operation::SelectedRow { dispatch, row, .. }
                 | Operation::DynamicRow { dispatch, row, .. }
                 | Operation::WalkedRow { dispatch, row, .. }
-                | Operation::ReceiverAdapter { dispatch, row } => live(dispatch, row),
+                | Operation::ReceiverAdapter { dispatch, row } => {
+                    live(dispatch, row)
+                }
                 Operation::Source { .. } | Operation::Call { .. } => true,
             });
             uses.clear();

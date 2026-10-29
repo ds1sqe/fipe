@@ -75,33 +75,59 @@ impl Infer<'_> {
             let original = match self.state.status[index].clone() {
                 Status::Done(member) => Some(*member),
                 Status::Pending | Status::Typing
-                    if self.declared_item_annotation(site).is_some() => Some(super::Generalized {
+                    if self.declared_item_annotation(site).is_some() =>
+                {
+                    Some(super::Generalized {
                         scheme: Scheme::mono(self.items[index].ty.clone()),
-                        owner: self.groups[self.items[index].group].self_type.clone(),
-                    }),
+                        owner: self.groups[self.items[index].group]
+                            .self_type
+                            .clone(),
+                    })
+                }
                 _ => None,
             };
             if let Some(member) = original.filter(|_| self.capture_contracts) {
-                let value = self.module.entries.iter().find_map(|entry| match entry {
-                    crate::ast::Entry::Line(id) => match self.module.expressions[id.0].kind {
-                        crate::ast::ExprKind::Bind { pattern, value, .. }
-                            if self.module.patterns[pattern.0].span == site => Some(value),
-                        _ => None,
-                    },
-                    crate::ast::Entry::Item(crate::ast::Item { kind: crate::ast::ItemKind::Impl { members, .. }, .. }) =>
-                        members.iter().find_map(|entry| match entry {
-                            crate::ast::ImplMember::Named { name, value, .. } if name.span == site => *value,
+                let value =
+                    self.module.entries.iter().find_map(|entry| match entry {
+                        crate::ast::Entry::Line(id) => {
+                            match self.module.expressions[id.0].kind {
+                                crate::ast::ExprKind::Bind {
+                                    pattern,
+                                    value,
+                                    ..
+                                } if self.module.patterns[pattern.0].span
+                                    == site =>
+                                {
+                                    Some(value)
+                                }
+                                _ => None,
+                            }
+                        }
+                        crate::ast::Entry::Item(crate::ast::Item {
+                            kind: crate::ast::ItemKind::Impl { members, .. },
+                            ..
+                        }) => members.iter().find_map(|entry| match entry {
+                            crate::ast::ImplMember::Named {
+                                name,
+                                value,
+                                ..
+                            } if name.span == site => *value,
                             _ => None,
                         }),
-                    _ => None,
-                });
+                        _ => None,
+                    });
                 let name = match &self.items[index].key {
-                    super::Key::Binding(name) | super::Key::Member(_, name)
+                    super::Key::Binding(name)
+                    | super::Key::Member(_, name)
                     | super::Key::Constructor(name) => name.clone(),
                 };
                 if let Some(value) = value {
                     callee.source_contract = self.original_written(
-                        &home, &name, site, value, &member.scheme.rehome(&home),
+                        &home,
+                        &name,
+                        site,
+                        value,
+                        &member.scheme.rehome(&home),
                         member.owner.as_ref().map(|ty| ty.rehome(&home)),
                     );
                 }

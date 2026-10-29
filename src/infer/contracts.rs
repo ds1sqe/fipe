@@ -159,17 +159,31 @@ impl<'a> Infer<'a> {
         let module = self.contract_module(origin);
         let declaration = module.entries.iter().find_map(|entry| match entry {
             Entry::Line(id) => match &module.expressions[id.0].kind {
-                ast::ExprKind::Bind { pattern, annotation, .. }
-                    if module.patterns[pattern.0].span == site =>
-                    Some((*annotation, None)),
+                ast::ExprKind::Bind {
+                    pattern,
+                    annotation,
+                    ..
+                } if module.patterns[pattern.0].span == site => {
+                    Some((*annotation, None))
+                }
                 _ => None,
             },
-            Entry::Item(ast::Item { kind: ItemKind::Impl { target, claim, members }, .. }) =>
-                members.iter().find_map(|entry| match entry {
-                    ast::ImplMember::Named { name, annotation, .. } if name.span == site =>
-                        Some((*annotation, Some((*target, *claim)))),
-                    _ => None,
-                }),
+            Entry::Item(ast::Item {
+                kind:
+                    ItemKind::Impl {
+                        target,
+                        claim,
+                        members,
+                    },
+                ..
+            }) => members.iter().find_map(|entry| match entry {
+                ast::ImplMember::Named {
+                    name, annotation, ..
+                } if name.span == site => {
+                    Some((*annotation, Some((*target, *claim))))
+                }
+                _ => None,
+            }),
             _ => None,
         });
         let cache = self.file_cache.documentation_fork();
@@ -179,7 +193,8 @@ impl<'a> Infer<'a> {
             query.state.subst = crate::types::Subst::default();
             let mut vars = Vars::new(SelfKind::None);
             let scope = query.scope(origin).expect("checked written owner");
-            let (annotation, implementation) = declaration.unwrap_or((None, None));
+            let (annotation, implementation) =
+                declaration.unwrap_or((None, None));
             let symbolic_owner = implementation.map(|(target, _)| {
                 let owner = query.lower(&scope, target, &mut vars);
                 vars.self_kind = SelfKind::Type(owner.clone());
@@ -190,34 +205,61 @@ impl<'a> Infer<'a> {
             } else {
                 owner.or_else(|| symbolic_owner.clone())
             };
-            let claim = implementation.and_then(|(_, claim)| claim)
-                .map(|claim| {
+            let claim =
+                implementation.and_then(|(_, claim)| claim).map(|claim| {
                     let claim = query.lower(&scope, claim, &mut vars);
                     match (&symbolic_owner, &owner) {
-                        (Some(Type::Named { arguments: symbolic, .. }), Some(Type::Named { arguments, .. })) => {
-                            let bindings: Vec<_> = symbolic.iter().zip(arguments).filter_map(|(symbolic, argument)| match symbolic {
-                                Type::Var(var) => Some((*var, argument.clone())),
-                                _ => None,
-                            }).collect();
+                        (
+                            Some(Type::Named {
+                                arguments: symbolic,
+                                ..
+                            }),
+                            Some(Type::Named { arguments, .. }),
+                        ) => {
+                            let bindings: Vec<_> = symbolic
+                                .iter()
+                                .zip(arguments)
+                                .filter_map(|(symbolic, argument)| {
+                                    match symbolic {
+                                        Type::Var(var) => {
+                                            Some((*var, argument.clone()))
+                                        }
+                                        _ => None,
+                                    }
+                                })
+                                .collect();
                             crate::types::replace(&claim, &bindings)
                         }
                         _ => claim,
                     }
                 });
             let heads = match &module.expressions[value.0].kind {
-                ast::ExprKind::Arms(arms) => Some(super::arms::heads_in(&module, arms)),
+                ast::ExprKind::Arms(arms) => {
+                    Some(super::arms::heads_in(&module, arms))
+                }
                 _ => None,
             };
             let (scheme, names, callee) = if let Some(annotation) = annotation {
-                let (slots, result, _) = query.signature(&scope, annotation, &mut vars);
-                let mut scheme = Scheme::mono(slots.iter().rev().fold(result, |result, slot| {
-                    Type::function(slot.ty.clone(), result)
-                }));
+                let (slots, result, _) =
+                    query.signature(&scope, annotation, &mut vars);
+                let mut scheme = Scheme::mono(
+                    slots.iter().rev().fold(result, |result, slot| {
+                        Type::function(slot.ty.clone(), result)
+                    }),
+                );
                 scheme.obligations.clone_from(&vars.obligations);
-                let names = vars.names.iter().map(|(_, ty)| ty.clone()).collect();
-                let mut callee = query.with_heads(scheme.ty.clone(), heads.as_deref());
-                query.overlay_declared_signature(&mut callee, &module, annotation,
-                    origin, (name, site), site);
+                let names =
+                    vars.names.iter().map(|(_, ty)| ty.clone()).collect();
+                let mut callee =
+                    query.with_heads(scheme.ty.clone(), heads.as_deref());
+                query.overlay_declared_signature(
+                    &mut callee,
+                    &module,
+                    annotation,
+                    origin,
+                    (name, site),
+                    site,
+                );
                 (scheme, names, callee)
             } else {
                 let mut names = match &owner {
@@ -226,26 +268,53 @@ impl<'a> Infer<'a> {
                 };
                 for variable in &scheme.variables {
                     let ty = Type::Var(*variable);
-                    if !names.contains(&ty) { names.push(ty); }
+                    if !names.contains(&ty) {
+                        names.push(ty);
+                    }
                 }
-                let callee = query.with_heads(scheme.ty.clone(), heads.as_deref());
+                let callee =
+                    query.with_heads(scheme.ty.clone(), heads.as_deref());
                 (scheme.clone(), names, callee)
             };
-            let places = callee.spots.as_deref().unwrap_or(&[]).iter().map(|slot| Place {
-                place: slot.place_kind.clone(),
-                ty: slot.ty.clone(),
-                default: slot.value.map(|value| SourceExpression {
-                    origin: origin.clone(), module: Rc::clone(&module), value,
-                }),
-            }).collect();
-            (scheme, names, places, callee.self_slot, owner, claim, query.state.errors)
+            let places = callee
+                .spots
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(|slot| Place {
+                    place: slot.place_kind.clone(),
+                    ty: slot.ty.clone(),
+                    default: slot.value.map(|value| SourceExpression {
+                        origin: origin.clone(),
+                        module: Rc::clone(&module),
+                        value,
+                    }),
+                })
+                .collect();
+            (
+                scheme,
+                names,
+                places,
+                callee.self_slot,
+                owner,
+                claim,
+                query.state.errors,
+            )
         };
         self.state.errors.extend(errors);
         let member = Member {
-            origin: origin.clone(), owner, name: name.into(), declaration: site,
-            claim, provider: false,
+            origin: origin.clone(),
+            owner,
+            name: name.into(),
+            declaration: site,
+            claim,
+            provider: false,
         };
-        let body = Some(SourceExpression { origin: origin.clone(), module, value });
+        let body = Some(SourceExpression {
+            origin: origin.clone(),
+            module,
+            value,
+        });
         let contract = self.finish_source_contract(
             member, scheme, names, places, self_spot, body,
         );
