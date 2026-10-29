@@ -11,7 +11,7 @@ use fipe::{
 
 fn fixture(source: &str) -> Result<fipe::ast::Module, Vec<fipe::parse::Error>> {
     let source = format!(
-        "vector: Items<a> c => c -> Vec<a> = xs => {{ seed: Vec<a> = []; xs | fold seed (ys x => ys ++ [x]) }}\n{source}"
+        "vector: Items<a> c => c -> Vec<a> = xs => {{\nseed: Vec<a> = []\nxs | fold seed (ys x => ys ++ [x])\n}}\n{source}"
     );
     let formatted = fipe::format::format(&source)
         .unwrap_or_else(|e| panic!("{source}: {e}"));
@@ -98,7 +98,7 @@ e: dict.Dict<Key, Integer> = dict.empty (limits.Limits 1 1000)
 a = unwrap (dict.insert e (Key 1 "first") 2)
 b = unwrap (dict.insert a (Key 1 "second") 3)
 keys = unwrap (dict.keys b)
-(keys | map (k => k.tag), dict.values a, dict.values b) == (["first"], Ok (vector [2]), Ok (vector [3]))
+(keys | map (k => k.tag), dict.values a, dict.values b) == (vector ["first"], Ok (vector [2]), Ok (vector [3]))
 "#,
     );
     check(
