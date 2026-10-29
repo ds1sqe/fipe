@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use fipe::{
     format::{format, format_with, Options},
     lex::lex,
@@ -199,4 +201,125 @@ fn named_unannotated_functions_still_get_default_documentation_placement() {
     assert!(output.find("- x: First.").unwrap() > name);
     let module = parse(lex(&output)).unwrap();
     assert!(module.documentation_issues().is_empty());
+}
+
+#[test]
+fn structural_and_literal_markdown_keeps_its_exact_logical_body() {
+    let bodies = [
+        "Heading\n=======",
+        "Heading\n-------",
+        "Before.\n___\nAfter.",
+        "Before.\n_ _ _\nAfter.",
+        "Before.\n***\nAfter.",
+        "# Heading\n> Quoted.\n- Listed.\n| A | B |\n|---|---|",
+        "<pre>\nalpha\nbeta\n</pre>",
+        "<PRE class=\"literal\">\nalpha  beta\n gamma \n\n</PRE>",
+        "  <Pre data-kind='literal'>\nalpha\nbeta\n  </Pre>",
+        "Before.\n<div>\n<pre>\nalpha\nbeta\n</pre>\n</div>\nAfter.",
+        "<!-- HTML context\nalpha\nbeta\n-->",
+        "    alpha  beta\n    gamma",
+        "Keep hard break.  \nNext.\nBreak here.\\\nLast.",
+        "`alpha beta`",
+    ];
+    for body in bodies {
+        let mut lines = body.split('\n');
+        let mut source =
+            format!("## Module.\n\n## - x: {}\n", lines.next().unwrap());
+        for line in lines {
+            writeln!(source, "##   \\ {line}").unwrap();
+        }
+        source.push_str("f: I64 -> I64 = x => x\n");
+        for width in [16, 40, 100] {
+            for newline in ["\n", "\r\n"] {
+                let options = Options {
+                    width,
+                    ..Options::default()
+                };
+                let output =
+                    format_with(&source.replace('\n', newline), options)
+                        .unwrap();
+                let module = parse(lex(&output)).unwrap();
+                let blocks = module.logical_documentation_blocks();
+                let parameter = blocks
+                    .iter()
+                    .find(|block| block.parameter.is_some())
+                    .unwrap();
+                assert_eq!(&*parameter.text, body, "width {width}: {output}");
+                assert_eq!(format_with(&output, options).unwrap(), output);
+                if newline == "\r\n" {
+                    assert!(!output.replace("\r\n", "").contains('\n'));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ordinary_prose_still_wraps_between_indivisible_inline_tokens() {
+    let body = "This ordinary description wraps around `alpha beta` and [the guide](guide) while keeping the same words.";
+    let source =
+        format!("## Module.\n\n## - x: {body}\nf: I64 -> I64 = x => x\n");
+    let options = Options {
+        width: 40,
+        ..Options::default()
+    };
+    let output = format_with(&source, options).unwrap();
+    let module = parse(lex(&output)).unwrap();
+    let blocks = module.logical_documentation_blocks();
+    let parameter = blocks
+        .iter()
+        .find(|block| block.parameter.is_some())
+        .unwrap();
+    assert!(parameter.text.contains('\n'), "{output}");
+    assert_eq!(parameter.text.replace('\n', " "), body);
+    assert!(parameter.text.contains("`alpha beta`"));
+    assert!(parameter.text.contains("[the guide](guide)"));
+    assert_eq!(format_with(&output, options).unwrap(), output);
+}
+
+#[test]
+fn literal_fences_keep_exact_payloads_when_hoisted() {
+    for (fence, info) in [("```", "text"), ("~~~", "fipe test")] {
+        let source = format!(
+            "## Module.\n\n## - x: Description.\n##   \\ {fence}{info}\n##   \\ alpha  beta\n##   \\ gamma\n##   \\ {fence}\nf: I64 -> I64 = x => x\n"
+        );
+        for width in [16, 40, 100] {
+            for newline in ["\n", "\r\n"] {
+                let options = Options {
+                    width,
+                    ..Options::default()
+                };
+                let output =
+                    format_with(&source.replace('\n', newline), options)
+                        .unwrap();
+                let module = parse(lex(&output)).unwrap();
+                let examples: Vec<_> = module
+                    .logical_documentation_blocks()
+                    .iter()
+                    .flat_map(|block| {
+                        fipe::documentation::parse_body(&block.text)
+                            .examples
+                            .into_iter()
+                            .map(|example| {
+                                (
+                                    example.info.to_owned(),
+                                    example.code.to_owned(),
+                                    example.closed,
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                assert_eq!(
+                    examples,
+                    [(
+                        info.to_owned(),
+                        "alpha  beta\ngamma\n".to_owned(),
+                        true
+                    )]
+                );
+                assert_eq!(format_with(&output, options).unwrap(), output);
+            }
+        }
+    }
 }

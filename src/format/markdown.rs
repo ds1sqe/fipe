@@ -23,7 +23,9 @@ fn plain(line: &str) -> bool {
         && !line.ends_with("  ")
         && !line.ends_with('\\')
         && !line.contains('\t')
-        && !line.starts_with(['#', '>', '-', '*', '+', '|', '~', '!', '<'])
+        && !line.starts_with([
+            '#', '>', '-', '*', '+', '|', '~', '!', '<', '=', '_',
+        ])
         && !line
             .chars()
             .next()
@@ -32,6 +34,15 @@ fn plain(line: &str) -> bool {
         && !line.starts_with("```")
         && !line.contains("]:")
         && !line.contains("  ")
+}
+
+fn protected(body: &str) -> bool {
+    // shortcut: raw HTML and fences keep the whole body exact until block parsing exists.
+    body.contains('<')
+        || body.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with("```") || line.starts_with("~~~")
+        })
 }
 
 fn words(line: &str) -> Vec<&str> {
@@ -59,13 +70,31 @@ fn words(line: &str) -> Vec<&str> {
 
 /// Normalize only ordinary paragraph soft breaks; all structural lines stay exact.
 pub(super) fn canonical(body: &str) -> String {
-    wrap(body, usize::MAX, 0)
+    if protected(body) {
+        return String::from(body);
+    }
+    let mut normalized = String::new();
+    let mut previous_plain = false;
+    for (row, line) in body.split('\n').enumerate() {
+        let current_plain = plain(line);
+        if row > 0 {
+            normalized.push(if previous_plain && current_plain {
+                ' '
+            } else {
+                '\n'
+            });
+        }
+        normalized.push_str(line);
+        previous_plain = current_plain;
+    }
+    normalized
 }
 
 pub(super) fn requirement(body: &str) -> usize {
+    let protected = protected(body);
     body.split('\n')
         .map(|line| {
-            if plain(line) {
+            if !protected && plain(line) {
                 words(line)
                     .iter()
                     .map(|word| word.chars().count())
@@ -80,6 +109,9 @@ pub(super) fn requirement(body: &str) -> usize {
 }
 
 pub(super) fn wrap(body: &str, width: usize, first_prefix: usize) -> String {
+    if protected(body) {
+        return String::from(body);
+    }
     let mut rows: Vec<String> = Vec::new();
     let mut paragraph = String::new();
     let flush = |paragraph: &mut String, rows: &mut Vec<String>| {
