@@ -1756,16 +1756,10 @@ impl<'a> Projector<'a> {
         );
         let mut variables = Vec::new();
         callable.variables(&mut variables);
-        let (_, binder_count) = self.code_binders(source)?;
-        let reserve = binder_count.max(
-            variables
-                .iter()
-                .map(|v| v.0 as usize + 1)
-                .max()
-                .unwrap_or(0),
-        );
-        for _ in 0..reserve {
-            query.fresh();
+        if let Some(max) = variables.iter().map(|v| v.0).max() {
+            for _ in 0..=max {
+                query.fresh();
+            }
         }
         let (original, obligations) =
             source.scheme.instantiate(&mut query.state.subst);
@@ -1856,16 +1850,10 @@ impl<'a> Projector<'a> {
         if let Some(argument) = argument {
             argument.variables(&mut variables);
         }
-        let (_, binder_count) = self.code_binders(source)?;
-        let reserve = binder_count.max(
-            variables
-                .iter()
-                .map(|v| v.0 as usize + 1)
-                .max()
-                .unwrap_or(0),
-        );
-        for _ in 0..reserve {
-            query.fresh();
+        if let Some(max) = variables.iter().map(|v| v.0).max() {
+            for _ in 0..=max {
+                query.fresh();
+            }
         }
         let rows =
             query.dispatch_rows(super::meaning(head), name, receiverless);
