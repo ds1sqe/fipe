@@ -50,7 +50,6 @@ type Failure {
     offset: Natural
 }
 type State {
-    input:     Vec<U8>,
     pos:       Natural,
     work:      Natural,
     nodes:     Natural,
@@ -68,14 +67,10 @@ one_byte:
     U8 ->                                                                                  Vec<U8> =
     b =>
     [b]
-peek:
-    State ->                                                                               Integer =
-    s =>
-    byte s.pos s.input
 move:
     Natural ->                                   State ->                                   State =
     n                                            s =>
-    State s.input (s.pos + n) s.work s.nodes s.max_depth s.max_nodes
+    State (s.pos + n) s.work s.nodes s.max_depth s.max_nodes
 spend:
     Natural ->                           State ->                           Result<State, Failure> =
     n                                    s => {
@@ -83,7 +78,7 @@ spend:
         Err (Failure WorkLimit s.pos)
     }
     else {
-        Ok (State s.input s.pos (s.work - n) s.nodes s.max_depth s.max_nodes)
+        Ok (State s.pos (s.work - n) s.nodes s.max_depth s.max_nodes)
     }
 }
 node:
@@ -93,7 +88,7 @@ node:
         Err (Failure NodeLimit s.pos)
     }
     else {
-        Ok (State s.input s.pos s.work (s.nodes + 1) s.max_depth s.max_nodes)
+        Ok (State s.pos s.work (s.nodes + 1) s.max_depth s.max_nodes)
     }
 }
 digit:
@@ -124,109 +119,6 @@ white:
     } else {
         b == 13
     }
-space:
-    State ->                                                                Result<State, Failure> =
-    s => {
-    Ok s = spend 1 s
-    if white (peek s) {
-        space (move 1 s)
-    } else {
-        Ok s
-    }
-}
-expect:
-    Integer ->                           State ->                           Result<State, Failure> =
-    b                                    s => {
-    Ok s = spend 1 s
-    if (peek s) == b {
-        Ok (move 1 s)
-    } else {
-        Err (Failure Syntax s.pos)
-    }
-}
-digits:
-    State ->                                                                Result<State, Failure> =
-    s => {
-    Ok s = spend 1 s
-    if digit (peek s) {
-        digits (move 1 s)
-    } else {
-        Ok s
-    }
-}
-scan_number:
-    State ->                                                                Result<State, Failure> =
-    s => {
-    Ok s = spend 1 s
-    s = if (peek s) == 45 {
-        move 1 s
-    } else {
-        s
-    }
-    Ok s = spend 1 s
-    b = peek s
-    Ok s = if b == 48 {
-        Ok (move 1 s)
-    }
-    else if nonzero b {
-        digits (move 1 s)
-    }
-    else {
-        Err (Failure InvalidNumber s.pos)
-    }
-    Ok s = spend 1 s
-    Ok s = if (peek s) == 46 {
-        s = move 1 s
-        Ok s = spend 1 s
-        if digit (peek s) {
-            digits (move 1 s)
-        } else {
-            Err (Failure InvalidNumber s.pos)
-        }
-    } else {
-        Ok s
-    }
-    Ok s = spend 1 s
-    b = peek s
-    if (if b == 101 {
-            True
-        } else {
-            b == 69
-        }) {
-        s = move 1 s
-        Ok s = spend 1 s
-        b = peek s
-        s = if (if b == 43 {
-                True
-            } else {
-                b == 45
-            }) {
-            move 1 s
-        } else {
-            s
-        }
-        Ok s = spend 1 s
-        if digit (peek s) {
-            digits (move 1 s)
-        } else {
-            Err (Failure InvalidNumber s.pos)
-        }
-    } else {
-        Ok s
-    }
-}
-slice:
-    Natural ->           Natural ->           State ->           Result<String * State, Failure> =
-    start                count                s => {
-    Ok s = spend (((len s.input) - start) + count) s
-    text = drop start s.input
-               | take count
-               | utf8
-    text
-        | { Ok text =>
-            Ok (text, s), Err _ =>
-            Err (Failure Syntax start) }
-}
 hex:
     Integer ->                                                                             Integer =
     b => {
@@ -248,23 +140,6 @@ hex:
     }
     else {
         -1
-    }
-}
-hex4:
-    Natural ->           Integer ->           State ->           Result<Integer * State, Failure> =
-    n                    value                s => {
-    if n == 0 {
-        Ok (value, s)
-    }
-    else {
-        Ok s = spend 1 s
-        h = hex (peek s)
-        if h < 0 {
-            Err (Failure InvalidEscape s.pos)
-        }
-        else {
-            hex4 (n - 1) (value * 16 + h) (move 1 s)
-        }
     }
 }
 scalar_bytes:
@@ -293,120 +168,6 @@ scalar_bytes:
                               | to<U8>]
     }
 }
-escape:
-    State ->                                                      Result<Vec<U8> * State, Failure> =
-    s => {
-    Ok s = spend 1 s
-    b = peek s
-    s = move 1 s
-    if b == 34 {
-        Ok (one_byte 34, s)
-    }
-    else if b == 92 {
-        Ok (one_byte 92, s)
-    }
-    else if b == 47 {
-        Ok (one_byte 47, s)
-    }
-    else if b == 98 {
-        Ok (one_byte 8, s)
-    }
-    else if b == 102 {
-        Ok (one_byte 12, s)
-    }
-    else if b == 110 {
-        Ok (one_byte 10, s)
-    }
-    else if b == 114 {
-        Ok (one_byte 13, s)
-    }
-    else if b == 116 {
-        Ok (one_byte 9, s)
-    }
-    else if b != 117 {
-        Err (Failure InvalidEscape (s.pos - 1))
-    }
-    else {
-        Ok (code, s) = hex4 4 0 s
-        if code >= 55296 {
-            if code <= 56319 {
-                if (peek s) != 92 {
-                    Err (Failure InvalidSurrogate s.pos)
-                }
-                else {
-                    Ok s = spend 2 s
-                    s = move 1 s
-                    if (peek s) != 117 {
-                        Err (Failure InvalidSurrogate s.pos)
-                    }
-                    else {
-                        Ok (low, s) = hex4 4 0 (move 1 s)
-                        if low < 56320 {
-                            Err (Failure InvalidSurrogate s.pos)
-                        }
-                        else if low > 57343 {
-                            Err (Failure InvalidSurrogate s.pos)
-                        }
-                        else {
-                            Ok (scalar_bytes (65536 + (code - 55296) * 1024 + low - 56320), s)
-                        }
-                    }
-                }
-            } else if code <= 57343 {
-                Err (Failure InvalidSurrogate s.pos)
-            }
-            else {
-                Ok (scalar_bytes code, s)
-            }
-        } else {
-            Ok (scalar_bytes code, s)
-        }
-    }
-}
-string_body:
-    Vec<U8> ->                      State ->                      Result<String * State, Failure> =
-    out                             s => {
-    Ok s = spend 1 s
-    b = peek s
-    if b == 34 {
-        Ok s = spend (len out) s
-        utf8 out
-            | { Ok text =>
-                Ok (text, move 1 s), Err _ =>
-                Err (Failure Syntax s.pos) }
-    } else if b < 32 {
-        Err (Failure Syntax s.pos)
-    }
-    else {
-        Ok (part, s) = if b == 92 {
-            escape (move 1 s)
-        } else {
-            Ok (one_byte (b
-                              | to<U8>), move 1 s)
-        }
-        Ok s = spend ((len out) + (len part)) s
-        string_body (out ++ part) s
-    }
-}
-string:
-    State ->                                                       Result<String * State, Failure> =
-    s => {
-    Ok s = expect 34 s
-    empty: Vec<U8> = []
-    string_body empty s
-}
-word:
-    Vec<U8> ->              Natural ->              State ->              Result<State, Failure> =
-    expected                i                       s => {
-    if i >= (len expected) {
-        Ok s
-    }
-    else {
-        b = byte i expected
-        Ok s = expect b s
-        word expected (i + 1) s
-    }
-}
 key_absent:
     String ->     Vec<String * Value> ->     Natural ->     State ->     Result<State, Failure> =
     key           entries                    i              s => {
@@ -427,132 +188,82 @@ key_absent:
         }
     }
 }
-value_at:
-    Natural ->                       State ->                       Result<Value * State, Failure> =
-    depth                            s => {
-    array_items:
-        Natural ->         Vec<Value> ->         State ->         Result<Value * State, Failure> =
-        depth              items                 s => {
-        Ok (value, s) = value_at (depth + 1) s
-        Ok s = spend ((len items) + 1) s
-        items = items ++ [value]
-        Ok s = space s
-        b = peek s
-        if b == 93 {
-            Ok (Array items, move 1 s)
-        }
-        else if b == 44 {
-            Ok s = space (move 1 s)
-            array_items depth items s
+# Capture bytes once so recursive scanner entries carry only scalar state.
+number_scanner: Vec<U8> -> (State -> Result<State, Failure>) = bs => {
+    byte_at: Natural -> Integer = pos => nth pos bs | { Just b => b, _ => -1 }
+    peek: State -> Integer = s => byte_at s.pos
+    digits:
+        State ->                                                                Result<State, Failure> =
+        s => {
+        Ok s = spend 1 s
+        if digit (peek s) {
+            digits (move 1 s)
         } else {
-            Err (Failure Syntax s.pos)
+            Ok s
         }
     }
-    object_items:
-        Natural ->      Vec<String * Value> ->      State ->      Result<Value * State, Failure> =
-        depth           entries                     s => {
-        Ok s = node s
-        Ok (key, s) = string s
-        Ok s = key_absent key entries 0 s
-        Ok s = space s
-        Ok s = expect 58 s
-        Ok s = space s
-        Ok (value, s) = value_at (depth + 1) s
-        Ok s = spend ((len entries) + 1) s
-        entries = entries ++ [(key, value)]
-        Ok s = space s
-        b = peek s
-        if b == 125 {
-            Ok (Object entries, move 1 s)
-        }
-        else if b == 44 {
-            Ok s = space (move 1 s)
-            object_items depth entries s
+    scan_number:
+        State ->                                                                Result<State, Failure> =
+        s => {
+        Ok s = spend 1 s
+        s = if (peek s) == 45 {
+            move 1 s
         } else {
-            Err (Failure Syntax s.pos)
+            s
         }
-    }
-
-    if depth > s.max_depth {
-        Err (Failure DepthLimit s.pos)
-    }
-    else {
-        Ok s = node s
         Ok s = spend 1 s
         b = peek s
-        if b == 110 {
-            Ok s = word [110, 117, 108, 108] 0 s
-            Ok (Null, s)
+        Ok s = if b == 48 {
+            Ok (move 1 s)
         }
-        else if b == 116 {
-            Ok s = word [116, 114, 117, 101] 0 s
-            Ok (Boolean -value=True, s)
-        }
-        else if b == 102 {
-            Ok s = word [102, 97, 108, 115, 101] 0 s
-            Ok (Boolean -value=False, s)
-        }
-        else if b == 34 {
-            Ok (text, s) = string s
-            Ok (Text text, s)
-        }
-        else if b == 91 {
-            Ok s = space (move 1 s)
-            empty: Vec<Value> = []
-            if (peek s) == 93 {
-                Ok (Array empty, move 1 s)
-            }
-            else {
-                array_items depth empty s
-            }
-        } else if b == 123 {
-            Ok s = space (move 1 s)
-            empty: Vec<String * Value> = []
-            if (peek s) == 125 {
-                Ok (Object empty, move 1 s)
-            }
-            else {
-                object_items depth empty s
-            }
-        } else if (if b == 45 {
-                True
-            } else {
-                digit b
-            }) {
-            start = s.pos
-            Ok s = scan_number s
-            Ok (text, s) = slice start (s.pos - start) s
-            Ok (Number text, s)
-        } else {
-            Err (Failure Syntax s.pos)
-        }
-    }
-}
-location: Vec<U8> -> Natural -> Natural -> Natural -> Natural -> (Natural * Natural) = bs stop pos line column => {
-    if pos >= stop {
-        (line, column)
-    }
-    else {
-        b = byte pos bs
-        width: Natural = if b < 128 {
-            1
-        } else if b < 224 {
-            2
-        } else if b < 240 {
-            3
-        } else {
-            4
-        }
-        if (pos + width) > stop {
-            (line, column)
-        }
-        else if b == 10 {
-            location bs stop (pos + 1) (line + 1) 1
+        else if nonzero b {
+            digits (move 1 s)
         }
         else {
-            location bs stop (pos + width) line (column + 1)
+            Err (Failure InvalidNumber s.pos)
+        }
+        Ok s = spend 1 s
+        Ok s = if (peek s) == 46 {
+            s = move 1 s
+            Ok s = spend 1 s
+            if digit (peek s) {
+                digits (move 1 s)
+            } else {
+                Err (Failure InvalidNumber s.pos)
+            }
+        } else {
+            Ok s
+        }
+        Ok s = spend 1 s
+        b = peek s
+        if (if b == 101 {
+                True
+            } else {
+                b == 69
+            }) {
+            s = move 1 s
+            Ok s = spend 1 s
+            b = peek s
+            s = if (if b == 43 {
+                    True
+                } else {
+                    b == 45
+                }) {
+                move 1 s
+            } else {
+                s
+            }
+            Ok s = spend 1 s
+            if digit (peek s) {
+                digits (move 1 s)
+            } else {
+                Err (Failure InvalidNumber s.pos)
+            }
+        } else {
+            Ok s
         }
     }
+    scan_number
 }
 ## Parse exactly one JSON value. Work includes byte visits, comparisons and copies.
 pub parse:
@@ -571,7 +282,300 @@ pub parse:
             Err (ParseError InputLimit 0 1 1)
         }
         else {
-            s = State bs 0 (limits.work - expansion) 0 limits.depth limits.nodes
+            byte_at: Natural -> Integer = pos => nth pos bs | { Just b => b, _ => -1 }
+            peek: State -> Integer = s => byte_at s.pos
+            scan_number = number_scanner bs
+            space:
+                State ->                                                                Result<State, Failure> =
+                s => {
+                Ok s = spend 1 s
+                if white (peek s) {
+                    space (move 1 s)
+                } else {
+                    Ok s
+                }
+            }
+            expect:
+                Integer ->                           State ->                           Result<State, Failure> =
+                b                                    s => {
+                Ok s = spend 1 s
+                if (peek s) == b {
+                    Ok (move 1 s)
+                } else {
+                    Err (Failure Syntax s.pos)
+                }
+            }
+            slice:
+                Natural ->           Natural ->           State ->           Result<String * State, Failure> =
+                start                count                s => {
+                Ok s = spend (((len bs) - start) + count) s
+                text = drop start bs
+                           | take count
+                           | utf8
+                text
+                    | { Ok text =>
+                        Ok (text, s), Err _ =>
+                        Err (Failure Syntax start) }
+            }
+            hex4:
+                Natural ->           Integer ->           State ->           Result<Integer * State, Failure> =
+                n                    value                s => {
+                if n == 0 {
+                    Ok (value, s)
+                }
+                else {
+                    Ok s = spend 1 s
+                    h = hex (peek s)
+                    if h < 0 {
+                        Err (Failure InvalidEscape s.pos)
+                    }
+                    else {
+                        hex4 (n - 1) (value * 16 + h) (move 1 s)
+                    }
+                }
+            }
+            escape:
+                State ->                                                      Result<Vec<U8> * State, Failure> =
+                s => {
+                Ok s = spend 1 s
+                b = peek s
+                s = move 1 s
+                if b == 34 {
+                    Ok (one_byte 34, s)
+                }
+                else if b == 92 {
+                    Ok (one_byte 92, s)
+                }
+                else if b == 47 {
+                    Ok (one_byte 47, s)
+                }
+                else if b == 98 {
+                    Ok (one_byte 8, s)
+                }
+                else if b == 102 {
+                    Ok (one_byte 12, s)
+                }
+                else if b == 110 {
+                    Ok (one_byte 10, s)
+                }
+                else if b == 114 {
+                    Ok (one_byte 13, s)
+                }
+                else if b == 116 {
+                    Ok (one_byte 9, s)
+                }
+                else if b != 117 {
+                    Err (Failure InvalidEscape (s.pos - 1))
+                }
+                else {
+                    Ok (code, s) = hex4 4 0 s
+                    if code >= 55296 {
+                        if code <= 56319 {
+                            if (peek s) != 92 {
+                                Err (Failure InvalidSurrogate s.pos)
+                            }
+                            else {
+                                Ok s = spend 2 s
+                                s = move 1 s
+                                if (peek s) != 117 {
+                                    Err (Failure InvalidSurrogate s.pos)
+                                }
+                                else {
+                                    Ok (low, s) = hex4 4 0 (move 1 s)
+                                    if low < 56320 {
+                                        Err (Failure InvalidSurrogate s.pos)
+                                    }
+                                    else if low > 57343 {
+                                        Err (Failure InvalidSurrogate s.pos)
+                                    }
+                                    else {
+                                        Ok (scalar_bytes (65536 + (code - 55296) * 1024 + low - 56320), s)
+                                    }
+                                }
+                            }
+                        } else if code <= 57343 {
+                            Err (Failure InvalidSurrogate s.pos)
+                        }
+                        else {
+                            Ok (scalar_bytes code, s)
+                        }
+                    } else {
+                        Ok (scalar_bytes code, s)
+                    }
+                }
+            }
+            string_body:
+                Vec<U8> ->                      State ->                      Result<String * State, Failure> =
+                out                             s => {
+                Ok s = spend 1 s
+                b = peek s
+                if b == 34 {
+                    Ok s = spend (len out) s
+                    utf8 out
+                        | { Ok text =>
+                            Ok (text, move 1 s), Err _ =>
+                            Err (Failure Syntax s.pos) }
+                } else if b < 32 {
+                    Err (Failure Syntax s.pos)
+                }
+                else {
+                    Ok (part, s) = if b == 92 {
+                        escape (move 1 s)
+                    } else {
+                        Ok (one_byte (b
+                                          | to<U8>), move 1 s)
+                    }
+                    Ok s = spend ((len out) + (len part)) s
+                    string_body (out ++ part) s
+                }
+            }
+            string:
+                State ->                                                       Result<String * State, Failure> =
+                s => {
+                Ok s = expect 34 s
+                empty: Vec<U8> = []
+                string_body empty s
+            }
+            word:
+                Vec<U8> ->              Natural ->              State ->              Result<State, Failure> =
+                expected                i                       s => {
+                if i >= (len expected) {
+                    Ok s
+                }
+                else {
+                    b = byte i expected
+                    Ok s = expect b s
+                    word expected (i + 1) s
+                }
+            }
+            value_at:
+                Natural ->                       State ->                       Result<Value * State, Failure> =
+                depth                            s => {
+                array_items:
+                    Natural ->         Vec<Value> ->         State ->         Result<Value * State, Failure> =
+                    depth              items                 s => {
+                    Ok (value, s) = value_at (depth + 1) s
+                    Ok s = spend ((len items) + 1) s
+                    items = items ++ [value]
+                    Ok s = space s
+                    b = peek s
+                    if b == 93 {
+                        Ok (Array items, move 1 s)
+                    }
+                    else if b == 44 {
+                        Ok s = space (move 1 s)
+                        array_items depth items s
+                    } else {
+                        Err (Failure Syntax s.pos)
+                    }
+                }
+                object_items:
+                    Natural ->      Vec<String * Value> ->      State ->      Result<Value * State, Failure> =
+                    depth           entries                     s => {
+                    Ok s = node s
+                    Ok (key, s) = string s
+                    Ok s = key_absent key entries 0 s
+                    Ok s = space s
+                    Ok s = expect 58 s
+                    Ok s = space s
+                    Ok (value, s) = value_at (depth + 1) s
+                    Ok s = spend ((len entries) + 1) s
+                    entries = entries ++ [(key, value)]
+                    Ok s = space s
+                    b = peek s
+                    if b == 125 {
+                        Ok (Object entries, move 1 s)
+                    }
+                    else if b == 44 {
+                        Ok s = space (move 1 s)
+                        object_items depth entries s
+                    } else {
+                        Err (Failure Syntax s.pos)
+                    }
+                }
+
+                if depth > s.max_depth {
+                    Err (Failure DepthLimit s.pos)
+                }
+                else {
+                    Ok s = node s
+                    Ok s = spend 1 s
+                    b = peek s
+                    if b == 110 {
+                        Ok s = word [110, 117, 108, 108] 0 s
+                        Ok (Null, s)
+                    }
+                    else if b == 116 {
+                        Ok s = word [116, 114, 117, 101] 0 s
+                        Ok (Boolean -value=True, s)
+                    }
+                    else if b == 102 {
+                        Ok s = word [102, 97, 108, 115, 101] 0 s
+                        Ok (Boolean -value=False, s)
+                    }
+                    else if b == 34 {
+                        Ok (text, s) = string s
+                        Ok (Text text, s)
+                    }
+                    else if b == 91 {
+                        Ok s = space (move 1 s)
+                        empty: Vec<Value> = []
+                        if (peek s) == 93 {
+                            Ok (Array empty, move 1 s)
+                        }
+                        else {
+                            array_items depth empty s
+                        }
+                    } else if b == 123 {
+                        Ok s = space (move 1 s)
+                        empty: Vec<String * Value> = []
+                        if (peek s) == 125 {
+                            Ok (Object empty, move 1 s)
+                        }
+                        else {
+                            object_items depth empty s
+                        }
+                    } else if (if b == 45 {
+                            True
+                        } else {
+                            digit b
+                        }) {
+                        start = s.pos
+                        Ok s = scan_number s
+                        Ok (text, s) = slice start (s.pos - start) s
+                        Ok (Number text, s)
+                    } else {
+                        Err (Failure Syntax s.pos)
+                    }
+                }
+            }
+            location: Natural -> Natural -> Natural -> Natural -> (Natural * Natural) = stop pos line column => {
+                if pos >= stop {
+                    (line, column)
+                }
+                else {
+                    b = byte_at pos
+                    width: Natural = if b < 128 {
+                        1
+                    } else if b < 224 {
+                        2
+                    } else if b < 240 {
+                        3
+                    } else {
+                        4
+                    }
+                    if (pos + width) > stop {
+                        (line, column)
+                    }
+                    else if b == 10 {
+                        location stop (pos + 1) (line + 1) 1
+                    }
+                    else {
+                        location stop (pos + width) line (column + 1)
+                    }
+                }
+            }
+            s = State 0 (limits.work - expansion) 0 limits.depth limits.nodes
             result = {
                 Ok s = space s
                 Ok (value, s) = value_at 1 s
@@ -587,7 +591,7 @@ pub parse:
                 Ok value =>
                     Ok value,
                 Err e => {
-                    (line, column) = location bs e.offset 0 1 1
+                    (line, column) = location e.offset 0 1 1
                     Err (ParseError e.reason e.offset line column)
                 },
             }
@@ -608,8 +612,8 @@ number_work:
             Err WorkLimit
         }
         else {
-            s = State bs 0 (work - expansion) 0 1 1
-            scan_number s
+            s = State 0 (work - expansion) 0 1 1
+            (number_scanner bs) s
                 | {
                 Ok s if s.pos == (len bs) =>
                     Ok s.work,
