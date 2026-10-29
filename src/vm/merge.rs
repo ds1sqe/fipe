@@ -75,6 +75,9 @@ pub(super) fn forget(program: &mut Program, definitions: usize, tests: usize) {
             _ => false,
         }
     });
+    if let Some(contracts) = &mut program.host_contracts {
+        Rc::make_mut(contracts).retain_rows(&tables);
+    }
     drop(tables);
     program.definitions.truncate(definitions);
     program.globals.truncate(definitions);
@@ -189,6 +192,7 @@ impl<'a> Joining<'a> {
             program.host_contracts.as_deref(),
             &self.bodies,
             self.kept.bodies.len(),
+            &self.kept.tables.borrow(),
         );
         self.kept.inits = program
             .inits

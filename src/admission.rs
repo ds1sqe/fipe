@@ -209,6 +209,7 @@ pub struct Requirements {
     bodies: Vec<Vec<usize>>,
     operations: Vec<Vec<BodyOperation>>,
     rows: Vec<Row>,
+    row_identities: BTreeMap<(usize, usize), ir::DispatchRow>,
     /// Actual checked defaults/predicates already consumed by the checker.
     checked: Vec<typed::DeclaredExpression>,
 }
@@ -220,6 +221,7 @@ impl Requirements {
             bodies: Vec::new(),
             operations: Vec::new(),
             rows: Vec::new(),
+            row_identities: BTreeMap::new(),
             checked: Vec::new(),
         }
     }
@@ -352,6 +354,10 @@ impl Requirements {
                         &row.meanings,
                     )
                 });
+            result.row_identities.insert(
+                (row.dispatch, row.row),
+                tables.dispatch[row.dispatch].rows[row.row].clone(),
+            );
             result.rows.push(Row {
                 dispatch: row.dispatch,
                 row: row.row,
@@ -365,11 +371,13 @@ impl Requirements {
         incoming: Option<&Self>,
         bodies: &[Option<usize>],
         size: usize,
+        tables: &ir::Tables,
     ) -> Option<Rc<Self>> {
         let (Some(kept), Some(incoming)) = (kept, incoming) else {
             return None;
         };
         let mut result = kept.clone();
+        result.retain_rows(tables);
         result.bodies.resize(size, Vec::new());
         result.operations.resize(size, Vec::new());
         let sources = result.sources.len();
@@ -406,9 +414,36 @@ impl Requirements {
                 ..row.clone()
             });
         }
+        result.row_identities.extend(incoming.row_identities.clone());
         result.checked.extend(incoming.checked.iter().cloned());
+        result.retain_rows(tables);
         Some(Rc::new(result))
     }
+    /// Rows follow the prospective catalog; source/call records keep fixed code provenance.
+    pub(crate) fn retain_rows(&mut self, tables: &ir::Tables) {
+        self.row_identities.retain(|&(dispatch, row), identity| {
+            tables.dispatch.get(dispatch).and_then(|d| d.rows.get(row))
+                == Some(identity)
+        });
+        let live = |dispatch, row| self.row_identities.contains_key(&(dispatch, row));
+        self.rows.retain(|row| live(row.dispatch, row.row));
+        for (operations, uses) in self.operations.iter_mut().zip(&mut self.bodies) {
+            operations.retain(|record| match record.operation {
+                Operation::SelectedRow { dispatch, row, .. }
+                | Operation::DynamicRow { dispatch, row, .. }
+                | Operation::WalkedRow { dispatch, row, .. }
+                | Operation::ReceiverAdapter { dispatch, row } => live(dispatch, row),
+                Operation::Source { .. } | Operation::Call { .. } => true,
+            });
+            uses.clear();
+            for record in operations {
+                if !uses.contains(&record.usage) {
+                    uses.push(record.usage);
+                }
+            }
+        }
+    }
+
     pub(crate) fn empty() -> Rc<Self> {
         Rc::new(Self::new())
     }

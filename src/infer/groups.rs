@@ -72,6 +72,32 @@ impl Infer<'_> {
         });
         if let Some(home) = self.declared_home.clone() {
             let site = self.items[index].site;
+            if let Status::Done(member) = self.state.status[index].clone() {
+                let value = self.module.entries.iter().find_map(|entry| match entry {
+                    crate::ast::Entry::Line(id) => match self.module.expressions[id.0].kind {
+                        crate::ast::ExprKind::Bind { pattern, value, .. }
+                            if self.module.patterns[pattern.0].span == site => Some(value),
+                        _ => None,
+                    },
+                    crate::ast::Entry::Item(crate::ast::Item { kind: crate::ast::ItemKind::Impl { members, .. }, .. }) =>
+                        members.iter().find_map(|entry| match entry {
+                            crate::ast::ImplMember::Named { name, value, .. } if name.span == site => *value,
+                            _ => None,
+                        }),
+                    _ => None,
+                });
+                let name = match &self.items[index].key {
+                    super::Key::Binding(name) | super::Key::Member(_, name)
+                    | super::Key::Constructor(name) => name.clone(),
+                };
+                if let Some(value) = value {
+                    callee.source_contract = self.original_written(
+                        &home, &name, site, value, &member.scheme.rehome(&home),
+                        member.owner.as_ref().map(|ty| ty.rehome(&home)),
+                    );
+                }
+            }
+
             if let Some(annotation) = self.declared_item_annotation(site) {
                 let name = match &self.items[index].key {
                     super::Key::Binding(name)

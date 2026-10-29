@@ -477,3 +477,71 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
     )));
     assert!(rows.iter().any(|(_, bindings)| !bindings.is_empty()));
 }
+
+#[test]
+fn withdrawal_prunes_row_contexts_before_slots_are_reused() {
+    use fipe::admission::Operation;
+    let declarations = host("pub echo: a -> a\npub type resource Rd<T>\npub first: Rd<()>\nimpl Rd<a>: Show { show: (self: Self) -> String }\npub type resource Other<T>\npub second: Other<()>\nimpl Other<a>: Show { show: (self: Self) -> String }");
+    let mut session = Session::new(declarations);
+    let mut machine = fipe::vm::Machine::new(None);
+    let Outcome::Done(prefix) = session.line("kept = x => host.echo x") else { panic!() };
+    let prefix = compile::compile(prefix.unit.as_ref().unwrap());
+    assert!(matches!(machine.run(&prefix), Outcome::Done(Ok(_))));
+    let Outcome::Done(line) = session.line("x = host.first\nshow [x]") else { panic!() };
+    let failed = compile::compile(line.unit.as_ref().unwrap());
+    assert!(matches!(machine.run(&failed), Outcome::Request(_)));
+    assert!(matches!(machine.reply(&failed, fipe::embed::Reply::Value(Err("provider refusal".into()))), Outcome::Done(Err(_))));
+    let before = machine.program().unwrap().host_contracts.as_ref().unwrap().clone();
+    let old_bodies = machine.program().unwrap().bodies.len();
+    assert!(!before.rows().is_empty());
+    let withdrawn = session.withdraw(line.accepted.unwrap()).unwrap();
+    machine.withdraw(&withdrawn);
+    let row_context = |op: &Operation| matches!(op, Operation::SelectedRow { .. } | Operation::DynamicRow { .. } | Operation::WalkedRow { .. } | Operation::ReceiverAdapter { .. });
+    let after = capture(machine.program().unwrap());
+    assert!(after.rows().is_empty());
+    assert!(!before.rows().is_empty(), "issued snapshot remains immutable");
+    for body in 0..old_bodies {
+        let expected: Vec<_> = before.body_operations(body).unwrap().iter().filter(|op| !row_context(&op.operation)).cloned().collect();
+        assert_eq!(after.body_operations(body).unwrap(), expected);
+        for usage in after.body_uses(body).unwrap() {
+            assert!(expected.iter().any(|op| op.usage == *usage));
+        }
+    }
+    let Outcome::Done(line) = session.line("42") else { panic!() };
+    let pure = compile::compile(line.unit.as_ref().unwrap());
+    assert!(matches!(machine.run(&pure), Outcome::Done(Ok(_))));
+    assert!(capture(machine.program().unwrap()).rows().is_empty());
+    let Outcome::Done(line) = session.line("y = host.second\nshow [y]") else { panic!() };
+    let reused = compile::compile(line.unit.as_ref().unwrap());
+    assert!(matches!(machine.run(&reused), Outcome::Request(_)));
+    assert!(matches!(machine.reply(&reused, fipe::embed::Reply::Value(Err("second refusal".into()))), Outcome::Done(Err(_))));
+    let joined = machine.program().unwrap();
+    let requirements = capture(joined);
+    assert!(!requirements.rows().is_empty());
+    for body in 0..old_bodies {
+        assert!(requirements.body_operations(body).unwrap().iter().all(|op| !row_context(&op.operation)));
+    }
+    for row in requirements.rows() {
+        assert!(joined.tables.borrow().dispatch.get(row.dispatch).and_then(|d| d.rows.get(row.row)).is_some());
+        let source = &requirements.sources()[requirements.uses()[row.usage].source];
+        assert!(!matches!(&source.member.owner, Some(Type::Named { name, .. }) if name.name == "Rd"));
+    }
+    assert!(requirements.sources().iter().any(|s| s.member.name == "echo"), "retained prefix provenance");
+}
+
+#[test]
+fn written_annotation_retains_constraints_labels_and_parsed_defaults() {
+    let declarations = host("pub keep: Eq a => (seed: a) -> (copy: a = seed) -> a = seed copy => copy\npub unused: (value: Integer = missing) -> Integer = value => value");
+    for text in ["host.keep 7", "use host.keep as alias\nalias 7", "(host.keep 7, host.keep \"s\")"] {
+        let program = program(&declarations, text);
+        let original = source(capture(&program), "keep");
+        assert!(!original.member.provider);
+        assert_eq!(original.scheme.variables, [Var(0)]);
+        assert!(!original.scheme.obligations.is_empty());
+        assert_eq!(original.places[0].place, fipe::typed::Place::Parameter(Some("seed".into())));
+        assert_eq!(original.places[1].place, fipe::typed::Place::Parameter(Some("copy".into())));
+        let default = original.places[1].default.as_ref().unwrap();
+        assert!(matches!(&default.module.expr(default.value).unwrap().kind, ExprKind::Name(name) if name.segments == ["seed"]));
+        assert!(original.body.is_some());
+    }
+}
