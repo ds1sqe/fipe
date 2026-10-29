@@ -281,7 +281,17 @@ impl Index {
         match selected {
             Selected::Value { origin, site } => {
                 let origin = home_origin(&source.home, origin);
-                let index = self.definitions[&(origin, *site)];
+                let index = self.definitions[&(origin.clone(), *site)];
+                self.store.capture_host_target(
+                    crate::admission::IndexedTarget {
+                        origin,
+                        site: *site,
+                        target: ir::Implementation::Definition {
+                            index,
+                            meanings: Vec::new(),
+                        },
+                    },
+                );
                 let definition = self.store.tables().definitions[index].clone();
                 let meanings = definition
                     .hidden
@@ -315,6 +325,13 @@ impl Index {
                     self.declarations.insert(key, index);
                     index
                 };
+                self.store.capture_host_target(
+                    crate::admission::IndexedTarget {
+                        origin,
+                        site: *site,
+                        target: ir::Implementation::Declared(index),
+                    },
+                );
                 ir::Kind::Declared(index)
             }
             Selected::Derived { ty, kind } => ir::Kind::Derived {
@@ -364,6 +381,7 @@ impl Index {
             let index =
                 self.dispatch[&(dispatch.name.clone(), dispatch.receiverless)];
             for row in &dispatch.rows {
+                let host_contract = row.host_contract.clone();
                 let target =
                     if let crate::typed::Selected::Field { index, .. } =
                         row.selected
@@ -424,6 +442,32 @@ impl Index {
                 };
                 if self.store.tables().dispatch[index].rows.contains(&row) {
                     continue;
+                }
+                let row_index = self.store.tables().dispatch[index].rows.len();
+                if let Some(mut usage) = host_contract {
+                    usage.callable = usage.callable.rehome(&source.home);
+                    usage.meanings = usage
+                        .meanings
+                        .iter()
+                        .map(|ty| ty.rehome(&source.home))
+                        .collect();
+                    usage.receiver = usage
+                        .receiver
+                        .as_ref()
+                        .map(|ty| ty.rehome(&source.home));
+                    let callable = self.source_ty(source, &usage.callable);
+                    let meanings = usage
+                        .meanings
+                        .iter()
+                        .map(|ty| self.source_ty(source, ty))
+                        .collect();
+                    self.store.push_host_row(crate::admission::IndexedRow {
+                        dispatch: index,
+                        row: row_index,
+                        usage,
+                        callable,
+                        meanings,
+                    });
                 }
                 self.store.push_row(index, row);
             }

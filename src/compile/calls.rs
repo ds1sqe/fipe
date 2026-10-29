@@ -250,6 +250,7 @@ impl Builder<'_, '_> {
                 return self.convert(conversion, *value, dest);
             }
         };
+        self.record_contract_call(node, &callee);
         let target = self.open(node);
         self.terminate(
             Terminator::Call {

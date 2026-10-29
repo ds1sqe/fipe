@@ -18,6 +18,10 @@ pub(super) enum Undo {
     /// An obligation's `solved` and `assumed` flags.
     Flags(usize, bool, bool),
     Selected((usize, usize), Option<crate::typed::Selected>),
+    HostUse(
+        crate::admission::UseSite,
+        Option<crate::admission::ContractUse>,
+    ),
     MemberContract(
         crate::typed::MemberContractUse,
         Option<Box<crate::typed::MemberContract>>,
@@ -96,6 +100,7 @@ impl State {
                 owed.assumed = assumed;
             }
             Undo::Selected(key, old) => put(&mut self.selected, key, old),
+            Undo::HostUse(key, old) => put(&mut self.host_uses, key, old),
             Undo::MemberContract(key, old) => {
                 put(&mut self.member_contracts, key, old.map(|old| *old));
             }
@@ -240,6 +245,7 @@ impl Infer<'_> {
                 (&undo, field),
                 (
                     Undo::Selected(..)
+                        | Undo::HostUse(..)
                         | Undo::MeaningArguments(..)
                         | Undo::MemberContract(..)
                         | Undo::ContractStage(..)

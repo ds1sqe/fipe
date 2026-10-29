@@ -1,0 +1,340 @@
+//! Immutable source Host-contract capture. This is metadata, not admission proof.
+
+use crate::{
+    ast, ir,
+    resolve::Origin,
+    token::Span,
+    typed,
+    types::{Scheme, Subst, Type},
+};
+use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
+
+/// Original provider identity. Source sites distinguish overloads within one owner;
+/// sites are provenance, never portable compatibility identities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub origin: Origin,
+    pub owner: Option<Type>,
+    pub name: String,
+    pub declaration: Span,
+    pub claim: Option<Type>,
+    /// False for written Fipe code, whose body is a code dependency.
+    pub provider: bool,
+}
+
+/// A parsed source expression retained with its immutable original arena.
+/// This alone does not establish that the expression was checked or executed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceExpression {
+    pub origin: Origin,
+    pub module: Rc<ast::Module>,
+    pub value: ast::ExprId,
+}
+
+/// One original callable place, before its generic signature is instantiated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub place: typed::Place,
+    pub ty: Type,
+    pub default: Option<SourceExpression>,
+}
+
+/// A generic named schema, including the limits that indexed types erase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    /// Original arena for parsed field defaults in shape.
+    pub module: Rc<ast::Module>,
+    pub shape: typed::Shape,
+    pub members: Vec<crate::types::Obligation>,
+    pub predicates: Vec<SourceExpression>,
+}
+
+/// Detached original generic source contract. Raw source-expression equality is
+/// deliberately not exposed as cross-profile semantic compatibility.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceContract {
+    pub member: Member,
+    pub scheme: Scheme,
+    pub places: Vec<Place>,
+    pub self_spot: Option<usize>,
+    pub body: Option<SourceExpression>,
+    pub named: Vec<Named>,
+}
+
+/// An actual selected use; its types belong to the caller, not source binders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractUse {
+    pub source: Rc<SourceContract>,
+    pub callable: Type,
+    pub meanings: Vec<Type>,
+    pub receiver: Option<Type>,
+}
+impl ContractUse {
+    pub(crate) fn applied(&self, subst: &Subst) -> Self {
+        Self {
+            source: Rc::clone(&self.source),
+            callable: subst.apply(&self.callable),
+            meanings: self.meanings.iter().map(|ty| subst.apply(ty)).collect(),
+            receiver: self.receiver.as_ref().map(|ty| subst.apply(ty)),
+        }
+    }
+}
+
+/// A checked source operation's location, including non-expression operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UseSite {
+    Callee(Span),
+    Access(Span, usize),
+    Pattern(Span),
+    Cast(Span),
+    Member(Span, usize),
+}
+impl UseSite {
+    pub(crate) const fn span(self) -> Span {
+        match self {
+            Self::Callee(s)
+            | Self::Access(s, _)
+            | Self::Pattern(s)
+            | Self::Cast(s)
+            | Self::Member(s, _) => s,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedUse {
+    pub node: usize,
+    pub origin: Origin,
+    pub site: UseSite,
+    pub usage: ContractUse,
+    pub callable: ir::Type,
+    pub meanings: Vec<ir::Type>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedTarget {
+    pub origin: Origin,
+    pub site: Span,
+    pub target: ir::Implementation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum BodyUse {
+    Node(usize),
+    Row(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedRow {
+    pub dispatch: usize,
+    pub row: usize,
+    pub usage: ContractUse,
+    pub callable: ir::Type,
+    pub meanings: Vec<ir::Type>,
+}
+
+/// A frozen actual-use projection with its indexed parameter correspondence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Use {
+    pub source: usize,
+    pub origin: Origin,
+    pub site: UseSite,
+    pub callable: Type,
+    pub meanings: Vec<Type>,
+    pub receiver: Option<Type>,
+    pub lowered_callable: ir::Type,
+    pub lowered_meanings: Vec<ir::Type>,
+}
+/// A successful dynamic row's actual contract, separate from body reachability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub dispatch: usize,
+    pub row: usize,
+    pub usage: usize,
+}
+
+/// Immutable checked capture, owned independently of mutable shared IR tables.
+/// No membership, transport, authority or safe-execution claim follows from it.
+#[derive(Clone, Debug)]
+pub struct Requirements {
+    sources: Vec<Rc<SourceContract>>,
+    uses: Vec<Use>,
+    bodies: Vec<Vec<usize>>,
+    rows: Vec<Row>,
+    /// Actual checked defaults/predicates already consumed by the checker.
+    checked: Vec<typed::DeclaredExpression>,
+}
+impl Requirements {
+    fn new() -> Self {
+        Self {
+            sources: Vec::new(),
+            uses: Vec::new(),
+            bodies: Vec::new(),
+            rows: Vec::new(),
+            checked: Vec::new(),
+        }
+    }
+    #[must_use]
+    pub fn sources(&self) -> &[Rc<SourceContract>] {
+        &self.sources
+    }
+    #[must_use]
+    pub fn uses(&self) -> &[Use] {
+        &self.uses
+    }
+    #[must_use]
+    pub fn body_uses(&self, body: usize) -> Option<&[usize]> {
+        self.bodies.get(body).map(Vec::as_slice)
+    }
+    #[must_use]
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+    #[must_use]
+    pub fn checked_expressions(&self) -> &[typed::DeclaredExpression] {
+        &self.checked
+    }
+
+    fn add(
+        &mut self,
+        usage: &ContractUse,
+        origin: Origin,
+        site: UseSite,
+        callable: &ir::Type,
+        meanings: &[ir::Type],
+    ) -> usize {
+        let source = self
+            .sources
+            .iter()
+            .position(|source| Rc::ptr_eq(source, &usage.source))
+            .unwrap_or_else(|| {
+                self.sources.push(Rc::clone(&usage.source));
+                self.sources.len() - 1
+            });
+        let result = self.uses.len();
+        self.uses.push(Use {
+            source,
+            origin,
+            site,
+            callable: usage.callable.clone(),
+            meanings: usage.meanings.clone(),
+            receiver: usage.receiver.clone(),
+            lowered_callable: callable.clone(),
+            lowered_meanings: meanings.to_vec(),
+        });
+        result
+    }
+    pub(crate) fn capture(
+        tables: &ir::Tables,
+        bodies: &[Vec<BodyUse>],
+    ) -> Self {
+        let mut result = Self {
+            bodies: alloc::vec![Vec::new(); bodies.len()],
+            checked: tables.host_checked.clone(),
+            ..Self::new()
+        };
+        let mut indexes = BTreeMap::new();
+        for (body_index, body) in bodies.iter().enumerate() {
+            for &reference in body {
+                let known =
+                    *indexes.entry(reference).or_insert_with(
+                        || match reference {
+                            BodyUse::Node(index) => {
+                                let usage = &tables.host_uses[index];
+                                result.add(
+                                    &usage.usage,
+                                    usage.origin.clone(),
+                                    usage.site,
+                                    &usage.callable,
+                                    &usage.meanings,
+                                )
+                            }
+                            BodyUse::Row(index) => {
+                                let row = &tables.host_rows[index];
+                                result.add(
+                                    &row.usage,
+                                    row.usage.source.member.origin.clone(),
+                                    UseSite::Callee(
+                                        row.usage.source.member.declaration,
+                                    ),
+                                    &row.callable,
+                                    &row.meanings,
+                                )
+                            }
+                        },
+                    );
+                result.bodies[body_index].push(known);
+            }
+        }
+        for (index, row) in tables.host_rows.iter().enumerate() {
+            if !indexes.contains_key(&BodyUse::Row(index)) {
+                continue;
+            }
+            if tables
+                .dispatch
+                .get(row.dispatch)
+                .is_none_or(|dispatch| row.row >= dispatch.rows.len())
+            {
+                continue;
+            }
+            let usage =
+                *indexes.entry(BodyUse::Row(index)).or_insert_with(|| {
+                    result.add(
+                        &row.usage,
+                        row.usage.source.member.origin.clone(),
+                        UseSite::Callee(row.usage.source.member.declaration),
+                        &row.callable,
+                        &row.meanings,
+                    )
+                });
+            result.rows.push(Row {
+                dispatch: row.dispatch,
+                row: row.row,
+                usage,
+            });
+        }
+        result
+    }
+    pub(crate) fn joined(
+        kept: Option<&Self>,
+        incoming: Option<&Self>,
+        bodies: &[Option<usize>],
+        size: usize,
+    ) -> Option<Rc<Self>> {
+        let (Some(kept), Some(incoming)) = (kept, incoming) else {
+            return None;
+        };
+        let mut result = kept.clone();
+        result.bodies.resize(size, Vec::new());
+        let sources = result.sources.len();
+        let uses = result.uses.len();
+        result.sources.extend(incoming.sources.iter().cloned());
+        result
+            .uses
+            .extend(incoming.uses.iter().cloned().map(|mut usage| {
+                usage.source += sources;
+                usage
+            }));
+        for (own, target) in bodies.iter().enumerate() {
+            if let Some(target) = target {
+                if let Some(references) = incoming.bodies.get(own) {
+                    result.bodies[*target] =
+                        references.iter().map(|index| uses + index).collect();
+                }
+            }
+        }
+        for row in &incoming.rows {
+            result.rows.retain(|old| {
+                old.dispatch != row.dispatch || old.row != row.row
+            });
+            result.rows.push(Row {
+                usage: row.usage + uses,
+                ..row.clone()
+            });
+        }
+        result.checked.extend(incoming.checked.iter().cloned());
+        Some(Rc::new(result))
+    }
+    pub(crate) fn empty() -> Rc<Self> {
+        Rc::new(Self::new())
+    }
+}

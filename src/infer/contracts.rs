@@ -1,0 +1,561 @@
+//! Source contracts remain detached from each actual inference instantiation.
+use super::{
+    lower::{SelfKind, Vars},
+    Callee, Infer, LexicalFacts, Slot,
+};
+use crate::{
+    admission::{
+        ContractUse, Member, Named, Place, SourceContract, SourceExpression,
+        UseSite,
+    },
+    ast::{self, Entry, ItemKind},
+    resolve::Origin,
+    token::Span,
+    types::{Obligation, Scheme, Type, Var},
+};
+use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};
+
+impl Callee {
+    pub(super) fn host_use(&self) -> Option<ContractUse> {
+        Some(ContractUse {
+            source: Rc::clone(self.source_contract.as_ref()?),
+            callable: self.whole(),
+            meanings: self.meanings.clone(),
+            receiver: self
+                .supplied
+                .as_ref()
+                .map(|(_, ty, _)| ty.clone())
+                .or_else(|| self.owner.clone()),
+        })
+    }
+}
+
+impl<'a> Infer<'a> {
+    pub(super) fn record_host_use(&mut self, site: UseSite, callee: &Callee) {
+        let Some(usage) = callee.host_use() else {
+            return;
+        };
+        let old = self.state.host_uses.insert(site, usage);
+        self.state.journal(super::trial::Undo::HostUse(site, old));
+    }
+
+    pub(super) fn record_owed_host_use(
+        &mut self,
+        owed: &super::Owed,
+        callee: &Callee,
+    ) {
+        let at = owed.contract_use.as_ref().map_or(owed.span, |key| key.at);
+        if owed.contract_reads.is_empty() {
+            self.record_host_use(UseSite::Member(at, 0), callee);
+        } else {
+            for (index, _) in owed.contract_reads.iter().enumerate() {
+                self.record_host_use(UseSite::Member(at, index), callee);
+            }
+        }
+    }
+
+    fn contract_module(&mut self, origin: &Origin) -> Rc<ast::Module> {
+        if let Some(module) = self.contract_modules.get(origin) {
+            return Rc::clone(module);
+        }
+        let module = Rc::new(
+            self.owner(origin).expect("checked contract owner").clone(),
+        );
+        self.contract_modules
+            .insert(origin.clone(), Rc::clone(&module));
+        module
+    }
+
+    /// Query-only schema construction has no shared source/cache side effects.
+    fn contract_query<'b>(
+        &'b self,
+        cache: &'b super::files::FileCache,
+    ) -> Infer<'b> {
+        let mut query = Infer::new(
+            self.module,
+            self.resolved,
+            self.declarations,
+            self.files,
+            self.frame,
+            &self.visiting,
+            cache,
+        );
+        LexicalFacts::capture(&self.state).install(&mut query.state);
+        query.state.subst = self.state.subst.clone();
+        query.state.status.clone_from(&self.state.status);
+        query.items.clone_from(&self.items);
+        query.groups.clone_from(&self.groups);
+        query.self_type.clone_from(&self.self_type);
+        query.declared_home.clone_from(&self.declared_home);
+        query
+            .checked_file_scope
+            .clone_from(&self.checked_file_scope);
+        query.source_contracts.clone_from(&self.source_contracts);
+        query.contract_modules.clone_from(&self.contract_modules);
+        query.capture_contracts = false;
+        query.state.host_uses.clear();
+        query
+    }
+
+    pub(super) fn original_signature(
+        &mut self,
+        origin: &Origin,
+        name: &str,
+        site: Span,
+        owner: Option<Type>,
+        slots: &[Slot],
+        result: &Type,
+        self_spot: Option<usize>,
+        vars: &Vars,
+        claim: Option<Type>,
+    ) -> Option<Rc<SourceContract>> {
+        if !self.capture_contracts || *origin == Origin::Prelude {
+            return None;
+        }
+        let key = (origin.clone(), site);
+        if let Some(known) = self.source_contracts.get(&key) {
+            return Some(Rc::clone(known));
+        }
+        let whole = slots.iter().rev().fold(result.clone(), |result, slot| {
+            Type::function(slot.ty.clone(), result)
+        });
+        let mut scheme = Scheme::mono(whole);
+        scheme.obligations.clone_from(&vars.obligations);
+        let names: Vec<Type> =
+            vars.names.iter().map(|(_, ty)| ty.clone()).collect();
+        let module = self.contract_module(origin);
+        let places = slots
+            .iter()
+            .map(|slot| Place {
+                place: slot.place_kind.clone(),
+                ty: slot.ty.clone(),
+                default: slot.value.map(|value| SourceExpression {
+                    origin: origin.clone(),
+                    module: Rc::clone(&module),
+                    value,
+                }),
+            })
+            .collect();
+        let member = Member {
+            origin: origin.clone(),
+            owner,
+            name: name.into(),
+            declaration: site,
+            claim,
+            provider: true,
+        };
+        let contract = self.finish_source_contract(
+            member, scheme, names, places, self_spot, None,
+        );
+        self.source_contracts.insert(key, Rc::clone(&contract));
+        Some(contract)
+    }
+
+    pub(super) fn original_written(
+        &mut self,
+        origin: &Origin,
+        name: &str,
+        site: Span,
+        value: ast::ExprId,
+        scheme: &Scheme,
+        owner: Option<Type>,
+    ) -> Option<Rc<SourceContract>> {
+        if !self.capture_contracts || *origin == Origin::Prelude {
+            return None;
+        }
+        let key = (origin.clone(), site);
+        if let Some(known) = self.source_contracts.get(&key) {
+            return Some(Rc::clone(known));
+        }
+        let module = self.contract_module(origin);
+        let mut parameters = Vec::new();
+        let mut result = &scheme.ty;
+        while let Type::Function {
+            parameter,
+            result: next,
+        } = result
+        {
+            parameters.push(Place {
+                place: crate::typed::Place::Parameter(None),
+                ty: (**parameter).clone(),
+                default: None,
+            });
+            result = next;
+        }
+        let mut names = match &owner {
+            Some(Type::Named { arguments, .. }) => arguments.clone(),
+            _ => Vec::new(),
+        };
+        for variable in &scheme.variables {
+            let ty = Type::Var(*variable);
+            if !names.contains(&ty) {
+                names.push(ty);
+            }
+        }
+        let member = Member {
+            origin: origin.clone(),
+            owner,
+            name: name.into(),
+            declaration: site,
+            claim: None,
+            provider: false,
+        };
+        let body = Some(SourceExpression {
+            origin: origin.clone(),
+            module,
+            value,
+        });
+        let contract = self.finish_source_contract(
+            member,
+            scheme.clone(),
+            names,
+            parameters,
+            None,
+            body,
+        );
+        self.source_contracts.insert(key, Rc::clone(&contract));
+        Some(contract)
+    }
+
+    /// Supplied annotations must be read with their symbolic owner, not the caller's.
+    pub(super) fn original_supplied(
+        &mut self,
+        origin: &Origin,
+        owner: &str,
+        module: &'a ast::Module,
+        annotation: ast::TypeId,
+        member: &ast::Name,
+    ) -> Option<Rc<SourceContract>> {
+        if !self.capture_contracts || *origin == Origin::Prelude {
+            return None;
+        }
+        let key = (origin.clone(), member.span);
+        if let Some(known) = self.source_contracts.get(&key) {
+            return Some(Rc::clone(known));
+        }
+        let cache = self.file_cache.documentation_fork();
+        let (named, slots, result, self_spot, vars, claim) = {
+            let mut query = self.contract_query(&cache);
+            let parameters =
+                query.type_item(module, owner).map_or(&[][..], |(p, _)| p);
+            let arguments: Vec<_> =
+                parameters.iter().map(|_| query.fresh()).collect();
+            let named = Type::named(origin.clone(), owner, arguments.clone());
+            let mut vars = Vars::new(SelfKind::Type(named.clone()));
+            vars.names.extend(parameters.iter().zip(arguments).map(
+                |(parameter, argument)| {
+                    (super::last(&parameter.name), argument)
+                },
+            ));
+            let scope = query.scope(origin).expect("checked supplied owner");
+            let (slots, result, explicit) =
+                query.signature(&scope, annotation, &mut vars);
+            let self_spot =
+                supplied_self_spot(&super::last(member), &slots, explicit);
+            let claim = module.entries.iter().find_map(|entry| {
+                let Entry::Item(ast::Item { kind: ItemKind::Impl { members, claim, .. }, .. }) = entry else { return None; };
+                members.iter().any(|entry| matches!(entry, ast::ImplMember::Named { name, .. } if name.span == member.span)).then_some(*claim)
+            }).flatten().map(|claim| query.lower(&scope, claim, &mut vars));
+            (named, slots, result, self_spot, vars, claim)
+        };
+        // The query owns fresh variables beyond the caller's substitution. Copy its
+        // complete symbolic types; normalization never applies the caller's solver.
+        let mut scheme = Scheme::mono(
+            slots.iter().rev().fold(result.clone(), |result, slot| {
+                Type::function(slot.ty.clone(), result)
+            }),
+        );
+        scheme.obligations.clone_from(&vars.obligations);
+        let names: Vec<_> =
+            vars.names.iter().map(|(_, ty)| ty.clone()).collect();
+        let module = self.contract_module(origin);
+        let places = slots
+            .iter()
+            .map(|slot| Place {
+                place: slot.place_kind.clone(),
+                ty: slot.ty.clone(),
+                default: slot.value.map(|value| SourceExpression {
+                    origin: origin.clone(),
+                    module: Rc::clone(&module),
+                    value,
+                }),
+            })
+            .collect();
+        // Build the schema closure in a fresh detached query with sufficient variable
+        // slots; none of its variables can be rewritten by the caller afterwards.
+        let member_key = Member {
+            origin: origin.clone(),
+            owner: Some(named),
+            name: super::last(member),
+            declaration: member.span,
+            claim,
+            provider: true,
+        };
+        let contract = self.finish_source_contract(
+            member_key, scheme, names, places, self_spot, None,
+        );
+        self.source_contracts.insert(key, Rc::clone(&contract));
+        Some(contract)
+    }
+
+    fn finish_source_contract(
+        &mut self,
+        mut member: Member,
+        mut scheme: Scheme,
+        names: Vec<Type>,
+        mut places: Vec<Place>,
+        self_spot: Option<usize>,
+        body: Option<SourceExpression>,
+    ) -> Rc<SourceContract> {
+        let mut seeds = alloc::vec![scheme.ty.clone()];
+        if let Some(owner) = &member.owner {
+            seeds.push(owner.clone());
+        }
+        if let Some(claim) = &member.claim {
+            seeds.push(claim.clone());
+        }
+        for obligation in &scheme.obligations {
+            let _ = obligation.map(|ty| {
+                seeds.push(ty.clone());
+                ty.clone()
+            });
+        }
+        let cache = self.file_cache.documentation_fork();
+        let (mut named, modules, errors) = {
+            let mut query = self.contract_query(&cache);
+            // record_shapes_from gives each named schema fresh query binders;
+            // frozen source variables are identifiers, not substitution lengths.
+            let mut shapes = query.record_shapes_from(seeds);
+            let mut named = Vec::new();
+            let mut seen = BTreeSet::new();
+            while let Some(shape) = shapes.pop() {
+                let Type::Named { name, arguments } = &shape.ty else {
+                    continue;
+                };
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                let module = query.contract_module(&name.origin);
+                let predicates = module
+                    .entries
+                    .iter()
+                    .find_map(|entry| match entry {
+                        Entry::Item(ast::Item {
+                            kind:
+                                ItemKind::Type {
+                                    name: found,
+                                    limits,
+                                    ..
+                                },
+                            ..
+                        }) if super::last(found) == name.name => Some(
+                            limits
+                                .iter()
+                                .filter_map(|limit| match limit {
+                                    ast::Limit::Test(value) => {
+                                        Some(SourceExpression {
+                                            origin: name.origin.clone(),
+                                            module: Rc::clone(&module),
+                                            value: *value,
+                                        })
+                                    }
+                                    _ => None,
+                                })
+                                .collect(),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let mut members = query.member_limits(
+                    &shape.ty,
+                    &shape.ty,
+                    Span::default(),
+                    &mut Vec::new(),
+                );
+                if let Some((parameters, limits)) =
+                    module.entries.iter().find_map(|entry| match entry {
+                        Entry::Item(ast::Item {
+                            kind:
+                                ItemKind::Type {
+                                    name: found,
+                                    parameters,
+                                    limits,
+                                    ..
+                                },
+                            ..
+                        }) if super::last(found) == name.name => {
+                            Some((parameters, limits))
+                        }
+                        _ => None,
+                    })
+                {
+                    let mut vars = Vars::new(SelfKind::Type(shape.ty.clone()));
+                    vars.names.extend(parameters.iter().zip(arguments).map(
+                        |(parameter, argument)| {
+                            (super::last(&parameter.name), argument.clone())
+                        },
+                    ));
+                    let scope = query
+                        .scope(&name.origin)
+                        .expect("named contract owner");
+                    for limit in limits {
+                        if let ast::Limit::Member {
+                            name: member, ty, ..
+                        } = limit
+                        {
+                            let ty = query.lower(&scope, *ty, &mut vars);
+                            let obligation = Obligation::Member {
+                                head: shape.ty.clone(),
+                                name: super::last(member),
+                                ty,
+                                dot: Span::default(),
+                            };
+                            if !members.contains(&obligation) {
+                                members.push(obligation);
+                            }
+                        }
+                    }
+                }
+                let mut dependencies = Vec::new();
+                for member in &members {
+                    let _ = member.map(|ty| {
+                        dependencies.push(ty.clone());
+                        ty.clone()
+                    });
+                }
+                shapes.extend(query.record_shapes_from(dependencies));
+                named.push(Named {
+                    module,
+                    shape,
+                    members,
+                    predicates,
+                });
+            }
+            (named, query.contract_modules, query.state.errors)
+        };
+        self.contract_modules.extend(modules);
+        self.state.errors.extend(errors);
+        for value in &mut named {
+            normalize_named(value);
+        }
+        let normalize = normalizer(&names, &member.origin);
+        scheme.ty = normalize(&scheme.ty);
+        scheme.obligations = scheme
+            .obligations
+            .iter()
+            .map(|obligation| normalized_obligation(obligation, &normalize))
+            .collect();
+        for (ty, _, site) in &mut scheme.literals {
+            *ty = normalize(ty);
+            *site = Span::default();
+        }
+        scheme.variables =
+            (0..names.len()).map(|index| Var(index as u32)).collect();
+        member.owner = member.owner.as_ref().map(&normalize);
+        member.claim = member.claim.as_ref().map(&normalize);
+        for place in &mut places {
+            place.ty = normalize(&place.ty);
+        }
+        drop(normalize);
+        Rc::new(SourceContract {
+            member,
+            scheme,
+            places,
+            self_spot,
+            body,
+            named,
+        })
+    }
+}
+
+pub(super) fn supplied_self_spot(
+    member: &str,
+    slots: &[Slot],
+    explicit: Option<usize>,
+) -> Option<usize> {
+    explicit.or_else(|| {
+        (!matches!(
+            member,
+            "read" | "literal" | "from" | "try_from" | "pure" | "empty"
+        ))
+        .then(|| slots.len().checked_sub(1))
+        .flatten()
+    })
+}
+
+fn normalizer<'a>(
+    names: &'a [Type],
+    origin: &'a Origin,
+) -> impl Fn(&Type) -> Type + 'a {
+    let variables: Vec<_> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(index, ty)| match ty {
+            Type::Var(var) => Some((*var, Type::Var(Var(index as u32)))),
+            _ => None,
+        })
+        .collect();
+    let rigid: Vec<_> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(index, ty)| match ty {
+            Type::Rigid(name) => Some((name.clone(), Var(index as u32))),
+            _ => None,
+        })
+        .collect();
+    move |ty| {
+        crate::types::replace(
+            &super::canonical_body_type(ty, &rigid),
+            &variables,
+        )
+        .rehome(origin)
+    }
+}
+fn normalized_obligation(
+    obligation: &Obligation,
+    normalize: &impl Fn(&Type) -> Type,
+) -> Obligation {
+    let mut obligation = obligation.map(normalize);
+    match &mut obligation {
+        Obligation::Claim { dot, .. } | Obligation::Member { dot, .. } => {
+            *dot = Span::default()
+        }
+    }
+    obligation
+}
+fn normalize_named(named: &mut Named) {
+    let Type::Named { name, arguments } = &named.shape.ty else {
+        return;
+    };
+    let origin = name.origin.clone();
+    let mut names = arguments.clone();
+    let mut variables = Vec::new();
+    for ty in &names {
+        ty.variables(&mut variables);
+    }
+    for member in &named.members {
+        let _ = member.map(|ty| {
+            ty.variables(&mut variables);
+            ty.clone()
+        });
+    }
+    for variable in variables {
+        let ty = Type::Var(variable);
+        if !names.contains(&ty) {
+            names.push(ty);
+        }
+    }
+    let normalize = normalizer(&names, &origin);
+    named.shape.ty = normalize(&named.shape.ty);
+    named.shape.bases = named.shape.bases.iter().map(&normalize).collect();
+    for constructor in &mut named.shape.constructors {
+        for field in &mut constructor.fields {
+            field.ty = normalize(&field.ty);
+        }
+    }
+    named.members = named
+        .members
+        .iter()
+        .map(|obligation| normalized_obligation(obligation, &normalize))
+        .collect();
+}

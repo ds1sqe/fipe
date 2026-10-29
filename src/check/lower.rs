@@ -475,6 +475,7 @@ impl Index {
                 ty,
                 kind: ir::Kind::Block(Vec::new()),
             });
+            self.record_node_contracts(source, expression.span, node);
             nodes[index] = Some(node);
         }
         let mut slots = if contribution.lexical {
@@ -563,13 +564,52 @@ impl Index {
         kind: ir::Kind,
     ) -> usize {
         let namespace = self.namespace(&source.home);
+        self.store.capture_checked(&source.typed);
         let ty = self.source_ty(source, ty);
-        self.store.push_node(ir::Node {
+        let node = self.store.push_node(ir::Node {
             namespace,
             span,
             ty,
             kind,
-        })
+        });
+        self.record_node_contracts(source, span, node);
+        node
+    }
+    fn record_node_contracts(
+        &mut self,
+        source: &Source<'_>,
+        span: crate::token::Span,
+        node: usize,
+    ) {
+        self.store.capture_checked(&source.typed);
+        for (site, usage) in &source.typed.host_uses {
+            if site.span() != span {
+                continue;
+            }
+            let mut usage = usage.clone();
+            usage.callable = usage.callable.rehome(&source.home);
+            usage.meanings = usage
+                .meanings
+                .iter()
+                .map(|ty| ty.rehome(&source.home))
+                .collect();
+            usage.receiver =
+                usage.receiver.as_ref().map(|ty| ty.rehome(&source.home));
+            let callable = self.source_ty(source, &usage.callable);
+            let meanings = usage
+                .meanings
+                .iter()
+                .map(|ty| self.source_ty(source, ty))
+                .collect();
+            self.store.push_host_use(crate::admission::IndexedUse {
+                node,
+                origin: source.home.clone(),
+                site: *site,
+                usage,
+                callable,
+                meanings,
+            });
+        }
     }
 }
 

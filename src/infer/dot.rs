@@ -6,7 +6,9 @@ use super::{
     Expected, Infer, Key, Owed, Reason,
 };
 use crate::{
-    ast::{Entry, ExprKind, ImplMember, Module, Name, PatternKind},
+    ast::{
+        self, Entry, ExprKind, ImplMember, ItemKind, Module, Name, PatternKind,
+    },
     resolve::{Origin, Target},
     token::Span,
     typed::Typed,
@@ -249,6 +251,17 @@ impl<'a> Infer<'a> {
         selected: crate::typed::Selected,
         callee: Option<&Callee>,
     ) {
+        let step = self
+            .state
+            .accesses
+            .get(&(span.start, span.end))
+            .map_or(0, Vec::len);
+        if let Some(callee) = callee {
+            self.record_host_use(
+                crate::admission::UseSite::Access(span, step),
+                callee,
+            );
+        }
         self.journal_key(|s| &mut s.accesses, (span.start, span.end));
         self.state
             .accesses
@@ -403,6 +416,7 @@ impl<'a> Infer<'a> {
                     name: owner.name.clone(),
                 };
                 let callee = self.type_member(&target, name, dot);
+                self.record_owed_host_use(owed, &callee);
                 self.unify(ty, &callee.whole(), dot, owed.span);
                 return;
             }
@@ -430,6 +444,7 @@ impl<'a> Infer<'a> {
             );
             return;
         } else if let Some(mut callee) = self.self_function(name, &head, dot) {
+            self.record_owed_host_use(owed, &callee);
             provider = self.member_contract_provider(&callee);
             let slot = callee.self_slot.unwrap_or_default();
             callee.supplied = Some((slot, head.clone(), dot));
@@ -1117,22 +1132,18 @@ impl<'a> Infer<'a> {
                     }
                     let (slots, result, self_slot) =
                         self.signature(&scope, *ty, &mut vars);
-                    let self_slot = self_slot.or_else(|| {
-                        (!matches!(
-                            member,
-                            "read"
-                                | "literal"
-                                | "from"
-                                | "try_from"
-                                | "pure"
-                                | "empty"
-                        ))
-                        .then(|| slots.len().checked_sub(1))
-                        .flatten()
-                    });
+                    let self_slot = super::contracts::supplied_self_spot(
+                        member, &slots, self_slot,
+                    );
+                    let source_contract = if written.is_none() {
+                        self.original_supplied(origin, owner, module, *ty, name)
+                    } else {
+                        None
+                    };
                     let mut callee = self
                         .finish_callee(slots, result, self_slot, vars, span);
                     callee.home = Some(origin.clone());
+                    callee.source_contract = source_contract;
                     if let Some(written) = written {
                         let Some(written) = self.overlay_written_member(
                             written,
@@ -1241,9 +1252,32 @@ impl<'a> Infer<'a> {
             }
             let local =
                 self.supplied_constructor(origin, owner, module, name.span)?;
+            let body = module.entries.iter().find_map(|entry| match entry {
+                Entry::Item(ast::Item {
+                    kind: ItemKind::Impl { members, .. },
+                    ..
+                }) => members.iter().find_map(|entry| match entry {
+                    ImplMember::Named {
+                        name: found, value, ..
+                    } if found.span == name.span => *value,
+                    _ => None,
+                }),
+                _ => None,
+            });
+            let source_contract = body.and_then(|value| {
+                self.original_written(
+                    origin,
+                    &super::last(name),
+                    name.span,
+                    value,
+                    &local.scheme.rehome(origin),
+                    local.owner.as_ref().map(|ty| ty.rehome(origin)),
+                )
+            });
             let (ty, meanings, owner) =
                 self.imported_declared_member(&local, origin, span);
             let mut callee = self.with_heads(ty, local.heads.as_deref());
+            callee.source_contract = source_contract;
             callee.meanings = meanings;
             callee.owner = owner;
             callee.selected = Some(crate::typed::Selected::Value {

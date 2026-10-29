@@ -44,6 +44,11 @@ impl Index {
 /// sequences before a session line is emitted.
 #[derive(Clone, Debug)]
 pub struct Mark {
+    host_targets: usize,
+    host_uses: usize,
+    host_rows: usize,
+    host_checked: usize,
+    captured_sources: usize,
     namespaces: usize,
     prelude_namespace: Option<usize>,
     keys: usize,
@@ -106,6 +111,11 @@ impl Index {
     pub fn begin(&mut self) {
         let tables = self.store.tables();
         let mark = Mark {
+            host_targets: tables.host_targets.len(),
+            host_uses: tables.host_uses.len(),
+            host_rows: tables.host_rows.len(),
+            host_checked: tables.host_checked.len(),
+            captured_sources: self.store.captured_sources.len(),
             namespaces: tables.namespaces.len(),
             prelude_namespace: tables.prelude_namespace,
             keys: tables.keys.len(),
@@ -195,6 +205,7 @@ pub struct Store {
     shapes: BTreeMap<TypeName, (Origin, Shape)>,
     visible: BTreeMap<crate::token::Span, usize>,
     source_modules: BTreeMap<Origin, Rc<crate::ast::Module>>,
+    captured_sources: Vec<Rc<crate::typed::Typed>>,
     /// While a session line may still be refused: its mark and the
     /// writes it made to what existed before it.
     journal: Option<Journal>,
@@ -214,6 +225,48 @@ macro_rules! append {
 }
 
 impl Store {
+    pub fn capture_checked(&mut self, typed: &Rc<crate::typed::Typed>) {
+        if typed.declared.is_empty()
+            && typed.default_instances.is_empty()
+            && typed.tests.iter().all(|test| test.expression.is_none())
+        {
+            return;
+        }
+        if self
+            .captured_sources
+            .iter()
+            .any(|old| Rc::ptr_eq(old, typed))
+        {
+            return;
+        }
+        self.captured_sources.push(Rc::clone(typed));
+        for expression in typed
+            .declared
+            .iter()
+            .chain(typed.default_instances.values())
+            .chain(
+                typed
+                    .tests
+                    .iter()
+                    .filter_map(|test| test.expression.as_ref()),
+            )
+        {
+            self.push_host_checked(expression.clone());
+        }
+    }
+
+    pub fn capture_host_target(
+        &mut self,
+        target: crate::admission::IndexedTarget,
+    ) {
+        if target.origin == Origin::Prelude
+            || self.tables().host_targets.contains(&target)
+        {
+            return;
+        }
+        self.push_host_target(target);
+    }
+
     /// A fixed declaration-environment fact, not line-local runtime identity.
     pub fn resources(&self, present: bool) {
         self.tables.borrow_mut().has_resources = present;
@@ -261,6 +314,10 @@ impl Store {
     }
 
     append! {
+        push_host_target: host_targets, crate::admission::IndexedTarget;
+        push_host_use: host_uses, crate::admission::IndexedUse;
+        push_host_row: host_rows, crate::admission::IndexedRow;
+        push_host_checked: host_checked, crate::typed::DeclaredExpression;
         push_key: keys, alloc::string::String;
         push_meaning: meanings, ir::Meaning;
         push_dispatch: dispatch, ir::Dispatch;
@@ -418,6 +475,11 @@ impl Store {
                 }
             }
         }
+        tables.host_targets.truncate(mark.host_targets);
+        tables.host_uses.truncate(mark.host_uses);
+        tables.host_rows.truncate(mark.host_rows);
+        tables.host_checked.truncate(mark.host_checked);
+        self.captured_sources.truncate(mark.captured_sources);
         tables.namespaces.truncate(mark.namespaces);
         tables.prelude_namespace = mark.prelude_namespace;
         tables.keys.truncate(mark.keys);

@@ -1278,6 +1278,7 @@ mod copy_work_tests {
                     kind: ir::Kind::Tuple(Vec::new()),
                 });
                 let program = fipe::mir::Program {
+                    host_contracts: None,
                     tables: Rc::new(std::cell::RefCell::new(tables)),
                     bodies: Vec::new(),
                     receiver_adapters: Vec::new(),
@@ -1372,6 +1373,7 @@ mod copy_work_tests {
             .session_meanings
             .push(fixed.then_some(integer.clone()));
         fipe::mir::Program {
+            host_contracts: None,
             tables: Rc::new(std::cell::RefCell::new(tables)),
             bodies: Vec::new(),
             receiver_adapters: Vec::new(),

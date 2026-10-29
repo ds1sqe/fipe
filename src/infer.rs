@@ -15,6 +15,7 @@ mod bind;
 mod casts;
 mod claims;
 mod containers;
+mod contracts;
 mod conversions;
 mod dispatch;
 mod documentation;
@@ -353,6 +354,8 @@ struct LexicalFacts {
     tests: Vec<crate::typed::Test>,
     default_instances:
         BTreeMap<(usize, usize, usize), crate::typed::DeclaredExpression>,
+    host_uses:
+        BTreeMap<crate::admission::UseSite, crate::admission::ContractUse>,
     member_contracts:
         BTreeMap<crate::typed::MemberContractUse, crate::typed::MemberContract>,
     member_contract_reads:
@@ -394,6 +397,7 @@ impl LexicalFacts {
             body_parameters: state.body_parameters.clone(),
             tests: state.tests.clone(),
             default_instances: state.default_instances.clone(),
+            host_uses: state.host_uses.clone(),
             member_contracts: state.member_contracts.clone(),
             member_contract_reads: state.member_contract_reads.clone(),
             contract_stages: state.contract_stages.clone(),
@@ -429,6 +433,7 @@ impl LexicalFacts {
         state.body_parameters = self.body_parameters.clone();
         state.tests.clone_from(&self.tests);
         state.default_instances = self.default_instances.clone();
+        state.host_uses = self.host_uses.clone();
         state.member_contracts = self.member_contracts.clone();
         state.member_contract_reads = self.member_contract_reads.clone();
         state.contract_stages = self.contract_stages.clone();
@@ -459,6 +464,7 @@ impl LexicalFacts {
         match field {
             trial::Field::Selection => {
                 current.selected.clone_from(&self.selected);
+                current.host_uses.clone_from(&self.host_uses);
                 current.member_contracts.clone_from(&self.member_contracts);
                 current.contract_stages.clone_from(&self.contract_stages);
                 current
@@ -501,6 +507,8 @@ struct State {
     pending_defaults: Vec<PendingDefault>,
     default_instances:
         BTreeMap<(usize, usize, usize), crate::typed::DeclaredExpression>,
+    host_uses:
+        BTreeMap<crate::admission::UseSite, crate::admission::ContractUse>,
     member_contracts:
         BTreeMap<crate::typed::MemberContractUse, crate::typed::MemberContract>,
     member_contract_reads:
@@ -577,6 +585,7 @@ impl State {
             default_instances: BTreeMap::new(),
             derived_defaults: BTreeMap::new(),
             constructor_fields: BTreeMap::new(),
+            host_uses: BTreeMap::new(),
             member_contracts: BTreeMap::new(),
             member_contract_reads: BTreeMap::new(),
             contract_stages: BTreeMap::new(),
@@ -757,6 +766,9 @@ impl Infer<'_> {
         self.journal_shared_context();
         self.state.lexical_frames.push(Rc::clone(&previous));
         let mut inner = Infer {
+            capture_contracts: self.capture_contracts,
+            source_contracts: self.source_contracts.clone(),
+            contract_modules: self.contract_modules.clone(),
             module: self.module,
             resolved: &target.resolved,
             declarations: self.declarations,
@@ -1018,6 +1030,7 @@ struct ContractBindingUse {
 /// A value about to be applied.
 #[derive(Clone, Debug)]
 struct Callee {
+    source_contract: Option<Rc<crate::admission::SourceContract>>,
     contract_binding: Option<ContractBindingUse>,
     owner: Option<Type>,
     selected: Option<crate::typed::Selected>,
@@ -1042,6 +1055,7 @@ struct Callee {
 impl Callee {
     const fn plain(ty: Type) -> Self {
         Self {
+            source_contract: None,
             contract_binding: None,
             owner: None,
             selected: None,
@@ -1099,6 +1113,10 @@ impl Expected {
 }
 
 struct Infer<'a> {
+    capture_contracts: bool,
+    source_contracts:
+        BTreeMap<(Origin, Span), Rc<crate::admission::SourceContract>>,
+    contract_modules: BTreeMap<Origin, Rc<Module>>,
     module: &'a Module,
     resolved: &'a Resolved,
     declarations: &'a Declarations,
@@ -2100,6 +2118,9 @@ impl<'a> Infer<'a> {
             frame,
             visiting: visiting.to_vec(),
             file_cache: cache,
+            capture_contracts: true,
+            source_contracts: BTreeMap::new(),
+            contract_modules: BTreeMap::new(),
             indexes,
             expression_ids: expression_ids(module),
             operators: operators(module),
@@ -2308,6 +2329,11 @@ impl State {
             record::apply_bound_preserving(binding, subst, &pending);
         }
         Typed {
+            host_uses: self
+                .host_uses
+                .iter()
+                .map(|(site, usage)| (*site, usage.applied(subst)))
+                .collect(),
             member_contract_reads: self.member_contract_reads.clone(),
             member_contracts: self.applied_member_contracts(),
             constructor_fields: self.constructor_fields.clone(),

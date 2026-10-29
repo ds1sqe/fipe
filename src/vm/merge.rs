@@ -25,6 +25,7 @@ pub(super) fn merge(
     if fresh {
         *merged = Some(Rc::new(Program {
             tables: Rc::clone(&program.tables),
+            host_contracts: Some(crate::admission::Requirements::empty()),
             bodies: Vec::new(),
             receiver_adapters: Vec::new(),
             receiver_contexts: Vec::new(),
@@ -183,6 +184,12 @@ impl<'a> Joining<'a> {
                 self.kept.receiver_adapters.push(adapter);
             }
         }
+        self.kept.host_contracts = crate::admission::Requirements::joined(
+            self.kept.host_contracts.as_deref(),
+            program.host_contracts.as_deref(),
+            &self.bodies,
+            self.kept.bodies.len(),
+        );
         self.kept.inits = program
             .inits
             .iter()

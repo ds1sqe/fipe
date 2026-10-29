@@ -1,0 +1,368 @@
+//! Source contracts are captured metadata, never an execution permission.
+use fipe::{
+    admission::{Requirements, SourceContract},
+    ast::ExprKind,
+    check, compile,
+    decl::Declarations,
+    embed::Outcome,
+    lex::lex,
+    parse::parse,
+    resolve::Origin,
+    session::Session,
+    types::{Type, Var},
+};
+
+fn host(text: &str) -> Declarations {
+    let mut declarations = Declarations::new();
+    declarations.module("host", text).unwrap();
+    declarations
+}
+fn program(declarations: &Declarations, text: &str) -> fipe::mir::Program {
+    let module = parse(lex(text)).unwrap();
+    let unit =
+        check::check(&module, declarations, &[], check::Options::default())
+            .unwrap_or_else(|errors| panic!("{text}: {errors:?}"));
+    compile::compile(&unit)
+}
+fn capture(program: &fipe::mir::Program) -> &Requirements {
+    program
+        .host_contracts
+        .as_deref()
+        .expect("checked producer snapshot")
+}
+fn source<'a>(
+    requirements: &'a Requirements,
+    name: &str,
+) -> &'a SourceContract {
+    let sources: Vec<_> = requirements
+        .sources()
+        .iter()
+        .filter(|source| source.member.name == name)
+        .collect();
+    assert_eq!(sources.len(), 1, "one original {name}: {requirements:#?}");
+    sources[0]
+}
+
+#[test]
+fn generic_source_scheme_is_not_the_first_instantiation() {
+    let declarations = host("pub echo: a -> a");
+    for text in [
+        "(host.echo 1, host.echo \"s\")",
+        "(host.echo \"s\", host.echo 1)",
+    ] {
+        let program = program(&declarations, text);
+        let requirements = capture(&program);
+        let original = source(requirements, "echo");
+        assert_eq!(original.scheme.variables, [Var(0)]);
+        assert_eq!(
+            original.scheme.ty,
+            Type::function(Type::Var(Var(0)), Type::Var(Var(0)))
+        );
+        let calls: Vec<_> = requirements
+            .uses()
+            .iter()
+            .filter(|usage| {
+                requirements.sources()[usage.source].member.name == "echo"
+            })
+            .collect();
+        assert!(calls
+            .iter()
+            .any(|usage| format!("{:?}", usage.callable).contains("Integer")));
+        assert!(calls
+            .iter()
+            .any(|usage| format!("{:?}", usage.callable).contains("String")));
+        assert!(!requirements.body_uses(program.main).unwrap().is_empty());
+    }
+    let extra = host("## Earlier unrelated API.\npub unused: Bool\n## Moved comment.\npub echo: b -> b");
+    let a = program(&declarations, "host.echo 1");
+    let b = program(&extra, "host.echo 1");
+    assert_eq!(
+        source(capture(&a), "echo").scheme,
+        source(capture(&b), "echo").scheme
+    );
+    assert!(capture(&b)
+        .sources()
+        .iter()
+        .all(|contract| contract.member.name != "unused"));
+}
+
+#[test]
+fn symbolic_resource_owner_and_actual_receivers_stay_separate() {
+    let declarations = host("pub type Probe where self.inspect: Integer\npub type resource Rd<T>\npub open_i: Rd<Integer>\npub open_s: Rd<String>\nimpl Rd<a>: Probe { inspect: (self: Self) -> Integer }");
+    let program =
+        program(&declarations, "host.open_i.inspect + host.open_s.inspect");
+    let requirements = capture(&program);
+    let original = source(requirements, "inspect");
+    assert!(
+        matches!(&original.member.owner, Some(Type::Named { arguments, .. }) if arguments == &[Type::Var(Var(0))])
+    );
+    assert!(original.member.claim.is_some());
+    assert!(original.named.iter().any(|named| named.shape.resource));
+    let uses: Vec<_> = requirements
+        .uses()
+        .iter()
+        .filter(|usage| {
+            requirements.sources()[usage.source].member.name == "inspect"
+        })
+        .collect();
+    assert!(uses
+        .iter()
+        .any(|usage| format!("{:?}", usage.receiver).contains("Integer")));
+    assert!(uses
+        .iter()
+        .any(|usage| format!("{:?}", usage.receiver).contains("String")));
+}
+
+fn predicate_fragment(bound: usize) -> String {
+    let declarations = host(&format!("pub type Small: Integer where self < {bound}\npub type Box {{ pub n: Small, pub extra: Integer = 2 }}\npub consume: Box -> Integer"));
+    let program = program(&declarations, "host.consume");
+    let original = source(capture(&program), "consume");
+    let small = original.named.iter().find(|named| matches!(&named.shape.ty, Type::Named { name, .. } if name.name == "Small")).expect("transitive named holding");
+    let predicate = &small.predicates[0];
+    let ExprKind::Binary { right, .. } =
+        &predicate.module.expr(predicate.value).unwrap().kind
+    else {
+        panic!("actual predicate fragment")
+    };
+    let value = format!("{:?}", predicate.module.expr(*right).unwrap().kind);
+    let boxed = original.named.iter().find(|named| matches!(&named.shape.ty, Type::Named { name, .. } if name.name == "Box")).unwrap();
+    assert!(matches!(
+        boxed.shape.constructors[0].fields[0].ty,
+        Type::Limited { .. }
+    ));
+    let Some(fipe::typed::DefaultValue::Declared { value: default, .. }) =
+        &boxed.shape.constructors[0].fields[1].default
+    else {
+        panic!("original field default")
+    };
+    assert!(boxed.module.expr(*default).is_some());
+    value
+}
+#[test]
+fn named_predicates_and_defaults_keep_original_source_arenas() {
+    assert_ne!(predicate_fragment(10), predicate_fragment(11));
+}
+
+#[test]
+fn successful_dynamic_rows_keep_their_source_contract() {
+    let declarations = host("pub type Probe where self.inspect: Integer\npub type resource Rd<T>\npub open: Rd<Integer>\nimpl Rd<a>: Probe { inspect: (self: Self) -> Integer }");
+    let program = program(
+        &declarations,
+        "g: host.Probe -> Integer = x => x.inspect\ng host.open",
+    );
+    let requirements = capture(&program);
+    assert!(requirements.rows().iter().any(|row| requirements.sources()
+        [requirements.uses()[row.usage].source]
+        .member
+        .name
+        == "inspect"));
+    let original = source(requirements, "inspect");
+    assert!(
+        matches!(&original.member.owner, Some(Type::Named { arguments, .. }) if arguments == &[Type::Var(Var(0))])
+    );
+    for adapter in &program.receiver_adapters {
+        if let Some(row) = requirements.rows().iter().find(|row| {
+            row.dispatch == adapter.member && row.row == adapter.row
+        }) {
+            assert!(requirements
+                .body_uses(adapter.body)
+                .unwrap()
+                .contains(&row.usage));
+        }
+    }
+}
+
+#[test]
+fn aliases_keep_original_provider_identity_and_snapshots_are_immutable() {
+    let declarations = host("pub echo: a -> a");
+    let program = program(&declarations, "use host.echo as renamed\nrenamed 1");
+    let snapshot = format!("{:?}", capture(&program));
+    assert_eq!(
+        source(capture(&program), "echo").member.origin,
+        Origin::Host("host".into())
+    );
+    program
+        .tables
+        .borrow_mut()
+        .namespaces
+        .push("unrelated".into());
+    program.tables.borrow_mut().declarations[0].label =
+        "changed display".into();
+    assert_eq!(snapshot, format!("{:?}", capture(&program)));
+}
+
+#[test]
+fn refused_queries_and_withdrawal_do_not_capture_old_unused_rows() {
+    let declarations = host("pub echo: a -> a");
+    let mut session = Session::new(declarations);
+    let Outcome::Done(first) = session.line("host.echo 1") else {
+        panic!("no source IO")
+    };
+    let first_program = compile::compile(first.unit.as_ref().unwrap());
+    let first_snapshot = format!("{:?}", capture(&first_program));
+    let Outcome::Done(refused) = session.query("host.echo 2 + unknown") else {
+        panic!("no source IO")
+    };
+    assert!(!refused.diagnostics.is_empty());
+    assert_eq!(first_snapshot, format!("{:?}", capture(&first_program)));
+    let _withdrawn = session.withdraw(first.accepted.unwrap()).unwrap();
+    let Outcome::Done(literal) = session.line("42") else {
+        panic!("no source IO")
+    };
+    let pure = compile::compile(literal.unit.as_ref().unwrap());
+    assert!(
+        capture(&pure).sources().is_empty(),
+        "old shared tables are not current requirements"
+    );
+}
+
+#[test]
+fn session_forks_and_machine_body_merge_keep_owned_capture() {
+    let declarations = host("pub echo: a -> a\npub other: Integer -> Integer");
+    let mut session = Session::new(declarations);
+    let Outcome::Done(first) = session.line("f = host.echo") else {
+        panic!("no source IO")
+    };
+    let first = compile::compile(first.unit.as_ref().unwrap());
+    let mut machine = fipe::vm::Machine::new(None);
+    assert!(matches!(machine.run(&first), Outcome::Done(Ok(_))));
+    let kept = format!("{:?}", capture(machine.program().unwrap()));
+    let mut fork = session.clone();
+    let Outcome::Done(forked) = fork.line("host.other") else {
+        panic!("no source IO")
+    };
+    let forked = compile::compile(forked.unit.as_ref().unwrap());
+    assert!(capture(&forked)
+        .sources()
+        .iter()
+        .any(|source| source.member.name == "other"));
+    assert_eq!(kept, format!("{:?}", capture(machine.program().unwrap())));
+    let Outcome::Done(next) = session.line("f") else {
+        panic!("no source IO")
+    };
+    let next = compile::compile(next.unit.as_ref().unwrap());
+    assert!(matches!(machine.run(&next), Outcome::Done(Ok(_))));
+    let merged = machine.program().unwrap();
+    let requirements = capture(merged);
+    assert!(requirements
+        .sources()
+        .iter()
+        .any(|source| source.member.name == "echo"));
+    assert!(!requirements
+        .sources()
+        .iter()
+        .any(|source| source.member.name == "other"));
+    for body in 0..merged.bodies.len() {
+        for usage in requirements.body_uses(body).unwrap() {
+            assert!(*usage < requirements.uses().len());
+        }
+    }
+}
+
+#[test]
+fn queued_written_defaults_keep_checked_code_dependencies() {
+    let declarations = host("pub type R<T> { pub items: Vec<T>, checked: Integer = (helper items) }\nhelper: Vec<a> -> Integer = xs => 0\nimpl R<T> { build: Vec<T> -> Self = xs => R { items: xs } }\npub read: R<a> -> Integer");
+    let program = program(&declarations, "use host\nmake = xs => host.R.build xs\n(host.read (make [1]), host.read (make [\"s\"]))");
+    let requirements = capture(&program);
+    assert!(!requirements.checked_expressions().is_empty());
+    let helper = source(requirements, "helper");
+    assert!(!helper.member.provider);
+    assert!(helper.body.is_some());
+    assert_eq!(helper.scheme.variables, [Var(0)]);
+}
+
+#[test]
+fn dynamic_eq_show_and_default_rows_retain_generic_owners() {
+    let declarations = host("pub type resource Rd<T>\npub first: Rd<()>\npub second: Rd<()>\nimpl Rd<a>: Eq { eq: Self -> (self: Self) -> Bool }\nimpl Rd<a>: Show { show: (self: Self) -> String }\nimpl Rd<a>: Default { default: Self }");
+    for (text, name) in [
+        ("x: Eq = host.first\ny: Eq = host.second\nx == y", "eq"),
+        ("x = host.first\nshow [x]", "show"),
+        ("type Wrap<T> { value: host.Rd<T> }\nx: Wrap<Integer> = Wrap\nx.value", "default"),
+    ] {
+        let program = program(&declarations, text);
+        let requirements = capture(&program);
+        let original = source(requirements, name);
+        assert!(matches!(&original.member.owner, Some(Type::Named { arguments, .. }) if arguments == &[Type::Var(Var(0))]));
+        assert!(requirements.uses().iter().any(|usage| requirements.sources()[usage.source].member.name == name));
+    }
+}
+
+#[test]
+fn rejected_conversion_overloads_leave_only_selected_contracts() {
+    let declarations = host("pub type resource P\nimpl P: From<Integer> { from: Integer -> Self }\nimpl P: From<String> { from: String -> Self }");
+    let program = program(&declarations, "1 | to<host.P>");
+    let requirements = capture(&program);
+    let original = source(requirements, "from");
+    assert!(format!("{:?}", original.scheme.ty).contains("Integer"));
+    assert!(!format!("{:?}", original.scheme.ty).contains("String"));
+    assert!(requirements
+        .uses()
+        .iter()
+        .filter(
+            |usage| requirements.sources()[usage.source].member.name == "from"
+        )
+        .all(|usage| !format!("{:?}", usage.callable).contains("String")));
+}
+
+#[test]
+fn withdrawn_dynamic_rows_do_not_become_pure_program_requirements() {
+    let declarations = host("pub type resource Rd<T>\npub first: Rd<()>\nimpl Rd<a>: Show { show: (self: Self) -> String }");
+    let mut session = Session::new(declarations);
+    let Outcome::Done(first) = session.line("x = host.first\nshow [x]") else {
+        panic!("no source IO")
+    };
+    let first_program = compile::compile(first.unit.as_ref().unwrap());
+    assert!(capture(&first_program)
+        .sources()
+        .iter()
+        .any(|source| source.member.name == "show"));
+    session.withdraw(first.accepted.unwrap()).unwrap();
+    let Outcome::Done(pure) = session.line("42") else {
+        panic!("no source IO")
+    };
+    let pure = compile::compile(pure.unit.as_ref().unwrap());
+    assert!(capture(&pure).sources().is_empty());
+    assert!(capture(&pure).rows().is_empty());
+}
+
+#[test]
+fn provider_calls_are_associated_with_the_actual_compiled_body() {
+    let declarations =
+        host("pub left: Integer -> Integer\npub right: Integer -> Integer");
+    let program = program(&declarations, "(host.left, host.right)");
+    let requirements = capture(&program);
+    let tables = program.tables.borrow();
+    let mut calls = 0;
+    for (index, body) in program.bodies.iter().enumerate() {
+        for block in &body.blocks {
+            if let fipe::mir::Terminator::Call {
+                callee: fipe::mir::Callee::Host(declaration),
+                ..
+            } = &block.terminator
+            {
+                calls += 1;
+                let name = &tables.declarations[*declaration].label;
+                let members: Vec<_> = requirements
+                    .body_uses(index)
+                    .unwrap()
+                    .iter()
+                    .map(|usage| {
+                        &requirements.sources()
+                            [requirements.uses()[*usage].source]
+                            .member
+                            .name
+                    })
+                    .collect();
+                assert!(
+                    members.contains(&name),
+                    "{name} belongs to body {index}: {members:?}"
+                );
+                assert!(
+                    members.iter().all(|member| *member == name),
+                    "unrelated body requirements: {members:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(calls, 2);
+}

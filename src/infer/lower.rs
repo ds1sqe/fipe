@@ -756,8 +756,20 @@ impl<'a> Infer<'a> {
                         vars.names.insert(0, target);
                     }
                 }
+                let source_contract = self.original_signature(
+                    origin,
+                    name,
+                    declared.span,
+                    None,
+                    &slots,
+                    &result,
+                    self_slot,
+                    &vars,
+                    None,
+                );
                 let mut callee =
                     self.finish_callee(slots, result, self_slot, vars, span);
+                callee.source_contract = source_contract;
                 callee.home = Some(origin.clone());
                 callee.selected = Some(crate::typed::Selected::Declared {
                     origin: origin.clone(),
@@ -909,6 +921,8 @@ impl<'a> Infer<'a> {
         span: Span,
     ) -> Callee {
         let (name, site, value, annotation) = binding;
+        let source_contract =
+            self.original_written(home, name, site, value, scheme, None);
         let (ty, meanings) = self.instantiate_with_meanings(scheme, span);
         let mut callee = Callee::plain(ty);
         if let (Some(annotation), Some(module)) = (annotation, self.owner(home))
@@ -929,6 +943,7 @@ impl<'a> Infer<'a> {
             );
         }
         callee.meanings = meanings;
+        callee.source_contract = source_contract;
         callee.selected = Some(crate::typed::Selected::Value {
             origin: home.clone(),
             site,

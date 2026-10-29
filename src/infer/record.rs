@@ -52,6 +52,13 @@ impl Infer<'_> {
                 pending.push(self.apply(&operation.ty));
             }
         }
+        self.record_shapes_from(pending)
+    }
+
+    pub(super) fn record_shapes_from(
+        &mut self,
+        mut pending: Vec<Type>,
+    ) -> Vec<Shape> {
         let mut shapes: Vec<Shape> = Vec::new();
         while let Some(ty) = pending.pop() {
             match &ty {
@@ -680,6 +687,9 @@ pub(super) fn apply_recorded_preserving(
     for root in typed.roots.values_mut() {
         *root = root.applied(subst);
     }
+    for usage in typed.host_uses.values_mut() {
+        *usage = usage.applied(subst);
+    }
     for shape in &mut typed.shapes {
         shape.ty = subst.apply(&shape.ty);
         for base in &mut shape.bases {
@@ -700,6 +710,8 @@ pub(super) fn apply_recorded_preserving(
         .iter_mut()
         .flat_map(|dispatch| &mut dispatch.rows)
     {
+        row.host_contract =
+            row.host_contract.as_ref().map(|usage| usage.applied(subst));
         row.receiver = subst.apply(&row.receiver);
         row.argument = row.argument.as_ref().map(|ty| subst.apply(ty));
         row.selected = row.selected.applied(subst);

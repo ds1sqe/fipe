@@ -45,6 +45,29 @@ Scripts can use `use text.open` followed by `open.new 1` or `text.open.new 1`;
 privacy and collision rules. `Declarations::submodules` lists immediate
 children for tooling.
 
+## Captured source contracts
+
+Checked compilation fills `mir::Program::host_contracts` with an immutable
+`Rc<admission::Requirements>`. Its read-only `sources()`, `uses()`,
+`body_uses(body)`, `rows()` and `checked_expressions()` projections retain original
+generic schemes, named layouts and constraints, original parsed default/predicate
+arenas, selected actual types and their lowered witness correspondence. Body use
+indices and dispatch row use indices address `uses()`; each use's `source` indexes
+`sources()`. A source's `member.provider` distinguishes a signature-only provider
+operation from a written Fipe code dependency.
+
+Parsed `SourceExpression` links retain their original immutable module. They do
+not establish that an expression was checked or executed; consumed checked code
+is exposed separately through `checked_expressions()`. Spans, expression IDs and
+whole-module equality are provenance, not portable semantic compatibility.
+
+This API produces metadata only. It does not compare providers, admit a program,
+validate retained values or prevent effects. Hand-built public `Program` literals
+must set `host_contracts` explicitly; `None` means capture is missing. The VM
+preserves captured metadata when it joins bodies from successive session programs.
+Later table edits cannot mutate an existing snapshot, but arbitrary mutation of
+public MIR is not validated by this API.
+
 ## Requests and replies
 
 ~~~text

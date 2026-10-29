@@ -286,6 +286,7 @@ impl Infer<'_> {
                 self.field(receiver, name)
             {
                 return alloc::vec![DispatchRow {
+                    host_contract: None,
                     receiver: receiver.clone(),
                     receiver_spot: Some(0),
                     argument: None,
@@ -392,6 +393,9 @@ impl Infer<'_> {
             })
             .map(|(_, slot)| self.apply(&slot.ty));
         Some(DispatchRow {
+            host_contract: callee
+                .host_use()
+                .map(|usage| usage.applied(&self.state.subst)),
             receiver: self.apply(receiver),
             receiver_spot: callee.self_slot,
             argument,

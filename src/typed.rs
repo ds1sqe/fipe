@@ -16,6 +16,11 @@ use alloc::vec::Vec;
 /// a variable left in them is unsolved.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Typed {
+    /// Original Host signatures and distinct actual source operations.
+    pub host_uses: alloc::collections::BTreeMap<
+        crate::admission::UseSite,
+        crate::admission::ContractUse,
+    >,
     /// Checked value-member documentation, separate from executable decisions.
     pub documentation: Vec<DocumentationLink>,
     /// Declaration contracts at exact instantiated member uses, separate from meanings.
@@ -378,6 +383,17 @@ impl Selected {
 impl Typed {
     /// Recursive uses were checked monomorphically before generalization.
     pub(crate) fn complete_references(&mut self, subst: &Subst) {
+        for usage in self.host_uses.values_mut() {
+            *usage = usage.applied(subst);
+        }
+        for row in self
+            .dispatch
+            .iter_mut()
+            .flat_map(|dispatch| &mut dispatch.rows)
+        {
+            row.host_contract =
+                row.host_contract.as_ref().map(|usage| usage.applied(subst));
+        }
         for contract in self.member_contracts.values_mut() {
             contract.selected = contract.selected.applied(subst);
             contract.meanings =
@@ -434,6 +450,8 @@ pub struct Dispatch {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DispatchRow {
+    /// Successful row capture, owned before the candidate trial is restored.
+    pub host_contract: Option<crate::admission::ContractUse>,
     pub receiver: Type,
     pub receiver_spot: Option<usize>,
     pub argument: Option<Type>,

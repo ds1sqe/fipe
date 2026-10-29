@@ -339,6 +339,7 @@ impl Infer<'_> {
     }
 
     pub(super) fn record_callee(&mut self, callee: &Callee, stage: Span) {
+        self.record_host_use(crate::admission::UseSite::Callee(stage), callee);
         let key = (stage.start, stage.end);
         self.set_contract_stage(key, callee.contract_binding.clone());
         self.insert(
@@ -1772,6 +1773,9 @@ impl<'a> Infer<'a> {
     {
         let subst = core::mem::take(&mut self.state.subst);
         let mut inner = Infer {
+            capture_contracts: self.capture_contracts,
+            source_contracts: self.source_contracts.clone(),
+            contract_modules: self.contract_modules.clone(),
             module,
             resolved,
             declarations: self.declarations,

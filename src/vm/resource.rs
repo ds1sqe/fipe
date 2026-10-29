@@ -2286,6 +2286,7 @@ mod tests {
         small_stack(|| {
             // Copy-engine metadata only: no parsing, prelude or executable body.
             let program = crate::mir::Program {
+                host_contracts: None,
                 tables: Rc::new(
                     core::cell::RefCell::new(ir::Tables::default()),
                 ),
@@ -2989,6 +2990,7 @@ mod tests {
             .session_meanings
             .push(fixed.then_some(integer.clone()));
         crate::mir::Program {
+            host_contracts: None,
             tables: Rc::new(core::cell::RefCell::new(tables)),
             bodies: Vec::new(),
             receiver_adapters: Vec::new(),

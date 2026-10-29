@@ -12,6 +12,9 @@ use core::cell::RefCell;
 /// A lowered unit: every body reachable from its main, lowered once.
 #[derive(Clone, Debug)]
 pub struct Program {
+    /// Immutable checked Host capture; None denotes a hand-built/missing capture.
+    /// Presence is metadata, not admission or protection against Program mutation.
+    pub host_contracts: Option<Rc<crate::admission::Requirements>>,
     /// The unit's tables, shared by a session's units.
     pub tables: Rc<RefCell<ir::Tables>>,
     pub bodies: Vec<Body>,

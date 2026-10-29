@@ -4,7 +4,10 @@ use crate::{
     ir,
     mir::{self, Operand, Rvalue, Statement, Terminator},
 };
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 
 /// A block under construction.
 pub(super) struct Open {
@@ -22,6 +25,7 @@ pub(super) struct Open {
 pub(super) struct Builder<'l, 'a> {
     pub(super) lowering: &'l mut Lowering<'a>,
     node: usize,
+    host_uses: BTreeSet<crate::admission::BodyUse>,
     arity: usize,
     pub(super) binding: Option<mir::OpenBinding>,
     /// The hidden meaning parameters this body's frame carries.
@@ -53,6 +57,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         Self {
             lowering,
             node,
+            host_uses: BTreeSet::new(),
             arity: 0,
             binding: None,
             hidden,
@@ -147,6 +152,149 @@ impl<'l, 'a> Builder<'l, 'a> {
     /// One more IR node lowered into the current block.
     pub(super) fn count(&mut self, node: usize) {
         self.blocks[self.current].charged.push(node);
+        let target = match &self.tables().nodes[node].kind {
+            ir::Kind::Declared(index) => {
+                Some(ir::Implementation::Declared(*index))
+            }
+            ir::Kind::Definition { index, .. } => {
+                Some(ir::Implementation::Definition {
+                    index: *index,
+                    meanings: Vec::new(),
+                })
+            }
+            _ => None,
+        };
+        if let Some(target) = target {
+            self.record_contract_target(node, &target);
+        }
+    }
+
+    fn record_contract_target(
+        &mut self,
+        node: usize,
+        target: &ir::Implementation,
+    ) {
+        let matching = |known: &ir::Implementation| match (known, target) {
+            (
+                ir::Implementation::Declared(a),
+                ir::Implementation::Declared(b),
+            ) => a == b,
+            (
+                ir::Implementation::Definition { index: a, .. },
+                ir::Implementation::Definition { index: b, .. },
+            ) => a == b,
+            _ => false,
+        };
+        let references: Vec<_> = self
+            .tables()
+            .host_uses
+            .iter()
+            .enumerate()
+            .filter(|(_, usage)| usage.node == node)
+            .filter(|(_, usage)| {
+                let member = &usage.usage.source.member;
+                let origin = if member.origin == crate::resolve::Origin::This {
+                    &usage.origin
+                } else {
+                    &member.origin
+                };
+                self.tables().host_targets.iter().any(|selected| {
+                    &selected.origin == origin
+                        && selected.site == member.declaration
+                        && matching(&selected.target)
+                })
+            })
+            .map(|(index, _)| crate::admission::BodyUse::Node(index))
+            .collect();
+        self.host_uses.extend(references);
+    }
+
+    pub(super) fn record_contract_call(
+        &mut self,
+        node: usize,
+        callee: &mir::Callee,
+    ) {
+        match callee {
+            mir::Callee::Host(index) => self.record_contract_target(
+                node,
+                &ir::Implementation::Declared(*index),
+            ),
+            mir::Callee::Body(body) => {
+                let definitions: Vec<_> = self
+                    .lowering
+                    .definitions
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, found)| {
+                        (*found == Some(*body)).then_some(index)
+                    })
+                    .collect();
+                for index in definitions {
+                    self.record_contract_target(
+                        node,
+                        &ir::Implementation::Definition {
+                            index,
+                            meanings: Vec::new(),
+                        },
+                    );
+                }
+            }
+            mir::Callee::Native(index) => {
+                let label = &self.tables().declarations[*index].label;
+                self.record_walked_contracts(super::Lowering::walked_members(
+                    label,
+                ));
+            }
+            mir::Callee::Derived { kind, .. } => {
+                let member = match kind {
+                    ir::Derived::Eq => "eq",
+                    ir::Derived::Cmp => "cmp",
+                    ir::Derived::Show => "show",
+                    ir::Derived::Default => "default",
+                };
+                self.record_walked_contracts(&[member]);
+            }
+            mir::Callee::Dispatch { member, .. } => {
+                let rows: Vec<_> = self
+                    .tables()
+                    .host_rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, usage)| usage.dispatch == *member)
+                    .map(|(index, _)| crate::admission::BodyUse::Row(index))
+                    .collect();
+                self.host_uses.extend(rows);
+            }
+            _ => (),
+        }
+    }
+
+    fn record_walked_contracts(&mut self, labels: &[&str]) {
+        let references: Vec<_> = self
+            .tables()
+            .host_rows
+            .iter()
+            .enumerate()
+            .filter(|(_, usage)| {
+                labels.contains(
+                    &self.tables().dispatch[usage.dispatch].label.as_str(),
+                )
+            })
+            .map(|(index, _)| crate::admission::BodyUse::Row(index))
+            .collect();
+        self.host_uses.extend(references);
+    }
+
+    pub(super) fn record_contract_row(&mut self, dispatch: usize, row: usize) {
+        let references: Vec<_> = self
+            .tables()
+            .host_rows
+            .iter()
+            .enumerate()
+            .filter(|(_, usage)| usage.dispatch == dispatch && usage.row == row)
+            .map(|(index, _)| crate::admission::BodyUse::Row(index))
+            .collect();
+        self.host_uses.extend(references);
     }
 
     pub(super) fn emit(&mut self, statement: Statement, node: usize) {
@@ -222,6 +370,7 @@ impl<'l, 'a> Builder<'l, 'a> {
             captures,
             locals,
             blocks,
+            host_uses,
             ..
         } = self;
         let blocks = blocks
@@ -255,12 +404,17 @@ impl<'l, 'a> Builder<'l, 'a> {
             locals,
             blocks,
         };
-        if let Some(index) = reserved {
+        let index = if let Some(index) = reserved {
             lowering.bodies[index] = body;
             index
         } else {
             lowering.bodies.push(body);
             lowering.bodies.len() - 1
-        }
+        };
+        lowering
+            .host_bodies
+            .resize(lowering.bodies.len(), Vec::new());
+        lowering.host_bodies[index] = host_uses.into_iter().collect();
+        index
     }
 }
