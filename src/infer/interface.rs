@@ -30,7 +30,7 @@ enum Atom {
     Binary(ast::BinaryOp), Pipe(ast::PipeOp), Call(ast::CallStyle),
     Type(Type), Obligations(Vec<Obligation>), Place(typed::Place),
     Global(Identity), Origin(Origin), Local(usize), Derived(crate::ir::Derived),
-    Cast(typed::CastRow),
+    Cast(typed::CastRow), Forms(crate::types::Lit),
 }
 
 fn invalid(module: usize, site: Span) -> Error { Error::InvalidContract { module, site } }
@@ -255,8 +255,8 @@ struct Projector<'a> {
     dependencies: Vec<Identity>,
     modules: BTreeSet<Origin>,
     locals: BTreeMap<Span,usize>,
-    variables: Vec<Var>,
-    rigids: Vec<String>,
+    variables: Vec<(Var,Var)>,
+    rigids: Vec<(String,Var)>,
 }
 impl<'a> Projector<'a> {
     fn new(declarations: &'a Declarations, files: &'a [(String,ast::Module)], sources: &'a [Rc<SourceContract>], checked: &'a [typed::DeclaredExpression], meter: &'a mut Meter) -> Self {
@@ -279,6 +279,8 @@ impl<'a> Projector<'a> {
         self.count(source.scheme.variables.len())?;
         self.source_type(&source.scheme.ty)?;
         self.obligations(&source.scheme.obligations)?;
+        self.count(source.scheme.literals.len())?;
+        for (ty,form,_) in &source.scheme.literals {self.source_type(ty)?;self.atom(Atom::Forms(form.clone()))?;}
         self.count(source.self_spot.unwrap_or(usize::MAX))?;
         self.count(source.places.len())?;
         for place in &source.places {
@@ -427,16 +429,50 @@ impl<'a> Projector<'a> {
             self.contract(source)?;
             if let Some(body)=&source.body {self.code(body)?;}
         } else {
-            let module=self.module(origin).ok_or_else(|| invalid(0,site))?;
-            let (name,body)=written_at(module,site).ok_or_else(|| invalid(0,site))?;
-            let identity=Identity {origin:origin.clone(),owner:None,name,claim:None};
+            let source=self.foreign_contract(origin,site)?;
+            let identity=Identity::new(&source);
             self.atom(Atom::Global(identity.clone()))?;
             if !self.dependencies.contains(&identity) {
                 self.meter.members(1)?;self.dependencies.push(identity);
-                self.code(&SourceExpression {origin:origin.clone(),module:Rc::new(module.clone()),value:body})?;
+                self.contract(&source)?;
+                if let Some(body)=&source.body{self.code(body)?;}
             }
         }
         Ok(())
+    }
+    fn foreign_contract(&mut self,origin:&Origin,site:Span)->Result<Rc<SourceContract>,Error>{
+        let module=self.module(origin).ok_or_else(||invalid(0,site))?;
+        self.meter.work((module.expressions.len()+module.patterns.len()+module.types.len()+1) as u64)?;
+        let empty=ast::Module::default();
+        let resolved=resolve::resolve(&empty,self.declarations,self.files).map_err(|_|invalid(0,site))?;
+        let cache=FileCache::new();
+        let mut query=Infer::new(&empty,&resolved,self.declarations,self.files,None,&[],&cache);
+        query.capture_contracts=false;
+        if let Some((name,value))=written_at(module,site){
+            let checked=self.checked.iter().find(|c|c.origin==*origin && c.value==value).ok_or_else(||invalid(0,site))?;
+            let scheme=checked.typed.schemes.get(&(site.start,site.end)).cloned()
+                .or_else(||checked.typed.frozen.iter().find(|(key,_)|*key==(site.start,site.end)).map(|(_,local)|local.scheme.clone()))
+                .ok_or_else(||invalid(0,site))?;
+            return query.query_original_written(origin,&name,site,value,&scheme.rehome(origin),None).ok_or_else(||invalid(0,site));
+        }
+        let found=module.entries.iter().find_map(|entry|match entry{
+            Entry::Item(ast::Item{kind:ItemKind::Declare{name,ty},..}) if name.span==site=>Some((name,*ty,None,None)),
+            Entry::Item(ast::Item{kind:ItemKind::Impl{target,claim,members},..})=>members.iter().find_map(|m|match m{ast::ImplMember::Named{name,annotation:Some(ty),value:None,..} if name.span==site=>Some((name,*ty,Some(*target),*claim)),_=>None}),_=>None
+        }).ok_or_else(||invalid(0,site))?;
+        let (name,annotation,target,claim)=found;
+        let scope=query.scope(origin).ok_or_else(||invalid(0,site))?;
+        let mut vars=super::lower::Vars::new(super::lower::SelfKind::None);
+        let owner=target.map(|target|query.lower(&scope,target,&mut vars));
+        if let Some(owner)=&owner{vars.self_kind=super::lower::SelfKind::Type(owner.clone());}
+        let claim=claim.map(|claim|query.lower(&scope,claim,&mut vars));
+        let (slots,result,explicit)=query.signature(&scope,annotation,&mut vars);
+        let self_spot=if owner.is_some(){super::contracts::supplied_self_spot(&super::last(name),&slots,explicit)}else{explicit};
+        let names=vars.names.iter().map(|(_,ty)|ty.clone()).collect();
+        let mut scheme=crate::types::Scheme::mono(slots.iter().rev().fold(result,|result,slot|Type::function(slot.ty.clone(),result)));
+        scheme.obligations=vars.obligations;
+        let owned=Rc::new(module.clone());
+        let places=slots.iter().map(|slot|crate::admission::Place{place:slot.place_kind.clone(),ty:slot.ty.clone(),default:slot.value.map(|value|SourceExpression{origin:origin.clone(),module:Rc::clone(&owned),value})}).collect();
+        Ok(query.finish_source_contract(crate::admission::Member{origin:origin.clone(),owner,name:super::last(name),declaration:site,claim,provider:true},scheme,names,places,self_spot,None))
     }
     fn target(&mut self, module:&ast::Module, home:&Origin, target:&Target) -> Result<(),Error> {
         match target {
@@ -448,13 +484,14 @@ impl<'a> Projector<'a> {
                 if let Some(source)=self.sources.iter().find(|s|s.member.origin==*origin && s.member.owner.is_none() && s.member.name==*name) {self.dependency(origin,source.member.declaration)?;}
                 else if let Some(module)=self.module(origin) {
                     if let Some((site,_))=binding_named(module,name) {self.dependency(origin,site)?;}
-                    else {self.tag(180)?;self.atom(Atom::Origin(origin.clone()))?;self.text(name)?;}
+                    else if let Some(site)=module.entries.iter().find_map(|entry|match entry{Entry::Item(ast::Item{kind:ItemKind::Declare{name:n,..},..}) if super::last(n)==*name=>Some(n.span),_=>None}){self.dependency(origin,site)?;}
+                    else {return Err(invalid(0,module.span));}
                 } else {return Err(invalid(0,module.span));}
             },
             Target::Constructor {origin,ty,name}=>{self.tag(181)?;self.atom(Atom::Origin(origin.clone()))?;self.text(ty)?;self.text(name)?;},
             Target::Type {origin,name}=>{self.tag(182)?;self.atom(Atom::Origin(origin.clone()))?;self.text(name)?;},
             Target::Module(origin)=>{self.tag(183)?;self.atom(Atom::Origin(origin.clone()))?;},
-            Target::Variable(name)=>{let index=self.rigids.iter().position(|n|n==name).unwrap_or_else(||{let index=self.rigids.len();self.rigids.push(name.clone());index});self.tag(184)?;self.count(index)?;},
+            Target::Variable(name)=>{let index=if let Some((_,index))=self.rigids.iter().find(|(n,_)|n==name){*index}else{let index=Var((self.variables.len()+self.rigids.len()) as u32);self.rigids.push((name.clone(),index));index};self.tag(184)?;self.count(index.0 as usize)?;},
             Target::SelfType=>self.tag(185)?,
             Target::Members {head,members}=>{self.tag(186)?;self.target(module,home,head)?;self.count(members.len())?;for member in members{self.text(member)?;}},
             Target::TypeMember {ty,member}=>{self.tag(187)?;self.target(module,home,ty)?;self.text(member)?;},
@@ -465,7 +502,7 @@ impl<'a> Projector<'a> {
     fn checked_type(&mut self, ty:&Type, home:&Origin) -> Result<(),Error> {
         self.meter.work(type_cost(ty))?;
         let mut variables=Vec::new();ty.variables(&mut variables);
-        for variable in variables {if !self.variables.contains(&variable){self.variables.push(variable);}}
+        for variable in variables {if !self.variables.iter().any(|(v,_)|*v==variable){let index=Var((self.variables.len()+self.rigids.len()) as u32);self.variables.push((variable,index));}}
         fn rigids(ty:&Type, names:&mut Vec<String>) {
             match ty {
                 Type::Rigid(name)=>if !names.contains(name){names.push(name.clone());},
@@ -476,9 +513,10 @@ impl<'a> Projector<'a> {
                 _=>{}
             }
         }
-        rigids(ty,&mut self.rigids);
-        let rigid:Vec<_>=self.rigids.iter().enumerate().map(|(i,n)|(n.clone(),Var((self.variables.len()+i) as u32))).collect();
-        let variables:Vec<_>=self.variables.iter().enumerate().map(|(i,v)|(*v,Type::Var(Var(i as u32)))).collect();
+        let mut names=Vec::new();rigids(ty,&mut names);
+        for name in names {if !self.rigids.iter().any(|(n,_)|*n==name){let index=Var((self.variables.len()+self.rigids.len()) as u32);self.rigids.push((name,index));}}
+        let rigid=self.rigids.clone();
+        let variables:Vec<_>=self.variables.iter().map(|(v,index)|(*v,Type::Var(*index))).collect();
         let ty=crate::types::replace(&super::canonical_body_type(ty,&rigid),&variables).rehome(home);
         self.atom(Atom::Type(ty))
     }
@@ -488,10 +526,8 @@ impl<'a> Projector<'a> {
                 self.tag(if matches!(selected,Selected::Value {..}){190}else{191})?;
                 let origin=if *origin==Origin::This{home}else{origin};
                 if self.sources.iter().any(|s|s.member.origin==*origin && s.member.declaration==*site) || self.module(origin).is_some_and(|m|written_at(m,*site).is_some()) {self.dependency(origin,*site)?;}
-                else if let Some(owner)=self.module(origin){
-                    let name=owner.entries.iter().find_map(|e|match e{Entry::Item(ast::Item{kind:ItemKind::Declare{name,..},..}) if name.span==*site=>Some(super::last(name)),_=>None}).ok_or_else(||invalid(0,*site))?;
-                    self.atom(Atom::Origin(origin.clone()))?;self.text(&name)?;
-                } else {return Err(invalid(0,module.span));}
+                else if self.module(origin).is_some_and(|m|m.entries.iter().any(|entry|match entry{Entry::Item(ast::Item{kind:ItemKind::Declare{name,..},..})=>name.span==*site,Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().any(|m|matches!(m,ast::ImplMember::Named{name,..} if name.span==*site)),_=>false})){self.dependency(origin,*site)?;}
+                else {let next=self.locals.len();let index=*self.locals.entry(*site).or_insert(next);self.atom(Atom::Local(index))?;}
             },
             Selected::Static {head,name}=>{self.tag(192)?;self.checked_type(head,home)?;self.text(name)?;},
             Selected::Field {head,index}=>{self.tag(193)?;self.checked_type(head,home)?;self.count(*index)?;},

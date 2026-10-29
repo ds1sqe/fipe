@@ -152,6 +152,18 @@ impl<'a> Infer<'a> {
         if !self.capture_contracts || *origin == Origin::Prelude {
             return None;
         }
+        self.query_original_written(origin, name, site, value, scheme, owner)
+    }
+
+    pub(super) fn query_original_written(
+        &mut self,
+        origin: &Origin,
+        name: &str,
+        site: Span,
+        value: ast::ExprId,
+        scheme: &Scheme,
+        owner: Option<Type>,
+    ) -> Option<Rc<SourceContract>> {
         let key = (origin.clone(), site);
         if let Some(known) = self.source_contracts.get(&key) {
             return Some(Rc::clone(known));
@@ -403,7 +415,7 @@ impl<'a> Infer<'a> {
         Some(contract)
     }
 
-    fn finish_source_contract(
+    pub(super) fn finish_source_contract(
         &mut self,
         mut member: Member,
         mut scheme: Scheme,

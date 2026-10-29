@@ -28,7 +28,7 @@ fn named_limits_layout_resource_and_parameters(){
 }
 #[test]
 fn helper_bodies_are_rooted_and_local_binders_are_canonical(){
- matches("helper = x => (local = x + 1; local)\nother = x => x + 2\npub f: (value: Integer = (helper 3)) -> Integer","## shift\nhelper = x => (renamed = x + 1; renamed)\nother = x => x + 900\npub f: (value: Integer = (helper 3)) -> Integer","f");
+ matches("helper = x => (local = x + 1\n local)\nother = x => x + 2\npub f: (value: Integer = (helper 3)) -> Integer","## shift\nhelper = x => (renamed = x + 1\n renamed)\nother = x => x + 900\npub f: (value: Integer = (helper 3)) -> Integer","f");
  refuses("helper = x => x + 1\npub f: (value: Integer = (helper 3)) -> Integer","helper = x => x + 2\npub f: (value: Integer = (helper 3)) -> Integer","f");
  matches("pub f: Integer -> Integer = x => x + 1","pub f: Integer -> Integer = x => x + 2","f");
 }
