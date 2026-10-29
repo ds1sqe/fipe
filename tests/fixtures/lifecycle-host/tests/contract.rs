@@ -494,3 +494,47 @@ fn invalid_utf8_is_an_operation_error_without_losing_retirement() {
     owner.dispose().unwrap();
     retired(&owner.status());
 }
+
+#[test]
+fn invalid_source_profile_and_empty_replay_preserve_checked_state() {
+    let fixture = Fixture::new();
+    let mut owner = owner(fixture.regular(), Ownership::Session);
+    let mut driver = Driver::default();
+    let Progress::Done(Ok(alias)) = driver
+        .start(&mut owner, "saved = 7\nf = io.acquire ()\nf", None)
+        .unwrap()
+    else {
+        panic!("initial accepted state");
+    };
+    assert_eq!(
+        driver.start(&mut owner, "broken =", None).err(),
+        Some(Refusal::Source)
+    );
+    assert_eq!(
+        driver
+            .start(&mut owner, "use missing\nmissing.value", None)
+            .err(),
+        Some(Refusal::Profile)
+    );
+    assert_eq!(
+        driver.replay(&Driver::default(), &mut owner, alias).err(),
+        Some(Refusal::Association)
+    );
+    assert_eq!(count(&owner.status(), Event::Start), 0);
+    assert!(matches!(
+        driver.start(&mut owner, "saved", None).unwrap(),
+        Progress::Done(Ok(Value::Int(7)))
+    ));
+    let Progress::Pending(job) =
+        driver.start(&mut owner, "io.read f", None).unwrap()
+    else {
+        panic!("original checked File remains usable");
+    };
+    assert_eq!(
+        driver.start(&mut owner, "broken =", None).err(),
+        Some(Refusal::Busy)
+    );
+    success(&mut driver, &job.finish());
+    owner.dispose().unwrap();
+    retired(&owner.status());
+}

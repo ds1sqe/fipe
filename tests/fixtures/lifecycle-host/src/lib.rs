@@ -50,6 +50,8 @@ pub enum Refusal {
     Exhausted,
     Association,
     Worker,
+    Source,
+    Profile,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -440,12 +442,18 @@ impl Driver {
         if self.pending.is_some() {
             return Err(Refusal::Busy);
         }
-        self.run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
-        let Outcome::Done(report) = self.session.line(source) else {
-            panic!("declaration-only source");
+        let run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
+        let mut session = self.session.clone();
+        let Outcome::Done(report) = session.line(source) else {
+            return Err(Refusal::Profile);
         };
-        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        if !report.diagnostics.is_empty() {
+            return Err(Refusal::Source);
+        }
+        let unit = report.unit.as_ref().ok_or(Refusal::Source)?;
+        let program = compile::compile(unit);
+        self.session = session;
+        self.run = run;
         self.execute(owner, program, alias)
     }
     /// Execute the identical checked program in a second explicitly owned Machine,
@@ -459,13 +467,15 @@ impl Driver {
         if self.pending.is_some() {
             return Err(Refusal::Busy);
         }
+        let program = checked
+            .program
+            .as_ref()
+            .ok_or(Refusal::Association)?
+            .clone();
         self.run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
-        self.execute(
-            owner,
-            checked.program.as_ref().unwrap().clone(),
-            Some(alias),
-        )
+        self.execute(owner, program, Some(alias))
     }
+
     fn execute(
         &mut self,
         owner: &mut Owner,

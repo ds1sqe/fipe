@@ -33,7 +33,11 @@ exhausting OS threads. Linked provider code lives for the process lifetime.
 The String declaration validates UTF-8; invalid bytes produce a located Host
 `InvalidData` fault and retained primary-error status, never replacement text.
 `Driver::replay` runs the identical checked Program in a second Machine, preserving
-its actual nominal stamps for the checked close-refusal test.
+its actual nominal stamps for the checked close-refusal test. Source checking is
+staged in a cloned Session: malformed input returns Source, and external source
+requests return Profile because this fixture has no module loader. These refusals
+preserve accepted language and driver state. Replay without a checked Program
+returns Association instead of panicking.
 
 The application keeps each `ReadJob` and a `Retirement` outside language state.
 Poll `ReadJob::is_finished`, then `finish` to join the worker and retrieve its
