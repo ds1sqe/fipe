@@ -792,3 +792,7 @@ mod tests {
         owner.dispose().unwrap();
     }
 }
+
+/// Bounded, application-owned completion example.
+#[cfg(unix)]
+pub mod work;
