@@ -548,7 +548,7 @@ fn written_annotation_retains_constraints_labels_and_parsed_defaults() {
 
 #[test]
 fn written_members_keep_symbolic_owner_claim_receiver_and_default() {
-    let declarations = host("pub type Cell<T> { pub value: T }\nimpl Cell<a>: Show { show: (self: Self) -> String = self => \"cell\" }\nimpl Cell<a> { pub pick: (self: Self) -> (copy: a = self.value) -> a = self copy => copy, pub via: (self: Self) -> a = self => self.pick }\npub get: Cell<a> -> a = x => x.via");
+    let declarations = host("pub type Cell<T>: Show { pub value: T }\nimpl Cell<a>: Show { show: (self: Self) -> String = self => \"cell\" }\nimpl Cell<a> { pub pick: (self: Self) -> (copy: a = self.value) -> a = self copy => copy, pub via: (self: Self) -> a = self => self.pick }\npub get: Cell<a> -> a = x => x.via");
     for text in ["(host.Cell 7).pick", "host.get (host.Cell 7)", "(host.Cell \"s\").pick", "show [host.Cell 7]"] {
         let program = program(&declarations, text);
         let requirements = capture(&program);
@@ -610,4 +610,28 @@ fn withdrawal_preserves_live_prefix_row_contexts() {
         assert_eq!(before.body_operations(body), after.body_operations(body));
         assert_eq!(before.body_uses(body), after.body_uses(body));
     }
+}
+
+
+#[test]
+fn written_returned_function_keeps_raw_head_boundary() {
+    let declarations = host("pub factory: (seed: a) -> (copy: a) -> a = seed => { copy => copy }");
+    let program = program(&declarations, "host.factory 7");
+    let original = source(capture(&program), "factory");
+    assert_eq!(original.places.len(), 1);
+    assert_eq!(original.places[0].place, fipe::typed::Place::Parameter(Some("seed".into())));
+    assert_eq!(original.scheme.ty, Type::function(Type::Var(Var(0)), Type::function(Type::Var(Var(0)), Type::Var(Var(0)))));
+}
+
+#[test]
+fn unannotated_written_member_shares_inferred_owner_binders() {
+    let declarations = host("pub type Cell<T> { pub value: T }\nimpl Cell<a> { pub raw = self => self.value }");
+    let program = program(&declarations, "(host.Cell 7).raw");
+    let original = source(capture(&program), "raw");
+    assert_eq!(original.scheme.variables, [Var(0)]);
+    let owner = original.member.owner.as_ref().unwrap();
+    assert!(matches!(owner, Type::Named { arguments, .. } if arguments == &[Type::Var(Var(0))]));
+    assert_eq!(original.scheme.ty, Type::function(owner.clone(), Type::Var(Var(0))));
+    assert_eq!(original.places.len(), 1);
+    assert_eq!(original.self_spot, Some(0));
 }

@@ -178,13 +178,27 @@ impl<'a> Infer<'a> {
             let mut vars = Vars::new(SelfKind::None);
             let scope = query.scope(origin).expect("checked written owner");
             let (annotation, implementation) = declaration.unwrap_or((None, None));
-            let owner = implementation.map(|(target, _)| {
+            let symbolic_owner = implementation.map(|(target, _)| {
                 let owner = query.lower(&scope, target, &mut vars);
                 vars.self_kind = SelfKind::Type(owner.clone());
                 owner
-            }).or(owner);
+            });
+            let owner = if annotation.is_some() {
+                symbolic_owner.clone().or(owner)
+            } else {
+                owner.or_else(|| symbolic_owner.clone())
+            };
             let claim = implementation.and_then(|(_, claim)| claim)
-                .map(|claim| query.lower(&scope, claim, &mut vars));
+                .map(|claim| {
+                    let claim = query.lower(&scope, claim, &mut vars);
+                    match (&symbolic_owner, &owner) {
+                        (Some(Type::Named { arguments: symbolic, .. }), Some(Type::Named { arguments, .. })) => {
+                            let bindings: Vec<_> = symbolic.iter().cloned().zip(arguments.iter().cloned()).collect();
+                            crate::types::replace(&claim, &bindings)
+                        }
+                        _ => claim,
+                    }
+                });
             let heads = match &module.expressions[value.0].kind {
                 ast::ExprKind::Arms(arms) => Some(super::arms::heads_in(&module, arms)),
                 _ => None,
