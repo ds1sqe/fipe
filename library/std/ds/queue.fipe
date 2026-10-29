@@ -8,24 +8,14 @@ pub empty:
     Limits ->                                                                   Queue<a> =
     limits =>
     Queue [] limits
-pub peek:
-    Queue<a> ->                                                   Result<Maybe<a>, Error> =
-    queue => {
-    if (len queue.items) == 0 {
-        Ok Nothing
-    } else if queue.limits.work < 1 {
-        Err WorkLimit
-    } else {
-        Ok (first queue.items)
-    }
-}
+pub peek: Queue<a> -> Result<Maybe<a>, Error> = queue => Ok (first queue.items)
 pub pop:
     Queue<a> ->                                        Result<Maybe<a * Queue<a>>, Error> =
     queue => {
     n = len queue.items
     if n == 0 {
         Ok Nothing
-    } else if queue.limits.work < 2 * n {
+    } else if queue.limits.work < 2 * n - 1 {
         Err WorkLimit
     } else {
         first queue.items

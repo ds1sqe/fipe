@@ -128,8 +128,9 @@ select: Eq a => Set<a> -> Set<a> -> Bool -> Result<Set<a>, Error> = left right m
     if left.limits.work < n {
         Err WorkLimit
     } else {
+        seed: Vec<a> = []
         state = left.items
-                    | fold (Ok ([], left.limits.work - n)) (state value =>
+                    | fold (Ok (seed, left.limits.work - n)) (state value =>
                 state
                     | {
                     Err e =>
@@ -164,6 +165,6 @@ select: Eq a => Set<a> -> Set<a> -> Bool -> Result<Set<a>, Error> = left right m
     }
 }
 pub intersection: Eq a => Set<a> -> Set<a> -> Result<Set<a>, Error> = left right =>
-    select left right True
+    select left right --matching True
 pub difference: Eq a => Set<a> -> Set<a> -> Result<Set<a>, Error> = left right =>
-    select left right False
+    select left right --matching False

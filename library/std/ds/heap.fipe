@@ -8,24 +8,14 @@ pub empty:
     Limits ->                                                                    Heap<a> =
     limits =>
     Heap [] limits
-pub peek:
-    Heap<a> ->                                                     Result<Maybe<a>, Error> =
-    heap => {
-    if (len heap.items) == 0 {
-        Ok Nothing
-    } else if heap.limits.work < 1 {
-        Err WorkLimit
-    } else {
-        Ok (first heap.items)
-    }
-}
+pub peek: Heap<a> -> Result<Maybe<a>, Error> = heap => Ok (first heap.items)
 pub pop:
     Heap<a> ->                                           Result<Maybe<a * Heap<a>>, Error> =
     heap => {
     n = len heap.items
     if n == 0 {
         Ok Nothing
-    } else if heap.limits.work < 2 * n {
+    } else if heap.limits.work < 2 * n - 1 {
         Err WorkLimit
     } else {
         first heap.items
@@ -136,8 +126,9 @@ pub push: Ord a => Heap<a> -> a -> Result<Heap<a>, Error> = heap value => {
     } else if heap.limits.work - 2 < n {
         Err WorkLimit
     } else {
+        seed: Vec<a> = []
         state = heap.items
-                    | fold (Ok ([], False, heap.limits.work - 2 - n)) (state resident =>
+                    | fold (Ok (seed, False, heap.limits.work - 2 - n)) (state resident =>
                 state
                     | {
                     Err e =>
