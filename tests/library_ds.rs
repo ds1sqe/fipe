@@ -245,7 +245,7 @@ fn private_constructor_storage_and_profile_identity() {
         "use std.ds.heap\nf: heap.Heap<Integer> -> Vec<Integer> = d => d.items",
     ] {
         let module = fixture(source).unwrap();
-        let errors = check::check(&module, &Declarations::new(), &modules, check::Options::default()).err().expect("private storage must refuse");
+        let errors = check::check(&module, &Declarations::new(), &modules, check::Options::default()).expect_err("private storage must refuse");
         assert!(format!("{errors:?}").contains("PrivateField"), "{source}: {errors:?}");
     }
     assert_eq!(library::SOURCES.len(), 4);
