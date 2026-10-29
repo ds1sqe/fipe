@@ -10,40 +10,67 @@ use fipe::{
 };
 
 const CONVERTER: &str = r#"
+
 use std.path
 use std.codec.json
 p = json.ParseLimits 4096 32 1024 1000000
 e = json.EncodeLimits 4096 32 1024 1000000
 i = json.IntegerLimits 128 1000000
-required: String -> json.Value -> Result<json.Value, json.ConversionError> = key doc => {
+required:
+    String ->                json.Value ->                Result<json.Value, json.ConversionError> =
+    key                      doc => {
     Ok found = json.get key doc
-    found | {
-        Just value => Ok value,
-        Nothing => Err (json.ConversionError json.MissingField [json.Field key]),
+    found
+        | {
+        Just value =>
+            Ok value,
+        Nothing =>
+            Err (json.ConversionError json.MissingField [json.Field key]),
     }
 }
-count: json.Value -> Result<Integer, json.ConversionError> = doc => {
+count:
+    json.Value ->                                            Result<Integer, json.ConversionError> =
+    doc => {
     Ok entry = required "entry" doc
     result: Result<Integer, json.ConversionError> = {
         Ok value = required "count" entry
         field: Vec<json.Step> = [json.Field "count"]
-        json.integer i value | {
-            Ok n => Ok n,
-            Err error => Err (json.ConversionError error.reason (field ++ error.path)),
+        json.integer i value
+            | {
+            Ok n =>
+                Ok n,
+            Err error =>
+                Err (json.ConversionError error.reason (field ++ error.path)),
         }
     }
     field: Vec<json.Step> = [json.Field "entry"]
-    result | {
-        Ok n => Ok n,
-        Err error => Err (json.ConversionError error.reason (field ++ error.path)),
+    result
+        | {
+        Ok n =>
+            Ok n,
+        Err error =>
+            Err (json.ConversionError error.reason (field ++ error.path)),
     }
 }
 "#;
 
 const TRANSFORM: &str = r#"
+
 input => {
-    must: Result<a, b> -> a = result => result | { Ok value => value, Err _ => fault "bad fixture" }
-    text: json.Value -> String = value => value | { json.Text s => s, _ => fault "expected text" }
+    must:
+        Result<a, b> ->                                                                          a =
+        result =>
+        result
+            | { Ok value =>
+                value, Err _ =>
+                fault "bad fixture" }
+    text:
+        json.Value ->                                                                       String =
+        value =>
+        value
+            | { json.Text s =>
+                s, _ =>
+                fault "expected text" }
     doc = must (json.parse p input)
     base = must (path.parse (text (must (required "base" doc))))
     entry = must (required "entry" doc)
