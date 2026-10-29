@@ -757,15 +757,18 @@ impl<'a> Infer<'a> {
                     }
                 }
                 let source_contract = self.original_signature(
-                    origin,
-                    name,
-                    declared.span,
-                    None,
+                    crate::admission::Member {
+                        origin: origin.clone(),
+                        owner: None,
+                        name: name.into(),
+                        declaration: declared.span,
+                        claim: None,
+                        provider: true,
+                    },
                     &slots,
                     &result,
                     self_slot,
                     &vars,
-                    None,
                 );
                 let mut callee =
                     self.finish_callee(slots, result, self_slot, vars, span);

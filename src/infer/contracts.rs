@@ -99,20 +99,17 @@ impl<'a> Infer<'a> {
 
     pub(super) fn original_signature(
         &mut self,
-        origin: &Origin,
-        name: &str,
-        site: Span,
-        owner: Option<Type>,
+        member: Member,
         slots: &[Slot],
         result: &Type,
         self_spot: Option<usize>,
         vars: &Vars,
-        claim: Option<Type>,
     ) -> Option<Rc<SourceContract>> {
+        let origin = &member.origin;
         if !self.capture_contracts || *origin == Origin::Prelude {
             return None;
         }
-        let key = (origin.clone(), site);
+        let key = (origin.clone(), member.declaration);
         if let Some(known) = self.source_contracts.get(&key) {
             return Some(Rc::clone(known));
         }
@@ -136,14 +133,6 @@ impl<'a> Infer<'a> {
                 }),
             })
             .collect();
-        let member = Member {
-            origin: origin.clone(),
-            owner,
-            name: name.into(),
-            declaration: site,
-            claim,
-            provider: true,
-        };
         let contract = self.finish_source_contract(
             member, scheme, names, places, self_spot, None,
         );

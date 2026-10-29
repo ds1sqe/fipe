@@ -266,7 +266,7 @@ impl<'a> Lowering<'a> {
         mir::Program {
             host_contracts: Some(Rc::new(
                 crate::admission::Requirements::capture(
-                    &self.tables,
+                    self.tables,
                     &self.host_bodies,
                 ),
             )),
