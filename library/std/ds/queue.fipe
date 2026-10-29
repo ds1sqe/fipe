@@ -5,11 +5,11 @@ pub type Queue<T> {
     limits: Limits
 }
 pub empty:
-    (limits: Limits) ->                                                                   Queue<a> =
+    Limits ->                                                                   Queue<a> =
     limits =>
     Queue [] limits
 pub peek:
-    (queue: Queue<a>) ->                                                   Result<Maybe<a>, Error> =
+    Queue<a> ->                                                   Result<Maybe<a>, Error> =
     queue => {
     if (len queue.items) == 0 {
         Ok Nothing
@@ -20,7 +20,7 @@ pub peek:
     }
 }
 pub pop:
-    (queue: Queue<a>) ->                                        Result<Maybe<a * Queue<a>>, Error> =
+    Queue<a> ->                                        Result<Maybe<a * Queue<a>>, Error> =
     queue => {
     n = len queue.items
     if n == 0 {
@@ -35,7 +35,7 @@ pub pop:
     }
 }
 pub push:
-    (queue: Queue<a>) ->                   (value: a) ->                   Result<Queue<a>, Error> =
+    Queue<a> ->                   a ->                   Result<Queue<a>, Error> =
     queue                                  value => {
     n = len queue.items
     if n >= queue.limits.entries {

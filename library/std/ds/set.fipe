@@ -5,7 +5,7 @@ pub type Set<T> {
     limits: Limits
 }
 pub empty:
-    (limits: Limits) ->                                                                     Set<a> =
+    Limits ->                                                                     Set<a> =
     limits =>
     Set [] limits
 
@@ -72,7 +72,7 @@ add: Eq a => Set<a> -> a -> Natural -> Result<Set<a> * Natural, Error> = set val
         }
     }
 }
-pub contains: Eq a => (set: Set<a>) -> (value: a) -> Result<Bool, Error> = set value => {
+pub contains: Eq a => Set<a> -> a -> Result<Bool, Error> = set value => {
     scan set.items value set.limits.work
         | { Err e =>
             Err e, Ok (found, _) =>
@@ -81,13 +81,13 @@ pub contains: Eq a => (set: Set<a>) -> (value: a) -> Result<Bool, Error> = set v
                         False, _ =>
                         True }) }
 }
-pub insert: Eq a => (set: Set<a>) -> (value: a) -> Result<Set<a>, Error> = set value => {
+pub insert: Eq a => Set<a> -> a -> Result<Set<a>, Error> = set value => {
     add set value set.limits.work
         | { Err e =>
             Err e, Ok (result, _) =>
             Ok result }
 }
-pub remove: Eq a => (set: Set<a>) -> (value: a) -> Result<Set<a>, Error> = set value => {
+pub remove: Eq a => Set<a> -> a -> Result<Set<a>, Error> = set value => {
     scan set.items value set.limits.work
         | {
         Err e =>
@@ -104,7 +104,7 @@ pub remove: Eq a => (set: Set<a>) -> (value: a) -> Result<Set<a>, Error> = set v
         }
     }
 }
-pub union: Eq a => (left: Set<a>) -> (right: Set<a>) -> Result<Set<a>, Error> = left right => {
+pub union: Eq a => Set<a> -> Set<a> -> Result<Set<a>, Error> = left right => {
     n = len right.items
     if left.limits.work < n {
         Err WorkLimit
@@ -163,7 +163,7 @@ select: Eq a => Set<a> -> Set<a> -> Bool -> Result<Set<a>, Error> = left right m
                 Ok (Set items left.limits) }
     }
 }
-pub intersection: Eq a => (left: Set<a>) -> (right: Set<a>) -> Result<Set<a>, Error> = left right =>
+pub intersection: Eq a => Set<a> -> Set<a> -> Result<Set<a>, Error> = left right =>
     select left right True
-pub difference: Eq a => (left: Set<a>) -> (right: Set<a>) -> Result<Set<a>, Error> = left right =>
+pub difference: Eq a => Set<a> -> Set<a> -> Result<Set<a>, Error> = left right =>
     select left right False

@@ -1,86 +1,204 @@
 ## Immutable bounded stable sorted minimum queue over canonical Vec.
 use ds_limits.[Limits, Error, InvalidKey, InvalidOrder, EntryLimit, WorkLimit]
-pub type Heap<T> { items: Vec<T>, limits: Limits }
-pub empty: (limits: Limits) -> Heap<a> = limits => Heap [] limits
-pub peek: (heap: Heap<a>) -> Result<Maybe<a>, Error> = heap => {
-    if (len heap.items) == 0 { Ok Nothing } else if heap.limits.work < 1 { Err WorkLimit } else { Ok (first heap.items) }
+pub type Heap<T> {
+    items:  Vec<T>,
+    limits: Limits
 }
-pub pop: (heap: Heap<a>) -> Result<Maybe<a * Heap<a>>, Error> = heap => {
+pub empty:
+    Limits ->                                                                    Heap<a> =
+    limits =>
+    Heap [] limits
+pub peek:
+    Heap<a> ->                                                     Result<Maybe<a>, Error> =
+    heap => {
+    if (len heap.items) == 0 {
+        Ok Nothing
+    } else if heap.limits.work < 1 {
+        Err WorkLimit
+    } else {
+        Ok (first heap.items)
+    }
+}
+pub pop:
+    Heap<a> ->                                           Result<Maybe<a * Heap<a>>, Error> =
+    heap => {
     n = len heap.items
-    if n == 0 { Ok Nothing } else if heap.limits.work < 2 * n { Err WorkLimit } else {
-        first heap.items | { Nothing => Ok Nothing, Just value => Ok (Just (value, Heap (drop 1 heap.items) heap.limits)) }
+    if n == 0 {
+        Ok Nothing
+    } else if heap.limits.work < 2 * n {
+        Err WorkLimit
+    } else {
+        first heap.items
+            | { Nothing =>
+                Ok Nothing, Just value =>
+                Ok (Just (value, Heap (drop 1 heap.items) heap.limits)) }
     }
 }
 
 pair: Ord a => a -> a -> Natural -> Result<Ordering * Natural, Error> = a b work => {
-    if work < 4 { Err WorkLimit } else {
+    if work < 4 {
+        Err WorkLimit
+    } else {
         ab = a == b
         ba = b == a
         order = a.cmp b
         reverse = b.cmp a
-        valid = order | {
-            Less => reverse == Greater && ab == False && ba == False,
-            Equal => reverse == Equal && ab && ba,
-            Greater => reverse == Less && ab == False && ba == False
+        valid = order
+                    | {
+            Less =>
+                reverse == Greater
+                    && ab == False
+                    && ba == False,
+            Equal =>
+                reverse == Equal
+                    && ab
+                    && ba,
+            Greater =>
+                reverse == Less
+                    && ab == False
+                    && ba == False
         }
-        if valid { Ok (order, work - 4) } else { Err InvalidOrder }
+        if valid {
+            Ok (order, work - 4)
+        } else {
+            Err InvalidOrder
+        }
     }
 }
 # Validate every resident ordered pair, not merely adjacent values.
 validate: Ord a => Vec<a> -> Natural -> Result<Natural, Error> = items work => {
     n = len items
-    if work < n { Err WorkLimit } else {
-        state = items | fold (Ok (0, work - n)) (state a => state | {
-            Err e => Err e,
-            Ok (i, left) => {
-                if left < n { Err WorkLimit } else {
-                    inner = items | fold (Ok (0, left - n)) (state b => state | {
-                        Err e => Err e,
-                        Ok (j, rest) => pair a b rest | {
-                            Err e => Err e,
-                            Ok (order, remaining) => {
-                                ascending = if i < j { order != Greater } else if i > j { order != Less } else { order == Equal }
-                                if ascending { Ok (j + 1, remaining) } else { Err InvalidOrder }
-                            }
-                        }
-                    })
-                    inner | { Err e => Err e, Ok (_, remaining) => Ok (i + 1, remaining) }
-                }
-            }
-        })
-        state | { Err e => Err e, Ok (_, remaining) => Ok remaining }
-    }
-}
-pub push: Ord a => (heap: Heap<a>) -> (value: a) -> Result<Heap<a>, Error> = heap value => {
-    n = len heap.items
-    if n >= heap.limits.entries { Err EntryLimit } else if heap.limits.work < 1 { Err WorkLimit } else if value != value { Err InvalidKey } else if heap.limits.work < 2 { Err WorkLimit } else if (value.cmp value) != Equal { Err InvalidOrder } else if heap.limits.work - 2 < n { Err WorkLimit } else {
-        state = heap.items | fold (Ok ([], False, heap.limits.work - 2 - n)) (state resident => state | {
-            Err e => Err e,
-            Ok (items, inserted, work) => {
-                decision = if inserted { Ok (False, work) } else { pair value resident work | { Err e => Err e, Ok (order, rest) => Ok (order == Less, rest) } }
-                decision | {
-                    Err e => Err e,
-                    Ok (before, rest) => {
-                        size = len items
-                        if before {
-                            if rest < size + 4 { Err WorkLimit } else { Ok (items ++ [value, resident], True, rest - size - 4) }
+    if work < n {
+        Err WorkLimit
+    } else {
+        state = items
+                    | fold (Ok (0, work - n)) (state a =>
+                state
+                    | {
+                    Err e =>
+                        Err e,
+                    Ok (i, left) => {
+                        if left < n {
+                            Err WorkLimit
                         } else {
-                            if rest < size + 2 { Err WorkLimit } else { Ok (items ++ [resident], inserted, rest - size - 2) }
+                            inner = items
+                                        | fold (Ok (0, left - n)) (state b =>
+                                    state
+                                        | {
+                                        Err e =>
+                                            Err e,
+                                        Ok (j, rest) =>
+                                            pair a b rest
+                                                | {
+                                                Err e =>
+                                                    Err e,
+                                                Ok (order, remaining) => {
+                                                    ascending = if i < j {
+                                                        order != Greater
+                                                    } else if i > j {
+                                                        order != Less
+                                                    } else {
+                                                        order == Equal
+                                                    }
+                                                    if ascending {
+                                                        Ok (j + 1, remaining)
+                                                    } else {
+                                                        Err InvalidOrder
+                                                    }
+                                                }
+                                            }
+                                    })
+                            inner
+                                | { Err e =>
+                                    Err e, Ok (_, remaining) =>
+                                    Ok (i + 1, remaining) }
                         }
                     }
+                })
+        state
+            | { Err e =>
+                Err e, Ok (_, remaining) =>
+                Ok remaining }
+    }
+}
+pub push: Ord a => Heap<a> -> a -> Result<Heap<a>, Error> = heap value => {
+    n = len heap.items
+    if n >= heap.limits.entries {
+        Err EntryLimit
+    } else if heap.limits.work < 1 {
+        Err WorkLimit
+    } else if value != value {
+        Err InvalidKey
+    } else if heap.limits.work < 2 {
+        Err WorkLimit
+    } else if (value.cmp value) != Equal {
+        Err InvalidOrder
+    } else if heap.limits.work - 2 < n {
+        Err WorkLimit
+    } else {
+        state = heap.items
+                    | fold (Ok ([], False, heap.limits.work - 2 - n)) (state resident =>
+                state
+                    | {
+                    Err e =>
+                        Err e,
+                    Ok (items, inserted, work) => {
+                        decision = if inserted {
+                            Ok (False, work)
+                        } else {
+                            pair value resident work
+                                | { Err e =>
+                                    Err e, Ok (order, rest) =>
+                                    Ok (order == Less, rest) }
+                        }
+                        decision
+                            | {
+                            Err e =>
+                                Err e,
+                            Ok (before, rest) => {
+                                size = len items
+                                if before {
+                                    if rest < size + 4 {
+                                        Err WorkLimit
+                                    } else {
+                                        Ok (items ++ [value, resident], True, rest - size - 4)
+                                    }
+                                } else {
+                                    if rest < size + 2 {
+                                        Err WorkLimit
+                                    } else {
+                                        Ok (items ++ [resident], inserted, rest - size - 2)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                })
+        candidate = state
+                        | {
+            Err e =>
+                Err e,
+            Ok (items, inserted, work) =>
+                if inserted {
+                    Ok (items, work)
+                } else {
+                    size = len items
+                    if work < size + 2 {
+                        Err WorkLimit
+                    } else {
+                        Ok (items ++ [value], work - size - 2)
+                    }
                 }
-            }
-        })
-        candidate = state | {
-            Err e => Err e,
-            Ok (items, inserted, work) => if inserted { Ok (items, work) } else {
-                size = len items
-                if work < size + 2 { Err WorkLimit } else { Ok (items ++ [value], work - size - 2) }
-            }
         }
-        candidate | {
-            Err e => Err e,
-            Ok (items, work) => validate items work | { Err e => Err e, Ok _ => Ok (Heap items heap.limits) }
+        candidate
+            | {
+            Err e =>
+                Err e,
+            Ok (items, work) =>
+                validate items work
+                    | { Err e =>
+                        Err e, Ok _ =>
+                        Ok (Heap items heap.limits) }
         }
     }
 }

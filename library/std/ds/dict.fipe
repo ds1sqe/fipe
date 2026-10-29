@@ -5,7 +5,7 @@ pub type Dict<K, V> {
     limits:     Limits
 }
 pub empty:
-    (limits: Limits) ->                                                                 Dict<k, v> =
+    Limits ->                                                                 Dict<k, v> =
     limits =>
     Dict [] limits
 
@@ -53,7 +53,7 @@ scan: Eq k => Vec<k * v> -> k -> Natural -> Result<Maybe<Natural> * Natural, Err
     }
 }
 
-pub get: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Maybe<v>, Error> = dict key => {
+pub get: Eq k => Dict<k, v> -> k -> Result<Maybe<v>, Error> = dict key => {
     scan dict.items key dict.limits.work
         | {
         Err e =>
@@ -71,7 +71,7 @@ pub get: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Maybe<v>, Error> = dic
             }
     }
 }
-pub contains: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Bool, Error> = dict key => {
+pub contains: Eq k => Dict<k, v> -> k -> Result<Bool, Error> = dict key => {
     scan dict.items key dict.limits.work
         | { Err e =>
             Err e, Ok (found, _) =>
@@ -80,7 +80,7 @@ pub contains: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Bool, Error> = di
                         False, _ =>
                         True }) }
 }
-pub insert: Eq k => (dict: Dict<k, v>) -> (key: k) -> (value: v) -> Result<Dict<k, v>, Error> = dict key value => {
+pub insert: Eq k => Dict<k, v> -> k -> v -> Result<Dict<k, v>, Error> = dict key value => {
     scan dict.items key dict.limits.work
         | {
         Err e =>
@@ -116,7 +116,7 @@ pub insert: Eq k => (dict: Dict<k, v>) -> (key: k) -> (value: v) -> Result<Dict<
         }
     }
 }
-pub remove: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Dict<k, v>, Error> = dict key => {
+pub remove: Eq k => Dict<k, v> -> k -> Result<Dict<k, v>, Error> = dict key => {
     scan dict.items key dict.limits.work
         | {
         Err e =>
@@ -134,7 +134,7 @@ pub remove: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Dict<k, v>, Error> 
     }
 }
 pub keys:
-    (dict: Dict<k, v>) ->                                                    Result<Vec<k>, Error> =
+    Dict<k, v> ->                                                    Result<Vec<k>, Error> =
     dict => {
     if dict.limits.work < 2 * (len dict.items) {
         Err WorkLimit
@@ -145,7 +145,7 @@ pub keys:
     }
 }
 pub values:
-    (dict: Dict<k, v>) ->                                                    Result<Vec<v>, Error> =
+    Dict<k, v> ->                                                    Result<Vec<v>, Error> =
     dict => {
     if dict.limits.work < 2 * (len dict.items) {
         Err WorkLimit
@@ -156,6 +156,6 @@ pub values:
     }
 }
 pub entries:
-    (dict: Dict<k, v>) ->                                                Result<Vec<k * v>, Error> =
+    Dict<k, v> ->                                                Result<Vec<k * v>, Error> =
     dict =>
     Ok dict.items
