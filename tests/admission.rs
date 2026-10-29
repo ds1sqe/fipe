@@ -633,5 +633,6 @@ fn unannotated_written_member_shares_inferred_owner_binders() {
     assert!(matches!(owner, Type::Named { arguments, .. } if arguments == &[Type::Var(Var(0))]));
     assert_eq!(original.scheme.ty, Type::function(owner.clone(), Type::Var(Var(0))));
     assert_eq!(original.places.len(), 1);
+    assert_eq!(&original.places[0].ty, owner);
     assert_eq!(original.self_spot, Some(0));
 }

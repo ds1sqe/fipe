@@ -175,6 +175,8 @@ impl<'a> Infer<'a> {
         let cache = self.file_cache.documentation_fork();
         let (scheme, names, places, self_spot, owner, claim, errors) = {
             let mut query = self.contract_query(&cache);
+            // Original inferred binders must never consult the caller's solver.
+            query.state.subst = crate::types::Subst::default();
             let mut vars = Vars::new(SelfKind::None);
             let scope = query.scope(origin).expect("checked written owner");
             let (annotation, implementation) = declaration.unwrap_or((None, None));
@@ -193,7 +195,10 @@ impl<'a> Infer<'a> {
                     let claim = query.lower(&scope, claim, &mut vars);
                     match (&symbolic_owner, &owner) {
                         (Some(Type::Named { arguments: symbolic, .. }), Some(Type::Named { arguments, .. })) => {
-                            let bindings: Vec<_> = symbolic.iter().cloned().zip(arguments.iter().cloned()).collect();
+                            let bindings: Vec<_> = symbolic.iter().zip(arguments).filter_map(|(symbolic, argument)| match symbolic {
+                                Type::Var(var) => Some((*var, argument.clone())),
+                                _ => None,
+                            }).collect();
                             crate::types::replace(&claim, &bindings)
                         }
                         _ => claim,
