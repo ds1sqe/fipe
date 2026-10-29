@@ -778,26 +778,30 @@ fn public_nested_edges_are_charged_before_traversal() {
         ast::{Entry, ItemKind},
         decl::Kind,
     };
-    let original = host("pub type Small: Integer where self < 10");
-    let mut low = 0;
-    let mut high = Limits::default().work;
-    while low < high {
-        let middle = low + (high - low) / 2;
-        match Interface::check(
-            &original,
-            &[],
-            Limits {
-                work: middle,
-                ..Limits::default()
-            },
-        ) {
-            Ok(_) => high = middle,
-            Err(Error::LimitExceeded { bound: Bound::Work }) => {
-                low = middle + 1
+    fn minimum_work(declarations: &Declarations) -> u64 {
+        let mut low = 0;
+        let mut high = Limits::default().work;
+        while low < high {
+            let middle = low + (high - low) / 2;
+            match Interface::check(
+                declarations,
+                &[],
+                Limits {
+                    work: middle,
+                    ..Limits::default()
+                },
+            ) {
+                Ok(_) => high = middle,
+                Err(Error::LimitExceeded { bound: Bound::Work }) => {
+                    low = middle + 1
+                }
+                other => panic!("unexpected {other:?}"),
             }
-            other => panic!("unexpected {other:?}"),
         }
+        low
     }
+    let original = host("pub type Small: Integer where self < 10");
+    let low = minimum_work(&original);
     assert!(Interface::check(
         &original,
         &[],
@@ -838,6 +842,16 @@ fn public_nested_edges_are_charged_before_traversal() {
         Err(Error::LimitExceeded { bound: Bound::Work })
     ));
     let mut d = host("pub f: (n: Integer = 1) -> Integer");
+    let metadata_work = minimum_work(&d);
+    assert!(Interface::check(
+        &d,
+        &[],
+        Limits {
+            work: metadata_work,
+            ..Limits::default()
+        }
+    )
+    .is_ok());
     let Kind::Function { spots, .. } = &mut d.modules[0].values[0].kind else {
         panic!()
     };
@@ -847,7 +861,7 @@ fn public_nested_edges_are_charged_before_traversal() {
             &d,
             &[],
             Limits {
-                work: low,
+                work: metadata_work,
                 ..Limits::default()
             }
         ),
