@@ -1,27 +1,47 @@
 use fipe::{
-    check, compile, decl::Declarations, embed::Outcome, lex::lex,
-    library::{self, text::SOURCES, Limits}, parse::parse, value::Value,
+    check, compile,
+    decl::Declarations,
+    embed::Outcome,
+    lex::lex,
+    library::{self, text::SOURCES, Limits},
+    parse::parse,
+    value::Value,
     vm::Machine,
 };
 
 fn files() -> Vec<(String, fipe::ast::Module)> {
-    library::prepare(SOURCES, &["std"], &Declarations::new(), Limits {
-        modules: 2, source_bytes: SOURCES.iter().map(|s| s.text.len()).sum(),
-    }).unwrap()
+    library::prepare(
+        SOURCES,
+        &["std"],
+        &Declarations::new(),
+        Limits {
+            modules: 2,
+            source_bytes: SOURCES.iter().map(|s| s.text.len()).sum(),
+        },
+    )
+    .unwrap()
 }
 
 fn program(entry: &str) -> fipe::mir::Program {
     let source = format!("use std.text\n{entry}");
     let module = parse(lex(&source)).unwrap_or_else(|e| panic!("{entry}: {e:?}"));
-    let unit = check::check(&module, &Declarations::new(), &files(), check::Options::default())
-        .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
+    let unit = check::check(
+        &module,
+        &Declarations::new(),
+        &files(),
+        check::Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
     compile::compile(&unit)
 }
 
 fn assert_true(entry: &str) {
     let result = Machine::new(Some(10_000_000)).run(&program(entry));
-    assert!(matches!(result, Outcome::Done(Ok(Value::Record(ref v)))
-        if v.constructor == 0 && v.fields.is_empty()), "{entry}: {result:?}");
+    assert!(
+        matches!(result, Outcome::Done(Ok(Value::Record(ref v)))
+        if v.constructor == 0 && v.fields.is_empty()),
+        "{entry}: {result:?}"
+    );
 }
 
 #[test]
@@ -62,52 +82,128 @@ fn established_boundaries_and_generic_aliases() {
 use std.text.join as glue
 (glue ":" (partition "," "a,b")) == "a:b""#,
         r#"(utf8 [255]) | { Err _ => True, _ => False }"#,
-    ] { assert_true(entry); }
+    ] {
+        assert_true(entry);
+    }
 }
 
 #[test]
 fn trim_unicode_policy_and_runtime_input() {
     let p = program("s => text.trim s");
-    let whitespace: Vec<char> = [0x9..=0xd, 0x20..=0x20, 0x85..=0x85,
-        0xa0..=0xa0, 0x1680..=0x1680, 0x2000..=0x200a,
-        0x2028..=0x2029, 0x202f..=0x202f, 0x205f..=0x205f, 0x3000..=0x3000]
-        .into_iter().flatten().map(|n| char::from_u32(n).unwrap()).collect();
+    let whitespace: Vec<char> = [
+        0x9..=0xd,
+        0x20..=0x20,
+        0x85..=0x85,
+        0xa0..=0xa0,
+        0x1680..=0x1680,
+        0x2000..=0x200a,
+        0x2028..=0x2029,
+        0x202f..=0x202f,
+        0x205f..=0x205f,
+        0x3000..=0x3000,
+    ]
+    .into_iter()
+    .flatten()
+    .map(|n| char::from_u32(n).unwrap())
+    .collect();
     assert_eq!(whitespace.len(), 25);
-    let expected: Vec<char> = (0..=0x10ffff).filter_map(char::from_u32)
-        .filter(|c| c.is_whitespace()).collect();
+    let expected: Vec<char> = (0..=0x10ffff)
+        .filter_map(char::from_u32)
+        .filter(|c| c.is_whitespace())
+        .collect();
     assert_eq!(whitespace, expected);
     let ws: String = whitespace.iter().collect();
-    let mut inputs = vec![String::new(), ws.clone(), format!("{ws}é e\u{301}😀\u{a0}x{ws}")];
+    let mut inputs = vec![
+        String::new(),
+        ws.clone(),
+        format!("{ws}é e\u{301}😀\u{a0}x{ws}"),
+    ];
     inputs.extend(whitespace.iter().map(|c| format!("{c}é😀{c}")));
-    inputs.extend(['\u{180e}', '\u{200b}', '\u{feff}'].into_iter()
-        .map(|c| format!(" {c}é{c} ")));
+    inputs.extend(
+        ['\u{180e}', '\u{200b}', '\u{feff}']
+            .into_iter()
+            .map(|c| format!(" {c}é{c} ")),
+    );
     for input in inputs {
-        let result = Machine::new(Some(10_000_000)).run_with_input(&p, Value::text(&input)).unwrap();
-        assert!(matches!(result, Outcome::Done(Ok(Value::Text(ref s)))
-            if s.as_str() == input.trim()), "{input:?}: {result:?}");
+        let result = Machine::new(Some(10_000_000))
+            .run_with_input(&p, Value::text(&input))
+            .unwrap();
+        assert!(
+            matches!(result, Outcome::Done(Ok(Value::Text(ref s)))
+            if s.as_str() == input.trim()),
+            "{input:?}: {result:?}"
+        );
     }
 }
 
 #[test]
 fn exact_closure_and_prepare_refusals() {
     let modules = files();
-    assert_eq!(modules.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["std.text", "std"]);
+    assert_eq!(
+        modules.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+        ["std.text", "std"]
+    );
     assert_eq!(SOURCES.len(), 2);
     let bytes = SOURCES.iter().map(|s| s.text.len()).sum();
     for (limits, error) in [
-        (Limits { modules: 1, source_bytes: bytes }, library::Error::ModuleLimit),
-        (Limits { modules: 2, source_bytes: bytes - 1 }, library::Error::SourceByteLimit),
+        (
+            Limits {
+                modules: 1,
+                source_bytes: bytes,
+            },
+            library::Error::ModuleLimit,
+        ),
+        (
+            Limits {
+                modules: 2,
+                source_bytes: bytes - 1,
+            },
+            library::Error::SourceByteLimit,
+        ),
     ] {
-        assert_eq!(library::prepare(SOURCES, &["std"], &Declarations::new(), limits).unwrap_err(), error);
+        assert_eq!(
+            library::prepare(SOURCES, &["std"], &Declarations::new(), limits).unwrap_err(),
+            error
+        );
     }
     let mut declarations = Declarations::new();
-    declarations.module("std.text", "pub f: String -> String").unwrap();
-    assert_eq!(library::prepare(SOURCES, &["std"], &declarations,
-        Limits { modules: 2, source_bytes: bytes }).unwrap_err(), library::Error::Collision("std".into()));
-    assert_eq!(library::prepare(&SOURCES[..1], &["std"], &Declarations::new(),
-        Limits { modules: 2, source_bytes: bytes }).unwrap_err(), library::Error::Missing("std.text".into()));
+    declarations
+        .module("std.text", "pub f: String -> String")
+        .unwrap();
+    assert_eq!(
+        library::prepare(
+            SOURCES,
+            &["std"],
+            &declarations,
+            Limits {
+                modules: 2,
+                source_bytes: bytes
+            }
+        )
+        .unwrap_err(),
+        library::Error::Collision("std".into())
+    );
+    assert_eq!(
+        library::prepare(
+            &SOURCES[..1],
+            &["std"],
+            &Declarations::new(),
+            Limits {
+                modules: 2,
+                source_bytes: bytes
+            }
+        )
+        .unwrap_err(),
+        library::Error::Missing("std.text".into())
+    );
     for import in ["use std.path", "use codec.json"] {
         let module = parse(lex(import)).unwrap();
-        assert!(check::check(&module, &Declarations::new(), &modules, check::Options::default()).is_err());
+        assert!(check::check(
+            &module,
+            &Declarations::new(),
+            &modules,
+            check::Options::default()
+        )
+        .is_err());
     }
 }
