@@ -49,11 +49,13 @@ pub enum Refusal {
     Busy,
     Exhausted,
     Association,
+    Worker,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Open,
     Start,
+    StartFailed(io::ErrorKind),
     Worker { task: String, fd: i32 },
     ObservationUnavailable(io::ErrorKind),
     Returned,
@@ -281,8 +283,8 @@ impl Owner {
         if native.status.active {
             return Err(Refusal::Busy);
         }
-        let mut file = native.file.take().ok_or(Refusal::Closed)?;
-        let mut buffer = Buffer {
+        let file = native.file.take().ok_or(Refusal::Closed)?;
+        let buffer = Buffer {
             bytes: [0; 3],
             retirement: self.native.clone(),
         };
@@ -290,7 +292,11 @@ impl Owner {
         native.status.events.push(Event::Start);
         let retirement = self.native.clone();
         drop(native);
-        let worker = thread::spawn(move || {
+        let storage = Arc::new(Mutex::new(Some((file, buffer))));
+        let worker_storage = storage.clone();
+        let worker = match thread::Builder::new().spawn(move || {
+            let (mut file, mut buffer) =
+                worker_storage.lock().unwrap().take().unwrap();
             retirement.0.lock().unwrap().observe_worker(
                 std::fs::read_link("/proc/thread-self"),
                 file.as_raw_fd(),
@@ -310,12 +316,33 @@ impl Owner {
             native.status.active = false;
             native.cleanup();
             result.map_err(|error| error.kind())
-        });
+        }) {
+            Ok(worker) => worker,
+            Err(error) => {
+                let (file, buffer) = storage.lock().unwrap().take().unwrap();
+                self.reject_worker_start(file, buffer, error.kind());
+                return Err(Refusal::Worker);
+            }
+        };
         Ok(ReadJob {
             worker,
             association: None,
             retirement: self.native.clone(),
         })
+    }
+    fn reject_worker_start(
+        &self,
+        file: File,
+        buffer: Buffer,
+        error: io::ErrorKind,
+    ) {
+        drop(buffer);
+        let mut native = self.native.0.lock().unwrap();
+        native.file = Some(file);
+        native.status.active = false;
+        native.status.primary_error = Some(error);
+        native.status.events.push(Event::StartFailed(error));
+        native.cleanup();
     }
 }
 impl Drop for Owner {
@@ -557,6 +584,57 @@ impl Driver {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    #[test]
+    fn injected_spawn_refusal_retires_buffer_and_preserves_file() {
+        let mut owner =
+            Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
+        owner.grant_read(true);
+        let mut driver = Driver::default();
+        assert!(matches!(
+            driver.start(&mut owner, "io.acquire ()", None),
+            Ok(Progress::Done(Ok(_)))
+        ));
+        let file = {
+            let mut native = owner.native.0.lock().unwrap();
+            native.status.active = true;
+            native.status.events.push(Event::Start);
+            native.file.take().unwrap()
+        };
+        let buffer = Buffer {
+            bytes: [0; 3],
+            retirement: owner.retirement(),
+        };
+        // Controlled refused-spawn path; do not exhaust host OS threads.
+        owner.reject_worker_start(file, buffer, io::ErrorKind::WouldBlock);
+        let status = owner.status();
+        assert!(!status.active);
+        assert_eq!(status.primary_error, Some(io::ErrorKind::WouldBlock));
+        assert_eq!(
+            status.events,
+            [
+                Event::Open,
+                Event::Start,
+                Event::BufferRetired,
+                Event::StartFailed(io::ErrorKind::WouldBlock)
+            ]
+        );
+        let alias = owner.alias().unwrap();
+        assert_eq!(
+            owner.begin_read(&alias).unwrap().finish().result,
+            Ok(Vec::new())
+        );
+        owner.dispose().unwrap();
+        assert_eq!(owner.status().cleanup, Cleanup::Closed);
+        assert_eq!(
+            owner
+                .status()
+                .events
+                .iter()
+                .filter(|event| **event == Event::Released)
+                .count(),
+            1
+        );
+    }
     #[test]
     fn unavailable_proc_diagnostic_does_not_strand_a_real_read() {
         let mut owner =

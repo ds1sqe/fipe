@@ -24,7 +24,11 @@ logical closure with a quarantined physical payload. The accepted read
 continues until the peer supplies bytes or EOF. A read holds no state mutex while
 inside `File::read`. File, fixed three-byte buffer and shared retirement storage
 move into the std worker; Rc language values, type witnesses, Session and Machine
-stay on the driver thread. Linked provider code lives for the process lifetime.
+stay on the driver thread. Until OS thread creation succeeds, a parent-retained
+storage cell holds File/buffer; refused spawn retires the buffer, restores the File,
+clears active use and records the setup error before returning Worker refusal.
+No native read began. Its test injects the refused-spawn recovery path without
+exhausting OS threads. Linked provider code lives for the process lifetime.
 
 The String declaration validates UTF-8; invalid bytes produce a located Host
 `InvalidData` fault and retained primary-error status, never replacement text.
