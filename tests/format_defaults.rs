@@ -323,3 +323,63 @@ fn literal_fences_keep_exact_payloads_when_hoisted() {
         }
     }
 }
+
+#[test]
+fn ordinary_inline_markdown_keeps_safe_wrap_boundaries() {
+    let default_body = "This description ordinary ordinary ordinary ordinary ordinary ordinary ordinary ordinary *emphasis on several words* and explanatory prose.";
+    let bodies = [
+        default_body,
+        "Unicode 한글 prose contains *emphasis on several words* and _more emphasis_ with # ___ - + > ~ ! = 123 1. 2) tokens and a backslash\\ followed by prose.",
+        "Ordinary prose wraps around `alpha beta` and [the guide](guide) with *emphasis* and explanatory words.",
+    ];
+    for body in bodies {
+        for width in [1, 16, 40, 100] {
+            for newline in ["\n", "\r\n"] {
+                let source = format!(
+                    "## Module.\n\n## - x: {body}\nf: I64 -> I64 = x => x\n"
+                )
+                .replace('\n', newline);
+                let options = Options {
+                    width,
+                    ..Options::default()
+                };
+                let output = format_with(&source, options).unwrap();
+                let module = parse(lex(&output)).unwrap();
+                assert!(module.documentation_issues().is_empty());
+                let blocks = module.logical_documentation_blocks();
+                let parameter = blocks
+                    .iter()
+                    .find(|block| block.parameter.is_some())
+                    .unwrap();
+                assert_eq!(
+                    parameter.text.replace('\n', " "),
+                    body,
+                    "width {width}: {output}"
+                );
+                for line in parameter.text.lines() {
+                    assert!(!line.starts_with([
+                        '#', '>', '-', '*', '+', '|', '~', '!', '<', '=', '_'
+                    ]));
+                    assert!(!line.chars().next().unwrap().is_ascii_digit());
+                    assert!(!line.ends_with('\\'));
+                }
+                for line in &parameter.text.lines {
+                    assert_eq!(
+                        &parameter.text[line.text.start..line.text.end],
+                        &output[line.source.start..line.source.end]
+                    );
+                }
+                if width == 100 {
+                    assert!(
+                        parameter.text.contains('\n'),
+                        "ordinary prose must still wrap: {output}"
+                    );
+                }
+                assert_eq!(format_with(&output, options).unwrap(), output);
+                if newline == "\r\n" {
+                    assert!(!output.replace("\r\n", "").contains('\n'));
+                }
+            }
+        }
+    }
+}

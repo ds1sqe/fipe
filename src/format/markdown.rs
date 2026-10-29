@@ -17,12 +17,8 @@ pub(super) fn without_examples(body: &str) -> String {
     String::from(prose.trim_matches('\n'))
 }
 
-fn plain(line: &str) -> bool {
-    !line.is_empty()
-        && !line.starts_with(char::is_whitespace)
-        && !line.ends_with("  ")
-        && !line.ends_with('\\')
-        && !line.contains('\t')
+fn plain_start(line: &str) -> bool {
+    !line.starts_with(char::is_whitespace)
         && !line.starts_with([
             '#', '>', '-', '*', '+', '|', '~', '!', '<', '=', '_',
         ])
@@ -30,8 +26,16 @@ fn plain(line: &str) -> bool {
             .chars()
             .next()
             .is_some_and(|character| character.is_ascii_digit())
-        && !line.contains('|')
         && !line.starts_with("```")
+}
+
+fn plain(line: &str) -> bool {
+    !line.is_empty()
+        && plain_start(line)
+        && !line.ends_with("  ")
+        && !line.ends_with('\\')
+        && !line.contains('\t')
+        && !line.contains('|')
         && !line.contains("]:")
         && !line.contains("  ")
 }
@@ -55,7 +59,12 @@ fn words(line: &str) -> Vec<&str> {
     let mut words = Vec::new();
     let mut start = 0;
     for (at, character) in line.char_indices() {
-        if character == ' ' && !protected(at) {
+        // Keep each new row plain, including its start and hard-break-sensitive end.
+        if character == ' '
+            && !protected(at)
+            && plain_start(&line[at + 1..])
+            && !line[..at].ends_with('\\')
+        {
             if at > start {
                 words.push(&line[start..at]);
             }
@@ -157,4 +166,28 @@ pub(super) fn wrap(body: &str, width: usize, first_prefix: usize) -> String {
     }
     flush(&mut paragraph, &mut rows);
     rows.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{requirement, words, wrap};
+
+    #[test]
+    fn unsafe_breaks_form_shared_width_units() {
+        let prose = "alpha *beta #gamma ___ - 123 end\\ next";
+        assert_eq!(
+            words(prose),
+            ["alpha *beta #gamma ___ - 123", "end\\ next"]
+        );
+        assert_eq!(requirement(prose), 28);
+        assert_eq!(
+            wrap(prose, 28, 0),
+            "alpha *beta #gamma ___ - 123\nend\\ next"
+        );
+        assert_eq!(wrap("alpha *beta gamma", 12, 0), "alpha *beta\ngamma");
+        assert_eq!(
+            wrap("alpha beta\\ gamma delta", 12, 0),
+            "alpha\nbeta\\ gamma\ndelta"
+        );
+    }
 }
