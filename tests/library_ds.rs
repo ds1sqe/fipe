@@ -554,25 +554,3 @@ fn binary_set_and_nonempty_heap_work_is_shared_and_inclusive() {
         check(&format!("e: heap.Heap<Integer> = heap.empty (limits.Limits 2 {work})\na = unwrap (heap.push e 1)\n(heap.push a 2) | {{ {expected} => (heap.peek a) == (Ok (Just 1)), _ => False }}"));
     }
 }
-
-#[test]
-fn generic_tuple_witness_controls() {
-    for (name, body) in [
-        ("direct", "key: Integer * String = (1, \"one\")\nkey == key"),
-        ("generic", "same: Eq k => k -> k -> Bool = a b => a == b\nsame (1, \"one\") (1, \"one\")"),
-        ("fold", "query: Eq k => Vec<k * v> -> k -> Bool = items key => items | fold True (found (stored, _) => stored == key)\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
-        ("typed_fold", "query: Eq k => Vec<k * v> -> k -> Bool = items key => items | fold True (found (stored, _) => {\n typed: k = stored\n typed == key\n})\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
-        ("helper_fold", "same: Eq k => k -> k -> Bool = a b => a == b\nquery: Eq k => Vec<k * v> -> k -> Bool = items key => items | fold True (found (stored, _) => same stored key)\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
-        ("nested_fold", "query: Eq k => Vec<k * v> -> k -> Result<Bool, String> = items key => items | fold (Ok True) (state (stored, _) => state | { Ok _ => Ok (stored == key), Err e => Err e })\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
-        ("nested_alias", "query: Eq k => Vec<k * v> -> k -> Result<Bool, String> = items key => items | fold (Ok True) (state (stored, _) => state | { Ok _ => {\n a = stored\n b = key\n Ok (a == b)\n}, Err e => Err e })\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
-        ("nested_typed", "query: Eq k => Vec<k * v> -> k -> Result<Bool, String> = items key => items | fold (Ok True) (state (stored, _) => state | { Ok _ => {\n a: k = stored\n b: k = key\n Ok (a == b)\n}, Err e => Err e })\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
-        ("nested_helper", "same: Eq k => k -> k -> Bool = a b => a == b\nquery: Eq k => Vec<k * v> -> k -> Result<Bool, String> = items key => items | fold (Ok True) (state (stored, _) => state | { Ok _ => Ok (same stored key), Err e => Err e })\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
-        ("captured_fold", "query: Eq k => Vec<k * v> -> k -> Bool = items key => items | fold True (found (stored, _) => key == key)\nitems: Vec<(Integer * String) * Integer> = [((1, \"one\"), 1)]\nquery items (1, \"one\")"),
-    ] {
-        let module = parse(lex(body)).unwrap();
-        let unit = match check::check(&module, &Declarations::new(), &[], check::Options::default()) { Ok(unit) => unit, Err(e) => { println!("TUPLE CHECK {name}\n{body}\n{e:?}"); continue; } };
-        let program = compile::compile(&unit);
-        let result = Machine::new(Some(1_000_000)).run(&program);
-        println!("TUPLE CONTROL {name}\n{body}\n{result:?}");
-    }
-}
