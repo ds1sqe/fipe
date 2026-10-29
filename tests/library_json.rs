@@ -23,10 +23,15 @@ impl Harness {
                         .iter()
                         .find(|source| source.name == stem)
                         .unwrap_or_else(|| panic!("unbundled source {stem}"));
-                    outcome = session.reply(Reply::File(Some(source.text.into())));
+                    outcome =
+                        session.reply(Reply::File(Some(source.text.into())));
                 }
                 Outcome::Done(report) => {
-                    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+                    assert!(
+                        report.diagnostics.is_empty(),
+                        "{:?}",
+                        report.diagnostics
+                    );
                     break;
                 }
                 other => panic!("checking must not call a Host: {other:?}"),
@@ -58,7 +63,8 @@ impl Harness {
                 .meanings
                 .iter()
                 .position(|meaning| {
-                    meaning.label == "Bool" && Some(meaning.namespace) == tables.prelude_namespace
+                    meaning.label == "Bool"
+                        && Some(meaning.namespace) == tables.prelude_namespace
                 })
                 .unwrap()
         };
@@ -118,7 +124,9 @@ fn bundled_sources_are_json_only_and_keep_public_identity() {
     assert!(!SOURCES.iter().any(|source| source.name == "std.path"));
     assert!(!SOURCES[0].text.contains("self.path"));
     let mut h = Harness::new();
-    let Outcome::Done(alias) = h.session.line("use std.codec.json.Value as Alias") else {
+    let Outcome::Done(alias) =
+        h.session.line("use std.codec.json.Value as Alias")
+    else {
         panic!("unexpected source request");
     };
     assert!(alias.diagnostics.is_empty(), "{:?}", alias.diagnostics);
@@ -151,7 +159,10 @@ fn scalar_values_and_json_escapes_roundtrip_without_effects() {
     for code in 0..32 {
         let input = format!("\"\\u{code:04x}\"");
         h.encoded(&input, &input);
-        h.parse_reason(&format!("\"{}\"", char::from_u32(code).unwrap()), "Syntax");
+        h.parse_reason(
+            &format!("\"{}\"", char::from_u32(code).unwrap()),
+            "Syntax",
+        );
     }
     h.encoded("\"\\uD800\\uDC00\"", "\"𐀀\"");
     h.encoded("\"\\ud83d\\ude00\"", "\"😀\"");
