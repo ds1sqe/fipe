@@ -360,6 +360,7 @@ pub(crate) fn check(
     }
     let mut projections = Vec::new();
     for source in &sources {
+        meter.work(checked.len() as u64)?;
         let mut projector =
             Projector::new(declarations, files, &sources, &checked, &mut meter);
         projector.contract(source)?;
