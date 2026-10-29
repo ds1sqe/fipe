@@ -43,3 +43,28 @@ fn checked_catalog_owns_snapshots_and_refuses_indices_and_bounds(){
  let files=vec![("helper".into(),parse(lex("pub value = 3")).unwrap())];
  assert!(Interface::check(&host("pub f: Integer -> Integer"),&files,Limits::default()).is_ok());
 }
+#[test]
+fn supplied_owners_defaults_and_annotation_limits_are_original(){
+ let a="pub type Probe where self.inspect: Integer\npub type resource Rd<T>\nimpl Rd<a>: Probe {inspect: (self: Self) -> Integer}";
+ let b="pub type Probe where self.inspect: Integer\npub type resource Rd<U>\nimpl Rd<b>: Probe {inspect: (self: Self) -> Integer}";
+ matches(a,b,"inspect");let i=interface(a);let c=&i.members()[index(&i,"inspect")];assert!(matches!(&c.member.owner,Some(Type::Named{arguments,..}) if arguments==&[Type::Var(Var(0))]));
+ refuses(a,"pub type Probe where self.inspect: String\npub type resource Rd<T>\nimpl Rd<a>: Probe {inspect: (self: Self) -> String}","inspect");
+ refuses("pub type Mark where self.mark: Integer\npub f: Mark a => a -> a","pub type Mark where self.mark: String\npub f: Mark a => a -> a","f");
+ matches("pub type R<T = Integer> {pub value: T}\npub f: R<a> -> a","pub type R<U = Integer> {pub value: U}\npub f: R<b> -> b","f");
+ refuses("pub type R<T = Integer> {pub value: T}\npub f: R<a> -> a","pub type R<T = String> {pub value: T}\npub f: R<a> -> a","f");
+}
+#[test]
+fn method_code_defaults_follow_actual_selected_helpers(){
+ let a="pub type R {pub n: Integer}\nimpl R {pub pick: (self: Self) -> Integer = self => self.n + 1}\npub f: (seed: R) -> (copy: Integer = seed.pick) -> Integer";
+ let b="pub type R {pub n: Integer}\nimpl R {pub pick: (self: Self) -> Integer = self => self.n + 2}\npub f: (seed: R) -> (copy: Integer = seed.pick) -> Integer";
+ refuses(a,b,"f");
+ matches(a,&format!("{a}\npub unrelated: R -> Integer = seed => f seed"),"f");
+}
+#[test]
+fn recursive_code_and_aliases_use_original_identity(){
+ let a="helper: Integer -> Integer = n => if n == 0 { 0 } else { helper (n - 1) }\npub f: (value: Integer = (helper 2)) -> Integer";
+ matches(a,a,"f");
+ let mut a=Declarations::new();a.module("source","pub helper: Integer -> Integer = n => n + 1").unwrap();a.module("host","use source.helper as first\npub f: (value: Integer = (first 3)) -> Integer").unwrap();
+ let mut b=Declarations::new();b.module("source","## shifted\npub helper: Integer -> Integer = n => n + 1").unwrap();b.module("host","use source.helper as second\npub f: (value: Integer = (second 3)) -> Integer").unwrap();
+ let a=Interface::check(&a,&[],Limits::default()).unwrap();let b=Interface::check(&b,&[],Limits::default()).unwrap();b.compatible(&a,&[index(&a,"f")],Limits::default()).unwrap();
+}

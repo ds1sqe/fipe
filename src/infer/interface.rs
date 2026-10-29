@@ -520,7 +520,7 @@ impl<'a> Projector<'a> {
         let ty=crate::types::replace(&super::canonical_body_type(ty,&rigid),&variables).rehome(home);
         self.atom(Atom::Type(ty))
     }
-    fn selected(&mut self, module:&ast::Module,home:&Origin,selected:&Selected)->Result<(),Error>{
+    fn selected(&mut self, _module:&ast::Module,home:&Origin,selected:&Selected)->Result<(),Error>{
         match selected {
             Selected::Value {origin,site}|Selected::Declared {origin,site}=>{
                 self.tag(if matches!(selected,Selected::Value {..}){190}else{191})?;
@@ -681,3 +681,17 @@ fn code_scope(module:&ast::Module,value:ExprId)->(Vec<(String,Span)>,Option<Stri
 }
 
 fn is_written_body(module:&ast::Module,value:ExprId)->bool{module.entries.iter().any(|entry|match entry{Entry::Line(id)=>matches!(module.expr(*id).map(|e|&e.kind),Some(ExprKind::Bind{value:body,..}) if *body==value),Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().any(|m|matches!(m,ast::ImplMember::Named{value:Some(body),..} if *body==value)),_=>false})}
+
+#[cfg(test)]
+mod interface_projection_tests {
+    use super::*;
+    #[test]
+    fn shifted_default_has_identical_projection() {
+        let mut a=Declarations::new();a.module("host","pub f: (value: Integer = 10) -> Integer").unwrap();
+        let mut b=Declarations::new();b.module("host","## shifted\npub other: String\npub f: (value: Integer = 10) -> Integer").unwrap();
+        let a=check(&a,&[],Limits::default()).unwrap();let b=check(&b,&[],Limits::default()).unwrap();
+        let a=&a.projections[0].atoms;let b=&b.projections[1].atoms;
+        for (i,(a,b)) in a.iter().zip(b).enumerate(){assert_eq!(a,b,"projection position {i}");}
+        assert_eq!(a.len(),b.len());
+    }
+}

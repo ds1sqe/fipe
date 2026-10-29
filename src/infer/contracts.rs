@@ -353,26 +353,24 @@ impl<'a> Infer<'a> {
         let cache = self.file_cache.documentation_fork();
         let (named, slots, result, self_spot, vars, claim) = {
             let mut query = self.contract_query(&cache);
-            let parameters =
-                query.type_item(module, owner).map_or(&[][..], |(p, _)| p);
-            let arguments: Vec<_> =
-                parameters.iter().map(|_| query.fresh()).collect();
-            let named = Type::named(origin.clone(), owner, arguments.clone());
-            let mut vars = Vars::new(SelfKind::Type(named.clone()));
-            vars.names.extend(parameters.iter().zip(arguments).map(
-                |(parameter, argument)| {
-                    (super::last(&parameter.name), argument)
-                },
-            ));
             let scope = query.scope(origin).expect("checked supplied owner");
-            let (slots, result, explicit) =
-                query.signature(&scope, annotation, &mut vars);
-            let self_spot =
-                supplied_self_spot(&super::last(member), &slots, explicit);
-            let claim = module.entries.iter().find_map(|entry| {
-                let Entry::Item(ast::Item { kind: ItemKind::Impl { members, claim, .. }, .. }) = entry else { return None; };
-                members.iter().any(|entry| matches!(entry, ast::ImplMember::Named { name, .. } if name.span == member.span)).then_some(*claim)
-            }).flatten().map(|claim| query.lower(&scope, claim, &mut vars));
+            let implementation = module.entries.iter().find_map(|entry| {
+                let Entry::Item(ast::Item {kind:ItemKind::Impl {target,claim,members},..})=entry else{return None};
+                members.iter().any(|entry|matches!(entry,ast::ImplMember::Named{name,..} if name.span==member.span)).then_some((*target,*claim))
+            });
+            let mut vars = Vars::new(SelfKind::None);
+            let named = if let Some((target,_))=implementation {
+                query.lower(&scope,target,&mut vars)
+            } else {
+                let parameters=query.type_item(module,owner).map_or(&[][..],|(p,_)|p);
+                let arguments:Vec<_>=parameters.iter().map(|_|query.fresh()).collect();
+                vars.names.extend(parameters.iter().zip(arguments.iter()).map(|(p,a)|(super::last(&p.name),a.clone())));
+                Type::named(origin.clone(),owner,arguments)
+            };
+            vars.self_kind=SelfKind::Type(named.clone());
+            let (slots, result, explicit) = query.signature(&scope, annotation, &mut vars);
+            let self_spot = supplied_self_spot(&super::last(member), &slots, explicit);
+            let claim=implementation.and_then(|(_,claim)|claim).map(|claim|query.lower(&scope,claim,&mut vars));
             (named, slots, result, self_spot, vars, claim)
         };
         // The query owns fresh variables beyond the caller's substitution. Copy its
