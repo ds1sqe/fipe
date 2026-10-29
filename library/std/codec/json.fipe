@@ -741,28 +741,6 @@ output:
         Ok (EState s.work s.nodes (s.size + n))
     }
 }
-quoted_bytes:
-    Vec<U8> ->  Natural ->  EncodeLimits ->  Vec<Step> ->  EState ->  Result<EState, EncodeError> =
-    bs          i           limits           path          s => {
-    if i >= (len bs) {
-        Ok s
-    }
-    else {
-        Ok s = espend 1 path s
-        b = byte i bs
-        n: Natural = if b < 32 {
-            6
-        } else if b == 34 {
-            2
-        } else if b == 92 {
-            2
-        } else {
-            1
-        }
-        Ok s = output n limits path s
-        quoted_bytes bs (i + 1) limits path s
-    }
-}
 quoted_measure:
     String ->     EncodeLimits ->     Vec<Step> ->     EState ->     Result<EState, EncodeError> =
     text          limits              path             s => {
@@ -772,7 +750,28 @@ quoted_measure:
     }
     else {
         Ok s = espend (4 * (len text)) path s
-        quoted_bytes (bytes text) 0 limits path s
+        bs = bytes text
+        quoted_bytes: Natural -> EState -> Result<EState, EncodeError> = i s => {
+            if i >= (len bs) {
+                Ok s
+            }
+            else {
+                Ok s = espend 1 path s
+                b = nth i bs | { Just b => b, _ => fault "internal JSON quote index" }
+                n: Natural = if b < 32 {
+                    6
+                } else if b == 34 {
+                    2
+                } else if b == 92 {
+                    2
+                } else {
+                    1
+                }
+                Ok s = output n limits path s
+                quoted_bytes (i + 1) s
+            }
+        }
+        quoted_bytes 0 s
     }
 }
 encode_unique: String -> Vec<String * Value> -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = key entries i limits path s => {
