@@ -11,7 +11,7 @@ fn host(text: &str) -> Declarations {
     d
 }
 fn interface(text: &str) -> Interface {
-    Interface::check(&host(text), &[], Limits::default()).unwrap()
+    Interface::check(&host(text), &[], Limits::default()).unwrap_or_else(|error|panic!("{text}: {error:?}"))
 }
 fn index(interface: &Interface, name: &str) -> usize {
     interface
@@ -398,4 +398,10 @@ fn defaults_and_initializers_request_no_execution() {
     let b = interface(source);
     b.compatible(&a, &[index(&a, "f"), index(&a, "fault")], Limits::default()).unwrap();
     assert!(a.members().iter().find(|s|s.member.name=="effect").unwrap().member.provider);
+}
+
+#[test]
+fn non_callable_source_cycles_remain_invalid() {
+    let declarations = host("pub bad: Integer = bad");
+    assert!(matches!(Interface::check(&declarations, &[], Limits::default()), Err(Error::InvalidContract { .. })));
 }

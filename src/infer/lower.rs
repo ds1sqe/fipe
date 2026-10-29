@@ -802,7 +802,14 @@ impl<'a> Infer<'a> {
             if let Some(index) =
                 self.item_index(&super::Key::Binding(name.into()))
             {
-                if matches!(self.state.status[index], super::Status::Typing) {
+                let recursive_callable = matches!(
+                    self.items[index].body,
+                    Some(super::Body::Value(value))
+                        if matches!(self.module.expressions[value.0].kind, crate::ast::ExprKind::Arms(_))
+                );
+                if matches!(self.state.status[index], super::Status::Typing)
+                    && !recursive_callable
+                {
                     self.error(
                         span,
                         super::Reason::DeclarationValue {

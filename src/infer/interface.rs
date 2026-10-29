@@ -1200,6 +1200,24 @@ impl<'a> Projector<'a> {
             &cache,
         );
         query.capture_contracts = false;
+        if let Origin::File(stem)=origin {
+            if !self.checked.iter().any(|c|c.origin==*origin) {
+                let checked=super::files::check_file(stem,self.declarations,self.files,&cache,&[]).ok_or_else(||invalid(0,site))?;
+                if !checked.resolve_errors.is_empty() || !checked.type_errors.is_empty(){return Err(invalid(0,site));}
+                for entry in &module.entries {
+                    match entry {
+                        Entry::Line(id)=>if let ExprKind::Bind{value,..}=module.expressions[id.0].kind {
+                            self.checked.push(typed::DeclaredExpression{origin:origin.clone(),value,resolved:Rc::clone(&checked.resolved),typed:Rc::clone(&checked.typed)});
+                        },
+                        Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>for member in members{
+                            if let ast::ImplMember::Named{value:Some(value),..}=member{self.checked.push(typed::DeclaredExpression{origin:origin.clone(),value:*value,resolved:Rc::clone(&checked.resolved),typed:Rc::clone(&checked.typed)});}
+                        },
+                        _=>{}
+                    }
+                }
+                self.checked.extend(cache.expressions.borrow().values().cloned());
+            }
+        }
         if let Some((name, value)) = written_at(module, site) {
             let checked = self
                 .checked
@@ -1227,7 +1245,7 @@ impl<'a> Projector<'a> {
                     site,
                     value,
                     &scheme.rehome(origin),
-                    None,
+                    checked.typed.frozen.iter().find(|(key,_)|*key==(site.start,site.end)).and_then(|(_,local)|local.owner.as_ref().map(|ty|ty.rehome(origin))),
                 )
                 .ok_or_else(|| invalid(0, site));
         }
