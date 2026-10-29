@@ -1,7 +1,6 @@
 //! Bounded, in-memory source module preparation without initialization or I/O.
 
 pub mod ds;
-pub mod ds;
 pub mod json;
 pub mod path;
 pub mod text;
