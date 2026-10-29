@@ -6,7 +6,7 @@ use super::Source;
 ///
 /// Pass these sources to [`super::prepare`] with the `std` root. The selected
 /// closure contains exactly `std` and `std.text`; shipped package assets are
-/// unchanged. Six operations alias the prelude; `trim` uses Unicode 6.3.0's
+/// unchanged. Bulk operations reuse the prelude through a source facade; `trim` uses Unicode 6.3.0's
 /// explicit 25-scalar White_Space set and ordinary VM fuel.
 pub const SOURCES: &[Source<'static>] = &[
     Source {

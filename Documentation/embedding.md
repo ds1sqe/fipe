@@ -413,7 +413,8 @@ document or successful partial output is returned on refusal.
 the package still ships its ordinary library assets.
 
 `split`, `join`, `replace`, `starts_with`, `ends_with`, and `lines` are prelude
-aliases with canonical String/Vec identity, generic `Items<String>` join, and
+bulk prelude operations through a source facade with canonical String/Vec
+identity, generic `Items<String>` join, and
 existing parameter labels. Split retains trailing empty fields; an empty
 separator splits at Unicode scalar boundaries with empty ends. Lines recognizes
 LF and CRLF, keeps lone CR, and omits the final empty line. Replace uses all

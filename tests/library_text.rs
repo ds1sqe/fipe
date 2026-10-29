@@ -45,14 +45,14 @@ fn assert_true(entry: &str) {
 }
 
 #[test]
-fn aliases_and_pure_trim_smoke() {
+fn facade_and_pure_trim_smoke() {
     assert_true(r#"(text.split "," "a,b,") == ["a", "b", ""]"#);
     assert_true(r#"(text.join "," ["a", "b"]) == "a,b""#);
     assert_true(r#"(text.trim "  hello  ") == "hello""#);
 }
 
 #[test]
-fn established_boundaries_and_generic_aliases() {
+fn established_boundaries_and_generic_facade() {
     for entry in [
         r#"(text.split "," "") == [""]"#,
         r#"(text.split "éλ" "éλaéλéλ") == ["", "a", "", ""]"#,
@@ -82,7 +82,7 @@ fn established_boundaries_and_generic_aliases() {
         r#"text.ends_with --suffix "λ" "éλ""#,
         r#"use std.text.split as partition
 use std.text.join as glue
-(glue ":" (partition "," "a,b")) == "a:b""#,
+(glue --sep ":" (partition --at "," "a,b")) == "a:b""#,
         r#"(utf8 [255]) | { Err _ => True, _ => False }"#,
     ] {
         assert_true(entry);
