@@ -20,15 +20,15 @@ pub struct Status {
     pub id: u64, pub generation: u64, pub start: Site, pub terminal: Option<Terminal>,
     pub attempts: u64, pub publications: u64, pub deliveries: u64, pub physical: bool,
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct Drive { pub pending: usize, pub retired: usize, pub published: usize, pub old: Vec<Retired> }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Retired { pub generation: u64, pub id: u64, pub result: Result<Vec<u8>, io::ErrorKind>, pub native: crate::Status }
+#[derive(Clone)]
+pub struct Retired { pub status: Status, pub result: Result<Vec<u8>, io::ErrorKind>, pub native: crate::Retirement }
 enum Provider { File { owner: Box<Owner>, path: PathBuf }, Stream(Option<UnixStream>) }
 struct Endpoint { name: String, provider: Provider, witness: Option<ResourceType>, start_granted: bool, closed: bool, busy: bool }
 enum Job { File(ReadJob), Stream { stream: UnixStream, bytes: [u8; 3] } }
 struct Work { status: Status, witness: ResourceType, endpoint: usize, job: Option<Job> }
-struct Debt { generation: u64, id: u64, job: ReadJob, retirement: crate::Retirement }
+struct Debt { status: Status, job: ReadJob, retirement: crate::Retirement }
 struct State {
     domain: ResourceDomain, context: Option<ResourceDomain>, generation: u64, next: u64,
     endpoints: Vec<Endpoint>, works: Vec<Work>, debt: Vec<Debt>, observers: Vec<Weak<()>>,
@@ -36,19 +36,23 @@ struct State {
 }
 impl State {
     fn physical(&self) -> usize { self.debt.len() + self.works.iter().filter(|w| w.job.is_some()).count() }
-    fn invalidate(&mut self) {
+    fn invalidate(&mut self) -> Vec<Status> {
         self.observers.clear();
+        let mut abandoned = Vec::new();
         for mut work in self.works.drain(..) {
             if work.status.terminal.is_none() { work.status.terminal = Some(Terminal::Abandoned); }
             if let Some(Job::File(job)) = work.job.take() {
                 let Provider::File { owner, .. } = &self.endpoints[work.endpoint].provider else { unreachable!() };
-                self.debt.push(Debt { generation: work.status.generation, id: work.status.id, job, retirement: owner.retirement() });
+                self.debt.push(Debt { status: work.status.clone(), job, retirement: owner.retirement() });
             }
+            work.status.physical = matches!(self.endpoints[work.endpoint].provider, Provider::File { .. }) && work.status.physical;
+            abandoned.push(work.status);
         }
         // Returned WouldBlock holds no kernel access. Dropping its job stops future attempts.
         self.endpoints.clear();
         self.context = None;
         self.observe_granted = false;
+        abandoned
     }
     fn drive(&mut self) -> Drive {
         let mut report = Drive::default();
@@ -78,8 +82,9 @@ impl State {
         let mut i = 0;
         while i < self.debt.len() {
             if self.debt[i].job.is_finished() {
-                let debt = self.debt.remove(i);
-                report.old.push(Retired { generation: debt.generation, id: debt.id, result: debt.job.finish().result, native: debt.retirement.status() });
+                let mut debt = self.debt.remove(i);
+                debt.status.physical = false;
+                report.old.push(Retired { status: debt.status, result: debt.job.finish().result, native: debt.retirement });
                 report.retired += 1;
             } else { i += 1; }
         }
@@ -201,11 +206,13 @@ impl Host {
     pub fn drive(&mut self) -> Drive { self.state.borrow_mut().drive() }
     pub fn retirement(&self) -> Retirement { Retirement(self.state.clone()) }
 }
-impl Drop for Host { fn drop(&mut self) { let mut state = self.state.borrow_mut(); state.alive = false; state.invalidate(); } }
+impl Drop for Host { fn drop(&mut self) { let mut state = self.state.borrow_mut(); state.alive = false; let _ = state.invalidate(); } }
 /// Retain explicitly to drive/join old File jobs after reset or Host wrapper loss.
 #[derive(Clone)]
 pub struct Retirement(Rc<RefCell<State>>);
-impl Retirement { pub fn drive(&self) -> Drive { self.0.borrow_mut().drive() } pub fn physical(&self) -> usize { self.0.borrow().physical() } }
+impl Retirement { pub fn drive(&self) -> Drive { self.0.borrow_mut().drive() } pub fn physical(&self) -> usize { self.0.borrow().physical() }
+    pub fn pending(&self) -> Vec<Status> { self.0.borrow().debt.iter().map(|d| d.status.clone()).collect() }
+}
 
 struct ContextState { identity: ResourceDomain, executions: Vec<Weak<RefCell<Running>>> }
 /// One original Session; source is a single closed expression, with local block bindings allowed.
@@ -261,14 +268,14 @@ impl Context {
         Ok((execution, progress))
     }
     /// Preflight generations, invalidate observers, abandon Machines, then revoke old resources.
-    pub fn reset(&mut self, host: &mut Host) -> Result<(), Refusal> {
+    pub fn reset(&mut self, host: &mut Host) -> Result<Vec<Status>, Refusal> {
         let generation = host.state.borrow().generation.checked_add(1).ok_or(Refusal::Exhausted)?;
         let serial = self.serial.checked_add(1).ok_or(Refusal::Exhausted)?;
         { let state = host.state.borrow(); if state.context.as_ref().is_some_and(|c| c != &self.shared.borrow().identity) { return Err(Refusal::Context) } }
         let fresh = Self::default();
-        for execution in &self.shared.borrow().executions { if let Some(execution) = execution.upgrade() { let mut e = execution.borrow_mut(); e.pending = None; e.valid = false; e.machine.abandon(); } }
-        { let mut state = host.state.borrow_mut(); state.invalidate(); state.generation = generation; state.next = 0; state.fail_setup = false; }
-        *self = Self { serial, ..fresh }; Ok(())
+        for execution in &self.shared.borrow().executions { if let Some(execution) = execution.upgrade() { let mut e = execution.borrow_mut(); e.pending = None; e.valid = false; let _ = e.machine.abandon(); } }
+        let abandoned = { let mut state = host.state.borrow_mut(); let abandoned = state.invalidate(); state.generation = generation; state.next = 0; state.fail_setup = false; abandoned };
+        *self = Self { serial, ..fresh }; Ok(abandoned)
     }
 }
 impl Running {
@@ -299,7 +306,7 @@ impl Running {
                             "start_read" | "start_stream_read" => match self.machine.pending_resource_type() { Ok(witness) => state.start(&arguments[0], route.1 == "start_read", witness, self.site()), Err(_) => Err(Refusal::Type) },
                             "wait" => match state.work(&arguments[0]) {
                                 Err(error) => Err(error),
-                                Ok(i) if !state.observe_granted => Err(Refusal::Grant),
+                                Ok(_) if !state.observe_granted => Err(Refusal::Grant),
                                 Ok(i) => match state.works[i].status.terminal.clone() {
                                     Some(terminal) => { state.works[i].status.deliveries = state.works[i].status.deliveries.saturating_add(1); drop(state); outcome = self.machine.reply(&self.program, Reply::Value(terminal_value(terminal))); continue; },
                                     None => {
@@ -351,5 +358,85 @@ impl Execution {
         let outcome = match input { Some(input) => running.machine.run_with_input(&checked.program, input).map_err(|_| Refusal::Input)?, None => running.machine.run(&checked.program) };
         running.run = run; running.program = checked.program.clone(); running.source = checked.source.clone();
         Ok(running.pump(host, outcome))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn done(progress: Progress) -> Value { match progress { Progress::Done(Ok(value)) => value, _ => panic!("value") } }
+    fn fault(progress: Progress, message: &str) -> Fault { let Progress::Done(Err(fault)) = progress else { panic!("fault") }; assert_eq!(fault.reason, fipe::value::Reason::Host(message.into())); fault }
+    fn started() -> (Context, Host, UnixStream, Value) {
+        let mut c=Context::default(); let mut h=Host::default(); let (stream,peer)=UnixStream::pair().unwrap();
+        h.register_stream("a",stream).unwrap(); h.grant_start("a",true).unwrap(); h.grant_observe(true);
+        let checked=c.prepare("work.start_stream_read (work.stream \"a\")").unwrap();
+        let w=done(c.execute(&mut h,&checked,None).unwrap().1); (c,h,peer,w)
+    }
+    #[test]
+    fn all_checked_counter_overflows_preserve_state_and_followup_owed_call_terminates() {
+        use std::io::Write;
+        let (mut c,mut h,mut peer,w)=started(); let old=c.source().to_string(); c.serial=u64::MAX;
+        assert_eq!(c.prepare("7").err(),Some(Refusal::Exhausted)); assert_eq!(c.source(),old);
+        assert_eq!(c.reset(&mut h).err(),Some(Refusal::Exhausted)); assert_eq!(h.physical(),1); c.serial=1;
+        h.state.borrow_mut().generation=u64::MAX; assert_eq!(c.reset(&mut h).err(),Some(Refusal::Exhausted)); assert_eq!(h.physical(),1); h.state.borrow_mut().generation=1;
+        h.state.borrow_mut().next=u64::MAX;
+        let p=c.prepare("work.start_stream_read").unwrap(); let acquire=c.prepare("work.stream \"a\"").unwrap(); let alias=done(c.execute(&mut h,&acquire,None).unwrap().1);
+        // Busy precedes identity capacity for this already active endpoint.
+        fault(c.execute(&mut h,&p,Some(alias.clone())).unwrap().1,"Busy");
+        peer.write_all(b"abc").unwrap(); h.drive();
+        fault(c.execute(&mut h,&p,Some(alias.clone())).unwrap().1,"Exhausted"); assert_eq!(h.physical(),0);
+        let checked=c.prepare("{ w => (work.wait w, work.wait w) }").unwrap();
+        let (mut e,progress)=c.execute(&mut h,&checked,Some(w.clone())).unwrap();
+        // This all-inline program is terminal and has performed two cached waits.
+        done(progress); e.0.borrow_mut().run=u64::MAX;
+        let before=h.status(&w).unwrap(); assert_eq!(e.run(&c,&mut h,&checked,Some(w.clone())).err(),Some(Refusal::Exhausted)); assert_eq!(h.status(&w).unwrap(),before);
+        e.0.borrow_mut().run=1; e.0.borrow_mut().request=u64::MAX-1;
+        let f=fault(e.run(&c,&mut h,&checked,Some(w.clone())).unwrap(),"Exhausted");
+        let source=c.source(); assert_eq!(&source[f.span.start..f.span.end],"work.wait w"); assert_eq!(f.span.start,source.rfind("work.wait w").unwrap());
+        assert!(e.0.borrow().pending.is_none()); assert_eq!(h.status(&w).unwrap().deliveries,before.deliveries+1);
+        let simple=c.prepare("7").unwrap(); assert_eq!(done(e.run(&c,&mut h,&simple,None).unwrap()),Value::Int(7));
+    }
+    #[test]
+    fn malformed_identity_precedes_grants_and_leaves_native_effect_unchanged() {
+        let (mut c,mut h,_peer,w)=started(); let checked=c.prepare("work.wait").unwrap();
+        h.grant_observe(false);
+        let Value::Resource(reference)=&w else { unreachable!() };
+        let ty=reference.resource_type().clone();
+        let cases=[
+            (ResourceDomain::new().issue(&ty,Rc::from(reference.key())),"Issuer"),
+            (reference.domain().issue(&ty,Rc::from(&b"bad"[..])),"Key"),
+            (h.state.borrow().key(&ty,99),"Key"),
+        ];
+        let before=h.status(&w).unwrap();
+        for (alias,error) in cases { fault(c.execute(&mut h,&checked,Some(alias)).unwrap().1,error); }
+        let endpoint=c.prepare("work.stream \"a\"").unwrap(); let alias=done(c.execute(&mut h,&endpoint,None).unwrap().1);
+        let Value::Resource(endpoint)=alias else { unreachable!() };
+        let wrong_type=endpoint.domain().issue(endpoint.resource_type(),Rc::from(reference.key()));
+        assert_eq!(h.state.borrow().work(&wrong_type).err(),Some(Refusal::Type));
+        let mut key=2_u64.to_le_bytes().to_vec(); key.extend(1_u64.to_le_bytes()); let stale=reference.domain().issue(&ty,Rc::from(key));
+        fault(c.execute(&mut h,&checked,Some(stale)).unwrap().1,"Session");
+        assert_eq!(h.status(&w).unwrap(),before); assert_eq!(h.physical(),1);
+    }
+    #[test]
+    fn fresh_and_cloned_session_nominal_types_refuse_original_work_before_wait() {
+        let (mut c,mut h,mut peer,w)=started(); use std::io::Write;
+        peer.write_all(b"abc").unwrap(); h.drive();
+        let p=c.prepare("work.wait").unwrap(); let before=h.status(&w).unwrap();
+        for mut session in [Context::default().session,c.session.clone()] {
+            let Outcome::Done(report)=session.line("work.wait") else { panic!("check") };
+            assert!(report.diagnostics.is_empty()); let program=compile::compile(report.unit.as_ref().unwrap()); let mut machine=Machine::new(Some(100_000));
+            assert!(matches!(machine.run_with_input(&program,w.clone()).unwrap(),Outcome::Done(Err(_))));
+        }
+        assert_eq!(h.status(&w).unwrap(),before); assert_eq!(done(c.execute(&mut h,&p,Some(w)).unwrap().1),Value::text("abc"));
+    }
+    #[test]
+    fn observer_request_exhaustion_after_pending_reply_is_owned_and_located() {
+        let (mut c,mut h,mut peer,w)=started(); use std::io::Write;
+        let p=c.prepare("{ w => (work.wait w, work.wait w) }").unwrap();
+        let (mut e,progress)=c.execute(&mut h,&p,Some(w.clone())).unwrap(); let Progress::Pending(o)=progress else { panic!("pending") };
+        e.0.borrow_mut().request=u64::MAX;
+        peer.write_all(b"abc").unwrap(); h.drive(); let f=fault(e.observe(&mut h,&o).unwrap(),"Exhausted");
+        assert_eq!(&c.source()[f.span.start..f.span.end],"work.wait w"); assert_eq!(f.span.start,c.source().rfind("work.wait w").unwrap());
+        assert_eq!(e.observe(&mut h,&o).err(),Some(Refusal::Association)); assert!(e.0.borrow().pending.is_none()); assert_eq!(h.status(&w).unwrap().publications,1);
     }
 }

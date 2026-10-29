@@ -95,7 +95,7 @@ fn exact_endpoint_work_observer_bounds_and_grant_precedence() {
 fn checked_context_source_profile_input_and_busy_refuse_before_effect() {
     let mut c=Context::default(); let mut h=Host::default(); h.grant_observe(true); let mut peer=stream(&mut h,"a");
     let before=c.source().to_string();
-    for s in ["saved = 7","use app.work","1\n2","type X", "pub x = 1"] { assert_eq!(c.prepare(s).err().map(|_|Refusal::Profile),Some(Refusal::Profile)); assert_eq!(c.source(),before); }
+    for s in ["saved = 7","use app.work","1\n2","type X", "pub x = 1"] { assert_eq!(c.prepare(s).err(),Some(Refusal::Profile)); assert_eq!(c.source(),before); }
     assert_eq!(c.prepare("unknown").err(),Some(Refusal::Source)); assert_eq!(c.source(),before);
     assert_eq!(c.prepare("{").err(),Some(Refusal::Source)); assert_eq!(c.source(),before);
     let checked=c.prepare("work.wait").unwrap(); let mut foreign=Context::default(); assert_eq!(foreign.execute(&mut h,&checked,None).err(),Some(Refusal::Context));
@@ -178,10 +178,10 @@ fn real_file_reverse_and_independent_cleanup_failure() {
 #[test]
 fn physically_blocked_reset_old_debt_cannot_publish_to_fresh_waiter() {
     let mut c=Context::default(); let mut h=Host::default(); h.grant_observe(true); let mut a=Fifo::new(&mut h,"a"); let w=a.start(&mut c,&mut h,"a"); a.blocked();
-    let checked=c.prepare("work.wait").unwrap(); let (mut old,o)=waiter(&mut c,&mut h,&checked,&w); c.reset(&mut h).unwrap(); assert_eq!(h.physical(),1); a.blocked(); assert_eq!(a.native.as_ref().unwrap().status().cleanup,Cleanup::Pending);
+    let checked=c.prepare("work.wait").unwrap(); let (mut old,o)=waiter(&mut c,&mut h,&checked,&w); let abandoned=c.reset(&mut h).unwrap(); assert_eq!(abandoned[0].terminal,Some(Terminal::Abandoned)); assert!(abandoned[0].physical); assert_eq!(h.retirement().pending(),abandoned); assert_eq!(h.physical(),1); a.blocked(); assert_eq!(a.native.as_ref().unwrap().status().cleanup,Cleanup::Pending);
     h.grant_observe(true); let mut peer=stream(&mut h,"fresh"); let fresh=start(&mut c,&mut h,"fresh"); let checked=c.prepare("work.wait").unwrap(); let (mut e,token)=waiter(&mut c,&mut h,&checked,&fresh);
     a.write(b"old"); let mut retired=vec![]; while retired.is_empty() { retired.extend(h.drive().old); thread::yield_now(); }
-    assert_eq!(retired[0].result,Ok(b"old".to_vec())); assert_eq!(retired[0].native.cleanup,Cleanup::Closed); assert_eq!(h.status(&fresh).unwrap().publications,0);
+    assert_eq!(retired[0].result,Ok(b"old".to_vec())); assert_eq!(retired[0].native.status().cleanup,Cleanup::Closed); assert_eq!(h.status(&fresh).unwrap().publications,0);
     assert_eq!(old.observe(&mut h,&o).err(),Some(Refusal::Association)); assert_eq!(e.observe(&mut h,&o).err(),Some(Refusal::Association));
     peer.write_all(b"new").unwrap(); h.drive(); assert_eq!(value(e.observe(&mut h,&token).unwrap()),Value::text("new")); assert_eq!(h.physical(),0);
 }
@@ -190,7 +190,7 @@ fn wrapper_loss_retains_actual_worker_and_explicit_retirement_joins_once() {
     let mut c=Context::default(); let mut h=Host::default(); let mut fifo=Fifo::new(&mut h,"a"); let w=fifo.start(&mut c,&mut h,"a"); fifo.blocked(); let retirement=h.retirement();
     drop(w); drop(c); drop(h); assert_eq!(retirement.physical(),1); fifo.blocked();
     fifo.write(b"end"); let mut records=vec![]; while records.is_empty() { records.extend(retirement.drive().old); thread::yield_now(); }
-    assert_eq!(records[0].result,Ok(b"end".to_vec())); assert_eq!(records[0].native.cleanup,Cleanup::Closed); assert_eq!(retirement.physical(),0); assert_eq!(retirement.drive().retired,0);
+    assert_eq!(records[0].result,Ok(b"end".to_vec())); assert_eq!(records[0].native.status().cleanup,Cleanup::Closed); assert_eq!(retirement.physical(),0); assert_eq!(retirement.drive().retired,0);
 }
 #[test]
 fn four_physical_jobs_across_resets_refuse_fifth_before_native_start() {
