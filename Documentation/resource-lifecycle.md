@@ -34,7 +34,7 @@ The String declaration validates UTF-8; invalid bytes produce a located Host
 `InvalidData` fault and retained primary-error status, never replacement text.
 `Driver::replay` runs the identical checked Program in a second Machine, preserving
 its actual nominal stamps for the checked close-refusal test. Source checking is
-staged in a cloned Session: malformed input returns Source, and external source
+preflighted in a cloned Session, then accepted in the original nominal context: malformed input returns Source, and external source
 requests return Profile because this fixture has no module loader. These refusals
 preserve accepted language and driver state. Replay without a checked Program
 returns Association instead of panicking.

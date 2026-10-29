@@ -450,9 +450,17 @@ impl Driver {
         if !report.diagnostics.is_empty() {
             return Err(Refusal::Source);
         }
-        let unit = report.unit.as_ref().ok_or(Refusal::Source)?;
-        let program = compile::compile(unit);
-        self.session = session;
+        if report.unit.is_none() {
+            return Err(Refusal::Source);
+        }
+        // A clone has fresh nominal stamps; only preflight in it, then compile
+        // accepted source in the original context that owns existing VM values.
+        let Outcome::Done(report) = self.session.line(source) else {
+            unreachable!("same source already passed request-free preflight");
+        };
+        let program = compile::compile(
+            report.unit.as_ref().expect("preflight accepted unit"),
+        );
         self.run = run;
         self.execute(owner, program, alias)
     }
