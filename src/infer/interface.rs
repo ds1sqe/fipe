@@ -12,13 +12,13 @@ use crate::{
 use alloc::{collections::{BTreeMap, BTreeSet}, rc::Rc, string::String, vec, vec::Vec};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Identity { origin: Origin, owner: Option<TypeName>, name: String, claim: Option<Type> }
+struct Identity { origin: Origin, owner: Option<TypeName>, name: String, claim: Option<Type>, shape:Type, owner_shape:Option<Type>, binders:usize }
 fn nominal(ty: &Type) -> Option<TypeName> {
     match ty { Type::Named { name, .. } => Some(name.clone()), Type::Limited { name, .. } => nominal(name), _ => None }
 }
 impl Identity {
     fn new(source: &SourceContract) -> Self {
-        Self { origin: source.member.origin.clone(), owner: source.member.owner.as_ref().and_then(nominal), name: source.member.name.clone(), claim: source.member.claim.clone() }
+        Self { origin: source.member.origin.clone(), owner: source.member.owner.as_ref().and_then(nominal), name: source.member.name.clone(), claim: source.member.claim.clone(),shape:source.scheme.ty.clone(),owner_shape:source.member.owner.clone(),binders:source.scheme.variables.len() }
     }
 }
 /// A flat structural projection, with its own traversal order rather than AST IDs.
@@ -46,6 +46,16 @@ pub(crate) fn check(declarations: &Declarations, files: &[(String, ast::Module)]
         .chain(files.iter().map(|(_, m)| m)).enumerate() {
         validate(module, index, &mut meter)?;
     }
+    let mut homes=BTreeSet::new();
+    for namespace in &declarations.modules {
+        meter.work(namespace.name.len() as u64)?;
+        if namespace.name.is_empty() || !homes.insert(namespace.name.as_str()) {return Err(invalid(0,namespace.module.span));}
+    }
+    let mut stems=BTreeSet::new();
+    for (stem,module) in files {
+        meter.work(stem.len() as u64)?;
+        if stem.is_empty() || !stems.insert(stem.as_str()) {return Err(invalid(0,module.span));}
+    }
     let empty = ast::Module::default();
     let resolved = resolve::resolve(&empty, declarations, files).map_err(|e| invalid(0,e.first().map_or(Span::default(), |e| e.span)))?;
     let cache = FileCache::new();
@@ -55,6 +65,7 @@ pub(crate) fn check(declarations: &Declarations, files: &[(String, ast::Module)]
         .chain(declarations.modules.iter().map(|n| (Origin::Host(n.name.clone()),n))).enumerate() {
         let module = &namespace.module;
         meter.work((module.expressions.len()+module.patterns.len()+module.types.len()+1) as u64)?;
+        if let Some(error)=resolve::resolve_declared_catalog(module,declarations,&home,files).first(){return Err(invalid(module_index,error.span));}
         let (source_resolved, errors) = resolve::resolve_declared_source_in(module, declarations, &home, files);
         if let Some((site,_)) = errors.iter().find(|(_,errors)| !errors.is_empty()) { return Err(invalid(module_index,*site)); }
         let mut query = Infer::new(module, &source_resolved, declarations, files, None, &[], &cache);
@@ -141,17 +152,16 @@ pub(crate) fn compatible(target: &Interface, required: &Interface, selected: &[u
         let required = required.projections.get(index).ok_or(Error::InvalidMember { required: index })?;
         meter.members(required.members)?;
         meter.modules(required.modules)?;
-        let mut candidates = target.projections.iter().filter(|candidate| candidate.identity == required.identity);
-        let mut found = None;
-        while let Some(candidate) = candidates.next() {
-            meter.work(1)?;
-            if equivalent(&candidate.atoms,&required.atoms,&mut meter)? {
-                if found.is_some() { return Err(Error::IncompatibleInterface { required: index }); }
-                found = Some(candidate);
-            }
+        let mut matched=0;
+        let mut has_identity=false;
+        for candidate in &target.projections {
+            meter.work(identity_cost(&candidate.identity)+identity_cost(&required.identity))?;
+            if candidate.identity.origin!=required.identity.origin || candidate.identity.owner!=required.identity.owner || candidate.identity.name!=required.identity.name || candidate.identity.claim!=required.identity.claim {continue;}
+            has_identity=true;
+            if equivalent(&candidate.atoms,&required.atoms,&mut meter)? {matched+=1;}
         }
-        if found.is_none() {
-            return Err(if target.projections.iter().any(|candidate| candidate.identity == required.identity) { Error::IncompatibleInterface { required: index } } else { Error::MissingMember { required: index } });
+        if matched!=1 {
+            return Err(if has_identity {Error::IncompatibleInterface {required:index}} else {Error::MissingMember {required:index}});
         }
     }
     Ok(())
@@ -160,14 +170,14 @@ fn equivalent(a: &[Atom], b: &[Atom], meter: &mut Meter) -> Result<bool,Error> {
     meter.nodes(a.len().max(b.len()))?;
     if a.len() != b.len() { return Ok(false); }
     for (a,b) in a.iter().zip(b) {
-        meter.work(1)?;
+        meter.work(atom_cost(a)+atom_cost(b))?;
         match (a,b) {
             (Atom::Obligations(a),Atom::Obligations(b)) => {
                 if a.len()!=b.len() { return Ok(false); }
                 let mut used = vec![false;b.len()];
                 for x in a {
                     let mut found = None;
-                    for (i,y) in b.iter().enumerate() { meter.work(1)?; if !used[i] && x==y { found=Some(i); break; } }
+                    for (i,y) in b.iter().enumerate() { meter.work(obligation_cost(x)+obligation_cost(y))?; if !used[i] && x==y { found=Some(i); break; } }
                     let Some(i)=found else { return Ok(false) }; used[i]=true;
                 }
             },
@@ -250,9 +260,10 @@ struct Projector<'a> {
     sources: &'a [Rc<SourceContract>],
     checked: Vec<typed::DeclaredExpression>,
     code_active: BTreeSet<(Origin,usize)>,
+    contexts: Vec<SourceContract>,
     meter: &'a mut Meter,
     atoms: Vec<Atom>,
-    dependencies: Vec<Identity>,
+    dependencies: Vec<(Origin,Span)>,
     modules: BTreeSet<Origin>,
     locals: BTreeMap<Span,usize>,
     variables: Vec<(Var,Var)>,
@@ -260,7 +271,7 @@ struct Projector<'a> {
 }
 impl<'a> Projector<'a> {
     fn new(declarations: &'a Declarations, files: &'a [(String,ast::Module)], sources: &'a [Rc<SourceContract>], checked: &'a [typed::DeclaredExpression], meter: &'a mut Meter) -> Self {
-        Self { declarations,files,sources,checked:checked.to_vec(),code_active:BTreeSet::new(),meter,atoms:Vec::new(),dependencies:Vec::new(),modules:BTreeSet::new(),locals:BTreeMap::new(),variables:Vec::new(),rigids:Vec::new() }
+        Self { declarations,files,sources,checked:checked.to_vec(),code_active:BTreeSet::new(),contexts:Vec::new(),meter,atoms:Vec::new(),dependencies:Vec::new(),modules:BTreeSet::new(),locals:BTreeMap::new(),variables:Vec::new(),rigids:Vec::new() }
     }
     fn atom(&mut self, atom: Atom) -> Result<(),Error> {self.meter.nodes(1)?;self.atoms.push(atom);Ok(())}
     fn tag(&mut self, tag:u8) -> Result<(),Error> {self.atom(Atom::Tag(tag))}
@@ -271,6 +282,8 @@ impl<'a> Projector<'a> {
     fn source_type(&mut self, ty:&Type) -> Result<(),Error> {self.meter.work(type_cost(ty))?;self.atom(Atom::Type(ty.clone()))}
     fn obligations(&mut self, obligations:&[Obligation]) -> Result<(),Error> {self.meter.work(obligations.len() as u64)?;self.atom(Atom::Obligations(obligations.to_vec()))}
     fn contract(&mut self, source:&SourceContract) -> Result<(),Error> {
+        self.meter.work(type_cost(&source.scheme.ty)+source.named.len() as u64+source.places.len() as u64)?;
+        self.contexts.push(source.clone());
         self.modules.insert(source.member.origin.clone());
         self.atom(Atom::Global(Identity::new(source)))?;
         self.boolean(source.member.provider)?;
@@ -356,7 +369,7 @@ impl<'a> Projector<'a> {
     }
     fn probe(&mut self,source:&SourceExpression,spots:&[(String,Span)]) -> Result<Option<typed::DeclaredExpression>,Error> {
         let mut context=None;
-        for contract in self.sources {
+        for contract in self.contexts.iter().rev() {
             for (index,place) in contract.places.iter().enumerate() {
                 if place.default.as_ref().is_some_and(|d|d.origin==source.origin && d.value==source.value) {
                     let earlier=contract.places[..index].iter().filter_map(|p| {
@@ -402,7 +415,7 @@ impl<'a> Projector<'a> {
         }
         let slot=super::Slot {place_kind:typed::Place::Result,name:None,ty,default:true,value:Some(source.value),site:source.module.expr(source.value).map_or(Span::default(),|e|e.span)};
         let (_,valid)=query.declared_context(&source.origin,&slot,&earlier,slot.site,true,owner.as_ref());
-        if valid.is_err(){return Ok(None);}
+        if valid.is_err(){return if predicate{Err(invalid(0,slot.site))}else{Ok(None)};}
         let result=cache.expressions.borrow().get(&(source.origin.clone(),source.value.0)).cloned();
         self.checked.extend(cache.expressions.borrow().values().cloned());
         for (stem,file) in cache.files.borrow().iter(){
@@ -423,17 +436,17 @@ impl<'a> Projector<'a> {
         if let Some(source)=self.sources.iter().find(|s|s.member.origin==*origin && s.member.declaration==site) {
             let identity=Identity::new(source);
             self.atom(Atom::Global(identity.clone()))?;
-            if self.dependencies.contains(&identity) {return Ok(());}
+            if self.dependencies.contains(&(origin.clone(),site)) {return Ok(());}
             self.meter.members(1)?;
-            self.dependencies.push(identity);
+            self.dependencies.push((origin.clone(),site));
             self.contract(source)?;
             if let Some(body)=&source.body {self.code(body)?;}
         } else {
             let source=self.foreign_contract(origin,site)?;
             let identity=Identity::new(&source);
             self.atom(Atom::Global(identity.clone()))?;
-            if !self.dependencies.contains(&identity) {
-                self.meter.members(1)?;self.dependencies.push(identity);
+            if !self.dependencies.contains(&(origin.clone(),site)) {
+                self.meter.members(1)?;self.dependencies.push((origin.clone(),site));
                 self.contract(&source)?;
                 if let Some(body)=&source.body{self.code(body)?;}
             }
@@ -695,3 +708,10 @@ mod interface_projection_tests {
         assert_eq!(a.len(),b.len());
     }
 }
+
+fn origin_cost(origin:&Origin)->u64 {1+match origin{Origin::Host(name)|Origin::File(name)=>name.len() as u64,_=>0}}
+fn identity_cost(identity:&Identity)->u64 {origin_cost(&identity.origin)+identity.name.len() as u64+identity.owner.as_ref().map_or(0,|name|origin_cost(&name.origin)+name.name.len() as u64)+identity.claim.as_ref().map_or(0,type_cost)+type_cost(&identity.shape)+identity.owner_shape.as_ref().map_or(0,type_cost)}
+fn literal_cost(literal:&ast::Literal)->u64 {1+match literal{ast::Literal::Float(text)|ast::Literal::Str{value:text,..}=>text.len() as u64,ast::Literal::Affixed(a)=>a.prefix.len() as u64+a.suffix.len() as u64+match &a.form{crate::token::Written::Float(text)|crate::token::Written::Digits{digits:text,..}=>text.len() as u64,crate::token::Written::Text{value,..}=>value.len() as u64,_=>1},_=>1}}
+fn atom_cost(atom:&Atom)->u64 {1+match atom{Atom::Text(text)=>text.len() as u64,Atom::Literal(literal)=>literal_cost(literal),Atom::Type(ty)=>type_cost(ty),Atom::Global(identity)=>identity_cost(identity),Atom::Origin(origin)=>origin_cost(origin),Atom::Obligations(obligations)=>obligations.iter().map(obligation_cost).sum(),_=>0}}
+
+fn obligation_cost(obligation:&Obligation)->u64{match obligation{Obligation::Claim{head,class,..}=>1+type_cost(head)+type_cost(class),Obligation::Member{head,name,ty,..}=>1+type_cost(head)+name.len() as u64+type_cost(ty)}}

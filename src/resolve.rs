@@ -738,6 +738,39 @@ pub(crate) fn resolve_declared_source_in(
     (resolver.resolved, errors)
 }
 
+/// Check schema names without resolving or consuming lazy expression defaults.
+pub(crate) fn resolve_declared_catalog(
+    module:&Module, declarations:&Declarations, home:&Origin, files:&[(String,Module)],
+) -> Vec<Error> {
+    let mut resolver=declared_resolver(module,declarations,home,None,files);
+    for entry in &module.entries {
+        let Entry::Item(item)=entry else{continue};
+        match &item.kind {
+            ItemKind::Declare{ty,..}=>resolver.declared_signature(*ty),
+            ItemKind::Type{name,parameters,base,members,limits,..}=>{
+                resolver.self_type=Some(last(name));
+                resolver.parameters=parameters.iter().map(|p|last(&p.name)).collect();
+                for p in parameters {if let Some(id)=p.bound{resolver.ty(id);}if let Some(id)=p.default{resolver.ty(id);}}
+                if let Some(id)=base{resolver.ty(*id);}
+                for member in members.iter().flatten(){match member{Member::Field(field)=>resolver.ty(field.ty),Member::Constructor{fields,..}=>for field in fields{resolver.ty(field.ty);}}}
+                for limit in limits {if let crate::ast::Limit::Member{ty,..}=limit{resolver.ty(*ty);}}
+                resolver.self_type=None;resolver.parameters.clear();
+            },
+            ItemKind::Impl{target,claim,members}=>{
+                if let TypeKind::Named{arguments,..}=&module.types[target.0].kind {
+                    resolver.parameters=arguments.iter().filter_map(|id|match &module.types[id.0].kind{TypeKind::Named{name,arguments} if arguments.is_empty() && name.segments.len()==1=>Some(last(name)),_=>None}).collect();
+                }
+                resolver.ty(*target);resolver.self_type=named(module,*target);
+                if let Some(id)=claim{resolver.ty(*id);}
+                for member in members {if let ImplMember::Named{annotation:Some(id),..}=member{resolver.declared_signature(*id);}}
+                resolver.self_type=None;resolver.parameters.clear();
+            },
+            ItemKind::Use{..}=>{}
+        }
+    }
+    resolver.errors
+}
+
 /// Overlay one actual default's earlier-spot scope onto the same source AST.
 pub(crate) fn declared_overlay(base: &Resolved, extra: &Resolved) -> Resolved {
     let mut result = base.clone();

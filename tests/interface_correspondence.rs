@@ -68,3 +68,13 @@ fn recursive_code_and_aliases_use_original_identity(){
  let mut b=Declarations::new();b.module("source","## shifted\npub helper: Integer -> Integer = n => n + 1").unwrap();b.module("host","use source.helper as second\npub f: (value: Integer = (second 3)) -> Integer").unwrap();
  let a=Interface::check(&a,&[],Limits::default()).unwrap();let b=Interface::check(&b,&[],Limits::default()).unwrap();b.compatible(&a,&[index(&a,"f")],Limits::default()).unwrap();
 }
+#[test]
+fn provided_files_participate_in_default_helper_contracts(){
+ let declarations=host("pub f: (value: Integer = (helper.value 3)) -> Integer");
+ let a=vec![("helper".into(),parse(lex("pub value: Integer -> Integer = n => n + 1")).unwrap())];
+ let b=vec![("helper".into(),parse(lex("## shifted\npub unrelated = 90\npub value: Integer -> Integer = n => n + 1")).unwrap())];
+ let changed=vec![("helper".into(),parse(lex("pub value: Integer -> Integer = n => n + 2")).unwrap())];
+ let a=Interface::check(&declarations,&a,Limits::default()).unwrap();let b=Interface::check(&declarations,&b,Limits::default()).unwrap();let changed=Interface::check(&declarations,&changed,Limits::default()).unwrap();
+ b.compatible(&a,&[index(&a,"f")],Limits::default()).unwrap();
+ assert!(matches!(changed.compatible(&a,&[index(&a,"f")],Limits::default()),Err(Error::IncompatibleInterface{..})));
+}
