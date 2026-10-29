@@ -49,12 +49,19 @@ fn facade_and_pure_trim_smoke() {
     assert_true(r#"(text.split "," "a,b,") == ["a", "b", ""]"#);
     assert_true(r#"(text.join "," ["a", "b"]) == "a,b""#);
     assert_true(r#"(text.trim "  hello  ") == "hello""#);
+    assert_true(
+        r#"canonical: Vec<String> -> String = parts => text.join --sep "|" parts
+parts: Vec<String> = text.lines (text.trim " é\r\nλ\n ")
+(canonical (map (text.replace --from "é" --to "E") parts)) == "E|λ""#,
+    );
 }
 
 #[test]
 fn established_boundaries_and_generic_facade() {
     for entry in [
         r#"(text.split "," "") == [""]"#,
+        r#"empty: Vec<String> = []
+(text.join --sep "," empty) == """#,
         r#"(text.split "éλ" "éλaéλéλ") == ["", "a", "", ""]"#,
         r#"(text.split "aa" "aaaaa") == ["", "", "a"]"#,
         r#"(text.split "" "é😀") == ["", "é", "😀", ""]"#,
