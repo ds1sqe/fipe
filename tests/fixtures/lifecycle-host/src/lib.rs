@@ -55,6 +55,7 @@ pub enum Event {
     Open,
     Start,
     Worker { task: String, fd: i32 },
+    ObservationUnavailable(io::ErrorKind),
     Returned,
     BufferRetired,
     Close,
@@ -76,6 +77,15 @@ struct Native {
     fail_cleanup: bool,
 }
 impl Native {
+    fn observe_worker(&mut self, task: io::Result<PathBuf>, fd: i32) {
+        self.status.events.push(match task {
+            Ok(task) => Event::Worker {
+                task: task.to_string_lossy().into_owned(),
+                fd,
+            },
+            Err(error) => Event::ObservationUnavailable(error.kind()),
+        });
+    }
     fn cleanup(&mut self) {
         if self.status.cleanup != Cleanup::Pending || self.status.active {
             return;
@@ -280,34 +290,27 @@ impl Owner {
         native.status.events.push(Event::Start);
         let retirement = self.native.clone();
         drop(native);
-        let worker =
-            thread::spawn(move || {
-                let tid = std::fs::read_link("/proc/thread-self")
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
-                retirement.0.lock().unwrap().status.events.push(
-                    Event::Worker {
-                        task: tid,
-                        fd: file.as_raw_fd(),
-                    },
-                );
-                let result = file
-                    .read(&mut buffer.bytes)
-                    .map(|size| buffer.bytes[..size].to_vec());
-                {
-                    let mut native = retirement.0.lock().unwrap();
-                    native.status.events.push(Event::Returned);
-                    native.status.primary_error =
-                        result.as_ref().err().map(io::Error::kind);
-                }
-                drop(buffer);
+        let worker = thread::spawn(move || {
+            retirement.0.lock().unwrap().observe_worker(
+                std::fs::read_link("/proc/thread-self"),
+                file.as_raw_fd(),
+            );
+            let result = file
+                .read(&mut buffer.bytes)
+                .map(|size| buffer.bytes[..size].to_vec());
+            {
                 let mut native = retirement.0.lock().unwrap();
-                native.file = Some(file);
-                native.status.active = false;
-                native.cleanup();
-                result.map_err(|error| error.kind())
-            });
+                native.status.events.push(Event::Returned);
+                native.status.primary_error =
+                    result.as_ref().err().map(io::Error::kind);
+            }
+            drop(buffer);
+            let mut native = retirement.0.lock().unwrap();
+            native.file = Some(file);
+            native.status.active = false;
+            native.cleanup();
+            result.map_err(|error| error.kind())
+        });
         Ok(ReadJob {
             worker,
             association: None,
@@ -516,19 +519,21 @@ impl Driver {
             return Err(Refusal::Association);
         }
         self.pending = None;
-        completion
-            .retirement
-            .0
-            .lock()
-            .unwrap()
-            .status
-            .events
-            .push(Event::Published);
-        let result = completion
-            .result
-            .as_ref()
-            .map(|bytes| Value::text(&String::from_utf8_lossy(bytes)))
-            .map_err(|error| format!("{error:?}"));
+        let result =
+            completion.result.as_ref().map_err(|error| *error).and_then(
+                |bytes| {
+                    std::str::from_utf8(bytes)
+                        .map(Value::text)
+                        .map_err(|_| io::ErrorKind::InvalidData)
+                },
+            );
+        let mut native = completion.retirement.0.lock().unwrap();
+        if let Err(error) = &result {
+            native.status.primary_error = Some(*error);
+        }
+        native.status.events.push(Event::Published);
+        drop(native);
+        let result = result.map_err(|error| format!("{error:?}"));
         Ok(self
             .machine
             .reply(self.program.as_ref().unwrap(), Reply::Value(result)))
@@ -552,6 +557,31 @@ impl Driver {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    #[test]
+    fn unavailable_proc_diagnostic_does_not_strand_a_real_read() {
+        let mut owner =
+            Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
+        owner.grant_read(true);
+        owner.native.0.lock().unwrap().observe_worker(
+            Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            -1,
+        );
+        let Progress::Pending(job) = Driver::default()
+            .start(&mut owner, "f = io.acquire ()\nio.read f", None)
+            .unwrap()
+        else {
+            panic!("read");
+        };
+        assert_eq!(job.finish().result, Ok(Vec::new()));
+        owner.dispose().unwrap();
+        let status = owner.status();
+        assert!(!status.active);
+        assert_eq!(status.cleanup, Cleanup::Closed);
+        assert!(status.events.contains(&Event::ObservationUnavailable(
+            io::ErrorKind::PermissionDenied
+        )));
+        assert!(status.events.contains(&Event::Released));
+    }
     #[test]
     fn generation_counters_refuse_exhaustion_without_effects() {
         let mut owner =

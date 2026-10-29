@@ -437,3 +437,35 @@ fn dropping_all_aliases_and_language_state_keeps_owner_file() {
     owner.close(&alias).unwrap();
     retired(&owner.status());
 }
+
+#[test]
+fn invalid_utf8_is_an_operation_error_without_losing_retirement() {
+    let fixture = Fixture::new();
+    let path = fixture.regular();
+    fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
+    let mut owner = owner(path, Ownership::Session);
+    let mut driver = Driver::default();
+    let Progress::Pending(job) = driver.start(&mut owner, READ, None).unwrap()
+    else {
+        panic!("invalid-byte read");
+    };
+    let completion = job.finish();
+    assert_eq!(completion.result, Ok(vec![0xff, 0xfe, 0xfd]));
+    let Outcome::Done(Err(fault)) = driver.deliver(&completion).unwrap() else {
+        panic!("UTF8 refusal");
+    };
+    assert_eq!(
+        fault.reason,
+        fipe::value::Reason::Host("InvalidData".into())
+    );
+    assert_eq!(
+        owner.status().primary_error,
+        Some(io::ErrorKind::InvalidData)
+    );
+    assert_eq!(
+        driver.deliver(&completion).err(),
+        Some(Refusal::Association)
+    );
+    owner.dispose().unwrap();
+    retired(&owner.status());
+}

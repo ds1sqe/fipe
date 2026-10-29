@@ -19,11 +19,17 @@ symlinks and general confinement need a filesystem service contract.
 `Owner::close` uses owner cleanup authority even after read grant revocation. It
 immediately prevents new reads. `Cleanup::Pending` means an accepted read still
 owns its physical storage; it is not cancellation or completed cleanup. Repeated
-close observes Pending, Closed or the retained Failed outcome. The accepted read
+close observes Pending, Closed or the retained Failed outcome. Failed is terminal
+logical closure with a quarantined physical payload. The accepted read
 continues until the peer supplies bytes or EOF. A read holds no state mutex while
 inside `File::read`. File, fixed three-byte buffer and shared retirement storage
 move into the std worker; Rc language values, type witnesses, Session and Machine
 stay on the driver thread. Linked provider code lives for the process lifetime.
+
+The String declaration validates UTF-8; invalid bytes produce a located Host
+`InvalidData` fault and retained primary-error status, never replacement text.
+`Driver::replay` runs the identical checked Program in a second Machine, preserving
+its actual nominal stamps for the checked close-refusal test.
 
 The application keeps each `ReadJob` and a `Retirement` outside language state.
 Poll `ReadJob::is_finished`, then `finish` to join the worker and retrieve its
@@ -61,8 +67,9 @@ are used.
 
 The contract tests qualify Linux **x86_64** FIFO descriptors: installed `mkfifo`,
 trusted private directories and `/proc/<pid>/task/<tid>/syscall` observation of
-`read(fd, buffer, 3)` while a controlled writer withholds bytes. The observation
-has a bounded deadline; failure triggers peer progress and joining, never freeing
+`read(fd, buffer, 3)` while a controlled writer withholds bytes. The worker treats unavailable `/proc` metadata as optional diagnostic evidence,
+records ObservationUnavailable and still completes its read/retirement path. The
+test observation has a bounded deadline; failure triggers peer progress and joining, never freeing
 an unfinished buffer. Event ordering independently checks accepted start, native
 return, buffer retirement, physical File release and permitted result publication.
 A regular-file control covers grants, aliases and borrowed ownership; it does not
