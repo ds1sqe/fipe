@@ -175,7 +175,14 @@ fn retired(status: &Status) {
             .position(|item| *item == event)
             .unwrap()
     };
-    assert!(position(Event::Start) < position(Event::Returned));
+    let worker = status
+        .events
+        .iter()
+        .position(|event| matches!(event, Event::Worker { .. }))
+        .unwrap();
+    assert!(position(Event::Open) < position(Event::Start));
+    assert!(position(Event::Start) < worker);
+    assert!(worker < position(Event::Returned));
     assert!(position(Event::Returned) < position(Event::BufferRetired));
     assert!(position(Event::BufferRetired) < position(Event::Released));
     println!("RETIRED {status:?}");
@@ -212,7 +219,17 @@ fn physical_fifo_alias_close_refusal_and_stable_retirement() {
     );
     assert_eq!(owner.close(&alias), Ok(Cleanup::Closed));
     retired(&owner.status());
-    assert_eq!(count(&owner.status(), Event::Published), 1);
+    let status = owner.status();
+    assert_eq!(count(&status, Event::Published), 1);
+    let position = |event| {
+        status
+            .events
+            .iter()
+            .position(|item| *item == event)
+            .unwrap()
+    };
+    assert!(position(Event::Close) < position(Event::Returned));
+    assert!(position(Event::Released) < position(Event::Published));
 }
 #[test]
 fn reset_pending_rejects_stale_reply_to_fresh_waiting_machine() {
@@ -302,7 +319,15 @@ fn grants_identity_alias_drop_and_borrowed_disposal() {
     );
     owner.grant_read(false);
     assert_eq!(owner.begin_read(&alias).err(), Some(Refusal::Grant));
+    assert_eq!(count(&owner.status(), Event::Start), 0);
     owner.grant_read(true);
+    assert_eq!(
+        owner
+            .open(&fixture.dir.join("outside"), witness.clone())
+            .err(),
+        Some(Refusal::Path)
+    );
+    assert_eq!(count(&owner.status(), Event::Start), 0);
     let completion = owner.begin_read(&alias).unwrap().finish();
     assert_eq!(completion.result, Ok(b"abc".to_vec()));
     assert_eq!(
