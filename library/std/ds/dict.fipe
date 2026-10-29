@@ -54,21 +54,10 @@ scan: Eq k => Vec<k * v> -> k -> Natural -> Result<Maybe<Natural> * Natural, Err
 }
 
 pub get: Eq k => Dict<k, v> -> k -> Result<Maybe<v>, Error> = dict key => {
-    scan dict.items key dict.limits.work
-        | {
-        Err e =>
-            Err e,
-        Ok (Nothing, _) =>
-            Ok Nothing,
-        Ok (Just index, left) =>
-            if left < 1 {
-                Err WorkLimit
-            } else {
-                nth index dict.items
-                    | { Just (_, value) =>
-                        Ok (Just value), _ =>
-                        Ok Nothing }
-            }
+    scan dict.items key dict.limits.work | {
+        Err e => Err e,
+        Ok (Nothing, _) => Ok Nothing,
+        Ok (Just index, _) => nth index dict.items | { Just (_, value) => Ok (Just value), _ => Ok Nothing }
     }
 }
 pub contains: Eq k => Dict<k, v> -> k -> Result<Bool, Error> = dict key => {

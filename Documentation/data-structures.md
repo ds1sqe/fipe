@@ -84,7 +84,7 @@ For Dict/Set, let n be stored length and i a zero-based matched index:
 | Shared Dict entries; empty keys/values | 0 |
 | Dict keys/values | 2n |
 | Full key scan | 1 + 3n (self Eq, n visits, 2n directed Eq calls) |
-| Dict get, found | scan + 1 for indexed inspection |
+| Dict get, found | scan (indexed inspection is a direct read) |
 | Contains; missing get/remove; duplicate Set insert | scan |
 | New Dict/Set insert | scan + n + 2 (singleton and concat output) |
 | Dict replacement | scan + 4n (enumerate then map) |
@@ -92,8 +92,7 @@ For Dict/Set, let n be stored length and i a zero-based matched index:
 | Set union | right length visits + the successive scans/appends above, one shared allowance |
 | Set intersection/difference | left length visits + scan right for each left value + each retained append (current output length + 2) |
 
-Queue push costs n+2; nonempty pop costs 2n (front inspection, n drop
-visits, n−1 output slots). Nonempty peek costs 1. Empty pop/peek costs 0.
+Queue push costs n+2; nonempty pop costs 2n−1 (n drop visits, n−1 output slots). Peek and empty pop cost 0; first/nth are direct reads rather than source traversals.
 Heap pop/peek use the same charges. Heap push costs incoming self Eq/cmp
 (2), n resident fold visits, four calls per insertion-position pair until
 inserted, and each append's literal slots plus concatenation output slots.

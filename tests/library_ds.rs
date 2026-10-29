@@ -300,14 +300,14 @@ fn deliberately_effectful_comparison_keeps_producer_request() {
 
 #[test]
 fn exact_operation_work_and_retained_capacity() {
-    for (operation, exact) in [("dict.get a 1",5), ("dict.insert a 1 2",8), ("dict.remove a 1",5)] {
+    for (operation, exact) in [("dict.get a 1",4), ("dict.insert a 1 2",8), ("dict.remove a 1",5)] {
         for work in [exact - 1, exact] {
             let expected = if work == exact { "Ok _" } else { "Err limits.WorkLimit" };
             check(&format!("e: dict.Dict<Integer,Integer> = dict.empty (limits.Limits 1 {work})\na = unwrap (dict.insert e 1 1)\n({operation}) | {{ {expected} => (dict.entries a) == (Ok [(1,1)]), _ => False }}"));
         }
     }
-    for work in [5,6] {
-        let expected = if work == 6 { "Ok _" } else { "Err limits.WorkLimit" };
+    for work in [4,5] {
+        let expected = if work == 5 { "Ok _" } else { "Err limits.WorkLimit" };
         check(&format!("e: queue.Queue<Integer> = queue.empty (limits.Limits 3 {work})\na = unwrap (queue.push (unwrap (queue.push (unwrap (queue.push e 1)) 2)) 3)\n(queue.pop a) | {{ {expected} => (queue.peek a) == (Ok (Just 1)), _ => False }}"));
     }
     for (operation, exact) in [("set.contains a 1",4),("set.remove a 1",5)] {
