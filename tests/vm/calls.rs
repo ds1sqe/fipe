@@ -56,6 +56,114 @@ fn a_recursive_definition_grows_the_frames_not_the_stack() {
     assert_eq!(shown(source), "2000");
 }
 
+fn local_recursive_result(source: &str) -> String {
+    let module = fipe::parse::parse(fipe::lex::lex(source)).unwrap();
+    let unit = fipe::check::check(
+        &module,
+        &fipe::decl::Declarations::new(),
+        &[],
+        fipe::check::Options {
+            compile_budget: 0,
+            ..fipe::check::Options::default()
+        },
+    )
+    .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+    let program = fipe::compile::compile(&unit);
+    let outcome = fipe::vm::Machine::new(Some(100_000)).run(&program);
+    let fipe::embed::Outcome::Done(Ok(value)) = outcome else {
+        panic!("{source}: {outcome:?}");
+    };
+    let shown = fipe::value::structural::show(&value, &program.tables.borrow());
+    shown
+}
+
+#[test]
+fn local_recursive_functions_keep_external_captures_without_capturing_self() {
+    for (source, expected) in [
+        ("walk: Integer -> Integer = n => {\n recur: Integer -> Integer = x => if x == 0 { 0 } else { recur (x - 1) }\n recur n\n}\nwalk 3", "0"),
+        ("walk: Integer -> Integer = n => {\n recur: Integer -> Integer = x => if x == 0 { n } else { recur (x - 1) }\n recur n\n}\nwalk 3", "3"),
+        ("make = seed => {\n recur = n => if n == 0 { seed } else { recur (n - 1) }\n recur\n}\nf = make 7\nf 3", "7"),
+        ("make = seed => {\n recur = n extra => if n == 0 { seed + extra } else { recur (n - 1) extra }\n recur\n}\nf = (make 7) 3\nf 4", "11"),
+        ("make = seed => {\n recur = { 0 => seed, n => recur (n - 1) }\n recur\n}\n(make 7) 3", "7"),
+    ] {
+        assert_eq!(local_recursive_result(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn nested_helpers_and_callbacks_capture_a_live_recursive_function() {
+    for (source, expected) in [
+        ("walk: Integer -> Integer = n => {\n recur: Integer -> Integer = x => {\n invoke = () => recur (x - 1)\n if x == 0 { n } else { invoke () }\n }\n recur n\n}\nwalk 3", "3"),
+        ("walk = seed => {\n recur = n => if n == 0 { seed } else { recur (n - 1) }\n [1, 2, 3] | map recur | sum\n}\nwalk 7", "21"),
+        ("make = seed => {\n recur = n => if n == 0 { seed } else { recur (n - 1) }\n () => recur 3\n}\n(make 7) ()", "7"),
+    ] {
+        assert_eq!(local_recursive_result(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn local_recursion_preserves_generic_witnesses_and_shadowed_values() {
+    let source = "outer = value => {\n recur = n x => if n == 0 { show x } else { recur (n - 1) x }\n recur 2 value\n}\n(outer 7, outer True)";
+    assert_eq!(local_recursive_result(source), "(\"7\", \"True\")");
+    assert_eq!(
+        local_recursive_result("make = seed => {\n recur = n => if n == 0 { seed } else { recur (n - 1) }\n seed = 99\n recur\n}\n(make 7) 3"),
+        "7",
+    );
+    assert_eq!(session(&[
+        "make = seed => {\n recur = n => if n == 0 { seed } else { recur (n - 1) }\n recur\n}",
+        "saved = make 7",
+        "saved 3",
+    ]), ["()", "()", "7"]);
+}
+
+#[test]
+fn recursive_self_values_keep_one_set_of_generic_witnesses() {
+    use fipe::{
+        check, compile,
+        decl::Declarations,
+        embed::{Outcome, Reply, Request},
+        lex::lex,
+        parse::parse,
+        value::Value,
+        vm::Machine,
+    };
+    let mut declarations = Declarations::new();
+    declarations
+        .module("host", "pub inspect: (a -> String) -> String")
+        .unwrap();
+    let source = "outer = value => {\n recur = n x => if n == 0 { host.inspect (recur 1) } else {\n _ = show x\n recur (n - 1) x\n }\n recur 2 value\n}\nouter True";
+    let module = parse(lex(source)).unwrap();
+    let checked = check::check(
+        &module,
+        &declarations,
+        &[],
+        check::Options {
+            compile_budget: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let program = compile::compile(&checked);
+    let mut machine = Machine::new(Some(100_000));
+    let Outcome::Request(Request::Call { arguments, .. }) =
+        machine.run(&program)
+    else {
+        panic!("expected the inspected recursive value")
+    };
+    let [Value::Function(function)] = arguments.as_slice() else {
+        panic!("expected one function")
+    };
+    assert_eq!(
+        function.meanings.len(),
+        program.bodies[function.body].hidden.len()
+    );
+    assert_eq!(function.filled, [Value::Int(1)]);
+    assert_eq!(
+        machine.reply(&program, Reply::Value(Ok(Value::text("captured")))),
+        Outcome::Done(Ok(Value::text("captured")))
+    );
+}
+
 /// A tail recursion `100 000` calls deep runs on a thread whose Rust
 /// stack holds a few kilobytes per call at most: the frames are the
 /// machine's, on the heap.

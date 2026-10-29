@@ -115,7 +115,9 @@ impl<'a> Builder<'_, 'a> {
                 ..
             } => {
                 self.count(node);
-                let closure = self.function(node, hidden, captures, arms);
+                let binding = dest.and_then(|dest| self.locals[dest].slot);
+                let closure =
+                    self.function(node, hidden, captures, arms, binding);
                 self.materialize(closure, dest, ty, node)
             }
             _ => self.control(node, kind, dest),
@@ -224,6 +226,13 @@ impl<'a> Builder<'_, 'a> {
     ) -> Operand {
         self.count(node);
         let (body, captured) = self.lowering.local_functions[&slot].clone();
+        let source = &self.tables().nodes[self.lowering.bodies[body].node].kind;
+        if matches!(source, ir::Kind::Function { hidden, captures, .. }
+            if captures.contains(&slot) && hidden.iter().all(|parameter| self.hidden.contains(parameter)))
+        {
+            // Self and its nested helpers already carry the current witnesses.
+            return self.place(self.operand_of_slot(slot), dest, node);
+        }
         let mut witnesses = self.inherited();
         witnesses.extend(meanings.iter().cloned());
         let closure = Rvalue::Closure {
@@ -258,10 +267,12 @@ impl<'a> Builder<'_, 'a> {
         if hidden.is_empty() {
             return;
         }
-        let captures = captures.clone();
-        let Some(body) = self.lowering.body_of(node) else {
-            return;
-        };
+        let captures = captures
+            .iter()
+            .copied()
+            .filter(|capture| *capture != slot)
+            .collect();
+        let body = self.lowering.reserve(node);
         self.lowering.local_functions.insert(slot, (body, captures));
     }
 
@@ -275,11 +286,33 @@ impl<'a> Builder<'_, 'a> {
         hidden: &[usize],
         captures: &[usize],
         arms: &'a [ir::Arm],
+        binding: Option<usize>,
     ) -> Rvalue {
+        let recursive = binding.filter(|slot| captures.contains(slot));
+        let captures: Vec<_> = captures
+            .iter()
+            .copied()
+            .filter(|capture| Some(*capture) != recursive)
+            .collect();
         let mut all = self.hidden.clone();
         all.extend(hidden.iter().copied());
-        let body =
-            build_function(self.lowering, node, &all, captures, arms, None);
+        let reserved = binding
+            .and_then(|slot| {
+                self.lowering
+                    .local_functions
+                    .get(&slot)
+                    .map(|(body, _)| *body)
+            })
+            .or_else(|| recursive.map(|_| self.lowering.reserve(node)));
+        let body = build_function(
+            self.lowering,
+            node,
+            &all,
+            &captures,
+            arms,
+            reserved,
+            recursive,
+        );
         let mut meanings = self.inherited();
         meanings.extend(hidden.iter().copied().map(ir::Type::Parameter));
         Rvalue::Closure {
@@ -421,8 +454,8 @@ impl<'a> Builder<'_, 'a> {
                     }
                 } else {
                     let local = self.slot_local(*slot);
-                    self.lower_to(value, Some(local));
                     self.remember_generic(*slot, value);
+                    self.lower_to(value, Some(local));
                 }
             }
             _ => {

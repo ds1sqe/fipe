@@ -218,11 +218,6 @@ struct Lowering<'a> {
 }
 
 impl<'a> Lowering<'a> {
-    /// The body built for an IR node, when one is.
-    fn body_of(&self, node: usize) -> Option<usize> {
-        self.bodies.iter().rposition(|body| body.node == node)
-    }
-
     fn new(tables: &'a Ref<'a, ir::Tables>, stored: Vec<bool>) -> Self {
         Self {
             prelude: tables.prelude_namespace,
@@ -521,7 +516,7 @@ impl Lowering<'_> {
         else {
             unreachable!("a reserved body is a function")
         };
-        build_function(self, node, hidden, captures, arms, Some(body));
+        build_function(self, node, hidden, captures, arms, Some(body), None);
     }
 
     /// Whether a value definition takes witnesses: its scheme keeps

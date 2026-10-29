@@ -105,6 +105,7 @@ pub(super) fn build_function<'a>(
     captures: &[usize],
     arms: &'a [ir::Arm],
     reserved: Option<usize>,
+    recursive: Option<usize>,
 ) -> usize {
     let arity = arms.first().map_or(0, |arm| arm.patterns.len());
     let (spots, result) = signature(&lowering.tables.nodes[node].ty, arity);
@@ -128,6 +129,7 @@ pub(super) fn build_function<'a>(
             };
             builder.spot(slot, ty);
         }
+        builder.recursive_closure(recursive, reserved, node);
         builder.lower_to(arm.body, Some(0));
         builder.terminate(Terminator::Return, node);
         return builder.finish(reserved);
@@ -136,6 +138,7 @@ pub(super) fn build_function<'a>(
         .into_iter()
         .map(|ty| Operand::Local(builder.spot(None, ty)))
         .collect();
+    builder.recursive_closure(recursive, reserved, node);
     let rows = arms
         .iter()
         .enumerate()
@@ -154,6 +157,29 @@ pub(super) fn build_function<'a>(
 }
 
 impl<'a> Builder<'_, 'a> {
+    /// Re-create self from external captures; never capture its uninitialized slot.
+    fn recursive_closure(
+        &mut self,
+        recursive: Option<usize>,
+        reserved: Option<usize>,
+        node: usize,
+    ) {
+        if let Some(slot) = recursive {
+            let local = self.slot_local(slot);
+            self.assign(
+                local,
+                Rvalue::Closure {
+                    body: reserved.expect("recursive body reserved"),
+                    captures: (0..self.captured.len())
+                        .map(Operand::Capture)
+                        .collect(),
+                    meanings: self.inherited(),
+                },
+                node,
+            );
+        }
+    }
+
     /// A branch on `Bool`: `True` to `pass`, `False` to `fail`.
     pub(super) fn switch_bool(
         &mut self,

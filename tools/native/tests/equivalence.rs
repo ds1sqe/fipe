@@ -435,6 +435,31 @@ fn files_observes_as_on_the_vm_and_replays_its_trace() {
 }
 
 #[test]
+fn local_recursive_closures_observe_as_on_the_vm() {
+    for (name, source, expected) in [
+        ("local-recur", "use cli\nwalk: Integer -> Integer = n => {\n recur: Integer -> Integer = x => if x == 0 { 0 } else { recur (x - 1) }\n recur n\n}\nwalk cli.seed", 0),
+        ("captured-local-recur", "use cli\nmake = seed => {\n recur = n => {\n invoke = () => recur (n - 1)\n if n == 0 { seed } else { invoke () }\n }\n recur\n}\nalias = make cli.seed\n[1, 2] | map alias | sum", 84),
+        ("partial-local-recur", "use cli\nmake = seed => {\n recur = n extra => if n == 0 { seed + extra } else { recur (n - 1) extra }\n recur\n}\nf = (make cli.seed) 3\nf 4", 46),
+    ] {
+        let (observed, _, code) = equal(name, source);
+        assert_eq!(observed.result, Ok(Value::Int(expected)), "{name}");
+        assert_eq!(observed.trace.len(), 1, "actual runtime cli.seed read");
+        assert_eq!(code, 0);
+    }
+    let source = "use cli\nouter = value => {\n recur = n x => if n == 0 { show x } else { recur (n - 1) x }\n recur 2 value\n}\n(outer cli.seed, outer True)";
+    let (observed, _, code) = equal("generic-local-recur", source);
+    assert_eq!(
+        observed.result,
+        Ok(Value::Tuple(std::rc::Rc::new(vec![
+            Value::text("42"),
+            Value::text("True"),
+        ])))
+    );
+    assert_eq!(observed.trace.len(), 1);
+    assert_eq!(code, 0);
+}
+
+#[test]
 fn each_drift_fixture_observes_as_on_the_vm() {
     for (name, source) in DRIFT {
         eprintln!("DRIFT BEGIN {name}");
