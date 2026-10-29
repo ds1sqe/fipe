@@ -1,0 +1,87 @@
+## Unique insertion-ordered values; binary operations retain left limits.
+use std.ds.limits.{Limits, Error, InvalidKey, EntryLimit, WorkLimit}
+pub type Set<T> { items: Vec<T>, limits: Limits }
+pub empty: (limits: Limits) -> Set<a> = limits => Set [] limits
+
+# Precharge every outer fold visit; comparisons are charged immediately before use.
+scan: Eq k => Vec<k> -> k -> Natural -> Result<Maybe<Natural> * Natural, Error> = items key work => {
+    if work < 1 { Err WorkLimit } else if key != key { Err InvalidKey } else {
+        n = len items
+        if work - 1 < n { Err WorkLimit } else {
+            state = items | fold (Ok (Nothing, 0, work - 1 - n)) (state stored => state | {
+                Err e => Err e,
+                Ok (found, index, left) => {
+                    if left < 2 { Err WorkLimit } else {
+                        forward = stored == key
+                        backward = key == stored
+                        if forward != backward { Err InvalidKey } else if forward {
+                            found | { Just _ => Err InvalidKey, Nothing => Ok (Just index, index + 1, left - 2) }
+                        } else { Ok (found, index + 1, left - 2) }
+                    }
+                }
+            })
+            state | { Err e => Err e, Ok (found, _, left) => Ok (found, left) }
+        }
+    }
+}
+
+add: Eq a => Set<a> -> a -> Natural -> Result<Set<a> * Natural, Error> = set value work => {
+    scan set.items value work | {
+        Err e => Err e,
+        Ok (Just _, left) => Ok (set, left),
+        Ok (Nothing, left) => {
+            n = len set.items
+            if n >= set.limits.entries { Err EntryLimit } else if left < n + 2 { Err WorkLimit } else {
+                Ok (Set (set.items ++ [value]) set.limits, left - n - 2)
+            }
+        }
+    }
+}
+pub contains: Eq a => (set: Set<a>) -> (value: a) -> Result<Bool, Error> = set value => {
+    scan set.items value set.limits.work | { Err e => Err e, Ok (found, _) => Ok (found | { Nothing => False, _ => True }) }
+}
+pub insert: Eq a => (set: Set<a>) -> (value: a) -> Result<Set<a>, Error> = set value => {
+    add set value set.limits.work | { Err e => Err e, Ok (result, _) => Ok result }
+}
+pub remove: Eq a => (set: Set<a>) -> (value: a) -> Result<Set<a>, Error> = set value => {
+    scan set.items value set.limits.work | {
+        Err e => Err e,
+        Ok (Nothing, _) => Ok set,
+        Ok (Just index, left) => {
+            n = len set.items
+            if left < index + n + 2 * (n - 1) { Err WorkLimit } else {
+                Ok (Set ((take index set.items) ++ (drop (index + 1) set.items)) set.limits)
+            }
+        }
+    }
+}
+pub union: Eq a => (left: Set<a>) -> (right: Set<a>) -> Result<Set<a>, Error> = left right => {
+    n = len right.items
+    if left.limits.work < n { Err WorkLimit } else {
+        state = right.items | fold (Ok (left, left.limits.work - n)) (state value => state | {
+            Err e => Err e, Ok (result, work) => add result value work
+        })
+        state | { Err e => Err e, Ok (result, _) => Ok result }
+    }
+}
+select: Eq a => Set<a> -> Set<a> -> Bool -> Result<Set<a>, Error> = left right matching => {
+    n = len left.items
+    if left.limits.work < n { Err WorkLimit } else {
+        state = left.items | fold (Ok ([], left.limits.work - n)) (state value => state | {
+            Err e => Err e,
+            Ok (items, work) => scan right.items value work | {
+                Err e => Err e,
+                Ok (found, rest) => {
+                    present = found | { Nothing => False, _ => True }
+                    if present == matching {
+                        size = len items
+                        if rest < size + 2 { Err WorkLimit } else { Ok (items ++ [value], rest - size - 2) }
+                    } else { Ok (items, rest) }
+                }
+            }
+        })
+        state | { Err e => Err e, Ok (items, _) => Ok (Set items left.limits) }
+    }
+}
+pub intersection: Eq a => (left: Set<a>) -> (right: Set<a>) -> Result<Set<a>, Error> = left right => select left right True
+pub difference: Eq a => (left: Set<a>) -> (right: Set<a>) -> Result<Set<a>, Error> = left right => select left right False

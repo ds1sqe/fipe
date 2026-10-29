@@ -1,0 +1,3 @@
+## Inclusive retained entry and fresh per-operation logical work bounds.
+pub type Limits { pub entries: Natural, pub work: Natural }
+pub type Error: Eq { InvalidKey, InvalidOrder, EntryLimit, WorkLimit }
