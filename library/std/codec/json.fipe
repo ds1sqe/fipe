@@ -998,33 +998,6 @@ all_zero:
             } else {
                 False
             })
-leading_zeroes:
-    Vec<U8> ->                                 Natural ->                                 Natural =
-    bs                                         i => {
-    if (byte i bs) == 48 {
-        leading_zeroes bs (i + 1)
-    } else {
-        i
-    }
-}
-unsigned_exponent:
-    Vec<U8> ->          Natural ->          Natural ->          Natural ->          Maybe<Natural> =
-    bs                  i                   value               maximum => {
-    if i >= (len bs) {
-        Just value
-    }
-    else {
-        d = (byte i bs) - 48
-        next = value * 10 + d
-        if next > maximum {
-            Nothing
-        }
-        else {
-            unsigned_exponent bs (i + 1) (next
-                                              | to<Natural>) maximum
-        }
-    }
-}
 zero_text:
     Natural ->           String ->           Natural ->           Result<String * Natural, Reason> =
     n                    out                 work => {
@@ -1097,7 +1070,23 @@ integer_text:
                     0
                 }
                 maximum = limits.digits + (len ds) + (len fraction) + 1
-                exp = unsigned_exponent exp_bytes start 0 maximum
+                unsigned_exponent: Natural -> Natural -> Maybe<Natural> = i value => {
+                    if i >= (len exp_bytes) {
+                        Just value
+                    }
+                    else {
+                        d = (nth i exp_bytes | { Just b => b, _ => fault "internal JSON exponent index" }) - 48
+                        next = value * 10 + d
+                        if next > maximum {
+                            Nothing
+                        }
+                        else {
+                            unsigned_exponent (i + 1) (next
+                                                              | to<Natural>)
+                        }
+                    }
+                }
+                exp = unsigned_exponent start 0
                 exp
                     | {
                     Nothing =>
@@ -1112,7 +1101,14 @@ integer_text:
                             } else {
                                 e
                             }) - (len fraction)
-                        significant = drop (leading_zeroes ds 0) ds
+                        leading_zeroes: Natural -> Natural = i => {
+                            if (nth i ds | { Just b => b, _ => -1 }) == 48 {
+                                leading_zeroes (i + 1)
+                            } else {
+                                i
+                            }
+                        }
+                        significant = drop (leading_zeroes 0) ds
                         Ok (body, work) = if shift >= 0 {
                             size = (len significant) + shift
                             if size > limits.digits {
