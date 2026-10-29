@@ -88,6 +88,7 @@ pub enum UseSite {
     Pattern(Span),
     Cast(Span),
     Member(Span, usize),
+    Default(Span, usize),
 }
 impl UseSite {
     pub(crate) const fn span(self) -> Span {
@@ -96,7 +97,8 @@ impl UseSite {
             | Self::Access(s, _)
             | Self::Pattern(s)
             | Self::Cast(s)
-            | Self::Member(s, _) => s,
+            | Self::Member(s, _)
+            | Self::Default(s, _) => s,
         }
     }
 }
@@ -121,6 +123,52 @@ pub(crate) struct IndexedTarget {
 pub(crate) enum BodyUse {
     Node(usize),
     Row(usize),
+}
+
+/// Where a body can use a contract. Potential dispatch/walker rows are not
+/// unconditional requirements; their call block retains the actual MIR witnesses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Source {
+        node: usize,
+    },
+    Call {
+        block: usize,
+    },
+    SelectedRow {
+        block: usize,
+        dispatch: usize,
+        row: usize,
+        receiver: ir::Type,
+        bindings: Vec<(usize, ir::Type)>,
+    },
+    DynamicRow {
+        dispatch: usize,
+        row: usize,
+        block: usize,
+    },
+    WalkedRow {
+        dispatch: usize,
+        row: usize,
+        block: usize,
+    },
+    ReceiverAdapter {
+        dispatch: usize,
+        row: usize,
+    },
+}
+
+/// A use and its operation context within one compiled body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BodyOperation {
+    pub usage: usize,
+    pub operation: Operation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BodyRecord {
+    pub reference: BodyUse,
+    pub operation: Operation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +207,7 @@ pub struct Requirements {
     sources: Vec<Rc<SourceContract>>,
     uses: Vec<Use>,
     bodies: Vec<Vec<usize>>,
+    operations: Vec<Vec<BodyOperation>>,
     rows: Vec<Row>,
     /// Actual checked defaults/predicates already consumed by the checker.
     checked: Vec<typed::DeclaredExpression>,
@@ -169,6 +218,7 @@ impl Requirements {
             sources: Vec::new(),
             uses: Vec::new(),
             bodies: Vec::new(),
+            operations: Vec::new(),
             rows: Vec::new(),
             checked: Vec::new(),
         }
@@ -181,9 +231,17 @@ impl Requirements {
     pub fn uses(&self) -> &[Use] {
         &self.uses
     }
+    /// Selected and potential use indices for a body; inspect body_operations
+    /// before interpreting these as executable requirements.
     #[must_use]
     pub fn body_uses(&self, body: usize) -> Option<&[usize]> {
         self.bodies.get(body).map(Vec::as_slice)
+    }
+    /// Operation contexts within this body. Block locators address its MIR
+    /// blocks, which retain the call's actual arguments and inherited witnesses.
+    #[must_use]
+    pub fn body_operations(&self, body: usize) -> Option<&[BodyOperation]> {
+        self.operations.get(body).map(Vec::as_slice)
     }
     #[must_use]
     pub fn rows(&self) -> &[Row] {
@@ -225,16 +283,18 @@ impl Requirements {
     }
     pub(crate) fn capture(
         tables: &ir::Tables,
-        bodies: &[Vec<BodyUse>],
+        bodies: &[Vec<BodyRecord>],
     ) -> Self {
         let mut result = Self {
             bodies: alloc::vec![Vec::new(); bodies.len()],
+            operations: alloc::vec![Vec::new(); bodies.len()],
             checked: tables.host_checked.clone(),
             ..Self::new()
         };
         let mut indexes = BTreeMap::new();
         for (body_index, body) in bodies.iter().enumerate() {
-            for &reference in body {
+            for record in body {
+                let reference = record.reference;
                 let known =
                     *indexes.entry(reference).or_insert_with(
                         || match reference {
@@ -262,7 +322,13 @@ impl Requirements {
                             }
                         },
                     );
-                result.bodies[body_index].push(known);
+                if !result.bodies[body_index].contains(&known) {
+                    result.bodies[body_index].push(known);
+                }
+                result.operations[body_index].push(BodyOperation {
+                    usage: known,
+                    operation: record.operation.clone(),
+                });
             }
         }
         for (index, row) in tables.host_rows.iter().enumerate() {
@@ -305,6 +371,7 @@ impl Requirements {
         };
         let mut result = kept.clone();
         result.bodies.resize(size, Vec::new());
+        result.operations.resize(size, Vec::new());
         let sources = result.sources.len();
         let uses = result.uses.len();
         result.sources.extend(incoming.sources.iter().cloned());
@@ -319,6 +386,14 @@ impl Requirements {
                 if let Some(references) = incoming.bodies.get(own) {
                     result.bodies[*target] =
                         references.iter().map(|index| uses + index).collect();
+                    result.operations[*target] = incoming.operations[own]
+                        .iter()
+                        .cloned()
+                        .map(|mut operation| {
+                            operation.usage += uses;
+                            operation
+                        })
+                        .collect();
                 }
             }
         }

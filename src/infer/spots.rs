@@ -793,8 +793,12 @@ impl Infer<'_> {
                     span,
                 );
                 self.unify(&callee.ty, &ty, span, span);
+                let contract = callee
+                    .host_use()
+                    .map(|usage| usage.applied(&self.state.subst));
                 if let Some(selected) = callee.selected {
                     return crate::typed::DefaultValue::Prepared {
+                        contract,
                         selected: alloc::boxed::Box::new(
                             selected.applied(&self.state.subst),
                         ),

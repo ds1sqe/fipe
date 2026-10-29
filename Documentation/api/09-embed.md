@@ -49,11 +49,16 @@ children for tooling.
 
 Checked compilation fills `mir::Program::host_contracts` with an immutable
 `Rc<admission::Requirements>`. Its read-only `sources()`, `uses()`,
-`body_uses(body)`, `rows()` and `checked_expressions()` projections retain original
+`body_uses(body)`, `body_operations(body)`, `rows()` and `checked_expressions()` projections retain original
 generic schemes, named layouts and constraints, original parsed default/predicate
 arenas, selected actual types and their lowered witness correspondence. Body use
 indices and dispatch row use indices address `uses()`; each use's `source` indexes
-`sources()`. A source's `member.provider` distinguishes a signature-only provider
+`sources()`. `body_uses` is a projection of selected and potential uses:
+`body_operations` distinguishes selected source operations, actual call blocks,
+concrete row selections with receiver/bindings, dynamic candidate rows, structural
+walker candidate rows and exact receiver adapters. Call block locators retain the
+actual MIR argument/witness context; potential rows are not unconditional
+requirements. A source's `member.provider` distinguishes a signature-only provider
 operation from a written Fipe code dependency.
 
 Parsed `SourceExpression` links retain their original immutable module. They do

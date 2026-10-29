@@ -217,6 +217,8 @@ pub enum DefaultValue {
     },
     Expression(alloc::boxed::Box<DeclaredExpression>),
     Prepared {
+        /// Selected source contract kept with the default's lexical decisions.
+        contract: Option<crate::admission::ContractUse>,
         selected: alloc::boxed::Box<Selected>,
         meanings: Vec<Type>,
         ty: Type,

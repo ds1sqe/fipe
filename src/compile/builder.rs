@@ -4,10 +4,7 @@ use crate::{
     ir,
     mir::{self, Operand, Rvalue, Statement, Terminator},
 };
-use alloc::{
-    collections::{BTreeMap, BTreeSet},
-    vec::Vec,
-};
+use alloc::{collections::BTreeMap, vec::Vec};
 
 /// A block under construction.
 pub(super) struct Open {
@@ -25,7 +22,7 @@ pub(super) struct Open {
 pub(super) struct Builder<'l, 'a> {
     pub(super) lowering: &'l mut Lowering<'a>,
     node: usize,
-    host_uses: BTreeSet<crate::admission::BodyUse>,
+    host_uses: Vec<crate::admission::BodyRecord>,
     arity: usize,
     pub(super) binding: Option<mir::OpenBinding>,
     /// The hidden meaning parameters this body's frame carries.
@@ -57,7 +54,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         Self {
             lowering,
             node,
-            host_uses: BTreeSet::new(),
+            host_uses: Vec::new(),
             arity: 0,
             binding: None,
             hidden,
@@ -165,7 +162,11 @@ impl<'l, 'a> Builder<'l, 'a> {
             _ => None,
         };
         if let Some(target) = target {
-            self.record_contract_target(node, &target);
+            self.record_contract_target(
+                node,
+                &target,
+                crate::admission::Operation::Source { node },
+            );
         }
     }
 
@@ -173,6 +174,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         &mut self,
         node: usize,
         target: &ir::Implementation,
+        operation: crate::admission::Operation,
     ) {
         let matching = |known: &ir::Implementation| match (known, target) {
             (
@@ -204,9 +206,23 @@ impl<'l, 'a> Builder<'l, 'a> {
                         && matching(&selected.target)
                 })
             })
-            .map(|(index, _)| crate::admission::BodyUse::Node(index))
+            .map(|(index, _)| crate::admission::BodyRecord {
+                reference: crate::admission::BodyUse::Node(index),
+                operation: operation.clone(),
+            })
             .collect();
-        self.host_uses.extend(references);
+        self.record_contracts(references);
+    }
+
+    fn record_contracts(
+        &mut self,
+        references: Vec<crate::admission::BodyRecord>,
+    ) {
+        for reference in references {
+            if !self.host_uses.contains(&reference) {
+                self.host_uses.push(reference);
+            }
+        }
     }
 
     pub(super) fn record_contract_call(
@@ -218,6 +234,9 @@ impl<'l, 'a> Builder<'l, 'a> {
             mir::Callee::Host(index) => self.record_contract_target(
                 node,
                 &ir::Implementation::Declared(*index),
+                crate::admission::Operation::Call {
+                    block: self.current,
+                },
             ),
             mir::Callee::Body(body) => {
                 let definitions: Vec<_> = self
@@ -235,6 +254,9 @@ impl<'l, 'a> Builder<'l, 'a> {
                         &ir::Implementation::Definition {
                             index,
                             meanings: Vec::new(),
+                        },
+                        crate::admission::Operation::Call {
+                            block: self.current,
                         },
                     );
                 }
@@ -261,9 +283,16 @@ impl<'l, 'a> Builder<'l, 'a> {
                     .iter()
                     .enumerate()
                     .filter(|(_, usage)| usage.dispatch == *member)
-                    .map(|(index, _)| crate::admission::BodyUse::Row(index))
+                    .map(|(index, usage)| crate::admission::BodyRecord {
+                        reference: crate::admission::BodyUse::Row(index),
+                        operation: crate::admission::Operation::DynamicRow {
+                            dispatch: usage.dispatch,
+                            row: usage.row,
+                            block: self.current,
+                        },
+                    })
                     .collect();
-                self.host_uses.extend(rows);
+                self.record_contracts(rows);
             }
             _ => (),
         }
@@ -280,21 +309,36 @@ impl<'l, 'a> Builder<'l, 'a> {
                     &self.tables().dispatch[usage.dispatch].label.as_str(),
                 )
             })
-            .map(|(index, _)| crate::admission::BodyUse::Row(index))
+            .map(|(index, usage)| crate::admission::BodyRecord {
+                reference: crate::admission::BodyUse::Row(index),
+                operation: crate::admission::Operation::WalkedRow {
+                    dispatch: usage.dispatch,
+                    row: usage.row,
+                    block: self.current,
+                },
+            })
             .collect();
-        self.host_uses.extend(references);
+        self.record_contracts(references);
     }
 
-    pub(super) fn record_contract_row(&mut self, dispatch: usize, row: usize) {
+    pub(super) fn record_contract_row(
+        &mut self,
+        dispatch: usize,
+        row: usize,
+        operation: crate::admission::Operation,
+    ) {
         let references: Vec<_> = self
             .tables()
             .host_rows
             .iter()
             .enumerate()
             .filter(|(_, usage)| usage.dispatch == dispatch && usage.row == row)
-            .map(|(index, _)| crate::admission::BodyUse::Row(index))
+            .map(|(index, _)| crate::admission::BodyRecord {
+                reference: crate::admission::BodyUse::Row(index),
+                operation: operation.clone(),
+            })
             .collect();
-        self.host_uses.extend(references);
+        self.record_contracts(references);
     }
 
     pub(super) fn emit(&mut self, statement: Statement, node: usize) {
@@ -414,7 +458,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         lowering
             .host_bodies
             .resize(lowering.bodies.len(), Vec::new());
-        lowering.host_bodies[index] = host_uses.into_iter().collect();
+        lowering.host_bodies[index] = host_uses;
         index
     }
 }

@@ -473,7 +473,11 @@ pub(super) fn apply_default_preserving(
             selected,
             meanings,
             ty,
+            contract,
         } => {
+            if let Some(usage) = contract {
+                *usage = usage.applied(subst);
+            }
             **selected = selected.applied(subst);
             *ty = subst.apply(ty);
             for meaning in meanings {

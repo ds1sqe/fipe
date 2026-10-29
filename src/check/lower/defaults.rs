@@ -40,7 +40,20 @@ impl Index {
                 selected,
                 meanings,
                 ty,
-            } => self.selected(source, span, selected, meanings, ty, None),
+                contract,
+            } => {
+                let node =
+                    self.selected(source, span, selected, meanings, ty, None);
+                if let Some(usage) = contract {
+                    self.record_contract_use(
+                        source,
+                        crate::admission::UseSite::Default(span, spot),
+                        usage,
+                        node,
+                    );
+                }
+                node
+            }
             DefaultValue::Declared { .. } => {
                 let recorded = &source.typed.default_instances
                     [&(span.start, span.end, spot)];

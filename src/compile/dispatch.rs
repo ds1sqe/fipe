@@ -459,7 +459,17 @@ impl Builder<'_, '_> {
                 core::mem::take(&mut callable.0),
             ));
         };
-        self.record_contract_row(member, selected.row);
+        self.record_contract_row(
+            member,
+            selected.row,
+            crate::admission::Operation::SelectedRow {
+                block: self.current,
+                dispatch: member,
+                row: selected.row,
+                receiver: witness.clone(),
+                bindings: selected.bindings.clone(),
+            },
+        );
         let row = &tables.dispatch[member].rows[selected.row];
         if let Some(from) = source_receiver {
             if let Some(callee) = self.selected_receiver_adapter(

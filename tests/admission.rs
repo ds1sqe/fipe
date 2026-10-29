@@ -39,7 +39,16 @@ fn source<'a>(
         .iter()
         .filter(|source| source.member.name == name)
         .collect();
-    assert_eq!(sources.len(), 1, "one original {name}: {requirements:#?}");
+    assert_eq!(
+        sources.len(),
+        1,
+        "one original {name}; captured {:?}",
+        requirements
+            .sources()
+            .iter()
+            .map(|source| &source.member.name)
+            .collect::<Vec<_>>()
+    );
     sources[0]
 }
 
@@ -265,10 +274,12 @@ fn queued_written_defaults_keep_checked_code_dependencies() {
     let program = program(&declarations, "use host\nmake = xs => host.R.build xs\n(host.read (make [1]), host.read (make [\"s\"]))");
     let requirements = capture(&program);
     assert!(!requirements.checked_expressions().is_empty());
-    let helper = source(requirements, "helper");
-    assert!(!helper.member.provider);
-    assert!(helper.body.is_some());
-    assert_eq!(helper.scheme.variables, [Var(0)]);
+    let build = source(requirements, "build");
+    assert!(!build.member.provider);
+    assert_eq!(build.scheme.variables, [Var(0)]);
+    let module = &build.body.as_ref().unwrap().module;
+    assert!(module.expressions.iter().any(|expression| matches!(&expression.kind, ExprKind::Name(name) if name.segments == ["helper"])));
+    assert!(requirements.checked_expressions().iter().any(|expression| expression.typed.selected.values().any(|selected| matches!(selected, fipe::typed::Selected::Value { origin: Origin::Host(name), .. } if name == "host"))));
 }
 
 #[test]

@@ -586,30 +586,39 @@ impl Index {
             if site.span() != span {
                 continue;
             }
-            let mut usage = usage.clone();
-            usage.callable = usage.callable.rehome(&source.home);
-            usage.meanings = usage
-                .meanings
-                .iter()
-                .map(|ty| ty.rehome(&source.home))
-                .collect();
-            usage.receiver =
-                usage.receiver.as_ref().map(|ty| ty.rehome(&source.home));
-            let callable = self.source_ty(source, &usage.callable);
-            let meanings = usage
-                .meanings
-                .iter()
-                .map(|ty| self.source_ty(source, ty))
-                .collect();
-            self.store.push_host_use(crate::admission::IndexedUse {
-                node,
-                origin: source.home.clone(),
-                site: *site,
-                usage,
-                callable,
-                meanings,
-            });
+            self.record_contract_use(source, *site, usage, node);
         }
+    }
+    fn record_contract_use(
+        &mut self,
+        source: &Source<'_>,
+        site: crate::admission::UseSite,
+        usage: &crate::admission::ContractUse,
+        node: usize,
+    ) {
+        let mut usage = usage.clone();
+        usage.callable = usage.callable.rehome(&source.home);
+        usage.meanings = usage
+            .meanings
+            .iter()
+            .map(|ty| ty.rehome(&source.home))
+            .collect();
+        usage.receiver =
+            usage.receiver.as_ref().map(|ty| ty.rehome(&source.home));
+        let callable = self.source_ty(source, &usage.callable);
+        let meanings = usage
+            .meanings
+            .iter()
+            .map(|ty| self.source_ty(source, ty))
+            .collect();
+        self.store.push_host_use(crate::admission::IndexedUse {
+            node,
+            origin: source.home.clone(),
+            site,
+            usage,
+            callable,
+            meanings,
+        });
     }
 }
 

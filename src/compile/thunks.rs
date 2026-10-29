@@ -481,7 +481,14 @@ impl super::Lowering<'_> {
             };
             let mut builder =
                 Builder::new(self, node, result, witnesses, Vec::new());
-            builder.record_contract_row(adapter.member, adapter.row);
+            builder.record_contract_row(
+                adapter.member,
+                adapter.row,
+                crate::admission::Operation::ReceiverAdapter {
+                    dispatch: adapter.member,
+                    row: adapter.row,
+                },
+            );
             builder.spot(None, ir::Type::Parameter(fresh));
             for (spot, ty) in parameters.iter().enumerate() {
                 if spot != adapter.receiver_spot {
