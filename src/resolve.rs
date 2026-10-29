@@ -3044,6 +3044,55 @@ fn file_export(
     })
 }
 
+/// Bindings before a default in its actual lambda head, including destructuring.
+pub(crate) fn declared_pattern_scope(
+    module: &Module,
+    value: ExprId,
+) -> Option<Vec<(String, Span)>> {
+    for expression in &module.expressions {
+        let ExprKind::Arms(arms) = &expression.kind else {
+            continue;
+        };
+        for arm in arms {
+            let mut earlier = Vec::new();
+            let mut found = None;
+            for pattern in &arm.patterns {
+                bindings::walk(module, *pattern, &mut |site| {
+                    let name = match site {
+                        bindings::Site::Shorthand(name) => Some(name),
+                        bindings::Site::Pattern(id) => match &module.patterns
+                            [id.0]
+                            .kind
+                        {
+                            PatternKind::Name(name) if !name.is_uppercase() => {
+                                Some(name)
+                            }
+                            PatternKind::Default {
+                                name,
+                                value: default,
+                                ..
+                            } => {
+                                if *default == value {
+                                    found = Some(earlier.clone());
+                                }
+                                Some(name)
+                            }
+                            _ => None,
+                        },
+                    };
+                    if let Some(name) = name {
+                        earlier.push((last(name), name.span));
+                    }
+                });
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Each file-level pattern binding: its name, visibility and exact site,
 /// in written order.
 fn top_bindings(

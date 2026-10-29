@@ -97,6 +97,97 @@ impl<'a> Infer<'a> {
         query
     }
 
+    pub(super) fn source_binders(
+        &mut self,
+        source: &SourceContract,
+    ) -> (Vec<(alloc::string::String, Var)>, usize) {
+        let origin = &source.member.origin;
+        let Some(module) = self.owner(origin) else {
+            return (Vec::new(), 0);
+        };
+        let site = source.member.declaration;
+        let mut annotation = None;
+        let mut implementation = None;
+        for entry in &module.entries {
+            match entry {
+                Entry::Item(ast::Item {
+                    kind: ItemKind::Declare { name, ty },
+                    ..
+                }) if name.span == site => annotation = Some(*ty),
+                Entry::Line(id) => {
+                    if let ast::ExprKind::Bind {
+                        pattern,
+                        annotation: ty,
+                        ..
+                    } = &module.expressions[id.0].kind
+                    {
+                        if module.patterns[pattern.0].span == site {
+                            annotation = *ty;
+                        }
+                    }
+                }
+                Entry::Item(ast::Item {
+                    kind:
+                        ItemKind::Impl {
+                            target,
+                            claim,
+                            members,
+                        },
+                    ..
+                }) => {
+                    for member in members {
+                        if let ast::ImplMember::Named {
+                            name,
+                            annotation: ty,
+                            ..
+                        } = member
+                        {
+                            if name.span == site {
+                                annotation = *ty;
+                                implementation = Some((*target, *claim));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(scope) = self.scope(origin) else {
+            return (Vec::new(), 0);
+        };
+        let mut vars = Vars::new(SelfKind::None);
+        if let Some((target, _)) = implementation {
+            let owner = self.lower(&scope, target, &mut vars);
+            vars.self_kind = SelfKind::Type(owner);
+        }
+        if source.body.is_some() {
+            if let Some(claim) = implementation.and_then(|(_, claim)| claim) {
+                self.lower(&scope, claim, &mut vars);
+            }
+        }
+        if let Some(annotation) = annotation {
+            self.signature(&scope, annotation, &mut vars);
+        }
+        if source.body.is_none() {
+            if let Some(claim) = implementation.and_then(|(_, claim)| claim) {
+                self.lower(&scope, claim, &mut vars);
+            }
+        }
+        let names = vars
+            .names
+            .iter()
+            .map(|(name, ty)| {
+                let index = vars
+                    .names
+                    .iter()
+                    .position(|(_, other)| other == ty)
+                    .expect("binder present");
+                (name.clone(), Var(index as u32))
+            })
+            .collect();
+        (names, vars.names.len())
+    }
+
     pub(super) fn original_signature(
         &mut self,
         member: Member,
@@ -479,9 +570,9 @@ impl<'a> Infer<'a> {
         let cache = self.file_cache.documentation_fork();
         let (mut named, modules, errors) = {
             let mut query = self.contract_query(&cache);
-            // record_shapes_from gives each named schema fresh query binders;
+            // The original walker gives each named schema all declared binders;
             // frozen source variables are identifiers, not substitution lengths.
-            let mut shapes = query.record_shapes_from(seeds);
+            let mut shapes = query.original_shapes_from(seeds);
             let mut named = Vec::new();
             let mut seen = BTreeSet::new();
             while let Some(shape) = shapes.pop() {
@@ -603,7 +694,7 @@ impl<'a> Infer<'a> {
                         ty.clone()
                     });
                 }
-                shapes.extend(query.record_shapes_from(dependencies));
+                shapes.extend(query.original_shapes_from(dependencies));
                 named.push(Named {
                     module,
                     shape,

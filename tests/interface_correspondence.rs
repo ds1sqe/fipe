@@ -591,3 +591,58 @@ fn lazy_constructor_defaults_see_only_their_own_earlier_fields() {
     matches(source, source, "f");
     refuses(source, &source.replace("n = True", "n = False"), "f");
 }
+
+#[test]
+fn written_annotation_and_head_defaults_keep_earlier_bindings() {
+    let annotated = "seed = True\npub keep: (seed: Integer) -> (copy: Integer = seed) -> Integer = seed copy => copy";
+    matches(
+        annotated,
+        &annotated.replace("seed = True", "seed = False"),
+        "keep",
+    );
+    let signature = "pub keep: (x: Integer) -> (y: Integer) -> (z: Integer = x) -> Integer = x y z => z";
+    refuses(signature, &signature.replace("= x)", "= y)"), "keep");
+    let head = "seed = True\npub keep: Integer -> Integer -> Integer = seed (copy = seed) => copy";
+    matches(head, &head.replace("seed = True", "seed = False"), "keep");
+    let tuple = "pub keep: (Integer, Integer) -> Integer -> Integer = (x, y) (copy = x) => copy";
+    matches(
+        tuple,
+        &tuple.replace("(x, y) (copy = x)", "(a, b) (copy = a)"),
+        "keep",
+    );
+    refuses(tuple, &tuple.replace("copy = x", "copy = y"), "keep");
+}
+
+#[test]
+fn defaulted_named_parameters_are_universal_and_query_order_independent() {
+    let source = "pub type Box<T = Integer> {pub value: T}\npub get: Box";
+    matches(source, &format!("pub echo: a -> a\n{source}"), "get");
+    matches(
+        source,
+        &source
+            .replace("<T = Integer>", "<U = Integer>")
+            .replace("value: T", "value: U"),
+        "get",
+    );
+    refuses(source, &source.replace("T = Integer", "T = String"), "get");
+    let result = interface(source);
+    let schema = &result.members()[index(&result,"get")].named.iter().find(|n| matches!(&n.shape.ty, Type::Named{name,..} if name.name == "Box")).unwrap().shape;
+    assert!(
+        matches!(&schema.ty, Type::Named{arguments,..} if arguments == &[Type::Var(Var(0))])
+    );
+    assert_eq!(schema.constructors[0].fields[0].ty, Type::Var(Var(0)));
+}
+
+#[test]
+fn parsed_generic_arguments_retain_original_binder_positions() {
+    let source = "pub probe: c -> Bool\npub keep: (x: a) -> (y: b) -> (z: Bool = (probe<a> ())) -> Bool";
+    matches(
+        source,
+        &source
+            .replace("x: a", "x: p")
+            .replace("y: b", "y: q")
+            .replace("probe<a>", "probe<p>"),
+        "keep",
+    );
+    refuses(source, &source.replace("probe<a>", "probe<b>"), "keep");
+}

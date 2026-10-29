@@ -57,7 +57,22 @@ impl Infer<'_> {
 
     pub(super) fn record_shapes_from(
         &mut self,
+        pending: Vec<Type>,
+    ) -> Vec<Shape> {
+        self.walk_shapes(pending, false)
+    }
+
+    pub(super) fn original_shapes_from(
+        &mut self,
+        pending: Vec<Type>,
+    ) -> Vec<Shape> {
+        self.walk_shapes(pending, true)
+    }
+
+    fn walk_shapes(
+        &mut self,
         mut pending: Vec<Type>,
+        original: bool,
     ) -> Vec<Shape> {
         let mut shapes: Vec<Shape> = Vec::new();
         while let Some(ty) = pending.pop() {
@@ -68,8 +83,18 @@ impl Infer<'_> {
                     if shapes.iter().any(|shape| matches!(&shape.ty, Type::Named { name: existing, .. } if existing == name)) {
                         continue;
                     }
-                    let parameters =
-                        arguments.iter().map(|_| self.fresh()).collect();
+                    let arity = if original {
+                        self.owner(&name.origin)
+                            .and_then(|module| {
+                                self.type_item(module, &name.name)
+                            })
+                            .map_or(arguments.len(), |(parameters, _)| {
+                                parameters.len()
+                            })
+                    } else {
+                        arguments.len()
+                    };
+                    let parameters = (0..arity).map(|_| self.fresh()).collect();
                     let template = Type::Named {
                         name: name.clone(),
                         arguments: parameters,

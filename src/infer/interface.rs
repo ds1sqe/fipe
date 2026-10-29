@@ -1118,6 +1118,81 @@ impl<'a> Projector<'a> {
             _ => None,
         }
     }
+    fn code_binders(
+        &mut self,
+        source: &SourceExpression,
+    ) -> Result<(Vec<(String, Var)>, usize), Error> {
+        if let Some(contract) = self.contexts.iter().rev().find(|contract| {
+            contract.body.as_ref().is_some_and(|body| {
+                body.origin == source.origin && body.value == source.value
+            }) || contract.places.iter().any(|place| {
+                place.default.as_ref().is_some_and(|default| {
+                    default.origin == source.origin
+                        && default.value == source.value
+                })
+            })
+        }) {
+            self.meter.work(
+                (source.module.types.len() + source.module.entries.len() + 1)
+                    as u64,
+            )?;
+            let empty = ast::Module::default();
+            let resolved =
+                resolve::resolve(&empty, self.declarations, self.files)
+                    .map_err(|_| invalid(0, source.module.span))?;
+            let cache = FileCache::new();
+            let mut query = Infer::new(
+                &empty,
+                &resolved,
+                self.declarations,
+                self.files,
+                None,
+                &[],
+                &cache,
+            );
+            query.capture_contracts = false;
+            return Ok(query.source_binders(contract));
+        }
+        for named in &self.named_contexts {
+            let relevant = named.predicates.iter().any(|p| p.origin == source.origin && p.value == source.value)
+                || named.shape.constructors.iter().flat_map(|c| &c.fields).any(|f| matches!(&f.default, Some(typed::DefaultValue::Declared {origin,value}) if *origin == source.origin && *value == source.value));
+            if relevant {
+                if let Some(name) = nominal(&named.shape.ty) {
+                    if let Some(module) = self.module(&name.origin) {
+                        for entry in &module.entries {
+                            if let Entry::Item(ast::Item {
+                                kind:
+                                    ItemKind::Type {
+                                        name: found,
+                                        parameters,
+                                        ..
+                                    },
+                                ..
+                            }) = entry
+                            {
+                                if super::last(found) == name.name {
+                                    return Ok((
+                                        parameters
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(i, p)| {
+                                                (
+                                                    super::last(&p.name),
+                                                    Var(i as u32),
+                                                )
+                                            })
+                                            .collect(),
+                                        parameters.len(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok((Vec::new(), 0))
+    }
     fn code(&mut self, source: &SourceExpression) -> Result<(), Error> {
         self.modules.insert(source.origin.clone());
         if !self
@@ -1130,6 +1205,8 @@ impl<'a> Projector<'a> {
         let old_locals = core::mem::take(&mut self.locals);
         let old_variables = core::mem::take(&mut self.variables);
         let old_rigids = core::mem::take(&mut self.rigids);
+        let (binders, _) = self.code_binders(source)?;
+        self.rigids.clone_from(&binders);
         let (spots, owner) = code_scope(&source.module, source.value);
         for (_, site) in &spots {
             let index = self.locals.len();
@@ -1162,7 +1239,8 @@ impl<'a> Projector<'a> {
             // decisions without marking a lazy expression consumed or valid.
             self.tag(221)?;
             let (resolved, _) = resolve::resolve_declared_expression_in(
-                &source.module,
+                self.module(&source.origin)
+                    .ok_or_else(|| invalid(0, source.module.span))?,
                 self.declarations,
                 &source.origin,
                 source.value,
@@ -1177,12 +1255,37 @@ impl<'a> Projector<'a> {
                 None,
                 source.value,
             )?;
-            let probe = self.probe(source, &spots)?;
+            let head_default =
+                resolve::declared_pattern_scope(&source.module, source.value)
+                    .is_some();
+            let parent = head_default
+                .then(|| {
+                    self.checked
+                        .iter()
+                        .find(|c| {
+                            c.origin == source.origin
+                                && is_written_body(&source.module, c.value)
+                                && c.typed.expr(source.value).is_some()
+                        })
+                        .cloned()
+                })
+                .flatten();
+            let probe = if parent.is_some() {
+                parent
+            } else {
+                self.probe(source, &spots)?
+            };
             self.boolean(probe.is_some())?;
             if let Some(probe) = probe {
                 self.locals.clear();
                 self.variables.clear();
-                self.rigids.clear();
+                self.rigids.clone_from(&binders);
+                if !head_default {
+                    let (_, count) = self.code_binders(source)?;
+                    self.variables.extend(
+                        (0..count).map(|i| (Var(i as u32), Var(i as u32))),
+                    );
+                }
                 for (_, site) in &spots {
                     let index = self.locals.len();
                     self.locals.insert(*site, index);
@@ -1328,10 +1431,16 @@ impl<'a> Projector<'a> {
         if let Some(owner) = &owner {
             owner.variables(&mut variables);
         }
-        if let Some(max) = variables.iter().map(|v| v.0).max() {
-            for _ in 0..=max {
-                query.fresh();
-            }
+        let (_, binder_count) = self.code_binders(source)?;
+        let reserve = binder_count.max(
+            variables
+                .iter()
+                .map(|v| v.0 as usize + 1)
+                .max()
+                .unwrap_or(0),
+        );
+        for _ in 0..reserve {
+            query.fresh();
         }
         if let Some(owner) = owner.as_ref().filter(|_| predicate) {
             let limited = query.limited(owner.clone());
@@ -1647,10 +1756,16 @@ impl<'a> Projector<'a> {
         );
         let mut variables = Vec::new();
         callable.variables(&mut variables);
-        if let Some(max) = variables.iter().map(|v| v.0).max() {
-            for _ in 0..=max {
-                query.fresh();
-            }
+        let (_, binder_count) = self.code_binders(source)?;
+        let reserve = binder_count.max(
+            variables
+                .iter()
+                .map(|v| v.0 as usize + 1)
+                .max()
+                .unwrap_or(0),
+        );
+        for _ in 0..reserve {
+            query.fresh();
         }
         let (original, obligations) =
             source.scheme.instantiate(&mut query.state.subst);
@@ -1741,10 +1856,16 @@ impl<'a> Projector<'a> {
         if let Some(argument) = argument {
             argument.variables(&mut variables);
         }
-        if let Some(max) = variables.iter().map(|v| v.0).max() {
-            for _ in 0..=max {
-                query.fresh();
-            }
+        let (_, binder_count) = self.code_binders(source)?;
+        let reserve = binder_count.max(
+            variables
+                .iter()
+                .map(|v| v.0 as usize + 1)
+                .max()
+                .unwrap_or(0),
+        );
+        for _ in 0..reserve {
+            query.fresh();
         }
         let rows =
             query.dispatch_rows(super::meaning(head), name, receiverless);
@@ -3163,7 +3284,25 @@ fn code_scope(
             }
         }
     }
+    if let Some(scope) = resolve::declared_pattern_scope(module, value) {
+        return (scope, None);
+    }
     for entry in &module.entries {
+        if let Entry::Line(id) = entry {
+            if let Some(ast::Expr {
+                kind:
+                    ExprKind::Bind {
+                        annotation: Some(ty),
+                        ..
+                    },
+                ..
+            }) = module.expr(*id)
+            {
+                if let Some(scope) = signature(module, *ty, value) {
+                    return (scope, None);
+                }
+            }
+        }
         if let Entry::Item(item) = entry {
             match &item.kind {
                 ItemKind::Declare { ty, .. } => {
