@@ -446,6 +446,36 @@ impl<'a> Infer<'a> {
                 ty.clone()
             });
         }
+        let named = self.source_named(seeds);
+        let normalize = normalizer(&names, &member.origin);
+        scheme.ty = normalize(&scheme.ty);
+        scheme.obligations = scheme
+            .obligations
+            .iter()
+            .map(|obligation| normalized_obligation(obligation, &normalize))
+            .collect();
+        for (ty, _, site) in &mut scheme.literals {
+            *ty = normalize(ty);
+            *site = Span::default();
+        }
+        scheme.variables =
+            (0..names.len()).map(|index| Var(index as u32)).collect();
+        member.owner = member.owner.as_ref().map(&normalize);
+        member.claim = member.claim.as_ref().map(&normalize);
+        for place in &mut places {
+            place.ty = normalize(&place.ty);
+        }
+        drop(normalize);
+        Rc::new(SourceContract {
+            member,
+            scheme,
+            places,
+            self_spot,
+            body,
+            named,
+        })
+    }
+    pub(super) fn source_named(&mut self, seeds: Vec<Type>) -> Vec<Named> {
         let cache = self.file_cache.documentation_fork();
         let (mut named, modules, errors) = {
             let mut query = self.contract_query(&cache);
@@ -589,33 +619,7 @@ impl<'a> Infer<'a> {
         for value in &mut named {
             normalize_named(value);
         }
-        let normalize = normalizer(&names, &member.origin);
-        scheme.ty = normalize(&scheme.ty);
-        scheme.obligations = scheme
-            .obligations
-            .iter()
-            .map(|obligation| normalized_obligation(obligation, &normalize))
-            .collect();
-        for (ty, _, site) in &mut scheme.literals {
-            *ty = normalize(ty);
-            *site = Span::default();
-        }
-        scheme.variables =
-            (0..names.len()).map(|index| Var(index as u32)).collect();
-        member.owner = member.owner.as_ref().map(&normalize);
-        member.claim = member.claim.as_ref().map(&normalize);
-        for place in &mut places {
-            place.ty = normalize(&place.ty);
-        }
-        drop(normalize);
-        Rc::new(SourceContract {
-            member,
-            scheme,
-            places,
-            self_spot,
-            body,
-            named,
-        })
+        named
     }
 }
 

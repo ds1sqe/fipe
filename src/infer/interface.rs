@@ -15,6 +15,7 @@ use crate::{
     types::{Obligation, Type, TypeName, Var},
 };
 use alloc::{
+    boxed::Box,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
     string::String,
@@ -52,6 +53,23 @@ impl Identity {
         }
     }
 }
+#[derive(Clone)]
+enum Work {
+    Source {
+        source: Rc<SourceContract>,
+        arguments: Vec<Type>,
+    },
+    Derived {
+        ty: Type,
+        kind: crate::ir::Derived,
+        home: Origin,
+    },
+    Builtin {
+        source: Rc<SourceContract>,
+        callable: Type,
+        home: Origin,
+    },
+}
 /// A flat structural projection, with its own traversal order rather than AST IDs.
 #[derive(Clone, Debug)]
 pub(crate) struct Projection {
@@ -74,13 +92,16 @@ enum Atom {
     Type(Type),
     Obligations(Vec<Obligation>),
     Place(typed::Place),
-    Global(Identity),
+    Global(Box<Identity>),
     Origin(Origin),
     Local(usize),
     Derived(crate::ir::Derived),
     Cast(typed::CastRow),
     Forms(crate::types::Lit),
     Bounds(Vec<Type>),
+    Mode(crate::ir::Mode),
+    Rebuild(crate::ir::Rebuild),
+    Conversion(crate::ir::ConversionMode),
 }
 
 fn invalid(module: usize, site: Span) -> Error {
@@ -122,11 +143,6 @@ pub(crate) fn check(
             return Err(invalid(0, module.span));
         }
     }
-    let empty = ast::Module::default();
-    let resolved =
-        resolve::resolve(&empty, declarations, files).map_err(|e| {
-            invalid(0, e.first().map_or(Span::default(), |e| e.span))
-        })?;
     let cache = FileCache::new();
     let mut sources = Vec::new();
     let mut checked = Vec::new();
@@ -330,15 +346,17 @@ pub(crate) fn check(
         let mut projector =
             Projector::new(declarations, files, &sources, &checked, &mut meter);
         projector.contract(source)?;
+        projector.drain()?;
         projections.push(Projection {
             identity: Identity::new(source),
             available: source_available(source, declarations),
             atoms: projector.atoms,
             modules: projector.modules.len(),
-            members: projector.dependencies.len() + 1,
+            members: projector.dependencies.len()
+                + projector.instances.len()
+                + 1,
         });
     }
-    let _ = resolved;
     Ok(Interface {
         members: sources,
         projections,
@@ -491,10 +509,10 @@ fn validate(
                     expr(*id)?;
                 }
             }
-            ExprKind::Outcome { payload, .. } => {
-                if let Some(id) = payload {
-                    expr(*id)?;
-                }
+            ExprKind::Outcome {
+                payload: Some(id), ..
+            } => {
+                expr(*id)?;
             }
             ExprKind::Instance { arguments, .. } => {
                 for id in arguments {
@@ -740,6 +758,15 @@ struct Projector<'a> {
     checked: Vec<typed::DeclaredExpression>,
     code_active: BTreeSet<(Origin, usize)>,
     contexts: Vec<SourceContract>,
+    named_contexts: Vec<crate::admission::Named>,
+    named_seen: BTreeSet<TypeName>,
+    arenas: BTreeMap<Origin, Rc<ast::Module>>,
+    source_cache: BTreeMap<(Origin, Span), Rc<SourceContract>>,
+    pending: Vec<Work>,
+    instances: Vec<(Origin, Span, Vec<Type>)>,
+    walked: Vec<(Type, crate::ir::Derived)>,
+    bindings: Vec<(Type, Type)>,
+    builtins: Vec<(Span, Type)>,
     meter: &'a mut Meter,
     atoms: Vec<Atom>,
     dependencies: Vec<(Origin, Span)>,
@@ -763,6 +790,15 @@ impl<'a> Projector<'a> {
             checked: checked.to_vec(),
             code_active: BTreeSet::new(),
             contexts: Vec::new(),
+            named_contexts: Vec::new(),
+            named_seen: BTreeSet::new(),
+            arenas: BTreeMap::new(),
+            source_cache: BTreeMap::new(),
+            pending: Vec::new(),
+            instances: Vec::new(),
+            walked: Vec::new(),
+            bindings: Vec::new(),
+            builtins: Vec::new(),
             meter,
             atoms: Vec::new(),
             dependencies: Vec::new(),
@@ -775,6 +811,19 @@ impl<'a> Projector<'a> {
     fn atom(&mut self, atom: Atom) -> Result<(), Error> {
         self.meter.nodes(1)?;
         self.atoms.push(atom);
+        Ok(())
+    }
+    fn global(&mut self, source: &SourceContract) -> Result<(), Error> {
+        self.meter.nodes(1)?;
+        self.meter.work(
+            type_cost(&source.scheme.ty)
+                + source.member.owner.as_ref().map_or(0, type_cost)
+                + source.member.claim.as_ref().map_or(0, type_cost)
+                + source.member.name.len() as u64
+                + origin_cost(&source.member.origin),
+        )?;
+        self.atoms
+            .push(Atom::Global(Box::new(Identity::new(source))));
         Ok(())
     }
     fn tag(&mut self, tag: u8) -> Result<(), Error> {
@@ -811,9 +860,27 @@ impl<'a> Projector<'a> {
                 + source.named.len() as u64
                 + source.places.len() as u64,
         )?;
+        if let Some(body) = &source.body {
+            self.arenas
+                .entry(body.origin.clone())
+                .or_insert_with(|| Rc::clone(&body.module));
+        }
+        for place in &source.places {
+            if let Some(default) = &place.default {
+                self.arenas
+                    .entry(default.origin.clone())
+                    .or_insert_with(|| Rc::clone(&default.module));
+            }
+        }
         self.contexts.push(source.clone());
+        self.named_contexts.extend(source.named.iter().cloned());
+        for named in &source.named {
+            if let Some(name) = nominal(&named.shape.ty) {
+                self.named_seen.insert(name);
+            }
+        }
         self.modules.insert(source.member.origin.clone());
-        self.atom(Atom::Global(Identity::new(source)))?;
+        self.global(source)?;
         self.boolean(source.member.provider)?;
         self.optional_type(source.member.owner.as_ref())?;
         self.optional_type(source.member.claim.as_ref())?;
@@ -839,62 +906,190 @@ impl<'a> Projector<'a> {
         named.sort_by_key(|named| nominal(&named.shape.ty));
         self.count(named.len())?;
         for named in named {
-            self.source_type(&named.shape.ty)?;
-            let public = named
-                .module
-                .entries
-                .iter()
-                .find_map(|entry| match entry {
-                    Entry::Item(item) => match &item.kind {
-                        ItemKind::Type { name, .. }
-                            if nominal(&named.shape.ty).is_some_and(|ty| {
-                                ty.name == super::last(name)
-                            }) =>
-                        {
-                            Some(item.public)
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .unwrap_or(false);
-            self.boolean(public)?;
-            self.boolean(named.shape.resource)?;
-            self.count(named.parameters.len())?;
-            for (kind, bound, default) in &named.parameters {
-                self.boolean(*kind)?;
-                self.meter.work(bound.iter().map(type_cost).sum())?;
-                self.atom(Atom::Bounds(bound.clone()))?;
-                self.optional_type(default.as_ref())?;
-            }
-            self.count(named.shape.bases.len())?;
-            for base in &named.shape.bases {
-                self.source_type(base)?;
-            }
-            self.obligations(&named.members)?;
-            self.count(named.shape.constructors.len())?;
-            for constructor in &named.shape.constructors {
-                self.text(&constructor.name)?;
-                self.count(constructor.fields.len())?;
-                for field in &constructor.fields {
-                    self.text(&field.name)?;
-                    self.boolean(field.public)?;
-                    self.source_type(&field.ty)?;
-                    self.boolean(field.default.is_some())?;
-                    if let Some(default) = &field.default {
-                        self.default(
-                            default,
-                            &source.member.origin,
-                            &named.module,
-                        )?;
+            self.named_schema(named)?;
+        }
+        Ok(())
+    }
+    fn named_schema(
+        &mut self,
+        named: &crate::admission::Named,
+    ) -> Result<(), Error> {
+        if let Some(name) = nominal(&named.shape.ty) {
+            self.arenas
+                .entry(name.origin)
+                .or_insert_with(|| Rc::clone(&named.module));
+        }
+        self.source_type(&named.shape.ty)?;
+        let public = named
+            .module
+            .entries
+            .iter()
+            .find_map(|entry| match entry {
+                Entry::Item(item) => match &item.kind {
+                    ItemKind::Type { name, .. }
+                        if nominal(&named.shape.ty)
+                            .is_some_and(|ty| ty.name == super::last(name)) =>
+                    {
+                        Some(item.public)
                     }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap_or(false);
+        self.boolean(public)?;
+        self.boolean(named.shape.resource)?;
+        self.count(named.parameters.len())?;
+        for (kind, bound, default) in &named.parameters {
+            self.boolean(*kind)?;
+            self.meter.work(bound.iter().map(type_cost).sum())?;
+            self.atom(Atom::Bounds(bound.clone()))?;
+            self.optional_type(default.as_ref())?;
+        }
+        self.count(named.shape.bases.len())?;
+        for base in &named.shape.bases {
+            self.source_type(base)?;
+        }
+        self.obligations(&named.members)?;
+        self.count(named.shape.constructors.len())?;
+        for constructor in &named.shape.constructors {
+            self.text(&constructor.name)?;
+            self.count(constructor.fields.len())?;
+            for field in &constructor.fields {
+                self.text(&field.name)?;
+                self.boolean(field.public)?;
+                self.source_type(&field.ty)?;
+                self.boolean(field.default.is_some())?;
+                if let Some(default) = &field.default {
+                    self.default(
+                        default,
+                        &nominal(&named.shape.ty)
+                            .map_or(Origin::Prelude, |name| name.origin),
+                        &named.module,
+                    )?;
                 }
             }
-            self.count(named.predicates.len())?;
-            for predicate in &named.predicates {
-                self.code(predicate)?;
+        }
+        self.count(named.predicates.len())?;
+        for predicate in &named.predicates {
+            self.code(predicate)?;
+        }
+        Ok(())
+    }
+    fn code_types(&mut self, ty: &Type, home: &Origin) -> Result<(), Error> {
+        fn names(ty: &Type, found: &mut Vec<TypeName>) {
+            match ty {
+                Type::Named { name, arguments } => {
+                    found.push(name.clone());
+                    for ty in arguments {
+                        names(ty, found);
+                    }
+                }
+                Type::Tuple(parts)
+                | Type::Sum(parts)
+                | Type::Either(parts)
+                | Type::Both(parts) => {
+                    for ty in parts {
+                        names(ty, found);
+                    }
+                }
+                Type::Not(ty) => names(ty, found),
+                Type::Limited { name, meaning } => {
+                    names(name, found);
+                    names(meaning, found);
+                }
+                Type::Function { parameter, result }
+                | Type::Array {
+                    element: parameter,
+                    length: result,
+                } => {
+                    names(parameter, found);
+                    names(result, found);
+                }
+                _ => {}
             }
         }
+        let ty = ty.rehome(home);
+        let mut found = Vec::new();
+        names(&ty, &mut found);
+        if found.iter().all(|name| self.named_seen.contains(name)) {
+            return Ok(());
+        }
+        self.meter.work(type_cost(&ty))?;
+        let empty = ast::Module::default();
+        let resolved = resolve::resolve(&empty, self.declarations, self.files)
+            .map_err(|_| invalid(0, Span::default()))?;
+        let cache = FileCache::new();
+        let mut query = Infer::new(
+            &empty,
+            &resolved,
+            self.declarations,
+            self.files,
+            None,
+            &[],
+            &cache,
+        );
+        query.capture_contracts = false;
+        let mut schemas = query.source_named(vec![ty]);
+        if let Some(error) = query.state.errors.first() {
+            return Err(invalid(0, error.span));
+        }
+        schemas.sort_by_key(|schema| nominal(&schema.shape.ty));
+        schemas.retain(|schema| {
+            nominal(&schema.shape.ty)
+                .is_some_and(|name| self.named_seen.insert(name))
+        });
+        self.named_contexts.extend(schemas.iter().cloned());
+        self.tag(224)?;
+        self.count(schemas.len())?;
+        for schema in &schemas {
+            if let Some(name) = nominal(&schema.shape.ty) {
+                self.modules.insert(name.origin);
+            }
+            self.named_schema(schema)?;
+        }
+        Ok(())
+    }
+    fn arena(&mut self, origin: &Origin) -> Result<Rc<ast::Module>, Error> {
+        if let Some(module) = self.arenas.get(origin) {
+            return Ok(Rc::clone(module));
+        }
+        let module = self
+            .module(origin)
+            .ok_or_else(|| invalid(0, Span::default()))?;
+        charge_strings(module, self.meter)?;
+        let module = Rc::new(module.clone());
+        self.arenas.insert(origin.clone(), Rc::clone(&module));
+        Ok(module)
+    }
+    fn checked_code(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        expression: &typed::DeclaredExpression,
+    ) -> Result<(), Error> {
+        if !self.code_active.insert((home.clone(), expression.value.0)) {
+            self.tag(222)?;
+            return Ok(());
+        }
+        let old_locals = core::mem::take(&mut self.locals);
+        let old_variables = core::mem::take(&mut self.variables);
+        let old_rigids = core::mem::take(&mut self.rigids);
+        for (_, site) in code_scope(module, expression.value).0 {
+            let index = self.locals.len();
+            self.locals.insert(site, index);
+        }
+        self.expr(
+            module,
+            home,
+            &expression.resolved,
+            Some(&expression.typed),
+            expression.value,
+        )?;
+        self.locals = old_locals;
+        self.variables = old_variables;
+        self.rigids = old_rigids;
+        self.code_active.remove(&(home.clone(), expression.value.0));
         Ok(())
     }
     fn module(&self, origin: &Origin) -> Option<&'a ast::Module> {
@@ -1038,52 +1233,55 @@ impl<'a> Projector<'a> {
             if context.is_some() {
                 break;
             }
-            for named in &contract.named {
-                if named.predicates.iter().any(|d| {
-                    d.origin == source.origin && d.value == source.value
-                }) {
-                    context = Some((
-                        super::prelude("Bool"),
-                        Vec::new(),
-                        Some(named.shape.ty.clone()),
-                        true,
-                    ));
-                    break;
-                }
-                for constructor in &named.shape.constructors {
-                    for field in &constructor.fields {
-                        if matches!(&field.default,Some(typed::DefaultValue::Declared{origin,value}) if *origin==source.origin && *value==source.value)
-                        {
-                            let earlier = constructor
-                                .fields
-                                .iter()
-                                .filter_map(|f| {
-                                    let site = spots
-                                        .iter()
-                                        .find(|(n, _)| *n == f.name)?
-                                        .1;
-                                    Some(super::Slot {
-                                        place_kind: typed::Place::Field {
-                                            owner: nominal(&named.shape.ty)?
-                                                .name,
-                                            name: f.name.clone(),
-                                        },
-                                        name: Some(f.name.clone()),
-                                        ty: f.ty.clone(),
-                                        default: false,
-                                        value: None,
-                                        site,
-                                    })
+        }
+        for named in self.named_contexts.iter().rev() {
+            if context.is_some() {
+                break;
+            }
+
+            if named
+                .predicates
+                .iter()
+                .any(|d| d.origin == source.origin && d.value == source.value)
+            {
+                context = Some((
+                    super::prelude("Bool"),
+                    Vec::new(),
+                    Some(named.shape.ty.clone()),
+                    true,
+                ));
+                break;
+            }
+            for constructor in &named.shape.constructors {
+                for field in &constructor.fields {
+                    if matches!(&field.default,Some(typed::DefaultValue::Declared{origin,value}) if *origin==source.origin && *value==source.value)
+                    {
+                        let earlier = constructor
+                            .fields
+                            .iter()
+                            .filter_map(|f| {
+                                let site =
+                                    spots.iter().find(|(n, _)| *n == f.name)?.1;
+                                Some(super::Slot {
+                                    place_kind: typed::Place::Field {
+                                        owner: nominal(&named.shape.ty)?.name,
+                                        name: f.name.clone(),
+                                    },
+                                    name: Some(f.name.clone()),
+                                    ty: f.ty.clone(),
+                                    default: false,
+                                    value: None,
+                                    site,
                                 })
-                                .collect();
-                            context = Some((
-                                field.ty.clone(),
-                                earlier,
-                                Some(named.shape.ty.clone()),
-                                false,
-                            ));
-                            break;
-                        }
+                            })
+                            .collect();
+                        context = Some((
+                            field.ty.clone(),
+                            earlier,
+                            Some(named.shape.ty.clone()),
+                            false,
+                        ));
+                        break;
                     }
                 }
             }
@@ -1110,7 +1308,7 @@ impl<'a> Projector<'a> {
             &[],
             &cache,
         );
-        query.capture_contracts = false;
+        query.capture_contracts = true;
         let mut variables = Vec::new();
         ty.variables(&mut variables);
         for slot in &earlier {
@@ -1189,32 +1387,492 @@ impl<'a> Projector<'a> {
         }
         Ok(result)
     }
-    fn dependency(&mut self, origin: &Origin, site: Span) -> Result<(), Error> {
-        if let Some(source) = self.sources.iter().find(|s| {
-            s.member.origin == *origin && s.member.declaration == site
+    fn source(
+        &mut self,
+        origin: &Origin,
+        site: Span,
+    ) -> Result<Rc<SourceContract>, Error> {
+        self.meter.work(origin_cost(origin) + 1)?;
+        let key = (origin.clone(), site);
+        if let Some(source) = self.source_cache.get(&key) {
+            return Ok(Rc::clone(source));
+        }
+        let source = if let Some(source) = self.sources.iter().find(|source| {
+            source.member.origin == *origin && source.member.declaration == site
         }) {
-            let identity = Identity::new(source);
-            self.atom(Atom::Global(identity.clone()))?;
-            if self.dependencies.contains(&(origin.clone(), site)) {
-                return Ok(());
-            }
+            Rc::clone(source)
+        } else {
+            self.foreign_contract(origin, site)?
+        };
+        self.source_cache.insert(key, Rc::clone(&source));
+        Ok(source)
+    }
+    fn dependency(&mut self, origin: &Origin, site: Span) -> Result<(), Error> {
+        let source = self.source(origin, site)?;
+        self.global(&source)?;
+        if !self.dependencies.contains(&(origin.clone(), site)) {
             self.meter.members(1)?;
             self.dependencies.push((origin.clone(), site));
-            self.contract(source)?;
-            if let Some(body) = &source.body {
-                self.code(body)?;
-            }
-        } else {
-            let source = self.foreign_contract(origin, site)?;
-            let identity = Identity::new(&source);
-            self.atom(Atom::Global(identity.clone()))?;
-            if !self.dependencies.contains(&(origin.clone(), site)) {
-                self.meter.members(1)?;
-                self.dependencies.push((origin.clone(), site));
-                self.contract(&source)?;
-                if let Some(body) = &source.body {
-                    self.code(body)?;
+            self.meter.nodes(1)?;
+            self.pending.push(Work::Source {
+                source,
+                arguments: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+    fn applied(&mut self, ty: &Type, home: &Origin) -> Result<Type, Error> {
+        self.meter.work(type_cost(ty))?;
+        let ty = ty.rehome(home);
+        if self.bindings.is_empty() {
+            return Ok(ty);
+        }
+        let mut variables = Vec::new();
+        ty.variables(&mut variables);
+        for (parameter, _) in &self.bindings {
+            parameter.variables(&mut variables);
+        }
+        let mut next = variables.iter().map(|v| v.0).max().unwrap_or(0);
+        let mut rigid = Vec::new();
+        let mut replacements = Vec::new();
+        for (parameter, argument) in &self.bindings {
+            match parameter {
+                Type::Var(var) => replacements.push((*var, argument.clone())),
+                Type::Rigid(name) => {
+                    next = next.checked_add(1).ok_or(Error::LimitExceeded {
+                        bound: crate::admission::Bound::Nodes,
+                    })?;
+                    let var = Var(next);
+                    rigid.push((name.clone(), var));
+                    replacements.push((var, argument.clone()));
                 }
+                _ => return Err(invalid(0, Span::default())),
+            }
+        }
+        Ok(crate::types::replace(
+            &super::canonical_body_type(&ty, &rigid),
+            &replacements,
+        ))
+    }
+    fn instance(
+        &mut self,
+        origin: &Origin,
+        site: Span,
+        arguments: &[Type],
+        home: &Origin,
+    ) -> Result<(), Error> {
+        if arguments.is_empty() {
+            return Ok(());
+        }
+        let arguments = arguments
+            .iter()
+            .map(|ty| self.applied(ty, home))
+            .collect::<Result<Vec<_>, _>>()?;
+        if arguments
+            .iter()
+            .all(|ty| matches!(ty, Type::Var(_) | Type::Rigid(_)))
+        {
+            return Ok(());
+        }
+        self.meter.work(
+            arguments.iter().map(type_cost).sum::<u64>()
+                + self.instances.len() as u64,
+        )?;
+        let key = (origin.clone(), site, arguments.clone());
+        if self.instances.contains(&key) {
+            return Ok(());
+        }
+        let source = self.source(origin, site)?;
+        if source.body.is_none() {
+            return Ok(());
+        }
+        self.meter.members(1)?;
+        self.instances.push(key);
+        self.meter.nodes(1)?;
+        self.pending.push(Work::Source { source, arguments });
+        Ok(())
+    }
+    fn drain(&mut self) -> Result<(), Error> {
+        let mut cursor = 0;
+        while let Some(work) = self.pending.get(cursor).cloned() {
+            cursor += 1;
+            self.meter.work(1)?;
+            match work {
+                Work::Source { source, arguments } => {
+                    self.bindings.clear();
+                    self.locals.clear();
+                    self.variables.clear();
+                    self.rigids.clear();
+                    self.tag(225)?;
+                    self.global(&source)?;
+                    self.count(arguments.len())?;
+                    for argument in &arguments {
+                        self.checked_type(argument, &source.member.origin)?;
+                    }
+                    if arguments.is_empty() {
+                        self.contract(&source)?;
+                    } else if let Some(body) = &source.body {
+                        let checked = self
+                            .checked
+                            .iter()
+                            .find(|c| {
+                                c.origin == body.origin && c.value == body.value
+                            })
+                            .ok_or_else(|| {
+                                invalid(0, source.member.declaration)
+                            })?;
+                        let parameters = checked
+                            .typed
+                            .body_parameters
+                            .get(&(
+                                source.member.declaration.start,
+                                source.member.declaration.end,
+                            ))
+                            .ok_or_else(|| {
+                                invalid(0, source.member.declaration)
+                            })?;
+                        if parameters.len() != arguments.len() {
+                            return Err(invalid(0, source.member.declaration));
+                        }
+                        self.bindings =
+                            parameters.iter().cloned().zip(arguments).collect();
+                    }
+                    if let Some(body) = &source.body {
+                        self.code(body)?;
+                    }
+                    self.bindings.clear();
+                }
+                Work::Derived { ty, kind, home } => {
+                    self.walk_derived(&ty, kind, &home)?
+                }
+                Work::Builtin {
+                    source,
+                    callable,
+                    home,
+                } => self.walk_builtin(&source, &callable, &home)?,
+            }
+        }
+        Ok(())
+    }
+    fn selected_arguments(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        selected: &Selected,
+        arguments: &[Type],
+    ) -> Result<(), Error> {
+        self.selected(module, home, selected)?;
+        if let Selected::Value { origin, site }
+        | Selected::Declared { origin, site } = selected
+        {
+            let origin = if *origin == Origin::This {
+                home
+            } else {
+                origin
+            };
+            if self.sources.iter().any(|s| {
+                s.member.origin == *origin && s.member.declaration == *site
+            }) || self
+                .module(origin)
+                .is_some_and(|m| written_at(m, *site).is_some())
+            {
+                self.instance(origin, *site, arguments, home)?;
+            }
+        }
+        Ok(())
+    }
+    fn selected_prototype(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        selected: &Selected,
+        arguments: &[Type],
+        prototype: Option<&Type>,
+    ) -> Result<(), Error> {
+        self.selected_arguments(module, home, selected, arguments)?;
+        if let Selected::Declared {
+            origin: Origin::Prelude,
+            site,
+        } = selected
+        {
+            let source = self.source(&Origin::Prelude, *site)?;
+            if !super::dispatch::walked_members(&source.member.name).is_empty()
+            {
+                if let Some(prototype) = prototype {
+                    let callable = self.applied(prototype, home)?;
+                    let key = (*site, callable.clone());
+                    if !self.builtins.contains(&key) {
+                        self.meter.nodes(1)?;
+                        self.builtins.push(key);
+                        self.pending.push(Work::Builtin {
+                            source,
+                            callable,
+                            home: home.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn walk_builtin(
+        &mut self,
+        source: &SourceContract,
+        callable: &Type,
+        home: &Origin,
+    ) -> Result<(), Error> {
+        self.bindings.clear();
+        self.meter.work(type_cost(callable))?;
+        let empty = ast::Module::default();
+        let resolved = resolve::resolve(&empty, self.declarations, self.files)
+            .map_err(|_| invalid(0, source.member.declaration))?;
+        let cache = FileCache::new();
+        let mut query = Infer::new(
+            &empty,
+            &resolved,
+            self.declarations,
+            self.files,
+            None,
+            &[],
+            &cache,
+        );
+        let mut variables = Vec::new();
+        callable.variables(&mut variables);
+        if let Some(max) = variables.iter().map(|v| v.0).max() {
+            for _ in 0..=max {
+                query.fresh();
+            }
+        }
+        let (original, obligations) =
+            source.scheme.instantiate(&mut query.state.subst);
+        if query.state.subst.unify(&original, callable).is_err() {
+            return Err(invalid(0, source.member.declaration));
+        }
+        self.tag(228)?;
+        self.global(source)?;
+        self.checked_type(callable, home)?;
+        let mut operations = Vec::new();
+        for (member, receiverless) in
+            super::dispatch::walked_members(&source.member.name)
+        {
+            for obligation in &obligations {
+                let Obligation::Claim { head, class, .. } = obligation else {
+                    continue;
+                };
+                let head = query.state.subst.apply(head);
+                let class = query.state.subst.apply(class);
+                for requirement in query.member_limits(
+                    &class,
+                    &head,
+                    Span::default(),
+                    &mut Vec::new(),
+                ) {
+                    let Obligation::Member { head, name, ty, .. } = requirement
+                    else {
+                        continue;
+                    };
+                    if name != *member
+                        || matches!(
+                            super::meaning(&head),
+                            Type::Var(_) | Type::Rigid(_)
+                        )
+                    {
+                        continue;
+                    }
+                    let argument = if let Type::Function { parameter, .. } = ty
+                    {
+                        Some(*parameter)
+                    } else {
+                        None
+                    };
+                    let operation = (head, name, argument, *receiverless);
+                    if !operations.contains(&operation) {
+                        operations.push(operation);
+                    }
+                }
+            }
+        }
+        self.count(operations.len())?;
+        for (head, name, argument, receiverless) in operations {
+            self.actual_member(
+                home,
+                &head,
+                &name,
+                argument.as_ref(),
+                receiverless,
+            )?;
+        }
+        Ok(())
+    }
+    fn actual_member(
+        &mut self,
+        home: &Origin,
+        head: &Type,
+        name: &str,
+        argument: Option<&Type>,
+        receiverless: bool,
+    ) -> Result<(), Error> {
+        self.meter.work(type_cost(head) + name.len() as u64 + 1)?;
+        let empty = ast::Module::default();
+        let resolved = resolve::resolve(&empty, self.declarations, self.files)
+            .map_err(|_| invalid(0, Span::default()))?;
+        let cache = FileCache::new();
+        let mut query = Infer::new(
+            &empty,
+            &resolved,
+            self.declarations,
+            self.files,
+            None,
+            &[],
+            &cache,
+        );
+        query.contract_modules.clone_from(&self.arenas);
+        let mut variables = Vec::new();
+        head.variables(&mut variables);
+        if let Some(argument) = argument {
+            argument.variables(&mut variables);
+        }
+        if let Some(max) = variables.iter().map(|v| v.0).max() {
+            for _ in 0..=max {
+                query.fresh();
+            }
+        }
+        let rows =
+            query.dispatch_rows(super::meaning(head), name, receiverless);
+        let mut matches = Vec::new();
+        for row in rows {
+            let mark = query.state.subst.mark();
+            let valid = match (argument, row.argument.as_ref()) {
+                (Some(actual), Some(expected)) => {
+                    query.state.subst.unify(actual, expected).is_ok()
+                }
+                (Some(_), None) => false,
+                _ => true,
+            };
+            if valid {
+                matches.push((
+                    row.selected.applied(&query.state.subst),
+                    row.meanings
+                        .iter()
+                        .map(|ty| query.state.subst.apply(ty))
+                        .collect::<Vec<_>>(),
+                    query.state.subst.apply(&row.ty),
+                ));
+            }
+            query.state.subst.restore(mark);
+        }
+        if matches.len() != 1 {
+            return Err(invalid(0, Span::default()));
+        }
+        self.checked
+            .extend(cache.expressions.borrow().values().cloned());
+        let (selected, arguments, prototype) =
+            matches.pop().expect("one checked source row");
+        if matches!(selected, Selected::Member { .. } | Selected::Static { .. })
+        {
+            return Err(invalid(0, Span::default()));
+        }
+        self.tag(226)?;
+        let bindings = core::mem::take(&mut self.bindings);
+        self.selected_prototype(
+            &empty,
+            home,
+            &selected,
+            &arguments,
+            Some(&prototype),
+        )?;
+        self.bindings = bindings;
+        Ok(())
+    }
+    fn queue_derived(
+        &mut self,
+        ty: &Type,
+        kind: crate::ir::Derived,
+        home: &Origin,
+    ) -> Result<(), Error> {
+        let ty = self.applied(ty, home)?;
+        self.meter.work(type_cost(&ty) + self.walked.len() as u64)?;
+        if self.walked.contains(&(ty.clone(), kind)) {
+            return Ok(());
+        }
+        self.walked.push((ty.clone(), kind));
+        self.meter.nodes(1)?;
+        self.pending.push(Work::Derived {
+            ty,
+            kind,
+            home: home.clone(),
+        });
+        Ok(())
+    }
+    fn walk_derived(
+        &mut self,
+        ty: &Type,
+        kind: crate::ir::Derived,
+        home: &Origin,
+    ) -> Result<(), Error> {
+        self.bindings.clear();
+        let mut fields = Vec::new();
+        match super::meaning(ty) {
+            Type::Tuple(parts) => fields.extend(parts.iter().cloned()),
+            Type::Array { element, .. } => fields.push((**element).clone()),
+            Type::Named { name, arguments } => {
+                if let Some(schema) =
+                    self.named_contexts.iter().find(|schema| {
+                        nominal(&schema.shape.ty).as_ref() == Some(name)
+                    })
+                {
+                    let Type::Named {
+                        arguments: parameters,
+                        ..
+                    } = &schema.shape.ty
+                    else {
+                        return Err(invalid(0, Span::default()));
+                    };
+                    let bindings: Vec<_> = parameters
+                        .iter()
+                        .zip(arguments)
+                        .filter_map(|(parameter, argument)| {
+                            if let Type::Var(var) = parameter {
+                                Some((*var, argument.clone()))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    for constructor in &schema.shape.constructors {
+                        for field in &constructor.fields {
+                            if kind != crate::ir::Derived::Default
+                                || field.default.is_none()
+                            {
+                                fields.push(crate::types::replace(
+                                    &field.ty, &bindings,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        let (name, receiverless) = match kind {
+            crate::ir::Derived::Eq => ("eq", false),
+            crate::ir::Derived::Cmp => ("cmp", false),
+            crate::ir::Derived::Show => ("show", false),
+            crate::ir::Derived::Default => ("default", true),
+        };
+        self.tag(227)?;
+        self.checked_type(ty, home)?;
+        self.count(fields.len())?;
+        for field in fields {
+            self.checked_type(&field, home)?;
+            if !matches!(super::meaning(&field), Type::Var(_) | Type::Rigid(_))
+            {
+                let argument = matches!(
+                    kind,
+                    crate::ir::Derived::Eq | crate::ir::Derived::Cmp
+                )
+                .then_some(&field);
+                self.actual_member(home, &field, name, argument, receiverless)?;
             }
         }
         Ok(())
@@ -1246,6 +1904,7 @@ impl<'a> Projector<'a> {
             &cache,
         );
         query.capture_contracts = false;
+        query.contract_modules.clone_from(&self.arenas);
         if let Origin::File(stem) = origin {
             if !self.checked.iter().any(|c| c.origin == *origin) {
                 let checked = super::files::check_file(
@@ -1399,7 +2058,7 @@ impl<'a> Projector<'a> {
             }),
         );
         scheme.obligations = vars.obligations;
-        let owned = Rc::new(module.clone());
+        let owned = self.arena(origin)?;
         let places = slots
             .iter()
             .map(|slot| crate::admission::Place {
@@ -1524,6 +2183,8 @@ impl<'a> Projector<'a> {
         Ok(())
     }
     fn checked_type(&mut self, ty: &Type, home: &Origin) -> Result<(), Error> {
+        let applied = self.applied(ty, home)?;
+        let ty = &applied;
         self.meter.work(type_cost(ty))?;
         let mut variables = Vec::new();
         ty.variables(&mut variables);
@@ -1586,7 +2247,8 @@ impl<'a> Projector<'a> {
             &variables,
         )
         .rehome(home);
-        self.atom(Atom::Type(ty))
+        self.atom(Atom::Type(ty.clone()))?;
+        self.code_types(&ty, home)
     }
     fn selected(
         &mut self,
@@ -1614,9 +2276,7 @@ impl<'a> Projector<'a> {
                     || self
                         .module(origin)
                         .is_some_and(|m| written_at(m, *site).is_some())
-                {
-                    self.dependency(origin, *site)?;
-                } else if self.module(origin).is_some_and(|m| {
+                    || self.module(origin).is_some_and(|m| {
                     m.entries.iter().any(|entry| match entry {
                         Entry::Item(ast::Item {
                             kind: ItemKind::Declare { name, .. },
@@ -1642,6 +2302,15 @@ impl<'a> Projector<'a> {
                 self.tag(192)?;
                 self.checked_type(head, home)?;
                 self.text(name)?;
+                let actual = self.applied(head, home)?;
+                if actual != head.rehome(home)
+                    && !matches!(
+                        super::meaning(&actual),
+                        Type::Var(_) | Type::Rigid(_)
+                    )
+                {
+                    self.actual_member(home, &actual, name, None, true)?;
+                }
             }
             Selected::Field { head, index } => {
                 self.tag(193)?;
@@ -1660,6 +2329,25 @@ impl<'a> Projector<'a> {
                 if let Some(argument) = argument {
                     self.checked_type(argument, home)?;
                 }
+                let actual = self.applied(head, home)?;
+                if actual != head.rehome(home)
+                    && !matches!(
+                        super::meaning(&actual),
+                        Type::Var(_) | Type::Rigid(_)
+                    )
+                {
+                    let argument = argument
+                        .as_ref()
+                        .map(|ty| self.applied(ty, home))
+                        .transpose()?;
+                    self.actual_member(
+                        home,
+                        &actual,
+                        name,
+                        argument.as_ref(),
+                        false,
+                    )?;
+                }
             }
             Selected::Constructor { ty, name } => {
                 self.tag(195)?;
@@ -1670,6 +2358,7 @@ impl<'a> Projector<'a> {
                 self.tag(196)?;
                 self.checked_type(ty, home)?;
                 self.atom(Atom::Derived(*kind))?;
+                self.queue_derived(ty, *kind, home)?;
             }
         }
         Ok(())
@@ -1701,9 +2390,12 @@ impl<'a> Projector<'a> {
             }
             typed::DefaultValue::Declared { origin, value } => {
                 self.tag(203)?;
-                let owned = self
-                    .module(origin)
-                    .map_or_else(|| Rc::clone(module), |m| Rc::new(m.clone()));
+                let origin = if *origin == Origin::This {
+                    home
+                } else {
+                    origin
+                };
+                let owned = self.arena(origin)?;
                 self.code(&SourceExpression {
                     origin: origin.clone(),
                     module: owned,
@@ -1712,17 +2404,13 @@ impl<'a> Projector<'a> {
             }
             typed::DefaultValue::Expression(expression) => {
                 self.tag(204)?;
-                let owned = self
-                    .module(&expression.origin)
-                    .map_or_else(|| Rc::clone(module), |m| Rc::new(m.clone()));
-                self.boolean(true)?;
-                self.expr(
-                    &owned,
-                    &expression.origin,
-                    &expression.resolved,
-                    Some(&expression.typed),
-                    expression.value,
-                )?;
+                let origin = if expression.origin == Origin::This {
+                    home
+                } else {
+                    &expression.origin
+                };
+                let owned = self.arena(origin)?;
+                self.checked_code(&owned, origin, expression)?;
             }
             typed::DefaultValue::Prepared {
                 contract,
@@ -1731,14 +2419,29 @@ impl<'a> Projector<'a> {
                 ty,
             } => {
                 self.tag(205)?;
-                self.selected(module, home, selected)?;
+                self.selected_prototype(
+                    module,
+                    home,
+                    selected,
+                    meanings,
+                    Some(ty),
+                )?;
                 self.checked_type(ty, home)?;
                 self.count(meanings.len())?;
                 for ty in meanings {
                     self.checked_type(ty, home)?;
                 }
                 if let Some(contract) = contract {
-                    self.contract(&contract.source)?;
+                    self.dependency(
+                        &contract.source.member.origin,
+                        contract.source.member.declaration,
+                    )?;
+                    self.instance(
+                        &contract.source.member.origin,
+                        contract.source.member.declaration,
+                        &contract.meanings,
+                        home,
+                    )?;
                 }
             }
         }
@@ -1754,12 +2457,24 @@ impl<'a> Projector<'a> {
         let key = (span.start, span.end);
         self.boolean(typed.selected.contains_key(&key))?;
         if let Some(selected) = typed.selected.get(&key) {
-            self.selected(module, home, selected)?;
+            self.selected_prototype(
+                module,
+                home,
+                selected,
+                typed.meaning_arguments.get(&key).map_or(&[], Vec::as_slice),
+                typed.callee_types.get(&key),
+            )?;
         }
         if let Some(accesses) = typed.accesses.get(&key) {
             self.count(accesses.len())?;
             for access in accesses {
-                self.selected(module, home, &access.selected)?;
+                self.selected_prototype(
+                    module,
+                    home,
+                    &access.selected,
+                    &access.meanings,
+                    Some(&access.callee),
+                )?;
                 self.checked_type(&access.head, home)?;
                 self.checked_type(&access.callee, home)?;
                 self.checked_type(&access.result, home)?;
@@ -1792,8 +2507,8 @@ impl<'a> Projector<'a> {
                 self.count(*index)?;
             }
             self.count(bound.defaults.len())?;
-            let owned = Rc::new(module.clone());
             for (index, default) in &bound.defaults {
+                let owned = self.arena(home)?;
                 self.count(*index)?;
                 self.default(default, home, &owned)?;
             }
@@ -1813,6 +2528,79 @@ impl<'a> Projector<'a> {
         self.boolean(typed.callee_types.contains_key(&key))?;
         if let Some(ty) = typed.callee_types.get(&key) {
             self.checked_type(ty, home)?;
+        }
+        self.boolean(typed.modes.contains_key(&key))?;
+        if let Some(mode) = typed.modes.get(&key) {
+            self.atom(Atom::Mode(*mode))?;
+        }
+        self.boolean(typed.rebuilds.contains_key(&key))?;
+        if let Some(rebuild) = typed.rebuilds.get(&key) {
+            self.atom(Atom::Rebuild(*rebuild))?;
+        }
+        self.boolean(typed.rebuild_types.contains_key(&key))?;
+        if let Some(ty) = typed.rebuild_types.get(&key) {
+            self.checked_type(ty, home)?;
+        }
+        self.boolean(typed.conversions.contains_key(&key))?;
+        if let Some(conversion) = typed.conversions.get(&key) {
+            self.atom(Atom::Conversion(conversion.mode))?;
+            for ty in [
+                &conversion.from,
+                &conversion.to,
+                &conversion.parameter,
+                &conversion.result,
+            ] {
+                self.checked_type(ty, home)?;
+            }
+        }
+        self.boolean(typed.constructor_fields.contains_key(&key))?;
+        if let Some(fields) = typed.constructor_fields.get(&key) {
+            self.count(fields.len())?;
+            for index in fields {
+                self.count(*index)?;
+            }
+        }
+        self.boolean(typed.derived_defaults.contains_key(&key))?;
+        if let Some(default) = typed.derived_defaults.get(&key) {
+            let owned = self.arena(home)?;
+            self.default(default, home, &owned)?;
+        }
+        let uses: Vec<_> = typed
+            .host_uses
+            .iter()
+            .filter(|(site, _)| site.span() == span)
+            .collect();
+        self.count(uses.len())?;
+        for (site, usage) in uses {
+            let (kind, index) = match site {
+                crate::admission::UseSite::Callee(_) => (0, 0),
+                crate::admission::UseSite::Access(_, index) => (1, *index),
+                crate::admission::UseSite::Pattern(_) => (2, 0),
+                crate::admission::UseSite::Cast(_) => (3, 0),
+                crate::admission::UseSite::Member(_, index) => (4, *index),
+                crate::admission::UseSite::Default(_, index) => (5, *index),
+            };
+            self.tag(kind)?;
+            self.count(index)?;
+            self.dependency(
+                &usage.source.member.origin,
+                usage.source.member.declaration,
+            )?;
+            self.instance(
+                &usage.source.member.origin,
+                usage.source.member.declaration,
+                &usage.meanings,
+                home,
+            )?;
+            self.checked_type(&usage.callable, home)?;
+            self.count(usage.meanings.len())?;
+            for ty in &usage.meanings {
+                self.checked_type(ty, home)?;
+            }
+            self.boolean(usage.receiver.is_some())?;
+            if let Some(ty) = &usage.receiver {
+                self.checked_type(ty, home)?;
+            }
         }
         Ok(())
     }
@@ -1839,7 +2627,13 @@ impl<'a> Projector<'a> {
                 self.checked_type(&cast.from, home)?;
                 self.checked_type(&cast.to, home)?;
                 if let Some(operation) = &cast.operation {
-                    self.selected(module, home, &operation.selected)?;
+                    self.selected_prototype(
+                        module,
+                        home,
+                        &operation.selected,
+                        &operation.meanings,
+                        Some(&operation.ty),
+                    )?;
                     self.checked_type(&operation.ty, home)?;
                     self.count(operation.self_slot)?;
                     for meaning in &operation.meanings {
@@ -2056,6 +2850,29 @@ impl<'a> Projector<'a> {
         id: PatternId,
     ) -> Result<(), Error> {
         let p = module.pattern(id).ok_or_else(|| invalid(0, module.span))?;
+        if let Some(typed) = typed {
+            self.boolean(typed.pattern(id).is_some())?;
+            if let Some(ty) = typed.pattern(id) {
+                self.checked_type(ty, home)?;
+            }
+            self.decisions(module, home, typed, p.span)?;
+            self.boolean(typed.pattern_equals.contains_key(&id.0))?;
+            if let Some(comparison) = typed.pattern_equals.get(&id.0) {
+                self.selected_prototype(
+                    module,
+                    home,
+                    &comparison.selected,
+                    &comparison.meanings,
+                    Some(&comparison.ty),
+                )?;
+                self.checked_type(&comparison.ty, home)?;
+                self.count(comparison.self_slot)?;
+                self.count(comparison.meanings.len())?;
+                for ty in &comparison.meanings {
+                    self.checked_type(ty, home)?;
+                }
+            }
+        }
         match &p.kind {
             PatternKind::Wildcard => self.tag(30)?,
             PatternKind::Name(name) => {

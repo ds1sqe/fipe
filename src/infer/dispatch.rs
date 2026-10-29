@@ -254,7 +254,7 @@ impl Infer<'_> {
         }
     }
 
-    fn dispatch_rows(
+    pub(super) fn dispatch_rows(
         &mut self,
         receiver: &Type,
         name: &str,
@@ -452,7 +452,7 @@ fn derived_member(kind: crate::ir::Derived) -> (alloc::string::String, bool) {
 
 /// The members a prelude word performs on the values it walks, by the
 /// claims of its declaration in `prelude/prelude.fipe`.
-fn walked_members(word: &str) -> &'static [(&'static str, bool)] {
+pub(super) fn walked_members(word: &str) -> &'static [(&'static str, bool)] {
     match word {
         "show" => &[("show", false)],
         "len" => &[("len", false)],
