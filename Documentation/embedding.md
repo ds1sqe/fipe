@@ -404,3 +404,27 @@ the exact byte count. This temporary vector can contain up to four times the
 input-byte limit in runtime byte values. Structural/work bounds constrain copies;
 they are not an exact allocator-byte ceiling or a throughput promise. No partial
 document or successful partial output is returned on refusal.
+
+## Portable text without a Host
+
+`fipe::library::text::SOURCES` selects exactly the `std` facade and ordinary
+`std.text` source. Prepare the `std` root with empty declarations, then use
+`std.text` normally. The selected closure excludes path and codec modules;
+the package still ships its ordinary library assets.
+
+`split`, `join`, `replace`, `starts_with`, `ends_with`, and `lines` are prelude
+aliases with canonical String/Vec identity, generic `Items<String>` join, and
+existing parameter labels. Split retains trailing empty fields; an empty
+separator splits at Unicode scalar boundaries with empty ends. Lines recognizes
+LF and CRLF, keeps lone CR, and omits the final empty line. Replace uses all
+nonoverlapping matches, including scalar-boundary insertion for an empty pattern.
+Empty prefixes and suffixes match.
+
+`trim: String -> String` removes only leading/trailing values from Unicode
+6.3.0's explicit 25-scalar White_Space set (see the official
+[PropList](https://www.unicode.org/Public/6.3.0/ucd/PropList.txt)). Interior text,
+U+180E, U+200B, and U+FEFF remain unchanged. Input is valid UTF-8; bytes still use
+the existing fallible `utf8` boundary. These functions require no provider calls.
+Trim splits once into scalar strings, folds bounds, then takes, drops and joins;
+it allocates intermediate collections and uses the existing VM fuel budget.
+This is no zero-copy, allocator ceiling, throughput, or hardware-fit guarantee.
