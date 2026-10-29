@@ -169,6 +169,14 @@ fn successful_dynamic_rows_keep_their_source_contract() {
     assert!(
         matches!(&original.member.owner, Some(Type::Named { arguments, .. }) if arguments == &[Type::Var(Var(0))])
     );
+    assert!((0..program.bodies.len()).any(|body| requirements
+        .body_operations(body)
+        .unwrap()
+        .iter()
+        .any(|operation| matches!(
+            operation.operation,
+            fipe::admission::Operation::DynamicRow { .. }
+        ))));
     for adapter in &program.receiver_adapters {
         if let Some(row) = requirements.rows().iter().find(|row| {
             row.dispatch == adapter.member && row.row == adapter.row
@@ -177,6 +185,7 @@ fn successful_dynamic_rows_keep_their_source_contract() {
                 .body_uses(adapter.body)
                 .unwrap()
                 .contains(&row.usage));
+            assert!(requirements.body_operations(adapter.body).unwrap().iter().any(|operation| matches!(operation.operation, fipe::admission::Operation::ReceiverAdapter { dispatch, row } if dispatch == adapter.member && row == adapter.row)));
         }
     }
 }
@@ -311,6 +320,12 @@ fn dynamic_eq_show_and_default_rows_retain_generic_owners() {
         let program = program(&declarations, text);
         let requirements = capture(&program);
         let original = source(requirements, name);
+        if name == "show" {
+            assert!((0..program.bodies.len()).any(|body| requirements.body_operations(body).unwrap().iter().any(|operation| matches!(operation.operation, fipe::admission::Operation::WalkedRow { .. }))));
+        }
+        if name == "default" {
+            assert!(requirements.uses().iter().any(|usage| matches!(usage.site, fipe::admission::UseSite::Default(..))));
+        }
         assert!(matches!(&original.member.owner, Some(Type::Named { arguments, .. }) if arguments == &[Type::Var(Var(0))]));
         assert!(requirements.uses().iter().any(|usage| requirements.sources()[usage.source].member.name == name));
     }
@@ -394,4 +409,28 @@ fn provider_calls_are_associated_with_the_actual_compiled_body() {
         }
     }
     assert_eq!(calls, 2);
+}
+
+#[test]
+fn concrete_row_context_keeps_receiver_and_bindings() {
+    let declarations = host("pub type resource Rd<T>\npub first: Rd<Integer>\npub second: Rd<Integer>\nimpl Rd<a>: Eq { eq: Self -> (self: Self) -> Bool }");
+    let program = program(&declarations, "host.first == host.second");
+    let requirements = capture(&program);
+    let rows: Vec<_> = (0..program.bodies.len())
+        .flat_map(|body| requirements.body_operations(body).unwrap())
+        .filter_map(|operation| match &operation.operation {
+            fipe::admission::Operation::SelectedRow {
+                receiver,
+                bindings,
+                ..
+            } => Some((receiver, bindings)),
+            _ => None,
+        })
+        .collect();
+    assert!(!rows.is_empty(), "concrete provider equality selects a row");
+    assert!(rows.iter().all(|(receiver, _)| matches!(
+        receiver,
+        fipe::ir::Type::Meaning { .. }
+    )));
+    assert!(rows.iter().any(|(_, bindings)| !bindings.is_empty()));
 }
