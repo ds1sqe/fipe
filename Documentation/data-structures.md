@@ -74,8 +74,11 @@ one; map/enumerate each charge a visit and output slot. A literal singleton
 costs one slot, and concatenation costs one per copied output slot. These
 are separate from tuple/scalar/Result/Maybe wrapping and meter arithmetic.
 An immutable shared return has no copied-slot cost. Eq/cmp charges count
-key comparisons, including derived key comparisons as one source call;
-internal structural walks remain independently subject to VM fuel.
+key comparisons, including derived key comparisons as one source call.
+Budget, capacity and index comparisons, Bool/Ordering result checks, and
+Result branch bookkeeping are excluded from this logical meter; actual
+VM fuel and runtime measurements include them. Internal structural walks
+remain independently subject to VM fuel.
 
 For Dict/Set, let n be stored length and i a zero-based matched index:
 
