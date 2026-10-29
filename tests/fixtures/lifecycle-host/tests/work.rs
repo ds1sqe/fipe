@@ -129,7 +129,7 @@ fn injected_setup_restores_reservation_and_real_read_error_is_cached() {
     assert_eq!(h.status(&w).unwrap().publications,1);
 }
 static SERIAL:AtomicU64=AtomicU64::new(0);
-struct Fifo { dir:PathBuf, opening:Option<JoinHandle<File>>, peer:Option<File>, retirement:Retirement, native:Option<fipe_lifecycle_host_proof::Retirement> }
+struct Fifo { dir:PathBuf, opening:Option<JoinHandle<File>>, peer:Option<File>, retirement:Retirement, native:Option<fipe_lifecycle_host_proof::Retirement>, job:Option<(u64,u64)> }
 impl Fifo {
     fn new(h:&mut Host,name:&str)->Self {
         let dir=std::env::temp_dir().join(format!("fipe-work-{}-{}",std::process::id(),SERIAL.fetch_add(1,Ordering::Relaxed))); fs::create_dir(&dir).unwrap();
@@ -137,10 +137,10 @@ impl Fifo {
         let path=dir.join("fifo"); assert!(Command::new("mkfifo").arg(&path).status().unwrap().success());
         let peer=path.clone(); let opening=thread::spawn(move||OpenOptions::new().write(true).open(peer).unwrap());
         h.register_file(name,path).unwrap(); h.grant_start(name,true).unwrap();
-        Self{dir,opening:Some(opening),peer:None,retirement:h.retirement(),native:None}
+        Self{dir,opening:Some(opening),peer:None,retirement:h.retirement(),native:None,job:None}
     }
     fn start(&mut self,c:&mut Context,h:&mut Host,name:&str)->Value {
-        let w=value(run(c,h,&format!("work.start_read (work.file \"{name}\")")).1); self.peer=Some(self.opening.take().unwrap().join().unwrap()); self.native=Some(h.native_retirement(name).unwrap()); w
+        let w=value(run(c,h,&format!("work.start_read (work.file \"{name}\")")).1); self.peer=Some(self.opening.take().unwrap().join().unwrap()); self.native=Some(h.native_retirement(name).unwrap()); let status=h.status(&w).unwrap(); self.job=Some((status.generation,status.id)); w
     }
     fn blocked(&self) {
         let limit=Instant::now()+Duration::from_secs(10);
@@ -160,6 +160,7 @@ impl Drop for Fifo {
         if let Some(open)=self.opening.take() { self.peer=Some(open.join().unwrap()); }
         if let Some(mut peer)=self.peer.take().or(rescue) { let _=peer.write_all(b"end"); }
         if let Some(native)=&self.native { while native.status().active { self.retirement.drive(); thread::yield_now(); } }
+        while self.retirement.status().iter().any(|s|Some((s.generation,s.id))==self.job && s.physical) { self.retirement.drive(); thread::yield_now(); }
         self.retirement.drive(); fs::remove_dir_all(&self.dir).unwrap();
     }
 }

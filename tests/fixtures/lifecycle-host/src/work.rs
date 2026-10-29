@@ -212,6 +212,7 @@ impl Drop for Host { fn drop(&mut self) { let mut state = self.state.borrow_mut(
 pub struct Retirement(Rc<RefCell<State>>);
 impl Retirement { pub fn drive(&self) -> Drive { self.0.borrow_mut().drive() } pub fn physical(&self) -> usize { self.0.borrow().physical() }
     pub fn pending(&self) -> Vec<Status> { self.0.borrow().debt.iter().map(|d| d.status.clone()).collect() }
+    pub fn status(&self) -> Vec<Status> { let state = self.0.borrow(); state.works.iter().map(|w|w.status.clone()).chain(state.debt.iter().map(|d|d.status.clone())).collect() }
 }
 
 struct ContextState { identity: ResourceDomain, executions: Vec<Weak<RefCell<Running>>> }
