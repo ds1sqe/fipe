@@ -49,7 +49,15 @@ or cancellation implementation. The worker records physical return and retires
 the buffer before returning File ownership to the shared state. Closing then
 releases that File exactly once. `Driver::deliver` checks private driver/run/request
 association before VM reply; duplicates and stale/cross-driver completions cannot
-reply to a fresh waiting Machine. Core Reply itself is untagged.
+reply to a fresh waiting Machine. Call `deliver(&mut owner, &completion)` to
+resume the accepted cell through the same checked request pump as `start`.
+It returns `Progress::Done` at the actual terminal result or `Progress::Pending`
+with a fresh associated `ReadJob` for the next sequential read. Each read rechecks
+the current owner policy and identity; `start` remains Busy until the accepted
+cell terminates or reset invalidates it, even after a worker physically finishes.
+Request-counter exhaustion replies with a source-located Host Exhausted fault
+without starting native work; run/session exhaustion remains a typed refusal.
+Core Reply itself is untagged.
 
 `Driver::reset` invalidates that association before `Machine::abandon` and disposes
 session ownership. Both reset and Owner disposal return the existing Status
@@ -68,7 +76,8 @@ private directory. Earlier external effects are not rolled back.
 Borrowed entries remain application-owned across disposal. Old session aliases
 are refused; the application explicitly calls `take_borrowed` after any physical
 read returns, receives the actual File, and controls its eventual drop. This is a
-single-entry example, without slot reuse or multiple-operation scheduling.
+single-entry example supporting sequential reads, without slot reuse or concurrent
+operation scheduling.
 Checked session/run/request counters refuse exhaustion instead of wrapping.
 
 Rust File destruction exposes no fallible OS close result. The optional

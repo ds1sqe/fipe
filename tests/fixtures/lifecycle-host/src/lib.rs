@@ -416,6 +416,7 @@ pub struct Driver {
     request: u64,
     pending: Option<Association>,
     replayed: bool,
+    alias: Option<Value>,
 }
 impl Default for Driver {
     fn default() -> Self {
@@ -430,6 +431,7 @@ impl Default for Driver {
             request: 0,
             pending: None,
             replayed: false,
+            alias: None,
         }
     }
 }
@@ -500,11 +502,22 @@ impl Driver {
         program: Program,
         alias: Option<Value>,
     ) -> Result<Progress, Refusal> {
-        let mut outcome = self.machine.run(&program);
+        self.alias = alias;
+        let outcome = self.machine.run(&program);
+        self.pump(owner, program, outcome)
+    }
+
+    fn pump(
+        &mut self,
+        owner: &mut Owner,
+        program: Program,
+        mut outcome: Outcome<Result<Value, Fault>>,
+    ) -> Result<Progress, Refusal> {
         loop {
             match outcome {
                 Outcome::Done(result) => {
                     self.program = Some(program);
+                    self.alias = None;
                     return Ok(Progress::Done(result));
                 }
                 Outcome::Request(Request::Call {
@@ -520,7 +533,7 @@ impl Driver {
                         "acquire" | "other" => {
                             let witness =
                                 self.machine.pending_resource_type().unwrap();
-                            let value = match alias.clone() {
+                            let value = match self.alias.clone() {
                                 Some(value) => Ok(value),
                                 None => {
                                     owner.open(&owner.path.clone(), witness)
@@ -534,10 +547,18 @@ impl Driver {
                             );
                         }
                         "read" => {
-                            self.request = self
-                                .request
-                                .checked_add(1)
-                                .ok_or(Refusal::Exhausted)?;
+                            let Some(request) = self.request.checked_add(1)
+                            else {
+                                outcome = self.machine.reply(
+                                    &program,
+                                    Reply::Value(Err(format!(
+                                        "{:?}",
+                                        Refusal::Exhausted
+                                    ))),
+                                );
+                                continue;
+                            };
+                            self.request = request;
                             match owner.begin_read(&arguments[0]) {
                                 Ok(mut job) => {
                                     let association = Association {
@@ -566,10 +587,12 @@ impl Driver {
         }
     }
     /// Refuse stale/cross-driver/duplicate completions before calling VM reply.
+    /// Resume the accepted cell, returning its next owned read or terminal result.
     pub fn deliver(
         &mut self,
+        owner: &mut Owner,
         completion: &Completion,
-    ) -> Result<Outcome<Result<Value, Fault>>, Refusal> {
+    ) -> Result<Progress, Refusal> {
         if self.pending.is_none() || self.pending != completion.association {
             return Err(Refusal::Association);
         }
@@ -589,9 +612,9 @@ impl Driver {
         native.status.events.push(Event::Published);
         drop(native);
         let result = result.map_err(|error| format!("{error:?}"));
-        Ok(self
-            .machine
-            .reply(self.program.as_ref().unwrap(), Reply::Value(result)))
+        let program = self.program.take().unwrap();
+        let outcome = self.machine.reply(&program, Reply::Value(result));
+        self.pump(owner, program, outcome)
     }
     /// Invalidate association before abandoning the Machine; the caller retains
     /// each ReadJob/Retirement and supplies peer completion before joining it.
@@ -711,12 +734,61 @@ mod tests {
             request: u64::MAX,
             ..Driver::default()
         };
-        assert_eq!(
-            driver
-                .start(&mut owner, "f = io.acquire ()\nio.read f", None)
-                .err(),
-            Some(Refusal::Exhausted)
-        );
+        let Ok(Progress::Done(Err(fault))) =
+            driver.start(&mut owner, "f = io.acquire ()\nio.read f", None)
+        else {
+            panic!("source-located exhaustion");
+        };
+        assert_eq!(fault.reason, fipe::value::Reason::Host("Exhausted".into()));
         assert_eq!(owner.status().events, [Event::Open]);
+        assert!(matches!(
+            driver.start(&mut owner, "7", None),
+            Ok(Progress::Done(Ok(Value::Int(7))))
+        ));
+    }
+    #[test]
+    fn followup_request_exhaustion_is_terminal_and_source_located() {
+        let mut owner =
+            Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
+        owner.grant_read(true);
+        let mut driver = Driver {
+            request: u64::MAX - 1,
+            ..Driver::default()
+        };
+        let source = "f = io.acquire ()\nfirst = io.read f\nio.read f";
+        let Ok(Progress::Pending(job)) = driver.start(&mut owner, source, None)
+        else {
+            panic!("last representable request");
+        };
+        let completion = job.finish();
+        owner.grant_read(false);
+        let Ok(Progress::Done(Err(fault))) =
+            driver.deliver(&mut owner, &completion)
+        else {
+            panic!("terminal exhaustion before owner policy");
+        };
+        assert_eq!(fault.reason, fipe::value::Reason::Host("Exhausted".into()));
+        assert_eq!(&source[fault.span.start..fault.span.end], "io.read f");
+        assert!(fault.span.start > source.find("first").unwrap());
+        assert_eq!(driver.request, u64::MAX);
+        assert!(driver.pending.is_none());
+        assert_eq!(
+            owner
+                .status()
+                .events
+                .iter()
+                .filter(|event| **event == Event::Start)
+                .count(),
+            1
+        );
+        assert_eq!(
+            driver.deliver(&mut owner, &completion).err(),
+            Some(Refusal::Association)
+        );
+        assert!(matches!(
+            driver.start(&mut owner, "7", None),
+            Ok(Progress::Done(Ok(Value::Int(7))))
+        ));
+        owner.dispose().unwrap();
     }
 }
