@@ -16,6 +16,7 @@ mod frame;
 pub mod infer;
 pub mod ir;
 pub mod lex;
+pub mod library;
 pub mod limits;
 pub mod mir;
 pub mod parse;

@@ -238,3 +238,54 @@ Your Host chooses how those keys map to memory, storage or files.
 or same-named Host namespace. Anonymous Session lines have no file owner;
 loaded Session files request children by their canonical key. Existing bare
 imports and the original checking APIs keep their root lookup behavior.
+
+## Prepare supplied source modules
+
+`fipe::library::prepare` selects and checks an immutable source dependency closure
+without filesystem access, module initialization or provider calls. Its returned
+`Vec<(String, ast::Module)>` goes directly to `check::check` or `check::check_at`.
+For example, register a real companion source rather than a Host declaration:
+
+```rust
+use fipe::{decl::Declarations, library::{prepare, Limits, Source}};
+
+let sources = [
+    Source {
+        name: "supplied",
+        text: "pub use self.child",
+        dependencies: &["supplied.child"],
+    },
+    Source {
+        name: "supplied.child",
+        text: "pub answer: Integer -> Integer = n => n",
+        dependencies: &[],
+    },
+];
+let modules = prepare(
+    &sources,
+    &["supplied"],
+    &Declarations::new(),
+    Limits { modules: 2, source_bytes: 256 },
+)?;
+# Ok::<(), fipe::library::Error>(())
+```
+
+Checking `use supplied\nsupplied.child.answer 7` against those modules and then
+running its compiled program produces `7`. Preparing the modules alone executes
+nothing. A source dependency needs an explicit import and its exact canonical
+identity in `dependencies`; aliases and `self.child` follow normal source lookup.
+Host imports use the supplied `Declarations` and are omitted from source dependency
+lists. Duplicate dependencies refuse. Dotted roots retain their owning namespace;
+source import shadowing keeps the existing language semantics.
+
+`Limits` bounds unique selected modules and their UTF-8 source bytes, inclusively,
+before parsing. Omitted module bodies are not parsed or checked. All descriptor
+identities must be valid and unique, even when omitted. Empty selections accept
+zero limits. Typed errors distinguish invalid names, duplicates, missing/cyclic
+sources, limits, source/Host collisions, dependency mismatches, syntax and normal
+checking diagnostics; located diagnostics retain the relevant source identity.
+
+A selected source cannot replace a same-name Host namespace. Compose shared
+source/effect facades under an explicit identity contract. This API accepts source
+bytes only: it neither reads `.fipei` interfaces nor admits a checked program on a
+different Host profile. Current authority and liveness remain the driver's checks.
