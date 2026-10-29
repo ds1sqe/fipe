@@ -53,7 +53,7 @@ validate: Ord a => Vec<a> -> Natural -> Result<Natural, Error> = items work => {
 }
 pub push: Ord a => (heap: Heap<a>) -> (value: a) -> Result<Heap<a>, Error> = heap value => {
     n = len heap.items
-    if n >= heap.limits.entries { Err EntryLimit } else if heap.limits.work < 1 { Err WorkLimit } else if value != value { Err InvalidKey } else if heap.limits.work < 2 { Err WorkLimit } else if value.cmp value != Equal { Err InvalidOrder } else if heap.limits.work - 2 < n { Err WorkLimit } else {
+    if n >= heap.limits.entries { Err EntryLimit } else if heap.limits.work < 1 { Err WorkLimit } else if value != value { Err InvalidKey } else if heap.limits.work < 2 { Err WorkLimit } else if (value.cmp value) != Equal { Err InvalidOrder } else if heap.limits.work - 2 < n { Err WorkLimit } else {
         state = heap.items | fold (Ok ([], False, heap.limits.work - 2 - n)) (state resident => state | {
             Err e => Err e,
             Ok (items, inserted, work) => {

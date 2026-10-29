@@ -19,10 +19,10 @@ fn assert_true(entry: &str) {
 fn profiles_and_smoke() {
     assert_eq!(files(false).len(), 7);
     assert_eq!(files(true).len(), 9);
-    assert_true("d: dict.Dict<Integer, String> = dict.empty (limits.Limits 3 1000)\n(dict.get d 1) == Ok Nothing");
-    assert_true("q: queue.Queue<Integer> = queue.empty (limits.Limits 3 1000)\n(queue.peek q) == Ok Nothing");
-    assert_true("h: heap.Heap<Integer> = heap.empty (limits.Limits 3 1000)\n(heap.peek h) == Ok Nothing");
-    assert_true("s: set.Set<Integer> = set.empty (limits.Limits 3 1000)\n(set.contains s 1) == Ok False");
+    assert_true("d: dict.Dict<Integer, String> = dict.empty (limits.Limits 3 1000)\n(dict.get d 1) == (Ok Nothing)");
+    assert_true("q: queue.Queue<Integer> = queue.empty (limits.Limits 3 1000)\n(queue.peek q) == (Ok Nothing)");
+    assert_true("h: heap.Heap<Integer> = heap.empty (limits.Limits 3 1000)\n(heap.peek h) == (Ok Nothing)");
+    assert_true("s: set.Set<Integer> = set.empty (limits.Limits 3 1000)\n(set.contains s 1) == (Ok False)");
 }
 
 const HELPERS: &str = "\nunwrap: Result<a, limits.Error> -> a = result => result | { Ok value => value, Err _ => fault \"unexpected refusal\" }\n";
@@ -62,7 +62,7 @@ keys = unwrap (dict.keys b)
     check(r#"
 e: dict.Dict<F64, String> = dict.empty (limits.Limits 1 1000)
 d = unwrap (dict.insert e -0.0 "zero")
-(dict.get d 0.0) == Ok (Just "zero")
+(dict.get d 0.0) == (Ok (Just "zero"))
 "#);
 }
 
@@ -70,10 +70,10 @@ d = unwrap (dict.insert e -0.0 "zero")
 fn equality_refusals_preserve_aliases() {
     for eq in ["False", "self.n <= other.n", "self.n == other.n || self.n == 2 || other.n == 2"] {
         let body = if eq == "False" {
-            r#"(dict.insert e (Key 1) 1) | { Err limits.InvalidKey => (dict.entries e) == Ok [], _ => False }"#
+            r#"(dict.insert e (Key 1) 1) | { Err limits.InvalidKey => (dict.entries e) == (Ok []), _ => False }"#
         } else if eq.contains("<=") {
             r#"a = unwrap (dict.insert e (Key 1) 1)
-(dict.insert a (Key 3) 3) | { Err limits.InvalidKey => (dict.values a) == Ok [1], _ => False }"#
+(dict.insert a (Key 3) 3) | { Err limits.InvalidKey => (dict.values a) == (Ok [1]), _ => False }"#
         } else {
             r#"a = unwrap (dict.insert e (Key 1) 1)
 b = unwrap (dict.insert a (Key 3) 3)
@@ -137,23 +137,23 @@ e: dict.Dict<Integer, Integer> = dict.empty (limits.Limits 0 0)
 "#);
     check(r#"
 e: dict.Dict<Integer, Integer> = dict.empty (limits.Limits 0 1)
-(dict.insert e 1 1) | { Err limits.EntryLimit => (dict.get e 1) == Ok Nothing, _ => False }
+(dict.insert e 1 1) | { Err limits.EntryLimit => (dict.get e 1) == (Ok Nothing), _ => False }
 "#);
     for work in [2, 3] {
         let expected = if work == 3 { "Ok _" } else { "Err limits.WorkLimit" };
-        check(&format!("e: dict.Dict<Integer, Integer> = dict.empty (limits.Limits 1 {work})\n(dict.insert e 1 1) | {{ {expected} => (dict.entries e) == Ok [], _ => False }}"));
+        check(&format!("e: dict.Dict<Integer, Integer> = dict.empty (limits.Limits 1 {work})\n(dict.insert e 1 1) | {{ {expected} => (dict.entries e) == (Ok []), _ => False }}"));
     }
     for work in [3, 4] {
-        let expected = if work == 4 { "Ok True" } else { "Err limits.WorkLimit" };
+        let expected = if work == 4 { "(Ok True)" } else { "(Err limits.WorkLimit)" };
         check(&format!("e: dict.Dict<Integer, Integer> = dict.empty (limits.Limits 1 {work})\na = unwrap (dict.insert e 1 1)\n(dict.contains a 1) == {expected}"));
     }
     for work in [1, 2] {
         let expected = if work == 2 { "Ok _" } else { "Err limits.WorkLimit" };
-        check(&format!("e: queue.Queue<Integer> = queue.empty (limits.Limits 1 {work})\n(queue.push e 1) | {{ {expected} => (queue.peek e) == Ok Nothing, _ => False }}"));
+        check(&format!("e: queue.Queue<Integer> = queue.empty (limits.Limits 1 {work})\n(queue.push e 1) | {{ {expected} => (queue.peek e) == (Ok Nothing), _ => False }}"));
     }
     for work in [9, 10] {
         let expected = if work == 10 { "Ok _" } else { "Err limits.WorkLimit" };
-        check(&format!("e: heap.Heap<Integer> = heap.empty (limits.Limits 1 {work})\n(heap.push e 1) | {{ {expected} => (heap.peek e) == Ok Nothing, _ => False }}"));
+        check(&format!("e: heap.Heap<Integer> = heap.empty (limits.Limits 1 {work})\n(heap.push e 1) | {{ {expected} => (heap.peek e) == (Ok Nothing), _ => False }}"));
     }
     check(r#"
 e: queue.Queue<Integer> = queue.empty (limits.Limits 0 0)
@@ -193,7 +193,7 @@ use std.ds.dict.Dict as Direct
 use std.ds as facade
 use std.ds.dict.empty as create
 pass: Direct<Integer, String> -> facade.dict.Dict<Integer, String> = x => x
-(dict.entries (pass (create (limits.Limits 0 0)))) == Ok []
+(dict.entries (pass (create (limits.Limits 0 0)))) == (Ok [])
 "#);
 }
 
@@ -225,7 +225,7 @@ reinserted = unwrap (dict.insert (unwrap (dict.remove removed "empty")) "empty" 
 #[test]
 fn injected_nonreflexive_float_and_comparator_fault() {
     for ty in ["F64", "F64 * Integer"] {
-        let source = format!("use std.ds.[dict, limits]\nf: {ty} -> Bool = key => {{\n d: dict.Dict<{ty}, Integer> = dict.empty (limits.Limits 1 100)\n (dict.insert d key 1) | {{ Err limits.InvalidKey => (dict.entries d) == Ok [], _ => False }}\n}}\nf");
+        let source = format!("use std.ds.[dict, limits]\nf: {ty} -> Bool = key => {{\n d: dict.Dict<{ty}, Integer> = dict.empty (limits.Limits 1 100)\n (dict.insert d key 1) | {{ Err limits.InvalidKey => (dict.entries d) == (Ok []), _ => False }}\n}}\nf");
         let module = parse(lex(&source)).unwrap();
         let unit = check::check(&module, &Declarations::new(), &files(false), check::Options::default()).unwrap();
         let input = if ty == "F64" { Value::F64(f64::NAN) } else { Value::Tuple(vec![Value::F64(f64::NAN), Value::Int(1)].into()) };
@@ -285,7 +285,7 @@ fn deliberately_effectful_comparison_keeps_producer_request() {
     let mut declarations = Declarations::new();
     declarations.module("producer", "pub compare: Integer -> Integer -> Bool").unwrap();
     let modules = library::prepare(ds::SOURCES, &["std"], &declarations, Limits { modules: 7, source_bytes: 131072 }).unwrap();
-    let source = "use producer\nuse std.ds.[dict, limits]\ntype Key { n: Integer }\nimpl Key: Eq { eq = other self => producer.compare self.n other.n }\ne: dict.Dict<Key, Integer> = dict.empty (limits.Limits 1 100)\n(dict.insert e (Key 7) 1) | { Ok _ => (dict.entries e) == Ok [], _ => False }";
+    let source = "use producer\nuse std.ds.[dict, limits]\ntype Key { n: Integer }\nimpl Key: Eq { eq = other self => producer.compare self.n other.n }\ne: dict.Dict<Key, Integer> = dict.empty (limits.Limits 1 100)\n(dict.insert e (Key 7) 1) | { Ok _ => (dict.entries e) == (Ok []), _ => False }";
     let module = parse(lex(source)).unwrap();
     let unit = check::check(&module, &declarations, &modules, check::Options::default()).unwrap();
     let program = compile::compile(&unit);

@@ -1,73 +1,161 @@
 ## Insertion-ordered immutable dictionaries. Keys require stable lawful Eq.
 use ds_limits.[Limits, Error, InvalidKey, EntryLimit, WorkLimit]
-pub type Dict<K, V> { items: Vec<K * V>, limits: Limits }
-pub empty: (limits: Limits) -> Dict<k, v> = limits => Dict [] limits
+pub type Dict<K, V> {
+    items:  Vec<K * V>,
+    limits:     Limits
+}
+pub empty:
+    (limits: Limits) ->                                                                 Dict<k, v> =
+    limits =>
+    Dict [] limits
 
 # Precharge every outer fold visit; comparisons are charged immediately before use.
 scan: Eq k => Vec<k * v> -> k -> Natural -> Result<Maybe<Natural> * Natural, Error> = items key work => {
-    if work < 1 { Err WorkLimit } else if key != key { Err InvalidKey } else {
+    if work < 1 {
+        Err WorkLimit
+    } else if key != key {
+        Err InvalidKey
+    } else {
         n = len items
-        if work - 1 < n { Err WorkLimit } else {
-            state = items | fold (Ok (Nothing, 0, work - 1 - n)) (state (stored, _) => state | {
-                Err e => Err e,
-                Ok (found, index, left) => {
-                    if left < 2 { Err WorkLimit } else {
-                        forward = stored == key
-                        backward = key == stored
-                        if forward != backward { Err InvalidKey } else if forward {
-                            found | { Just _ => Err InvalidKey, Nothing => Ok (Just index, index + 1, left - 2) }
-                        } else { Ok (found, index + 1, left - 2) }
-                    }
-                }
-            })
-            state | { Err e => Err e, Ok (found, _, left) => Ok (found, left) }
+        if work - 1 < n {
+            Err WorkLimit
+        } else {
+            state = items
+                        | fold (Ok (Nothing, 0, work - 1 - n)) (state (stored, _) =>
+                    state
+                        | {
+                        Err e =>
+                            Err e,
+                        Ok (found, index, left) => {
+                            if left < 2 {
+                                Err WorkLimit
+                            } else {
+                                forward = stored == key
+                                backward = key == stored
+                                if forward != backward {
+                                    Err InvalidKey
+                                } else if forward {
+                                    found
+                                        | { Just _ =>
+                                            Err InvalidKey, Nothing =>
+                                            Ok (Just index, index + 1, left - 2) }
+                                } else {
+                                    Ok (found, index + 1, left - 2)
+                                }
+                            }
+                        }
+                    })
+            state
+                | { Err e =>
+                    Err e, Ok (found, _, left) =>
+                    Ok (found, left) }
         }
     }
 }
 
 pub get: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Maybe<v>, Error> = dict key => {
-    scan dict.items key dict.limits.work | {
-        Err e => Err e,
-        Ok (Nothing, _) => Ok Nothing,
-        Ok (Just index, left) => if left < 1 { Err WorkLimit } else {
-            nth index dict.items | { Just (_, value) => Ok (Just value), _ => Ok Nothing }
-        }
+    scan dict.items key dict.limits.work
+        | {
+        Err e =>
+            Err e,
+        Ok (Nothing, _) =>
+            Ok Nothing,
+        Ok (Just index, left) =>
+            if left < 1 {
+                Err WorkLimit
+            } else {
+                nth index dict.items
+                    | { Just (_, value) =>
+                        Ok (Just value), _ =>
+                        Ok Nothing }
+            }
     }
 }
 pub contains: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Bool, Error> = dict key => {
-    scan dict.items key dict.limits.work | { Err e => Err e, Ok (found, _) => Ok (found | { Nothing => False, _ => True }) }
+    scan dict.items key dict.limits.work
+        | { Err e =>
+            Err e, Ok (found, _) =>
+            Ok (found
+                    | { Nothing =>
+                        False, _ =>
+                        True }) }
 }
 pub insert: Eq k => (dict: Dict<k, v>) -> (key: k) -> (value: v) -> Result<Dict<k, v>, Error> = dict key value => {
-    scan dict.items key dict.limits.work | {
-        Err e => Err e,
+    scan dict.items key dict.limits.work
+        | {
+        Err e =>
+            Err e,
         Ok (found, left) => {
             n = len dict.items
-            found | {
-                Nothing => if n >= dict.limits.entries { Err EntryLimit } else if left < n + 2 { Err WorkLimit } else { Ok (Dict (dict.items ++ [(key, value)]) dict.limits) },
-                Just index => if left < 4 * n { Err WorkLimit } else {
-                    items = enumerate dict.items | map ((i, pair) => if i == index { pair | (k, _) => (k, value) } else { pair })
-                    Ok (Dict items dict.limits)
-                }
+            found
+                | {
+                Nothing =>
+                    if n >= dict.limits.entries {
+                        Err EntryLimit
+                    } else if left < n + 2 {
+                        Err WorkLimit
+                    } else {
+                        Ok (Dict (dict.items ++ [(key, value)]) dict.limits)
+                    },
+                Just index =>
+                    if left < 4 * n {
+                        Err WorkLimit
+                    } else {
+                        items = enumerate dict.items
+                                    | map ((i, pair) =>
+                                if i == index {
+                                    pair
+                                        | (k, _) =>
+                                        (k, value)
+                                } else {
+                                    pair
+                                })
+                        Ok (Dict items dict.limits)
+                    }
             }
         }
     }
 }
 pub remove: Eq k => (dict: Dict<k, v>) -> (key: k) -> Result<Dict<k, v>, Error> = dict key => {
-    scan dict.items key dict.limits.work | {
-        Err e => Err e,
-        Ok (Nothing, _) => Ok dict,
+    scan dict.items key dict.limits.work
+        | {
+        Err e =>
+            Err e,
+        Ok (Nothing, _) =>
+            Ok dict,
         Ok (Just index, left) => {
             n = len dict.items
-            if left < index + n + 2 * (n - 1) { Err WorkLimit } else {
+            if left < index + n + 2 * (n - 1) {
+                Err WorkLimit
+            } else {
                 Ok (Dict ((take index dict.items) ++ (drop (index + 1) dict.items)) dict.limits)
             }
         }
     }
 }
-pub keys: (dict: Dict<k, v>) -> Result<Vec<k>, Error> = dict => {
-    if dict.limits.work < 2 * (len dict.items) { Err WorkLimit } else { Ok (dict.items | map ((key, _) => key)) }
+pub keys:
+    (dict: Dict<k, v>) ->                                                    Result<Vec<k>, Error> =
+    dict => {
+    if dict.limits.work < 2 * (len dict.items) {
+        Err WorkLimit
+    } else {
+        Ok (dict.items
+                | map ((key, _) =>
+                    key))
+    }
 }
-pub values: (dict: Dict<k, v>) -> Result<Vec<v>, Error> = dict => {
-    if dict.limits.work < 2 * (len dict.items) { Err WorkLimit } else { Ok (dict.items | map ((_, value) => value)) }
+pub values:
+    (dict: Dict<k, v>) ->                                                    Result<Vec<v>, Error> =
+    dict => {
+    if dict.limits.work < 2 * (len dict.items) {
+        Err WorkLimit
+    } else {
+        Ok (dict.items
+                | map ((_, value) =>
+                    value))
+    }
 }
-pub entries: (dict: Dict<k, v>) -> Result<Vec<k * v>, Error> = dict => Ok dict.items
+pub entries:
+    (dict: Dict<k, v>) ->                                                Result<Vec<k * v>, Error> =
+    dict =>
+    Ok dict.items

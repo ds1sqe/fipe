@@ -1,17 +1,48 @@
 ## Immutable bounded FIFO over canonical Vec.
 use ds_limits.[Limits, Error, InvalidKey, InvalidOrder, EntryLimit, WorkLimit]
-pub type Queue<T> { items: Vec<T>, limits: Limits }
-pub empty: (limits: Limits) -> Queue<a> = limits => Queue [] limits
-pub peek: (queue: Queue<a>) -> Result<Maybe<a>, Error> = queue => {
-    if (len queue.items) == 0 { Ok Nothing } else if queue.limits.work < 1 { Err WorkLimit } else { Ok (first queue.items) }
+pub type Queue<T> {
+    items:  Vec<T>,
+    limits: Limits
 }
-pub pop: (queue: Queue<a>) -> Result<Maybe<a * Queue<a>>, Error> = queue => {
-    n = len queue.items
-    if n == 0 { Ok Nothing } else if queue.limits.work < 2 * n { Err WorkLimit } else {
-        first queue.items | { Nothing => Ok Nothing, Just value => Ok (Just (value, Queue (drop 1 queue.items) queue.limits)) }
+pub empty:
+    (limits: Limits) ->                                                                   Queue<a> =
+    limits =>
+    Queue [] limits
+pub peek:
+    (queue: Queue<a>) ->                                                   Result<Maybe<a>, Error> =
+    queue => {
+    if (len queue.items) == 0 {
+        Ok Nothing
+    } else if queue.limits.work < 1 {
+        Err WorkLimit
+    } else {
+        Ok (first queue.items)
     }
 }
-pub push: (queue: Queue<a>) -> (value: a) -> Result<Queue<a>, Error> = queue value => {
+pub pop:
+    (queue: Queue<a>) ->                                        Result<Maybe<a * Queue<a>>, Error> =
+    queue => {
     n = len queue.items
-    if n >= queue.limits.entries { Err EntryLimit } else if queue.limits.work < n + 2 { Err WorkLimit } else { Ok (Queue (queue.items ++ [value]) queue.limits) }
+    if n == 0 {
+        Ok Nothing
+    } else if queue.limits.work < 2 * n {
+        Err WorkLimit
+    } else {
+        first queue.items
+            | { Nothing =>
+                Ok Nothing, Just value =>
+                Ok (Just (value, Queue (drop 1 queue.items) queue.limits)) }
+    }
+}
+pub push:
+    (queue: Queue<a>) ->                   (value: a) ->                   Result<Queue<a>, Error> =
+    queue                                  value => {
+    n = len queue.items
+    if n >= queue.limits.entries {
+        Err EntryLimit
+    } else if queue.limits.work < n + 2 {
+        Err WorkLimit
+    } else {
+        Ok (Queue (queue.items ++ [value]) queue.limits)
+    }
 }
