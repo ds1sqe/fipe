@@ -25,10 +25,15 @@ impl Harness {
                         .iter()
                         .find(|source| source.name == stem)
                         .unwrap_or_else(|| panic!("unbundled source {stem}"));
-                    outcome = session.reply(Reply::File(Some(source.text.into())));
+                    outcome =
+                        session.reply(Reply::File(Some(source.text.into())));
                 }
                 Outcome::Done(report) => {
-                    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+                    assert!(
+                        report.diagnostics.is_empty(),
+                        "{:?}",
+                        report.diagnostics
+                    );
                     break;
                 }
                 other => panic!("checking must not call a Host: {other:?}"),
@@ -48,15 +53,23 @@ impl Harness {
             body.push_str(&format!("{{ input = nth {index} inputs | {{ Just text => text, _ => fault \"missing fixture input\" }}\n{check}\n}},\n"));
         }
         body.push_str("]\nchecks | fold True (passed check => if check { passed } else { False })");
-        let inputs = Value::seq(cases.iter().map(|(input, _)| Value::text(input)).collect());
+        let inputs = Value::seq(
+            cases.iter().map(|(input, _)| Value::text(input)).collect(),
+        );
         let (value, _) = self.run_input(inputs, "Vec<String>", &body);
         assert!(
             matches!(value, Value::Record(record) if record.constructor == 0),
             "batched codec oracle mismatch: {cases:?}"
         );
     }
-    fn run_input(&mut self, input: Value, input_type: &str, body: &str) -> (Value, u64) {
-        let body = body.replace("type Counter: Eq { label: String, count: Integer }", "");
+    fn run_input(
+        &mut self,
+        input: Value,
+        input_type: &str,
+        body: &str,
+    ) -> (Value, u64) {
+        let body = body
+            .replace("type Counter: Eq { label: String, count: Integer }", "");
         let source = format!("type Counter: Eq {{ label: String, count: Integer }}\ntype OperationError: Eq {{ Decoding(error: yaml.DecodeError), Encoding(error: yaml.EncodeError) }}\ncase: {input_type} -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad YAML fixture\" }}\np = yaml.ParseLimits 65536 64 4096 65536 10000000\ne = yaml.EncodeLimits 65536 64 4096 65536 10000000\ni = yaml.IntegerLimits 512 10000000\n{body}\n}}\ncase");
         let Outcome::Done(report) = self.session.query(&source) else {
             panic!("query requested effects");
@@ -78,7 +91,8 @@ impl Harness {
                 .meanings
                 .iter()
                 .position(|meaning| {
-                    meaning.label == "Bool" && Some(meaning.namespace) == tables.prelude_namespace
+                    meaning.label == "Bool"
+                        && Some(meaning.namespace) == tables.prelude_namespace
                 })
                 .unwrap()
         };
@@ -127,7 +141,9 @@ impl Harness {
                 Outcome::Done(Ok(Value::Text(text))) => {
                     assert_eq!(text.as_str(), *expected, "input {input:?}")
                 }
-                other => panic!("input {input:?}: expected pure text result, got {other:?}"),
+                other => panic!(
+                    "input {input:?}: expected pure text result, got {other:?}"
+                ),
             }
         }
     }
@@ -154,7 +170,9 @@ fn yaml_block_flow_and_core_numbers() {
     ] {
         h.yes(
             text,
-            &format!("v = must (yaml.parse p input)\n(yaml.integer i v) == (Ok {n})"),
+            &format!(
+                "v = must (yaml.parse p input)\n(yaml.integer i v) == (Ok {n})"
+            ),
         );
     }
     h.parse_reason("a: &x [*x]", "UnsupportedAnchor");
