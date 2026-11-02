@@ -129,10 +129,18 @@ pub(crate) fn compile(
     meter: Rc<RunMeter>,
 ) -> Result<Compiled, RunBound> {
     let tables = unit.tables();
-    let mut lowering = Lowering::new(&tables, super::stored(&tables, false, Some(&meter))?, Some(meter))?;
+    let mut lowering = Lowering::new(
+        &tables,
+        super::stored(&tables, false, Some(&meter))?,
+        Some(meter),
+    )?;
     let main = lowering.main(&unit.main)?;
     let inits = (0..tables.modules.len())
-        .map(|module| lowering.lines(&tables.modules[module].lines).map(|body| (module, body)))
+        .map(|module| {
+            lowering
+                .lines(&tables.modules[module].lines)
+                .map(|body| (module, body))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let program = lowering.program(unit, inits, main)?;
     finish(program, &mut lowering)
@@ -143,32 +151,38 @@ pub(super) fn finish(
     lowering: &mut Lowering<'_>,
 ) -> Result<Compiled, RunBound> {
     let shapes = (|| -> Result<_, RunBound> {
-    let mut shapes = Vec::new();
-    if let Some(recorded) = lowering.admission_shapes.take() {
-        let meter = lowering
-            .admission_meter
-            .as_ref()
-            .expect("checked collector meter");
-        meter.edges(recorded.len())?;
-        for (index, shape) in recorded.into_iter().enumerate() {
-            meter.nodes(1)?;
-            let body = &program.bodies[index];
-            meter.work(u64::try_from(body.blocks.len()).unwrap_or(u64::MAX))?;
-            for block in &body.blocks {
+        let mut shapes = Vec::new();
+        if let Some(recorded) = lowering.admission_shapes.take() {
+            let meter = lowering
+                .admission_meter
+                .as_ref()
+                .expect("checked collector meter");
+            meter.edges(recorded.len())?;
+            for (index, shape) in recorded.into_iter().enumerate() {
+                meter.nodes(1)?;
+                let body = &program.bodies[index];
                 meter.work(
-                    u64::try_from(block.statements.len()).unwrap_or(u64::MAX),
+                    u64::try_from(body.blocks.len()).unwrap_or(u64::MAX),
                 )?;
+                for block in &body.blocks {
+                    meter.work(
+                        u64::try_from(block.statements.len())
+                            .unwrap_or(u64::MAX),
+                    )?;
+                }
+                let mut shape = shape.expect("every reserved body completed");
+                shape.complete(body, program.receiver_contexts[index].as_ref());
+                shapes.push(Rc::new(shape));
             }
-            let mut shape = shape.expect("every reserved body completed");
-            shape.complete(body, program.receiver_contexts[index].as_ref());
-            shapes.push(Rc::new(shape));
         }
-    }
-    Ok(shapes)
+        Ok(shapes)
     })();
     match shapes {
         Ok(shapes) => Ok(Compiled { program, shapes }),
-        Err(bound) => { drain_bodies(&mut program.bodies); Err(bound) }
+        Err(bound) => {
+            drain_bodies(&mut program.bodies);
+            Err(bound)
+        }
     }
 }
 
@@ -177,7 +191,9 @@ pub(crate) enum EvaluationError {
     Limit(RunBound),
 }
 impl From<RunBound> for EvaluationError {
-    fn from(bound: RunBound) -> Self { Self::Limit(bound) }
+    fn from(bound: RunBound) -> Self {
+        Self::Limit(bound)
+    }
 }
 pub(crate) fn evaluation(
     unit: &ir::Unit,
@@ -236,7 +252,9 @@ impl super::builder::Builder<'_, '_> {
         else {
             return Ok(());
         };
-        meter.work(u64::try_from(self.call_parameters.len()).unwrap_or(u64::MAX))?;
+        meter.work(
+            u64::try_from(self.call_parameters.len()).unwrap_or(u64::MAX),
+        )?;
         if self
             .call_parameters
             .iter()
@@ -373,35 +391,73 @@ mod lowering_quota_tests {
         }
     }
     #[test]
-    fn long_original_arm_list_uses_bounded_decision_work_instead_of_rust_recursion() {
-        let mut source = alloc::string::String::from("f: Integer -> Integer = { ");
-        for n in 0..512 { source.push_str(&alloc::format!("{n} => {n}, ")); }
+    fn long_original_arm_list_uses_bounded_decision_work_instead_of_rust_recursion(
+    ) {
+        let mut source =
+            alloc::string::String::from("f: Integer -> Integer = { ");
+        for n in 0..512 {
+            source.push_str(&alloc::format!("{n} => {n}, "));
+        }
         source.push_str("_ => 999 }\nf 511");
         let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
-        let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
-        let compiled = compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let unit = crate::check::check(
+            &module,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let compiled =
+            compile(&unit, Rc::new(RunMeter::new(RunLimits::default())))
+                .unwrap();
         let mut machine = Machine::new(None);
-        let Outcome::Done(Ok(crate::value::Value::Int(511))) = machine.run(&compiled.program) else { panic!("last original arm must execute") };
-        let limited = Rc::new(RunMeter::new(RunLimits { work: 50_000, ..RunLimits::default() }));
-        assert!(matches!(compile(&unit, Rc::clone(&limited)), Err(RunBound::Work)));
+        let Outcome::Done(Ok(crate::value::Value::Int(511))) =
+            machine.run(&compiled.program)
+        else {
+            panic!("last original arm must execute")
+        };
+        let limited = Rc::new(RunMeter::new(RunLimits {
+            work: 50_000,
+            ..RunLimits::default()
+        }));
+        assert!(matches!(
+            compile(&unit, Rc::clone(&limited)),
+            Err(RunBound::Work)
+        ));
         assert_eq!(limited.exhausted(), Some(RunBound::Work));
     }
 
     #[test]
     fn deep_mir_cleanup_drains_one_subtree_without_recursive_drop() {
         let module = crate::parse::parse(crate::lex::lex("1")).unwrap();
-        let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
-        let mut compiled = compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let unit = crate::check::check(
+            &module,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let mut compiled =
+            compile(&unit, Rc::new(RunMeter::new(RunLimits::default())))
+                .unwrap();
         // Cleanup stress only; this modified MIR is never published or run.
         let mut ty = ir::Type::Unit;
-        for _ in 0..20_000 { ty = ir::Type::Not(Box::new(ty)); }
+        for _ in 0..20_000 {
+            ty = ir::Type::Not(Box::new(ty));
+        }
         compiled.program.bodies[0].locals[0].ty = ty;
         drain_bodies(&mut compiled.program.bodies);
-        assert!(compiled.program.bodies.iter().flat_map(|body| &body.locals).all(|local| matches!(local.ty, ir::Type::Unit)));
+        assert!(compiled
+            .program
+            .bodies
+            .iter()
+            .flat_map(|body| &body.locals)
+            .all(|local| matches!(local.ty, ir::Type::Unit)));
     }
 
     #[test]
-    fn original_patterns_outcomes_and_literals_keep_output_fuel_and_exact_quotas() {
+    fn original_patterns_outcomes_and_literals_keep_output_fuel_and_exact_quotas(
+    ) {
         let mut sources = alloc::vec![
             alloc::string::String::from("f: (Integer * String) -> Integer = { (n, _) => n }\nf (7, \"x\")"),
             alloc::string::String::from("type Point { x: Integer, y: Integer }\nf: Point -> Integer = { Point { x, .. } => x }\nf (Point 1 2)"),
@@ -417,28 +473,81 @@ mod lowering_quota_tests {
         let known = ["7", "1", "(3, 0, 1)", "(4, 0)", "Ok 16"];
         for (index, source) in sources.drain(..).enumerate() {
             let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
-            let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
+            let unit = crate::check::check(
+                &module,
+                &declarations,
+                &[],
+                crate::check::Options::default(),
+            )
+            .unwrap();
             let legacy = crate::compile::compile(&unit);
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
             let compiled = compile(&unit, Rc::clone(&meter)).unwrap();
             let mut ordinary = Machine::new(None);
-            let Outcome::Done(Ok(expected)) = ordinary.run(&legacy) else { panic!("original pure source must finish") };
+            let Outcome::Done(Ok(expected)) = ordinary.run(&legacy) else {
+                panic!("original pure source must finish")
+            };
             let mut checked = Machine::new(None);
-            let Outcome::Done(Ok(actual)) = checked.run(&compiled.program) else { panic!("same compiled pure source must finish") };
-            let actual = crate::value::structural::show(&actual, &compiled.program.tables.borrow());
-            assert_eq!(actual, crate::value::structural::show(&expected, &legacy.tables.borrow()));
-            if let Some(expected) = known.get(index) { assert_eq!(actual, *expected); }
+            let Outcome::Done(Ok(actual)) = checked.run(&compiled.program)
+            else {
+                panic!("same compiled pure source must finish")
+            };
+            let actual = crate::value::structural::show(
+                &actual,
+                &compiled.program.tables.borrow(),
+            );
+            assert_eq!(
+                actual,
+                crate::value::structural::show(
+                    &expected,
+                    &legacy.tables.borrow()
+                )
+            );
+            if let Some(expected) = known.get(index) {
+                assert_eq!(actual, *expected);
+            }
             assert_eq!(ordinary.charged(), checked.charged());
             let exact = meter.charges();
-            let limits = RunLimits { nodes: exact.nodes, edges: exact.edges, members: exact.members, work: exact.work };
+            let limits = RunLimits {
+                nodes: exact.nodes,
+                edges: exact.edges,
+                members: exact.members,
+                work: exact.work,
+            };
             assert!(compile(&unit, Rc::new(RunMeter::new(limits))).is_ok());
             for (limits, bound) in [
-                (RunLimits { nodes: 0, ..RunLimits::default() }, RunBound::Nodes),
-                (RunLimits { nodes: exact.nodes - 1, ..RunLimits::default() }, RunBound::Nodes),
-                (RunLimits { edges: exact.edges - 1, ..RunLimits::default() }, RunBound::Edges),
-                (RunLimits { work: exact.work - 1, ..RunLimits::default() }, RunBound::Work),
+                (
+                    RunLimits {
+                        nodes: 0,
+                        ..RunLimits::default()
+                    },
+                    RunBound::Nodes,
+                ),
+                (
+                    RunLimits {
+                        nodes: exact.nodes - 1,
+                        ..RunLimits::default()
+                    },
+                    RunBound::Nodes,
+                ),
+                (
+                    RunLimits {
+                        edges: exact.edges - 1,
+                        ..RunLimits::default()
+                    },
+                    RunBound::Edges,
+                ),
+                (
+                    RunLimits {
+                        work: exact.work - 1,
+                        ..RunLimits::default()
+                    },
+                    RunBound::Work,
+                ),
             ] {
-                assert!(matches!(compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound));
+                assert!(
+                    matches!(compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound)
+                );
             }
         }
     }
@@ -446,45 +555,91 @@ mod lowering_quota_tests {
 
 pub(crate) fn drain_bodies(bodies: &mut [mir::Body]) {
     for body in bodies {
-        for local in &mut body.locals { drain_type(&mut local.ty); }
+        for local in &mut body.locals {
+            drain_type(&mut local.ty);
+        }
         for block in &mut body.blocks {
-            for statement in &mut block.statements { drain_statement(statement); }
+            for statement in &mut block.statements {
+                drain_statement(statement);
+            }
             drain_terminator(&mut block.terminator);
         }
     }
 }
-pub(super) fn drain_type(ty: &mut ir::Type) { drop(Forest(alloc::vec![core::mem::replace(ty, ir::Type::Unit)])); }
-fn drain_predicate(predicate: &mut ir::Predicate) { drop(crate::value::resource::Predicates(alloc::vec![core::mem::replace(predicate, ir::Predicate::All(Vec::new()))])); }
+pub(super) fn drain_type(ty: &mut ir::Type) {
+    drop(Forest(alloc::vec![core::mem::replace(ty, ir::Type::Unit)]));
+}
+fn drain_predicate(predicate: &mut ir::Predicate) {
+    drop(crate::value::resource::Predicates(alloc::vec![
+        core::mem::replace(predicate, ir::Predicate::All(Vec::new()))
+    ]));
+}
 pub(super) fn drain_statement(statement: &mut mir::Statement) {
-    if let mir::Statement::Assign(_, value) = statement { drain_rvalue(value); }
+    if let mir::Statement::Assign(_, value) = statement {
+        drain_rvalue(value);
+    }
 }
 pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
-        match value {
-            mir::Rvalue::Closure { meanings, .. } => drop(Forest(core::mem::take(meanings))),
-            mir::Rvalue::Cast { from, to, .. } => { drain_type(from); drain_type(to); }
-            mir::Rvalue::Pack { tag, .. } => drain_type(tag),
-            mir::Rvalue::Convert { predicate, .. } => drain_predicate(predicate),
-            mir::Rvalue::Use(_) | mir::Rvalue::Admit { .. } | mir::Rvalue::Construct { .. } | mir::Rvalue::Tuple(_) | mir::Rvalue::Array(_) | mir::Rvalue::Repeat { .. } | mir::Rvalue::Field(_, _) | mir::Rvalue::Length(_) | mir::Rvalue::Wrap { .. } | mir::Rvalue::Native { .. } => {}
+    match value {
+        mir::Rvalue::Closure { meanings, .. } => {
+            drop(Forest(core::mem::take(meanings)))
         }
+        mir::Rvalue::Cast { from, to, .. } => {
+            drain_type(from);
+            drain_type(to);
+        }
+        mir::Rvalue::Pack { tag, .. } => drain_type(tag),
+        mir::Rvalue::Convert { predicate, .. } => drain_predicate(predicate),
+        mir::Rvalue::Use(_)
+        | mir::Rvalue::Admit { .. }
+        | mir::Rvalue::Construct { .. }
+        | mir::Rvalue::Tuple(_)
+        | mir::Rvalue::Array(_)
+        | mir::Rvalue::Repeat { .. }
+        | mir::Rvalue::Field(_, _)
+        | mir::Rvalue::Length(_)
+        | mir::Rvalue::Wrap { .. }
+        | mir::Rvalue::Native { .. } => {}
+    }
 }
 pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
     match terminator {
         mir::Terminator::Test { predicate, .. } => drain_predicate(predicate),
-        mir::Terminator::Call { callee, meanings, .. } => {
+        mir::Terminator::Call {
+            callee, meanings, ..
+        } => {
             match callee {
-                mir::Callee::Derived { ty, .. } | mir::Callee::Dispatch { witness: mir::Witness::Meaning(ty), .. } => drain_type(ty),
-                mir::Callee::Body(_) | mir::Callee::Native(_) | mir::Callee::Host(_) | mir::Callee::Value(_) | mir::Callee::Dispatch { .. } => {}
+                mir::Callee::Derived { ty, .. }
+                | mir::Callee::Dispatch {
+                    witness: mir::Witness::Meaning(ty),
+                    ..
+                } => drain_type(ty),
+                mir::Callee::Body(_)
+                | mir::Callee::Native(_)
+                | mir::Callee::Host(_)
+                | mir::Callee::Value(_)
+                | mir::Callee::Dispatch { .. } => {}
             }
             drop(Forest(core::mem::take(meanings)));
         }
-        mir::Terminator::Goto(_) | mir::Terminator::Switch { .. } | mir::Terminator::Return | mir::Terminator::Unreachable => {}
+        mir::Terminator::Goto(_)
+        | mir::Terminator::Switch { .. }
+        | mir::Terminator::Return
+        | mir::Terminator::Unreachable => {}
     }
 }
 pub(super) fn drain_records(records: &mut [crate::admission::BodyRecord]) {
     for record in records {
-        if let crate::admission::Operation::SelectedRow { receiver, bindings, .. } = &mut record.operation {
+        if let crate::admission::Operation::SelectedRow {
+            receiver,
+            bindings,
+            ..
+        } = &mut record.operation
+        {
             drain_type(receiver);
-            for (_, mut ty) in bindings.drain(..) { drain_type(&mut ty); }
+            for (_, mut ty) in bindings.drain(..) {
+                drain_type(&mut ty);
+            }
         }
     }
 }

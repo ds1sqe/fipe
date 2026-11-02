@@ -28,45 +28,58 @@ impl Builder<'_, '_> {
         dest: Option<usize>,
     ) -> super::Lowered<Option<Operand>> {
         Ok({
-        let tables = self.tables();
-        let ty = &tables.nodes[node].ty;
-        let (arity, target) = match &tables.nodes[node].kind {
-            ir::Kind::Declared(index) => (
-                super::Lowering::arity(ty),
-                Target::Static(self.declared(*index)?, Vec::new(), Some(node)),
-            ),
-            ir::Kind::Derived { kind, ty: on } => {
-                let mut on = self.lowering.fixed(on)?;
-                (
+            let tables = self.tables();
+            let ty = &tables.nodes[node].ty;
+            let (arity, target) = match &tables.nodes[node].kind {
+                ir::Kind::Declared(index) => (
                     super::Lowering::arity(ty),
-                    Target::Static(self.derived(*kind, on.0.pop().expect("derived type"))?, Vec::new(), None),
-                )
+                    Target::Static(
+                        self.declared(*index)?,
+                        Vec::new(),
+                        Some(node),
+                    ),
+                ),
+                ir::Kind::Derived { kind, ty: on } => {
+                    let mut on = self.lowering.fixed(on)?;
+                    (
+                        super::Lowering::arity(ty),
+                        Target::Static(
+                            self.derived(
+                                *kind,
+                                on.0.pop().expect("derived type"),
+                            )?,
+                            Vec::new(),
+                            None,
+                        ),
+                    )
+                }
+                ir::Kind::Constructor {
+                    meaning,
+                    constructor,
+                    fields,
+                } => (
+                    fields.len(),
+                    Target::Construct {
+                        meaning: *meaning,
+                        constructor: *constructor,
+                        fields: fields.clone(),
+                    },
+                ),
+                _ => return Ok(None),
+            };
+            if arity != 0 {
+                return Ok(None);
             }
-            ir::Kind::Constructor {
-                meaning,
-                constructor,
-                fields,
-            } => (
-                fields.len(),
-                Target::Construct {
-                    meaning: *meaning,
-                    constructor: *constructor,
-                    fields: fields.clone(),
-                },
-            ),
-            _ => return Ok(None),
-        };
-        if arity != 0 {
-            return Ok(None);
-        }
-        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
-        let arguments = Arguments {
-            args: Vec::new(),
-            receiver: None,
-            argument: None,
-        };
-        Some(self.apply(target, arguments, dest, node)?)
-
+            let dest = dest.map_or_else(
+                || self.local(self.lowering.copied_type(ty)?, None),
+                Ok,
+            )?;
+            let arguments = Arguments {
+                args: Vec::new(),
+                receiver: None,
+                argument: None,
+            };
+            Some(self.apply(target, arguments, dest, node)?)
         })
     }
 
@@ -82,74 +95,79 @@ impl Builder<'_, '_> {
         argument: Option<crate::value::resource::Forest>,
     ) -> super::Lowered<Rvalue> {
         Ok({
-        let Site {
-            node, slots, open, ..
-        } = *site;
-        let supplied = site.supplied();
-        let mut captures: Vec<Operand> = supplied
-            .iter()
-            .map(|spot| Operand::Local(locals[*spot].expect("a supplied spot")))
-            .collect();
-        let mut capture_sources: Vec<_> = supplied
-            .iter()
-            .map(|spot| super::admission::CaptureSource::Slot(slots[*spot]))
-            .collect();
-        let (target, callee_capture) = match target {
-            Target::Value(operand) => {
-                capture_sources
-                    .push(super::admission::CaptureSource::Node(site.callee));
-                captures.push(operand);
-                (None, Some(captures.len() - 1))
+            let Site {
+                node, slots, open, ..
+            } = *site;
+            let supplied = site.supplied();
+            let mut captures: Vec<Operand> = supplied
+                .iter()
+                .map(|spot| {
+                    Operand::Local(locals[*spot].expect("a supplied spot"))
+                })
+                .collect();
+            let mut capture_sources: Vec<_> = supplied
+                .iter()
+                .map(|spot| super::admission::CaptureSource::Slot(slots[*spot]))
+                .collect();
+            let (target, callee_capture) = match target {
+                Target::Value(operand) => {
+                    capture_sources.push(
+                        super::admission::CaptureSource::Node(site.callee),
+                    );
+                    captures.push(operand);
+                    (None, Some(captures.len() - 1))
+                }
+                target => (Some(target), None),
+            };
+            let (parameters, result) = self
+                .lowering
+                .signature(&self.tables().nodes[node].ty, site.open.len())?;
+            let hidden = self.hidden.clone();
+            let mut builder =
+                Builder::new(self.lowering, node, result, hidden, Vec::new())?;
+            builder.captures = captures.len();
+            builder.capture_sources = capture_sources;
+            builder.binding =
+                callee_capture.map(|callee_capture| crate::mir::OpenBinding {
+                    callee_capture,
+                    open: open.to_vec(),
+                });
+            builder.count(node)?;
+            for (spot, ty) in open.iter().zip(parameters) {
+                builder.spot(Some(slots[*spot]), ty)?;
             }
-            target => (Some(target), None),
-        };
-        let (parameters, result) =
-            self.lowering.signature(&self.tables().nodes[node].ty, site.open.len())?;
-        let hidden = self.hidden.clone();
-        let mut builder =
-            Builder::new(self.lowering, node, result, hidden, Vec::new())?;
-        builder.captures = captures.len();
-        builder.capture_sources = capture_sources;
-        builder.binding =
-            callee_capture.map(|callee_capture| crate::mir::OpenBinding {
-                callee_capture,
-                open: open.to_vec(),
+            let inner: Vec<usize> = slots
+                .iter()
+                .map(|slot| builder.slot_local(*slot))
+                .collect::<super::Lowered<Vec<_>>>()?;
+            for (position, spot) in supplied.iter().enumerate() {
+                builder.assign(
+                    inner[*spot],
+                    Rvalue::Use(Operand::Capture(position)),
+                    node,
+                )?;
+            }
+            for (spot, default) in site.defaults {
+                builder.lower_to(*default, Some(inner[*spot]))?;
+            }
+            let target = target.unwrap_or_else(|| {
+                Target::Value(Operand::Capture(
+                    callee_capture.expect("a value callee is captured"),
+                ))
             });
-        builder.count(node)?;
-        for (spot, ty) in open.iter().zip(parameters) {
-            builder.spot(Some(slots[*spot]), ty)?;
-        }
-        let inner: Vec<usize> =
-            slots.iter().map(|slot| builder.slot_local(*slot)).collect::<super::Lowered<Vec<_>>>()?;
-        for (position, spot) in supplied.iter().enumerate() {
-            builder.assign(
-                inner[*spot],
-                Rvalue::Use(Operand::Capture(position)),
-                node,
-            )?;
-        }
-        for (spot, default) in site.defaults {
-            builder.lower_to(*default, Some(inner[*spot]))?;
-        }
-        let target = target.unwrap_or_else(|| {
-            Target::Value(Operand::Capture(
-                callee_capture.expect("a value callee is captured"),
-            ))
-        });
-        let arguments = Arguments {
-            args: inner.iter().copied().map(Operand::Local).collect(),
-            receiver: receiver_spot.map(|spot| Operand::Local(inner[spot])),
-            argument,
-        };
-        builder.apply(target, arguments, 0, node)?;
-        builder.terminate(Terminator::Return, node)?;
-        let body = builder.finish(None)?;
-        Rvalue::Closure {
-            body,
-            captures,
-            meanings: self.inherited()?,
-        }
-
+            let arguments = Arguments {
+                args: inner.iter().copied().map(Operand::Local).collect(),
+                receiver: receiver_spot.map(|spot| Operand::Local(inner[spot])),
+                argument,
+            };
+            builder.apply(target, arguments, 0, node)?;
+            builder.terminate(Terminator::Return, node)?;
+            let body = builder.finish(None)?;
+            Rvalue::Closure {
+                body,
+                captures,
+                meanings: self.inherited()?,
+            }
         })
     }
 
@@ -163,32 +181,37 @@ impl Builder<'_, '_> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        let receiver = self.lower(value)?;
-        self.count(node)?;
-        let tables = self.tables();
-        let ty = &tables.nodes[node].ty;
-        // Binding supplies only the receiver; the adapter's actual body
-        // arity decides whether this is a value or a partial function.
-        let target = Target::Dispatch {
-            member,
-            receiver: ir::Receiver::Value(value),
-            signature: crate::value::resource::Forest(alloc::vec![
-                ir::Type::Function {
-                    parameter: alloc::boxed::Box::new(
-                        self.lowering.copied_type(&tables.nodes[value].ty)?
-                    ),
-                    result: alloc::boxed::Box::new(self.lowering.copied_type(ty)?),
-                }
-            ]),
-        };
-        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
-        let arguments = Arguments {
-            args: alloc::vec![receiver],
-            receiver: Some(receiver),
-            argument: None,
-        };
-        self.apply(target, arguments, dest, node)?
-
+            let receiver = self.lower(value)?;
+            self.count(node)?;
+            let tables = self.tables();
+            let ty = &tables.nodes[node].ty;
+            // Binding supplies only the receiver; the adapter's actual body
+            // arity decides whether this is a value or a partial function.
+            let target = Target::Dispatch {
+                member,
+                receiver: ir::Receiver::Value(value),
+                signature: crate::value::resource::Forest(alloc::vec![
+                    ir::Type::Function {
+                        parameter: alloc::boxed::Box::new(
+                            self.lowering
+                                .copied_type(&tables.nodes[value].ty)?
+                        ),
+                        result: alloc::boxed::Box::new(
+                            self.lowering.copied_type(ty)?
+                        ),
+                    }
+                ]),
+            };
+            let dest = dest.map_or_else(
+                || self.local(self.lowering.copied_type(ty)?, None),
+                Ok,
+            )?;
+            let arguments = Arguments {
+                args: alloc::vec![receiver],
+                receiver: Some(receiver),
+                argument: None,
+            };
+            self.apply(target, arguments, dest, node)?
         })
     }
 
@@ -196,79 +219,90 @@ impl Builder<'_, '_> {
     /// value: a thunk of its arity.
     pub(super) fn thunk_of(&mut self, node: usize) -> super::Lowered<Rvalue> {
         Ok({
-        let tables = self.tables();
-        let ty = &tables.nodes[node].ty;
-        let (arity, target) = match &tables.nodes[node].kind {
-            ir::Kind::Declared(index) => (
-                super::Lowering::arity(ty),
-                Target::Static(self.declared(*index)?, Vec::new(), Some(node)),
-            ),
-            ir::Kind::Derived { kind, ty: on } => {
-                let mut on = self.lowering.fixed(on)?;
-                (
+            let tables = self.tables();
+            let ty = &tables.nodes[node].ty;
+            let (arity, target) = match &tables.nodes[node].kind {
+                ir::Kind::Declared(index) => (
                     super::Lowering::arity(ty),
-                    Target::Static(self.derived(*kind, on.0.pop().expect("derived type"))?, Vec::new(), None),
-                )
-            }
-            ir::Kind::Dispatch { receiver, member } => (
-                super::Lowering::arity(ty),
+                    Target::Static(
+                        self.declared(*index)?,
+                        Vec::new(),
+                        Some(node),
+                    ),
+                ),
+                ir::Kind::Derived { kind, ty: on } => {
+                    let mut on = self.lowering.fixed(on)?;
+                    (
+                        super::Lowering::arity(ty),
+                        Target::Static(
+                            self.derived(
+                                *kind,
+                                on.0.pop().expect("derived type"),
+                            )?,
+                            Vec::new(),
+                            None,
+                        ),
+                    )
+                }
+                ir::Kind::Dispatch { receiver, member } => (
+                    super::Lowering::arity(ty),
+                    Target::Dispatch {
+                        member: *member,
+                        receiver: receiver.clone(),
+                        signature: crate::value::resource::Forest(alloc::vec![
+                            self.lowering.copied_type(ty)?
+                        ]),
+                    },
+                ),
+                ir::Kind::Constructor {
+                    meaning,
+                    constructor,
+                    fields,
+                } => (
+                    fields.len(),
+                    Target::Construct {
+                        meaning: *meaning,
+                        constructor: *constructor,
+                        fields: fields.clone(),
+                    },
+                ),
+                other => unreachable!("a thunk of {other:?}"),
+            };
+            let receiver_spot = match &target {
                 Target::Dispatch {
-                    member: *member,
-                    receiver: receiver.clone(),
-                    signature: crate::value::resource::Forest(alloc::vec![
-                        self.lowering.copied_type(ty)?
-                    ]),
-                },
-            ),
-            ir::Kind::Constructor {
-                meaning,
-                constructor,
-                fields,
-            } => (
-                fields.len(),
-                Target::Construct {
-                    meaning: *meaning,
-                    constructor: *constructor,
-                    fields: fields.clone(),
-                },
-            ),
-            other => unreachable!("a thunk of {other:?}"),
-        };
-        let receiver_spot = match &target {
-            Target::Dispatch {
-                member,
-                receiver: ir::Receiver::Value(_),
-                ..
-            } => tables.dispatch[*member]
-                .rows
-                .first()
-                .and_then(|row| row.receiver_spot),
-            _ => None,
-        };
-        let (parameters, result) = self.lowering.signature(ty, arity)?;
-        let argument = argument_spot(arity, receiver_spot)
-            .map(|spot| self.lowering.fixed(&parameters[spot])).transpose()?;
-        let hidden = self.hidden.clone();
-        let mut builder =
-            Builder::new(self.lowering, node, result, hidden, Vec::new())?;
-        builder.count(node)?;
-        for ty in parameters {
-            builder.spot(None, ty)?;
-        }
-        let arguments = Arguments {
-            args: (1..=arity).map(Operand::Local).collect(),
-            receiver: receiver_spot.map(|spot| Operand::Local(spot + 1)),
-            argument,
-        };
-        builder.apply(target, arguments, 0, node)?;
-        builder.terminate(Terminator::Return, node)?;
-        let body = builder.finish(None)?;
-        Rvalue::Closure {
-            body,
-            captures: Vec::new(),
-            meanings: self.inherited()?,
-        }
-
+                    member,
+                    receiver: ir::Receiver::Value(_),
+                    ..
+                } => tables.dispatch[*member]
+                    .rows
+                    .first()
+                    .and_then(|row| row.receiver_spot),
+                _ => None,
+            };
+            let (parameters, result) = self.lowering.signature(ty, arity)?;
+            let argument = argument_spot(arity, receiver_spot)
+                .map(|spot| self.lowering.fixed(&parameters[spot]))
+                .transpose()?;
+            let hidden = self.hidden.clone();
+            let mut builder =
+                Builder::new(self.lowering, node, result, hidden, Vec::new())?;
+            builder.count(node)?;
+            for ty in parameters {
+                builder.spot(None, ty)?;
+            }
+            let arguments = Arguments {
+                args: (1..=arity).map(Operand::Local).collect(),
+                receiver: receiver_spot.map(|spot| Operand::Local(spot + 1)),
+                argument,
+            };
+            builder.apply(target, arguments, 0, node)?;
+            builder.terminate(Terminator::Return, node)?;
+            let body = builder.finish(None)?;
+            Rvalue::Closure {
+                body,
+                captures: Vec::new(),
+                meanings: self.inherited()?,
+            }
         })
     }
 }
@@ -282,57 +316,58 @@ impl super::Lowering<'_> {
         node: usize,
     ) -> super::Lowered<Option<usize>> {
         Ok({
-        if let Some(adapter) = self
-            .receiver_adapters
-            .iter()
-            .find(|a| a.member == member && a.row == row)
-        {
-            return Ok(Some(adapter.body));
-        }
-        let selected = &self.tables.dispatch[member].rows[row];
-        let Some(receiver_spot) = selected.receiver_spot else { return Ok(None); };
-        let target = match selected.target {
-            ir::Implementation::Definition { index, .. } => {
-                self.function_body(index)?;
-                crate::mir::ReceiverTarget::Definition(index)
-            }
-            ir::Implementation::Declared(index) => {
-                crate::mir::ReceiverTarget::Declared(index)
-            }
-            ir::Implementation::Derived { kind, .. } => {
-                crate::mir::ReceiverTarget::Derived(kind)
-            }
-            ir::Implementation::Field(_) => return Ok(None),
-        };
-        match &target {
-            crate::mir::ReceiverTarget::Declared(index)
-                if self.native(*index) =>
+            if let Some(adapter) = self
+                .receiver_adapters
+                .iter()
+                .find(|a| a.member == member && a.row == row)
             {
-                let walked = Self::walked_members(
-                    &self.tables.declarations[*index].label,
-                );
-                self.reach_members(walked)?;
+                return Ok(Some(adapter.body));
             }
-            crate::mir::ReceiverTarget::Derived(kind) => {
-                self.reach_members(&[match kind {
-                    ir::Derived::Eq => "eq",
-                    ir::Derived::Cmp => "cmp",
-                    ir::Derived::Show => "show",
-                    ir::Derived::Default => "default",
-                }])?;
+            let selected = &self.tables.dispatch[member].rows[row];
+            let Some(receiver_spot) = selected.receiver_spot else {
+                return Ok(None);
+            };
+            let target = match selected.target {
+                ir::Implementation::Definition { index, .. } => {
+                    self.function_body(index)?;
+                    crate::mir::ReceiverTarget::Definition(index)
+                }
+                ir::Implementation::Declared(index) => {
+                    crate::mir::ReceiverTarget::Declared(index)
+                }
+                ir::Implementation::Derived { kind, .. } => {
+                    crate::mir::ReceiverTarget::Derived(kind)
+                }
+                ir::Implementation::Field(_) => return Ok(None),
+            };
+            match &target {
+                crate::mir::ReceiverTarget::Declared(index)
+                    if self.native(*index) =>
+                {
+                    let walked = Self::walked_members(
+                        &self.tables.declarations[*index].label,
+                    );
+                    self.reach_members(walked)?;
+                }
+                crate::mir::ReceiverTarget::Derived(kind) => {
+                    self.reach_members(&[match kind {
+                        ir::Derived::Eq => "eq",
+                        ir::Derived::Cmp => "cmp",
+                        ir::Derived::Show => "show",
+                        ir::Derived::Default => "default",
+                    }])?;
+                }
+                _ => (),
             }
-            _ => (),
-        }
-        let body = self.reserve(node)?;
-        self.receiver_adapters.push(crate::mir::ReceiverAdapter {
-            member,
-            row,
-            target,
-            receiver_spot,
-            body,
-        });
-        Some(body)
-
+            let body = self.reserve(node)?;
+            self.receiver_adapters.push(crate::mir::ReceiverAdapter {
+                member,
+                row,
+                target,
+                receiver_spot,
+                body,
+            });
+            Some(body)
         })
     }
 
@@ -343,70 +378,71 @@ impl super::Lowering<'_> {
         declared_arity: Option<usize>,
     ) -> super::Lowered<(Vec<ir::Type>, ir::Type, Vec<usize>, Target)> {
         Ok({
-        match target {
-            ir::Implementation::Definition { index, .. } => {
-                let body = self.definitions[index].expect("reached raw body");
-                let raw = &self.bodies[body];
-                (
-                    raw.locals[1..=raw.arity]
-                        .iter()
-                        .map(|local| self.copied_type(&local.ty))
-                        .collect::<super::Lowered<Vec<_>>>()?,
-                    self.copied_type(&raw.locals[0].ty)?,
-                    raw.hidden.clone(),
-                    super::calls::Target::Static(
-                        crate::mir::Callee::Body(body),
-                        raw.hidden
+            match target {
+                ir::Implementation::Definition { index, .. } => {
+                    let body =
+                        self.definitions[index].expect("reached raw body");
+                    let raw = &self.bodies[body];
+                    (
+                        raw.locals[1..=raw.arity]
                             .iter()
-                            .copied()
-                            .map(ir::Type::Parameter)
-                            .collect(),
-                        None,
-                    ),
-                )
+                            .map(|local| self.copied_type(&local.ty))
+                            .collect::<super::Lowered<Vec<_>>>()?,
+                        self.copied_type(&raw.locals[0].ty)?,
+                        raw.hidden.clone(),
+                        super::calls::Target::Static(
+                            crate::mir::Callee::Body(body),
+                            raw.hidden
+                                .iter()
+                                .copied()
+                                .map(ir::Type::Parameter)
+                                .collect(),
+                            None,
+                        ),
+                    )
+                }
+                ir::Implementation::Declared(index) => {
+                    let (parameters, result) = self.signature(
+                        signature,
+                        declared_arity.expect("declared formal count"),
+                    )?;
+                    let hidden = type_parameters(signature);
+                    let callee = if self.native(index) {
+                        crate::mir::Callee::Native(index)
+                    } else {
+                        crate::mir::Callee::Host(index)
+                    };
+                    (
+                        parameters,
+                        result,
+                        hidden,
+                        super::calls::Target::Static(callee, Vec::new(), None),
+                    )
+                }
+                ir::Implementation::Derived { kind, ty } => {
+                    let arity = match kind {
+                        ir::Derived::Eq | ir::Derived::Cmp => 2,
+                        ir::Derived::Show => 1,
+                        ir::Derived::Default => 0,
+                    };
+                    let (parameters, result) =
+                        self.signature(signature, arity)?;
+                    let hidden = type_parameters(signature);
+                    (
+                        parameters,
+                        result,
+                        hidden,
+                        super::calls::Target::Static(
+                            crate::mir::Callee::Derived { kind, ty },
+                            Vec::new(),
+                            None,
+                        ),
+                    )
+                }
+                ir::Implementation::Field(_) => {
+                    unreachable!("fields have no method adapter")
+                }
             }
-            ir::Implementation::Declared(index) => {
-                let (parameters, result) = self.signature(
-                    signature,
-                    declared_arity.expect("declared formal count"),
-                )?;
-                let hidden = type_parameters(signature);
-                let callee = if self.native(index) {
-                    crate::mir::Callee::Native(index)
-                } else {
-                    crate::mir::Callee::Host(index)
-                };
-                (
-                    parameters,
-                    result,
-                    hidden,
-                    super::calls::Target::Static(callee, Vec::new(), None),
-                )
-            }
-            ir::Implementation::Derived { kind, ty } => {
-                let arity = match kind {
-                    ir::Derived::Eq | ir::Derived::Cmp => 2,
-                    ir::Derived::Show => 1,
-                    ir::Derived::Default => 0,
-                };
-                let (parameters, result) = self.signature(signature, arity)?;
-                let hidden = type_parameters(signature);
-                (
-                    parameters,
-                    result,
-                    hidden,
-                    super::calls::Target::Static(
-                        crate::mir::Callee::Derived { kind, ty },
-                        Vec::new(),
-                        None,
-                    ),
-                )
-            }
-            ir::Implementation::Field(_) => {
-                unreachable!("fields have no method adapter")
-            }
-        }
-
         })
     }
 
@@ -415,130 +451,133 @@ impl super::Lowering<'_> {
         member: usize,
     ) -> super::Lowered<crate::mir::ReceiverComparison> {
         Ok({
-        if self
-            .tables
-            .dispatch
-            .iter()
-            .position(|member| member.label == "eq")
-            == Some(member)
-        {
-            crate::mir::ReceiverComparison::Eq
-        } else if self
-            .tables
-            .dispatch
-            .iter()
-            .position(|member| member.label == "cmp")
-            == Some(member)
-        {
-            crate::mir::ReceiverComparison::Cmp
-        } else {
-            crate::mir::ReceiverComparison::Other
-        }
-
+            if self
+                .tables
+                .dispatch
+                .iter()
+                .position(|member| member.label == "eq")
+                == Some(member)
+            {
+                crate::mir::ReceiverComparison::Eq
+            } else if self
+                .tables
+                .dispatch
+                .iter()
+                .position(|member| member.label == "cmp")
+                == Some(member)
+            {
+                crate::mir::ReceiverComparison::Cmp
+            } else {
+                crate::mir::ReceiverComparison::Other
+            }
         })
     }
 
     pub(super) fn complete_receiver_adapters(&mut self) -> super::Lowered<()> {
         Ok({
-        let adapters: Vec<_> = self
-            .receiver_adapters
-            .iter()
-            .filter(|adapter| self.bodies[adapter.body].blocks.is_empty())
-            .cloned()
-            .collect();
-        for adapter in adapters {
-            let row =
-                self.tables.dispatch[adapter.member].rows[adapter.row].clone();
-            let node = self.bodies[adapter.body].node;
-            let declared =
-                matches!(&row.target, ir::Implementation::Declared(_));
-            let (parameters, mut result, mut hidden, target) = self
-                .receiver_adapter_prototype(
-                    row.target,
-                    &row.ty,
-                    row.declared_arity,
-                )?;
-            let input_parameters =
-                match row.input_contract { None => Vec::new(), Some(entry) => {
-                    let predicate =
-                        self.copied_predicate(&self.tables.entries[entry].predicate)?;
-                    self.reach_predicate(&predicate)?;
-                    input_parameters(&predicate)
-                } };
-            for parameter in &input_parameters {
-                if !hidden.contains(parameter) {
-                    hidden.push(*parameter);
+            let adapters: Vec<_> = self
+                .receiver_adapters
+                .iter()
+                .filter(|adapter| self.bodies[adapter.body].blocks.is_empty())
+                .cloned()
+                .collect();
+            for adapter in adapters {
+                let row = self.tables.dispatch[adapter.member].rows
+                    [adapter.row]
+                    .clone();
+                let node = self.bodies[adapter.body].node;
+                let declared =
+                    matches!(&row.target, ir::Implementation::Declared(_));
+                let (parameters, mut result, mut hidden, target) = self
+                    .receiver_adapter_prototype(
+                        row.target,
+                        &row.ty,
+                        row.declared_arity,
+                    )?;
+                let input_parameters = match row.input_contract {
+                    None => Vec::new(),
+                    Some(entry) => {
+                        let predicate = self.copied_predicate(
+                            &self.tables.entries[entry].predicate,
+                        )?;
+                        self.reach_predicate(&predicate)?;
+                        input_parameters(&predicate)
+                    }
+                };
+                for parameter in &input_parameters {
+                    if !hidden.contains(parameter) {
+                        hidden.push(*parameter);
+                    }
                 }
-            }
-            let mut used = type_parameters(&row.ty);
-            used.extend(hidden.iter().copied());
-            for parameter in &parameters {
-                used.extend(type_parameters(parameter));
-            }
-            used.extend(type_parameters(&result));
-            let fresh = (0..=used.len())
-                .find(|id| !used.contains(id))
-                .expect("a fresh parameter");
-            let mut witnesses = alloc::vec![fresh];
-            witnesses.extend(hidden);
-            let protocol_result = if declared {
-                used.push(fresh);
-                let result_id = (0..=used.len())
+                let mut used = type_parameters(&row.ty);
+                used.extend(hidden.iter().copied());
+                for parameter in &parameters {
+                    used.extend(type_parameters(parameter));
+                }
+                used.extend(type_parameters(&result));
+                let fresh = (0..=used.len())
                     .find(|id| !used.contains(id))
-                    .expect("a fresh result parameter");
-                result = ir::Type::Parameter(result_id);
-                let position = witnesses.len();
-                witnesses.push(result_id);
-                Some(crate::mir::ReceiverResult {
-                    meaning: position,
-                    arity: parameters.len(),
-                })
-            } else {
-                None
-            };
-            let mut builder =
-                Builder::new(self, node, result, witnesses, Vec::new())?;
-            builder.record_contract_row(
-                adapter.member,
-                adapter.row,
-                crate::admission::Operation::ReceiverAdapter {
-                    dispatch: adapter.member,
-                    row: adapter.row,
-                },
-            )?;
-            builder.spot(None, ir::Type::Parameter(fresh))?;
-            for (spot, ty) in parameters.iter().enumerate() {
-                if spot != adapter.receiver_spot {
-                    builder.spot(None, builder.lowering.copied_type(ty)?)?;
+                    .expect("a fresh parameter");
+                let mut witnesses = alloc::vec![fresh];
+                witnesses.extend(hidden);
+                let protocol_result = if declared {
+                    used.push(fresh);
+                    let result_id = (0..=used.len())
+                        .find(|id| !used.contains(id))
+                        .expect("a fresh result parameter");
+                    result = ir::Type::Parameter(result_id);
+                    let position = witnesses.len();
+                    witnesses.push(result_id);
+                    Some(crate::mir::ReceiverResult {
+                        meaning: position,
+                        arity: parameters.len(),
+                    })
+                } else {
+                    None
+                };
+                let mut builder =
+                    Builder::new(self, node, result, witnesses, Vec::new())?;
+                builder.record_contract_row(
+                    adapter.member,
+                    adapter.row,
+                    crate::admission::Operation::ReceiverAdapter {
+                        dispatch: adapter.member,
+                        row: adapter.row,
+                    },
+                )?;
+                builder.spot(None, ir::Type::Parameter(fresh))?;
+                for (spot, ty) in parameters.iter().enumerate() {
+                    if spot != adapter.receiver_spot {
+                        builder
+                            .spot(None, builder.lowering.copied_type(ty)?)?;
+                    }
                 }
+                let mut args: Vec<_> =
+                    (2..=parameters.len()).map(Operand::Local).collect();
+                args.insert(adapter.receiver_spot, Operand::Local(1));
+                builder.apply(
+                    target,
+                    Arguments {
+                        args,
+                        receiver: None,
+                        argument: None,
+                    },
+                    0,
+                    node,
+                )?;
+                builder.terminate(Terminator::Return, node)?;
+                builder.finish(Some(adapter.body))?;
+                self.receiver_contexts.resize(self.bodies.len(), None);
+                self.receiver_contexts[adapter.body] =
+                    Some(crate::mir::ReceiverContext {
+                        input_contract: row.input_contract,
+                        input_parameters,
+                        receiver_meaning: 0,
+                        protocol_result,
+                        comparison: self.receiver_comparison(adapter.member)?,
+                    });
             }
-            let mut args: Vec<_> =
-                (2..=parameters.len()).map(Operand::Local).collect();
-            args.insert(adapter.receiver_spot, Operand::Local(1));
-            builder.apply(
-                target,
-                Arguments {
-                    args,
-                    receiver: None,
-                    argument: None,
-                },
-                0,
-                node,
-            )?;
-            builder.terminate(Terminator::Return, node)?;
-            builder.finish(Some(adapter.body))?;
             self.receiver_contexts.resize(self.bodies.len(), None);
-            self.receiver_contexts[adapter.body] =
-                Some(crate::mir::ReceiverContext {
-                    input_contract: row.input_contract,
-                    input_parameters,
-                    receiver_meaning: 0,
-                    protocol_result,
-                    comparison: self.receiver_comparison(adapter.member)?,
-                });
-        }
-        self.receiver_contexts.resize(self.bodies.len(), None);
-
         })
     }
 }

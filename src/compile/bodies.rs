@@ -8,10 +8,7 @@ use alloc::vec::Vec;
 
 impl<'a> Builder<'_, 'a> {
     pub(super) fn lower(&mut self, node: usize) -> super::Lowered<Operand> {
-        Ok({
-        self.lower_to(node, None)?
-
-        })
+        Ok({ self.lower_to(node, None)? })
     }
 
     /// Lower a node; with `dest`, its value is left in that local.
@@ -21,102 +18,102 @@ impl<'a> Builder<'_, 'a> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        // The node was evaluated before the switch; this read is not an
-        // evaluation, so it charges nothing.
-        if let Some(operand) = self.substituted.get(&node).copied() {
-            return Ok(self.place(operand, dest, node)?);
-        }
-        let tables = self.tables();
-        // The compile phase evaluated the node; its value is a constant.
-        if let Some(constant) = tables.prepared.get(&node) {
-            self.count(node)?;
-            let constant =
-                self.lowering.constant(super::constant_value(constant))?;
-            return Ok(self.place(Operand::Const(constant), dest, node)?);
-        }
-        let ir::Node { ty, kind, .. } = &tables.nodes[node];
-        match kind {
-            ir::Kind::Timing { value, .. } => {
+            // The node was evaluated before the switch; this read is not an
+            // evaluation, so it charges nothing.
+            if let Some(operand) = self.substituted.get(&node).copied() {
+                return Ok(self.place(operand, dest, node)?);
+            }
+            let tables = self.tables();
+            // The compile phase evaluated the node; its value is a constant.
+            if let Some(constant) = tables.prepared.get(&node) {
                 self.count(node)?;
-                self.lower_to(*value, dest)?
+                let constant =
+                    self.lowering.constant(super::constant_value(constant))?;
+                return Ok(self.place(Operand::Const(constant), dest, node)?);
             }
-            ir::Kind::Literal { form, reader } => {
-                self.count(node)?;
-                self.literal(node, form, *reader, dest)?
-            }
-            // A generic local lambda is re-created at each use with the
-            // use's witnesses after the frame's own.
-            ir::Kind::Local { slot, meanings }
-            | ir::Kind::Capture { slot, meanings }
-                if !meanings.is_empty()
-                    && self.lowering.local_functions.contains_key(slot) =>
-            {
-                self.generic_local(*slot, meanings, ty, node, dest)?
-            }
-            ir::Kind::Local { slot, .. } | ir::Kind::Capture { slot, .. } => {
-                self.count(node)?;
-                let operand = self.operand_of_slot(*slot);
-                self.place(operand, dest, node)?
-            }
-            ir::Kind::Definition { index, meanings } => {
-                self.definition(*index, meanings, ty, node, dest)?
-            }
-            ir::Kind::Dispatch {
-                receiver: ir::Receiver::Value(value),
-                member,
-            } => self.member(node, *member, *value, dest)?,
-            ir::Kind::Declared(_)
-            | ir::Kind::Constructor { .. }
-            | ir::Kind::Derived { .. }
-            | ir::Kind::Dispatch { .. } => {
-                self.count(node)?;
-                if let Some(value) = self.nullary(node, dest)? {
-                    return Ok(value);
+            let ir::Node { ty, kind, .. } = &tables.nodes[node];
+            match kind {
+                ir::Kind::Timing { value, .. } => {
+                    self.count(node)?;
+                    self.lower_to(*value, dest)?
                 }
-                let closure = self.thunk_of(node)?;
-                self.materialize(closure, dest, ty, node)?
-            }
-            ir::Kind::Construct { .. }
-            | ir::Kind::Field { .. }
-            | ir::Kind::Tuple(_)
-            | ir::Kind::Array(_)
-            | ir::Kind::Repeat { .. } => {
-                let rvalue = self.container(kind)?;
-                self.count(node)?;
-                self.materialize(rvalue, dest, ty, node)?
-            }
-            ir::Kind::Call {
-                callee,
-                slots,
-                supplies,
-                defaults,
-                open,
-            } => {
-                let site = super::calls::Site {
-                    node,
-                    callee: *callee,
+                ir::Kind::Literal { form, reader } => {
+                    self.count(node)?;
+                    self.literal(node, form, *reader, dest)?
+                }
+                // A generic local lambda is re-created at each use with the
+                // use's witnesses after the frame's own.
+                ir::Kind::Local { slot, meanings }
+                | ir::Kind::Capture { slot, meanings }
+                    if !meanings.is_empty()
+                        && self.lowering.local_functions.contains_key(slot) =>
+                {
+                    self.generic_local(*slot, meanings, ty, node, dest)?
+                }
+                ir::Kind::Local { slot, .. }
+                | ir::Kind::Capture { slot, .. } => {
+                    self.count(node)?;
+                    let operand = self.operand_of_slot(*slot);
+                    self.place(operand, dest, node)?
+                }
+                ir::Kind::Definition { index, meanings } => {
+                    self.definition(*index, meanings, ty, node, dest)?
+                }
+                ir::Kind::Dispatch {
+                    receiver: ir::Receiver::Value(value),
+                    member,
+                } => self.member(node, *member, *value, dest)?,
+                ir::Kind::Declared(_)
+                | ir::Kind::Constructor { .. }
+                | ir::Kind::Derived { .. }
+                | ir::Kind::Dispatch { .. } => {
+                    self.count(node)?;
+                    if let Some(value) = self.nullary(node, dest)? {
+                        return Ok(value);
+                    }
+                    let closure = self.thunk_of(node)?;
+                    self.materialize(closure, dest, ty, node)?
+                }
+                ir::Kind::Construct { .. }
+                | ir::Kind::Field { .. }
+                | ir::Kind::Tuple(_)
+                | ir::Kind::Array(_)
+                | ir::Kind::Repeat { .. } => {
+                    let rvalue = self.container(kind)?;
+                    self.count(node)?;
+                    self.materialize(rvalue, dest, ty, node)?
+                }
+                ir::Kind::Call {
+                    callee,
                     slots,
                     supplies,
                     defaults,
                     open,
-                };
-                self.call(&site, dest)?
+                } => {
+                    let site = super::calls::Site {
+                        node,
+                        callee: *callee,
+                        slots,
+                        supplies,
+                        defaults,
+                        open,
+                    };
+                    self.call(&site, dest)?
+                }
+                ir::Kind::Function {
+                    hidden,
+                    captures,
+                    arms,
+                    ..
+                } => {
+                    self.count(node)?;
+                    let binding = dest.and_then(|dest| self.locals[dest].slot);
+                    let closure =
+                        self.function(node, hidden, captures, arms, binding)?;
+                    self.materialize(closure, dest, ty, node)?
+                }
+                _ => self.control(node, kind, dest)?,
             }
-            ir::Kind::Function {
-                hidden,
-                captures,
-                arms,
-                ..
-            } => {
-                self.count(node)?;
-                let binding = dest.and_then(|dest| self.locals[dest].slot);
-                let closure =
-                    self.function(node, hidden, captures, arms, binding)?;
-                self.materialize(closure, dest, ty, node)?
-            }
-            _ => self.control(node, kind, dest)?,
-        }
-
         })
     }
 
@@ -128,91 +125,99 @@ impl<'a> Builder<'_, 'a> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        match kind {
-            ir::Kind::If {
-                condition,
-                then_body,
-                else_body,
-            } => {
-                self.conditional(node, *condition, *then_body, *else_body, dest)?
+            match kind {
+                ir::Kind::If {
+                    condition,
+                    then_body,
+                    else_body,
+                } => self.conditional(
+                    node, *condition, *then_body, *else_body, dest,
+                )?,
+                ir::Kind::Block(parts) => {
+                    self.count(node)?;
+                    self.sequence(node, parts, dest)?
+                }
+                ir::Kind::Bind { pattern, value } => {
+                    self.bind(node, pattern, *value)?;
+                    self.count(node)?;
+                    let unit =
+                        self.lowering.constant(crate::value::Value::Unit)?;
+                    self.place(Operand::Const(unit), dest, node)?
+                }
+                ir::Kind::With { key, value, body } => {
+                    let value = self.lower(*value)?;
+                    self.count(node)?;
+                    self.emit(Statement::Push { key: *key, value }, node)?;
+                    let result = self.lower_to(*body, dest)?;
+                    self.emit(Statement::Pop, node)?;
+                    result
+                }
+                ir::Kind::Pipe { stage, .. } => {
+                    self.count(node)?;
+                    self.lower_to(*stage, dest)?
+                }
+                ir::Kind::Ordering { .. }
+                | ir::Kind::Lift { .. }
+                | ir::Kind::Marked { .. }
+                | ir::Kind::Or { .. }
+                | ir::Kind::And { .. }
+                | ir::Kind::Cast { .. }
+                | ir::Kind::Pack { .. }
+                | ir::Kind::Enter { .. }
+                | ir::Kind::Convert { .. } => self.outcome(node, kind, dest)?,
+                other => unreachable!("a value of {other:?}"),
             }
-            ir::Kind::Block(parts) => {
-                self.count(node)?;
-                self.sequence(node, parts, dest)?
-            }
-            ir::Kind::Bind { pattern, value } => {
-                self.bind(node, pattern, *value)?;
-                self.count(node)?;
-                let unit = self.lowering.constant(crate::value::Value::Unit)?;
-                self.place(Operand::Const(unit), dest, node)?
-            }
-            ir::Kind::With { key, value, body } => {
-                let value = self.lower(*value)?;
-                self.count(node)?;
-                self.emit(Statement::Push { key: *key, value }, node)?;
-                let result = self.lower_to(*body, dest)?;
-                self.emit(Statement::Pop, node)?;
-                result
-            }
-            ir::Kind::Pipe { stage, .. } => {
-                self.count(node)?;
-                self.lower_to(*stage, dest)?
-            }
-            ir::Kind::Ordering { .. }
-            | ir::Kind::Lift { .. }
-            | ir::Kind::Marked { .. }
-            | ir::Kind::Or { .. }
-            | ir::Kind::And { .. }
-            | ir::Kind::Cast { .. }
-            | ir::Kind::Pack { .. }
-            | ir::Kind::Enter { .. }
-            | ir::Kind::Convert { .. } => self.outcome(node, kind, dest)?,
-            other => unreachable!("a value of {other:?}"),
-        }
-
         })
     }
 
     /// A value built from parts: its parts in order, then the rvalue.
     fn container(&mut self, kind: &ir::Kind) -> super::Lowered<Rvalue> {
         Ok({
-        match kind {
-            ir::Kind::Construct {
-                meaning,
-                constructor,
-                fields,
-            } => Rvalue::Construct {
-                meaning: *meaning,
-                constructor: *constructor,
-                fields: fields.iter().map(|field| self.lower(*field)).collect::<super::Lowered<Vec<_>>>()?,
-            },
-            ir::Kind::Field { value, index } => {
-                Rvalue::Field(self.lower(*value)?, *index)
-            }
-            ir::Kind::Tuple(parts) => Rvalue::Tuple(
-                parts.iter().map(|part| self.lower(*part)).collect::<super::Lowered<Vec<_>>>()?,
-            ),
-            ir::Kind::Array(parts) => Rvalue::Array(
-                parts.iter().map(|part| self.lower(*part)).collect::<super::Lowered<Vec<_>>>()?,
-            ),
-            ir::Kind::Repeat { value, length } => {
-                let length = match length {
-                    ir::Type::Number(number) => mir::Length::Fixed(
-                        number.to_u64().expect("checked array length"),
-                    ),
-                    ir::Type::Parameter(parameter) => {
-                        mir::Length::Hidden(self.hidden_position(*parameter))
-                    }
-                    other => unreachable!("array length {other:?}"),
-                };
-                Rvalue::Repeat {
-                    value: self.lower(*value)?,
-                    length,
+            match kind {
+                ir::Kind::Construct {
+                    meaning,
+                    constructor,
+                    fields,
+                } => Rvalue::Construct {
+                    meaning: *meaning,
+                    constructor: *constructor,
+                    fields: fields
+                        .iter()
+                        .map(|field| self.lower(*field))
+                        .collect::<super::Lowered<Vec<_>>>()?,
+                },
+                ir::Kind::Field { value, index } => {
+                    Rvalue::Field(self.lower(*value)?, *index)
                 }
+                ir::Kind::Tuple(parts) => Rvalue::Tuple(
+                    parts
+                        .iter()
+                        .map(|part| self.lower(*part))
+                        .collect::<super::Lowered<Vec<_>>>()?,
+                ),
+                ir::Kind::Array(parts) => Rvalue::Array(
+                    parts
+                        .iter()
+                        .map(|part| self.lower(*part))
+                        .collect::<super::Lowered<Vec<_>>>()?,
+                ),
+                ir::Kind::Repeat { value, length } => {
+                    let length = match length {
+                        ir::Type::Number(number) => mir::Length::Fixed(
+                            number.to_u64().expect("checked array length"),
+                        ),
+                        ir::Type::Parameter(parameter) => mir::Length::Hidden(
+                            self.hidden_position(*parameter),
+                        ),
+                        other => unreachable!("array length {other:?}"),
+                    };
+                    Rvalue::Repeat {
+                        value: self.lower(*value)?,
+                        length,
+                    }
+                }
+                other => unreachable!("a container of {other:?}"),
             }
-            other => unreachable!("a container of {other:?}"),
-        }
-
         })
     }
 
@@ -227,60 +232,67 @@ impl<'a> Builder<'_, 'a> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        self.count(node)?;
-        let (body, captured) = self.lowering.local_functions[&slot].clone();
-        let source = &self.tables().nodes[self.lowering.bodies[body].node].kind;
-        if matches!(source, ir::Kind::Function { hidden, captures, .. }
+            self.count(node)?;
+            let (body, captured) = self.lowering.local_functions[&slot].clone();
+            let source =
+                &self.tables().nodes[self.lowering.bodies[body].node].kind;
+            if matches!(source, ir::Kind::Function { hidden, captures, .. }
             if captures.contains(&slot) && hidden.iter().all(|parameter| self.hidden.contains(parameter)))
-        {
-            // Self and its nested helpers already carry the current witnesses.
-            return Ok(self.place(self.operand_of_slot(slot), dest, node)?);
-        }
-        let mut witnesses = self.inherited()?;
-        witnesses.extend(meanings.iter().cloned());
-        let closure = Rvalue::Closure {
-            body,
-            captures: captured
-                .iter()
-                .map(|slot| self.operand_of_slot(*slot))
-                .collect(),
-            meanings: witnesses,
-        };
-        self.materialize(closure, dest, ty, node)?
-
+            {
+                // Self and its nested helpers already carry the current witnesses.
+                return Ok(self.place(
+                    self.operand_of_slot(slot),
+                    dest,
+                    node,
+                )?);
+            }
+            let mut witnesses = self.inherited()?;
+            witnesses.extend(meanings.iter().cloned());
+            let closure = Rvalue::Closure {
+                body,
+                captures: captured
+                    .iter()
+                    .map(|slot| self.operand_of_slot(*slot))
+                    .collect(),
+                meanings: witnesses,
+            };
+            self.materialize(closure, dest, ty, node)?
         })
     }
 
     /// A local slot bound to a generic lambda: its body and captures,
     /// for the uses that re-create the closure with their witnesses.
-    fn remember_generic(&mut self, slot: usize, value: usize) -> super::Lowered<()> {
+    fn remember_generic(
+        &mut self,
+        slot: usize,
+        value: usize,
+    ) -> super::Lowered<()> {
         Ok({
-        let tables = self.tables();
-        if tables.slots[slot].hidden.is_empty() {
-            return Ok(());
-        }
-        let mut node = value;
-        while let ir::Kind::Block(parts) = &tables.nodes[node].kind {
-            let [part] = parts.as_slice() else { break };
-            node = *part;
-        }
-        let ir::Kind::Function {
-            hidden, captures, ..
-        } = &tables.nodes[node].kind
-        else {
-            return Ok(());
-        };
-        if hidden.is_empty() {
-            return Ok(());
-        }
-        let captures = captures
-            .iter()
-            .copied()
-            .filter(|capture| *capture != slot)
-            .collect();
-        let body = self.lowering.reserve(node)?;
-        self.lowering.local_functions.insert(slot, (body, captures));
-
+            let tables = self.tables();
+            if tables.slots[slot].hidden.is_empty() {
+                return Ok(());
+            }
+            let mut node = value;
+            while let ir::Kind::Block(parts) = &tables.nodes[node].kind {
+                let [part] = parts.as_slice() else { break };
+                node = *part;
+            }
+            let ir::Kind::Function {
+                hidden, captures, ..
+            } = &tables.nodes[node].kind
+            else {
+                return Ok(());
+            };
+            if hidden.is_empty() {
+                return Ok(());
+            }
+            let captures = captures
+                .iter()
+                .copied()
+                .filter(|capture| *capture != slot)
+                .collect();
+            let body = self.lowering.reserve(node)?;
+            self.lowering.local_functions.insert(slot, (body, captures));
         })
     }
 
@@ -297,42 +309,42 @@ impl<'a> Builder<'_, 'a> {
         binding: Option<usize>,
     ) -> super::Lowered<Rvalue> {
         Ok({
-        let recursive = binding.filter(|slot| captures.contains(slot));
-        let captures: Vec<_> = captures
-            .iter()
-            .copied()
-            .filter(|capture| Some(*capture) != recursive)
-            .collect();
-        let mut all = self.hidden.clone();
-        all.extend(hidden.iter().copied());
-        let mut reserved = binding
-            .and_then(|slot| {
+            let recursive = binding.filter(|slot| captures.contains(slot));
+            let captures: Vec<_> = captures
+                .iter()
+                .copied()
+                .filter(|capture| Some(*capture) != recursive)
+                .collect();
+            let mut all = self.hidden.clone();
+            all.extend(hidden.iter().copied());
+            let mut reserved = binding.and_then(|slot| {
                 self.lowering
                     .local_functions
                     .get(&slot)
                     .map(|(body, _)| *body)
             });
-        if reserved.is_none() && recursive.is_some() { reserved = Some(self.lowering.reserve(node)?); }
-        let body = build_function(
-            self.lowering,
-            node,
-            &all,
-            &captures,
-            arms,
-            reserved,
-            recursive,
-        )?;
-        let mut meanings = self.inherited()?;
-        meanings.extend(hidden.iter().copied().map(ir::Type::Parameter));
-        Rvalue::Closure {
-            body,
-            captures: captures
-                .iter()
-                .map(|slot| self.operand_of_slot(*slot))
-                .collect(),
-            meanings,
-        }
-
+            if reserved.is_none() && recursive.is_some() {
+                reserved = Some(self.lowering.reserve(node)?);
+            }
+            let body = build_function(
+                self.lowering,
+                node,
+                &all,
+                &captures,
+                arms,
+                reserved,
+                recursive,
+            )?;
+            let mut meanings = self.inherited()?;
+            meanings.extend(hidden.iter().copied().map(ir::Type::Parameter));
+            Rvalue::Closure {
+                body,
+                captures: captures
+                    .iter()
+                    .map(|slot| self.operand_of_slot(*slot))
+                    .collect(),
+                meanings,
+            }
         })
     }
 
@@ -347,21 +359,20 @@ impl<'a> Builder<'_, 'a> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        self.count(node)?;
-        if let Some(body) = self.lowering.function_body(index)? {
-            let closure = Rvalue::Closure {
-                body,
-                captures: Vec::new(),
-                meanings: meanings.to_vec(),
-            };
-            return Ok(self.materialize(closure, dest, ty, node)?);
-        }
-        if self.lowering.generic(index) {
-            return Ok(self.generic_value(index, meanings, ty, node, dest)?);
-        }
-        self.lowering.reach_global(index)?;
-        self.place(Operand::Global(index), dest, node)?
-
+            self.count(node)?;
+            if let Some(body) = self.lowering.function_body(index)? {
+                let closure = Rvalue::Closure {
+                    body,
+                    captures: Vec::new(),
+                    meanings: meanings.to_vec(),
+                };
+                return Ok(self.materialize(closure, dest, ty, node)?);
+            }
+            if self.lowering.generic(index) {
+                return Ok(self.generic_value(index, meanings, ty, node, dest)?);
+            }
+            self.lowering.reach_global(index)?;
+            self.place(Operand::Global(index), dest, node)?
         })
     }
 
@@ -376,22 +387,24 @@ impl<'a> Builder<'_, 'a> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        let body = self.lowering.generic_body(index)?;
-        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
-        let target = self.open(node)?;
-        self.terminate(
-            Terminator::Call {
-                callee: mir::Callee::Body(body),
-                args: Vec::new(),
-                meanings: meanings.to_vec(),
-                dest,
-                target,
-            },
-            node,
-        )?;
-        self.switch_to(target);
-        Operand::Local(dest)
-
+            let body = self.lowering.generic_body(index)?;
+            let dest = dest.map_or_else(
+                || self.local(self.lowering.copied_type(ty)?, None),
+                Ok,
+            )?;
+            let target = self.open(node)?;
+            self.terminate(
+                Terminator::Call {
+                    callee: mir::Callee::Body(body),
+                    args: Vec::new(),
+                    meanings: meanings.to_vec(),
+                    dest,
+                    target,
+                },
+                node,
+            )?;
+            self.switch_to(target);
+            Operand::Local(dest)
         })
     }
 
@@ -404,36 +417,44 @@ impl<'a> Builder<'_, 'a> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        let tables = self.tables();
-        let ir::Type::Meaning { index: bool, .. } = &tables.nodes[condition].ty
-        else {
-            unreachable!("a condition is a Bool")
-        };
-        let (yes, no) = super::patterns::true_false(tables, *bool);
-        let value = self.lower(condition)?;
-        self.count(node)?;
-        let dest = dest
-            .map_or_else(|| self.local(self.lowering.copied_type(&tables.nodes[node].ty)?, None), Ok)?;
-        let then_block = self.open(node)?;
-        let else_block = self.open(node)?;
-        let join = self.open(node)?;
-        self.terminate(
-            Terminator::Switch {
-                value,
-                cases: alloc::vec![(yes, then_block), (no, else_block)],
-                otherwise: None,
-            },
-            node,
-        )?;
-        for (block, body) in [(then_block, then_body), (else_block, else_body)]
-        {
-            self.switch_to(block);
-            self.lower_to(body, Some(dest))?;
-            self.terminate(Terminator::Goto(join), node)?;
-        }
-        self.switch_to(join);
-        Operand::Local(dest)
-
+            let tables = self.tables();
+            let ir::Type::Meaning { index: bool, .. } =
+                &tables.nodes[condition].ty
+            else {
+                unreachable!("a condition is a Bool")
+            };
+            let (yes, no) = super::patterns::true_false(tables, *bool);
+            let value = self.lower(condition)?;
+            self.count(node)?;
+            let dest = dest.map_or_else(
+                || {
+                    self.local(
+                        self.lowering.copied_type(&tables.nodes[node].ty)?,
+                        None,
+                    )
+                },
+                Ok,
+            )?;
+            let then_block = self.open(node)?;
+            let else_block = self.open(node)?;
+            let join = self.open(node)?;
+            self.terminate(
+                Terminator::Switch {
+                    value,
+                    cases: alloc::vec![(yes, then_block), (no, else_block)],
+                    otherwise: None,
+                },
+                node,
+            )?;
+            for (block, body) in
+                [(then_block, then_body), (else_block, else_body)]
+            {
+                self.switch_to(block);
+                self.lower_to(body, Some(dest))?;
+                self.terminate(Terminator::Goto(join), node)?;
+            }
+            self.switch_to(join);
+            Operand::Local(dest)
         })
     }
 
@@ -445,49 +466,56 @@ impl<'a> Builder<'_, 'a> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        let Some((last, earlier)) = parts.split_last() else {
-            let unit = self.lowering.constant(crate::value::Value::Unit)?;
-            return Ok(self.place(Operand::Const(unit), dest, node)?);
-        };
-        for part in earlier {
-            self.lower(*part)?;
-        }
-        self.lower_to(*last, dest)?
-
+            let Some((last, earlier)) = parts.split_last() else {
+                let unit = self.lowering.constant(crate::value::Value::Unit)?;
+                return Ok(self.place(Operand::Const(unit), dest, node)?);
+            };
+            for part in earlier {
+                self.lower(*part)?;
+            }
+            self.lower_to(*last, dest)?
         })
     }
 
-    fn bind(&mut self, node: usize, pattern: &'a ir::Pattern, value: usize) -> super::Lowered<()> {
+    fn bind(
+        &mut self,
+        node: usize,
+        pattern: &'a ir::Pattern,
+        value: usize,
+    ) -> super::Lowered<()> {
         Ok({
-        match &pattern.kind {
-            ir::PatternKind::Any => {
-                self.lower(value)?;
-            }
-            ir::PatternKind::Slot(slot) => {
-                if let Some(definition) = self.tables().slots[*slot].definition
-                {
-                    // A function definition's body is lowered on reference,
-                    // a generic value's runs at each use with its
-                    // witnesses; any other value definition's is computed
-                    // here, once.
-                    if self.lowering.function_body(definition)?.is_none()
-                        && !self.lowering.generic(definition)
+            match &pattern.kind {
+                ir::PatternKind::Any => {
+                    self.lower(value)?;
+                }
+                ir::PatternKind::Slot(slot) => {
+                    if let Some(definition) =
+                        self.tables().slots[*slot].definition
                     {
-                        let value = self.lower(value)?;
-                        self.emit(Statement::Store { definition, value }, node)?;
+                        // A function definition's body is lowered on reference,
+                        // a generic value's runs at each use with its
+                        // witnesses; any other value definition's is computed
+                        // here, once.
+                        if self.lowering.function_body(definition)?.is_none()
+                            && !self.lowering.generic(definition)
+                        {
+                            let value = self.lower(value)?;
+                            self.emit(
+                                Statement::Store { definition, value },
+                                node,
+                            )?;
+                        }
+                    } else {
+                        let local = self.slot_local(*slot)?;
+                        self.remember_generic(*slot, value)?;
+                        self.lower_to(value, Some(local))?;
                     }
-                } else {
-                    let local = self.slot_local(*slot)?;
-                    self.remember_generic(*slot, value)?;
-                    self.lower_to(value, Some(local))?;
+                }
+                _ => {
+                    let value = self.lower(value)?;
+                    self.bind_pattern(pattern, value, node)?;
                 }
             }
-            _ => {
-                let value = self.lower(value)?;
-                self.bind_pattern(pattern, value, node)?;
-            }
-        }
-
         })
     }
 }

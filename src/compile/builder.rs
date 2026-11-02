@@ -48,10 +48,16 @@ pub(super) struct Builder<'l, 'a> {
 impl Drop for Builder<'_, '_> {
     fn drop(&mut self) {
         if self.lowering.admission_meter.is_some() {
-            for local in &mut self.locals { super::admission::drain_type(&mut local.ty); }
+            for local in &mut self.locals {
+                super::admission::drain_type(&mut local.ty);
+            }
             for block in &mut self.blocks {
-                for statement in &mut block.statements { super::admission::drain_statement(statement); }
-                if let Some((terminator, _)) = &mut block.terminator { super::admission::drain_terminator(terminator); }
+                for statement in &mut block.statements {
+                    super::admission::drain_statement(statement);
+                }
+                if let Some((terminator, _)) = &mut block.terminator {
+                    super::admission::drain_terminator(terminator);
+                }
             }
             super::admission::drain_records(&mut self.host_uses);
         }
@@ -68,37 +74,36 @@ impl<'l, 'a> Builder<'l, 'a> {
         captured: Vec<usize>,
     ) -> super::Lowered<Self> {
         Ok({
-        if let Err(bound) = lowering.charge(1, 2, 1) {
-            drop(crate::value::resource::Forest(alloc::vec![result]));
-            return Err(bound);
-        }
-        Self {
-            lowering,
-            node,
-            host_uses: Vec::new(),
-            arity: 0,
-            binding: None,
-            hidden,
-            captures: captured.len(),
-            capture_sources: Vec::new(),
-            call_parameters: Vec::new(),
-            captured,
-            slots: BTreeMap::new(),
-            substituted: BTreeMap::new(),
-            locals: alloc::vec![mir::Local {
-                ty: result,
-                slot: None
-            }],
-            blocks: alloc::vec![Open {
-                statements: Vec::new(),
-                nodes: Vec::new(),
-                terminator: None,
-                charged: Vec::new(),
-                opener: node,
-            }],
-            current: 0,
-        }
-
+            if let Err(bound) = lowering.charge(1, 2, 1) {
+                drop(crate::value::resource::Forest(alloc::vec![result]));
+                return Err(bound);
+            }
+            Self {
+                lowering,
+                node,
+                host_uses: Vec::new(),
+                arity: 0,
+                binding: None,
+                hidden,
+                captures: captured.len(),
+                capture_sources: Vec::new(),
+                call_parameters: Vec::new(),
+                captured,
+                slots: BTreeMap::new(),
+                substituted: BTreeMap::new(),
+                locals: alloc::vec![mir::Local {
+                    ty: result,
+                    slot: None
+                }],
+                blocks: alloc::vec![Open {
+                    statements: Vec::new(),
+                    nodes: Vec::new(),
+                    terminator: None,
+                    charged: Vec::new(),
+                    opener: node,
+                }],
+                current: 0,
+            }
         })
     }
 
@@ -107,42 +112,48 @@ impl<'l, 'a> Builder<'l, 'a> {
     }
 
     /// The next spot, declared before any other local.
-    pub(super) fn spot(&mut self, slot: Option<usize>, ty: ir::Type) -> super::Lowered<usize> {
+    pub(super) fn spot(
+        &mut self,
+        slot: Option<usize>,
+        ty: ir::Type,
+    ) -> super::Lowered<usize> {
         Ok({
-        debug_assert_eq!(self.locals.len(), self.arity + 1);
-        let local = self.local(ty, slot)?;
-        self.arity += 1;
-        if let Some(slot) = slot {
-            self.slots.insert(slot, local);
-        }
-        local
-
+            debug_assert_eq!(self.locals.len(), self.arity + 1);
+            let local = self.local(ty, slot)?;
+            self.arity += 1;
+            if let Some(slot) = slot {
+                self.slots.insert(slot, local);
+            }
+            local
         })
     }
 
-    pub(super) fn local(&mut self, ty: ir::Type, slot: Option<usize>) -> super::Lowered<usize> {
+    pub(super) fn local(
+        &mut self,
+        ty: ir::Type,
+        slot: Option<usize>,
+    ) -> super::Lowered<usize> {
         Ok({
-        if let Err(bound) = self.lowering.charge(1, 1, 1) {
-            drop(crate::value::resource::Forest(alloc::vec![ty]));
-            return Err(bound);
-        }
-        self.locals.push(mir::Local { ty, slot });
-        self.locals.len() - 1
-
+            if let Err(bound) = self.lowering.charge(1, 1, 1) {
+                drop(crate::value::resource::Forest(alloc::vec![ty]));
+                return Err(bound);
+            }
+            self.locals.push(mir::Local { ty, slot });
+            self.locals.len() - 1
         })
     }
 
     /// The local of an IR slot, made on first use.
     pub(super) fn slot_local(&mut self, slot: usize) -> super::Lowered<usize> {
         Ok({
-        if let Some(local) = self.slots.get(&slot) {
-            return Ok(*local);
-        }
-        let ty = self.lowering.copied_type(&self.tables().slots[slot].ty)?;
-        let local = self.local(ty, Some(slot))?;
-        self.slots.insert(slot, local);
-        local
-
+            if let Some(local) = self.slots.get(&slot) {
+                return Ok(*local);
+            }
+            let ty =
+                self.lowering.copied_type(&self.tables().slots[slot].ty)?;
+            let local = self.local(ty, Some(slot))?;
+            self.slots.insert(slot, local);
+            local
         })
     }
 
@@ -178,40 +189,38 @@ impl<'l, 'a> Builder<'l, 'a> {
     /// The meanings a closure made here hands its body: the frame's own.
     pub(super) fn inherited(&self) -> super::Lowered<Vec<ir::Type>> {
         Ok({
-        self.hidden
-            .iter()
-            .copied()
-            .map(ir::Type::Parameter)
-            .collect()
-
+            self.hidden
+                .iter()
+                .copied()
+                .map(ir::Type::Parameter)
+                .collect()
         })
     }
 
     /// One more IR node lowered into the current block.
     pub(super) fn count(&mut self, node: usize) -> super::Lowered<()> {
         Ok({
-        self.lowering.charge(0, 1, 1)?;
-        self.blocks[self.current].charged.push(node);
-        let target = match &self.tables().nodes[node].kind {
-            ir::Kind::Declared(index) => {
-                Some(ir::Implementation::Declared(*index))
+            self.lowering.charge(0, 1, 1)?;
+            self.blocks[self.current].charged.push(node);
+            let target = match &self.tables().nodes[node].kind {
+                ir::Kind::Declared(index) => {
+                    Some(ir::Implementation::Declared(*index))
+                }
+                ir::Kind::Definition { index, .. } => {
+                    Some(ir::Implementation::Definition {
+                        index: *index,
+                        meanings: Vec::new(),
+                    })
+                }
+                _ => None,
+            };
+            if let Some(target) = target {
+                self.record_contract_target(
+                    node,
+                    &target,
+                    crate::admission::Operation::Source { node },
+                )?;
             }
-            ir::Kind::Definition { index, .. } => {
-                Some(ir::Implementation::Definition {
-                    index: *index,
-                    meanings: Vec::new(),
-                })
-            }
-            _ => None,
-        };
-        if let Some(target) = target {
-            self.record_contract_target(
-                node,
-                &target,
-                crate::admission::Operation::Source { node },
-            )?;
-        }
-
         })
     }
 
@@ -222,43 +231,43 @@ impl<'l, 'a> Builder<'l, 'a> {
         operation: crate::admission::Operation,
     ) -> super::Lowered<()> {
         Ok({
-        let matching = |known: &ir::Implementation| match (known, target) {
-            (
-                ir::Implementation::Declared(a),
-                ir::Implementation::Declared(b),
-            ) => a == b,
-            (
-                ir::Implementation::Definition { index: a, .. },
-                ir::Implementation::Definition { index: b, .. },
-            ) => a == b,
-            _ => false,
-        };
-        let references: Vec<_> = self
-            .tables()
-            .host_uses
-            .iter()
-            .enumerate()
-            .filter(|(_, usage)| usage.node == node)
-            .filter(|(_, usage)| {
-                let member = &usage.usage.source.member;
-                let origin = if member.origin == crate::resolve::Origin::This {
-                    &usage.origin
-                } else {
-                    &member.origin
-                };
-                self.tables().host_targets.iter().any(|selected| {
-                    &selected.origin == origin
-                        && selected.site == member.declaration
-                        && matching(&selected.target)
+            let matching = |known: &ir::Implementation| match (known, target) {
+                (
+                    ir::Implementation::Declared(a),
+                    ir::Implementation::Declared(b),
+                ) => a == b,
+                (
+                    ir::Implementation::Definition { index: a, .. },
+                    ir::Implementation::Definition { index: b, .. },
+                ) => a == b,
+                _ => false,
+            };
+            let references: Vec<_> = self
+                .tables()
+                .host_uses
+                .iter()
+                .enumerate()
+                .filter(|(_, usage)| usage.node == node)
+                .filter(|(_, usage)| {
+                    let member = &usage.usage.source.member;
+                    let origin =
+                        if member.origin == crate::resolve::Origin::This {
+                            &usage.origin
+                        } else {
+                            &member.origin
+                        };
+                    self.tables().host_targets.iter().any(|selected| {
+                        &selected.origin == origin
+                            && selected.site == member.declaration
+                            && matching(&selected.target)
+                    })
                 })
-            })
-            .map(|(index, _)| crate::admission::BodyRecord {
-                reference: crate::admission::BodyUse::Node(index),
-                operation: operation.clone(),
-            })
-            .collect();
-        self.record_contracts(references)?;
-
+                .map(|(index, _)| crate::admission::BodyRecord {
+                    reference: crate::admission::BodyUse::Node(index),
+                    operation: operation.clone(),
+                })
+                .collect();
+            self.record_contracts(references)?;
         })
     }
 
@@ -267,12 +276,11 @@ impl<'l, 'a> Builder<'l, 'a> {
         references: Vec<crate::admission::BodyRecord>,
     ) -> super::Lowered<()> {
         Ok({
-        for reference in references {
-            if !self.host_uses.contains(&reference) {
-                self.host_uses.push(reference);
+            for reference in references {
+                if !self.host_uses.contains(&reference) {
+                    self.host_uses.push(reference);
+                }
             }
-        }
-
         })
     }
 
@@ -282,99 +290,101 @@ impl<'l, 'a> Builder<'l, 'a> {
         callee: &mir::Callee,
     ) -> super::Lowered<()> {
         Ok({
-        match callee {
-            mir::Callee::Host(index) => self.record_contract_target(
-                node,
-                &ir::Implementation::Declared(*index),
-                crate::admission::Operation::Call {
-                    block: self.current,
-                },
-            )?,
-            mir::Callee::Body(body) => {
-                let definitions: Vec<_> = self
-                    .lowering
-                    .definitions
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, found)| {
-                        (*found == Some(*body)).then_some(index)
-                    })
-                    .collect();
-                for index in definitions {
-                    self.record_contract_target(
-                        node,
-                        &ir::Implementation::Definition {
-                            index,
-                            meanings: Vec::new(),
-                        },
-                        crate::admission::Operation::Call {
-                            block: self.current,
-                        },
+            match callee {
+                mir::Callee::Host(index) => self.record_contract_target(
+                    node,
+                    &ir::Implementation::Declared(*index),
+                    crate::admission::Operation::Call {
+                        block: self.current,
+                    },
+                )?,
+                mir::Callee::Body(body) => {
+                    let definitions: Vec<_> = self
+                        .lowering
+                        .definitions
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, found)| {
+                            (*found == Some(*body)).then_some(index)
+                        })
+                        .collect();
+                    for index in definitions {
+                        self.record_contract_target(
+                            node,
+                            &ir::Implementation::Definition {
+                                index,
+                                meanings: Vec::new(),
+                            },
+                            crate::admission::Operation::Call {
+                                block: self.current,
+                            },
+                        )?;
+                    }
+                }
+                mir::Callee::Native(index) => {
+                    let label = &self.tables().declarations[*index].label;
+                    self.record_walked_contracts(
+                        super::Lowering::walked_members(label),
                     )?;
                 }
+                mir::Callee::Derived { kind, .. } => {
+                    let member = match kind {
+                        ir::Derived::Eq => "eq",
+                        ir::Derived::Cmp => "cmp",
+                        ir::Derived::Show => "show",
+                        ir::Derived::Default => "default",
+                    };
+                    self.record_walked_contracts(&[member])?;
+                }
+                mir::Callee::Dispatch { member, .. } => {
+                    let rows: Vec<_> = self
+                        .tables()
+                        .host_rows
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, usage)| usage.dispatch == *member)
+                        .map(|(index, usage)| crate::admission::BodyRecord {
+                            reference: crate::admission::BodyUse::Row(index),
+                            operation:
+                                crate::admission::Operation::DynamicRow {
+                                    dispatch: usage.dispatch,
+                                    row: usage.row,
+                                    block: self.current,
+                                },
+                        })
+                        .collect();
+                    self.record_contracts(rows)?;
+                }
+                _ => (),
             }
-            mir::Callee::Native(index) => {
-                let label = &self.tables().declarations[*index].label;
-                self.record_walked_contracts(super::Lowering::walked_members(
-                    label,
-                ))?;
-            }
-            mir::Callee::Derived { kind, .. } => {
-                let member = match kind {
-                    ir::Derived::Eq => "eq",
-                    ir::Derived::Cmp => "cmp",
-                    ir::Derived::Show => "show",
-                    ir::Derived::Default => "default",
-                };
-                self.record_walked_contracts(&[member])?;
-            }
-            mir::Callee::Dispatch { member, .. } => {
-                let rows: Vec<_> = self
-                    .tables()
-                    .host_rows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, usage)| usage.dispatch == *member)
-                    .map(|(index, usage)| crate::admission::BodyRecord {
-                        reference: crate::admission::BodyUse::Row(index),
-                        operation: crate::admission::Operation::DynamicRow {
-                            dispatch: usage.dispatch,
-                            row: usage.row,
-                            block: self.current,
-                        },
-                    })
-                    .collect();
-                self.record_contracts(rows)?;
-            }
-            _ => (),
-        }
-
         })
     }
 
-    fn record_walked_contracts(&mut self, labels: &[&str]) -> super::Lowered<()> {
+    fn record_walked_contracts(
+        &mut self,
+        labels: &[&str],
+    ) -> super::Lowered<()> {
         Ok({
-        let references: Vec<_> = self
-            .tables()
-            .host_rows
-            .iter()
-            .enumerate()
-            .filter(|(_, usage)| {
-                labels.contains(
-                    &self.tables().dispatch[usage.dispatch].label.as_str(),
-                )
-            })
-            .map(|(index, usage)| crate::admission::BodyRecord {
-                reference: crate::admission::BodyUse::Row(index),
-                operation: crate::admission::Operation::WalkedRow {
-                    dispatch: usage.dispatch,
-                    row: usage.row,
-                    block: self.current,
-                },
-            })
-            .collect();
-        self.record_contracts(references)?;
-
+            let references: Vec<_> = self
+                .tables()
+                .host_rows
+                .iter()
+                .enumerate()
+                .filter(|(_, usage)| {
+                    labels.contains(
+                        &self.tables().dispatch[usage.dispatch].label.as_str(),
+                    )
+                })
+                .map(|(index, usage)| crate::admission::BodyRecord {
+                    reference: crate::admission::BodyUse::Row(index),
+                    operation: crate::admission::Operation::WalkedRow {
+                        dispatch: usage.dispatch,
+                        row: usage.row,
+                        block: self.current,
+                    },
+                })
+                .collect();
+            self.record_contracts(references)?;
         })
     }
 
@@ -385,52 +395,62 @@ impl<'l, 'a> Builder<'l, 'a> {
         operation: crate::admission::Operation,
     ) -> super::Lowered<()> {
         Ok({
-        let references: Vec<_> = self
-            .tables()
-            .host_rows
-            .iter()
-            .enumerate()
-            .filter(|(_, usage)| usage.dispatch == dispatch && usage.row == row)
-            .map(|(index, _)| crate::admission::BodyRecord {
-                reference: crate::admission::BodyUse::Row(index),
-                operation: operation.clone(),
-            })
-            .collect();
-        self.record_contracts(references)?;
-
+            let references: Vec<_> = self
+                .tables()
+                .host_rows
+                .iter()
+                .enumerate()
+                .filter(|(_, usage)| {
+                    usage.dispatch == dispatch && usage.row == row
+                })
+                .map(|(index, _)| crate::admission::BodyRecord {
+                    reference: crate::admission::BodyUse::Row(index),
+                    operation: operation.clone(),
+                })
+                .collect();
+            self.record_contracts(references)?;
         })
     }
 
-    pub(super) fn emit(&mut self, mut statement: Statement, node: usize) -> super::Lowered<()> {
+    pub(super) fn emit(
+        &mut self,
+        mut statement: Statement,
+        node: usize,
+    ) -> super::Lowered<()> {
         Ok({
-        if let Err(bound) = self.lowering.charge(1, 2, 1) { super::admission::drain_statement(&mut statement); return Err(bound); }
-        let block = &mut self.blocks[self.current];
-        block.statements.push(statement);
-        block.nodes.push(node);
-
+            if let Err(bound) = self.lowering.charge(1, 2, 1) {
+                super::admission::drain_statement(&mut statement);
+                return Err(bound);
+            }
+            let block = &mut self.blocks[self.current];
+            block.statements.push(statement);
+            block.nodes.push(node);
         })
     }
 
-    pub(super) fn assign(&mut self, dest: usize, rvalue: Rvalue, node: usize) -> super::Lowered<()> {
+    pub(super) fn assign(
+        &mut self,
+        dest: usize,
+        rvalue: Rvalue,
+        node: usize,
+    ) -> super::Lowered<()> {
         Ok({
-        self.emit(Statement::Assign(dest, rvalue), node)?;
-
+            self.emit(Statement::Assign(dest, rvalue), node)?;
         })
     }
 
     /// A new block, not yet current.
     pub(super) fn open(&mut self, opener: usize) -> super::Lowered<usize> {
         Ok({
-        self.lowering.charge(1, 1, 1)?;
-        self.blocks.push(Open {
-            statements: Vec::new(),
-            nodes: Vec::new(),
-            terminator: None,
-            charged: Vec::new(),
-            opener,
-        });
-        self.blocks.len() - 1
-
+            self.lowering.charge(1, 1, 1)?;
+            self.blocks.push(Open {
+                statements: Vec::new(),
+                nodes: Vec::new(),
+                terminator: None,
+                charged: Vec::new(),
+                opener,
+            });
+            self.blocks.len() - 1
         })
     }
 
@@ -438,13 +458,19 @@ impl<'l, 'a> Builder<'l, 'a> {
         self.current = block;
     }
 
-    pub(super) fn terminate(&mut self, mut terminator: Terminator, node: usize) -> super::Lowered<()> {
+    pub(super) fn terminate(
+        &mut self,
+        mut terminator: Terminator,
+        node: usize,
+    ) -> super::Lowered<()> {
         Ok({
-        if let Err(bound) = self.lowering.charge(1, 1, 1) { super::admission::drain_terminator(&mut terminator); return Err(bound); }
-        let block = &mut self.blocks[self.current];
-        assert!(block.terminator.is_none(), "block terminated twice");
-        block.terminator = Some((terminator, node));
-
+            if let Err(bound) = self.lowering.charge(1, 1, 1) {
+                super::admission::drain_terminator(&mut terminator);
+                return Err(bound);
+            }
+            let block = &mut self.blocks[self.current];
+            assert!(block.terminator.is_none(), "block terminated twice");
+            block.terminator = Some((terminator, node));
         })
     }
 
@@ -457,13 +483,18 @@ impl<'l, 'a> Builder<'l, 'a> {
         node: usize,
     ) -> super::Lowered<Operand> {
         Ok({
-        let dest = match dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok) {
-            Ok(dest) => dest,
-            Err(bound) => { super::admission::drain_rvalue(&mut rvalue); return Err(bound); }
-        };
-        self.assign(dest, rvalue, node)?;
-        Operand::Local(dest)
-
+            let dest = match dest.map_or_else(
+                || self.local(self.lowering.copied_type(ty)?, None),
+                Ok,
+            ) {
+                Ok(dest) => dest,
+                Err(bound) => {
+                    super::admission::drain_rvalue(&mut rvalue);
+                    return Err(bound);
+                }
+            };
+            self.assign(dest, rvalue, node)?;
+            Operand::Local(dest)
         })
     }
 
@@ -475,86 +506,109 @@ impl<'l, 'a> Builder<'l, 'a> {
         node: usize,
     ) -> super::Lowered<Operand> {
         Ok({
-        match dest {
-            Some(dest) if operand != Operand::Local(dest) => {
-                self.assign(dest, Rvalue::Use(operand), node)?;
-                Operand::Local(dest)
+            match dest {
+                Some(dest) if operand != Operand::Local(dest) => {
+                    self.assign(dest, Rvalue::Use(operand), node)?;
+                    Operand::Local(dest)
+                }
+                _ => operand,
             }
-            _ => operand,
-        }
-
         })
     }
 
     /// Close the body: `Return` on the current block, charges at each
     /// block head; pushed as a new body or into a reserved index.
-    pub(super) fn finish(mut self, reserved: Option<usize>) -> super::Lowered<usize> {
+    pub(super) fn finish(
+        mut self,
+        reserved: Option<usize>,
+    ) -> super::Lowered<usize> {
         Ok({
-        let mut shape = self.lowering.admission_meter.as_ref().map(|meter| super::admission::BodyShape::capture(&self, meter)).transpose()?;
-        self.lowering.charge(3, self.blocks.len().checked_add(3).ok_or(crate::admission::RunBound::Edges)?, u64::try_from(self.blocks.len()).unwrap_or(u64::MAX))?;
-        for open in &self.blocks {
-            let edges = open.statements.len().checked_add(open.nodes.len()).and_then(|n| n.checked_add(3)).ok_or(crate::admission::RunBound::Edges)?;
-            self.lowering.charge(1, edges, u64::try_from(edges).unwrap_or(u64::MAX))?;
-        }
-        let lowering = &mut *self.lowering;
-        let (node, arity, captures) = (self.node, self.arity, self.captures);
-        let binding = self.binding.take();
-        let hidden = core::mem::take(&mut self.hidden);
-        let locals = core::mem::take(&mut self.locals);
-        let blocks = core::mem::take(&mut self.blocks);
-        let host_uses = core::mem::take(&mut self.host_uses);
-        let call_parameters = core::mem::take(&mut self.call_parameters);
-        if let Some(shape) = &mut shape {
-            shape.calls = call_parameters;
-        }
-        let blocks = blocks
-            .into_iter()
-            .map(|open| {
-                let (terminator, last) =
-                    open.terminator.expect("every block is terminated");
-                let mut statements =
-                    Vec::with_capacity(open.statements.len() + 1);
-                let mut nodes = Vec::with_capacity(open.nodes.len() + 2);
-                if !open.charged.is_empty() {
-                    statements.push(Statement::Charge(open.charged));
-                    nodes.push(open.opener);
-                }
-                statements.extend(open.statements);
-                nodes.extend(open.nodes);
-                nodes.push(last);
-                mir::Block {
-                    statements,
-                    terminator,
-                    nodes,
-                }
-            })
-            .collect();
-        let body = mir::Body {
-            node,
-            arity,
-            captures,
-            binding,
-            hidden,
-            locals,
-            blocks,
-        };
-        let index = if let Some(index) = reserved {
-            lowering.bodies[index] = body;
+            let mut shape = self
+                .lowering
+                .admission_meter
+                .as_ref()
+                .map(|meter| super::admission::BodyShape::capture(&self, meter))
+                .transpose()?;
+            self.lowering.charge(
+                3,
+                self.blocks
+                    .len()
+                    .checked_add(3)
+                    .ok_or(crate::admission::RunBound::Edges)?,
+                u64::try_from(self.blocks.len()).unwrap_or(u64::MAX),
+            )?;
+            for open in &self.blocks {
+                let edges = open
+                    .statements
+                    .len()
+                    .checked_add(open.nodes.len())
+                    .and_then(|n| n.checked_add(3))
+                    .ok_or(crate::admission::RunBound::Edges)?;
+                self.lowering.charge(
+                    1,
+                    edges,
+                    u64::try_from(edges).unwrap_or(u64::MAX),
+                )?;
+            }
+            let lowering = &mut *self.lowering;
+            let (node, arity, captures) =
+                (self.node, self.arity, self.captures);
+            let binding = self.binding.take();
+            let hidden = core::mem::take(&mut self.hidden);
+            let locals = core::mem::take(&mut self.locals);
+            let blocks = core::mem::take(&mut self.blocks);
+            let host_uses = core::mem::take(&mut self.host_uses);
+            let call_parameters = core::mem::take(&mut self.call_parameters);
+            if let Some(shape) = &mut shape {
+                shape.calls = call_parameters;
+            }
+            let blocks = blocks
+                .into_iter()
+                .map(|open| {
+                    let (terminator, last) =
+                        open.terminator.expect("every block is terminated");
+                    let mut statements =
+                        Vec::with_capacity(open.statements.len() + 1);
+                    let mut nodes = Vec::with_capacity(open.nodes.len() + 2);
+                    if !open.charged.is_empty() {
+                        statements.push(Statement::Charge(open.charged));
+                        nodes.push(open.opener);
+                    }
+                    statements.extend(open.statements);
+                    nodes.extend(open.nodes);
+                    nodes.push(last);
+                    mir::Block {
+                        statements,
+                        terminator,
+                        nodes,
+                    }
+                })
+                .collect();
+            let body = mir::Body {
+                node,
+                arity,
+                captures,
+                binding,
+                hidden,
+                locals,
+                blocks,
+            };
+            let index = if let Some(index) = reserved {
+                lowering.bodies[index] = body;
+                index
+            } else {
+                lowering.bodies.push(body);
+                lowering.bodies.len() - 1
+            };
+            lowering
+                .host_bodies
+                .resize(lowering.bodies.len(), Vec::new());
+            lowering.host_bodies[index] = host_uses;
+            if let Some(shapes) = &mut lowering.admission_shapes {
+                shapes.resize_with(lowering.bodies.len(), || None);
+                shapes[index] = shape;
+            }
             index
-        } else {
-            lowering.bodies.push(body);
-            lowering.bodies.len() - 1
-        };
-        lowering
-            .host_bodies
-            .resize(lowering.bodies.len(), Vec::new());
-        lowering.host_bodies[index] = host_uses;
-        if let Some(shapes) = &mut lowering.admission_shapes {
-            shapes.resize_with(lowering.bodies.len(), || None);
-            shapes[index] = shape;
-        }
-        index
-
         })
     }
 }

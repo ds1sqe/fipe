@@ -35,16 +35,20 @@ type Lowered<T> = Result<T, crate::admission::RunBound>;
 #[must_use]
 pub fn compile(unit: &ir::Unit) -> mir::Program {
     (|| -> Lowered<mir::Program> {
-
-    let tables = unit.tables();
-    let mut lowering = Lowering::new(&tables, stored(&tables, false, None)?, None)?;
-    let main = lowering.main(&unit.main)?;
-    let inits = (0..tables.modules.len())
-        .map(|module| lowering.lines(&tables.modules[module].lines).map(|body| (module, body)))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(lowering.program(unit, inits, main)?)
-
-    })().expect("ordinary compiler has no admission quota")
+        let tables = unit.tables();
+        let mut lowering =
+            Lowering::new(&tables, stored(&tables, false, None)?, None)?;
+        let main = lowering.main(&unit.main)?;
+        let inits = (0..tables.modules.len())
+            .map(|module| {
+                lowering
+                    .lines(&tables.modules[module].lines)
+                    .map(|body| (module, body))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(lowering.program(unit, inits, main)?)
+    })()
+    .expect("ordinary compiler has no admission quota")
 }
 
 /// What one node of a unit reads that a program made of it alone does
@@ -99,12 +103,18 @@ fn lower_evaluation(
     meter: Option<Rc<crate::admission::RunMeter>>,
 ) -> Result<admission::Compiled, admission::EvaluationError> {
     let tables = unit.tables();
-    let mut lowering = Lowering::new(&tables, stored(&tables, true, meter.as_deref())?, meter)?;
+    let mut lowering = Lowering::new(
+        &tables,
+        stored(&tables, true, meter.as_deref())?,
+        meter,
+    )?;
     lowering.evaluating = true;
     let main = if contexts.is_empty() {
         lowering.lines(&[node])?
     } else {
-        let result = crate::value::resource::Forest(alloc::vec![outcomes::context_type(&lowering, node, contexts)?]);
+        let result = crate::value::resource::Forest(alloc::vec![
+            outcomes::context_type(&lowering, node, contexts)?
+        ]);
         let result_copy = lowering.copied_type(&result.0[0])?;
         let mut builder = Builder::new(
             &mut lowering,
@@ -120,7 +130,9 @@ fn lower_evaluation(
     };
     let mut program = lowering.program(unit, Vec::new(), main)?;
     if let Some(what) = lowering.unavailable.get() {
-        if lowering.admission_meter.is_some() { admission::drain_bodies(&mut program.bodies); }
+        if lowering.admission_meter.is_some() {
+            admission::drain_bodies(&mut program.bodies);
+        }
         return Err(admission::EvaluationError::Unavailable(what));
     }
     admission::finish(program, &mut lowering)
@@ -169,40 +181,84 @@ pub(crate) fn constant_value(constant: &ir::Constant) -> Value {
 }
 
 /// Which definitions a line stores, optionally only destructured bindings.
-fn stored(tables: &ir::Tables, destructured: bool, meter: Option<&crate::admission::RunMeter>) -> Lowered<Vec<bool>> {
+fn stored(
+    tables: &ir::Tables,
+    destructured: bool,
+    meter: Option<&crate::admission::RunMeter>,
+) -> Lowered<Vec<bool>> {
     if let Some(meter) = meter {
         meter.edges(tables.definitions.len())?;
-        meter.work(u64::try_from(tables.nodes.len()).ok().and_then(|n| n.checked_add(u64::try_from(tables.definitions.len()).ok()?)).ok_or(crate::admission::RunBound::Work)?)?;
+        meter.work(
+            u64::try_from(tables.nodes.len())
+                .ok()
+                .and_then(|n| {
+                    n.checked_add(u64::try_from(tables.definitions.len()).ok()?)
+                })
+                .ok_or(crate::admission::RunBound::Work)?,
+        )?;
     }
     let mut stored = alloc::vec![false; tables.definitions.len()];
     for node in &tables.nodes {
-        if let ir::Kind::Bind { pattern, .. } | ir::Kind::Lift { pattern, .. } = &node.kind {
-            if !destructured || !matches!(pattern.kind, ir::PatternKind::Slot(_)) {
+        if let ir::Kind::Bind { pattern, .. } | ir::Kind::Lift { pattern, .. } =
+            &node.kind
+        {
+            if !destructured
+                || !matches!(pattern.kind, ir::PatternKind::Slot(_))
+            {
                 mark_stored(tables, pattern, &mut stored, meter)?;
             }
         }
     }
     Ok(stored)
 }
-fn mark_stored(tables: &ir::Tables, pattern: &ir::Pattern, stored: &mut [bool], meter: Option<&crate::admission::RunMeter>) -> Lowered<()> {
+fn mark_stored(
+    tables: &ir::Tables,
+    pattern: &ir::Pattern,
+    stored: &mut [bool],
+    meter: Option<&crate::admission::RunMeter>,
+) -> Lowered<()> {
     use ir::PatternKind as P;
-    if let Some(meter) = meter { meter.edges(1)?; }
+    if let Some(meter) = meter {
+        meter.edges(1)?;
+    }
     let mut pending = alloc::vec![pattern];
     while let Some(pattern) = pending.pop() {
-        if let Some(meter) = meter { meter.nodes(1)?; meter.work(1)?; }
+        if let Some(meter) = meter {
+            meter.nodes(1)?;
+            meter.work(1)?;
+        }
         let count = match &pattern.kind {
-            P::Slot(slot) => { if let Some(definition) = tables.slots[*slot].definition { stored[definition] = true; } 0 },
+            P::Slot(slot) => {
+                if let Some(definition) = tables.slots[*slot].definition {
+                    stored[definition] = true;
+                }
+                0
+            }
             P::Any | P::Literal { .. } => 0,
-            P::Constructor { parts, .. } | P::List(parts) | P::Tuple(parts) => parts.len(),
+            P::Constructor { parts, .. } | P::List(parts) | P::Tuple(parts) => {
+                parts.len()
+            }
             P::Record { fields, .. } => fields.len(),
             P::Side { payload, .. } => usize::from(payload.is_some()),
             P::Gate { .. } | P::Tag { .. } => 1,
         };
-        if let Some(meter) = meter { meter.edges(count)?; meter.work(u64::try_from(count).unwrap_or(u64::MAX))?; }
+        if let Some(meter) = meter {
+            meter.edges(count)?;
+            meter.work(u64::try_from(count).unwrap_or(u64::MAX))?;
+        }
         match &pattern.kind {
-            P::Constructor { parts, .. } | P::List(parts) | P::Tuple(parts) => pending.extend(parts.iter().rev()),
-            P::Record { fields, .. } => pending.extend(fields.iter().rev().map(|(_, part)| part)),
-            P::Side { payload: Some(payload), .. } | P::Gate { payload, .. } | P::Tag { payload, .. } => pending.push(payload),
+            P::Constructor { parts, .. } | P::List(parts) | P::Tuple(parts) => {
+                pending.extend(parts.iter().rev())
+            }
+            P::Record { fields, .. } => {
+                pending.extend(fields.iter().rev().map(|(_, part)| part))
+            }
+            P::Side {
+                payload: Some(payload),
+                ..
+            }
+            | P::Gate { payload, .. }
+            | P::Tag { payload, .. } => pending.push(payload),
             _ => {}
         }
     }
@@ -250,16 +306,32 @@ impl Drop for Lowering<'_> {
     fn drop(&mut self) {
         if self.admission_meter.is_some() {
             admission::drain_bodies(&mut self.bodies);
-            for records in &mut self.host_bodies { admission::drain_records(records); }
+            for records in &mut self.host_bodies {
+                admission::drain_records(records);
+            }
         }
     }
 }
 
 impl<'a> Lowering<'a> {
-    fn new(tables: &'a Ref<'a, ir::Tables>, stored: Vec<bool>, meter: Option<Rc<crate::admission::RunMeter>>) -> Lowered<Self> {
+    fn new(
+        tables: &'a Ref<'a, ir::Tables>,
+        stored: Vec<bool>,
+        meter: Option<Rc<crate::admission::RunMeter>>,
+    ) -> Lowered<Self> {
         if let Some(meter) = &meter {
-            let edges = tables.definitions.len().checked_mul(2).and_then(|n| n.checked_add(tables.tests.len())).ok_or(crate::admission::RunBound::Edges)?;
-            meter.reserve(crate::admission::Charges { nodes: 1, edges, work: u64::try_from(edges).unwrap_or(u64::MAX), members: 0 })?;
+            let edges = tables
+                .definitions
+                .len()
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(tables.tests.len()))
+                .ok_or(crate::admission::RunBound::Edges)?;
+            meter.reserve(crate::admission::Charges {
+                nodes: 1,
+                edges,
+                work: u64::try_from(edges).unwrap_or(u64::MAX),
+                members: 0,
+            })?;
         }
         Ok(Self {
             prelude: tables.prelude_namespace,
@@ -290,42 +362,41 @@ impl<'a> Lowering<'a> {
         main: usize,
     ) -> Lowered<mir::Program> {
         Ok({
-        loop {
-            while let Some(pending) = self.pending.pop() {
-                match pending {
-                    Pending::Definition(definition, body) => {
-                        self.definition(definition, body)?;
-                    }
-                    Pending::Test(test, body) => self.test(test, body)?,
-                    Pending::Global(definition, body) => {
-                        self.global(definition, body)?;
+            loop {
+                while let Some(pending) = self.pending.pop() {
+                    match pending {
+                        Pending::Definition(definition, body) => {
+                            self.definition(definition, body)?;
+                        }
+                        Pending::Test(test, body) => self.test(test, body)?,
+                        Pending::Global(definition, body) => {
+                            self.global(definition, body)?;
+                        }
                     }
                 }
+                self.complete_receiver_adapters()?;
+                if self.pending.is_empty() {
+                    break;
+                }
             }
-            self.complete_receiver_adapters()?;
-            if self.pending.is_empty() {
-                break;
+            mir::Program {
+                host_contracts: Some(Rc::new(
+                    crate::admission::Requirements::capture(
+                        self.tables,
+                        &self.host_bodies,
+                    ),
+                )),
+                tables: Rc::clone(&unit.tables),
+                bodies: core::mem::take(&mut self.bodies),
+                receiver_adapters: core::mem::take(&mut self.receiver_adapters),
+                receiver_contexts: core::mem::take(&mut self.receiver_contexts),
+                constants: core::mem::take(&mut self.constants),
+                definitions: core::mem::take(&mut self.definitions),
+                tests: core::mem::take(&mut self.tests),
+                globals: core::mem::take(&mut self.globals),
+                inits,
+                main,
             }
-        }
-        mir::Program {
-            host_contracts: Some(Rc::new(
-                crate::admission::Requirements::capture(
-                    self.tables,
-                    &self.host_bodies,
-                ),
-            )),
-            tables: Rc::clone(&unit.tables),
-            bodies: core::mem::take(&mut self.bodies),
-            receiver_adapters: core::mem::take(&mut self.receiver_adapters),
-            receiver_contexts: core::mem::take(&mut self.receiver_contexts),
-            constants: core::mem::take(&mut self.constants),
-            definitions: core::mem::take(&mut self.definitions),
-            tests: core::mem::take(&mut self.tests),
-            globals: core::mem::take(&mut self.globals),
-            inits,
-            main,
-        }
-
         })
     }
 
@@ -353,116 +424,202 @@ impl Lowering<'_> {
     /// use; `None` for a value definition, a global.
     fn function_body(&mut self, definition: usize) -> Lowered<Option<usize>> {
         Ok({
-        if let Some(body) = self.definitions[definition] {
-            return Ok(Some(body));
-        }
-        let node = self.unwrapped(self.tables.definitions[definition].body);
-        if !matches!(self.tables.nodes[node].kind, ir::Kind::Function { .. }) {
-            return Ok(None);
-        }
-        let body = self.reserve(node)?;
-        self.definitions[definition] = Some(body);
-        self.pending.push(Pending::Definition(definition, body));
-        Some(body)
-
+            if let Some(body) = self.definitions[definition] {
+                return Ok(Some(body));
+            }
+            let node = self.unwrapped(self.tables.definitions[definition].body);
+            if !matches!(
+                self.tables.nodes[node].kind,
+                ir::Kind::Function { .. }
+            ) {
+                return Ok(None);
+            }
+            let body = self.reserve(node)?;
+            self.definitions[definition] = Some(body);
+            self.pending.push(Pending::Definition(definition, body));
+            Some(body)
         })
     }
 
     /// The body of a limit test, reserved on first use.
     fn test_body(&mut self, test: usize) -> Lowered<usize> {
         Ok({
-        if let Some(body) = self.tests[test] {
-            return Ok(body);
-        }
-        let body = self.reserve(self.tables.tests[test].body)?;
-        self.tests[test] = Some(body);
-        self.pending.push(Pending::Test(test, body));
-        body
-
+            if let Some(body) = self.tests[test] {
+                return Ok(body);
+            }
+            let body = self.reserve(self.tables.tests[test].body)?;
+            self.tests[test] = Some(body);
+            self.pending.push(Pending::Test(test, body));
+            body
         })
     }
 
     /// Lower every test a predicate composes, so a backend finds them.
-    pub(super) fn reach_predicate(&mut self, predicate: &ir::Predicate) -> Lowered<()> {
+    pub(super) fn reach_predicate(
+        &mut self,
+        predicate: &ir::Predicate,
+    ) -> Lowered<()> {
         Ok({
-        match predicate {
-            ir::Predicate::Nonzero { .. } => (),
-            ir::Predicate::Function { parameter, result } => {
-                self.reach_predicate(parameter)?;
-                self.reach_predicate(result)?;
-            }
-            ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
-                for part in parts {
-                    self.reach_predicate(part)?;
+            match predicate {
+                ir::Predicate::Nonzero { .. } => (),
+                ir::Predicate::Function { parameter, result } => {
+                    self.reach_predicate(parameter)?;
+                    self.reach_predicate(result)?;
+                }
+                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                    for part in parts {
+                        self.reach_predicate(part)?;
+                    }
+                }
+                ir::Predicate::Not(inner) => self.reach_predicate(inner)?,
+                ir::Predicate::Test { index, .. } => {
+                    self.test_body(*index)?;
                 }
             }
-            ir::Predicate::Not(inner) => self.reach_predicate(inner)?,
-            ir::Predicate::Test { index, .. } => {
-                self.test_body(*index)?;
-            }
-        }
-
         })
     }
 
     fn charge(&self, nodes: usize, edges: usize, work: u64) -> Lowered<()> {
         if let Some(meter) = &self.admission_meter {
-            meter.reserve(crate::admission::Charges { nodes, edges, work, members: 0 })?;
+            meter.reserve(crate::admission::Charges {
+                nodes,
+                edges,
+                work,
+                members: 0,
+            })?;
         }
         Ok(())
     }
     fn copied_type(&self, ty: &ir::Type) -> Lowered<ir::Type> {
         match &self.admission_meter {
-            Some(meter) => Ok(crate::vm::admission::copy_type(ty, Rc::clone(meter))?.0.pop().expect("one copied type")),
+            Some(meter) => {
+                Ok(crate::vm::admission::copy_type(ty, Rc::clone(meter))?
+                    .0
+                    .pop()
+                    .expect("one copied type"))
+            }
             None => Ok(ty.clone()),
         }
     }
-    fn projected_type(&self, ty: &ir::Type, parameters: &[usize], arguments: &[ir::Type]) -> Lowered<ir::Type> {
+    fn projected_type(
+        &self,
+        ty: &ir::Type,
+        parameters: &[usize],
+        arguments: &[ir::Type],
+    ) -> Lowered<ir::Type> {
         match &self.admission_meter {
-            Some(meter) => Ok(crate::vm::admission::project_type(ty, parameters, arguments, &ir::Tables::default(), Rc::clone(meter))?.0.pop().expect("one projected type")),
+            Some(meter) => Ok(crate::vm::admission::project_type(
+                ty,
+                parameters,
+                arguments,
+                &ir::Tables::default(),
+                Rc::clone(meter),
+            )?
+            .0
+            .pop()
+            .expect("one projected type")),
             None => Ok(ty.substituted(parameters, arguments)),
         }
     }
-    fn bound_type(&self, ty: &ir::Type, bindings: &[(usize, ir::Type)]) -> Lowered<ir::Type> {
+    fn bound_type(
+        &self,
+        ty: &ir::Type,
+        bindings: &[(usize, ir::Type)],
+    ) -> Lowered<ir::Type> {
         match &self.admission_meter {
-            Some(meter) => crate::vm::admission::bound_type(ty, bindings, Rc::clone(meter)),
+            Some(meter) => {
+                crate::vm::admission::bound_type(ty, bindings, Rc::clone(meter))
+            }
             None => Ok(dispatch::substitute(ty, bindings)),
         }
     }
-    fn field_type(&self, ty: &ir::Type, meaning: usize, constructor: usize, field: usize) -> Lowered<ir::Type> {
+    fn field_type(
+        &self,
+        ty: &ir::Type,
+        meaning: usize,
+        constructor: usize,
+        field: usize,
+    ) -> Lowered<ir::Type> {
         let declared = &self.tables.meanings[meaning];
-        let arguments = match ty { ir::Type::Meaning { index, arguments } if *index == meaning => arguments.as_slice(), _ => &[] };
-        self.projected_type(&declared.constructors[constructor].fields[field].ty, &declared.parameters, arguments)
+        let arguments = match ty {
+            ir::Type::Meaning { index, arguments } if *index == meaning => {
+                arguments.as_slice()
+            }
+            _ => &[],
+        };
+        self.projected_type(
+            &declared.constructors[constructor].fields[field].ty,
+            &declared.parameters,
+            arguments,
+        )
     }
-    fn instantiate(&self, ty: &ir::Type, parameters: &[usize], outcome: &ir::Type) -> Lowered<ir::Type> {
-        let ir::Type::Meaning { arguments, .. } = outcome else { unreachable!("an original outcome is nominal") };
+    fn instantiate(
+        &self,
+        ty: &ir::Type,
+        parameters: &[usize],
+        outcome: &ir::Type,
+    ) -> Lowered<ir::Type> {
+        let ir::Type::Meaning { arguments, .. } = outcome else {
+            unreachable!("an original outcome is nominal")
+        };
         self.projected_type(ty, parameters, arguments)
     }
 
-    fn predicates_equal(&self, a: &ir::Predicate, b: &ir::Predicate) -> Lowered<bool> {
+    fn predicates_equal(
+        &self,
+        a: &ir::Predicate,
+        b: &ir::Predicate,
+    ) -> Lowered<bool> {
         match &self.admission_meter {
-            Some(meter) => crate::vm::admission::predicates_equal(a, b, Rc::clone(meter)),
+            Some(meter) => {
+                crate::vm::admission::predicates_equal(a, b, Rc::clone(meter))
+            }
             None => Ok(a == b),
         }
     }
 
-    fn copied_predicate(&self, predicate: &ir::Predicate) -> Lowered<ir::Predicate> {
+    fn copied_predicate(
+        &self,
+        predicate: &ir::Predicate,
+    ) -> Lowered<ir::Predicate> {
         match &self.admission_meter {
-            Some(meter) => Ok(crate::vm::admission::copy_predicate(predicate, Rc::clone(meter))?.0.pop().expect("one copied predicate")),
+            Some(meter) => Ok(crate::vm::admission::copy_predicate(
+                predicate,
+                Rc::clone(meter),
+            )?
+            .0
+            .pop()
+            .expect("one copied predicate")),
             None => Ok(predicate.clone()),
         }
     }
 
     /// A type with every fixed session meaning substituted.
-    pub(super) fn fixed(&self, ty: &ir::Type) -> Lowered<crate::value::resource::Forest> {
+    pub(super) fn fixed(
+        &self,
+        ty: &ir::Type,
+    ) -> Lowered<crate::value::resource::Forest> {
         match &self.admission_meter {
-            Some(meter) => crate::vm::admission::project_type(ty, &[], &[], self.tables, Rc::clone(meter)),
-            None => Ok(crate::value::resource::Forest(alloc::vec![dispatch::fixed(self.tables, ty)])),
+            Some(meter) => crate::vm::admission::project_type(
+                ty,
+                &[],
+                &[],
+                self.tables,
+                Rc::clone(meter),
+            ),
+            None => Ok(crate::value::resource::Forest(alloc::vec![
+                dispatch::fixed(self.tables, ty)
+            ])),
         }
     }
-    fn copied_forest(&self, ty: &ir::Type) -> Lowered<crate::value::resource::Forest> {
+    fn copied_forest(
+        &self,
+        ty: &ir::Type,
+    ) -> Lowered<crate::value::resource::Forest> {
         match &self.admission_meter {
-            Some(meter) => crate::vm::admission::copy_type(ty, Rc::clone(meter)),
+            Some(meter) => {
+                crate::vm::admission::copy_type(ty, Rc::clone(meter))
+            }
             None => Ok(crate::value::resource::Forest(alloc::vec![ty.clone()])),
         }
     }
@@ -473,24 +630,23 @@ impl Lowering<'_> {
     /// bodies. The labels name the members by the words of the prelude.
     pub(super) fn reach_members(&mut self, labels: &[&str]) -> Lowered<()> {
         Ok({
-        let rows: Vec<usize> = self
-            .tables
-            .dispatch
-            .iter()
-            .filter(|member| labels.contains(&member.label.as_str()))
-            .flat_map(|member| member.rows.iter())
-            .filter_map(|row| match row.target {
-                ir::Implementation::Definition { index, .. } => Some(index),
-                _ => None,
-            })
-            .collect();
-        for definition in rows {
-            if self.function_body(definition)?.is_none() {
-                // A value member, such as `zero`, is read as its global.
-                self.reach_global(definition)?;
+            let rows: Vec<usize> = self
+                .tables
+                .dispatch
+                .iter()
+                .filter(|member| labels.contains(&member.label.as_str()))
+                .flat_map(|member| member.rows.iter())
+                .filter_map(|row| match row.target {
+                    ir::Implementation::Definition { index, .. } => Some(index),
+                    _ => None,
+                })
+                .collect();
+            for definition in rows {
+                if self.function_body(definition)?.is_none() {
+                    // A value member, such as `zero`, is read as its global.
+                    self.reach_global(definition)?;
+                }
             }
-        }
-
         })
     }
 
@@ -512,17 +668,16 @@ impl Lowering<'_> {
     /// recursive reference finds it.
     fn reserve(&mut self, node: usize) -> Lowered<usize> {
         Ok({
-        self.bodies.push(mir::Body {
-            binding: None,
-            node,
-            arity: 0,
-            captures: 0,
-            hidden: Vec::new(),
-            locals: Vec::new(),
-            blocks: Vec::new(),
-        });
-        self.bodies.len() - 1
-
+            self.bodies.push(mir::Body {
+                binding: None,
+                node,
+                arity: 0,
+                captures: 0,
+                hidden: Vec::new(),
+                locals: Vec::new(),
+                blocks: Vec::new(),
+            });
+            self.bodies.len() - 1
         })
     }
 
@@ -544,35 +699,37 @@ impl Lowering<'_> {
     /// equal by their bits, so `-0.0` keeps its sign.
     fn constant(&mut self, value: Value) -> Lowered<usize> {
         Ok({
-        if let Some(index) = (!contains_packed(&value))
-            .then(|| {
-                self.constants.iter().position(|known| same(known, &value))
-            })
-            .flatten()
-        {
-            return Ok(index);
-        }
-        self.constants.push(value);
-        self.constants.len() - 1
-
+            if let Some(index) = (!contains_packed(&value))
+                .then(|| {
+                    self.constants.iter().position(|known| same(known, &value))
+                })
+                .flatten()
+            {
+                return Ok(index);
+            }
+            self.constants.push(value);
+            self.constants.len() - 1
         })
     }
 
     /// The number of spots a declaration's type takes.
     /// Original formal places followed by the residual result type.
-    fn signature(&self, mut ty: &ir::Type, arity: usize) -> Lowered<(Vec<ir::Type>, ir::Type)> {
+    fn signature(
+        &self,
+        mut ty: &ir::Type,
+        arity: usize,
+    ) -> Lowered<(Vec<ir::Type>, ir::Type)> {
         Ok({
-        self.charge(0, arity, u64::try_from(arity).unwrap_or(u64::MAX))?;
-        let mut parameters = crate::value::resource::Forest::default();
-        for _ in 0..arity {
-            let ir::Type::Function { parameter, result } = ty else {
-                unreachable!("an original callable has every formal")
-            };
-            parameters.0.push(self.copied_type(parameter)?);
-            ty = result;
-        }
-        (core::mem::take(&mut parameters.0), self.copied_type(ty)?)
-
+            self.charge(0, arity, u64::try_from(arity).unwrap_or(u64::MAX))?;
+            let mut parameters = crate::value::resource::Forest::default();
+            for _ in 0..arity {
+                let ir::Type::Function { parameter, result } = ty else {
+                    unreachable!("an original callable has every formal")
+                };
+                parameters.0.push(self.copied_type(parameter)?);
+                ty = result;
+            }
+            (core::mem::take(&mut parameters.0), self.copied_type(ty)?)
         })
     }
 
@@ -625,16 +782,17 @@ impl Lowering<'_> {
     /// the last value.
     pub(super) fn lines(&mut self, lines: &[usize]) -> Lowered<usize> {
         Ok({
-        let node = lines.last().copied().unwrap_or(0);
-        let result = lines
-            .last()
-            .map(|last| self.copied_type(&self.tables.nodes[*last].ty)).transpose()?.unwrap_or(ir::Type::Unit);
-        let mut builder =
-            Builder::new(self, node, result, Vec::new(), Vec::new())?;
-        builder.sequence(node, lines, Some(0))?;
-        builder.terminate(Terminator::Return, node)?;
-        builder.finish(None)?
-
+            let node = lines.last().copied().unwrap_or(0);
+            let result = lines
+                .last()
+                .map(|last| self.copied_type(&self.tables.nodes[*last].ty))
+                .transpose()?
+                .unwrap_or(ir::Type::Unit);
+            let mut builder =
+                Builder::new(self, node, result, Vec::new(), Vec::new())?;
+            builder.sequence(node, lines, Some(0))?;
+            builder.terminate(Terminator::Return, node)?;
+            builder.finish(None)?
         })
     }
 
@@ -643,34 +801,46 @@ impl Lowering<'_> {
     /// A main lift's body holds the lines after it, kept alike.
     fn main(&mut self, lines: &[usize]) -> Lowered<usize> {
         Ok({
-        let node = lines.last().copied().unwrap_or(0);
-        let result = lines
-            .last()
-            .map(|last| self.copied_type(&self.tables.nodes[*last].ty)).transpose()?.unwrap_or(ir::Type::Unit);
-        let mut builder =
-            Builder::new(self, node, result, Vec::new(), Vec::new())?;
-        builder.main_lines(node, lines, Some(0))?;
-        builder.terminate(Terminator::Return, node)?;
-        builder.finish(None)?
-
+            let node = lines.last().copied().unwrap_or(0);
+            let result = lines
+                .last()
+                .map(|last| self.copied_type(&self.tables.nodes[*last].ty))
+                .transpose()?
+                .unwrap_or(ir::Type::Unit);
+            let mut builder =
+                Builder::new(self, node, result, Vec::new(), Vec::new())?;
+            builder.main_lines(node, lines, Some(0))?;
+            builder.terminate(Terminator::Return, node)?;
+            builder.finish(None)?
         })
     }
 
     /// A definition's reserved body, from its function node.
-    pub(super) fn definition(&mut self, definition: usize, body: usize) -> Lowered<()> {
+    pub(super) fn definition(
+        &mut self,
+        definition: usize,
+        body: usize,
+    ) -> Lowered<()> {
         Ok({
-        let node = self.unwrapped(self.tables.definitions[definition].body);
-        let ir::Kind::Function {
-            hidden,
-            captures,
-            arms,
-            ..
-        } = &self.tables.nodes[node].kind
-        else {
-            unreachable!("a reserved body is a function")
-        };
-        build_function(self, node, hidden, captures, arms, Some(body), None)?;
-
+            let node = self.unwrapped(self.tables.definitions[definition].body);
+            let ir::Kind::Function {
+                hidden,
+                captures,
+                arms,
+                ..
+            } = &self.tables.nodes[node].kind
+            else {
+                unreachable!("a reserved body is a function")
+            };
+            build_function(
+                self,
+                node,
+                hidden,
+                captures,
+                arms,
+                Some(body),
+                None,
+            )?;
         })
     }
 
@@ -685,14 +855,14 @@ impl Lowering<'_> {
     /// witnesses, reserved on first use.
     pub(super) fn generic_body(&mut self, definition: usize) -> Lowered<usize> {
         Ok({
-        if let Some(body) = self.globals[definition] {
-            return Ok(body);
-        }
-        let body = self.reserve(self.tables.definitions[definition].body)?;
-        self.globals[definition] = Some(body);
-        self.pending.push(Pending::Global(definition, body));
-        body
-
+            if let Some(body) = self.globals[definition] {
+                return Ok(body);
+            }
+            let body =
+                self.reserve(self.tables.definitions[definition].body)?;
+            self.globals[definition] = Some(body);
+            self.pending.push(Pending::Global(definition, body));
+            body
         })
     }
 
@@ -700,53 +870,57 @@ impl Lowering<'_> {
     /// body computing it, reserved on first read.
     pub(super) fn reach_global(&mut self, definition: usize) -> Lowered<()> {
         Ok({
-        if self.stored[definition] && self.evaluating {
-            self.unavailable(Unavailable::Stored(definition));
-        }
-        if self.stored[definition] || self.globals[definition].is_some() {
-            return Ok(());
-        }
-        let body = self.reserve(self.tables.definitions[definition].body)?;
-        self.globals[definition] = Some(body);
-        self.pending.push(Pending::Global(definition, body));
-
+            if self.stored[definition] && self.evaluating {
+                self.unavailable(Unavailable::Stored(definition));
+            }
+            if self.stored[definition] || self.globals[definition].is_some() {
+                return Ok(());
+            }
+            let body =
+                self.reserve(self.tables.definitions[definition].body)?;
+            self.globals[definition] = Some(body);
+            self.pending.push(Pending::Global(definition, body));
         })
     }
 
     /// A global's reserved body: the definition's value into `_0`, from
     /// the witnesses of a generic one.
-    pub(super) fn global(&mut self, definition: usize, body: usize) -> Lowered<()> {
+    pub(super) fn global(
+        &mut self,
+        definition: usize,
+        body: usize,
+    ) -> Lowered<()> {
         Ok({
-        let node = self.tables.definitions[definition].body;
-        let result = self.copied_type(&self.tables.nodes[node].ty)?;
-        let hidden = self.tables.definitions[definition].hidden.clone();
-        let mut builder = Builder::new(self, node, result, hidden, Vec::new())?;
-        builder.lower_to(node, Some(0))?;
-        builder.terminate(Terminator::Return, node)?;
-        builder.finish(Some(body))?;
-
+            let node = self.tables.definitions[definition].body;
+            let result = self.copied_type(&self.tables.nodes[node].ty)?;
+            let hidden = self.tables.definitions[definition].hidden.clone();
+            let mut builder =
+                Builder::new(self, node, result, hidden, Vec::new())?;
+            builder.lower_to(node, Some(0))?;
+            builder.terminate(Terminator::Return, node)?;
+            builder.finish(Some(body))?;
         })
     }
 
     /// A limit test's reserved body: one spot, the self slot.
     pub(super) fn test(&mut self, test: usize, body: usize) -> Lowered<()> {
         Ok({
-        let ir::Test {
-            parameters,
-            body: node,
-            self_slot,
-            ..
-        } = &self.tables.tests[test];
-        let (node, self_slot) = (*node, *self_slot);
-        let hidden = parameters.clone();
-        let result = self.copied_type(&self.tables.nodes[node].ty)?;
-        let self_ty = self.copied_type(&self.tables.slots[self_slot].ty)?;
-        let mut builder = Builder::new(self, node, result, hidden, Vec::new())?;
-        builder.spot(Some(self_slot), self_ty)?;
-        builder.lower_to(node, Some(0))?;
-        builder.terminate(Terminator::Return, node)?;
-        builder.finish(Some(body))?;
-
+            let ir::Test {
+                parameters,
+                body: node,
+                self_slot,
+                ..
+            } = &self.tables.tests[test];
+            let (node, self_slot) = (*node, *self_slot);
+            let hidden = parameters.clone();
+            let result = self.copied_type(&self.tables.nodes[node].ty)?;
+            let self_ty = self.copied_type(&self.tables.slots[self_slot].ty)?;
+            let mut builder =
+                Builder::new(self, node, result, hidden, Vec::new())?;
+            builder.spot(Some(self_slot), self_ty)?;
+            builder.lower_to(node, Some(0))?;
+            builder.terminate(Terminator::Return, node)?;
+            builder.finish(Some(body))?;
         })
     }
 }

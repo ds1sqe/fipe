@@ -23,71 +23,119 @@ impl Builder<'_, '_> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
-        self.literal_form(form, true)?;
-        let tables = self.tables();
-        let prepared = reader.map_or_else(
-            || Some(plain(form)),
-            |reader| self.prepared(reader, form),
-        );
-        if let Some(value) = prepared {
-            let constant = self.lowering.constant(value)?;
-            return Ok(self.place(Operand::Const(constant), dest, node)?);
-        }
-        let reader = reader.expect("an unprepared literal has a reader");
-        let ir::Type::Function { parameter, .. } = &tables.nodes[reader].ty
-        else {
-            unreachable!("a reader takes the form")
-        };
-        let ir::Type::Meaning { index: meaning, .. } = &**parameter else {
-            unreachable!("the form is a record")
-        };
-        let record = form_record(form, *meaning, tables);
-        let constant = self.lowering.constant(record)?;
-        let ty = self.lowering.copied_type(&tables.nodes[node].ty)?;
-        let dest = dest.map_or_else(|| self.local(ty, None), Ok)?;
-        let target = self.callee(reader)?;
-        assert!(
-            !matches!(target, Target::Construct { .. } | Target::Value(_)),
-            "a literal reader is a member or a declaration"
-        );
-        let arguments = Arguments {
-            args: alloc::vec![Operand::Const(constant)],
-            receiver: None,
-            argument: Some(self.lowering.copied_forest(parameter)?),
-        };
-        self.apply(target, arguments, dest, node)?
-
+            self.literal_form(form, true)?;
+            let tables = self.tables();
+            let prepared = reader.map_or_else(
+                || Some(plain(form)),
+                |reader| self.prepared(reader, form),
+            );
+            if let Some(value) = prepared {
+                let constant = self.lowering.constant(value)?;
+                return Ok(self.place(Operand::Const(constant), dest, node)?);
+            }
+            let reader = reader.expect("an unprepared literal has a reader");
+            let ir::Type::Function { parameter, .. } = &tables.nodes[reader].ty
+            else {
+                unreachable!("a reader takes the form")
+            };
+            let ir::Type::Meaning { index: meaning, .. } = &**parameter else {
+                unreachable!("the form is a record")
+            };
+            let record = form_record(form, *meaning, tables);
+            let constant = self.lowering.constant(record)?;
+            let ty = self.lowering.copied_type(&tables.nodes[node].ty)?;
+            let dest = dest.map_or_else(|| self.local(ty, None), Ok)?;
+            let target = self.callee(reader)?;
+            assert!(
+                !matches!(target, Target::Construct { .. } | Target::Value(_)),
+                "a literal reader is a member or a declaration"
+            );
+            let arguments = Arguments {
+                args: alloc::vec![Operand::Const(constant)],
+                receiver: None,
+                argument: Some(self.lowering.copied_forest(parameter)?),
+            };
+            self.apply(target, arguments, dest, node)?
         })
     }
 
-    pub(super) fn literal_form(&self, form: &ir::Form, constructing: bool) -> super::Lowered<()> {
-        if self.lowering.admission_meter.is_none() { return Ok(()); }
+    pub(super) fn literal_form(
+        &self,
+        form: &ir::Form,
+        constructing: bool,
+    ) -> super::Lowered<()> {
+        if self.lowering.admission_meter.is_none() {
+            return Ok(());
+        }
         let mut nodes = if constructing { 8_usize } else { 1 };
         let mut edges = if constructing { 8_usize } else { 0 };
         let mut work = 8_u64;
         let mut magnitude = |n: &Magnitude| -> super::Lowered<()> {
-            let limbs = u64::try_from(n.bit_length().div_ceil(64)).map_err(|_| crate::admission::RunBound::Work)?;
-            let chunks = u64::try_from(n.bit_length().div_ceil(63)).map_err(|_| crate::admission::RunBound::Work)?;
+            let limbs = u64::try_from(n.bit_length().div_ceil(64))
+                .map_err(|_| crate::admission::RunBound::Work)?;
+            let chunks = u64::try_from(n.bit_length().div_ceil(63))
+                .map_err(|_| crate::admission::RunBound::Work)?;
             if !constructing {
-                work = work.checked_add(limbs).ok_or(crate::admission::RunBound::Work)?;
+                work = work
+                    .checked_add(limbs)
+                    .ok_or(crate::admission::RunBound::Work)?;
                 return Ok(());
             }
             // Covers cloned limbs, decimal division scratch/chunks and spelling.
-            let conversion = limbs.checked_add(1).and_then(|a| chunks.checked_add(1).and_then(|b| a.checked_mul(b))).and_then(|n| n.checked_add(limbs)).and_then(|n| n.checked_add(chunks.checked_mul(64)?)).ok_or(crate::admission::RunBound::Work)?;
-            work = work.checked_add(conversion).ok_or(crate::admission::RunBound::Work)?;
-            edges = edges.checked_add(usize::try_from(limbs.checked_add(chunks).ok_or(crate::admission::RunBound::Edges)?).map_err(|_| crate::admission::RunBound::Edges)?).ok_or(crate::admission::RunBound::Edges)?;
+            let conversion = limbs
+                .checked_add(1)
+                .and_then(|a| {
+                    chunks.checked_add(1).and_then(|b| a.checked_mul(b))
+                })
+                .and_then(|n| n.checked_add(limbs))
+                .and_then(|n| n.checked_add(chunks.checked_mul(64)?))
+                .ok_or(crate::admission::RunBound::Work)?;
+            work = work
+                .checked_add(conversion)
+                .ok_or(crate::admission::RunBound::Work)?;
+            edges = edges
+                .checked_add(
+                    usize::try_from(
+                        limbs
+                            .checked_add(chunks)
+                            .ok_or(crate::admission::RunBound::Edges)?,
+                    )
+                    .map_err(|_| crate::admission::RunBound::Edges)?,
+                )
+                .ok_or(crate::admission::RunBound::Edges)?;
             Ok(())
         };
         match form {
             ir::Form::Whole { magnitude: n, .. } => magnitude(n)?,
-            ir::Form::Fraction { digits, exponent, .. } => { magnitude(digits)?; magnitude(exponent)?; }
-            ir::Form::Text(text) => { work = work.checked_add(u64::try_from(text.len()).map_err(|_| crate::admission::RunBound::Work)?).ok_or(crate::admission::RunBound::Work)?; }
+            ir::Form::Fraction {
+                digits, exponent, ..
+            } => {
+                magnitude(digits)?;
+                magnitude(exponent)?;
+            }
+            ir::Form::Text(text) => {
+                work = work
+                    .checked_add(
+                        u64::try_from(text.len())
+                            .map_err(|_| crate::admission::RunBound::Work)?,
+                    )
+                    .ok_or(crate::admission::RunBound::Work)?;
+            }
             ir::Form::Bytes(bytes) => {
                 if constructing {
-                    nodes = nodes.checked_add(bytes.len()).ok_or(crate::admission::RunBound::Nodes)?;
-                    edges = edges.checked_add(bytes.len()).ok_or(crate::admission::RunBound::Edges)?;
+                    nodes = nodes
+                        .checked_add(bytes.len())
+                        .ok_or(crate::admission::RunBound::Nodes)?;
+                    edges = edges
+                        .checked_add(bytes.len())
+                        .ok_or(crate::admission::RunBound::Edges)?;
                 }
-                work = work.checked_add(u64::try_from(bytes.len()).map_err(|_| crate::admission::RunBound::Work)?).ok_or(crate::admission::RunBound::Work)?;
+                work = work
+                    .checked_add(
+                        u64::try_from(bytes.len())
+                            .map_err(|_| crate::admission::RunBound::Work)?,
+                    )
+                    .ok_or(crate::admission::RunBound::Work)?;
             }
             ir::Form::Unit => {}
         }

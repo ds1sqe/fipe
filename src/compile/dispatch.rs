@@ -303,52 +303,71 @@ impl Builder<'_, '_> {
         node: usize,
     ) -> super::Lowered<Option<Callee>> {
         Ok({
-        let row = &self.tables().dispatch[member].rows[selected.row];
-        let Some(body) = self.lowering.receiver_adapter(member, selected.row, node)? else { return Ok(None); };
-        let mut witnesses =
-            alloc::vec![self.lowering.bound_type(&row.receiver, &selected.bindings)?];
-        if let ir::Implementation::Definition { meanings, .. } = &row.target {
-            witnesses.extend(
-                meanings.iter().map(|ty| self.lowering.bound_type(ty, &selected.bindings)).collect::<super::Lowered<Vec<_>>>()?,
-            );
-        } else {
-            let mut hidden = super::thunks::type_parameters(&row.ty);
-            if let Some(entry) = row.input_contract {
-                for id in super::thunks::input_parameters(
-                    &self.tables().entries[entry].predicate,
-                ) {
-                    if !hidden.contains(&id) {
-                        hidden.push(id);
+            let row = &self.tables().dispatch[member].rows[selected.row];
+            let Some(body) =
+                self.lowering.receiver_adapter(member, selected.row, node)?
+            else {
+                return Ok(None);
+            };
+            let mut witnesses = alloc::vec![self
+                .lowering
+                .bound_type(&row.receiver, &selected.bindings)?];
+            if let ir::Implementation::Definition { meanings, .. } = &row.target
+            {
+                witnesses.extend(
+                    meanings
+                        .iter()
+                        .map(|ty| {
+                            self.lowering.bound_type(ty, &selected.bindings)
+                        })
+                        .collect::<super::Lowered<Vec<_>>>()?,
+                );
+            } else {
+                let mut hidden = super::thunks::type_parameters(&row.ty);
+                if let Some(entry) = row.input_contract {
+                    for id in super::thunks::input_parameters(
+                        &self.tables().entries[entry].predicate,
+                    ) {
+                        if !hidden.contains(&id) {
+                            hidden.push(id);
+                        }
                     }
                 }
+                witnesses.extend(
+                    hidden
+                        .into_iter()
+                        .map(|id| {
+                            self.lowering.bound_type(
+                                &Type::Parameter(id),
+                                &selected.bindings,
+                            )
+                        })
+                        .collect::<super::Lowered<Vec<_>>>()?,
+                );
             }
-            witnesses.extend(hidden.into_iter().map(|id| {
-                self.lowering.bound_type(&Type::Parameter(id), &selected.bindings)
-            }).collect::<super::Lowered<Vec<_>>>()?);
-        }
-        let function_type =
-            self.lowering.copied_type(callable.0.first().expect("checked caller callable"))?;
-        if matches!(row.target, ir::Implementation::Declared(_)) {
-            witnesses.push(
-                callable
-                    .0
-                    .pop()
-                    .expect("a value dispatch has its checked callable"),
-            );
-        }
-        let function = self.local(function_type, None)?;
-        self.assign(
-            function,
-            Rvalue::Closure {
-                body,
-                captures: Vec::new(),
-                meanings: witnesses,
-            },
-            node,
-        )?;
-        arguments.args[..=from].rotate_right(1);
-        Some(Callee::Value(Operand::Local(function)))
-
+            let function_type = self.lowering.copied_type(
+                callable.0.first().expect("checked caller callable"),
+            )?;
+            if matches!(row.target, ir::Implementation::Declared(_)) {
+                witnesses.push(
+                    callable
+                        .0
+                        .pop()
+                        .expect("a value dispatch has its checked callable"),
+                );
+            }
+            let function = self.local(function_type, None)?;
+            self.assign(
+                function,
+                Rvalue::Closure {
+                    body,
+                    captures: Vec::new(),
+                    meanings: witnesses,
+                },
+                node,
+            )?;
+            arguments.args[..=from].rotate_right(1);
+            Some(Callee::Value(Operand::Local(function)))
         })
     }
 
@@ -362,42 +381,43 @@ impl Builder<'_, '_> {
         node: usize,
     ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
         Ok({
-        Some(match &row.target {
-            ir::Implementation::Field(index) => {
-                let value =
-                    arguments.args.remove(row.receiver_spot.unwrap_or(0));
-                if arguments.args.is_empty() {
-                    self.assign(dest, Rvalue::Field(value, *index), node)?;
-                    return Ok(None);
+            Some(match &row.target {
+                ir::Implementation::Field(index) => {
+                    let value =
+                        arguments.args.remove(row.receiver_spot.unwrap_or(0));
+                    if arguments.args.is_empty() {
+                        self.assign(dest, Rvalue::Field(value, *index), node)?;
+                        return Ok(None);
+                    }
+                    let ir::Type::Meaning { index: meaning, .. } = witness
+                    else {
+                        unreachable!("a field dispatch receiver is a record")
+                    };
+                    let ty = self
+                        .lowering
+                        .field_type(witness, *meaning, 0, *index)?;
+                    let local = self.local(ty, None)?;
+                    self.assign(local, Rvalue::Field(value, *index), node)?;
+                    (Callee::Value(Operand::Local(local)), Vec::new())
                 }
-                let ir::Type::Meaning { index: meaning, .. } = witness else {
-                    unreachable!("a field dispatch receiver is a record")
-                };
-                let ty =
-                    self.lowering.field_type(witness, *meaning, 0, *index)?;
-                let local = self.local(ty, None)?;
-                self.assign(local, Rvalue::Field(value, *index), node)?;
-                (Callee::Value(Operand::Local(local)), Vec::new())
-            }
-            ir::Implementation::Definition { index, meanings } => {
-                let meanings = meanings
-                    .iter()
-                    .map(|ty| self.lowering.bound_type(ty, bindings))
-                    .collect::<super::Lowered<Vec<_>>>()?;
-                self.lowering.function_body(*index)?.map_or_else(
-                    || (Callee::Value(Operand::Global(*index)), Vec::new()),
-                    |body| (Callee::Body(body), meanings),
-                )
-            }
-            ir::Implementation::Declared(index) => {
-                (self.declared(*index)?, Vec::new())
-            }
-            ir::Implementation::Derived { kind, ty } => {
-                let ty = self.lowering.bound_type(ty, bindings)?;
-                (self.derived(*kind, ty)?, Vec::new())
-            }
-        })
-
+                ir::Implementation::Definition { index, meanings } => {
+                    let meanings = meanings
+                        .iter()
+                        .map(|ty| self.lowering.bound_type(ty, bindings))
+                        .collect::<super::Lowered<Vec<_>>>()?;
+                    self.lowering.function_body(*index)?.map_or_else(
+                        || (Callee::Value(Operand::Global(*index)), Vec::new()),
+                        |body| (Callee::Body(body), meanings),
+                    )
+                }
+                ir::Implementation::Declared(index) => {
+                    (self.declared(*index)?, Vec::new())
+                }
+                ir::Implementation::Derived { kind, ty } => {
+                    let ty = self.lowering.bound_type(ty, bindings)?;
+                    (self.derived(*kind, ty)?, Vec::new())
+                }
+            })
         })
     }
 
@@ -414,128 +434,134 @@ impl Builder<'_, '_> {
         node: usize,
     ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
         Ok({
-        let source_receiver = if matches!(by, ir::Receiver::Value(_)) {
-            arguments.receiver.map(|receiver| {
-                let mut positions =
-                    arguments.args.iter().enumerate().filter_map(
-                        |(spot, operand)| {
-                            (*operand == receiver).then_some(spot)
-                        },
+            let source_receiver = if matches!(by, ir::Receiver::Value(_)) {
+                arguments.receiver.map(|receiver| {
+                    let mut positions =
+                        arguments.args.iter().enumerate().filter_map(
+                            |(spot, operand)| {
+                                (*operand == receiver).then_some(spot)
+                            },
+                        );
+                    let spot =
+                        positions.next().expect("a receiver is an argument");
+                    assert!(
+                        positions.next().is_none(),
+                        "a receiver operand is unique"
                     );
-                let spot = positions.next().expect("a receiver is an argument");
-                assert!(
-                    positions.next().is_none(),
-                    "a receiver operand is unique"
-                );
-                spot
-            })
-        } else {
-            None
-        };
-        let mut callable = crate::value::resource::Forest::default();
-        if let Some(from) = source_receiver {
-            callable.0.push(canonical_callable(
-                signature.0.pop().expect("checked signature"),
-                arguments.args.len(),
-                from,
-            ));
-        }
-        let tables = self.tables();
-        let argument = arguments.argument.as_ref().map(|types| &types.0[0]);
-        let mut witness = match by {
-            ir::Receiver::Meaning(ty) => self.lowering.fixed(ty)?,
-            ir::Receiver::Value(value) => {
-                self.lowering.fixed(&tables.nodes[*value].ty)?
+                    spot
+                })
+            } else {
+                None
+            };
+            let mut callable = crate::value::resource::Forest::default();
+            if let Some(from) = source_receiver {
+                callable.0.push(canonical_callable(
+                    signature.0.pop().expect("checked signature"),
+                    arguments.args.len(),
+                    from,
+                ));
             }
-        };
-        let selected = concrete(&witness.0[0])
-            .then(|| select(tables, member, &witness.0[0], argument))
-            .flatten()
-            .filter(|selected| {
-                selected_input_witnesses_bound(tables, member, selected)
-            });
-        let Some(selected) = selected else {
-            for (index, row) in tables.dispatch[member].rows.iter().enumerate()
-            {
-                self.lowering.receiver_adapter(member, index, node)?;
-                if let ir::Implementation::Definition { index, .. } = row.target
-                {
-                    self.lowering.function_body(index)?;
-                }
-            }
-            let witness = match by {
-                ir::Receiver::Value(_) => {
-                    let receiver = arguments
-                        .receiver
-                        .expect("a value receiver is supplied");
-                    // A capture needs a typed local to retain inherited meanings.
-                    let receiver = if matches!(receiver, Operand::Capture(_)) {
-                        self.materialize(
-                            Rvalue::Use(receiver),
-                            None,
-                            &witness.0[0],
-                            node,
-                        )?
-                    } else {
-                        receiver
-                    };
-                    arguments.args
-                        [source_receiver.expect("a value receiver position")] =
-                        receiver;
-                    arguments.receiver = Some(receiver);
-                    mir::Witness::Value(receiver)
-                }
-                ir::Receiver::Meaning(_) => {
-                    if let Some(parameter) = unbound(&witness.0[0], &self.hidden) {
-                        self.lowering.unbound_witness(parameter);
-                    }
-                    mir::Witness::Meaning(witness.0.pop().expect("meaning witness"))
+            let tables = self.tables();
+            let argument = arguments.argument.as_ref().map(|types| &types.0[0]);
+            let mut witness = match by {
+                ir::Receiver::Meaning(ty) => self.lowering.fixed(ty)?,
+                ir::Receiver::Value(value) => {
+                    self.lowering.fixed(&tables.nodes[*value].ty)?
                 }
             };
-            return Ok(Some((
-                Callee::Dispatch { member, witness },
-                core::mem::take(&mut callable.0),
-            )));
-        };
-        self.record_contract_row(
-            member,
-            selected.row,
-            crate::admission::Operation::SelectedRow {
-                block: self.current,
-                dispatch: member,
-                row: selected.row,
-                receiver: self.lowering.copied_type(&witness.0[0])?,
-                bindings: selected.bindings.clone(),
-            },
-        )?;
-        let row = &tables.dispatch[member].rows[selected.row];
-        if let Some(from) = source_receiver {
-            if let Some(callee) = self.selected_receiver_adapter(
+            let selected = concrete(&witness.0[0])
+                .then(|| select(tables, member, &witness.0[0], argument))
+                .flatten()
+                .filter(|selected| {
+                    selected_input_witnesses_bound(tables, member, selected)
+                });
+            let Some(selected) = selected else {
+                for (index, row) in
+                    tables.dispatch[member].rows.iter().enumerate()
+                {
+                    self.lowering.receiver_adapter(member, index, node)?;
+                    if let ir::Implementation::Definition { index, .. } =
+                        row.target
+                    {
+                        self.lowering.function_body(index)?;
+                    }
+                }
+                let witness = match by {
+                    ir::Receiver::Value(_) => {
+                        let receiver = arguments
+                            .receiver
+                            .expect("a value receiver is supplied");
+                        // A capture needs a typed local to retain inherited meanings.
+                        let receiver =
+                            if matches!(receiver, Operand::Capture(_)) {
+                                self.materialize(
+                                    Rvalue::Use(receiver),
+                                    None,
+                                    &witness.0[0],
+                                    node,
+                                )?
+                            } else {
+                                receiver
+                            };
+                        arguments.args[source_receiver
+                            .expect("a value receiver position")] = receiver;
+                        arguments.receiver = Some(receiver);
+                        mir::Witness::Value(receiver)
+                    }
+                    ir::Receiver::Meaning(_) => {
+                        if let Some(parameter) =
+                            unbound(&witness.0[0], &self.hidden)
+                        {
+                            self.lowering.unbound_witness(parameter);
+                        }
+                        mir::Witness::Meaning(
+                            witness.0.pop().expect("meaning witness"),
+                        )
+                    }
+                };
+                return Ok(Some((
+                    Callee::Dispatch { member, witness },
+                    core::mem::take(&mut callable.0),
+                )));
+            };
+            self.record_contract_row(
                 member,
-                &selected,
-                &mut callable,
+                selected.row,
+                crate::admission::Operation::SelectedRow {
+                    block: self.current,
+                    dispatch: member,
+                    row: selected.row,
+                    receiver: self.lowering.copied_type(&witness.0[0])?,
+                    bindings: selected.bindings.clone(),
+                },
+            )?;
+            let row = &tables.dispatch[member].rows[selected.row];
+            if let Some(from) = source_receiver {
+                if let Some(callee) = self.selected_receiver_adapter(
+                    member,
+                    &selected,
+                    &mut callable,
+                    arguments,
+                    from,
+                    node,
+                )? {
+                    return Ok(Some((callee, Vec::new())));
+                }
+                let to = row.receiver_spot.expect("a value row has a receiver");
+                if from < to {
+                    arguments.args[from..=to].rotate_left(1);
+                } else {
+                    arguments.args[to..=from].rotate_right(1);
+                }
+            }
+            self.selected_target(
+                row,
+                &selected.bindings,
+                &witness.0[0],
                 arguments,
-                from,
+                dest,
                 node,
-            )? {
-                return Ok(Some((callee, Vec::new())));
-            }
-            let to = row.receiver_spot.expect("a value row has a receiver");
-            if from < to {
-                arguments.args[from..=to].rotate_left(1);
-            } else {
-                arguments.args[to..=from].rotate_right(1);
-            }
-        }
-        self.selected_target(
-            row,
-            &selected.bindings,
-            &witness.0[0],
-            arguments,
-            dest,
-            node,
-        )?
-
+            )?
         })
     }
 }
