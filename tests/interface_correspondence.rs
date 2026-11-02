@@ -1058,12 +1058,8 @@ fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
         .iter()
         .any(|e| matches!(e.reason, Reason::Spots { .. })));
     let valid_file = parse(lex(source)).unwrap();
-    Interface::check(
-        &d,
-        &[("helper".into(), valid_file)],
-        Limits::default(),
-    )
-    .unwrap();
+    Interface::check(&d, &[("helper".into(), valid_file)], Limits::default())
+        .unwrap();
     let module = parse(lex(&invalid)).unwrap();
     assert!(matches!(
         Interface::check(
