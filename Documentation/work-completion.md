@@ -83,7 +83,8 @@ separate domain. This is an application-owned std adapter, with no Core change.
 A Scope admits original-context `Checked` programs through `execute`, with
 `OperationOptions::None`, `After(Duration)`, or `At(Deadline)`. Relative durations
 convert once using checked monotonic `Instant` arithmetic. Absolute deadlines
-come from `Host::deadline_after`; foreign domains and overflow refuse before any
+come from `Host::deadline_after`; TaskReport/WorkReport retain monotonic admission,
+stored deadline and logical publication/acknowledgment checkpoint times. Foreign domains and overflow refuse before any
 provider effect. Zero duration publishes TimedOut without starting a provider.
 A task's owned producer inherits that stored deadline, even if the task computes
 a Work handle before its producer finishes. Native return alone is not logical

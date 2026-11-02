@@ -408,6 +408,7 @@ mod native {
         peer: Option<File>,
         retirement: Retirement,
         native: fipe_lifecycle_host_proof::Retirement,
+        job: Option<(u64, u64)>,
     }
     impl Fifo {
         fn new(host: &mut Host) -> Self {
@@ -438,6 +439,7 @@ mod native {
                 peer: None,
                 retirement: host.retirement(),
                 native: host.native_retirement("native").unwrap(),
+                job: None,
             }
         }
         fn attach(&mut self) {
@@ -507,6 +509,10 @@ mod native {
                 self.retirement.drive();
                 thread::yield_now();
             }
+            while self.retirement.status().iter().any(|s| s.physical && self.job.is_none_or(|job| job == (s.generation, s.id))) {
+                self.retirement.drive();
+                thread::yield_now();
+            }
             self.retirement.drive();
             let _ = fs::remove_dir_all(&self.dir);
         }
@@ -514,8 +520,11 @@ mod native {
     fn setup(
         options: OperationOptions,
     ) -> (Context, Host, Scope, Task, Value, Buffer, Fifo, usize) {
+        setup_limits(options, Limits::default())
+    }
+    fn setup_limits(options: OperationOptions, limits: Limits) -> (Context, Host, Scope, Task, Value, Buffer, Fifo, usize) {
         let mut c = Context::default();
-        let mut h = Host::with_limits(Limits::default()).unwrap();
+        let mut h = Host::with_limits(limits).unwrap();
         h.grant_observe(true);
         h.grant_cancel(true);
         let mut scope = h.scope(Limits::default()).unwrap();
@@ -524,14 +533,46 @@ mod native {
         scope.register_view(&mut h, "bytes", &buffer, 1, 3).unwrap();
         h.grant_view("bytes", true).unwrap();
         let mut fifo = Fifo::new(&mut h);
-        let checked = c.prepare("work.start_read_into (work.file \"native\") (work.view \"bytes\")").unwrap();
-        let (task, _) = scope
-            .execute(&mut c, &mut h, &checked, None, options)
-            .unwrap();
+        let get_view = c.prepare("work.view \"bytes\"").unwrap();
+        let Progress::Done(Ok(view)) = c.execute(&mut h, &get_view, None).unwrap().1 else { panic!("original checked View") };
+        let checked = c.prepare("{ v => work.start_read_into (work.file \"native\") v }").unwrap();
+        let (task, _) = scope.execute(&mut c, &mut h, &checked, Some(view), options).unwrap();
         let work = value(finish(&mut scope, &mut h, &task));
+        let status = h.status(&work).unwrap();
+        fifo.job = Some((status.generation, status.id));
         fifo.attach();
         fifo.blocked(address, 3);
         (c, h, scope, task, work, buffer, fifo, address)
+    }
+    #[test]
+    fn reset_cannot_refill_global_physical_or_backing_debt_and_old_cancel_never_targets_fresh_work() {
+        let (mut c, mut h, mut scope, _task, work, buffer, mut fifo, address) = setup_limits(OperationOptions::None, Limits::default().with(Dimension::PhysicalJobs, 1));
+        let cancel = h.cancel_handle(&work).unwrap();
+        cancel.request().unwrap(); h.drive();
+        let before = h.accounting().unwrap();
+        c.reset(&mut h).unwrap();
+        fifo.blocked(address, 3);
+        for dimension in [Dimension::PhysicalJobs, Dimension::BackingBytes, Dimension::InFlightBytes, Dimension::InputBytes] { assert_eq!(h.accounting().unwrap().used(dimension), before.used(dimension)); }
+        assert_eq!(h.accounting().unwrap().live(Dimension::BackingBytes), 5);
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        h.register_stream("fresh", stream).unwrap(); h.grant_start("fresh", true).unwrap(); h.grant_observe(true);
+        let mut fresh = h.scope(Limits::default()).unwrap();
+        let p = c.prepare("work.start_stream_read (work.stream \"fresh\")").unwrap();
+        let (task, _) = fresh.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+        assert!(matches!(finish(&mut fresh, &mut h, &task).end, TaskEnd::Fault { fault: Fault { reason: fipe::value::Reason::Host(message), .. }, .. } if message == "Budget(PhysicalJobs)"));
+        fifo.write(b"old"); fifo.drain(&mut h);
+        assert_eq!(&*buffer.snapshot().unwrap(), b"!old?");
+        assert!(matches!(scope.join(&mut h).unwrap(), Join::Done(_)));
+        assert_eq!(h.accounting().unwrap().live(Dimension::PhysicalJobs), 0);
+        let mut healthy = h.scope(Limits::default()).unwrap();
+        let (task, _) = healthy.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+        let new_work = value(finish(&mut healthy, &mut h, &task));
+        assert_eq!(h.status(&new_work).unwrap().generation, 2);
+        cancel.request().unwrap(); cancel.retire();
+        assert_eq!(h.outcome(&new_work).unwrap().outcome, None);
+        peer.write_all(b"new").unwrap(); h.drive();
+        assert_eq!(h.outcome(&new_work).unwrap().outcome, Some(WorkOutcome::Read(ReadOutcome::Text("new".into()))));
+        assert_eq!(h.status(&new_work).unwrap().publications, 1);
     }
     #[test]
     fn wrapper_loss_retains_native_backing_and_debt_until_actual_return_and_join() {
@@ -881,4 +922,51 @@ fn err_policy_rejects_ok_spoofed_nominal_schema_and_foreign_task_without_cancell
     finish(&mut foreign, &mut h, &task);
     assert_eq!(scope.report_err(&mut h, &task).err(), Some(Refusal::Association));
     assert!(!scope.status().closed);
+}
+
+#[test]
+fn bounded_round_robin_progress_and_pending_attempts_do_not_spin_or_step_owed_calls() {
+    let mut c = Context::default();
+    let mut limits = Limits::default();
+    limits.stops = 1; limits.attempts = 1; limits.observations = 1; limits.deliveries = 1;
+    let mut h = Host::with_limits(limits.clone()).unwrap();
+    h.grant_observe(true); h.grant_cancel(true);
+    let (a, mut peer_a) = UnixStream::pair().unwrap();
+    let (b, mut peer_b) = UnixStream::pair().unwrap();
+    h.register_stream("a", a).unwrap(); h.register_stream("b", b).unwrap();
+    h.grant_start("a", true).unwrap(); h.grant_start("b", true).unwrap();
+    let mut s = h.scope(limits).unwrap();
+    let a = c.prepare("work.start_stream_read (work.stream \"a\")").unwrap();
+    let b = c.prepare("work.start_stream_read (work.stream \"b\")").unwrap();
+    let (a, pa) = s.execute(&mut c, &mut h, &a, None, OperationOptions::None).unwrap();
+    let (b, pb) = s.execute(&mut c, &mut h, &b, None, OperationOptions::None).unwrap();
+    assert!(matches!(pa, ScopedProgress::Yielded)); assert!(matches!(pb, ScopedProgress::Yielded));
+    let wa = value(finish(&mut s, &mut h, &a));
+    let wb = value(finish(&mut s, &mut h, &b));
+    let wait = c.prepare("work.wait").unwrap();
+    let (waiting_a, _) = s.execute(&mut c, &mut h, &wait, Some(wa.clone()), OperationOptions::None).unwrap();
+    let (waiting_b, _) = s.execute(&mut c, &mut h, &wait, Some(wb.clone()), OperationOptions::None).unwrap();
+    for _ in 0..100 {
+        let before = h.status(&wa).unwrap().attempts + h.status(&wb).unwrap().attempts;
+        s.drive(&mut h).unwrap();
+        let after = h.status(&wa).unwrap().attempts + h.status(&wb).unwrap().attempts;
+        assert!(after - before <= 1);
+    }
+    assert!(matches!(s.observe(&mut h, &waiting_a).unwrap(), ScopedProgress::Waiting));
+    assert!(matches!(s.observe(&mut h, &waiting_b).unwrap(), ScopedProgress::Waiting));
+    let pure_a = c.prepare("41 + 1").unwrap();
+    let pure_b = c.prepare("6 * 7").unwrap();
+    let (pure_a, _) = s.execute(&mut c, &mut h, &pure_a, None, OperationOptions::None).unwrap();
+    let (pure_b, _) = s.execute(&mut c, &mut h, &pure_b, None, OperationOptions::None).unwrap();
+    assert_eq!(value(finish(&mut s, &mut h, &pure_a)), Value::Int(42));
+    assert_eq!(value(finish(&mut s, &mut h, &pure_b)), Value::Int(42));
+    s.cancel(&mut h).unwrap();
+    let before = h.status(&wa).unwrap().attempts + h.status(&wb).unwrap().attempts;
+    s.drive(&mut h).unwrap();
+    peer_a.write_all(b"aaa").unwrap(); peer_b.write_all(b"bbb").unwrap();
+    for _ in 0..10 { s.drive(&mut h).unwrap(); }
+    assert_eq!(h.status(&wa).unwrap().attempts + h.status(&wb).unwrap().attempts, before);
+    assert!(matches!(finish(&mut s, &mut h, &waiting_a).end, TaskEnd::Cancelled { .. }));
+    assert!(matches!(finish(&mut s, &mut h, &waiting_b).end, TaskEnd::Cancelled { .. }));
+    assert_eq!(h.physical(), 0);
 }

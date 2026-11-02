@@ -1789,7 +1789,7 @@ mod tests {
         let mut context = Context::default();
         let Outcome::Done(report) = context.session.line("type Pretend { Err(e: String) }") else { panic!("type definition") };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let checked = context.prepare("Pretend.Err \"fake\"").unwrap();
+        let checked = context.prepare("Err \"fake\"").unwrap();
         let mut host = Host::with_limits(Limits::default()).unwrap();
         let mut scope = host.scope(Limits::default()).unwrap();
         let (task, _) = scope.execute(&mut context, &mut host, &checked, None, OperationOptions::None).unwrap();
