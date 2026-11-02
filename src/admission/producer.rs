@@ -3667,7 +3667,7 @@ mod machine_release_tests {
         let Outcome::Request(Request::Call {arguments,environment,..})=machine.reply(&code.program,Reply::Value(Ok(Value::Int(7)))) else {panic!("second request")};
         assert_eq!(arguments,[Value::Unit]);
         assert!(environment.is_empty(),"Pop removed the actual with environment");
-        assert!(matches!(machine.reply(&code.program,Reply::Value(Err(String::from("stop")))),Outcome::Done(Err(crate::vm::Fault {reason:crate::value::Reason::Message(message),..})) if message=="stop"));
+        assert!(matches!(machine.reply(&code.program,Reply::Value(Err(String::from("stop")))),Outcome::Done(Err(crate::vm::Fault {reason:crate::value::Reason::Host(message),..})) if message=="stop"));
         assert!(machine.frames().is_empty());
         assert!(weak.upgrade().is_none(), "fault/end retired the original local as well as the popped environment alias");
     }
