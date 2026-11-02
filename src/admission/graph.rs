@@ -793,7 +793,7 @@ mod tests {
         for site in returns {
             let meter=Rc::new(RunMeter::new(RunLimits::default()));
             let values=borrowed_values(program,wrapper.body,site,crate::mir::Operand::Local(0),Some(value),&references,&meter).unwrap();
-            assert!(!values.is_empty(),"Just and Nothing paths preserve actual captured callback reach");
+            assert!(!values.is_empty(),"Just/Nothing discovery: fixture={roots_count} body={} site={site:?} refs={references:?} blocks={:?}",wrapper.body,body.blocks.iter().enumerate().map(|(block,current)|(block,current.statements.iter().filter_map(|statement|if let crate::mir::Statement::Assign(local,value)=statement {Some((*local,core::mem::discriminant(value),match value {crate::mir::Rvalue::Use(operand)|crate::mir::Rvalue::Field(operand,_)=>Some(*operand),_=>None},match value {crate::mir::Rvalue::Field(_,field)=>Some(*field),_=>None}))}else{None}).collect::<Vec<_>>(),core::mem::discriminant(&current.terminator),match current.terminator {crate::mir::Terminator::Call {dest,target,..}=>Some((dest,target)),_=>None})).collect::<Vec<_>>());
             assert!(values.iter().all(|value|matches!(value,Value::Function(actual) if callbacks.iter().any(|callback|Rc::ptr_eq(actual,callback)))));
             let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
             borrowed_values(program,wrapper.body,site,crate::mir::Operand::Local(0),Some(value),&references,&Rc::new(RunMeter::new(exact))).unwrap();
