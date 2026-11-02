@@ -265,6 +265,38 @@ impl Scope {
         self.checkpoint(self.entries.len() - 1);
         Ok((task.clone(), self.progress(self.index(&task)?)))
     }
+    pub fn metadata_ticket(&self, host: &Host, task: &Task) -> Result<MetadataTicket, MetadataError> {
+        self.host(host).map_err(|_| MetadataError::Association)?;
+        let i = self.index(task).map_err(|_| MetadataError::Association)?;
+        if self.entries[i].end.is_some() { return Err(MetadataError::Association); }
+        let running = self.entries[i].running.borrow();
+        let Some(Pending::Metadata(pending)) = &running.pending else { return Err(MetadataError::Association); };
+        let association = pending.0.borrow().association.clone();
+        running.metadata_cell(host, &association)?;
+        Ok(MetadataTicket(association))
+    }
+    pub fn take_metadata_reply(&mut self, host: &Host, task: &Task, ticket: &MetadataTicket) -> Result<MetadataReply, MetadataError> {
+        self.host(host).map_err(|_| MetadataError::Association)?;
+        let i = self.index(task).map_err(|_| MetadataError::Association)?;
+        self.checkpoint(i);
+        if self.entries[i].end.is_some() { return Err(MetadataError::Association); }
+        self.entries[i].running.borrow_mut().take_metadata_reply(host, ticket)
+    }
+    pub fn publish_metadata(&mut self, host: &mut Host, task: &Task, reply: MetadataReply) -> Result<ScopedProgress, MetadataPublishError> {
+        let result = (|| -> Result<(), MetadataError> {
+            self.host(host).map_err(|_| MetadataError::Association)?;
+            let i = self.index(task).map_err(|_| MetadataError::Association)?;
+            self.checkpoint(i);
+            if self.entries[i].end.is_some() { return Err(MetadataError::Association); }
+            self.entries[i].running.borrow().validate_submission(host, &reply)?;
+            Ok(())
+        })();
+        if let Err(error) = result { return Err(MetadataPublishError { error, reply }); }
+        let i = self.index(task).expect("validated task");
+        let cell = self.entries[i].running.borrow().validate_submission(host, &reply).expect("validated submission");
+        cell.borrow_mut().queued = Some(reply);
+        Ok(ScopedProgress::Waiting)
+    }
     fn progress(&self, i: usize) -> ScopedProgress {
         let entry = &self.entries[i];
         match &entry.end {
@@ -423,7 +455,7 @@ impl Scope {
             if let Some(observer) = running
                 .pending
                 .as_ref()
-                .map(|p| Observer(p.association.clone()))
+                .and_then(|p| match p { Pending::Work(p) => Some(Observer(p.association.clone())), Pending::Metadata(_) => None })
             {
                 if observations >= self.limits.observations
                     || deliveries >= self.limits.deliveries
@@ -449,6 +481,21 @@ impl Scope {
                         continue;
                     }
                 }
+            }
+            let metadata = match &running.pending {
+                Some(Pending::Metadata(pending)) => Some(pending.0.clone()),
+                _ => None,
+            };
+            if let Some(cell) = metadata {
+                if observations >= self.limits.observations || deliveries >= self.limits.deliveries || cell.borrow().queued.is_none() {
+                    host.state.borrow_mut().active_scope = None;
+                    continue;
+                }
+                let reply = cell.borrow_mut().queued.take().expect("queued reply");
+                observations += 1;
+                let result = running.finish_metadata(host, reply);
+                running.machine.answer(Reply::Value(result));
+                deliveries += 1;
             }
             let stop = match self.entries[i].owed.take() {
                 Some(request) => Stop::Request(request),
@@ -485,13 +532,12 @@ impl Scope {
                     };
                     if (route.starts_with("start_")
                         && host.state.borrow().pass_attempts == Some(0))
-                        || (route == "wait"
-                            && deliveries >= self.limits.deliveries)
+                        || deliveries >= self.limits.deliveries
                     {
                         self.entries[i].owed = Some(request);
                     } else {
                         match running.route(host, request) {
-                            Route::Pending(_) => {}
+                            Route::Pending(_) | Route::Metadata(_) => {}
                             Route::Reply(result) => {
                                 running.machine.answer(Reply::Value(
                                     result.map_err(|e| format!("{e:?}")),

@@ -24,7 +24,8 @@ fn value(p: Progress) -> Value {
     match p {
         Progress::Done(Ok(v)) => v,
         Progress::Done(Err(e)) => panic!("fault: {e:?}"),
-        Progress::Pending(_) => panic!("pending"),
+        Progress::Metadata(_) => panic!("unexpected metadata request"),
+            Progress::Pending(_) => panic!("pending"),
     }
 }
 fn fault(p: Progress, reason: &str) -> Fault {

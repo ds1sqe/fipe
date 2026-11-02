@@ -6,6 +6,7 @@ use fipe::value::{
     Value,
 };
 use std::{
+    cell::Cell,
     mem::size_of,
     rc::Rc,
     sync::{
@@ -14,7 +15,7 @@ use std::{
     },
 };
 
-pub(crate) const API: &str = "pub type resource Record\npub type resource Field\npub type resource Schema\npub record: String -> Record\npub field: Record -> String -> Field\npub read: Field -> Integer\npub write: Field -> Integer -> ()\npub schema: Record -> Schema\npub read_schema: Schema -> String -> Integer\npub get: Record -> Integer\npub set: Record -> Integer -> ()\npub load: Record -> Integer\npub store: Record -> Integer -> ()\npub fetch_add: Record -> Integer -> Integer";
+pub(crate) const API: &str = "pub type resource Record\npub type resource Field\npub type resource Schema\npub record: String -> Record\npub field: Record -> String -> Field\npub read: Field -> Integer\npub write: Field -> Integer -> ()\npub schema: Record -> Schema\npub request_schema: Record -> Schema\npub request_field: Field -> Field\npub read_schema: Schema -> String -> Integer\npub get: Record -> Integer\npub set: Record -> Integer -> ()\npub load: Record -> Integer\npub store: Record -> Integer -> ()\npub fetch_add: Record -> Integer -> Integer";
 const HARD: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataError {
@@ -38,6 +39,37 @@ pub enum DataError {
     Exhausted,
     Budget(Dimension),
     Failed,
+}
+/// Native protocol refusals are distinct from checked provider failures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetadataError {
+    Association, AlreadyTaken, Unknown, Unavailable, Cancelled, Data(DataError),
+}
+impl From<DataError> for MetadataError {
+    fn from(error: DataError) -> Self { Self::Data(error) }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetadataKind { Schema, Field }
+#[derive(Clone, Copy)]
+pub struct MetadataLimits { pub(crate) pending: usize }
+impl Default for MetadataLimits {
+    fn default() -> Self { Self { pending: HARD } }
+}
+impl MetadataLimits {
+    pub fn pending(self, n: usize) -> std::result::Result<Self, MetadataError> {
+        if n > self.pending { Err(DataError::Profile.into()) } else { Ok(Self { pending: n }) }
+    }
+}
+/// Opaque source declarations do not establish a runtime length.
+pub fn declared_length(namespace: &fipe::decl::Namespace, name: &str)
+    -> std::result::Result<usize, MetadataError>
+{
+    match namespace.ty(name) {
+        Some(decl) if matches!(decl.kind, fipe::decl::Kind::Type { opaque: true, .. }) => Err(MetadataError::Unknown),
+        Some(_) => Err(DataError::Unsupported.into()),
+        None if namespace.value(name).is_some() => Err(DataError::Unsupported.into()),
+        None => Err(DataError::Name.into()),
+    }
 }
 type Result<T> = std::result::Result<T, DataError>;
 fn charge(book: &Book, amounts: &[(Dimension, u64)]) -> Result<Charge> {
@@ -656,6 +688,19 @@ struct SchemaSlot {
     binding: usize,
     observation: SchemaObservation,
 }
+pub(crate) struct MetadataSubject {
+    generation: u64,
+    binding: usize,
+    revision: u64,
+    provider: Arc<()>,
+    witness: ResourceType,
+    field: Option<(u64, bool, bool)>,
+    id: u64,
+    reserved: Cell<bool>,
+}
+impl MetadataSubject {
+    pub(crate) fn release(&self) { self.reserved.set(false); }
+}
 /// Owner-thread tables; native registrations and checked descriptors have different lifetimes.
 pub(crate) struct Registry {
     domain: ResourceDomain,
@@ -664,6 +709,7 @@ pub(crate) struct Registry {
     bindings: Vec<Binding>,
     fields: Vec<FieldSlot>,
     schemas: Vec<SchemaSlot>,
+    reservations: Vec<Rc<MetadataSubject>>,
 }
 impl Default for Registry {
     fn default() -> Self {
@@ -674,10 +720,73 @@ impl Default for Registry {
             bindings: vec![],
             fields: vec![],
             schemas: vec![],
+            reservations: vec![],
         }
     }
 }
 impl Registry {
+    fn reserved(&self, provider: Option<&Arc<()>>) -> usize {
+        self.reservations.iter().filter(|r| r.reserved.get() && provider.is_none_or(|p| Arc::ptr_eq(p, &r.provider))).count()
+    }
+    pub(crate) fn capture_metadata(&mut self, kind: MetadataKind, value: &Value,
+        witness: ResourceType, site: Site) -> Result<(Rc<MetadataSubject>, SchemaObservation, Option<FieldId>)>
+    {
+        self.reservations.retain(|r| r.reserved.get());
+        let field = if kind == MetadataKind::Field {
+            let (id, ty) = self.decode(value, 1)?;
+            if ty != witness { return Err(DataError::Type); }
+            Some((id, self.field(value)?))
+        } else { None };
+        let i = match &field { Some((_, f)) => f.binding, None => self.record(value)? };
+        let b = &self.bindings[i];
+        let access = &b.attachment.access;
+        let p = &access.provider;
+        let s = p.lock()?;
+        access.check(&s, Need::SCHEMA)?;
+        if let Some((_, f)) = &field {
+            if b.revision != f.binding_revision || s.source != f.source || s.schema != f.schema || s.data != f.data {
+                return Err(DataError::Stale);
+            }
+            SharedRecord::validate_layout(f.layout, f.field.offset, f.field.width)?;
+            if s.fields().into_iter().find(|v| v.id == f.field.id) != Some(f.field) { return Err(DataError::Stale); }
+        }
+        let schema = kind == MetadataKind::Schema;
+        if schema && (self.schemas.len() + self.reserved(None) >= HARD || self.schemas.iter().filter(|v| Arc::ptr_eq(&v.observation.provider, &p.0.identity)).count() + self.reserved(Some(&p.0.identity)) >= p.0.limits.schemas) { return Err(DataError::Profile); }
+        let m = size_of::<SchemaPayload>();
+        if m > p.0.limits.observation_bytes || p.0.observations.load(Ordering::Relaxed) >= p.0.limits.observations { return Err(DataError::Profile); }
+        let id = if schema { next(self.next)? } else { field.as_ref().unwrap().0 };
+        let mut charge = charge(&p.0.book, &[(Dimension::CopyBytes, m as u64), (Dimension::CopiedBytes, m as u64)])?;
+        let payload = SchemaPayload { source_revision: s.source, binding_revision: b.revision, schema_revision: s.schema, observed_data_revision: s.data, fields: s.fields(), layout: RecordLayout::default() };
+        let subject = Rc::new(MetadataSubject { generation: self.generation, binding: i, revision: b.revision, provider: p.0.identity.clone(), witness, field: field.as_ref().map(|(id, f)| (*id, f.read, f.write)), id, reserved: Cell::new(schema) });
+        charge.commit(Dimension::CopiedBytes, m as u64);
+        p.0.observations.fetch_add(1, Ordering::Relaxed);
+        let observation = SchemaObservation { owner: Arc::new(SchemaPayloadOwner { payload, _charge: charge, count: p.0.observations.clone() }), provider: p.0.identity.clone(), site };
+        drop(s);
+        if schema { self.next = id; self.reservations.push(subject.clone()); }
+        Ok((subject, observation, field.map(|(_, f)| f.field.id)))
+    }
+    pub(crate) fn publish_metadata(&mut self, subject: &MetadataSubject, observation: &SchemaObservation) -> Result<Value> {
+        if subject.generation != self.generation { return Err(DataError::Generation); }
+        let b = self.bindings.get(subject.binding).filter(|b| b.revision == subject.revision).ok_or(DataError::Stale)?;
+        let access = &b.attachment.access;
+        let p = &access.provider;
+        let s = p.lock()?;
+        access.check(&s, Need::SCHEMA)?;
+        if !Arc::ptr_eq(&p.0.identity, &subject.provider) || s.source != observation.source_revision() || s.schema != observation.schema_revision() { return Err(DataError::Stale); }
+        if let Some((id, read, write)) = subject.field {
+            let slot = self.fields.iter().find(|f| f.id == id).ok_or(DataError::Stale)?;
+            if slot.witness != subject.witness { return Err(DataError::Type); }
+            let f = &slot.entry;
+            if f.binding_revision != b.revision || f.read != read || f.write != write || s.data != f.data || s.data != observation.observed_data_revision() || s.fields().into_iter().find(|v| v.id == f.field.id) != Some(f.field) { return Err(DataError::Stale); }
+            SharedRecord::validate_layout(f.layout, f.field.offset, f.field.width)?;
+            Ok(self.key(&subject.witness, id, 1))
+        } else {
+            if !subject.reserved.get() { return Err(DataError::Stale); }
+            self.schemas.push(SchemaSlot { id: subject.id, witness: subject.witness.clone(), binding: subject.binding, observation: observation.clone() });
+            subject.release();
+            Ok(self.key(&subject.witness, subject.id, 2))
+        }
+    }
     #[cfg(test)]
     pub(crate) fn exhaust_generation_for_test(&mut self) {
         self.generation = u64::MAX;
@@ -692,6 +801,7 @@ impl Registry {
     pub(crate) fn reset(&mut self) {
         self.generation += 1;
         self.next = 0;
+        for reservation in self.reservations.drain(..) { reservation.reserved.set(false); }
         self.fields.clear();
         self.schemas.clear();
         for b in &mut self.bindings {
@@ -700,6 +810,7 @@ impl Registry {
         }
     }
     pub(crate) fn clear(&mut self) {
+        for reservation in self.reservations.drain(..) { reservation.reserved.set(false); }
         self.fields.clear();
         self.schemas.clear();
         self.bindings.clear();
@@ -747,6 +858,8 @@ impl Registry {
             record: None,
         };
         if let Some(i) = existing {
+            for r in &self.reservations { if r.binding == i { r.reserved.set(false); } }
+            self.reservations.retain(|r| r.reserved.get());
             self.fields.retain(|f| f.entry.binding != i);
             self.schemas.retain(|s| s.binding != i);
             self.bindings[i] = b;
@@ -943,8 +1056,8 @@ impl Registry {
                     })
                     .count();
                 let m = size_of::<SchemaPayload>();
-                if self.schemas.len() >= HARD
-                    || count >= p.0.limits.schemas
+                if self.schemas.len() + self.reserved(None) >= HARD
+                    || count + self.reserved(Some(&p.0.identity)) >= p.0.limits.schemas
                     || p.0.observations.load(Ordering::Relaxed)
                         >= p.0.limits.observations
                     || m > p.0.limits.observation_bytes
@@ -1686,6 +1799,7 @@ mod tests {
                 f.reason,
                 &c.source()[f.span.start..f.span.end]
             )),
+            Progress::Metadata(_) => panic!("unexpected metadata request"),
             Progress::Pending(_) => Err("unexpected asynchronous data".into()),
         }
     }

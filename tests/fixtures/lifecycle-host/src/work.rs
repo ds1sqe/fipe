@@ -1,4 +1,5 @@
 //! Bounded optional std producer. Checked identities are not grants or admission certificates.
+use crate::data::{MetadataError, MetadataKind, MetadataLimits, MetadataSubject, SchemaObservation, FieldId, FieldSchema};
 pub use crate::buffer::{Accounting, Buffer, Dimension, Limits, Snapshot};
 use crate::buffer::{Book, Charge, Ledger, View};
 use crate::{Owner, Ownership, ReadJob};
@@ -272,6 +273,9 @@ struct Debt {
     scope: Option<u64>,
 }
 struct State {
+    metadata: Vec<Rc<RefCell<MetadataCell>>>,
+    metadata_limits: MetadataLimits,
+    metadata_available: bool,
     data: Rc<RefCell<crate::data::Registry>>,
     domain: ResourceDomain,
     context: Option<ResourceDomain>,
@@ -299,6 +303,7 @@ impl State {
         self.debt.len() + self.works.iter().filter(|w| w.job.is_some()).count()
     }
     fn invalidate(&mut self) -> Vec<Status> {
+        for cell in self.metadata.drain(..) { cell.borrow_mut().release(); }
         self.observers.clear();
         for i in 0..self.works.len() {
             if self.works[i].scope.is_some() {
@@ -917,6 +922,9 @@ impl Default for Host {
     fn default() -> Self {
         Self {
             state: Rc::new(RefCell::new(State {
+                metadata: vec![],
+                metadata_limits: MetadataLimits::default(),
+                metadata_available: true,
                 data: Rc::new(RefCell::new(crate::data::Registry::default())),
                 domain: ResourceDomain::new(),
                 context: None,
@@ -976,6 +984,14 @@ impl Host {
         let registry = self.state.borrow().data.clone();
         let provider = registry.borrow().status_access(name)?;
         provider.status()
+    }
+    pub fn with_metadata_limits(global: Limits, metadata: MetadataLimits) -> Result<Self, Refusal> {
+        let host = Self::with_limits(global)?;
+        host.state.borrow_mut().metadata_limits = metadata;
+        Ok(host)
+    }
+    pub fn set_metadata_available(&mut self, available: bool) {
+        self.state.borrow_mut().metadata_available = available;
     }
     pub fn with_limits(global: Limits) -> Result<Self, Refusal> {
         if global.stops == 0
@@ -1321,9 +1337,60 @@ struct Association {
 /// Opaque cloneable token; only its exact still-pending execution can consume it once.
 #[derive(Clone)]
 pub struct Observer(Association);
-struct Pending {
+struct WorkPending {
     association: Association,
     _permit: Rc<()>,
+}
+#[derive(Clone, PartialEq, Eq)]
+struct MetadataAssociation {
+    execution: ResourceDomain, context: ResourceDomain, host: ResourceDomain,
+    generation: u64, run: u64, request: u64,
+}
+/// Authentic owner-thread association; retains no payload or provider.
+#[derive(Clone)]
+pub struct MetadataTicket(MetadataAssociation);
+/// Copied historical metadata. It cannot authorize later native access.
+pub struct MetadataReply {
+    association: MetadataAssociation,
+    snapshot: SchemaObservation,
+    kind: MetadataKind,
+    field: Option<FieldId>,
+}
+impl MetadataReply {
+    pub fn snapshot(&self) -> &SchemaObservation { &self.snapshot }
+    pub fn site(&self) -> &Site { self.snapshot.site() }
+    pub fn kind(&self) -> MetadataKind { self.kind }
+    pub fn field(&self) -> Option<&FieldSchema> { self.field.and_then(|id| self.snapshot.fields().iter().find(|f| f.id == id)) }
+    pub fn universal_positive(&self) -> Result<bool, MetadataError> { Err(MetadataError::Unknown) }
+}
+/// A native protocol refusal preserves the submitted reply for its rightful owner.
+pub struct MetadataPublishError { error: MetadataError, reply: MetadataReply }
+impl MetadataPublishError {
+    pub fn error(&self) -> &MetadataError { &self.error }
+    pub fn into_reply(self) -> MetadataReply { self.reply }
+}
+struct MetadataCell {
+    association: MetadataAssociation,
+    subject: Rc<MetadataSubject>,
+    prepared: Option<MetadataReply>,
+    queued: Option<MetadataReply>,
+    active: bool,
+}
+impl MetadataCell {
+    fn release(&mut self) {
+        self.active = false;
+        self.subject.release();
+        self.prepared = None;
+        self.queued = None;
+    }
+}
+struct MetadataPending(Rc<RefCell<MetadataCell>>);
+impl Drop for MetadataPending {
+    fn drop(&mut self) { self.0.borrow_mut().release(); }
+}
+enum Pending { Work(WorkPending), Metadata(MetadataPending) }
+fn metadata_message(error: MetadataError) -> String {
+    match error { MetadataError::Data(error) => format!("{error:?}"), error => format!("{error:?}") }
 }
 struct Running {
     machine: Machine,
@@ -1340,6 +1407,7 @@ pub struct Execution(Rc<RefCell<Running>>);
 pub enum Progress {
     Done(Result<Value, Fault>),
     Pending(Observer),
+    Metadata(MetadataTicket),
 }
 impl Context {
     pub fn source(&self) -> &str {
@@ -1464,6 +1532,52 @@ impl Context {
     }
 }
 impl Running {
+    fn capture_metadata(&mut self, host: &mut Host, label: &str, arguments: &[Value]) -> Route {
+        let result = (|| -> Result<MetadataTicket, MetadataError> {
+            let mut state = host.state.borrow_mut();
+            if !self.valid || !state.alive || state.context.as_ref() != Some(&self.context) { return Err(MetadataError::Association); }
+            if !state.metadata_available { return Err(MetadataError::Unavailable); }
+            state.metadata.retain(|cell| cell.borrow().active);
+            if state.metadata.len() >= state.metadata_limits.pending { return Err(crate::data::DataError::Profile.into()); }
+            let kind = if label == "request_schema" { MetadataKind::Schema } else { MetadataKind::Field };
+            let witness = self.machine.pending_resource_type().map_err(|_| MetadataError::Data(crate::data::DataError::Type))?;
+            let (subject, snapshot, field) = state.data.borrow_mut().capture_metadata(kind, &arguments[0], witness, self.site())?;
+            let association = MetadataAssociation { execution: self.execution.clone(), context: self.context.clone(), host: state.domain.clone(), generation: state.generation, run: self.run, request: self.request };
+            let cell = Rc::new(RefCell::new(MetadataCell { subject, prepared: Some(MetadataReply { association: association.clone(), snapshot, kind, field }), queued: None, active: true, association: association.clone() }));
+            state.metadata.push(cell.clone());
+            self.pending = Some(Pending::Metadata(MetadataPending(cell)));
+            Ok(MetadataTicket(association))
+        })();
+        match result { Ok(ticket) => Route::Metadata(ticket), Err(error) => Route::Encoded(Err(metadata_message(error))) }
+    }
+    fn metadata_cell(&self, host: &Host, association: &MetadataAssociation) -> Result<Rc<RefCell<MetadataCell>>, MetadataError> {
+        let state = host.state.borrow();
+        let Some(Pending::Metadata(pending)) = &self.pending else { return Err(MetadataError::Association); };
+        let cell = pending.0.borrow();
+        if !self.valid || !state.alive || !cell.active || &cell.association != association || association.host != state.domain || association.generation != state.generation || state.context.as_ref() != Some(&association.context) { return Err(MetadataError::Association); }
+        Ok(pending.0.clone())
+    }
+    fn take_metadata_reply(&mut self, host: &Host, ticket: &MetadataTicket) -> Result<MetadataReply, MetadataError> {
+        let cell = self.metadata_cell(host, &ticket.0)?;
+        let reply = cell.borrow_mut().prepared.take().ok_or(MetadataError::AlreadyTaken);
+        reply
+    }
+    fn validate_submission(&self, host: &Host, reply: &MetadataReply) -> Result<Rc<RefCell<MetadataCell>>, MetadataError> {
+        let cell = self.metadata_cell(host, &reply.association)?;
+        if cell.borrow().prepared.is_some() || cell.borrow().queued.is_some() { return Err(MetadataError::Association); }
+        Ok(cell)
+    }
+    fn finish_metadata(&mut self, host: &mut Host, reply: MetadataReply) -> Result<Value, String> {
+        let Some(Pending::Metadata(pending)) = &self.pending else { unreachable!() };
+        let subject = pending.0.borrow().subject.clone();
+        let result = {
+            let state = host.state.borrow();
+            if !state.metadata_available { Err(MetadataError::Unavailable) }
+            else { state.data.borrow_mut().publish_metadata(&subject, &reply.snapshot).map_err(MetadataError::Data) }
+        };
+        self.pending = None;
+        result.map_err(metadata_message)
+    }
     fn site(&self) -> Site {
         // Public frames retain the exact current call node until its owed reply.
         let program = self.machine.program().unwrap();
@@ -1489,7 +1603,7 @@ impl Running {
         observer: &Observer,
     ) -> Result<Option<Result<Value, String>>, Refusal> {
         if !self.valid
-            || self.pending.as_ref().map(|p| &p.association)
+            || self.pending.as_ref().and_then(|p| match p { Pending::Work(p) => Some(&p.association), Pending::Metadata(_) => None })
                 != Some(&observer.0)
         {
             return Err(Refusal::Association);
@@ -1524,6 +1638,7 @@ impl Running {
             match outcome {
                 Outcome::Done(result) => return Progress::Done(result),
                 Outcome::Request(request) => match self.route(host, request) {
+                    Route::Metadata(ticket) => return Progress::Metadata(ticket),
                     Route::Pending(observer) => {
                         return Progress::Pending(observer)
                     }
@@ -1559,6 +1674,9 @@ impl Running {
                 };
                 self.request = request;
                 if route.0 == "app.data" {
+                    if route.1 == "request_schema" || route.1 == "request_field" {
+                        return self.capture_metadata(host, &route.1, &arguments);
+                    }
                     let registry = host.state.borrow().data.clone();
                     let operation = registry.borrow_mut().prepare(
                         &route.1,
@@ -1677,10 +1795,10 @@ impl Running {
                                             request,
                                             work: i,
                                         };
-                                        self.pending = Some(Pending {
+                                        self.pending = Some(Pending::Work(WorkPending {
                                             association: association.clone(),
                                             _permit: permit,
-                                        });
+                                        }));
                                         return Route::Pending(Observer(
                                             association,
                                         ));
@@ -1701,6 +1819,7 @@ enum Route {
     Reply(Result<Value, Refusal>),
     Encoded(Result<Value, String>),
     Pending(Observer),
+    Metadata(MetadataTicket),
 }
 
 fn terminal_value(terminal: Terminal) -> Result<Value, String> {
@@ -1713,6 +1832,25 @@ fn terminal_value(terminal: Terminal) -> Result<Value, String> {
     }
 }
 impl Execution {
+    pub fn take_metadata_reply(&mut self, host: &Host, ticket: &MetadataTicket) -> Result<MetadataReply, MetadataError> {
+        self.0.borrow_mut().take_metadata_reply(host, ticket)
+    }
+    pub fn publish_metadata(&mut self, host: &mut Host, reply: MetadataReply) -> Result<Progress, MetadataPublishError> {
+        let mut running = self.0.borrow_mut();
+        if let Err(error) = running.validate_submission(host, &reply) { return Err(MetadataPublishError { error, reply }); }
+        let result = running.finish_metadata(host, reply);
+        let program = running.program.clone();
+        let outcome = running.machine.reply(&program, Reply::Value(result));
+        Ok(running.pump(host, outcome))
+    }
+    pub fn cancel_metadata(&mut self, host: &mut Host, ticket: &MetadataTicket) -> Result<Progress, MetadataError> {
+        let mut running = self.0.borrow_mut();
+        running.metadata_cell(host, &ticket.0)?;
+        running.pending = None;
+        let program = running.program.clone();
+        let outcome = running.machine.reply(&program, Reply::Value(Err("Cancelled".into())));
+        Ok(running.pump(host, outcome))
+    }
     /// Observation never drives I/O. Wrong, duplicate and stale tokens leave the owed call intact.
     pub fn observe(
         &mut self,
