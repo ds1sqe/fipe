@@ -145,18 +145,25 @@ impl Packed {
         target: Rc<Meaning>,
         value: &Value,
     ) -> Option<Self> {
-        let free = resource::data_only(value, &mut |_| {
-            Ok::<(), core::convert::Infallible>(())
-        });
-        if !free.unwrap_or_else(|never| match never {}) {
-            return None;
+        Self::data_roots_with(source, target, value, |value| {
+            resource::data_only(value, &mut |_| Ok::<(), core::convert::Infallible>(()))
+        }).unwrap_or_else(|never| match never {})
+    }
+    pub(crate) fn data_roots_with<E>(
+        source: Rc<Meaning>,
+        target: Rc<Meaning>,
+        value: &Value,
+        scan: impl FnOnce(&Value) -> Result<bool, E>,
+    ) -> Result<Option<Self>, E> {
+        if !scan(value)? {
+            return Ok(None);
         }
-        Some(Self {
+        Ok(Some(Self {
             source,
             target,
             value: value.clone(),
             association: None,
-        })
+        }))
     }
     /// The original payload type, using indices of its captured source context.
     /// This description alone is not a current-table identity or resource proof.

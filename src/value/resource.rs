@@ -7,6 +7,43 @@ use crate::{
 use alloc::{rc::Rc, vec::Vec};
 use core::{cell::RefCell, fmt};
 
+/// Iteratively release only last-owned value containers; shared aliases stay intact.
+#[derive(Default)]
+pub(crate) struct Values(pub(crate) Vec<Value>);
+impl Values {
+    fn append(&mut self, mut values: Vec<Value>) {
+        if self.0.is_empty() { self.0 = values; }
+        else { self.0.append(&mut values); }
+    }
+}
+impl Drop for Values {
+    fn drop(&mut self) {
+        while let Some(value) = self.0.pop() {
+            match value {
+                Value::Seq(values) | Value::Tuple(values) => {
+                    if let Ok(values) = Rc::try_unwrap(values) { self.append(values); }
+                }
+                Value::Record(record) => {
+                    if let Ok(record) = Rc::try_unwrap(record) { self.append(record.fields); }
+                }
+                Value::Function(closure) => {
+                    if let Ok(mut closure) = Rc::try_unwrap(closure) {
+                        self.append(core::mem::take(&mut closure.captures));
+                        self.append(core::mem::take(&mut closure.filled));
+                    }
+                }
+                Value::Packed(packed) => {
+                    if let Ok(mut packed) = Rc::try_unwrap(packed) {
+                        self.0.push(core::mem::replace(&mut packed.value, Value::Unit));
+                    }
+                }
+                Value::Unit | Value::Resource(_) | Value::Int(_) | Value::Big(_)
+                | Value::F32(_) | Value::F64(_) | Value::Text(_) | Value::Meaning(_) => (),
+            }
+        }
+    }
+}
+
 /// A Host issuer identity. Cloning preserves the issuer; `new` creates another.
 #[derive(Clone)]
 pub struct ResourceDomain(Rc<()>);
@@ -225,6 +262,11 @@ impl ResourceCache {
 /// An owned type forest that always destroys recursive syntax iteratively.
 #[derive(Default)]
 pub(crate) struct Forest(pub(crate) Vec<Type>);
+impl Forest {
+    pub(crate) fn drain(ty: &mut Type) {
+        drop(Self(alloc::vec![core::mem::replace(ty, Type::Unit)]));
+    }
+}
 impl fmt::Debug for Forest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("TypeForest")
@@ -648,6 +690,11 @@ mod logical_data_tests {
 /// Owned predicate syntax, always destroyed without recursive tree drops.
 #[derive(Default)]
 pub(crate) struct Predicates(pub(crate) Vec<crate::ir::Predicate>);
+impl Predicates {
+    pub(crate) fn drain(predicate: &mut crate::ir::Predicate) {
+        drop(Self(alloc::vec![core::mem::replace(predicate, crate::ir::Predicate::All(Vec::new()))]));
+    }
+}
 impl fmt::Debug for Predicates {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("PredicateForest")
@@ -670,5 +717,43 @@ impl Drop for Predicates {
                 Predicate::Nonzero { .. } => (),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod value_owner_tests {
+    extern crate std;
+    use super::*;
+    #[test]
+    fn deep_container_owners_preserve_both_shared_alias_orders() {
+        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
+            for alias_first in [false, true] {
+                let leaf = Rc::new(alloc::vec![Value::Unit]);
+                let weak = Rc::downgrade(&leaf);
+                let alias = Value::Seq(leaf);
+                let mut value = alias.clone();
+                let meaning = Rc::new(super::super::Meaning::new(Type::Unit));
+                for n in 0..20_000 {
+                    value = match n % 5 {
+                        0 => Value::Tuple(Rc::new(alloc::vec![value])),
+                        1 => Value::Seq(Rc::new(alloc::vec![value])),
+                        2 => Value::Record(Rc::new(super::super::Record { meaning: 0, constructor: 0, fields: alloc::vec![value] })),
+                        3 => Value::Function(Rc::new(super::super::Closure { body: 0, captures: alloc::vec![value.clone()], filled: alloc::vec![value], meanings: Vec::new(), guards: Vec::new() })),
+                        // Cleanup stress only: this value is never admitted or executed.
+                        _ => Value::Packed(Rc::new(super::super::Packed { source: Rc::clone(&meaning), target: Rc::clone(&meaning), value, association: None })),
+                    };
+                }
+                if alias_first {
+                    drop(Values(alloc::vec![alias]));
+                    assert!(weak.upgrade().is_some());
+                    drop(Values(alloc::vec![value]));
+                } else {
+                    drop(Values(alloc::vec![value]));
+                    assert!(matches!(&alias, Value::Seq(parts) if parts.len() == 1 && parts[0] == Value::Unit));
+                    drop(Values(alloc::vec![alias]));
+                }
+                assert!(weak.upgrade().is_none());
+            }
+        }).unwrap().join().unwrap();
     }
 }

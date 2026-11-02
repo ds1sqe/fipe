@@ -131,7 +131,7 @@ fn lower_evaluation(
     let mut program = lowering.program(unit, Vec::new(), main)?;
     if let Some(what) = lowering.unavailable.get() {
         if lowering.admission_meter.is_some() {
-            admission::drain_bodies(&mut program.bodies);
+            admission::drain_program(&mut program);
         }
         return Err(admission::EvaluationError::Unavailable(what));
     }
@@ -139,45 +139,87 @@ fn lower_evaluation(
         .map_err(admission::EvaluationError::Limit)
 }
 
-/// The runtime value of a prepared constant.
-pub(crate) fn constant_value(constant: &ir::Constant) -> Value {
-    use crate::value::{Packed, Record};
-    let each = |parts: &[ir::Constant]| -> Vec<Value> {
-        parts.iter().map(constant_value).collect()
+/// The runtime value of a prepared constant, through the original checked policy.
+pub(crate) fn constant_value(
+    root: &ir::Constant,
+    meter: Option<&Rc<crate::admission::RunMeter>>,
+) -> Lowered<Value> {
+    use crate::{admission::RunBound, value::{resource::{DataCharge, Values}, Packed, Record}};
+    enum Job<'a> { Read(&'a ir::Constant), Finish(&'a ir::Constant, usize) }
+    let pay = |nodes, edges, work| -> Lowered<()> {
+        if let Some(meter) = meter {
+            meter.reserve(crate::admission::Charges { nodes, edges, work, members: 0 })?;
+        }
+        Ok(())
     };
-    match constant {
-        ir::Constant::Unit => Value::Unit,
-        ir::Constant::Integer {
-            negative,
-            magnitude,
-        } => Value::integer(*negative, magnitude.clone()),
-        ir::Constant::F32(bits) => Value::F32(f32::from_bits(*bits)),
-        ir::Constant::F64(bits) => Value::F64(f64::from_bits(*bits)),
-        ir::Constant::Text(text) => Value::text(text),
-        ir::Constant::Sequence(parts) => Value::seq(each(parts)),
-        ir::Constant::Tuple(parts) => Value::Tuple(Rc::new(each(parts))),
-        ir::Constant::Record {
-            meaning,
-            constructor,
-            fields,
-        } => Value::Record(Rc::new(Record {
-            meaning: *meaning,
-            constructor: *constructor,
-            fields: each(fields),
-        })),
-        ir::Constant::Packed {
-            source,
-            target,
-            value,
-        } => Value::Packed(Rc::new(
-            Packed::data_roots(
-                Rc::clone(source),
-                Rc::clone(target),
-                &constant_value(value),
-            )
-            .expect("a prepared constant is resource-free"),
-        )),
+    pay(0, 1, 1)?;
+    let mut pending = alloc::vec![Job::Read(root)];
+    let mut done = Values::default();
+    while let Some(job) = pending.pop() {
+        pay(0, 0, 1)?;
+        match job {
+            Job::Read(constant) => {
+                pay(1, 1, 0)?;
+                let value = match constant {
+                    ir::Constant::Unit => Value::Unit,
+                    ir::Constant::Integer { negative, magnitude } => {
+                        let limbs = magnitude.bit_length().div_ceil(64);
+                        pay(0, limbs, u64::try_from(limbs).map_err(|_| RunBound::Work)?)?;
+                        Value::integer(*negative, magnitude.clone())
+                    }
+                    ir::Constant::F32(bits) => Value::F32(f32::from_bits(*bits)),
+                    ir::Constant::F64(bits) => Value::F64(f64::from_bits(*bits)),
+                    ir::Constant::Text(text) => {
+                        pay(0, text.len(), u64::try_from(text.len()).map_err(|_| RunBound::Work)?)?;
+                        Value::text(text)
+                    }
+                    ir::Constant::Sequence(parts) | ir::Constant::Tuple(parts)
+                    | ir::Constant::Record { fields: parts, .. } => {
+                        pay(0, parts.len().checked_add(1).ok_or(RunBound::Edges)?, u64::try_from(parts.len()).map_err(|_| RunBound::Work)?.checked_add(1).ok_or(RunBound::Work)?)?;
+                        pending.push(Job::Finish(constant, parts.len()));
+                        pending.extend(parts.iter().rev().map(Job::Read));
+                        continue;
+                    }
+                    ir::Constant::Packed { value, .. } => {
+                        pay(0, 2, 2)?;
+                        pending.push(Job::Finish(constant, 1));
+                        pending.push(Job::Read(value));
+                        continue;
+                    }
+                };
+                done.0.push(value);
+            }
+            Job::Finish(constant, count) => {
+                pay(0, count, u64::try_from(count).map_err(|_| RunBound::Work)?)?;
+                let mut parts = Values(done.0.split_off(done.0.len() - count));
+                let value = match constant {
+                    ir::Constant::Sequence(_) => Value::seq(core::mem::take(&mut parts.0)),
+                    ir::Constant::Tuple(_) => Value::Tuple(Rc::new(core::mem::take(&mut parts.0))),
+                    ir::Constant::Record { meaning, constructor, .. } => Value::Record(Rc::new(Record { meaning: *meaning, constructor: *constructor, fields: core::mem::take(&mut parts.0) })),
+                    ir::Constant::Packed { source, target, .. } => {
+                        let packed = Packed::data_roots_with(Rc::clone(source), Rc::clone(target), &parts.0[0], |value| {
+                            match meter {
+                                None => crate::value::resource::data_only(value, &mut |_| Ok(())),
+                                Some(_) => crate::value::resource::bounded_data_only(value, &mut |kind, amount| {
+                                    let count = usize::try_from(amount).map_err(|_| RunBound::Work)?;
+                                    match kind {
+                                        DataCharge::Visit | DataCharge::Allocation => pay(count, 0, amount),
+                                        DataCharge::Edges | DataCharge::PackedEdge => pay(0, count, amount),
+                                        DataCharge::Search => pay(0, 0, amount),
+                                    }
+                                }, false),
+                            }
+                        })?.expect("a prepared constant is resource-free");
+                        Value::Packed(Rc::new(packed))
+                    }
+                    ir::Constant::Unit | ir::Constant::Integer { .. } | ir::Constant::F32(_)
+                    | ir::Constant::F64(_) | ir::Constant::Text(_) => unreachable!("constant leaf has no finish job"),
+                };
+                done.0.push(value);
+            }
+        }
     }
+    Ok(done.0.pop().expect("one prepared value"))
 }
 
 /// Which definitions a line stores, optionally only destructured bindings.
@@ -306,6 +348,7 @@ impl Drop for Lowering<'_> {
     fn drop(&mut self) {
         if self.admission_meter.is_some() {
             admission::drain_bodies(&mut self.bodies);
+            drop(crate::value::resource::Values(core::mem::take(&mut self.constants)));
             for records in &mut self.host_bodies {
                 admission::drain_records(records);
             }
@@ -699,18 +742,21 @@ impl Lowering<'_> {
     /// A constant's index, shared when an equal one exists; floats are
     /// equal by their bits, so `-0.0` keeps its sign.
     fn constant(&mut self, value: Value) -> Lowered<usize> {
-        Ok({
-            if let Some(index) = (!contains_packed(&value))
-                .then(|| {
-                    self.constants.iter().position(|known| same(known, &value))
-                })
-                .flatten()
-            {
+        if let Err(bound) = self.charge(0, 1, 1) {
+            drop(crate::value::resource::Values(alloc::vec![value]));
+            return Err(bound);
+        }
+        let mut value = crate::value::resource::Values(alloc::vec![value]);
+        for (index, known) in self.constants.iter().enumerate() {
+            self.charge(0, 0, 1)?;
+            if same(known, &value.0[0], self.admission_meter.as_deref())? {
                 return Ok(index);
             }
-            self.constants.push(value);
-            self.constants.len() - 1
-        })
+        }
+        self.charge(0, 1, 1)?;
+        let index = self.constants.len();
+        self.constants.push(value.0.pop().expect("one compiler constant"));
+        Ok(index)
     }
 
     /// The number of spots a declaration's type takes.
@@ -745,37 +791,49 @@ impl Lowering<'_> {
     }
 }
 
-fn contains_packed(value: &Value) -> bool {
-    let mut pending = alloc::vec![value];
-    let mut seen = alloc::collections::BTreeSet::new();
-    while let Some(value) = pending.pop() {
-        let identity = match value {
-            Value::Packed(_) => return true,
-            Value::Seq(x) => Some((0, Rc::as_ptr(x) as usize)),
-            Value::Tuple(x) => Some((1, Rc::as_ptr(x) as usize)),
-            Value::Record(x) => Some((2, Rc::as_ptr(x) as usize)),
-            _ => None,
-        };
-        if identity.is_some_and(|key| !seen.insert(key)) {
-            continue;
-        }
-        match value {
-            Value::Seq(x) | Value::Tuple(x) => pending.extend(x.iter()),
-            Value::Record(x) => pending.extend(&x.fields),
-            _ => {}
-        }
-    }
-    false
-}
-
-fn same(a: &Value, b: &Value) -> bool {
+// All original constant emitters supply data: literals/form records or ir::Constant.
+// Root float bits distinguish literals; nested values retain derived float equality.
+fn same(a: &Value, b: &Value, meter: Option<&crate::admission::RunMeter>) -> Lowered<bool> {
+    let pay = |edges, work| -> Lowered<()> {
+        if let Some(meter) = meter { meter.edges(edges)?; meter.work(work)?; }
+        Ok(())
+    };
+    pay(1, 1)?;
     match (a, b) {
-        (Value::F32(a), Value::F32(b)) => a.to_bits() == b.to_bits(),
-        (Value::F64(a), Value::F64(b)) => a.to_bits() == b.to_bits(),
-        (Value::F32(_) | Value::F64(_), _)
-        | (_, Value::F32(_) | Value::F64(_)) => false,
-        _ => a == b,
+        (Value::F32(a), Value::F32(b)) => return Ok(a.to_bits() == b.to_bits()),
+        (Value::F64(a), Value::F64(b)) => return Ok(a.to_bits() == b.to_bits()),
+        _ => (),
     }
+    let mut pending = alloc::vec![(a, b)];
+    while let Some((a, b)) = pending.pop() {
+        pay(0, 1)?;
+        if matches!(a, Value::Resource(_) | Value::Function(_) | Value::Meaning(_))
+            || matches!(b, Value::Resource(_) | Value::Function(_) | Value::Meaning(_)) {
+            unreachable!("original compiler constant emitters only supply data");
+        }
+        let parts = match (a, b) {
+            (Value::Packed(_), _) | (_, Value::Packed(_)) => return Ok(false),
+            (Value::Unit, Value::Unit) => continue,
+            (Value::Int(a), Value::Int(b)) if a == b => continue,
+            (Value::F32(a), Value::F32(b)) if a == b => continue,
+            (Value::F64(a), Value::F64(b)) if a == b => continue,
+            (Value::Big(a), Value::Big(b)) => {
+                pay(0, u64::try_from(a.magnitude.bit_length().max(b.magnitude.bit_length()).div_ceil(64)).map_err(|_| crate::admission::RunBound::Work)?)?;
+                if a != b { return Ok(false); } continue;
+            }
+            (Value::Text(a), Value::Text(b)) => {
+                pay(0, u64::try_from(a.len().min(b.len())).map_err(|_| crate::admission::RunBound::Work)?)?;
+                if a != b { return Ok(false); } continue;
+            }
+            (Value::Seq(a), Value::Seq(b)) | (Value::Tuple(a), Value::Tuple(b)) => (a.as_slice(), b.as_slice()),
+            (Value::Record(a), Value::Record(b)) if a.meaning == b.meaning && a.constructor == b.constructor => (a.fields.as_slice(), b.fields.as_slice()),
+            _ => return Ok(false),
+        };
+        if parts.0.len() != parts.1.len() { return Ok(false); }
+        pay(parts.0.len(), u64::try_from(parts.0.len()).map_err(|_| crate::admission::RunBound::Work)?)?;
+        pending.extend(parts.0.iter().zip(parts.1).rev());
+    }
+    Ok(true)
 }
 
 impl Lowering<'_> {

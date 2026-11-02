@@ -1158,137 +1158,71 @@ pub(crate) struct TableCopy(pub(crate) ir::Tables);
 impl Drop for TableCopy {
     fn drop(&mut self) {
         let tables = &mut self.0;
-        let mut types = Forest::default();
-        let mut predicates = Predicates::default();
-        let mut source_types = SourceTypes::default();
-        for meaning in &mut tables.meanings {
-            for constructor in &mut meaning.constructors {
-                for field in &mut constructor.fields {
-                    types.0.push(core::mem::replace(
-                        &mut field.ty,
-                        ir::Type::Unit,
-                    ));
-                }
-            }
+        for field in tables.meanings.iter_mut().flat_map(|meaning| &mut meaning.constructors).flat_map(|constructor| &mut constructor.fields) {
+            Forest::drain(&mut field.ty);
         }
-        for dispatch in &mut tables.dispatch {
-            for row in &mut dispatch.rows {
-                types
-                    .0
-                    .push(core::mem::replace(&mut row.ty, ir::Type::Unit));
-                types.0.push(core::mem::replace(
-                    &mut row.receiver,
-                    ir::Type::Unit,
-                ));
-                types.0.extend(row.argument.take());
-                drain_implementation(
-                    core::mem::replace(
-                        &mut row.target,
-                        ir::Implementation::Field(0),
-                    ),
-                    &mut types,
-                );
-            }
+        for row in tables.dispatch.iter_mut().flat_map(|dispatch| &mut dispatch.rows) { drain_row(row); }
+        for ty in tables.definitions.iter_mut().map(|definition| &mut definition.ty)
+            .chain(tables.declarations.iter_mut().map(|declaration| &mut declaration.ty))
+            .chain(tables.slots.iter_mut().map(|slot| &mut slot.ty)) {
+            Forest::drain(ty);
         }
-        for definition in &mut tables.definitions {
-            types
-                .0
-                .push(core::mem::replace(&mut definition.ty, ir::Type::Unit));
-        }
-        for declaration in &mut tables.declarations {
-            types
-                .0
-                .push(core::mem::replace(&mut declaration.ty, ir::Type::Unit));
-        }
-        for entry in &mut tables.entries {
-            predicates.0.push(core::mem::replace(
-                &mut entry.predicate,
-                ir::Predicate::All(Vec::new()),
-            ));
-        }
+        for entry in &mut tables.entries { Predicates::drain(&mut entry.predicate); }
         for node in &mut tables.nodes {
-            types
-                .0
-                .push(core::mem::replace(&mut node.ty, ir::Type::Unit));
-            drain_kind(
-                core::mem::replace(&mut node.kind, ir::Kind::Declared(0)),
-                &mut types,
-                &mut predicates,
-            );
-        }
-        for slot in &mut tables.slots {
-            types
-                .0
-                .push(core::mem::replace(&mut slot.ty, ir::Type::Unit));
+            Forest::drain(&mut node.ty);
+            drain_kind(core::mem::replace(&mut node.kind, ir::Kind::Declared(0)));
         }
         for slot in &mut tables.session_meanings {
-            types.0.extend(slot.take());
+            if let Some(ty) = slot.take() { drop(Forest(alloc::vec![ty])); }
         }
         for target in &mut tables.host_targets {
-            drain_implementation(
-                core::mem::replace(
-                    &mut target.target,
-                    ir::Implementation::Field(0),
-                ),
-                &mut types,
-            );
+            drain_implementation(core::mem::replace(&mut target.target, ir::Implementation::Field(0)));
         }
         for usage in &mut tables.host_uses {
-            types
-                .0
-                .push(core::mem::replace(&mut usage.callable, ir::Type::Unit));
-            types.0.append(&mut usage.meanings);
-            drain_usage(&mut usage.usage, &mut source_types);
+            Forest::drain(&mut usage.callable);
+            drop(Forest(core::mem::take(&mut usage.meanings)));
+            drain_usage(&mut usage.usage);
         }
         for row in &mut tables.host_rows {
-            types
-                .0
-                .push(core::mem::replace(&mut row.callable, ir::Type::Unit));
-            types.0.append(&mut row.meanings);
-            drain_usage(&mut row.usage, &mut source_types);
+            Forest::drain(&mut row.callable);
+            drop(Forest(core::mem::take(&mut row.meanings)));
+            drain_usage(&mut row.usage);
         }
-        drop(Constants(
-            core::mem::take(&mut tables.prepared)
-                .into_values()
-                .collect(),
-        ));
+        for constant in core::mem::take(&mut tables.prepared).into_values() {
+            drop(Constants(alloc::vec![constant]));
+        }
     }
 }
-fn drain_usage(usage: &mut super::ContractUse, types: &mut SourceTypes) {
-    types.0.push(core::mem::replace(
-        &mut usage.callable,
-        crate::types::Type::Unit,
-    ));
-    types.0.append(&mut usage.meanings);
-    types.0.extend(usage.receiver.take());
+
+fn drain_usage(usage: &mut super::ContractUse) {
+    SourceTypes::drain(&mut usage.callable);
+    drop(SourceTypes(core::mem::take(&mut usage.meanings)));
+    if let Some(ty) = usage.receiver.take() { drop(SourceTypes(alloc::vec![ty])); }
 }
-pub(crate) fn drain_implementation(target: ir::Implementation, types: &mut Forest) {
+fn drain_implementation(target: ir::Implementation) {
     match target {
-        ir::Implementation::Definition { meanings, .. } => {
-            types.0.extend(meanings)
-        }
-        ir::Implementation::Derived { ty, .. } => types.0.push(ty),
-        ir::Implementation::Field(_) | ir::Implementation::Declared(_) => {}
+        ir::Implementation::Definition { meanings, .. } => drop(Forest(meanings)),
+        ir::Implementation::Derived { ty, .. } => drop(Forest(alloc::vec![ty])),
+        ir::Implementation::Field(_) | ir::Implementation::Declared(_) => ()
     }
 }
 pub(crate) fn drain_operation(operation: &mut super::Operation) {
     if let super::Operation::SelectedRow { receiver, bindings, .. } = operation {
-        drop(Forest(alloc::vec![core::mem::replace(receiver, ir::Type::Unit)]));
+        Forest::drain(receiver);
         for (_, ty) in bindings.drain(..) {
             drop(Forest(alloc::vec![ty]));
         }
     }
 }
 pub(crate) fn drain_row(row: &mut ir::DispatchRow) {
-    drop(Forest(alloc::vec![core::mem::replace(&mut row.ty, ir::Type::Unit)]));
-    drop(Forest(alloc::vec![core::mem::replace(&mut row.receiver, ir::Type::Unit)]));
+    Forest::drain(&mut row.ty);
+    Forest::drain(&mut row.receiver);
     if let Some(argument) = row.argument.take() {
         drop(Forest(alloc::vec![argument]));
     }
-    let mut types = Forest::default();
-    drain_implementation(core::mem::replace(&mut row.target, ir::Implementation::Field(0)), &mut types);
+    drain_implementation(core::mem::replace(&mut row.target, ir::Implementation::Field(0)));
 }
-fn drain_kind(kind: ir::Kind, types: &mut Forest, predicates: &mut Predicates) {
+fn drain_kind(kind: ir::Kind) {
     use ir::Kind as K;
     match kind {
         K::Convert {
@@ -1298,19 +1232,19 @@ fn drain_kind(kind: ir::Kind, types: &mut Forest, predicates: &mut Predicates) {
             target,
             ..
         } => {
-            types.0.extend([from, to]);
-            predicates.0.extend([parameter, target]);
+            drop(Forest(alloc::vec![from, to]));
+            drop(Predicates(alloc::vec![parameter, target]));
         }
         K::Local { meanings, .. }
         | K::Capture { meanings, .. }
-        | K::Definition { meanings, .. } => types.0.extend(meanings),
+        | K::Definition { meanings, .. } => drop(Forest(meanings)),
         K::Derived { ty, .. }
         | K::Repeat { length: ty, .. }
-        | K::Pack { tag: ty, .. } => types.0.push(ty),
+        | K::Pack { tag: ty, .. } => drop(Forest(alloc::vec![ty])),
         K::Dispatch {
             receiver: ir::Receiver::Meaning(ty),
             ..
-        } => types.0.push(ty),
+        } => drop(Forest(alloc::vec![ty])),
         K::Function { arms, .. } => {
             for arm in arms {
                 drop(Patterns(arm.patterns));
@@ -1319,7 +1253,7 @@ fn drain_kind(kind: ir::Kind, types: &mut Forest, predicates: &mut Predicates) {
         K::Bind { pattern, .. } | K::Lift { pattern, .. } => {
             drop(Patterns(alloc::vec![pattern]))
         }
-        K::Cast { from, to, .. } => types.0.extend([from, to]),
+        K::Cast { from, to, .. } => drop(Forest(alloc::vec![from, to])),
         K::Timing { .. }
         | K::Literal { .. }
         | K::Declared(_)
@@ -1526,7 +1460,7 @@ pub(crate) struct Code {
 }
 impl Drop for Code {
     fn drop(&mut self) {
-        crate::compile::admission::drain_bodies(&mut self.program.bodies);
+        crate::compile::admission::drain_program(&mut self.program);
     }
 }
 /// Original compiler code, with no conversion from public Unit or Program.
@@ -1857,12 +1791,13 @@ impl CheckedSession {
             self.source.admission_declarations(),
             self.source.admission_files(),
         )?;
-        let compiled = unit
+        let mut compiled = unit
             .map(|unit| {
                 crate::compile::admission::compile(unit, Rc::clone(&meter))
             })
             .transpose()
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let prepared = (|| {
         let copied = match self.source.admission_tables() {
             Some(tables) => Copier {
                 meter: Rc::clone(&meter),
@@ -1898,7 +1833,17 @@ impl CheckedSession {
             revision,
             source: String::from(self.source.source()),
         });
-        Ok((catalog, compiled, next))
+            Ok((catalog, next))
+        })();
+        match prepared {
+            Ok((catalog, next)) => Ok((catalog, compiled, next)),
+            Err(error) => {
+                if let Some(compiled) = &mut compiled {
+                    crate::compile::admission::drain_program(&mut compiled.program);
+                }
+                Err(error)
+            }
+        }
     }
     pub fn withdraw(
         &mut self,
@@ -2576,9 +2521,9 @@ mod source_owner_tests {
 fn execute_metered(
     session: &CheckedSession,
     code: &Code,
+    context: &CompileContext,
     limits: super::RunLimits,
 ) -> (Outcome<Result<crate::value::Value, crate::vm::Fault>>, u64, Rc<RunMeter>) {
-    let context = CompileContext::new(Rc::clone(&session.owner), Rc::new(RunMeter::new(super::ProducerLimits::default())), super::Limits::default());
     let meter = Rc::new(RunMeter::new(limits));
     let mut machine = crate::vm::Machine::new(None);
     let outcome = crate::vm::admission::evaluate_prepared(&mut machine, &code.program, |machine, program, mapping| {
@@ -2604,21 +2549,22 @@ mod immediate_allocation_tests {
             (String::from(r#""" ++ "é""#), Value::Text(Rc::new(String::from("é")))),
             (String::from(r#""é" ++ """#), Value::Text(Rc::new(String::from("é")))),
             (String::from("[1, 2] ++ [3]"), Value::seq(alloc::vec![Value::Int(1), Value::Int(2), Value::Int(3)])),
-            (String::from("([]: Vec<Integer>) ++ [3]"), Value::seq(alloc::vec![Value::Int(3)])),
-            (String::from("[3] ++ ([]: Vec<Integer>)"), Value::seq(alloc::vec![Value::Int(3)])),
+            (String::from("xs: Vec<Integer> = []\nxs ++ [3]"), Value::seq(alloc::vec![Value::Int(3)])),
+            (String::from("xs: Vec<Integer> = []\n[3] ++ xs"), Value::seq(alloc::vec![Value::Int(3)])),
         ] {
             let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
             let Outcome::Done(Ok(report)) = session.line(&source) else { panic!("genuine source") };
             assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
             let code = &report.executable().unwrap().0;
+            let context = CompileContext::new(Rc::clone(&session.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
             let mut legacy = Machine::new(None);
             assert!(matches!(legacy.run(&code.program), Outcome::Done(Ok(value)) if value == expected));
-            let (outcome, fuel, meter) = execute_metered(&session, code, RunLimits::default());
+            let (outcome, fuel, meter) = execute_metered(&session, code, &context, RunLimits::default());
             assert!(matches!(outcome, Outcome::Done(Ok(value)) if value == expected));
             assert_eq!(fuel, legacy.charged());
             let charges = meter.charges();
             let exact = RunLimits { nodes: charges.nodes, edges: charges.edges, members: charges.members, work: charges.work };
-            assert!(matches!(execute_metered(&session, code, exact).0, Outcome::Done(Ok(value)) if value == expected));
+            assert!(matches!(execute_metered(&session, code, &context, exact).0, Outcome::Done(Ok(value)) if value == expected));
             for (limits, bound) in [
                 (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
                 (RunLimits { nodes: exact.nodes - 1, ..exact }, RunBound::Nodes),
@@ -2627,11 +2573,11 @@ mod immediate_allocation_tests {
                 (RunLimits { work: 0, ..exact }, RunBound::Work),
                 (RunLimits { work: exact.work - 1, ..exact }, RunBound::Work),
             ] {
-                let (outcome, _, meter) = execute_metered(&session, code, limits);
+                let (outcome, _, meter) = execute_metered(&session, code, &context, limits);
                 assert!(matches!(outcome, Outcome::Done(Err(crate::vm::Fault { reason: crate::value::Reason::Budget, .. }))));
                 assert_eq!(meter.exhausted(), Some(bound));
             }
-            assert!(matches!(execute_metered(&session, code, RunLimits::default()).0, Outcome::Done(Ok(value)) if value == expected));
+            assert!(matches!(execute_metered(&session, code, &context, RunLimits::default()).0, Outcome::Done(Ok(value)) if value == expected));
         }
     }
 }
@@ -2644,20 +2590,22 @@ mod frame_allocation_tests {
     #[test]
     fn genuine_globals_repeat_and_captured_closure_keep_values_fuel_and_exact_quotas() {
         let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let Outcome::Done(Ok(report)) = session.line("type Box { xs: [Integer; 32] }\nmake = x => { y => x + y }\nf = make 3\nk = 6\nm = k * 7\n(Box {}, f 4, m)") else { panic!("genuine source") };
+        let Outcome::Done(Ok(report)) = session.line("type Box { xs: [Maybe<Integer>; 32] }\nmake = x => { y => x + y }\nf = make 3\nk = 6\nm = k * 7\nb: Box = Box\n(b, f 4, m)") else { panic!("genuine source") };
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
         let code = &report.executable().unwrap().0;
+        let nothing = crate::value::Prelude::new(&code.program.tables.borrow()).nothing();
         let verify = |outcome| {
             let Outcome::Done(Ok(Value::Tuple(parts))) = outcome else { panic!("source must finish") };
             assert_eq!(&parts[1..], &[Value::Int(7), Value::Int(42)]);
             let Value::Record(record) = &parts[0] else { panic!("Box") };
             let Value::Seq(parts) = &record.fields[0] else { panic!("repeated array") };
             assert_eq!(parts.len(), 32);
-            assert!(parts.iter().all(|value| *value == Value::Int(0)));
+            assert!(parts.iter().all(|value| *value == nothing));
         };
         let mut legacy = Machine::new(None);
         verify(legacy.run(&code.program));
-        let execute = |limits| execute_metered(&session, code, limits);
+        let context = CompileContext::new(Rc::clone(&session.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
+        let execute = |limits| execute_metered(&session, code, &context, limits);
         let (outcome, fuel, meter) = execute(RunLimits::default());
         verify(outcome);
         assert_eq!(fuel, legacy.charged());
@@ -3109,7 +3057,8 @@ mod accounting_tests {
             legacy.run(&code.program),
             Outcome::Done(Ok(Value::Tuple(_)))
         ));
-        let execute = |limits| execute_metered(&checked, code, limits);
+        let context = CompileContext::new(Rc::clone(&checked.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
+        let execute = |limits| execute_metered(&checked, code, &context, limits);
         let (outcome, fuel, meter) = execute(RunLimits::default());
         assert!(matches!(outcome, Outcome::Done(Ok(Value::Tuple(_)))));
         assert_eq!(fuel, legacy.charged());

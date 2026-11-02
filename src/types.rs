@@ -52,6 +52,11 @@ pub enum Type {
 
 #[derive(Default)]
 pub(crate) struct SourceTypes(pub(crate) Vec<Type>);
+impl SourceTypes {
+    pub(crate) fn drain(ty: &mut Type) {
+        drop(Self(alloc::vec![core::mem::replace(ty, Type::Unit)]));
+    }
+}
 impl Drop for SourceTypes {
     fn drop(&mut self) {
         use Type as T;

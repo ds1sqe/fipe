@@ -49,7 +49,7 @@ impl Drop for Builder<'_, '_> {
     fn drop(&mut self) {
         if self.lowering.admission_meter.is_some() {
             for local in &mut self.locals {
-                super::admission::drain_type(&mut local.ty);
+                crate::value::resource::Forest::drain(&mut local.ty);
             }
             for block in &mut self.blocks {
                 for statement in &mut block.statements {

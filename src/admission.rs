@@ -235,12 +235,12 @@ impl Drop for Requirements {
         use crate::value::resource::Forest;
         // Drain one owned subtree at a time, including quota-failure prefixes.
         for usage in &mut self.uses {
-            drop(producer::SourceTypes(alloc::vec![core::mem::replace(&mut usage.callable, Type::Unit)]));
+            producer::SourceTypes::drain(&mut usage.callable);
             drop(producer::SourceTypes(core::mem::take(&mut usage.meanings)));
             if let Some(receiver) = usage.receiver.take() {
                 drop(producer::SourceTypes(alloc::vec![receiver]));
             }
-            drop(Forest(alloc::vec![core::mem::replace(&mut usage.lowered_callable, ir::Type::Unit)]));
+            Forest::drain(&mut usage.lowered_callable);
             drop(Forest(core::mem::take(&mut usage.lowered_meanings)));
         }
         for operations in &mut self.operations {
