@@ -897,7 +897,7 @@ fn project_instantiation(
         let mut argument=project_frame(machine,frame,program,argument,&work)?;
         bindings.arguments.0.append(&mut argument.0);
     }
-    Ok(ir::Instantiation {node:record.node,target:record.target,bindings:Rc::new(bindings)})
+    Ok(ir::Instantiation {node:record.node,target:record.target,row:record.row,bindings:Rc::new(bindings)})
 }
 
 impl super::Machine {

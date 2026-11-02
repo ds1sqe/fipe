@@ -385,6 +385,7 @@ impl Index {
                 self.dispatch[&(dispatch.name.clone(), dispatch.receiverless)];
             for row in &dispatch.rows {
                 let host_contract = row.host_contract.clone();
+                let mut instantiation_node=None;
                 let target =
                     if let crate::typed::Selected::Field { index, .. } =
                         row.selected
@@ -399,6 +400,7 @@ impl Index {
                             &row.ty,
                             None,
                         );
+                        instantiation_node=Some(node);
                         match self.store.tables().nodes[node].kind.clone() {
                             ir::Kind::Definition { index, meanings } => {
                                 ir::Implementation::Definition {
@@ -447,6 +449,9 @@ impl Index {
                     continue;
                 }
                 let row_index = self.store.tables().dispatch[index].rows.len();
+                if let Some(node)=instantiation_node {
+                    self.store.associate_instantiation(node,index,row_index,self.instantiation_meter.as_deref());
+                }
                 if let Some(mut usage) = host_contract {
                     usage.callable = usage.callable.rehome(&source.home);
                     usage.meanings = usage

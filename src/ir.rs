@@ -64,6 +64,7 @@ pub struct Tables {
 pub(crate) struct Instantiation {
     pub(crate) node: usize,
     pub(crate) target: InstantiationTarget,
+    pub(crate) row: Option<(usize,usize)>,
     pub(crate) bindings: Rc<InstantiationBindings>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

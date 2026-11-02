@@ -886,7 +886,7 @@ impl Copier {
                 self.meter.work(1)?;
                 bindings.arguments.0.push(self.ty(ty)?);
             }
-            snapshot.0.instantiations.push(ir::Instantiation {node:original.node,target:original.target,bindings:Rc::new(bindings)});
+            snapshot.0.instantiations.push(ir::Instantiation {node:original.node,target:original.target,row:original.row,bindings:Rc::new(bindings)});
         }
         for namespace in &original.namespaces {
             self.meter.nodes(1)?;
@@ -3895,6 +3895,32 @@ mod erased_witness_tests {
     #[test]
     fn explicit_owner_instantiation_survives_a_receiverless_zero_argument_call() {
         callback_source(5,"type W<T> { unit: () }\nimpl W<a> { probe: () -> Integer = _ => { token: W<a> = W ()\nwith marker token { inspect () } }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W ()\ny: W<String> = W ()\n(x.call, y.call)","(42, 42)",2);
+    }
+
+    #[test]
+    fn direct_owner_instantiation_survives_a_receiverless_call() {
+        callback_source(5,"type W<T> { unit: () }\nimpl W<a> { probe: () -> Integer = _ => with marker (W<a> ()) { inspect () }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W ()\ny: W<String> = W ()\n(x.call, y.call)","(42, 42)",2);
+    }
+
+    #[test]
+    fn local_phantom_annotation_quantifies_its_own_fresh_read() {
+        let source="type W<T> { unit: () }\nimpl W<a> { probe: () -> Integer = _ => { token: W<a> = W ()\nwith marker token { inspect () } }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W ()\ny: W<String> = W ()\n(x.call, y.call)";
+        let mut declarations=crate::decl::Declarations::new();
+        declarations.commands("pub inspect: () -> Integer").unwrap();
+        let module=crate::parse::parse(crate::lex::lex(source)).unwrap();
+        let resolved=crate::resolve::resolve(&module,&declarations,&[]).unwrap();
+        let (typed,errors)=crate::infer::infer_partial(&module,&resolved,&declarations,&[]);
+        assert!(errors.is_empty(),"{errors:?}");
+        let (_,scheme)=typed.bindings().find(|(id,_)|matches!(&module.expressions[id.0].kind,crate::ast::ExprKind::Bind {pattern,..} if matches!(&module.patterns[pattern.0].kind,crate::ast::PatternKind::Name(name) if name.segments.as_slice()==["token"])) ).expect("original token binding");
+        assert_eq!(scheme.variables.len(),1,"the local annotation quantifies its a");
+        let crate::types::Type::Named {arguments,..}=&scheme.ty else {panic!("W scheme")};
+        assert_eq!(arguments.as_slice(),[crate::types::Type::Var(scheme.variables[0])]);
+        let read=module.expressions.iter().enumerate().find_map(|(index,expression)|matches!(&expression.kind,crate::ast::ExprKind::Name(name) if name.segments.as_slice()==["token"]).then_some(crate::ast::ExprId(index))).unwrap();
+        let crate::types::Type::Named {arguments,..}=typed.expr(read).unwrap() else {panic!("W read")};
+        let [crate::types::Type::Var(actual)]=arguments.as_slice() else {panic!("fresh quantified argument")};
+        assert_ne!(*actual,scheme.variables[0],"read instantiates the local scheme, not the impl owner");
+        let span=module.expressions[read.0].span;
+        assert_eq!(typed.meaning_arguments[&(span.start,span.end)].as_slice(),arguments.as_slice());
     }
 
     fn callback_source(case:usize,source:&str,expected:&str,roots:usize) {

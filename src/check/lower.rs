@@ -281,7 +281,7 @@ impl Index {
             if let Some(meter)=&self.instantiation_meter {
                 if meter.reserve(crate::admission::Charges {nodes:1,edges:3,work:3,members:0}).is_err() {return;}
             }
-            self.store.push_instantiation(ir::Instantiation {node,target,bindings});
+            self.store.push_instantiation(ir::Instantiation {node,target,row:None,bindings});
         }
     }
 
