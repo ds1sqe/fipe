@@ -114,3 +114,84 @@ fn yaml_block_flow_and_core_numbers() {
  h.parse_reason("{a:1}", "UnsupportedFlowEntry");
  h.yes("{\"a\":1}", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"a\", yaml.Number \"1\")]))");
 }
+
+const COUNTER: &str = r##"
+type Counter: Eq { label: String, count: Integer }
+p = yaml.ParseLimits 4096 32 1024 4096 1000000
+ie = yaml.IntegerLimits 128 1000000
+e = yaml.EncodeLimits 4096 32 1024 4096 1000000
+field: String -> yaml.Document -> Result<yaml.Document, yaml.ConversionError> = key doc => {
+    Ok found = yaml.get key doc
+    found | { Just value => Ok value, Nothing => Err (yaml.ConversionError yaml.MissingField [yaml.Field key]) }
+}
+convert: yaml.Document -> Result<Counter, yaml.ConversionError> = doc => {
+    Ok label = field "label" doc
+    Ok count = field "count" doc
+    Ok label = label | { yaml.Text text => Ok text, _ => Err (yaml.ConversionError yaml.WrongType [yaml.Field "label"]) }
+    Ok n = yaml.integer ie count | { Ok n => Ok n, Err error => Err (yaml.ConversionError error.reason ([yaml.Field "count"] ++ error.path)) }
+    doc | {
+        yaml.Mapping entries => {
+            unknown = entries | fold Nothing (found (key, _) => if key == "label" { found } else if key == "count" { found } else { Just key })
+            unknown | { Just key => Err (yaml.ConversionError yaml.UnknownField [yaml.Field key]), Nothing => Ok (Counter label n) }
+        },
+        _ => Err (yaml.ConversionError yaml.WrongType []),
+    }
+}
+emit: Counter -> Result<yaml.Document, yaml.ConversionError> = c => Ok (yaml.Mapping [("label", yaml.Text c.label), ("count", yaml.Number (show c.count))])
+"##;
+
+#[test]
+fn typed_counter_uses_real_callbacks_and_error_paths() {
+ let mut h = Harness::new();
+ h.yes("label: a,b\ncount: 2\n", "\ntype Counter: Eq { label: String, count: Integer }\np = yaml.ParseLimits 4096 32 1024 4096 1000000\nie = yaml.IntegerLimits 128 1000000\ne = yaml.EncodeLimits 4096 32 1024 4096 1000000\nfield: String -> yaml.Document -> Result<yaml.Document, yaml.ConversionError> = key doc => {\n    Ok found = yaml.get key doc\n    found | { Just value => Ok value, Nothing => Err (yaml.ConversionError yaml.MissingField [yaml.Field key]) }\n}\nconvert: yaml.Document -> Result<Counter, yaml.ConversionError> = doc => {\n    Ok label = field \"label\" doc\n    Ok count = field \"count\" doc\n    Ok label = label | { yaml.Text text => Ok text, _ => Err (yaml.ConversionError yaml.WrongType [yaml.Field \"label\"]) }\n    Ok n = yaml.integer ie count | { Ok n => Ok n, Err error => Err (yaml.ConversionError error.reason ([yaml.Field \"count\"] ++ error.path)) }\n    doc | {\n        yaml.Mapping entries => {\n            unknown = entries | fold Nothing (found (key, _) => if key == \"label\" { found } else if key == \"count\" { found } else { Just key })\n            unknown | { Just key => Err (yaml.ConversionError yaml.UnknownField [yaml.Field key]), Nothing => Ok (Counter label n) }\n        },\n        _ => Err (yaml.ConversionError yaml.WrongType []),\n    }\n}\nemit: Counter -> Result<yaml.Document, yaml.ConversionError> = c => Ok (yaml.Mapping [(\"label\", yaml.Text c.label), (\"count\", yaml.Number (show c.count))])\n\nresult = {\n    Ok c = yaml.decode convert p input\n    yaml.encode emit e (Counter c.label (c.count + 1))\n}\n\nresult == (Ok \"\\\"label\\\": \\\"a,b\\\"\\n\\\"count\\\": 3\")");
+ h.yes("label: a\ncount: \"two\"", &[COUNTER, "yaml.decode convert p input | { Err (yaml.DecodeFailed error) => error == (yaml.ConversionError yaml.WrongType [yaml.Field \"count\"]), _ => False }"].join("\n"));
+ h.yes("label: a\ncount: null", &[COUNTER, "yaml.decode convert p input | { Err (yaml.DecodeFailed error) => error == (yaml.ConversionError yaml.WrongType [yaml.Field \"count\"]), _ => False }"].join("\n"));
+ h.yes("label: a", &[COUNTER, "yaml.decode convert p input | { Err (yaml.DecodeFailed error) => error == (yaml.ConversionError yaml.MissingField [yaml.Field \"count\"]), _ => False }"].join("\n"));
+ h.yes("label: a\ncount: 2\nextra: 3", &[COUNTER, "yaml.decode convert p input | { Err (yaml.DecodeFailed error) => error == (yaml.ConversionError yaml.UnknownField [yaml.Field \"extra\"]), _ => False }"].join("\n"));
+}
+
+#[test]
+fn exact_block_chomping_at_eof_and_folding() {
+ let mut h = Harness::new();
+ h.yes("|", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes("|\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes("|\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes("|\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes("|\n  a\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))");
+ h.yes("|\n  a\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))");
+ h.yes("|-", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes("|-\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes("|-\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes("|-\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes("|-\n  a\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes("|-\n  a\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes("|+", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes("|+\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes("|+\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\\n\"))");
+ h.yes("|+\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes("|+\n  a\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))");
+ h.yes("|+\n  a\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\\n\"))");
+ h.yes(">", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes(">\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes(">\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes(">\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes(">\n  a\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))");
+ h.yes(">\n  a\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))");
+ h.yes(">-", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes(">-\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes(">-\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes(">-\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes(">-\n  a\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes(">-\n  a\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes(">+", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes(">+\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
+ h.yes(">+\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\\n\"))");
+ h.yes(">+\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
+ h.yes(">+\n  a\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))");
+ h.yes(">+\n  a\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\\n\"))");
+ h.yes("|\n  a\n  b", "(yaml.parse p input) == (Ok (yaml.Text \"a\\nb\"))");
+ h.yes(">\n  a\n  b", "(yaml.parse p input) == (Ok (yaml.Text \"a b\"))");
+ h.yes(">\n  a\n\n  b", "(yaml.parse p input) == (Ok (yaml.Text \"a\\nb\"))");
+ h.yes(">-\n  a\n    b\n  c\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n  b\\nc\"))");
+ h.yes("|+\r\n  a\r\n\r\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\\n\"))");
+}

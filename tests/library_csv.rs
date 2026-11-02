@@ -112,3 +112,50 @@ fn csv_complete_records_and_numeric_cells() {
  h.parse_reason("a\r", "Syntax");
  h.yes("a,b\n1,2,3", "csv.parse o p input | { Err e => e.reason == csv.RaggedRow && e.offset == 8 && e.line == 2 && e.column == 5 && e.row == 2 && e.field == 3, _ => False }");
 }
+
+const COUNTER: &str = r##"
+type Counter: Eq { label: String, count: Integer }
+options = csv.Options 44 csv.FirstRow csv.LF
+p = csv.ParseLimits 4096 128 512 4096 1000000
+e = csv.EncodeLimits 4096 128 512 4096 1000000
+ie = csv.IntegerLimits 128 1000000
+convert: csv.Table -> Result<Vec<Counter>, csv.ConversionError> = table => {
+    Ok header = table.header | {
+        Just header => Ok header,
+        Nothing => Err (csv.ConversionError csv.MissingField [csv.Field "header"]),
+    }
+    unknown = header.fields | fold Nothing (found key => if key == "label" { found } else if key == "count" { found } else { Just key })
+    Ok _ = unknown | { Just key => Err (csv.ConversionError csv.UnknownField [csv.Field key]), Nothing => Ok True }
+    column: String -> Result<Natural, csv.ConversionError> = key => {
+        found = header.fields | enumerate | fold Nothing (found (index, name) => if name == key { Just index } else { found })
+        found | { Just index => Ok index, Nothing => Err (csv.ConversionError csv.MissingField [csv.Field key]) }
+    }
+    Ok label_column = column "label"
+    Ok count_column = column "count"
+    table.rows | enumerate | map ((index, row) => {
+        label = nth label_column row.fields
+        count = nth count_column row.fields
+        (label, count) | {
+            (Just label, Just count) => {
+                Ok n = csv.integer ie count | {
+                    Ok n => Ok n,
+                    Err error => Err (csv.ConversionError error.reason ([csv.DataRow index, csv.Column count_column, csv.Field "count"] ++ error.path)),
+                }
+                Ok (Counter label (n + 1))
+            },
+            _ => Err (csv.ConversionError csv.MissingField [csv.DataRow index]),
+        }
+    }) | collect
+}
+emit: Vec<Counter> -> Result<csv.Table, csv.ConversionError> = counters =>
+    Ok (csv.Table (Just (csv.Row ["label", "count"])) (counters | map (c => csv.Row [c.label, show c.count])))
+"##;
+
+#[test]
+fn typed_counter_reordered_header_and_checked_cells() {
+ let mut h = Harness::new();
+ h.yes("count,label\n2,a\n", "\ntype Counter: Eq { label: String, count: Integer }\noptions = csv.Options 44 csv.FirstRow csv.LF\np = csv.ParseLimits 4096 128 512 4096 1000000\ne = csv.EncodeLimits 4096 128 512 4096 1000000\nie = csv.IntegerLimits 128 1000000\nconvert: csv.Table -> Result<Vec<Counter>, csv.ConversionError> = table => {\n    Ok header = table.header | {\n        Just header => Ok header,\n        Nothing => Err (csv.ConversionError csv.MissingField [csv.Field \"header\"]),\n    }\n    unknown = header.fields | fold Nothing (found key => if key == \"label\" { found } else if key == \"count\" { found } else { Just key })\n    Ok _ = unknown | { Just key => Err (csv.ConversionError csv.UnknownField [csv.Field key]), Nothing => Ok True }\n    column: String -> Result<Natural, csv.ConversionError> = key => {\n        found = header.fields | enumerate | fold Nothing (found (index, name) => if name == key { Just index } else { found })\n        found | { Just index => Ok index, Nothing => Err (csv.ConversionError csv.MissingField [csv.Field key]) }\n    }\n    Ok label_column = column \"label\"\n    Ok count_column = column \"count\"\n    table.rows | enumerate | map ((index, row) => {\n        label = nth label_column row.fields\n        count = nth count_column row.fields\n        (label, count) | {\n            (Just label, Just count) => {\n                Ok n = csv.integer ie count | {\n                    Ok n => Ok n,\n                    Err error => Err (csv.ConversionError error.reason ([csv.DataRow index, csv.Column count_column, csv.Field \"count\"] ++ error.path)),\n                }\n                Ok (Counter label (n + 1))\n            },\n            _ => Err (csv.ConversionError csv.MissingField [csv.DataRow index]),\n        }\n    }) | collect\n}\nemit: Vec<Counter> -> Result<csv.Table, csv.ConversionError> = counters =>\n    Ok (csv.Table (Just (csv.Row [\"label\", \"count\"])) (counters | map (c => csv.Row [c.label, show c.count])))\n\nresult = {\n    Ok counters = csv.decode convert options p input\n    csv.encode emit options e counters\n}\n\nresult == (Ok \"label,count\\na,3\")");
+ h.yes("label,count\na,two\n", &[COUNTER, "csv.decode convert options p input | { Err (csv.DecodeFailed error) => error == (csv.ConversionError csv.InvalidNumber [csv.DataRow 0, csv.Column 1, csv.Field \"count\"]), _ => False }"].join("\n"));
+ h.yes("label,count,extra\na,2,x", &[COUNTER, "csv.decode convert options p input | { Err (csv.DecodeFailed error) => error == (csv.ConversionError csv.UnknownField [csv.Field \"extra\"]), _ => False }"].join("\n"));
+ h.yes("label\na", &[COUNTER, "csv.decode convert options p input | { Err (csv.DecodeFailed error) => error == (csv.ConversionError csv.MissingField [csv.Field \"count\"]), _ => False }"].join("\n"));
+}

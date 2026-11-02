@@ -183,8 +183,8 @@ finite_number: String -> Bool = text => {
    if h < 0 { False } else if h >= base { False } else { based (i + 1) base }
   }
  }
- if (at 0) == 48 && (at 1) == 111 { (len bs) > 2 && based 2 8 }
- else if (at 0) == 48 && (at 1) == 120 { (len bs) > 2 && based 2 16 }
+ if ((at 0) == 48 && (at 1) == 111) { (len bs) > 2 && based 2 8 }
+ else if ((at 0) == 48 && (at 1) == 120) { (len bs) > 2 && based 2 16 }
  else {
   start: Natural = if (at 0) == 43 { 1 } else if (at 0) == 45 { 1 } else { 0 }
   whole = digits start
@@ -211,9 +211,9 @@ nonfinite: String -> Bool = text => {
  t == ".nan" || t == ".inf" || t == "+.inf" || t == "-.inf"
 }
 classify: String -> Result<Document, Reason> = text => {
- if text == "null" || text == "Null" || text == "NULL" || text == "~" || text == "" { Ok Null }
- else if text == "true" || text == "True" || text == "TRUE" { Ok (Boolean True) }
- else if text == "false" || text == "False" || text == "FALSE" { Ok (Boolean False) }
+ if (text == "null" || text == "Null" || text == "NULL" || text == "~" || text == "") { Ok Null }
+ else if (text == "true" || text == "True" || text == "TRUE") { Ok (Boolean True) }
+ else if (text == "false" || text == "False" || text == "FALSE") { Ok (Boolean False) }
  else if nonfinite text { Err NonFinite }
  else if finite_number text { Ok (Number text) }
  else { Ok (Text text) }
@@ -258,7 +258,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      Ok s = spend 1 s
      b = at i
      if b == 13 { if (at (i + 1)) != 10 { Err (Failure Syntax i) } else { raw_check (i + 2) s } }
-     else if b < 32 && b != 9 && b != 10 { Err (Failure Syntax i) }
+     else if (b < 32 && b != 9 && b != 10) { Err (Failure Syntax i) }
      else if b == 127 { Err (Failure Syntax i) }
      else { raw_check (i + 1) s }
     }
@@ -289,7 +289,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     Ok (n, s) = indentation 0 s
     if (peek s) == 35 { Ok s = line_tail s
      next_line s }
-    else if (peek s) == 10 || (peek s) == 13 { Ok s = line_tail s
+    else if ((peek s) == 10 || (peek s) == 13) { Ok s = line_tail s
      next_line s }
     else { Ok (n, s) }
    }
@@ -325,16 +325,16 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     Ok s = spend 1 start
     b = peek s
     s = move 1 s
-    if b == 120 || b == 117 || b == 85 {
+    if (b == 120 || b == 117 || b == 85) {
      Ok (code, s) = hexn (if b == 120 { 2 } else if b == 117 { 4 } else { 8 }) 0 s
      if code > 1114111 { Err (Failure InvalidSurrogate start.pos) }
-     else if code >= 55296 && code <= 57343 { Err (Failure InvalidSurrogate start.pos) }
+     else if (code >= 55296 && code <= 57343) { Err (Failure InvalidSurrogate start.pos) }
      else { Ok (scalar_bytes code, s) }
     }
     else if b == 48 { Ok ([0], s) }
     else if b == 97 { Ok ([7], s) }
     else if b == 98 { Ok ([8], s) }
-    else if b == 116 || b == 9 { Ok ([9], s) }
+    else if (b == 116 || b == 9) { Ok ([9], s) }
     else if b == 110 { Ok ([10], s) }
     else if b == 118 { Ok ([11], s) }
     else if b == 102 { Ok ([12], s) }
@@ -348,23 +348,23 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     else if b == 95 { Ok (scalar_bytes 160, s) }
     else if b == 76 { Ok (scalar_bytes 8232, s) }
     else if b == 80 { Ok (scalar_bytes 8233, s) }
-    else if b == 10 || b == 13 { Err (Failure UnsupportedMultilineScalar start.pos) }
+    else if (b == 10 || b == 13) { Err (Failure UnsupportedMultilineScalar start.pos) }
     else { Err (Failure InvalidEscape start.pos) }
    }
    quoted: Integer -> Vec<U8> -> State -> Result<String * State, Failure> = quote out s => {
     Ok s = spend 1 s
     b = peek s
     if b == quote {
-     if quote == 39 && (at (s.pos + 1)) == 39 {
+     if (quote == 39 && (at (s.pos + 1)) == 39) {
       Ok (out, s) = append [39] out s
       quoted quote out (move 2 s)
      } else { Ok s = spend (len out) s
       utf8 out | { Ok t => Ok (t, move 1 s), Err _ => Err (Failure Syntax s.pos) } }
     }
     else if b == -1 { Err (Failure Syntax s.pos) }
-    else if b == 10 || b == 13 { Err (Failure UnsupportedMultilineScalar s.pos) }
+    else if (b == 10 || b == 13) { Err (Failure UnsupportedMultilineScalar s.pos) }
     else {
-     Ok (part, s) = if quote == 34 && b == 92 { escape (move 1 s) } else { Ok ([b | to<U8>], move 1 s) }
+     Ok (part, s) = if (quote == 34 && b == 92) { escape (move 1 s) } else { Ok ([b | to<U8>], move 1 s) }
      Ok (out, s) = append part out s
      quoted quote out s
     }
@@ -373,9 +373,9 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     Ok s = spend 1 s
     b = peek s
     stop = if ended b { True }
-     else if flow && (b == 44 || b == 93 || b == 125 || b == 91 || b == 123) { True }
-     else if b == 35 && (s.pos == start || horizontal (at (s.pos - 1))) { True }
-     else if b == 58 && (sep (at (s.pos + 1)) || (flow && ((at (s.pos + 1)) == 91 || (at (s.pos + 1)) == 123))) { True }
+     else if (flow && (b == 44 || b == 93 || b == 125 || b == 91 || b == 123)) { True }
+     else if (b == 35 && (s.pos == start || horizontal (at (s.pos - 1)))) { True }
+     else if (b == 58 && (sep (at (s.pos + 1)) || (flow && ((at (s.pos + 1)) == 91 || (at (s.pos + 1)) == 123)))) { True }
      else { False }
     if stop { slice start (last - start) s }
     else { plain flow key start (if horizontal b { last } else { s.pos + 1 }) (move 1 s) }
@@ -386,13 +386,13 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     else if b == 38 { Err (Failure UnsupportedAnchor s.pos) }
     else if b == 42 { Err (Failure UnsupportedAlias s.pos) }
     else if b == 37 { Err (Failure UnsupportedDirective s.pos) }
-    else if b == 63 && sep (at (s.pos + 1)) { Err (Failure UnsupportedKey s.pos) }
-    else if b == 34 || b == 39 { Ok (t, s) = quoted b [] (move 1 s)
+    else if (b == 63 && sep (at (s.pos + 1))) { Err (Failure UnsupportedKey s.pos) }
+    else if (b == 34 || b == 39) { Ok (t, s) = quoted b [] (move 1 s)
      Ok (Text t, s) }
-    else if b == 64 || b == 96 || b == 44 || b == 93 || b == 125 { Err (Failure Syntax s.pos) }
+    else if (b == 64 || b == 96 || b == 44 || b == 93 || b == 125) { Err (Failure Syntax s.pos) }
     else {
      Ok (t, end) = plain flow key s.pos s.pos s
-     if key && t == "<<" { Err (Failure UnsupportedMerge s.pos) }
+     if (key && t == "<<") { Err (Failure UnsupportedMerge s.pos) }
      else { Ok end = spend (8 * (len t) + 4) end
       classify t | { Ok doc => Ok (doc, end), Err reason => Err (Failure reason s.pos) } }
     }
@@ -450,12 +450,12 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
       if (peek s) != 58 { Err (Failure UnsupportedFlowEntry start.pos) }
       else {
        after = move 1 s
-       if quoted_key == False && (sep (peek after)) == False && (peek after) != 44 && (peek after) != 125 { Err (Failure Syntax after.pos) }
+       if (quoted_key == False && (sep (peek after)) == False && (peek after) != 44 && (peek after) != 125) { Err (Failure Syntax after.pos) }
        else {
         Ok checked = absent key entries 0 (State start.pos after.work after.nodes after.max_depth after.max_nodes)
         s = State after.pos checked.work checked.nodes checked.max_depth checked.max_nodes
         Ok s = flow_space s
-        Ok (value, s) = if (peek s) == 44 || (peek s) == 125 { Ok s = node s
+        Ok (value, s) = if ((peek s) == 44 || (peek s) == 125) { Ok s = node s
          Ok (Null, s) } else { flow_node (depth + 1) s }
         Ok s = spend ((len entries) + 1) s
         entries = entries ++ [(key, value)]
@@ -474,22 +474,22 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     b = at pos
     if ended b { Ok (Nothing, s) }
     else if quote != 0 {
-     if quote == 34 && b == 92 { mapping_colon (pos + 2) quote nested s }
-     else if b == quote { if quote == 39 && (at (pos + 1)) == 39 { mapping_colon (pos + 2) quote nested s } else { mapping_colon (pos + 1) 0 nested s } }
+     if (quote == 34 && b == 92) { mapping_colon (pos + 2) quote nested s }
+     else if b == quote { if (quote == 39 && (at (pos + 1)) == 39) { mapping_colon (pos + 2) quote nested s } else { mapping_colon (pos + 1) 0 nested s } }
      else { mapping_colon (pos + 1) quote nested s }
     }
-    else if b == 34 || b == 39 { mapping_colon (pos + 1) b nested s }
-    else if b == 91 || b == 123 { mapping_colon (pos + 1) 0 (nested + 1) s }
-    else if b == 93 || b == 125 { if nested == 0 { Ok (Nothing, s) } else { mapping_colon (pos + 1) 0 (nested - 1) s } }
-    else if b == 35 && (pos == 0 || horizontal (at (pos - 1))) { Ok (Nothing, s) }
-    else if b == 58 && nested == 0 && sep (at (pos + 1)) { Ok (Just pos, s) }
+    else if (b == 34 || b == 39) { mapping_colon (pos + 1) b nested s }
+    else if (b == 91 || b == 123) { mapping_colon (pos + 1) 0 (nested + 1) s }
+    else if (b == 93 || b == 125) { if nested == 0 { Ok (Nothing, s) } else { mapping_colon (pos + 1) 0 (nested - 1) s } }
+    else if (b == 35 && (pos == 0 || horizontal (at (pos - 1)))) { Ok (Nothing, s) }
+    else if (b == 58 && nested == 0 && sep (at (pos + 1))) { Ok (Just pos, s) }
     else { mapping_colon (pos + 1) 0 nested s }
    }
    scalar_block: Natural -> State -> Result<Document * State, Failure> = parent start => {
     folded = (peek start) == 62
     s = move 1 start
     chomp = peek s
-    s = if chomp == 45 || chomp == 43 { move 1 s } else { s }
+    s = if (chomp == 45 || chomp == 43) { move 1 s } else { s }
     if digit (peek s) { Err (Failure UnsupportedBlockIndent s.pos) }
     else {
      Ok s = line_tail s
@@ -526,7 +526,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
        piece = nth i pieces | { Just p => p, _ => fault "YAML block index" }
        next = nth (i + 1) pieces
        separator = if piece.ended == False { "" }
-        else if folded == False || piece.more { "\n" }
+        else if (folded == False || piece.more) { "\n" }
         else { next | {
          Nothing => "\n",
          Just next => if next.more { "\n" } else if next.text == "" { "\n" } else if piece.text == "" {
@@ -554,27 +554,27 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      kept = trim (len rb)
      result = if chomp == 43 { raw }
       else { body = utf8 (take kept rb) | { Ok t => t, _ => fault "YAML block UTF8" }
-       if chomp == 45 || kept == 0 || kept == (len rb) { body } else { body ++ "\n" } }
+       if (chomp == 45 || kept == 0 || kept == (len rb)) { body } else { body ++ "\n" } }
      Ok (Text result, s)
     }
    }
    inline: Natural -> Natural -> State -> Result<Document * State, Failure> = depth indent s => {
     if depth > limits.depth { Err (Failure DepthLimit s.pos) }
-    else if (peek s) == 91 || (peek s) == 123 { flow_node depth s }
+    else if ((peek s) == 91 || (peek s) == 123) { flow_node depth s }
     else {
      Ok s = node s
-     if (peek s) == 124 || (peek s) == 62 { scalar_block indent s }
+     if ((peek s) == 124 || (peek s) == 62) { scalar_block indent s }
      else { token False False s }
     }
    }
    # Values are either inline or a genuinely indented child; no prefix document is accepted.
    value_after: Natural -> Natural -> State -> Result<Document * State, Failure> = depth parent s => {
     Ok s = hspace s
-    if ended (peek s) || (peek s) == 35 {
+    if (ended (peek s) || (peek s) == 35) {
      Ok s = line_tail s
      Ok (indent, s) = next_line s
-     if (peek s) == -1 || indent <= parent {
-      if indent == parent && (peek s) == 45 && sep (at (s.pos + 1)) { Err (Failure UnsupportedIndentlessSequence s.pos) }
+     if ((peek s) == -1 || indent <= parent) {
+      if (indent == parent && (peek s) == 45 && sep (at (s.pos + 1))) { Err (Failure UnsupportedIndentlessSequence s.pos) }
       else if depth > limits.depth { Err (Failure DepthLimit s.pos) }
       else { Ok s = node s
        Ok (Null, s) }
@@ -590,8 +590,8 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
    }
    block: Natural -> Natural -> State -> Result<Document * State, Failure> = depth indent s => {
     if depth > limits.depth { Err (Failure DepthLimit s.pos) }
-    else if marker 45 s || marker 46 s { Err (Failure MultipleDocuments s.pos) }
-    else if (peek s) == 45 && sep (at (s.pos + 1)) { Ok s = node s
+    else if (marker 45 s || marker 46 s) { Err (Failure MultipleDocuments s.pos) }
+    else if ((peek s) == 45 && sep (at (s.pos + 1))) { Ok s = node s
      block_seq depth indent [] s }
     else {
      Ok (colon, s) = mapping_colon s.pos 0 0 s
@@ -609,12 +609,12 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     }
    }
    block_seq: Natural -> Natural -> Vec<Document> -> State -> Result<Document * State, Failure> = depth indent items s => {
-    if (peek s) == -1 || column s.pos < indent || marker 45 s || marker 46 s { Ok (Sequence items, s) }
+    if ((peek s) == -1 || column s.pos < indent || marker 45 s || marker 46 s) { Ok (Sequence items, s) }
     else if column s.pos > indent { Err (Failure Indentation s.pos) }
-    else if (peek s) != 45 || (sep (at (s.pos + 1))) == False { Err (Failure Syntax s.pos) }
+    else if ((peek s) != 45 || (sep (at (s.pos + 1))) == False) { Err (Failure Syntax s.pos) }
     else {
      Ok after = hspace (move 1 s)
-     Ok (value, s) = if ended (peek after) || (peek after) == 35 { value_after (depth + 1) indent after }
+     Ok (value, s) = if (ended (peek after) || (peek after) == 35) { value_after (depth + 1) indent after }
       else {
        Ok (colon, after) = mapping_colon after.pos 0 0 after
        colon | {
@@ -628,7 +628,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     }
    }
    block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
-    if (peek s) == -1 || column s.pos < indent || marker 45 s || marker 46 s { Ok (Mapping entries, s) }
+    if ((peek s) == -1 || column s.pos < indent || marker 45 s || marker 46 s) { Ok (Mapping entries, s) }
     else if column s.pos > indent { Err (Failure Indentation s.pos) }
     else if depth >= limits.depth { Err (Failure DepthLimit s.pos) }
     else {
@@ -649,7 +649,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
    }
    result = {
     Ok s = raw_check 0 (State 0 (limits.work - expansion) 0 limits.depth limits.nodes)
-    if (at 0) == 239 && (at 1) == 187 && (at 2) == 191 { Err (Failure Syntax 0) }
+    if ((at 0) == 239 && (at 1) == 187 && (at 2) == 191) { Err (Failure Syntax 0) }
     else {
      Ok (indent, s) = next_line s
      Ok (indent, s) = if marker 45 s { Ok s = line_tail (move 3 s)
@@ -1171,7 +1171,7 @@ decimal_integer:
 integer_text: IntegerLimits -> String -> Result<Integer, ConversionError> = limits text => {
  result = {
   Ok work = number_work limits.work text
-  if starts_with "0o" text || starts_with "0x" text {
+  if (starts_with "0o" text || starts_with "0x" text) {
    if limits.digits == 0 { Err DigitLimit } else {
     cost = 8 * (len text)
     if cost > work { Err WorkLimit } else {
@@ -1197,7 +1197,7 @@ integer_text: IntegerLimits -> String -> Result<Integer, ConversionError> = limi
    cost = 24 * (len text) + 8
    if cost > work { Err WorkLimit } else {
     # Work only on bytes to avoid the platform's empty-separator split semantics.
-    ub = if starts_with "+" text || starts_with "-" text { drop 1 (bytes text) } else { bytes text }
+    ub = if (starts_with "+" text || starts_with "-" text) { drop 1 (bytes text) } else { bytes text }
     unsigned = utf8 ub | { Ok t => t, _ => fault "YAML numeric UTF8" }
     parts = split "e" (lower unsigned)
     mantissa = head parts
