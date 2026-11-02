@@ -1896,7 +1896,7 @@ mod tests {
                 }
                 let mut observed = [0; 10];
                 for (i, slot) in observed.iter_mut().enumerate() {
-                    let wait = if injection == Injection::MissingRead {
+                    let wait = if injection == Injection::MissingRead && i == 3 {
                         Duration::from_millis(200)
                     } else {
                         WAIT
@@ -2564,8 +2564,10 @@ mod tests {
             Err(DataError::Exhausted)
         );
         assert_eq!(p.lock().unwrap().grants[0].rights, full());
-        let mut registry = Registry::default();
-        registry.generation = u64::MAX;
+        let registry = Registry {
+            generation: u64::MAX,
+            ..Registry::default()
+        };
         assert_eq!(registry.preflight_reset(), Err(DataError::Exhausted));
         assert_eq!(registry.generation, u64::MAX);
         let p = SharedRecord::new([0, 7], DataLimits::default()).unwrap();
