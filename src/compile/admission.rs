@@ -826,7 +826,7 @@ mod selector_quota_tests {
     fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub type resource R<A, B>\npub left: R<Integer, String>\npub other: R<Integer, Integer>\nimpl R<a, b>: Eq { eq: Self -> (self: Self) -> Bool }").unwrap();
-        let module = crate::parse::parse(crate::lex::lex("use host\n(host.left == host.left, host.other == host.other)")).unwrap();
+        let module = crate::parse::parse(crate::lex::lex("use host\nsame = x y => x == y\n(same host.left host.left, same host.other host.other)")).unwrap();
         let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
         let tables = unit.tables();
         let member = tables.dispatch.iter().position(|member| member.label == "eq").unwrap();
