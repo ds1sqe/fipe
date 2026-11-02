@@ -47,7 +47,7 @@ impl Builder<'_, '_> {
             let dest = dest.map_or_else(|| self.local(ty, None), Ok)?;
             let target = self.callee(reader)?;
             assert!(
-                !matches!(target, Target::Construct { .. } | Target::Value(_)),
+                !matches!(target, Target::Construct { .. } | Target::Value(..)),
                 "a literal reader is a member or a declaration"
             );
             let arguments = Arguments {

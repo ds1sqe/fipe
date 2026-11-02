@@ -44,6 +44,7 @@ impl Index {
 /// sequences before a session line is emitted.
 #[derive(Clone, Debug)]
 pub struct Mark {
+    instantiations: usize,
     host_targets: usize,
     host_uses: usize,
     host_rows: usize,
@@ -111,6 +112,7 @@ impl Index {
     pub fn begin(&mut self) {
         let tables = self.store.tables();
         let mark = Mark {
+            instantiations: tables.instantiations.len(),
             host_targets: tables.host_targets.len(),
             host_uses: tables.host_uses.len(),
             host_rows: tables.host_rows.len(),
@@ -314,6 +316,7 @@ impl Store {
     }
 
     append! {
+        push_instantiation: instantiations, ir::Instantiation;
         push_host_target: host_targets, crate::admission::IndexedTarget;
         push_host_use: host_uses, crate::admission::IndexedUse;
         push_host_row: host_rows, crate::admission::IndexedRow;
@@ -501,6 +504,7 @@ fn restore_table(tables: &mut ir::Tables, undo: Undo) -> Result<(), Undo> {
 }
 fn truncate_tables(tables: &mut ir::Tables, mark: &Mark) {
     tables.host_targets.truncate(mark.host_targets);
+    tables.instantiations.truncate(mark.instantiations);
     tables.host_uses.truncate(mark.host_uses);
     tables.host_rows.truncate(mark.host_rows);
     tables.host_checked.truncate(mark.host_checked);

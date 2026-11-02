@@ -1,4 +1,4 @@
-use super::{form, ir, Index, Origin, Scope, Source, Type, Vec};
+use super::{form, ir, Index, Origin, Rc, Scope, Source, Type, Vec};
 
 /// A literal's form; a fraction the checker read as an integer is handed
 /// over as that integer.
@@ -126,7 +126,7 @@ impl Index {
                 let receiver = scope.expression(*value);
                 if let Some(steps) = source.typed.accesses.get(&site) {
                     if let Some(kind) =
-                        self.member_steps(source, scope, span, steps, receiver)
+                        self.member_steps(source, scope, scope.expression(id), span, steps, receiver)
                     {
                         return kind;
                     }
@@ -143,7 +143,7 @@ impl Index {
                         Some(receiver),
                     )
                 } else {
-                    self.chosen_kind(source, span, Some(receiver))
+                    self.chosen_kind(source, scope.expression(id), span, Some(receiver))
                 }
             }
             E::Pipe { .. } => self.pipe(source, scope, id),
@@ -270,28 +270,32 @@ impl Index {
                     } else {
                         ir::Kind::Local { slot, meanings }
                     };
+                    let target=definition.map_or(ir::InstantiationTarget::Slot(slot),ir::InstantiationTarget::Definition);
+                    let evidence=self.instantiation(source,target,&signature.parameters,arguments);
                     if let Some(bound) =
                         source.typed.bound.get(&site).filter(|bound| {
                             !bound.defaults.is_empty()
                                 || !bound.supplies.is_empty()
                         })
                     {
-                        let callee = self.source_node(
+                        let callee = self.instantiated_node(
                             source,
                             span,
                             &source.typed.callee_types[&site],
                             kind,
+                            evidence,
                         );
                         return self
                             .call(source, scope, span, callee, bound, None);
                     }
+                    self.record_instantiation(scope.expression(id),evidence);
                     return kind;
                 }
                 if let Some(bound) = source.typed.bound.get(&site) {
                     let chosen = self.chosen(source, span, None);
                     self.call(source, scope, span, chosen, bound, None)
                 } else {
-                    self.chosen_kind(source, span, None)
+                    self.chosen_kind(source, scope.expression(id), span, None)
                 }
             }
             _ => unreachable!("name expression"),
@@ -312,7 +316,7 @@ impl Index {
             {
                 let receiver =
                     self.member_root(source, scope, head, &steps[0].head, span);
-                return self.member_steps(source, scope, span, steps, receiver);
+                return self.member_steps(source, scope, scope.expression(id), span, steps, receiver);
             }
         }
         None
@@ -322,6 +326,7 @@ impl Index {
         &mut self,
         source: &Source<'_>,
         scope: &Scope,
+        node:usize,
         span: crate::token::Span,
         steps: &[crate::typed::Access],
         mut receiver: usize,
@@ -340,7 +345,7 @@ impl Index {
             } else {
                 &step.callee
             };
-            let kind = self.selected_kind(
+            let (kind,mut evidence) = self.selected_kind(
                 source,
                 &step.selected,
                 &step.meanings,
@@ -349,7 +354,7 @@ impl Index {
             );
             let (kind, ty) = match &step.bound {
                 Some(bound) => {
-                    let callee = self.source_node(source, span, ty, kind);
+                    let callee = self.instantiated_node(source, span, ty, kind,evidence.take());
                     let kind = self.call(
                         source,
                         scope,
@@ -365,13 +370,14 @@ impl Index {
             // The last step is the expression's own node; an
             // earlier one is the receiver of the next.
             if !last {
-                receiver = self.source_node(source, span, ty, kind);
+                receiver = self.instantiated_node(source, span, ty, kind,evidence.take());
                 continue;
             }
             let Some(bound) = outer else {
+                self.record_instantiation(node,evidence);
                 return Some(kind);
             };
-            let callee = self.source_node(source, span, ty, kind);
+            let callee = self.instantiated_node(source, span, ty, kind,evidence.take());
             return Some(self.call(
                 source,
                 scope,
@@ -984,6 +990,7 @@ impl Index {
     pub(super) fn chosen_kind(
         &mut self,
         source: &Source<'_>,
+        target_node:usize,
         span: crate::token::Span,
         receiver: Option<usize>,
     ) -> ir::Kind {
@@ -992,9 +999,15 @@ impl Index {
             || source.typed.conversions.contains_key(&site)
         {
             let node = self.chosen(source, span, receiver);
-            return self.store.tables().nodes[node].kind.clone();
+            let tables=self.store.tables();
+            let scan=self.instantiation_meter.as_ref().map_or(Ok(()),|meter|meter.work(u64::try_from(tables.instantiations.len()).unwrap_or(u64::MAX)));
+            let evidence=if scan.is_ok() {tables.instantiations.iter().find(|record|record.node==node).map(|record|(record.target,Rc::clone(&record.bindings)))} else {None};
+            let kind=tables.nodes[node].kind.clone();
+            drop(tables);
+            self.record_instantiation(target_node,evidence);
+            return kind;
         }
-        self.selected_kind(
+        let (kind,evidence)=self.selected_kind(
             source,
             source
                 .typed
@@ -1008,7 +1021,9 @@ impl Index {
                 .map_or(&[], Vec::as_slice),
             &source.typed.callee_types[&site],
             receiver,
-        )
+        );
+        self.record_instantiation(target_node,evidence);
+        kind
     }
 
     pub(super) fn chosen(

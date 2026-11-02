@@ -25,11 +25,21 @@ pub(crate) struct HiddenRole {
     pub(crate) callable: bool,
 }
 
+pub(crate) struct CallShape {
+    pub(crate) block: usize,
+    pub(crate) parameters: Forest,
+    pub(crate) instantiation: Option<ir::Instantiation>,
+}
+impl core::fmt::Debug for CallShape {
+    fn fmt(&self,f:&mut core::fmt::Formatter<'_>)->core::fmt::Result {f.debug_struct("CallShape").field("block",&self.block).field("parameters",&self.parameters).field("instantiation",&self.instantiation).finish()}
+}
+
 /// Types use the original hidden parameters, before any particular invocation.
 /// Keeping syntax in Forest also makes failed preparation destroy it iteratively.
 #[derive(Debug)]
 pub(crate) struct BodyShape {
     pub(crate) source_node: usize,
+    pub(crate) owner: Option<ir::InstantiationTarget>,
     /// Checked evidence only; these never select stored versus generic evaluation.
     pub(crate) parameters: Vec<usize>,
     /// Leading suffix binders come from captured places, before own open binders.
@@ -37,7 +47,35 @@ pub(crate) struct BodyShape {
     pub(crate) captures: Forest,
     pub(crate) callable: Forest,
     pub(crate) roles: Vec<HiddenRole>,
-    pub(crate) calls: Vec<(usize, Forest)>,
+    pub(crate) calls: Vec<CallShape>,
+    pub(crate) creations: Vec<((usize,usize),ir::Instantiation)>,
+}
+
+fn source_owner(tables:&ir::Tables,node:usize,meter:&RunMeter)->Result<Option<ir::InstantiationTarget>,RunBound> {
+    let root=|mut node:usize|->Result<usize,RunBound> {
+        loop {
+            meter.work(1)?;
+            match &tables.nodes[node].kind {ir::Kind::Block(parts) if parts.len()==1=>node=parts[0],_=>return Ok(node)}
+        }
+    };
+    match &tables.nodes[node].kind {
+        ir::Kind::Definition {index,..}=>return Ok(Some(ir::InstantiationTarget::Definition(*index))),
+        ir::Kind::Local {slot,..}|ir::Kind::Capture {slot,..}=>return Ok(Some(ir::InstantiationTarget::Slot(*slot))),
+        _=>(),
+    }
+    for (index,definition) in tables.definitions.iter().enumerate() {
+        meter.work(1)?;
+        if root(definition.body)?==node {return Ok(Some(ir::InstantiationTarget::Definition(index)));}
+    }
+    for binding in &tables.nodes {
+        meter.work(1)?;
+        if let ir::Kind::Bind {pattern,value}=&binding.kind {
+            if let ir::PatternKind::Slot(slot)=pattern.kind {
+                if root(*value)?==node {return Ok(Some(ir::InstantiationTarget::Slot(slot)));}
+            }
+        }
+    }
+    Ok(None)
 }
 
 impl BodyShape {
@@ -92,10 +130,15 @@ impl BodyShape {
                 result: Box::new(result),
             });
         }
+        let tables=builder.tables();
+        let owner=source_owner(tables,builder.node,meter)?;
+        let own=match owner {
+            Some(ir::InstantiationTarget::Definition(index))=>tables.definitions[index].parameters.as_slice(),
+            Some(ir::InstantiationTarget::Slot(slot))=>tables.slots[slot].parameters.as_slice(),
+            None=>match &tables.nodes[builder.node].kind {ir::Kind::Function {parameters,..}=>parameters.as_slice(),_=>&[]},
+        };
         let mut parameters = Vec::new();
-        let mut creator=0;
-        for (position,ty) in captures.0.iter().chain(&callable.0).chain(builder.locals.iter().map(|local| &local.ty)).enumerate() {
-            if position==captures.0.len() {creator=parameters.len();}
+        for ty in captures.0.iter().chain(&callable.0).chain(builder.locals.iter().map(|local| &local.ty)) {
             for parameter in super::thunks::type_parameters(ty, Some(meter))? {
                 meter.work(u64::try_from(builder.hidden.len()).unwrap_or(u64::MAX))?;
                 meter.work(u64::try_from(parameters.len()).unwrap_or(u64::MAX))?;
@@ -105,11 +148,22 @@ impl BodyShape {
                 }
             }
         }
+        let mut creator=0;
+        for index in 0..parameters.len() {
+            meter.work(u64::try_from(own.len()).unwrap_or(u64::MAX))?;
+            if !own.contains(&parameters[index]) {
+                meter.work(u64::try_from(index-creator+1).unwrap_or(u64::MAX))?;
+                parameters[creator..=index].rotate_right(1);
+                creator+=1;
+            }
+        }
         Ok(Self {
             source_node: builder.node,
+            owner,
             parameters,
             creator,
             calls: Vec::new(),
+            creations: builder.creation_instantiations(meter)?,
             captures,
             callable,
             roles: alloc::vec![HiddenRole::default(); builder.hidden.len()],
@@ -287,7 +341,7 @@ impl super::builder::Builder<'_, '_> {
         if self
             .call_parameters
             .iter()
-            .any(|(block, _)| *block == self.current)
+            .any(|call| call.block == self.current)
         {
             return Ok(());
         }
@@ -324,7 +378,11 @@ impl super::builder::Builder<'_, '_> {
             }
             parameters
         };
-        self.call_parameters.push((self.current, parameters));
+        let instantiation=if let Some(source)=source {
+            meter.work(u64::try_from(self.tables().instantiations.len()).unwrap_or(u64::MAX).saturating_add(1))?;
+            self.tables().instantiations.iter().find(|record|record.node==source).map(|record|record.clone())
+        } else {None};
+        self.call_parameters.push(CallShape {block:self.current,parameters,instantiation});
         Ok(())
     }
 }
@@ -356,7 +414,8 @@ mod invocation_tests {
         for (body, shape) in
             compiled.program.bodies.iter().zip(&compiled.shapes)
         {
-            for (block, parameters) in &shape.calls {
+            for call in &shape.calls {
+                let (block,parameters)=(&call.block,&call.parameters);
                 let mir::Terminator::Call {
                     callee: mir::Callee::Host(declaration),
                     args,

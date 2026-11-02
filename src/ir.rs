@@ -28,6 +28,7 @@ impl Unit {
 /// Indexed data consumed by a backend without source trees.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tables {
+    pub(crate) instantiations: Vec<Instantiation>,
     pub(crate) host_targets: Vec<crate::admission::IndexedTarget>,
     pub(crate) host_uses: Vec<crate::admission::IndexedUse>,
     pub(crate) host_rows: Vec<crate::admission::IndexedRow>,
@@ -57,6 +58,33 @@ pub struct Tables {
     /// backend reads it in place of evaluating the node.
     pub prepared: BTreeMap<usize, Constant>,
 }
+
+/// Original source use evidence; it never changes hidden-driven evaluation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Instantiation {
+    pub(crate) node: usize,
+    pub(crate) target: InstantiationTarget,
+    pub(crate) bindings: Rc<InstantiationBindings>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InstantiationTarget { Slot(usize), Definition(usize) }
+/// Shared immutable roots make ordinary index forks shallow at this seam.
+#[derive(Default)]
+pub(crate) struct InstantiationBindings {
+    pub(crate) parameters: Vec<usize>,
+    pub(crate) arguments: crate::value::resource::Forest,
+}
+impl core::fmt::Debug for InstantiationBindings {
+    fn fmt(&self,f:&mut core::fmt::Formatter<'_>)->core::fmt::Result {
+        f.debug_struct("InstantiationBindings").field("parameters",&self.parameters).field("arguments",&self.arguments.0.len()).finish()
+    }
+}
+impl PartialEq for InstantiationBindings {
+    fn eq(&self,other:&Self)->bool {
+        self.parameters==other.parameters && self.arguments.0.len()==other.arguments.0.len() && self.arguments.0.iter().zip(&other.arguments.0).all(|(a,b)|crate::value::resource::type_equal(a,b))
+    }
+}
+impl Eq for InstantiationBindings {}
 
 /// A value prepared at compile time, as data: no closure, no witness.
 #[derive(Clone, Debug, PartialEq, Eq)]

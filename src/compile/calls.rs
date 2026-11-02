@@ -27,7 +27,7 @@ pub(super) enum Target {
         signature: crate::value::resource::Forest,
     },
     /// A function value.
-    Value(Operand),
+    Value(Operand, Option<usize>),
     /// A conversion adapter, by its node.
     Convert(usize),
 }
@@ -39,7 +39,7 @@ impl Drop for Target {
                 drop(crate::value::resource::Forest(core::mem::take(meanings)));
             }
             Self::Dispatch { receiver: ir::Receiver::Meaning(ty), .. } => crate::value::resource::Forest::drain(ty),
-            Self::Construct { .. } | Self::Dispatch { .. } | Self::Value(_) | Self::Convert(_) => (),
+            Self::Construct { .. } | Self::Dispatch { .. } | Self::Value(..) | Self::Convert(_) => (),
         }
     }
 }
@@ -110,7 +110,7 @@ impl Builder<'_, '_> {
                                 .iter()
                                 .map(|ty| self.lowering.copied_type(ty))
                                 .collect::<super::Lowered<Vec<_>>>()?,
-                            None,
+                            Some(node),
                         )
                     } else if self.lowering.generic(*index) {
                         let ty = self
@@ -118,10 +118,10 @@ impl Builder<'_, '_> {
                             .copied_type(&tables.nodes[node].ty)?;
                         let value = self
                             .generic_value(*index, meanings, &ty, node, None)?;
-                        Target::Value(value)
+                        Target::Value(value,Some(node))
                     } else {
                         self.lowering.reach_global(*index)?;
-                        Target::Value(Operand::Global(*index))
+                        Target::Value(Operand::Global(*index),Some(node))
                     }
                 }
                 ir::Kind::Declared(index) => {
@@ -166,7 +166,7 @@ impl Builder<'_, '_> {
                     self.count(node)?;
                     Target::Convert(node)
                 }
-                _ => Target::Value(self.lower(node)?),
+                _ => Target::Value(self.lower(node)?,Some(node)),
             }
         })
     }
@@ -269,8 +269,8 @@ impl Builder<'_, '_> {
                     };
                     (resolved.0, resolved.1, None)
                 }
-                Target::Value(operand) => {
-                    (Callee::Value(*operand), Vec::new(), None)
+                Target::Value(operand,source) => {
+                    (Callee::Value(*operand), Vec::new(), *source)
                 }
                 Target::Convert(conversion) => {
                     let [value] = arguments.args.as_slice() else {
@@ -340,7 +340,7 @@ impl Builder<'_, '_> {
                     self.lower_to(supply.value, Some(local(supply.spot)))?;
                     index += 1;
                 }
-                if let Target::Value(Operand::Local(private)) = *target {
+                if let Target::Value(Operand::Local(private),_) = *target {
                     let argument = local(supply.spot);
                     let tuple_ty = ir::Type::Tuple(alloc::vec![
                         self.lowering.copied_type(&self.locals[private].ty)?,
@@ -407,7 +407,7 @@ impl Builder<'_, '_> {
             // member value through its capture thunk, rather than expect the
             // receiver among this call's remaining supplies.
             let mut target = if bound_member {
-                Target::Value(self.lower(callee)?)
+                Target::Value(self.lower(callee)?,Some(callee))
             } else {
                 self.callee(callee)?
             };
@@ -431,14 +431,14 @@ impl Builder<'_, '_> {
                 }
                 *signature = callable;
             }
-            if let Target::Value(value) = target {
+            if let Target::Value(value,source) = target {
                 let private = self.local(
                     self.lowering
                         .copied_type(&self.tables().nodes[callee].ty)?,
                     None,
                 )?;
                 self.assign(private, Rvalue::Use(value), node)?;
-                target = Target::Value(Operand::Local(private));
+                target = Target::Value(Operand::Local(private),source);
             }
             // A spot gets a local here when this body fills it: every spot of
             // a full call, only the supplied ones when the rest go to a thunk.
@@ -455,7 +455,7 @@ impl Builder<'_, '_> {
             // prefix must enter those arguments now, even when its result is partial.
             let prefix = slots.len() - open.len();
             let prefix_value = prefix > 0
-                && matches!(target, Target::Value(_))
+                && matches!(target, Target::Value(..))
                 && site.defaults.is_empty()
                 && !open.is_empty()
                 && open.iter().copied().eq(prefix..slots.len())

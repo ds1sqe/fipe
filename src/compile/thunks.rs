@@ -110,7 +110,7 @@ impl Builder<'_, '_> {
                 .map(|spot| super::admission::CaptureSource::Slot(slots[*spot]))
                 .collect();
             let (target, callee_capture) = match target {
-                Target::Value(operand) => {
+                Target::Value(operand,_) => {
                     capture_sources.push(
                         super::admission::CaptureSource::Node(site.callee),
                     );
@@ -153,7 +153,7 @@ impl Builder<'_, '_> {
             let target = target.unwrap_or_else(|| {
                 Target::Value(Operand::Capture(
                     callee_capture.expect("a value callee is captured"),
-                ))
+                ),Some(site.callee))
             });
             let arguments = Arguments {
                 args: inner.iter().copied().map(Operand::Local).collect(),

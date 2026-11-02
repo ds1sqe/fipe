@@ -263,9 +263,9 @@ impl Index {
         ty: &Type,
         receiver: Option<usize>,
     ) -> usize {
-        let kind =
+        let (kind,evidence) =
             self.selected_kind(source, selected, arguments, ty, receiver);
-        self.source_node(source, span, ty, kind)
+        self.instantiated_node(source, span, ty, kind,evidence)
     }
 
     /// The operation a selection lowers to, for the node that holds it.
@@ -276,9 +276,10 @@ impl Index {
         arguments: &[Type],
         ty: &Type,
         receiver: Option<usize>,
-    ) -> ir::Kind {
+    ) -> (ir::Kind,Option<super::InstantiationEvidence>) {
         use crate::typed::Selected;
-        match selected {
+        let mut evidence=None;
+        let kind=match selected {
             Selected::Value { origin, site } => {
                 let origin = home_origin(&source.home, origin);
                 let index = self.definitions[&(origin.clone(), *site)];
@@ -305,6 +306,7 @@ impl Index {
                         self.source_ty(source, &arguments[position])
                     })
                     .collect();
+                evidence=self.instantiation(source,ir::InstantiationTarget::Definition(index),&definition.parameters,arguments);
                 ir::Kind::Definition { index, meanings }
             }
             Selected::Declared { origin, site } => {
@@ -373,7 +375,8 @@ impl Index {
                 receiver: ir::Receiver::Meaning(self.source_ty(source, head)),
                 member: self.dispatch[&(name.clone(), true)],
             },
-        }
+        };
+        (kind,evidence)
     }
 
     pub(super) fn dispatch_rows(&mut self, source: &Source<'_>) {

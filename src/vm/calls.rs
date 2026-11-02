@@ -69,7 +69,7 @@ impl Machine {
         let fault = |reason| Self::fault(program, node, reason);
         match callee {
             Callee::Body(body) => {
-                self.checked_meanings(program,*body,&mut meanings,shape.as_ref(),0).map_err(fault)?;
+                self.checked_meanings(program,*body,&mut meanings,shape.as_ref(),0,None).map_err(fault)?;
                 BodyFrame::reserve(
                     program,
                     *body,
@@ -906,7 +906,7 @@ impl Machine {
             node,
             args.0.len() < remaining && !closure.guards.is_empty(),
         )?;
-        self.checked_meanings(program,closure.body,&mut meanings,shape,closure.filled.len())
+        self.checked_meanings(program,closure.body,&mut meanings,shape,closure.filled.len(),None)
             .map_err(|reason|Self::fault(program,node,reason))?;
         if args.0.len() < remaining {
             return self

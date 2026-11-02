@@ -466,12 +466,14 @@ pub(crate) fn evaluate_prepared<E>(
 pub(super) struct InvocationShape {
     types: Forest,
     arity: usize,
+    instantiation: Option<ir::Instantiation>,
 }
 impl InvocationShape {
     pub(super) fn result_only(result: Type) -> Self {
         Self {
             types: Forest(alloc::vec![result]),
             arity: 0,
+            instantiation: None,
         }
     }
     pub(super) fn parameters(&self) -> &[Type] {
@@ -522,7 +524,7 @@ impl InvocationShape {
             )?;
             types.0.append(&mut copied.0);
         }
-        Ok(Self { types, arity })
+        Ok(Self { types, arity, instantiation:None })
     }
 }
 
@@ -561,13 +563,14 @@ impl super::Machine {
             let parameters = metadata
                 .calls
                 .iter()
-                .find(|(block, _)| *block == frame.block)
-                .map(|(_, types)| types)
+                .find(|call|call.block==frame.block)
                 .ok_or_else(|| {
                     crate::value::Reason::Host(
                         "missing invocation formal shapes".into(),
                     )
                 })?;
+            let instantiation=parameters.instantiation.as_ref().map(|record|project_instantiation(self,frame,program,record,&work)).transpose()?;
+            let parameters=&parameters.parameters;
             let body = &program.bodies[frame.body];
             let tables = program.tables.borrow();
             let mut types = Forest::default();
@@ -633,7 +636,7 @@ impl super::Machine {
                     }
                 }
             }
-            Ok(Some(InvocationShape { types, arity }))
+            Ok(Some(InvocationShape { types, arity, instantiation }))
         })();
         shape
     }
@@ -707,6 +710,7 @@ impl super::Machine {
         meanings: &mut Forest,
         invocation: Option<&InvocationShape>,
         filled: usize,
+        explicit: Option<&ir::Instantiation>,
     ) -> Result<(), crate::value::Reason> {
         use crate::value::Reason;
         if self.admission_shapes.is_empty() {return Ok(());}
@@ -732,6 +736,29 @@ impl super::Machine {
             return Err(Reason::Host("invalid checked closure witnesses".into()));
         }
         if shape.parameters.is_empty() {return Ok(());}
+        if let Some(explicit)=explicit.or_else(||invocation.and_then(|invocation|invocation.instantiation.as_ref())).filter(|explicit|shape.owner==Some(explicit.target)) {
+            let bindings=&explicit.bindings;
+            if bindings.parameters.len()!=bindings.arguments.0.len() {return Err(Reason::Host("invalid checked instantiation count".into()));}
+            work.edges(bindings.parameters.len())?;
+            work.proof(u64::try_from(bindings.parameters.len()).map_err(|_|work.overflow())?)?;
+            let mut actual:alloc::vec::Vec<(usize,&Type)>=alloc::vec::Vec::new();
+            for (parameter,ty) in bindings.parameters.iter().zip(&bindings.arguments.0) {
+                work.proof(u64::try_from(actual.len()).map_err(|_|work.overflow())?)?;
+                if let Some((_,known))=actual.iter().find(|(known,_)|known==parameter) {
+                    if !super::resource::equal_current(known,ty,&work)? {return Err(Reason::Host("inconsistent checked source binder".into()));}
+                } else {actual.push((*parameter,ty));}
+            }
+            let mut suffix=Forest::default();
+            work.edges(shape.parameters.len())?;
+            for (parameter,ty) in shape.parameters.iter().zip(&meanings.0[prefix..]) {
+                work.proof(u64::try_from(actual.len()).map_err(|_|work.overflow())?)?;
+                let source=actual.iter().find_map(|(id,ty)|(id==parameter).then_some(*ty)).unwrap_or(ty);
+                let mut copied=super::resource::materialize_borrowed(source,&actual,&program.tables.borrow(),&work)?;
+                suffix.0.append(&mut copied.0);
+            }
+            while meanings.0.len()>prefix {drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));}
+            meanings.0.append(&mut suffix.0);
+        }
         let Some(invocation)=invocation else {return Ok(())};
         let tables=program.tables.borrow();
         let mut callable=&shape.callable.0[0];
@@ -794,7 +821,7 @@ impl InvocationShape {
         }
         let mut result=super::resource::materialize(callable,&[],&[],tables,work,&mut Ok)?;
         types.0.append(&mut result.0);
-        Ok(Self {types,arity})
+        Ok(Self {types,arity,instantiation:None})
     }
 
     pub(super) fn remainder(&self,applied:usize,tables:&ir::Tables,work:&super::resource::Work)->Result<Self,crate::value::Reason> {
@@ -806,7 +833,7 @@ impl InvocationShape {
             let mut copied=super::resource::materialize(ty,&[],&[],tables,work,&mut Ok)?;
             types.0.append(&mut copied.0);
         }
-        Ok(Self {types,arity})
+        Ok(Self {types,arity,instantiation:None})
     }
 }
 
@@ -842,5 +869,45 @@ impl InvocationShape {
         drop(Forest(alloc::vec![removed]));
         self.arity-=1;
         Ok(self)
+    }
+}
+
+fn project_instantiation(
+    machine:&super::Machine,
+    frame:&super::BodyFrame,
+    program:&crate::mir::Program,
+    record:&ir::Instantiation,
+    work:&super::resource::Work,
+)->Result<ir::Instantiation,crate::value::Reason> {
+    use crate::value::Reason;
+    let work=work.independent();
+    let tables=program.tables.borrow();
+    let node=tables.nodes.get(record.node).ok_or_else(||Reason::Host("invalid instantiation node".into()))?;
+    let parameters=match (record.target,&node.kind) {
+        (ir::InstantiationTarget::Definition(index),ir::Kind::Definition {index:actual,..}) if index==*actual=>&tables.definitions.get(index).ok_or_else(||Reason::Host("invalid instantiation definition".into()))?.parameters,
+        (ir::InstantiationTarget::Slot(slot),ir::Kind::Local {slot:actual,..}|ir::Kind::Capture {slot:actual,..}) if slot==*actual=>&tables.slots.get(slot).ok_or_else(||Reason::Host("invalid instantiation slot".into()))?.parameters,
+        _=>return Err(Reason::Host("mismatched source instantiation target".into())),
+    };
+    work.proof(u64::try_from(parameters.len()).map_err(|_|work.overflow())?)?;
+    if parameters.as_slice()!=record.bindings.parameters.as_slice() || parameters.len()!=record.bindings.arguments.0.len() {
+        return Err(Reason::Host("invalid source binder correspondence".into()));
+    }
+    work.allocation(2,work.sum(parameters.len(),record.bindings.arguments.0.len())?,parameters.len())?;
+    let mut bindings=ir::InstantiationBindings {parameters:parameters.clone(),arguments:Forest::default()};
+    for argument in &record.bindings.arguments.0 {
+        let mut argument=project_frame(machine,frame,program,argument,&work)?;
+        bindings.arguments.0.append(&mut argument.0);
+    }
+    Ok(ir::Instantiation {node:record.node,target:record.target,bindings:Rc::new(bindings)})
+}
+
+impl super::Machine {
+    pub(super) fn closure_instantiation(&self,program:&crate::mir::Program)->Result<Option<ir::Instantiation>,crate::value::Reason> {
+        if self.admission_shapes.is_empty() {return Ok(None);}
+        let Some(super::Frame::Body(frame))=self.frames.last() else {return Err(crate::value::Reason::Host("missing checked closure creator".into()))};
+        let shape=self.admission_shapes.get(frame.body).and_then(Option::as_ref).ok_or_else(||crate::value::Reason::Host("missing checked closure shape".into()))?;
+        let work=self.resource_work().independent();
+        work.proof(u64::try_from(shape.creations.len()).map_err(|_|work.overflow())?.saturating_add(1))?;
+        shape.creations.iter().find(|(position,_)|*position==(frame.block,frame.statement)).map(|(_,record)|project_instantiation(self,frame,program,record,&work)).transpose()
     }
 }

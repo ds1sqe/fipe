@@ -34,7 +34,7 @@ pub(super) struct Builder<'l, 'a> {
     pub(super) captures: usize,
     /// Value thunks have creation-site types rather than captured IR slots.
     pub(super) capture_sources: Vec<super::admission::CaptureSource>,
-    pub(super) call_parameters: Vec<(usize, crate::value::resource::Forest)>,
+    pub(super) call_parameters: Vec<super::admission::CallShape>,
     /// IR slot to local.
     pub(super) slots: BTreeMap<usize, usize>,
     /// Nodes read as another operand while a marked stage is lowered:
@@ -105,6 +105,25 @@ impl<'l, 'a> Builder<'l, 'a> {
                 current: 0,
             }
         })
+    }
+
+    pub(super) fn creation_instantiations(&self,meter:&crate::admission::RunMeter)->Result<Vec<((usize,usize),ir::Instantiation)>,crate::admission::RunBound> {
+        let mut found=Vec::new();
+        for (block_index,block) in self.blocks.iter().enumerate() {
+            meter.work(1)?;
+            for (index,statement) in block.statements.iter().enumerate() {
+                meter.work(1)?;
+                if !matches!(statement,Statement::Assign(_,Rvalue::Closure {..})) {continue;}
+                let node=block.nodes[index];
+                meter.work(u64::try_from(self.tables().instantiations.len()).unwrap_or(u64::MAX).saturating_add(1))?;
+                if let Some(record)=self.tables().instantiations.iter().find(|record|record.node==node) {
+                    meter.nodes(1)?;meter.edges(4)?;
+                    let statement=index.checked_add(usize::from(!block.charged.is_empty())).and_then(|n|n.checked_add(1)).ok_or(crate::admission::RunBound::Edges)?;
+                    found.push(((block_index,statement),record.clone()));
+                }
+            }
+        }
+        Ok(found)
     }
 
     pub(super) fn tables(&self) -> &'a ir::Tables {

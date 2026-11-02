@@ -72,7 +72,7 @@ impl Machine {
             BodyFrame::reserve(program, body, &work)
                 .map_err(|reason| Self::fault(program, node, reason))?;
             let mut meanings=crate::value::resource::Forest::default();
-            self.checked_meanings(program,body,&mut meanings,None,0)
+            self.checked_meanings(program,body,&mut meanings,None,0,None)
                 .map_err(|reason|Self::fault(program,node,reason))?;
             let frame = BodyFrame::new(
                 program,

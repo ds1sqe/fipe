@@ -876,6 +876,18 @@ impl Copier {
         let mut snapshot = TableCopy(ir::Tables::default());
         snapshot.0.has_resources = original.has_resources;
         snapshot.0.prelude_namespace = original.prelude_namespace;
+        self.meter.edges(original.instantiations.len())?;
+        for original in &original.instantiations {
+            self.meter.nodes(2)?;
+            let parameters=self.scalars(&original.bindings.parameters)?;
+            self.meter.edges(original.bindings.arguments.0.len())?;
+            let mut bindings=ir::InstantiationBindings {parameters,arguments:Forest::default()};
+            for ty in &original.bindings.arguments.0 {
+                self.meter.work(1)?;
+                bindings.arguments.0.push(self.ty(ty)?);
+            }
+            snapshot.0.instantiations.push(ir::Instantiation {node:original.node,target:original.target,bindings:Rc::new(bindings)});
+        }
         for namespace in &original.namespaces {
             self.meter.nodes(1)?;
             snapshot.0.namespaces.push(self.text(namespace)?);

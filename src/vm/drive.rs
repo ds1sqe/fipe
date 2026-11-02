@@ -208,7 +208,7 @@ impl Machine {
                 shape,
             } => {
                 let mut meanings = crate::value::resource::Forest(meanings);
-                self.checked_meanings(program,body,&mut meanings,shape.as_ref(),0).map_err(|reason|Self::fault(program,node,reason))?;
+                self.checked_meanings(program,body,&mut meanings,shape.as_ref(),0,None).map_err(|reason|Self::fault(program,node,reason))?;
                 BodyFrame::reserve(
                     program,
                     body,

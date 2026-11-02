@@ -829,7 +829,7 @@ impl Index {
                 continue;
             };
             let signature = &tables.slots[slot];
-            if signature.definition.is_some() || signature.hidden.is_empty() {
+            if signature.definition.is_some() {
                 continue;
             }
             let mut body = *value;
