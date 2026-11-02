@@ -1202,11 +1202,12 @@ mod supplied_shape_tests {
                 declarations.module("host", "pub type Token<T>: Read & Default { value: Bool }\nimpl Token<a>: Read { read: String -> Result<Self, ParseError> }\nimpl Token<a>: Default { default: Self }").unwrap();
                 let mut checked = CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
                 let mut source = String::from("use host\n");
+                if operation == "default" { source.push_str("type Holder<T> { value: T }\nmake: Default a => () -> Holder<a> = _ => Holder\n"); }
                 for (index, ty) in order.iter().enumerate() {
                     if operation == "read" {
                         source.push_str(&alloc::format!("v{index}: Result<host.Token<{ty}>, ParseError> = read \"{ty}\"\n"));
                     } else {
-                        source.push_str(&alloc::format!("v{index}: host.Token<{ty}> = host.Token\n"));
+                        source.push_str(&alloc::format!("v{index}: Holder<host.Token<{ty}>> = make ()\n"));
                     }
                 }
                 source.push_str("(v0, v1)");
