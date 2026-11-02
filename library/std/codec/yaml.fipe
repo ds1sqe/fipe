@@ -212,8 +212,8 @@ nonfinite: String -> Bool = text => {
 }
 classify: String -> Result<Document, Reason> = text => {
  if (text == "null" || text == "Null" || text == "NULL" || text == "~" || text == "") { Ok Null }
- else if (text == "true" || text == "True" || text == "TRUE") { Ok (Boolean True) }
- else if (text == "false" || text == "False" || text == "FALSE") { Ok (Boolean False) }
+ else if (text == "true" || text == "True" || text == "TRUE") { Ok (Boolean -value=True) }
+ else if (text == "false" || text == "False" || text == "FALSE") { Ok (Boolean -value=False) }
  else if nonfinite text { Err NonFinite }
  else if finite_number text { Ok (Number text) }
  else { Ok (Text text) }
@@ -369,7 +369,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      quoted quote out s
     }
    }
-   plain: Bool -> Bool -> Natural -> Natural -> State -> Result<String * State, Failure> = flow key start last s => {
+   plain: Bool -> Natural -> Natural -> State -> Result<String * State, Failure> = flow start last s => {
     Ok s = spend 1 s
     b = peek s
     stop = if ended b { True }
@@ -378,7 +378,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      else if (b == 58 && (sep (at (s.pos + 1)) || (flow && ((at (s.pos + 1)) == 91 || (at (s.pos + 1)) == 123)))) { True }
      else { False }
     if stop { slice start (last - start) s }
-    else { plain flow key start (if horizontal b { last } else { s.pos + 1 }) (move 1 s) }
+    else { plain -flow=flow start (if horizontal b { last } else { s.pos + 1 }) (move 1 s) }
    }
    token: Bool -> Bool -> State -> Result<Document * State, Failure> = flow key s => {
     b = peek s
@@ -391,7 +391,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      Ok (Text t, s) }
     else if (b == 64 || b == 96 || b == 44 || b == 93 || b == 125) { Err (Failure Syntax s.pos) }
     else {
-     Ok (t, end) = plain flow key s.pos s.pos s
+     Ok (t, end) = plain -flow=flow s.pos s.pos s
      if (key && t == "<<") { Err (Failure UnsupportedMerge s.pos) }
      else { Ok end = spend (8 * (len t) + 4) end
       classify t | { Ok doc => Ok (doc, end), Err reason => Err (Failure reason s.pos) } }
@@ -435,7 +435,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      else {
       Ok s = node s
       quoted_key = (peek s) == 34 || (peek s) == 39
-      Ok (doc, s) = token True True s
+      Ok (doc, s) = token -flow=True -key=True s
       Ok key = key_text doc start
       Ok s = hspace s
       if (peek s) != 58 { Err (Failure UnsupportedFlowEntry start.pos) }
@@ -466,7 +466,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      b = peek s
      if b == 91 { flow_seq depth [] (move 1 s) }
      else if b == 123 { flow_map depth [] (move 1 s) }
-     else { token True False s }
+     else { token -flow=True -key=False s }
     }
    }
    # A mapping indicator is recognized only outside scalar quotes and flow collections.
@@ -506,7 +506,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
       else if blank {
        Ok checked = spend ((len pieces) + 1) end
        next = if (peek end) == 13 { move 2 checked } else if (peek end) == 10 { move 1 checked } else { checked }
-       collect indent (if spaces > leading { spaces } else { leading }) (pieces ++ [Piece "" False ((peek end) != -1)]) next
+       collect indent (if spaces > leading { spaces } else { leading }) (pieces ++ [Piece "" -more=False -ended=((peek end) != -1)]) next
       }
       else if spaces <= parent { Ok (pieces, line_start) }
       else {
@@ -517,7 +517,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
         Ok (part, end) = slice (line_start.pos + actual) (end.pos - line_start.pos - actual) end
         Ok end = spend ((len pieces) + 1) end
         next = if (peek end) == 13 { move 2 end } else if (peek end) == 10 { move 1 end } else { end }
-        collect (Just actual) 0 (pieces ++ [Piece part (spaces > actual) ((peek end) != -1)]) next
+        collect (Just actual) 0 (pieces ++ [Piece part -more=(spaces > actual) -ended=((peek end) != -1)]) next
        }
       }
      }
@@ -566,18 +566,18 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     else {
      Ok s = node s
      if ((peek s) == 124 || (peek s) == 62) { scalar_block indent s }
-     else { token False False s }
+     else { token -flow=False -key=False s }
     }
    }
    # Values are either inline or a genuinely indented child; no prefix document is accepted.
    block: Natural -> Natural -> State -> Result<Document * State, Failure> = depth indent s => {
-   value_after: Natural -> Natural -> State -> Result<Document * State, Failure> = depth parent s => {
+   value_after: Bool -> Natural -> Natural -> State -> Result<Document * State, Failure> = mapping depth parent s => {
     Ok s = hspace s
     if (ended (peek s) || (peek s) == 35) {
      Ok s = line_tail s
      Ok (indent, s) = next_line s
      if ((peek s) == -1 || indent <= parent) {
-      if (indent == parent && (peek s) == 45 && sep (at (s.pos + 1))) { Err (Failure UnsupportedIndentlessSequence s.pos) }
+      if (mapping && indent == parent && (peek s) == 45 && sep (at (s.pos + 1))) { Err (Failure UnsupportedIndentlessSequence s.pos) }
       else if depth > limits.depth { Err (Failure DepthLimit s.pos) }
       else { Ok s = node s
        Ok (Null, s) }
@@ -598,14 +598,14 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     else {
      start = s
      Ok s = node s
-     Ok (key, s) = token False True s
+     Ok (key, s) = token -flow=False -key=True s
      Ok key = key_text key start
      Ok s = hspace s
      if (peek s) != 58 { Err (Failure Syntax s.pos) }
      else {
       Ok checked = absent key entries 0 (State start.pos s.work s.nodes s.max_depth s.max_nodes)
       s = State (s.pos + 1) checked.work checked.nodes checked.max_depth checked.max_nodes
-      Ok (value, s) = value_after (depth + 1) indent s
+      Ok (value, s) = value_after -mapping=True (depth + 1) indent s
       Ok s = spend ((len entries) + 1) s
       block_map depth indent (entries ++ [(key, value)]) s
      }
@@ -617,13 +617,13 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     else if ((peek s) != 45 || (sep (at (s.pos + 1))) == False) { Err (Failure Syntax s.pos) }
     else {
      Ok after = hspace (move 1 s)
-     Ok (value, s) = if (ended (peek after) || (peek after) == 35) { value_after (depth + 1) indent after }
+     Ok (value, s) = if (ended (peek after) || (peek after) == 35) { value_after -mapping=False (depth + 1) indent after }
       else {
        Ok (colon, after) = mapping_colon after.pos 0 0 after
        colon | {
         Just _ => if depth >= limits.depth { Err (Failure DepthLimit after.pos) } else { Ok after = node after
          block_map (depth + 1) (column after.pos) [] after },
-        Nothing => value_after (depth + 1) indent after,
+        Nothing => value_after -mapping=False (depth + 1) indent after,
        }
       }
      Ok s = spend ((len items) + 1) s
@@ -929,7 +929,7 @@ measure: Document -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<ES
 pub stringify: EncodeLimits -> Document -> Result<String, EncodeError> = limits doc => {
  path: Vec<Step> = []
  Ok s = measure doc 1 limits path (EState limits.work 0 0)
- Ok _ = espend (8 * s.size * (s.nodes + 1) + 4 * limits.depth * limits.depth) path s
+ Ok _ = espend (8 * s.size * (s.nodes + 1)) path s
  Ok (render 0 doc)
 }
 pub decode: (Document -> Result<a, ConversionError>) -> ParseLimits -> String -> Result<a, DecodeError> = convert limits text => {

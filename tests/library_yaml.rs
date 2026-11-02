@@ -234,3 +234,19 @@ fn yaml_flow_keys_scalars_and_located_unsupported_features() {
  h.parse_reason("|\n    \n  a", "Indentation");
  h.parse_reason("a: \"x\ny\"", "UnsupportedMultilineScalar");
 }
+
+#[test]
+fn independent_inclusive_limits_and_callback_envelopes() {
+ let mut h = Harness::new();
+ h.yes("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 0 100 100 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.InputLimit, _ => False })");
+ h.yes("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 0 100 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.DepthLimit, _ => False })");
+ h.yes("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 100 0 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.NodeLimit, _ => False })");
+ h.yes("é", "good = yaml.ParseLimits 2 1 1 2 10000\nbad = yaml.ParseLimits 100 100 100 1 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.ScalarLimit, _ => False })");
+ h.yes("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 100 100 100 26\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.WorkLimit, _ => False })");
+ h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 0 100 100 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.OutputLimit, _ => False })");
+ h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 0 100 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.DepthLimit, _ => False })");
+ h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 100 0 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.NodeLimit, _ => False })");
+ h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 100 100 0 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.ScalarLimit, _ => False })");
+ h.yes("x", "original = yaml.ConversionError yaml.UnknownField [yaml.Field \"x\"]\nconvert: String -> Result<yaml.Document, yaml.ConversionError> = _ => Err original\n(yaml.encode convert e input) == (Err (yaml.EncodeError yaml.UnknownField original.path (Just original)))");
+ h.yes("", "(yaml.stringify e (yaml.Mapping [(\"x\", yaml.Number \"bad\")])) == (Err (yaml.EncodeError yaml.InvalidNumber [yaml.Field \"x\"] Nothing))");
+}

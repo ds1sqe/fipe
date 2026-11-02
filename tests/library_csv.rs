@@ -188,3 +188,20 @@ fn csv_located_refusals_and_manual_boundaries() {
  h.yes("", "(csv.stringify o e (csv.Table Nothing [csv.Row []])) == (Err (csv.EncodeError csv.RaggedRow [csv.DataRow 0, csv.Column 0] Nothing))");
  h.yes("", "o = csv.Options 44 csv.FirstRow csv.LF\n(csv.stringify o e (csv.Table (Just (csv.Row [])) [])) == (Err (csv.EncodeError csv.EmptyHeader [csv.Field \"header\", csv.Column 0] Nothing))");
 }
+
+#[test]
+fn independent_inclusive_limits_and_callback_envelopes() {
+ let mut h = Harness::new();
+ h.yes("x", "good = csv.ParseLimits 1 1 1 1 13\nbad = csv.ParseLimits 0 100 100 100 10000\n(csv.parse o good input | { Ok _ => True, _ => False }) && (csv.parse o bad input | { Err e => e.reason == csv.InputLimit, _ => False })");
+ h.yes("x", "good = csv.ParseLimits 1 1 1 1 13\nbad = csv.ParseLimits 100 0 100 100 10000\n(csv.parse o good input | { Ok _ => True, _ => False }) && (csv.parse o bad input | { Err e => e.reason == csv.RowLimit, _ => False })");
+ h.yes("x", "good = csv.ParseLimits 1 1 1 1 13\nbad = csv.ParseLimits 100 100 0 100 10000\n(csv.parse o good input | { Ok _ => True, _ => False }) && (csv.parse o bad input | { Err e => e.reason == csv.FieldLimit, _ => False })");
+ h.yes("é", "good = csv.ParseLimits 2 1 1 2 10000\nbad = csv.ParseLimits 100 100 100 1 10000\n(csv.parse o good input | { Ok _ => True, _ => False }) && (csv.parse o bad input | { Err e => e.reason == csv.FieldBytesLimit, _ => False })");
+ h.yes("x", "good = csv.ParseLimits 1 1 1 1 13\nbad = csv.ParseLimits 100 100 100 100 12\n(csv.parse o good input | { Ok _ => True, _ => False }) && (csv.parse o bad input | { Err e => e.reason == csv.WorkLimit, _ => False })");
+ h.yes("x", "table = csv.Table Nothing [csv.Row [input]]\ngood = csv.EncodeLimits 1 1 1 1 14\nbad = csv.EncodeLimits 0 100 100 100 10000\n(csv.stringify o good table) == (Ok input) && (csv.stringify o bad table | { Err e => e.reason == csv.OutputLimit, _ => False })");
+ h.yes("x", "table = csv.Table Nothing [csv.Row [input]]\ngood = csv.EncodeLimits 1 1 1 1 14\nbad = csv.EncodeLimits 100 0 100 100 10000\n(csv.stringify o good table) == (Ok input) && (csv.stringify o bad table | { Err e => e.reason == csv.RowLimit, _ => False })");
+ h.yes("x", "table = csv.Table Nothing [csv.Row [input]]\ngood = csv.EncodeLimits 1 1 1 1 14\nbad = csv.EncodeLimits 100 100 0 100 10000\n(csv.stringify o good table) == (Ok input) && (csv.stringify o bad table | { Err e => e.reason == csv.FieldLimit, _ => False })");
+ h.yes("x", "table = csv.Table Nothing [csv.Row [input]]\ngood = csv.EncodeLimits 1 1 1 1 14\nbad = csv.EncodeLimits 100 100 100 0 10000\n(csv.stringify o good table) == (Ok input) && (csv.stringify o bad table | { Err e => e.reason == csv.FieldBytesLimit, _ => False })");
+ h.yes("x", "table = csv.Table Nothing [csv.Row [input]]\ngood = csv.EncodeLimits 1 1 1 1 14\nbad = csv.EncodeLimits 100 100 100 100 13\n(csv.stringify o good table) == (Ok input) && (csv.stringify o bad table | { Err e => e.reason == csv.WorkLimit, _ => False })");
+ h.yes("x", "original = csv.ConversionError csv.UnknownField [csv.DataRow 0, csv.Column 1, csv.Field \"x\"]\nconvert: String -> Result<csv.Table, csv.ConversionError> = _ => Err original\n(csv.encode convert o e input) == (Err (csv.EncodeError csv.UnknownField original.path (Just original)))");
+ h.yes("", "(csv.parse o (csv.ParseLimits 0 0 0 0 0) input) == (Ok (csv.Table Nothing [])) && (csv.stringify o (csv.EncodeLimits 0 0 0 0 0) (csv.Table Nothing [])) == (Ok input)");
+}
