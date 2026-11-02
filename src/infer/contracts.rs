@@ -17,23 +17,10 @@ use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};
 
 impl Callee {
     pub(super) fn host_use(&self) -> Option<ContractUse> {
-        let source = self.source_contract.as_ref()?;
-        #[cfg(test)] {
-            extern crate std;
-            if source.member.name == "default" && matches!(source.member.origin, Origin::Host(_)) {
-                std::eprintln!("CAPTURE actual default parameters={:?} body_meanings={:?} source_variables={:?}", self.parameters, self.meanings, source.scheme.variables);
-            }
-        }
-        // Supplied declarations have signature binders but no body witnesses.
-        let meanings = if self.parameters.len() == source.scheme.variables.len() {
-            &self.parameters
-        } else {
-            &self.meanings
-        };
         Some(ContractUse {
-            source: Rc::clone(source),
+            source: Rc::clone(self.source_contract.as_ref()?),
             callable: self.whole(),
-            meanings: meanings.clone(),
+            meanings: self.meanings.clone(),
             receiver: self
                 .supplied
                 .as_ref()
@@ -187,6 +174,12 @@ impl<'a> Infer<'a> {
                 self.lower(&scope, claim, &mut vars);
             }
         }
+        if source.member.origin == Origin::Prelude && source.member.owner.is_none() && matches!(source.member.name.as_str(), "to" | "try") {
+            if let Some(index) = vars.names.iter().position(|(name, _)| name == "b") {
+                let target = vars.names.remove(index);
+                vars.names.insert(0, target);
+            }
+        }
         let names = vars
             .names
             .iter()
@@ -200,6 +193,23 @@ impl<'a> Infer<'a> {
             })
             .collect();
         (names, vars.names.len())
+    }
+
+    /// Map the original declaration's binder names to this signature's actual
+    /// values before `finish_callee` discards names and retains impl aliases.
+    pub(super) fn declared_source_arguments(&self, source: &SourceContract, vars: &Vars) -> Option<Vec<Type>> {
+        let cache = self.file_cache.documentation_fork();
+        let mut query = self.contract_query(&cache);
+        query.state.subst = crate::types::Subst::default();
+        let (binders, _) = query.source_binders(source);
+        if !query.state.errors.is_empty() { return None; }
+        let mut actual = alloc::vec![None; source.scheme.variables.len()];
+        for (name, ordinal) in binders {
+            let value = &vars.names.iter().find(|(candidate, _)| *candidate == name)?.1;
+            let place = actual.get_mut(ordinal.0 as usize)?;
+            if place.is_none() { *place = Some(value.clone()); }
+        }
+        actual.into_iter().collect()
     }
 
     pub(super) fn original_signature(
