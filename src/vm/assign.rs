@@ -21,6 +21,9 @@ impl Machine {
         rvalue: &Rvalue,
         node: usize,
     ) -> Result<Flow, Reason> {
+        if matches!(rvalue, Rvalue::Construct { .. } | Rvalue::Tuple(_) | Rvalue::Array(_) | Rvalue::Wrap { .. }) {
+            self.resource_work().nodes(1)?;
+        }
         let value = match rvalue {
             Rvalue::Use(operand) => self.operand(program, *operand)?,
             Rvalue::Admit { values, spot } => {
@@ -61,11 +64,14 @@ impl Machine {
                 meaning,
                 constructor,
                 value,
-            } => Value::Record(Rc::new(Record {
-                meaning: *meaning,
-                constructor: *constructor,
-                fields: alloc::vec![self.operand(program, *value)?],
-            })),
+            } => {
+                self.resource_work().edges(1)?;
+                Value::Record(Rc::new(Record {
+                    meaning: *meaning,
+                    constructor: *constructor,
+                    fields: alloc::vec![self.operand(program, *value)?],
+                }))
+            }
             Rvalue::Pack { tag, value } => {
                 self.pack(program, dest, tag, *value)?
             }
@@ -106,7 +112,7 @@ impl Machine {
             let work = if budgeted {
                 self.resource_work()
             } else {
-                super::resource::Work::new(None)
+                self.resource_work().independent()
             };
             let valid = (|| {
                 let tables = program.tables.borrow();
@@ -197,7 +203,11 @@ impl Machine {
                 }
             }
         };
-        let length = usize::try_from(length).expect("a length fits");
+        let length = usize::try_from(length).map_err(|_| Reason::Budget)?;
+        let work = self.resource_work().independent();
+        work.nodes(1)?;
+        work.edges(length)?;
+        work.proof(u64::try_from(length).map_err(|_| Reason::Budget)?)?;
         Ok(Value::seq(alloc::vec![value; length]))
     }
 
@@ -210,6 +220,10 @@ impl Machine {
         captures: &[mir::Operand],
         meanings: &[ir::Type],
     ) -> Result<Value, Reason> {
+        let work = self.resource_work().independent();
+        work.nodes(1)?;
+        work.edges(meanings.len())?;
+        work.proof(u64::try_from(meanings.len()).map_err(|_| Reason::Budget)?)?;
         let captures = self.operands(program, captures)?;
         let mut copied = crate::value::resource::Forest::default();
         let callable = program

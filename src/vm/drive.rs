@@ -200,12 +200,15 @@ impl Machine {
                 args,
                 meanings,
             } => {
+                let mut meanings = crate::value::resource::Forest(meanings);
+                BodyFrame::reserve(program, body, &self.resource_work().independent())
+                    .map_err(|reason| Self::fault(program, node, reason))?;
                 let frame = BodyFrame::new(
                     program,
                     body,
                     args,
                     Vec::new(),
-                    meanings,
+                    core::mem::take(&mut meanings.0),
                     back,
                 );
                 self.frames.push(Frame::Body(frame));

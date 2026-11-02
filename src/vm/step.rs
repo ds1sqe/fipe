@@ -39,19 +39,28 @@ impl Machine {
         let index = frame.statement;
         // A global no line stored runs its body first; the step then
         // runs again with the value in place.
-        let reads = block.statements.get(index).map_or_else(
-            || super::globals::in_terminator(&block.terminator),
-            super::globals::in_statement,
-        );
-        if let Some(definition) = reads
-            .into_iter()
-            .find(|definition| self.globals[*definition].is_none())
-        {
+        let node = block.nodes[index];
+        let work = self.resource_work().independent();
+        work.proof(1).map_err(|reason| Self::fault(program, node, reason))?;
+        let mut visit = |operand: &Operand| {
+            work.proof(1)?;
+            Ok(match operand {
+                Operand::Global(definition) if self.globals[*definition].is_none() => Some(*definition),
+                _ => None,
+            })
+        };
+        let definition = match block.statements.get(index) {
+            Some(statement) => super::globals::in_statement(statement, &mut visit),
+            None => super::globals::in_terminator(&block.terminator, &mut visit),
+        }.map_err(|reason| Self::fault(program, node, reason))?;
+        if let Some(definition) = definition {
             // A global only its own line stores: a session withdraws a
             // line whose run ended before storing it.
             let body = program.globals[definition].expect(
                 "a global with no value has a body, or its line was withdrawn",
             );
+            BodyFrame::reserve(program, body, &work)
+                .map_err(|reason| Self::fault(program, node, reason))?;
             let frame = BodyFrame::new(
                 program,
                 body,
@@ -411,7 +420,8 @@ impl Machine {
             let Some(Frame::Body(frame)) = self.frames.last() else {
                 unreachable!()
             };
-            returns(&program.bodies[frame.body], target)
+            returns(&program.bodies[frame.body], target, &self.resource_work().independent())
+                .map_err(|reason| Self::fault(program, node, reason))?
         };
         let depth = self.frames.len();
         let flow = self.call(
@@ -451,19 +461,20 @@ impl Machine {
 
 /// Whether a call's result in `_0` is all that is left: from `block`,
 /// empty blocks reach `Return`.
-fn returns(body: &mir::Body, mut block: usize) -> bool {
+fn returns(body: &mir::Body, mut block: usize, work: &super::resource::Work) -> Result<bool, Reason> {
     for _ in 0..body.blocks.len() {
+        work.proof(1)?;
         let next = &body.blocks[block];
         if !next.statements.is_empty() {
-            return false;
+            return Ok(false);
         }
         match next.terminator {
-            Terminator::Return => return true,
+            Terminator::Return => return Ok(true),
             Terminator::Goto(target) => block = target,
-            _ => return false,
+            _ => return Ok(false),
         }
     }
-    false
+    Ok(false)
 }
 
 /// A record's field, a tuple's part, a sequence's element, a packed

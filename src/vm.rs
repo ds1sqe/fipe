@@ -544,7 +544,9 @@ impl Machine {
     ) -> Outcome<Result<Value, Fault>> {
         loop {
             if self.frames.is_empty() {
-                self.enter_next(program);
+                if let Err(fault) = self.enter_next(program) {
+                    return self.settle(program, Err(fault)).expect("a fault settles the run");
+                }
             }
             let flow = self.step(program);
             if let Some(outcome) = self.settle(program, flow) {
@@ -555,18 +557,19 @@ impl Machine {
 
     /// The body the stage runs next: the first init not yet run from
     /// the stage's position, else the main.
-    fn next_body(&mut self, program: &mir::Program) -> usize {
+    fn next_body(&self, program: &mir::Program) -> Result<(Option<Stage>, usize), Reason> {
+        let work = self.resource_work().independent();
+        work.proof(1)?;
         if let Some(Stage::Init(position)) = self.stage {
-            let next = program.inits[position..]
-                .iter()
-                .position(|(module, _)| !self.initialized[*module]);
-            if let Some(offset) = next {
-                self.stage = Some(Stage::Init(position + offset));
-                return program.inits[position + offset].1;
+            for (offset, (module, body)) in program.inits[position..].iter().enumerate() {
+                work.proof(1)?;
+                if !self.initialized[*module] {
+                    return Ok((Some(Stage::Init(position + offset)), *body));
+                }
             }
-            self.stage = Some(Stage::Main);
+            return Ok((Some(Stage::Main), program.main));
         }
-        program.main
+        Ok((self.stage, program.main))
     }
 
     /// What a step means for the run: keep going (`None`), or the

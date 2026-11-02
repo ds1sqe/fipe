@@ -62,7 +62,11 @@ impl Machine {
             assert!(self.stepping, "no stepped run is in progress");
             assert!(self.waiting.is_none(), "a host reply is owed");
             if self.frames.is_empty() {
-                self.enter_next(&program);
+                if let Err(fault) = self.enter_next(&program) {
+                    let settled = self.settle(&program, Err(fault));
+                    self.queue(settled);
+                    continue;
+                }
             }
             if let Some(node) = self.announce(&program) {
                 return Stop::Before(node);
@@ -177,8 +181,10 @@ impl Machine {
 
 impl Machine {
     /// Push the stage's next body as a fresh frame.
-    pub(super) fn enter_next(&mut self, program: &mir::Program) {
-        let body = self.next_body(program);
+    pub(super) fn enter_next(&mut self, program: &mir::Program) -> Result<(), Fault> {
+        let fault = |reason| Self::fault(program, program.bodies[program.main].node, reason);
+        let (stage, body) = self.next_body(program).map_err(fault)?;
+        super::BodyFrame::reserve(program, body, &self.resource_work().independent()).map_err(fault)?;
         let frame = super::BodyFrame::new(
             program,
             body,
@@ -187,6 +193,8 @@ impl Machine {
             alloc::vec::Vec::new(),
             super::Return::Finish,
         );
+        self.stage = stage;
         self.frames.push(Frame::Body(frame));
+        Ok(())
     }
 }
