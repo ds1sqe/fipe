@@ -946,7 +946,7 @@ mod shape_completion_tests {
         let module = parse(lex("use layout\nlayout.value")).unwrap();
         let resolved =
             crate::resolve::resolve(&module, &declarations, &[]).unwrap();
-        let typed = crate::infer::infer(&module, &resolved, &declarations, &[])
+        let mut typed = crate::infer::infer(&module, &resolved, &declarations, &[])
             .unwrap();
         let key = typed
             .shapes
@@ -960,7 +960,7 @@ mod shape_completion_tests {
                     .then_some(name.clone())
             })
             .expect("actual complete checked Empty layout");
-        (typed.shapes, key)
+        (core::mem::take(&mut typed.shapes), key)
     }
 
     #[test]

@@ -1687,7 +1687,7 @@ impl Infer<'_> {
             };
         let recorded = valid.is_ok().then(|| typed.clone());
         if owner.is_none() && is_default {
-            self.adopt_checks(typed.checks, home, stage, !same_file);
+            self.adopt_checks(core::mem::take(&mut typed.checks), home, stage, !same_file);
         }
         let owed = inner
             .state

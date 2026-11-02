@@ -2573,6 +2573,70 @@ mod source_owner_tests {
 }
 
 #[cfg(test)]
+fn execute_metered(
+    session: &CheckedSession,
+    code: &Code,
+    limits: super::RunLimits,
+) -> (Outcome<Result<crate::value::Value, crate::vm::Fault>>, u64, Rc<RunMeter>) {
+    let context = CompileContext::new(Rc::clone(&session.owner), Rc::new(RunMeter::new(super::ProducerLimits::default())), super::Limits::default());
+    let meter = Rc::new(RunMeter::new(limits));
+    let mut machine = crate::vm::Machine::new(None);
+    let outcome = crate::vm::admission::evaluate_prepared(&mut machine, &code.program, |machine, program, mapping| {
+        crate::vm::admission::install_shapes(machine, program, mapping, &code.shapes, context.meter())?;
+        context.install(machine, program, session.source.admission_declarations(), session.source.admission_files())?;
+        crate::vm::admission::install_meter(machine, Rc::clone(&meter));
+        Ok::<_, super::PrepareError>(())
+    }).unwrap();
+    (outcome, machine.charged(), meter)
+}
+
+#[cfg(test)]
+mod immediate_allocation_tests {
+    use super::*;
+    use crate::{admission::{Limits, ProducerLimits, RunLimits}, value::Value, vm::Machine};
+    #[test]
+    fn genuine_leaf_show_and_concat_keep_values_fuel_and_exact_quotas() {
+        let big = "9".repeat(512);
+        for (source, expected) in [
+            (alloc::format!("show {big}"), Value::Text(Rc::new(big))),
+            (String::from(r#"show "é\n\t\"""#), Value::Text(Rc::new(String::from("\"é\\n\\t\\\"\"")))),
+            (String::from(r#""é" ++ "雪""#), Value::Text(Rc::new(String::from("é雪")))),
+            (String::from(r#""" ++ "é""#), Value::Text(Rc::new(String::from("é")))),
+            (String::from(r#""é" ++ """#), Value::Text(Rc::new(String::from("é")))),
+            (String::from("[1, 2] ++ [3]"), Value::seq(alloc::vec![Value::Int(1), Value::Int(2), Value::Int(3)])),
+            (String::from("([]: Vec<Integer>) ++ [3]"), Value::seq(alloc::vec![Value::Int(3)])),
+            (String::from("[3] ++ ([]: Vec<Integer>)"), Value::seq(alloc::vec![Value::Int(3)])),
+        ] {
+            let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+            let Outcome::Done(Ok(report)) = session.line(&source) else { panic!("genuine source") };
+            assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+            let code = &report.executable().unwrap().0;
+            let mut legacy = Machine::new(None);
+            assert!(matches!(legacy.run(&code.program), Outcome::Done(Ok(value)) if value == expected));
+            let (outcome, fuel, meter) = execute_metered(&session, code, RunLimits::default());
+            assert!(matches!(outcome, Outcome::Done(Ok(value)) if value == expected));
+            assert_eq!(fuel, legacy.charged());
+            let charges = meter.charges();
+            let exact = RunLimits { nodes: charges.nodes, edges: charges.edges, members: charges.members, work: charges.work };
+            assert!(matches!(execute_metered(&session, code, exact).0, Outcome::Done(Ok(value)) if value == expected));
+            for (limits, bound) in [
+                (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
+                (RunLimits { nodes: exact.nodes - 1, ..exact }, RunBound::Nodes),
+                (RunLimits { edges: 0, ..exact }, RunBound::Edges),
+                (RunLimits { edges: exact.edges - 1, ..exact }, RunBound::Edges),
+                (RunLimits { work: 0, ..exact }, RunBound::Work),
+                (RunLimits { work: exact.work - 1, ..exact }, RunBound::Work),
+            ] {
+                let (outcome, _, meter) = execute_metered(&session, code, limits);
+                assert!(matches!(outcome, Outcome::Done(Err(crate::vm::Fault { reason: crate::value::Reason::Budget, .. }))));
+                assert_eq!(meter.exhausted(), Some(bound));
+            }
+            assert!(matches!(execute_metered(&session, code, RunLimits::default()).0, Outcome::Done(Ok(value)) if value == expected));
+        }
+    }
+}
+
+#[cfg(test)]
 mod frame_allocation_tests {
     use super::*;
     use crate::{admission::{Limits, ProducerLimits, RunLimits}, value::Value, vm::Machine};
@@ -2593,18 +2657,7 @@ mod frame_allocation_tests {
         };
         let mut legacy = Machine::new(None);
         verify(legacy.run(&code.program));
-        let context = CompileContext::new(Rc::clone(&session.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
-        let execute = |limits| {
-            let meter = Rc::new(RunMeter::new(limits));
-            let mut machine = Machine::new(None);
-            let outcome = crate::vm::admission::evaluate_prepared(&mut machine, &code.program, |machine, program, mapping| {
-                crate::vm::admission::install_shapes(machine, program, mapping, &code.shapes, context.meter())?;
-                context.install(machine, program, session.source.admission_declarations(), session.source.admission_files())?;
-                crate::vm::admission::install_meter(machine, Rc::clone(&meter));
-                Ok::<_, super::super::PrepareError>(())
-            }).unwrap();
-            (outcome, machine.charged(), meter)
-        };
+        let execute = |limits| execute_metered(&session, code, limits);
         let (outcome, fuel, meter) = execute(RunLimits::default());
         verify(outcome);
         assert_eq!(fuel, legacy.charged());
@@ -3056,41 +3109,7 @@ mod accounting_tests {
             legacy.run(&code.program),
             Outcome::Done(Ok(Value::Tuple(_)))
         ));
-        let context = CompileContext::new(
-            Rc::clone(&checked.owner),
-            Rc::new(RunMeter::new(ProducerLimits::default())),
-            Limits::default(),
-        );
-        let execute = |limits| {
-            let meter = Rc::new(RunMeter::new(limits));
-            let mut machine = Machine::new(None);
-            let outcome = crate::vm::admission::evaluate_prepared(
-                &mut machine,
-                &code.program,
-                |machine, program, mapping| {
-                    crate::vm::admission::install_shapes(
-                        machine,
-                        program,
-                        mapping,
-                        &code.shapes,
-                        context.meter(),
-                    )?;
-                    context.install(
-                        machine,
-                        program,
-                        checked.source.admission_declarations(),
-                        checked.source.admission_files(),
-                    )?;
-                    crate::vm::admission::install_meter(
-                        machine,
-                        Rc::clone(&meter),
-                    );
-                    Ok::<_, PrepareError>(())
-                },
-            )
-            .unwrap();
-            (outcome, machine.charged(), meter)
-        };
+        let execute = |limits| execute_metered(&checked, code, limits);
         let (outcome, fuel, meter) = execute(RunLimits::default());
         assert!(matches!(outcome, Outcome::Done(Ok(Value::Tuple(_)))));
         assert_eq!(fuel, legacy.charged());

@@ -8,7 +8,7 @@ use super::{
 use crate::{
     ir, mir,
     mir::{Operand, Statement, Terminator},
-    value::{structural, Reason, Value},
+    value::{Reason, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
 
@@ -499,9 +499,4 @@ pub(super) const fn leaf(value: &Value) -> bool {
             | Value::Tuple(_)
             | Value::Packed(_)
     )
-}
-
-/// The language's spelling of a leaf, for the natives' fast path.
-pub(super) fn show_leaf(value: &Value, tables: &ir::Tables) -> Value {
-    Value::text(&structural::show(value, tables))
 }

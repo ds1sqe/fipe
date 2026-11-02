@@ -2662,7 +2662,7 @@ pub(crate) mod publication_proof {
                 .insert((member.span.start, member.span.end), whole.clone());
             checked.push((member.span, whole));
         }
-        let (typed, errors) = infer.finish();
+        let (mut typed, errors) = infer.finish();
         if !errors.is_empty() {
             return Err(Failure::Type(errors));
         }
@@ -2672,7 +2672,7 @@ pub(crate) mod publication_proof {
         Ok(Checked {
             origin,
             owner,
-            shapes: typed.shapes,
+            shapes: core::mem::take(&mut typed.shapes),
             members: checked,
         })
     }

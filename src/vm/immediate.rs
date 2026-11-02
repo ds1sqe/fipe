@@ -75,7 +75,8 @@ pub(super) fn immediate(
         Native::Show => {
             let value = arg(0);
             if super::step::leaf(&value) {
-                return done(super::step::show_leaf(&value, ctx.tables));
+                ctx.work.nodes(1)?;
+                return done(Value::Text(Rc::new(ctx.work.render(&value, ctx.tables)?)));
             }
             Ok(Step::Start(Pending::Walk(
                 Walk::show(value).with_type(ctx.parameter(0)?),
@@ -103,9 +104,19 @@ pub(super) fn immediate(
         Native::Concat => {
             let (other, this) = (arg(0), arg(1));
             done(match (&this, &other) {
-                (Value::Text(_), Value::Text(_)) => text::concat(&this, &other),
+                (Value::Text(a), Value::Text(b)) => {
+                    let length = a.len().checked_add(b.len()).ok_or(Reason::Budget)?;
+                    ctx.work.nodes(1)?;
+                    ctx.work.edges(length)?;
+                    ctx.work.proof(u64::try_from(length).map_err(|_| Reason::Budget)?)?;
+                    text::concat(&this, &other)
+                }
                 (Value::Seq(a), Value::Seq(b)) => {
-                    let mut joined = Vec::with_capacity(a.len() + b.len());
+                    let length = a.len().checked_add(b.len()).ok_or(Reason::Budget)?;
+                    ctx.work.nodes(1)?;
+                    ctx.work.edges(length)?;
+                    ctx.work.proof(u64::try_from(length).map_err(|_| Reason::Budget)?)?;
+                    let mut joined = Vec::with_capacity(length);
                     joined.extend(a.iter().cloned());
                     joined.extend(b.iter().cloned());
                     Value::seq(joined)

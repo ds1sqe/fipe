@@ -244,7 +244,7 @@ pub(crate) fn flag_entry(
         span,
         pass.frequency(span),
     );
-    (pass.errors, typed.checks)
+    (pass.errors, core::mem::take(&mut typed.checks))
 }
 
 pub(crate) fn default_fact(module: &Module, value: ExprId) -> Known {
