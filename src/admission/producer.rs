@@ -2824,7 +2824,7 @@ mod nested_shape_tests {
             let mut checked = CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
             let mut source = String::from("use host\ntype Box<T>: Eq & Ord & Show { value: T }\n");
             for (index, ty) in order.iter().enumerate() {
-                source.push_str(&alloc::format!("x{index}: host.Token<{ty}> = host.Token True\ny{index}: host.Token<{ty}> = host.Token False\nv{index} = (show ([Box x{index}], (x{index}, x{index})), (Box x{index}, 1) == (Box y{index}, 1), [Box x{index}] < [Box y{index}], [x{index}, y{index}] | sort --by (x => Box x), [x{index}, y{index}] | count)\n"));
+                source.push_str(&alloc::format!("x{index}: host.Token<{ty}> = host.Token\ny{index}: host.Token<{ty}> = host.Token\nv{index} = (show ([Box x{index}], (x{index}, x{index})), (Box x{index}, 1) == (Box y{index}, 1), [Box x{index}] < [Box y{index}], [x{index}, y{index}] | sort --by (x => Box x), [x{index}, y{index}] | count)\n"));
             }
             source.push_str("(v0, v1)");
             let Outcome::Done(Ok(report)) = checked.line(&source) else { panic!("genuine nested source") };

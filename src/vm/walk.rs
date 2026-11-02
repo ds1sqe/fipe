@@ -159,16 +159,12 @@ impl Walk {
 
 /// The children of two values of one shape, `None` when they differ
 /// here, `Some(empty)` for equal leaves.
-fn children(a: &Value, b: &Value, ctx: &Ctx<'_>) -> Result<Option<Vec<(Value, Value)>>, Reason> {
-    let zip = |a: &[Value], b: &[Value]| -> Result<_, Reason> {
-        if a.len() != b.len() { return Ok(None); }
-        reserve(ctx, a.len())?;
-        Ok(Some(a.iter().cloned().zip(b.iter().cloned()).collect()))
-    };
-    match (a, b) {
+fn children<'a>(a: &'a Value, b: &'a Value, ctx: &Ctx<'_>) -> Result<Option<(&'a [Value], &'a [Value])>, Reason> {
+    let zip = |a: &'a [Value], b: &'a [Value]| (a.len() == b.len()).then_some((a, b));
+    Ok(match (a, b) {
         (Value::Seq(a), Value::Seq(b)) | (Value::Tuple(a), Value::Tuple(b)) => zip(a, b),
         (Value::Record(a), Value::Record(b)) if a.meaning == b.meaning && a.constructor == b.constructor => zip(&a.fields, &b.fields),
-        (Value::Record(_), Value::Record(_)) => Ok(None),
+        (Value::Record(_), Value::Record(_)) => None,
         (Value::Packed(a), Value::Packed(b)) => {
             let equal = if ctx.work.is_bounded() {
                 let work = ctx.work.independent();
@@ -176,12 +172,10 @@ fn children(a: &Value, b: &Value, ctx: &Ctx<'_>) -> Result<Option<Vec<(Value, Va
                 let b = super::resource::packed_type(b, false, ctx.tables, &work)?;
                 super::resource::equal_current(&a.0[0], &b.0[0], &work)?
             } else { crate::value::resource::type_equal(a.source_type(), b.source_type()) };
-            if !equal { return Ok(None); }
-            reserve(ctx, 1)?;
-            Ok(Some(alloc::vec![(a.value().clone(), b.value().clone())]))
+            equal.then_some((core::slice::from_ref(a.value()), core::slice::from_ref(b.value())))
         }
-        _ => Ok(structural::eq(a, b).then(Vec::new)),
-    }
+        _ => structural::eq(a, b).then_some((&[], &[])),
+    })
 }
 
 fn eq_step(
@@ -228,11 +222,11 @@ fn eq_step(
         match children(&a, &b, ctx) {
             Err(reason) => return Step::Fault(reason),
             Ok(None) => return Step::Done(ctx.prelude.bool(false)),
-            Ok(Some(pairs)) => {
-                if let Err(reason) = reserve(ctx, pairs.len()) { return Step::Fault(reason); }
-                for (index, (x, y)) in pairs.into_iter().enumerate().rev() {
+            Ok(Some((left, right))) => {
+                if let Err(reason) = reserve(ctx, left.len()) { return Step::Fault(reason); }
+                for (index, (x, y)) in left.iter().zip(right).enumerate().rev() {
                     let projected = match child(ctx, ty, &a, index) { Ok(ty) => ty, Err(reason) => return Step::Fault(reason) };
-                    work.push((x, y, projected));
+                    work.push((x.clone(), y.clone(), projected));
                 }
             },
         }
