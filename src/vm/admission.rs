@@ -727,13 +727,25 @@ pub(super) fn project_frame(
     let work=&independent;
     let body=program.bodies.get(frame.body).ok_or_else(||Reason::Host("invalid checked body".into()))?;
     let shape=machine.admission_shapes.get(frame.body).and_then(Option::as_ref).ok_or_else(||Reason::Host("missing checked body shape".into()))?;
-    if shape.source_node!=body.node || frame.meanings.len()!=body.hidden.len().checked_add(shape.parameters.len()).ok_or_else(||work.overflow())? {
+    project_context(ty,body,shape,&frame.meanings,&program.tables.borrow(),work)
+}
+
+fn project_context(
+    ty:&Type,
+    body:&crate::mir::Body,
+    shape:&crate::compile::admission::BodyShape,
+    meanings:&[Type],
+    tables:&ir::Tables,
+    work:&super::resource::Work,
+)->Result<Forest,crate::value::Reason> {
+    use crate::value::Reason;
+    if shape.source_node!=body.node || meanings.len()!=work.sum(body.hidden.len(),shape.parameters.len())? {
         return Err(Reason::Host("invalid checked witness layout".into()));
     }
-    let tables=program.tables.borrow();
-    let prefix=super::resource::materialize(ty,&body.hidden,&frame.meanings[..body.hidden.len()],&tables,work,&mut Ok)?;
+    let prefix=super::resource::materialize(ty,&body.hidden,&meanings[..body.hidden.len()],tables,work,&mut Ok)?;
     if shape.parameters.is_empty() {return Ok(prefix);}
-    super::resource::materialize(&prefix.0[0],&shape.parameters,&frame.meanings[body.hidden.len()..],&tables,work,&mut Ok)
+    super::resource::materialize(&prefix.0[0],&shape.parameters,&meanings[body.hidden.len()..],tables,work,&mut Ok)
+
 }
 
 impl super::Machine {
@@ -796,31 +808,91 @@ impl super::Machine {
         }
         let Some(invocation)=invocation else {return Ok(())};
         let tables=program.tables.borrow();
-        let mut callable=&shape.callable.0[0];
-        for _ in 0..filled {
-            work.proof(1)?;
-            let Type::Function {result,..}=callable else {return Err(Reason::Host("invalid checked filled callable".into()))};
-            callable=result;
-        }
-        let original=super::resource::materialize(callable,&body.hidden,&meanings.0[..prefix],&tables,&work,&mut Ok)?;
-        let pattern=super::resource::materialize(&original.0[0],&shape.parameters,&meanings.0[prefix..],&tables,&work,&mut Ok)?;
         let actual=invocation.callable(&work,&tables)?;
-        let mut bindings=alloc::vec::Vec::new();
-        if !super::resource::matches(&pattern.0[0],&actual.0[0],&mut bindings,&work)? {
-            return Err(Reason::Host("checked callable shape mismatch".into()));
-        }
-        let mut suffix=Forest::default();
-        work.edges(shape.parameters.len())?;
-        for ty in &meanings.0[prefix..] {
-            let mut copied=super::resource::materialize_borrowed(ty,&bindings,&tables,&work)?;
-            suffix.0.append(&mut copied.0);
-        }
-        while meanings.0.len()>prefix {
-            drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));
-        }
-        meanings.0.append(&mut suffix.0);
+        specialize_meanings(body,shape,meanings,&actual.0[0],filled,&tables,&work)?;
         Ok(())
     }
+}
+
+fn specialize_meanings(
+    body:&crate::mir::Body,
+    shape:&crate::compile::admission::BodyShape,
+    meanings:&mut Forest,
+    actual:&Type,
+    filled:usize,
+    tables:&ir::Tables,
+    work:&super::resource::Work,
+)->Result<(),crate::value::Reason> {
+    use crate::value::Reason;
+    let mut callable=shape.callable.0.first().ok_or_else(||Reason::Host("missing checked callable".into()))?;
+    for _ in 0..filled {
+        work.proof(1)?;
+        let Type::Function {result,..}=callable else {return Err(Reason::Host("invalid checked filled callable".into()))};
+        callable=result;
+    }
+    let pattern=project_context(callable,body,shape,&meanings.0,tables,work)?;
+    let mut bindings=alloc::vec::Vec::new();
+    if !super::resource::matches(&pattern.0[0],actual,&mut bindings,work)? {
+        return Err(Reason::Host("checked callable shape mismatch".into()));
+    }
+    let prefix=body.hidden.len();
+    let mut suffix=Forest::default();
+    work.edges(shape.parameters.len())?;
+    for ty in &meanings.0[prefix..] {
+        let mut copied=super::resource::materialize_borrowed(ty,&bindings,tables,work)?;
+        suffix.0.append(&mut copied.0);
+    }
+    while meanings.0.len()>prefix {
+        drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));
+    }
+    meanings.0.append(&mut suffix.0);
+    Ok(())
+}
+
+/// Scratch witnesses for one actual closure. Missing checked suffixes stay open
+/// until actual callable evidence binds them; no caller frame supplies captures.
+pub(crate) fn closure_context(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    closure:&crate::value::Closure,
+    expected:Option<&Type>,
+    meter:Rc<RunMeter>,
+)->Result<Forest,crate::admission::RunError> {
+    use crate::{admission::{Locator,RunError},value::Reason};
+    let at=Locator {body:Some(closure.body),..Locator::default()};
+    let invalid=||RunError::InvalidInputReference {at};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        work.nodes(1)?;
+        let bad=||Reason::Host("invalid input closure context".into());
+        let body=program.bodies.get(closure.body).ok_or_else(bad)?;
+        let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(bad)?;
+        let prefix=body.hidden.len();
+        let total=work.sum(prefix,shape.parameters.len())?;
+        if shape.source_node!=body.node || closure.captures.len()!=body.captures
+            || shape.captures.0.len()!=body.captures || closure.filled.len()>body.arity
+            || (closure.meanings.len()!=prefix && closure.meanings.len()!=total) {
+            return Err(bad());
+        }
+        let tables=program.tables.borrow();
+        let mut meanings=Forest::default();
+        work.edges(total)?;
+        for ty in &closure.meanings {
+            let mut copied=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;
+            meanings.0.append(&mut copied.0);
+        }
+        if meanings.0.len()==prefix {
+            for parameter in &shape.parameters {
+                work.nodes(1)?;
+                meanings.0.push(Type::Parameter(*parameter));
+            }
+        }
+        if let Some(expected)=expected {
+            specialize_meanings(body,shape,&mut meanings,expected,closure.filled.len(),&tables,&work)?;
+        }
+        Ok(meanings)
+    })();
+    result.map_err(|_:Reason|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))
 }
 
 impl InvocationShape {
@@ -967,5 +1039,82 @@ impl super::Machine {
         let work=self.resource_work().independent();
         work.proof(u64::try_from(shape.creations.len()).map_err(|_|work.overflow())?.saturating_add(1))?;
         shape.creations.iter().find(|(position,_)|*position==(frame.block,frame.statement)).map(|(_,record)|project_instantiation(self,frame,program,record,&work)).transpose()
+    }
+}
+
+#[cfg(test)]
+mod closure_context_tests {
+    use super::*;
+    use crate::{admission::{RunLimits, RunError}, embed::Outcome, value::Value};
+    use alloc::{boxed::Box, vec, vec::Vec};
+
+    #[test]
+    fn original_prefix_only_closures_project_from_actual_callable_without_caller() {
+        let module=crate::parse::parse(crate::lex::lex("make = x => { y => (x,y) }\nidentity = x => x\n(make 7, identity, identity \"s\")")).unwrap();
+        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine=super::super::Machine::new(None);
+        let mut mapping=Vec::new();
+        // Run the original prefix-only representation, retaining the actual join
+        // mapping so later checked metadata names those same physical bodies.
+        let outcome=evaluate_prepared(&mut machine,&compiled.program,|_,_,actual| {
+            mapping.extend_from_slice(actual);
+            Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let Outcome::Done(Ok(Value::Tuple(values)))=outcome else {panic!("original returned closures")};
+        assert!(matches!(&values[2],Value::Text(text) if text.as_str()=="s"));
+        let program=machine.joined();
+        install_shapes(&mut machine,&program,&mapping,&compiled.shapes,&RunMeter::new(RunLimits::default())).unwrap();
+        let tables=program.tables.borrow();
+        let prelude=crate::value::Prelude::new(&tables);
+        let scalar=|index|Type::Meaning {index,arguments:Vec::new()};
+        let integer=prelude.integer.unwrap();
+        let string=prelude.string.unwrap();
+        let expected=[
+            Type::Function {parameter:Box::new(scalar(string)),result:Box::new(Type::Tuple(vec![scalar(integer),scalar(string)]))},
+            Type::Function {parameter:Box::new(scalar(integer)),result:Box::new(scalar(integer))},
+        ];
+        drop(tables);
+        for (value,expected) in values.iter().zip(&expected) {
+            let Value::Function(closure)=value else {panic!("actual original function")};
+            let body=&program.bodies[closure.body];
+            let shape=machine.admission_shapes[closure.body].as_ref().unwrap();
+            assert_eq!(closure.meanings.len(),body.hidden.len(),"genuine legacy prefix-only layout");
+            assert!(!shape.parameters.is_empty());
+            let strong=Rc::strong_count(closure);
+            let meter=Rc::new(RunMeter::new(RunLimits::default()));
+            let meanings=closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::clone(&meter)).unwrap();
+            assert_eq!(meanings.0.len(),body.hidden.len()+shape.parameters.len());
+            let work=super::super::resource::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));
+            let projected=project_context(&shape.callable.0[0],body,shape,&meanings.0,&program.tables.borrow(),&work).unwrap();
+            assert!(super::super::resource::equal_current(&projected.0[0],expected,&work).unwrap());
+            if !closure.captures.is_empty() {
+                assert_eq!(closure.captures.len(),1);
+                assert!(matches!(closure.captures[0],Value::Int(7)));
+                let capture=project_context(&shape.captures.0[0],body,shape,&meanings.0,&program.tables.borrow(),&work).unwrap();
+                assert!(matches!(&capture.0[0],Type::Meaning {index,..} if *index==integer));
+            }
+            assert_eq!(Rc::strong_count(closure),strong);
+            assert_eq!(closure.meanings.len(),body.hidden.len(),"scratch evidence never replaces the original Rc");
+            let used=meter.charges();
+            let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+            closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::new(RunMeter::new(exact))).unwrap();
+            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+                let mut limits=exact;
+                match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
+                assert!(matches!(closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            }
+            for case in 0..4 {
+                let mut invalid=closure.as_ref().clone();
+                match case {
+                    0=>invalid.body=usize::MAX,
+                    1=>invalid.filled=vec![Value::Unit;body.arity+1],
+                    2=>invalid.captures=vec![Value::Unit;body.captures+1],
+                    3=>invalid.meanings=vec![Type::Unit;meanings.0.len()+1],
+                    _=>unreachable!(),
+                }
+                assert!(matches!(closure_context(&program,&machine.admission_shapes,&invalid,Some(expected),Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})));
+            }
+        }
     }
 }
