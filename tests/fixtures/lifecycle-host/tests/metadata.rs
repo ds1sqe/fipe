@@ -356,18 +356,16 @@ fn scope_publish_only_queues_and_drive_revalidates_actual_reorder() {
     ));
     assert_eq!(r.status().unwrap().successful_reads(), 0);
     r.reorder(FieldOrder::TagCounter).unwrap();
-    loop {
-        match scope.observe(&mut h, &task).unwrap() {
-            ScopedProgress::Done(report) => {
-                let TaskEnd::Fault { fault, .. } = report.end else {
-                    panic!("stale")
-                };
-                assert_eq!(fault.reason, Reason::Host("Stale".into()));
-                break;
-            }
-            _ => {}
+    let mut completed = false;
+    for _ in 0..100 {
+        if let ScopedProgress::Done(report) = scope.observe(&mut h, &task).unwrap() {
+            let TaskEnd::Fault { fault, .. } = report.end else { panic!("stale") };
+            assert_eq!(fault.reason, Reason::Host("Stale".into()));
+            completed = true;
+            break;
         }
     }
+    assert!(completed);
     assert_eq!(r.status().unwrap().successful_reads(), 0);
 }
 #[test]
@@ -617,5 +615,66 @@ fn real_scope_cancel_close_and_sibling_fault_discard_queued_metadata() {
             0
         );
         assert_eq!(r.status().unwrap().successful_reads(), 0);
+    }
+}
+
+#[test]
+fn complete_capture_take_publication_use_revision_and_authority_matrix() {
+    for field in [false, true] {
+        for interval in ["before_take", "taken", "after_publish"] {
+            for change in ["data", "schema", "source", "binding", "schema_revoke", "row_revoke", "regrant", "close"] {
+                let (r, control, mut c, mut h) = setup(DataLimits::default());
+                let input = if field { Some(run(&mut c, &mut h, "data.field (data.record \"r\") \"counter\"")) } else { None };
+                let (mut e, t) = pending(&mut c, &mut h, if field { "data.request_field" } else { "data.request_schema (data.record \"r\")" }, input);
+                let mutate = |c: &mut Context, h: &mut Host| {
+                    match change {
+                        "data" => { run(c, h, "data.set (data.record \"r\") 2"); }
+                        "schema" => r.reorder(FieldOrder::TagCounter).unwrap(),
+                        "source" => r.replace([91, 17]).unwrap(),
+                        "binding" => { let replacement = SharedRecord::new([91, 17], DataLimits::default()).unwrap(); h.replace_data("r", replacement.attach(grants()).unwrap().0).unwrap(); }
+                        "schema_revoke" => control.set(DataGrants { schema: false, ..grants() }).unwrap(),
+                        "row_revoke" => control.set(DataGrants { schema: true, ..DataGrants::default() }).unwrap(),
+                        "regrant" => { control.set(DataGrants::default()).unwrap(); control.set(grants()).unwrap(); }
+                        "close" => r.close().unwrap(),
+                        _ => unreachable!(),
+                    }
+                };
+                if interval == "before_take" { mutate(&mut c, &mut h); }
+                let reply = e.take_metadata_reply(&h, &t).unwrap();
+                let history = reply.snapshot().clone();
+                assert_eq!(reply.universal_positive(), Err(MetadataError::Unknown));
+                if interval == "taken" { mutate(&mut c, &mut h); }
+                let publication = publish(&mut e, &mut h, reply);
+                let publish_error = if interval != "after_publish" {
+                    match change {
+                        "data" if field => Some("Stale"),
+                        "schema" | "source" | "binding" => Some("Stale"),
+                        "schema_revoke" => Some("Denied"),
+                        "close" => Some("Closed"),
+                        _ => None,
+                    }
+                } else { None };
+                if let Some(error) = publish_error {
+                    fault(publication, error);
+                } else {
+                    let descriptor = done(publication);
+                    if interval == "after_publish" { mutate(&mut c, &mut h); }
+                    let read = start(&mut c, &mut h, if field { "data.read" } else { "s => data.read_schema s \"counter\"" }, Some(descriptor)).1;
+                    let expected = match change {
+                        "data" if field => Some("Stale"),
+                        "schema" | "source" => Some("Stale"),
+                        "binding" => Some("Key"),
+                        "schema_revoke" if !field => Some("Denied"),
+                        "row_revoke" => Some("Denied"),
+                        "close" => Some("Closed"),
+                        _ => None,
+                    };
+                    if let Some(error) = expected { fault(read, error); } else { assert_eq!(done(read), Value::Int(2)); }
+                }
+                assert_eq!(history.fields()[0].name, "counter");
+                assert_eq!(history.fields()[0].offset, 0);
+                println!("metadata matrix field={field} interval={interval} change={change} original_history_offset=0 reads={}", r.status().unwrap().successful_reads());
+            }
+        }
     }
 }
