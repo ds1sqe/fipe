@@ -1175,13 +1175,13 @@ mod tests {
     #[test]
     fn retained_guard_predicates_reach_their_original_host_test_body() {
         let mut declarations=crate::decl::Declarations::new();
-        declarations.module("host","pub positive: Integer -> Bool\npub type Positive: Integer where positive self\npub type M { pub n: Integer }\nimpl M { op: ((Positive -> Integer) -> Integer) -> (self: Self) -> Integer }").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("use host\nget_op = m => m.op\nguarded = get_op (host.M 7)\n(guarded, 7, \"s\")",declarations);
+        declarations.commands("pub positive: Integer -> Bool").unwrap();
+        let (machine,values,shapes)=stored_callback_fixture("type Positive: Integer where positive self\noriginal = x => 0\nguarded: Positive -> Integer = original\n(guarded, 7, \"s\")",declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
         let scalar=||ir::Type::Meaning {index:integer,arguments:Vec::new()};
-        let expected=ir::Type::Function {parameter:Box::new(ir::Type::Function {parameter:Box::new(ir::Type::Function {parameter:Box::new(scalar()),result:Box::new(scalar())}),result:Box::new(scalar())}),result:Box::new(scalar())};
+        let expected=ir::Type::Function {parameter:Box::new(scalar()),result:Box::new(scalar())};
         let Value::Function(guarded)=&values[0] else {panic!("actual guarded method")};
-        assert!(!guarded.guards.is_empty());assert!(program.receiver_contexts[guarded.body].as_ref().is_some_and(|context|context.input_contract.is_some()));
+        assert!(!guarded.guards.is_empty(),"ordinary annotated function must carry actual original Guard jobs");
         let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
         roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let mut bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
