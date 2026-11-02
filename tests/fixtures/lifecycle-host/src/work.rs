@@ -124,6 +124,7 @@ pub struct WorkReport {
     pub status: Status,
     pub native: Option<crate::Retirement>,
     pub outcome: Option<WorkOutcome>,
+    pub timing: Timing,
     physical: Option<Rc<PhysicalRead>>,
 }
 impl WorkReport {
@@ -144,9 +145,12 @@ pub struct CancelStatus {
     pub acknowledged: bool,
     pub physical: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Timing { pub admitted: Instant, pub deadline: Option<Instant>, pub checkpoint: Option<Instant> }
+fn reached(now: Instant, at: Instant) -> bool { now >= at }
 struct Control {
     status: CancelStatus,
-    deadline: Option<Instant>,
+    timing: Timing,
     outcome: Option<WorkOutcome>,
     physical: Option<Rc<PhysicalRead>>,
 }
@@ -419,8 +423,8 @@ impl State {
         let due = self.works[i]
             .control
             .borrow()
-            .deadline
-            .is_some_and(|at| Instant::now() >= at);
+            .timing.deadline
+            .is_some_and(|at| reached(Instant::now(), at));
         if due {
             self.request_stop(i, Cause::Deadline);
         }
@@ -441,6 +445,7 @@ impl State {
                     WorkOutcome::Cancelled
                 });
                 c.status.acknowledged = true;
+                c.timing.checkpoint = Some(Instant::now());
                 drop(c);
                 if matches!(self.works[i].job, Some(Job::Stream { .. })) {
                     if let Some(Job::Stream { stream, .. }) =
@@ -509,7 +514,9 @@ impl State {
                     Terminal::Error(io::ErrorKind::InvalidData)
                 }
             });
-            work.control.borrow_mut().outcome = Some(WorkOutcome::Read(read));
+            let mut control = work.control.borrow_mut();
+            control.outcome = Some(WorkOutcome::Read(read));
+            control.timing.checkpoint = Some(Instant::now());
             work.status.publications += 1;
         }
         let charge = Self::physical_result(&work.control, work.charge.take(), result, text);
@@ -724,7 +731,7 @@ impl State {
                 acknowledged: false,
                 physical: false,
             },
-            deadline,
+            timing: Timing { admitted: Instant::now(), deadline, checkpoint: None },
             outcome: None,
             physical: None,
         }));
@@ -949,6 +956,7 @@ impl Host {
                 _ => None,
             },
             outcome: control.outcome.clone(),
+            timing: control.timing.clone(),
             physical: control.physical.clone(),
         })
     }
@@ -1776,4 +1784,39 @@ mod tests {
         assert!(e.0.borrow().pending.is_none());
         assert_eq!(h.status(&w).unwrap().publications, 1);
     }
+    #[test]
+    fn original_nonprelude_err_schema_and_scope_counter_overflow_refuse() {
+        let mut context = Context::default();
+        let Outcome::Done(report) = context.session.line("type Pretend { Err(e: String) }") else { panic!("type definition") };
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        let checked = context.prepare("Pretend.Err \"fake\"").unwrap();
+        let mut host = Host::with_limits(Limits::default()).unwrap();
+        let mut scope = host.scope(Limits::default()).unwrap();
+        let (task, _) = scope.execute(&mut context, &mut host, &checked, None, OperationOptions::None).unwrap();
+        let mut completed = false;
+        for _ in 0..100 {
+            if let ScopedProgress::Done(report) = scope.observe(&mut host, &task).unwrap() {
+                assert!(matches!(report.end, TaskEnd::Computed { value: Value::Record(_), .. }));
+                completed = true;
+                break;
+            }
+        }
+        assert!(completed);
+        assert_eq!(scope.report_err(&mut host, &task).err(), Some(Refusal::Type));
+        assert!(scope.status().failures.is_empty());
+        assert!(!scope.status().closed);
+        let before = host.accounting().unwrap();
+        host.state.borrow_mut().next_scope = u64::MAX;
+        assert_eq!(host.scope(Limits::default()).err(), Some(Refusal::Exhausted));
+        assert_eq!(host.accounting().unwrap(), before);
+    }
+
+    #[test]
+    fn exact_monotonic_boundary_expires_at_equality() {
+        let at = Instant::now();
+        assert!(reached(at, at));
+        assert!(!reached(at - Duration::from_nanos(1), at));
+        assert!(reached(at + Duration::from_nanos(1), at));
+    }
+
 }

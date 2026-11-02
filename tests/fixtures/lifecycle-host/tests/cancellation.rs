@@ -867,7 +867,7 @@ fn err_policy_rejects_ok_spoofed_nominal_schema_and_foreign_task_without_cancell
     let mut c = Context::default();
     let mut h = Host::with_limits(Limits::default()).unwrap();
     let mut scope = h.scope(Limits::default()).unwrap();
-    for source in ["Ok 7", "{ type Pretend { Err(e: String) }, Pretend.Err \"fake\" }"] {
+    for source in ["Ok 7", "\"Err(fake)\""] {
         let p = c.prepare(source).unwrap();
         let (task, _) = scope.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
         finish(&mut scope, &mut h, &task);

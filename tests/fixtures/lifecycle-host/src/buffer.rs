@@ -371,3 +371,21 @@ impl Drop for Lease {
         b.leased = false;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn revision_overflow_and_failed_admission_leave_original_storage_unleased() {
+        let book = Ledger::new(Limits::default());
+        let buffer = Buffer::new(&book, None, b"abc").unwrap();
+        buffer.storage.bytes.lock().unwrap().revision = u64::MAX;
+        let view = buffer.view(&book, None, 0, 3).unwrap();
+        assert_eq!(view.lease().err(), Some(Refusal::Exhausted));
+        assert_eq!(buffer.revision(), Ok(u64::MAX));
+        assert_eq!(&*buffer.snapshot().unwrap(), b"abc");
+        let before = Ledger::accounting(&book);
+        assert_eq!(Charge::reserve(&book, None, &[(Dimension::InputBytes, u64::MAX), (Dimension::InputBytes, 1)]).err(), Some(Refusal::Exhausted));
+        assert_eq!(Ledger::accounting(&book), before);
+    }
+}

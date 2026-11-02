@@ -14,6 +14,7 @@ pub struct TaskReport {
     pub id: u64,
     pub end: TaskEnd,
     pub publications: u64,
+    pub timing: Timing,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum FailureClassification {
@@ -55,6 +56,7 @@ struct Entry {
     site: Site,
     schema: Type,
     deadline: Option<Instant>,
+    timing: Timing,
     requested: Option<Cause>,
     owed: Option<Request>,
     _charge: Charge,
@@ -173,10 +175,11 @@ impl Scope {
             return Err(Refusal::Context);
         }
         if let Some(input) = &input { state.scoped_input(input)?; }
+        let admitted = Instant::now();
         let deadline = match options {
             OperationOptions::None => None,
             OperationOptions::After(duration) => Some(
-                Instant::now().checked_add(duration).ok_or(Refusal::Clock)?,
+                admitted.checked_add(duration).ok_or(Refusal::Clock)?,
             ),
             OperationOptions::At(deadline) => {
                 if deadline.domain != state.clock {
@@ -231,11 +234,10 @@ impl Scope {
             pending: None,
             valid: true,
         }));
-        context
-            .shared
-            .borrow_mut()
-            .executions
-            .push(Rc::downgrade(&running));
+        let mut shared = context.shared.borrow_mut();
+        shared.executions.retain(|e| e.strong_count() > 0);
+        shared.executions.push(Rc::downgrade(&running));
+        drop(shared);
         self.state.borrow_mut().context = Some(identity);
         self.entries.push(Entry {
             id,
@@ -244,6 +246,7 @@ impl Scope {
             site,
             schema,
             deadline,
+            timing: Timing { admitted, deadline, checkpoint: None },
             requested: None,
             owed: None,
             _charge: charge,
@@ -262,6 +265,7 @@ impl Scope {
                 id: entry.id,
                 end: end.clone(),
                 publications: 1,
+                timing: entry.timing.clone(),
             }),
             None if entry.running.borrow().pending.is_some() => {
                 ScopedProgress::Waiting
@@ -274,7 +278,7 @@ impl Scope {
         if entry.end.is_some() {
             return;
         }
-        if entry.deadline.is_some_and(|at| Instant::now() >= at)
+        if entry.deadline.is_some_and(|at| reached(Instant::now(), at))
             && entry.requested.is_none()
         {
             entry.requested = Some(Cause::Deadline);
@@ -286,6 +290,7 @@ impl Scope {
             let mut running = entry.running.borrow_mut();
             running.pending = None;
             let _ = running.machine.abandon();
+            entry.timing.checkpoint = Some(Instant::now());
             entry.end = Some(if cause == Cause::Deadline {
                 TaskEnd::TimedOut {
                     site: entry.site.clone(),
@@ -360,7 +365,7 @@ impl Scope {
     }
     pub fn join(&mut self, host: &mut Host) -> Result<Join, Refusal> {
         self.host(host)?;
-        if !self.closed {
+        if !self.sealed {
             self.close(host)?;
         }
         self.drive(host)?;
@@ -436,7 +441,7 @@ impl Scope {
                 None => running.machine.next_stop(),
             };
             stops += 1;
-            if deadline.is_some_and(|at| Instant::now() >= at) {
+            if deadline.is_some_and(|at| reached(Instant::now(), at)) {
                 drop(running);
                 host.state.borrow_mut().active_scope = None;
                 self.entries[i].requested = Some(Cause::Deadline);
@@ -486,6 +491,7 @@ impl Scope {
             host.state.borrow_mut().active_scope = None;
             if let Some(end) = end {
                 let fault = matches!(end, TaskEnd::Fault { .. });
+                self.entries[i].timing.checkpoint = Some(Instant::now());
                 self.entries[i].end = Some(end);
                 if fault {
                     self.failures.push(FailureClassification::ExecutionFault {
