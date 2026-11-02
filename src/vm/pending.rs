@@ -640,6 +640,7 @@ fn zero_of(meaning: usize, ctx: &Ctx<'_>) -> Step {
         &selected.bindings,
         Vec::new(),
         ctx.result,
+        (member,selected.row),
     ) {
         Ok(Some(invoke)) => Step::Call(invoke),
         Ok(None) => Step::Fault(Reason::Message("no zero".into())),
@@ -733,7 +734,7 @@ fn member_invoke(
     } else {
         ctx.result
     };
-    supplied_target(ctx, row, &selected.bindings, core::mem::take(&mut args.0), result)
+    supplied_target(ctx, row, &selected.bindings, core::mem::take(&mut args.0), result,(member,selected.row))
 }
 
 /// Builtin declarations retain intrinsic fallbacks, never recursive interception.
@@ -774,11 +775,12 @@ pub(super) fn supplied_target(
     bindings: &[(usize, ir::Type)],
     args: Vec<Value>,
     result: Option<&ir::Type>,
+    location:(usize,usize),
 ) -> Result<Option<Invoke>, Reason> {
     let mut args = crate::value::resource::Values(args);
     match &row.target {
         ir::Implementation::Definition { index, meanings } => {
-            let shape=super::admission::InvocationShape::row(row,bindings,args.0.len(),result,ctx.tables,ctx.work)?;
+            let shape=super::admission::InvocationShape::row(location,row,bindings,args.0.len(),result,ctx.tables,ctx.work)?;
             let mut copied = crate::value::resource::Forest::default();
             for ty in meanings {
                 ctx.work.edges(1)?;

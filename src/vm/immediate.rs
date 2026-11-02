@@ -558,6 +558,7 @@ fn written_read(
         &selected.bindings,
         alloc::vec![text.clone()],
         ctx.result,
+        (member,selected.row),
     )?
     .map(Step::Call))
 }

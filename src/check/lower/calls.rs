@@ -293,20 +293,12 @@ impl Index {
                         },
                     },
                 );
-                let definition = self.store.tables().definitions[index].clone();
-                let meanings = definition
-                    .hidden
-                    .iter()
-                    .map(|hidden| {
-                        let position = definition
-                            .parameters
-                            .iter()
-                            .position(|parameter| parameter == hidden)
-                            .expect("hidden parameter belongs to definition");
-                        self.source_ty(source, &arguments[position])
-                    })
-                    .collect();
-                evidence=self.instantiation(source,ir::InstantiationTarget::Definition(index),&definition.parameters,arguments);
+                let count=self.store.tables().definitions[index].hidden.len();
+                let meanings=(0..count).map(|position| {
+                    let position={let tables=self.store.tables();let definition=&tables.definitions[index];let hidden=definition.hidden[position];definition.parameters.iter().position(|parameter|*parameter==hidden).expect("hidden parameter belongs to definition")};
+                    self.source_ty(source,&arguments[position])
+                }).collect();
+                evidence=self.instantiation(source,ir::InstantiationTarget::Definition(index),arguments);
                 ir::Kind::Definition { index, meanings }
             }
             Selected::Declared { origin, site } => {

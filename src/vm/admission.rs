@@ -838,6 +838,7 @@ impl InvocationShape {
 
 impl InvocationShape {
     pub(super) fn row(
+        location:(usize,usize),
         row:&ir::DispatchRow,
         bindings:&[(usize,Type)],
         arity:usize,
@@ -847,6 +848,8 @@ impl InvocationShape {
     )->Result<Option<Self>,crate::value::Reason> {
         if !work.is_bounded() {return Ok(None);}
         let work=work.independent();
+        let actual=tables.dispatch.get(location.0).and_then(|dispatch|dispatch.rows.get(location.1)).ok_or_else(||crate::value::Reason::Host("invalid selected row locator".into()))?;
+        if !core::ptr::eq(actual,row) {return Err(crate::value::Reason::Host("mismatched selected row locator".into()));}
         let mut selected=&row.ty;
         for _ in 0..arity {
             work.proof(1)?;
@@ -856,7 +859,18 @@ impl InvocationShape {
         let mut result=if let Some(result)=result {
             super::resource::materialize(result,&[],&[],tables,&work,&mut Ok)?
         } else {Forest(alloc::vec![super::resource::substitute_bindings(selected,bindings,tables,&work)?])};
-        Self::selected(row,bindings,arity,result.0.pop().expect("selected result"),tables,&work).map(Some)
+        let mut shape=Self::selected(row,bindings,arity,result.0.pop().expect("selected result"),tables,&work)?;
+        work.proof(u64::try_from(tables.instantiations.len()).map_err(|_|work.overflow())?.saturating_add(1))?;
+        if let Some(record)=tables.instantiations.iter().find(|record|record.row==Some(location)) {
+            let parameters=instantiation_parameters(tables,record,&work)?;
+            work.allocation(2,work.sum(parameters.len(),record.bindings.arguments.0.len())?,parameters.len())?;
+            let mut projected=ir::InstantiationBindings {parameters:parameters.to_vec(),arguments:Forest::default()};
+            for ty in &record.bindings.arguments.0 {
+                projected.arguments.0.push(super::resource::substitute_bindings(ty,bindings,tables,&work)?);
+            }
+            shape.instantiation=Some(ir::Instantiation {node:record.node,target:record.target,row:record.row,bindings:Rc::new(projected)});
+        }
+        Ok(Some(shape))
     }
 }
 
@@ -871,16 +885,8 @@ impl InvocationShape {
     }
 }
 
-fn project_instantiation(
-    machine:&super::Machine,
-    frame:&super::BodyFrame,
-    program:&crate::mir::Program,
-    record:&ir::Instantiation,
-    work:&super::resource::Work,
-)->Result<ir::Instantiation,crate::value::Reason> {
+fn instantiation_parameters<'a>(tables:&'a ir::Tables,record:&ir::Instantiation,work:&super::resource::Work)->Result<&'a [usize],crate::value::Reason> {
     use crate::value::Reason;
-    let work=work.independent();
-    let tables=program.tables.borrow();
     let node=tables.nodes.get(record.node).ok_or_else(||Reason::Host("invalid instantiation node".into()))?;
     let parameters=match (record.target,&node.kind) {
         (ir::InstantiationTarget::Definition(index),ir::Kind::Definition {index:actual,..}) if index==*actual=>&tables.definitions.get(index).ok_or_else(||Reason::Host("invalid instantiation definition".into()))?.parameters,
@@ -891,8 +897,25 @@ fn project_instantiation(
     if parameters.as_slice()!=record.bindings.parameters.as_slice() || parameters.len()!=record.bindings.arguments.0.len() {
         return Err(Reason::Host("invalid source binder correspondence".into()));
     }
+    if let Some((dispatch,row))=record.row {
+        let target=tables.dispatch.get(dispatch).and_then(|dispatch|dispatch.rows.get(row)).map(|row|&row.target).ok_or_else(||Reason::Host("invalid instantiation row".into()))?;
+        if !matches!((record.target,target),(ir::InstantiationTarget::Definition(index),ir::Implementation::Definition {index:actual,..}) if index==*actual) {return Err(Reason::Host("mismatched instantiation row target".into()));}
+    }
+    Ok(parameters)
+}
+
+fn project_instantiation(
+    machine:&super::Machine,
+    frame:&super::BodyFrame,
+    program:&crate::mir::Program,
+    record:&ir::Instantiation,
+    work:&super::resource::Work,
+)->Result<ir::Instantiation,crate::value::Reason> {
+    let work=work.independent();
+    let tables=program.tables.borrow();
+    let parameters=instantiation_parameters(&tables,record,&work)?;
     work.allocation(2,work.sum(parameters.len(),record.bindings.arguments.0.len())?,parameters.len())?;
-    let mut bindings=ir::InstantiationBindings {parameters:parameters.clone(),arguments:Forest::default()};
+    let mut bindings=ir::InstantiationBindings {parameters:parameters.to_vec(),arguments:Forest::default()};
     for argument in &record.bindings.arguments.0 {
         let mut argument=project_frame(machine,frame,program,argument,&work)?;
         bindings.arguments.0.append(&mut argument.0);

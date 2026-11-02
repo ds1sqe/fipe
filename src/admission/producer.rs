@@ -3893,8 +3893,8 @@ mod erased_witness_tests {
     }
 
     #[test]
-    fn explicit_owner_instantiation_survives_a_receiverless_zero_argument_call() {
-        callback_source(5,"type W<T> { unit: () }\nimpl W<a> { probe: () -> Integer = _ => { token: W<a> = W ()\nwith marker token { inspect () } }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W ()\ny: W<String> = W ()\n(x.call, y.call)","(42, 42)",2);
+    fn local_annotation_keeps_its_fresh_phantom_read_distinct_from_owner() {
+        callback_source(10,"type W<T> { unit: () }\nimpl W<a> { probe: () -> Integer = _ => { token: W<a> = W ()\nwith marker token { inspect () } }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W ()\ny: W<String> = W ()\n(x.call, y.call)","(42, 42)",2);
     }
 
     #[test]
@@ -3923,6 +3923,80 @@ mod erased_witness_tests {
         assert_eq!(typed.meaning_arguments[&(span.start,span.end)].as_slice(),arguments.as_slice());
     }
 
+    const WRITTEN_ROW:&str="type Token<T>: Eq { unit: () }\nimpl Token<a>: Eq { eq: Self -> (self: Self) -> Bool = other self => with marker (Token<a> ()) { ignored = inspect ()\nTrue } }\nsame = a b => a == b\nx: Token<Integer> = Token ()\ny: Token<Integer> = Token ()\ns: Token<String> = Token ()\nt: Token<String> = Token ()\n(same x y, same s t)";
+
+    #[test]
+    fn written_generic_row_keeps_original_binders_at_real_callbacks() {
+        callback_source(11,WRITTEN_ROW,"(True, True)",2);
+    }
+
+    fn row_record(code:&Code,label:&str)->ir::Instantiation {
+        let tables=code.catalog.tables.borrow();
+        let record=tables.instantiations.iter().find(|record|record.row.is_some_and(|(member,row)|matches!(&tables.dispatch[member].rows[row].receiver,ir::Type::Meaning {index,..} if tables.meanings[*index].label==label))).expect("original generic row evidence").clone();
+        let (member,row)=record.row.unwrap();
+        let ir::InstantiationTarget::Definition(index)=record.target else {panic!("written row definition")};
+        assert!(matches!(tables.nodes[record.node].kind,ir::Kind::Definition {index:actual,..} if actual==index));
+        assert!(matches!(tables.dispatch[member].rows[row].target,ir::Implementation::Definition {index:actual,..} if actual==index));
+        assert_eq!(record.bindings.parameters,tables.definitions[index].parameters);
+        assert_eq!(record.bindings.parameters.len(),1);
+        let ir::Type::Meaning {arguments,..}=&tables.dispatch[member].rows[row].receiver else {unreachable!()};
+        assert_eq!(record.bindings.arguments.0.as_slice(),arguments.as_slice(),"actual row receiver binder, not a label-based reconstruction");
+        record
+    }
+
+    #[test]
+    fn row_evidence_withdraw_reuse_and_limit_rollback_keep_original_snapshots() {
+        let mut declarations=crate::decl::Declarations::new();
+        declarations.commands("pub inspect: () -> Integer").unwrap();
+        let mut session=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
+        let done=|outcome:Outcome<Result<CheckedReport,crate::admission::PrepareError>>| {let Outcome::Done(Ok(report))=outcome else {panic!("accepted source")};assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());report};
+        let base=done(session.line("identity = x => x\nidentity 7"));
+        let base_code=base.executable().unwrap().clone();
+        assert!(!base_code.0.catalog.tables.borrow().instantiations.is_empty());
+        let old=done(session.line(WRITTEN_ROW));
+        let old_code=old.executable().unwrap().clone();
+        let old_record=row_record(&old_code.0,"Token");
+        let old_ticket=old.accepted().unwrap().clone();
+        session.withdraw(&old_ticket).unwrap().unwrap();
+        assert!(session.source.admission_tables().unwrap().instantiations.iter().all(|record|record.row!=old_record.row));
+        let replacement=WRITTEN_ROW.replace("Token","Other");
+        let new=done(session.line(&replacement));
+        let new_code=new.executable().unwrap().clone();
+        let new_record=row_record(&new_code.0,"Other");
+        assert_eq!(old_record.node,new_record.node,"original numeric node slot reused");
+        assert_eq!(old_record.row,new_record.row,"original numeric row slot reused");
+        let (member,row)=old_record.row.unwrap();
+        assert_ne!(old_code.0.catalog.generations.row(member,row),new_code.0.catalog.generations.row(member,row));
+        assert_ne!(old_code.0.catalog.generations.get(Space::Node,old_record.node),new_code.0.catalog.generations.get(Space::Node,new_record.node));
+        assert!(!Rc::ptr_eq(&old_record.bindings,&new_record.bindings));
+        row_record(&old_code.0,"Token");
+        let before=session.source.admission_tables().unwrap().instantiations.clone();
+        let before_generation=session.owner.published.borrow().next_generation;
+        let ticket=new.accepted().unwrap().clone();
+        let baseline=new_code.preparation_charges().work;
+        let cap=baseline.saturating_mul(2).min(ProducerLimits::default().work);
+        session.limits.work=cap;
+        let length=usize::try_from((cap-baseline)/5).unwrap()+64;
+        let mut refused=String::from("ignored = identity 7\ntext = \"");
+        refused.extend(core::iter::repeat_n('a',length));
+        refused.push('"');
+        assert!(matches!(session.line(&refused),Outcome::Done(Err(crate::admission::PrepareError::LimitExceeded {bound:RunBound::Work}))));
+        assert!(Rc::ptr_eq(session.owner.published.borrow().latest.as_ref().unwrap(),&new_code.0.catalog));
+        assert_eq!(session.owner.published.borrow().next_generation,before_generation);
+        let tables=session.source.admission_tables().unwrap();
+        assert_eq!(tables.instantiations.len(),before.len());
+        for (actual,original) in tables.instantiations.iter().zip(&before) {
+            assert_eq!((actual.node,actual.target,actual.row),(original.node,original.target,original.row));
+            assert!(Rc::ptr_eq(&actual.bindings,&original.bindings));
+        }
+        drop(tables);
+        session.limits=ProducerLimits::default();
+        session.withdraw(&ticket).unwrap().unwrap();
+        row_record(&old_code.0,"Token");
+        row_record(&new_code.0,"Other");
+        assert!(!base_code.0.catalog.tables.borrow().instantiations.is_empty());
+    }
+
     fn callback_source(case:usize,source:&str,expected:&str,roots:usize) {
         let mut declarations=crate::decl::Declarations::new();
         declarations.commands("pub inspect: () -> Integer").unwrap();
@@ -3930,6 +4004,7 @@ mod erased_witness_tests {
         let Outcome::Done(Ok(report))=checked.line(source) else {panic!("source")};
         assert!(report.diagnostics().is_empty(),"{source}: {:?}",report.diagnostics());
         let code=&report.executable().unwrap().0;
+        if case==11 {row_record(code,"Token");}
         let mut original_fuel=None;
         for guarded in [false,true] {
             let mut machine=Machine::new(None);
@@ -3960,9 +4035,14 @@ mod erased_witness_tests {
                                     1=>assert!(named(&ty.0[0],if calls<2 {"Integer"} else {"String"})),
                                     2=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && named(&parts[0],"Integer") && named(&parts[1],"String"))),
                                     3=>assert!(named(&ty.0[0],"Integer")),
-                                    4|5=>assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label==if case==4 {"Token"} else {"W"} && arguments.len()==1 && named(&arguments[0],if calls==0 {"Integer"} else {"String"})),"actual phantom argument: {:?}; records {:?}; frames {:?}",ty.0,
-                                        tables.instantiations.iter().take(24).map(|record|(record.node,record.target,record.bindings.parameters.as_slice(),record.bindings.arguments.0.as_slice())).collect::<Vec<_>>(),
-                                        machine.frames().iter().filter_map(|frame|if let crate::vm::Frame::Body(frame)=frame {Some((frame.body,frame.meanings.as_slice(),code.shapes.iter().find(|shape|shape.source_node==program.bodies[frame.body].node).map(|shape|(shape.owner,shape.parameters.as_slice(),shape.creator,shape.calls.iter().map(|call|(call.block,call.instantiation.as_ref().map(|record|(record.node,record.target)))).collect::<Vec<_>>()))))} else {None}).take(8).collect::<Vec<_>>()),
+                                    4|5|11=>assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label==if case==4 || case==11 {"Token"} else {"W"} && arguments.len()==1 && named(&arguments[0],if calls==0 {"Integer"} else {"String"})),"actual phantom argument: {:?}",ty.0),
+                                    10=>{
+                                        let record=tables.instantiations.iter().find(|record|matches!(record.target,ir::InstantiationTarget::Slot(slot) if tables.slots[slot].name.is_some_and(|(_,span)|source.get(span.start..span.end)==Some("token")))).expect("original token read evidence");
+                                        let [ir::Type::Parameter(fresh)]=record.bindings.arguments.0.as_slice() else {panic!("fresh local instantiation")};
+                                        assert_eq!(record.bindings.parameters.len(),1);
+                                        assert_ne!(*fresh,record.bindings.parameters[0],"local read has a fresh quantified binder");
+                                        assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label=="W" && matches!(arguments.as_slice(),[ir::Type::Parameter(actual)] if actual==fresh)),"retain scoped fresh syntax rather than fabricate owner Integer/String");
+                                    }
                                     6|8|9=>assert!(named(&ty.0[0],"Integer")),
                                     7=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && parts.iter().all(|ty|named(ty,"Integer")))),
                                     _=>unreachable!(),

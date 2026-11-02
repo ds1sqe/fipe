@@ -246,32 +246,19 @@ impl Index {
                     source.resolved.expr(id)
                 {
                     let slot = scope.slots[binding];
-                    let signature = self.store.tables().slots[slot].clone();
-                    let definition = signature.definition;
-                    let arguments = source
-                        .typed
-                        .meaning_arguments
-                        .get(&site)
-                        .map_or(&[][..], Vec::as_slice);
-                    let meanings = signature
-                        .hidden
-                        .iter()
-                        .map(|hidden| {
-                            let index = signature
-                                .parameters
-                                .iter()
-                                .position(|parameter| parameter == hidden)
-                                .expect("hidden parameter");
-                            self.source_ty(source, &arguments[index])
-                        })
-                        .collect();
+                    let (definition,count)={let tables=self.store.tables();let signature=&tables.slots[slot];(signature.definition,signature.hidden.len())};
+                    let arguments=source.typed.meaning_arguments.get(&site).map_or(&[][..],Vec::as_slice);
+                    let meanings=(0..count).map(|position| {
+                        let position={let tables=self.store.tables();let signature=&tables.slots[slot];let hidden=signature.hidden[position];signature.parameters.iter().position(|parameter|*parameter==hidden).expect("hidden parameter")};
+                        self.source_ty(source,&arguments[position])
+                    }).collect();
                     let kind = if let Some(index) = definition {
                         ir::Kind::Definition { index, meanings }
                     } else {
                         ir::Kind::Local { slot, meanings }
                     };
                     let target=definition.map_or(ir::InstantiationTarget::Slot(slot),ir::InstantiationTarget::Definition);
-                    let evidence=self.instantiation(source,target,&signature.parameters,arguments);
+                    let evidence=self.instantiation(source,target,arguments);
                     if let Some(bound) =
                         source.typed.bound.get(&site).filter(|bound| {
                             !bound.defaults.is_empty()

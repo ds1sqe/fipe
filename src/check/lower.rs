@@ -256,24 +256,28 @@ impl Index {
         &mut self,
         source:&Source<'_>,
         target:ir::InstantiationTarget,
-        parameters:&[usize],
         arguments:&[Type],
     ) -> Option<InstantiationEvidence> {
-        if parameters.is_empty() && arguments.is_empty() {return None;}
         let meter=self.instantiation_meter.as_ref().map(Rc::clone)?;
         let capture=(|| {
-            meter.nodes(2)?;
-            meter.edges(parameters.len().checked_add(arguments.len()).and_then(|n|n.checked_add(3)).ok_or(crate::admission::RunBound::Edges)?)?;
-            meter.work(u64::try_from(parameters.len()).map_err(|_|crate::admission::RunBound::Work)?)?;
-            let mut bindings=ir::InstantiationBindings {parameters:parameters.to_vec(),arguments:crate::value::resource::Forest::default()};
+            let parameters={
+                let tables=self.store.tables();
+                let parameters=match target {ir::InstantiationTarget::Definition(index)=>&tables.definitions[index].parameters,ir::InstantiationTarget::Slot(slot)=>&tables.slots[slot].parameters};
+                if parameters.is_empty() && arguments.is_empty() {return Ok(None);}
+                meter.nodes(3)?;
+                meter.edges(parameters.len().checked_add(arguments.len()).ok_or(crate::admission::RunBound::Edges)?)?;
+                meter.work(u64::try_from(parameters.len()).map_err(|_|crate::admission::RunBound::Work)?)?;
+                parameters.clone()
+            };
+            let mut bindings=ir::InstantiationBindings {parameters,arguments:crate::value::resource::Forest::default()};
             for ty in arguments {
                 bindings.arguments.0.push(self.type_input_with(TypeInput {ty,home:&source.home,parameters_home:&source.parameters_home,bindings:&[]},Some(&meter))?);
             }
-            Ok::<_,crate::admission::RunBound>((target,Rc::new(bindings)))
+            Ok::<_,crate::admission::RunBound>(Some((target,Rc::new(bindings))))
         })();
         // A failed proof capture leaves the shared preparation meter exhausted;
         // checked compilation refuses that same bound before running or publishing.
-        match capture {Ok(evidence)=>Some(evidence),Err(bound)=>{meter.refuse(bound);None}}
+        match capture {Ok(evidence)=>evidence,Err(bound)=>{meter.refuse(bound);None}}
     }
 
     fn record_instantiation(&mut self,node:usize,evidence:Option<InstantiationEvidence>) {

@@ -62,6 +62,7 @@ fn written(
         &selected.bindings,
         Vec::new(),
         Some(ty),
+        (member,selected.row),
     )
 }
 
