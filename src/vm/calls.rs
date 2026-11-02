@@ -536,34 +536,11 @@ impl Machine {
         meanings: &mut crate::value::resource::Forest,
         result: &mir::ReceiverResult,
     ) -> Result<(), Reason> {
-        let mut tail =
-            crate::value::resource::Forest(alloc::vec![core::mem::replace(
-                &mut meanings.0[result.meaning],
-                ir::Type::Unit
-            )]);
-        let mut discarded = crate::value::resource::Forest::default();
-        let work = self.resource_work();
-        let projected = (|| {
-            for _ in 0..result.arity {
-                work.pay(2)?;
-                match core::mem::replace(&mut tail.0[0], ir::Type::Unit) {
-                    ir::Type::Function { parameter, result } => {
-                        discarded.0.push(*parameter);
-                        tail.0[0] = *result;
-                    }
-                    other => {
-                        tail.0[0] = other;
-                        return Err(Reason::Host(
-                            "the method callable is not known".into(),
-                        ));
-                    }
-                }
-            }
-            Ok(())
-        })();
+        let work=self.resource_work();
+        let projected=peel_protocol_result(meanings,result,&work);
         self.pay(work.spent())?;
-        projected?;
-        meanings.0[result.meaning] = tail.0.pop().expect("protocol result");
+        let mut tail=projected?;
+        meanings.0[result.meaning]=tail.0.pop().expect("protocol result");
         Ok(())
     }
 
@@ -1079,4 +1056,32 @@ pub(super) fn definition_invoke(
     } else {
         Invoke::Function(value, args, None)
     }
+}
+
+/// Move the stored caller callable to its protocol result without publishing it.
+/// The runtime pays before installing the returned root; graph callers use scratch.
+pub(super) fn peel_protocol_result(
+    meanings:&mut crate::value::resource::Forest,
+    result:&mir::ReceiverResult,
+    work:&super::resource::Work,
+)->Result<crate::value::resource::Forest,Reason> {
+    work.allocation(2,1,0)?;
+    let source=meanings.0.get_mut(result.meaning).ok_or_else(||Reason::Host("missing method callable".into()))?;
+    let mut tail=crate::value::resource::Forest(alloc::vec![core::mem::replace(source,ir::Type::Unit)]);
+    let mut discarded=crate::value::resource::Forest::default();
+    for _ in 0..result.arity {
+        work.pay(2)?;
+        work.edges(1)?;
+        match core::mem::replace(&mut tail.0[0],ir::Type::Unit) {
+            ir::Type::Function {parameter,result}=>{
+                discarded.0.push(*parameter);
+                tail.0[0]=*result;
+            },
+            other=>{
+                tail.0[0]=other;
+                return Err(Reason::Host("the method callable is not known".into()));
+            },
+        }
+    }
+    Ok(tail)
 }

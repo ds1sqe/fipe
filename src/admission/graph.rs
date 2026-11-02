@@ -3,6 +3,12 @@ use super::{Locator, RunError, RunMeter};
 use crate::{ir, value::{resource::Forest, Prelude, Value}};
 use alloc::{rc::Rc, vec::Vec};
 
+/// An instantiated call site; requirements are compared only after graph closure.
+pub(super) struct Call {
+    pub(super) site:(usize,usize),
+    pub(super) shape:crate::vm::admission::InvocationShape,
+}
+
 pub(super) struct CallableRoot<'a> {
     pub(super) value: &'a Value,
     pub(super) expected: Option<Forest>,
@@ -107,6 +113,32 @@ impl<'a> InputRoots<'a> {
             index+=1;
         }
         Ok(())
+    }
+
+    pub(super) fn calls(
+        &self,
+        program:&crate::mir::Program,
+        shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+        references:&[(usize,usize)],
+        meter:Rc<RunMeter>,
+    )->Result<Vec<Call>,RunError> {
+        let mut calls=Vec::new();
+        for root in &self.callables {
+            meter.work(1)?;
+            let Value::Function(closure)=root.value else {unreachable!("collected callable")};
+            let meanings=root.meanings.as_ref().ok_or(RunError::InvalidReference {at:Locator {body:Some(closure.body),..Locator::default()}})?;
+            for &(body,block) in references {
+                meter.work(1)?;
+                if body!=closure.body {continue;}
+                let current=program.bodies.get(body).and_then(|body|body.blocks.get(block)).ok_or(RunError::InvalidReference {at:Locator {body:Some(body),block:Some(block),..Locator::default()}})?;
+                if !matches!(current.terminator,crate::mir::Terminator::Call {..}) {continue;}
+                meter.nodes(1)?;
+                meter.edges(1)?;
+                let shape=crate::vm::admission::call_context(program,shapes,(body,block),&meanings.0,Rc::clone(&meter))?;
+                calls.push(Call {site:(body,block),shape});
+            }
+        }
+        Ok(calls)
     }
 
 }
@@ -225,6 +257,154 @@ mod tests {
         assert!(matches!(roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"matching callable syntax cannot certify a wrong actual capture");
         assert!(roots.callables.iter().all(|root|root.meanings.is_none()));
         assert!(matches!(closure.captures.as_slice(),[Value::Int(7)]),"original surviving closure stays healthy");
+    }
+
+    #[test]
+    fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
+        let mut declarations=crate::decl::Declarations::new();
+        declarations.commands("pub echo: a -> a").unwrap();
+        let module=crate::parse::parse(crate::lex::lex("f = x => echo x\n(f, 7, \"s\")")).unwrap();
+        let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine=Machine::new(None);
+        let mut shapes=Vec::new();
+        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+            shapes.resize_with(program.bodies.len(),||None);
+            for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
+            Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let Outcome::Done(Ok(Value::Tuple(result)))=outcome else {panic!("uninvoked stored generic callback")};
+        let Value::Function(function)=&result[0] else {panic!("source function")};
+        let program=machine.program().unwrap();
+        let tables=program.tables.borrow();
+        let prelude=Prelude::new(&tables);
+        let scalar=|index|ir::Type::Meaning {index,arguments:Vec::new()};
+        let integer=prelude.integer.unwrap();let string=prelude.string.unwrap();
+        let callable=|index|ir::Type::Function {parameter:Box::new(scalar(index)),result:Box::new(scalar(index))};
+        let expected=ir::Type::Tuple(vec![callable(integer),callable(string)]);
+        let input=Value::Tuple(Rc::new(vec![result[0].clone(),result[0].clone()]));
+        let mut roots=InputRoots::collect(&input,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        drop(tables);
+        roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let references=crate::vm::admission::program_references(program,&shapes,&[function.body],Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let fuel=machine.charged();
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));
+        let calls=roots.calls(program,&shapes,&references,Rc::clone(&meter)).unwrap();
+        assert_eq!(calls.len(),2);
+        let mut actual=Vec::new();
+        for call in &calls {
+            let crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(declaration),..}=&program.bodies[call.site.0].blocks[call.site.1].terminator else {panic!("actual original Host call")};
+            assert_eq!(program.tables.borrow().declarations[*declaration].label,"echo");
+            let [ir::Type::Meaning {index,arguments}]=call.shape.parameters() else {panic!("one concrete parameter")};
+            assert!(arguments.is_empty());
+            assert!(matches!(call.shape.result(),ir::Type::Meaning {index:result,arguments} if result==index && arguments.is_empty()));
+            assert!(matches!(call.shape.witnesses(),[ir::Type::Meaning {index:witness,arguments}] if witness==index && arguments.is_empty()));
+            actual.push(*index);
+        }
+        assert!(actual.contains(&integer)&&actual.contains(&string));
+        let used=meter.charges();
+        let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+        assert_eq!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(exact))).unwrap().len(),2);
+        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+            let mut limits=exact;
+            match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
+            assert!(matches!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+        }
+        assert_eq!(machine.charged(),fuel);
+        assert!(function.meanings.is_empty(),"the stored polymorphic Rc retains its original layout");
+    }
+
+    #[test]
+    fn returned_partial_adapters_project_body_results_without_changing_stored_callables() {
+        use crate::embed::{Request,Reply};
+        let mut declarations=crate::decl::Declarations::new();
+        declarations.module("host","pub type M { pub n: Integer }\npub save: a -> ()\nimpl M { op: Integer -> Integer -> (self: Self) -> a }").unwrap();
+        let module=crate::parse::parse(crate::lex::lex("use host\npartial = m => m.op\n[f] = [partial (host.M 7)]\ng = f 3\nhost.save (f,g)\nx: Integer = g 4\nx")).unwrap();
+        let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut fuel=None;
+        for checked in [false,true] {
+            let mut machine=Machine::new(None);
+            let mut shapes=Vec::new();
+            let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|machine,program,mapping| {
+                shapes.resize_with(program.bodies.len(),||None);
+                for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
+                if checked {crate::vm::admission::install_shapes(machine,program,mapping,&compiled.shapes,&RunMeter::new(RunLimits::default()))?;}
+                Ok::<_,crate::admission::PrepareError>(())
+            }).unwrap();
+            let Outcome::Request(Request::Call {declaration,arguments,..})=outcome else {panic!("stored partial save request")};
+            {
+                let program=machine.program().unwrap();
+                assert_eq!(program.tables.borrow().declarations[declaration].label,"save");
+                let [Value::Tuple(parts)]=arguments.as_slice() else {panic!("two actual returned/partial adapters")};
+                for (value,filled) in parts.iter().zip([1,2]) {
+                    let Value::Function(closure)=value else {panic!("adapter")};
+                    assert_eq!(closure.filled.len(),filled);
+                    let result=program.receiver_contexts[closure.body].as_ref().unwrap().protocol_result.as_ref().unwrap();
+                    let mut callable=&closure.meanings[result.meaning];
+                    for _ in 0..result.arity {let ir::Type::Function {result,..}=callable else {panic!("original full caller callable")};callable=result;}
+                    assert!(matches!(callable,ir::Type::Meaning {..}|ir::Type::Session(_)));
+                }
+                if checked {
+                    for value in parts.iter() {
+                        let Value::Function(closure)=value else {unreachable!()};
+                        let meter=Rc::new(RunMeter::new(RunLimits::default()));
+                        crate::vm::admission::closure_context(program,&shapes,closure,None,Rc::clone(&meter)).unwrap();
+                        let used=meter.charges();
+                        let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+                        crate::vm::admission::closure_context(program,&shapes,closure,None,Rc::new(RunMeter::new(exact))).unwrap();
+                        // With no callable specialization, the peel is the last
+                        // allocating step: one less edge refuses its final layer.
+                        assert!(matches!(crate::vm::admission::closure_context(program,&shapes,closure,None,Rc::new(RunMeter::new(RunLimits {edges:exact.edges-1,..exact}))),Err(RunError::LimitExceeded {bound:RunBound::Edges,..})));
+                    }
+                    let (parameters,_,_)=crate::vm::admission::pending_shape(&machine).unwrap();
+                    assert_eq!(parameters.len(),1);
+                    let prelude=Prelude::new(&program.tables.borrow());
+                    let mut roots=InputRoots::collect(&arguments[0],&parameters[0],&program.tables.borrow(),&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+                    let meter=Rc::new(RunMeter::new(RunLimits::default()));
+                    let before=machine.charged();
+                    roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();
+                    let used=meter.charges();
+                    let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+                    for bound in [None,Some(RunBound::Nodes),Some(RunBound::Edges),Some(RunBound::Work)] {
+                        let mut limits=exact;
+                        match bound {Some(RunBound::Nodes)=>limits.nodes-=1,Some(RunBound::Edges)=>limits.edges-=1,Some(RunBound::Work)=>limits.work-=1,_=>()}
+                        let mut trial=InputRoots::collect(&arguments[0],&parameters[0],&program.tables.borrow(),&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+                        let result=trial.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(limits)));
+                        if let Some(bound)=bound {assert!(matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));} else {result.unwrap();}
+                        assert_eq!(machine.charged(),before);
+                    }
+                    assert_eq!(roots.callables.len(),2);
+                    for root in &roots.callables {
+                        let Value::Function(closure)=root.value else {unreachable!()};
+                        let result=program.receiver_contexts[closure.body].as_ref().unwrap().protocol_result.as_ref().unwrap();
+                        assert!(matches!(closure.meanings[result.meaning],ir::Type::Function {..}),"pure body projection never peels the stored callable");
+                        assert!(matches!(&root.meanings.as_ref().unwrap().0[result.meaning],ir::Type::Meaning {index,arguments} if Some(*index)==prelude.integer && arguments.is_empty()),"scratch uses the entered Integer result");
+                    }
+                    let bodies=roots.callables.iter().map(|root|if let Value::Function(closure)=root.value {closure.body}else{unreachable!()}).collect::<Vec<_>>();
+                    let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+                    let calls=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+                    assert_eq!(calls.len(),2);
+                    for call in calls {
+                        assert_eq!(call.shape.parameters().len(),3);
+                        assert!(matches!(call.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.integer));
+                        assert!(matches!(call.shape.witnesses(),[ir::Type::Meaning {index,..}] if Some(*index)==prelude.integer));
+                    }
+                }
+            }
+            let Outcome::Request(Request::Call {declaration,arguments,..})=machine.reply(&compiled.program,Reply::Value(Ok(Value::Unit))) else {panic!("full adapter invocation")};
+            assert_eq!(machine.program().unwrap().tables.borrow().declarations[declaration].label,"op");
+            assert!(matches!(arguments.as_slice(),[Value::Int(3),Value::Int(4),Value::Record(_)]));
+            if checked {
+                let (parameters,result,witnesses)=crate::vm::admission::pending_shape(&machine).unwrap();
+                let prelude=Prelude::new(&machine.program().unwrap().tables.borrow());
+                assert_eq!(parameters.len(),3);
+                assert!(matches!(result,ir::Type::Meaning {index,..} if Some(*index)==prelude.integer));
+                assert!(matches!(witnesses,[ir::Type::Meaning {index,..}] if Some(*index)==prelude.integer));
+            }
+            assert!(matches!(machine.reply(&compiled.program,Reply::Value(Ok(Value::Int(42)))),Outcome::Done(Ok(Value::Int(42)))));
+            if let Some(previous)=fuel {assert_eq!(machine.charged(),previous,"shared peel preserves original runtime fuel");} else {fuel=Some(machine.charged());}
+        }
     }
 
 }

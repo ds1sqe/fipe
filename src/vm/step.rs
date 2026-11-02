@@ -431,7 +431,7 @@ impl Machine {
         let result = self
             .local_type(program, dest)
             .map_err(|reason| Self::fault(program, node, reason))?;
-        let shape = self.invocation_shape(program, &result, &copied.0)
+        let shape = self.invocation_shape(program)
             .map_err(|reason| Self::fault(program, node, reason))?;
         let meanings = core::mem::take(&mut copied.0);
         let back = Return::Into {

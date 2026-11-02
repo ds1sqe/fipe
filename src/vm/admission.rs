@@ -612,7 +612,7 @@ pub(crate) fn evaluate_prepared<E>(
 /// One actual invocation owns its parameter, result and hidden witness syntax.
 /// Parameters precede the result; remaining roots are the selected witnesses.
 #[derive(Debug)]
-pub(super) struct InvocationShape {
+pub(crate) struct InvocationShape {
     types: Forest,
     arity: usize,
     instantiation: Option<ir::Instantiation>,
@@ -625,13 +625,13 @@ impl InvocationShape {
             instantiation: None,
         }
     }
-    pub(super) fn parameters(&self) -> &[Type] {
+    pub(crate) fn parameters(&self) -> &[Type] {
         &self.types.0[..self.arity]
     }
-    pub(super) fn result(&self) -> &Type {
+    pub(crate) fn result(&self) -> &Type {
         &self.types.0[self.arity]
     }
-    pub(super) fn witnesses(&self) -> &[Type] {
+    pub(crate) fn witnesses(&self) -> &[Type] {
         &self.types.0[self.arity + 1..]
     }
     pub(super) fn selected(
@@ -682,8 +682,6 @@ impl super::Machine {
     pub(super) fn invocation_shape(
         &mut self,
         program: &crate::mir::Program,
-        result: &Type,
-        witnesses: &[Type],
     ) -> Result<Option<InvocationShape>, crate::value::Reason> {
         if self.admission_shapes.is_empty() {
             return Ok(None);
@@ -708,42 +706,53 @@ impl super::Machine {
                         "missing invocation creation shape".into(),
                     )
                 })?;
+            invocation_context(program,(frame.body,frame.block),metadata,&work,&mut |ty|project_frame(self,frame,program,ty,&work)).map(Some)
+        })();
+        shape
+    }
+}
+
+fn invocation_context(
+    program:&crate::mir::Program,
+    site:(usize,usize),
+    metadata:&crate::compile::admission::BodyShape,
+    work:&super::resource::Work,
+    project:&mut impl FnMut(&Type)->Result<Forest,crate::value::Reason>,
+)->Result<InvocationShape,crate::value::Reason> {
+    let invalid=||crate::value::Reason::Host("invalid call context".into());
+    let body=program.bodies.get(site.0).ok_or_else(invalid)?;
+    let crate::mir::Terminator::Call {args,meanings:witnesses,dest,..}=&body.blocks.get(site.1).ok_or_else(invalid)?.terminator else {return Err(invalid())};
+    let result=&body.locals.get(*dest).ok_or_else(invalid)?.ty;
             work.pay(u64::try_from(metadata.calls.len()).unwrap_or(u64::MAX))?;
             let parameters = metadata
                 .calls
                 .iter()
-                .find(|call|call.block==frame.block)
+                .find(|call|call.block==site.1)
                 .ok_or_else(|| {
                     crate::value::Reason::Host(
                         "missing invocation formal shapes".into(),
                     )
                 })?;
-            let instantiation=parameters.instantiation.as_ref().map(|record|project_instantiation(self,frame,program,record,&work)).transpose()?;
+            let instantiation=parameters.instantiation.as_ref().map(|record|project_record(record,&program.tables.borrow(),work,project)).transpose()?;
             let parameters=&parameters.parameters;
             let tables = program.tables.borrow();
             let mut types = Forest::default();
             work.nodes(1)?;
-            work.edges(
-                parameters
-                    .0
-                    .len()
-                    .checked_add(1)
-                    .and_then(|n| n.checked_add(witnesses.len()))
-                    .ok_or(crate::value::Reason::Budget)?,
-            )?;
+            work.edges(work.sum(work.sum(parameters.0.len(),1)?,witnesses.len())?)?;
             for ty in &parameters.0 {
-                let mut copied = project_frame(self,frame,program,ty,&work)?;
+                let mut copied = project(ty)?;
                 types.0.append(&mut copied.0);
             }
             let arity = types.0.len();
+            if arity!=args.len() {return Err(invalid());}
             for ty in core::iter::once(result).chain(witnesses) {
-                let mut copied = project_frame(self,frame,program,ty,&work)?;
+                let mut copied = project(ty)?;
                 types.0.append(&mut copied.0);
             }
             if witnesses.is_empty() {
                 if let Some(requirements) = &program.host_contracts {
                     let operations =
-                        requirements.body_operations(frame.body).unwrap_or(&[]);
+                        requirements.body_operations(site.0).unwrap_or(&[]);
                     let mut selected = None;
                     // The actual source call precedes its selected-row prototype;
                     // receiver adapters retain that row's original source use.
@@ -751,8 +760,8 @@ impl super::Machine {
                         for operation in operations {
                             work.pay(1)?;
                             let bindings = match &operation.operation {
-                                crate::admission::Operation::Call { block } if priority == 0 && *block == frame.block => Some(&[][..]),
-                                crate::admission::Operation::SelectedRow { block, bindings, .. } if priority == 1 && *block == frame.block => Some(bindings.as_slice()),
+                                crate::admission::Operation::Call { block } if priority == 0 && *block == site.1 => Some(&[][..]),
+                                crate::admission::Operation::SelectedRow { block, bindings, .. } if priority == 1 && *block == site.1 => Some(bindings.as_slice()),
                                 crate::admission::Operation::ReceiverAdapter { .. } if priority == 2 => Some(&[][..]),
                                 crate::admission::Operation::Source { .. } | crate::admission::Operation::Call { .. } | crate::admission::Operation::SelectedRow { .. } | crate::admission::Operation::DynamicRow { .. } | crate::admission::Operation::WalkedRow { .. } | crate::admission::Operation::ReceiverAdapter { .. } => None,
                             };
@@ -778,16 +787,35 @@ impl super::Machine {
                                     ty, bindings, &tables, &work
                                 )?
                             ]);
-                            let mut copied = project_frame(self,frame,program,&bound.0[0],&work)?;
+                            let mut copied = project(&bound.0[0])?;
                             types.0.append(&mut copied.0);
                         }
                     }
                 }
             }
-            Ok(Some(InvocationShape { types, arity, instantiation }))
-        })();
-        shape
-    }
+            Ok(InvocationShape { types, arity, instantiation })
+}
+
+/// Project the original call terminator with the same machinery as the VM's
+/// pending request; the supplied witnesses describe an entered body context.
+pub(crate) fn call_context(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    site:(usize,usize),
+    meanings:&[Type],
+    meter:Rc<RunMeter>,
+)->Result<InvocationShape,crate::admission::RunError> {
+    use crate::{admission::{Locator,RunError},value::Reason};
+    let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        let invalid=||Reason::Host("invalid call context".into());
+        let body=program.bodies.get(site.0).ok_or_else(invalid)?;
+        let metadata=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
+        let tables=program.tables.borrow();
+        invocation_context(program,site,metadata,&work,&mut |ty|project_context(ty,body,metadata,meanings,&tables,&work))
+    })();
+    result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
 
 pub(crate) fn pending_shape(
@@ -1022,6 +1050,10 @@ fn closure_meanings(
             meanings.0.push(Type::Parameter(*parameter));
         }
     }
+    if let Some(result)=program.receiver_contexts.get(closure.body).and_then(Option::as_ref).and_then(|context|context.protocol_result.as_ref()) {
+        let mut projected=super::calls::peel_protocol_result(&mut meanings,result,work)?;
+        meanings.0[result.meaning]=projected.0.pop().expect("protocol result");
+    }
     if let Some(expected)=expected {
         specialize_meanings(body,shape,&mut meanings,expected,closure.filled.len(),&tables,work)?;
     }
@@ -1190,12 +1222,21 @@ fn project_instantiation(
     work:&super::resource::Work,
 )->Result<ir::Instantiation,crate::value::Reason> {
     let work=work.independent();
-    let tables=program.tables.borrow();
-    let parameters=instantiation_parameters(&tables,record,&work)?;
+    project_record(record,&program.tables.borrow(),&work,&mut |ty|project_frame(machine,frame,program,ty,&work))
+
+}
+
+fn project_record(
+    record:&ir::Instantiation,
+    tables:&ir::Tables,
+    work:&super::resource::Work,
+    project:&mut impl FnMut(&Type)->Result<Forest,crate::value::Reason>,
+)->Result<ir::Instantiation,crate::value::Reason> {
+    let parameters=instantiation_parameters(tables,record,work)?;
     work.allocation(2,work.sum(parameters.len(),record.bindings.arguments.0.len())?,parameters.len())?;
     let mut bindings=ir::InstantiationBindings {parameters:parameters.to_vec(),arguments:Forest::default()};
     for argument in &record.bindings.arguments.0 {
-        let mut argument=project_frame(machine,frame,program,argument,&work)?;
+        let mut argument=project(argument)?;
         bindings.arguments.0.append(&mut argument.0);
     }
     Ok(ir::Instantiation {node:record.node,target:record.target,row:record.row,bindings:Rc::new(bindings)})
@@ -1580,4 +1621,63 @@ mod code_reference_tests {
         crate::compile::admission::drain_program(&mut program);
     }
 
+}
+
+#[cfg(test)]
+mod call_context_tests {
+    use super::*;
+    use crate::{admission::RunLimits,embed::{Outcome,Request,Reply},value::Value};
+    use alloc::vec::Vec;
+
+    #[test]
+    fn genuine_nested_call_projects_parameters_result_and_witnesses_once() {
+        let mut declarations=crate::decl::Declarations::new();
+        declarations.commands("pub echo: a -> a").unwrap();
+        let module=crate::parse::parse(crate::lex::lex("outer = x => { y => echo (x,y) }\n(outer 7) \"s\"")).unwrap();
+        let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine=super::super::Machine::new(None);
+        let outcome=evaluate_prepared(&mut machine,&compiled.program,|machine,program,mapping| {
+            install_shapes(machine,program,mapping,&compiled.shapes,&RunMeter::new(RunLimits::default()))
+        }).unwrap();
+        let Outcome::Request(Request::Call {arguments,..})=outcome else {panic!("real nested echo")};
+        assert!(matches!(arguments.as_slice(),[Value::Tuple(parts)] if matches!(parts.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s")));
+        let program=machine.joined();
+        let frame=machine.frames.iter().rev().find_map(|frame|if let super::super::Frame::Body(frame)=frame {Some(frame)} else {None}).unwrap();
+        let site=(frame.body,frame.block);
+        let shape=machine.admission_shapes[frame.body].as_ref().unwrap();
+        let tables=program.tables.borrow();
+        let prelude=crate::value::Prelude::new(&tables);
+        let integer=prelude.integer.unwrap();let string=prelude.string.unwrap();
+        let pair=|ty:&Type|assert!(matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Meaning {index:a,arguments:x},Type::Meaning {index:b,arguments:y}] if *a==integer && *b==string && x.is_empty() && y.is_empty())));
+        let fuel=machine.charged();
+        let projected=call_context(&program,&machine.admission_shapes,site,&frame.meanings,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert_eq!(projected.parameters().len(),1);pair(&projected.parameters()[0]);pair(projected.result());
+        assert_eq!(projected.witnesses().len(),1);pair(&projected.witnesses()[0]);
+        let (parameters,result,witnesses)=pending_shape(&machine).unwrap();
+        assert_eq!(parameters.len(),1);pair(&parameters[0]);pair(result);assert_eq!(witnesses.len(),1);pair(&witnesses[0]);
+        // Mechanical alias stress uses the genuine body's two original IDs;
+        // it does not alter the live frame or manufacture a source inference.
+        let body=&program.bodies[frame.body];
+        assert!(body.hidden.is_empty());
+        let Type::Parameter(a)=shape.captures.0[0] else {panic!("original capture binder")};
+        let Type::Parameter(b)=body.locals[1].ty else {panic!("original argument binder")};
+        assert_ne!(a,b);assert_eq!(shape.parameters.len(),2);
+        let mut aliases=Forest::default();
+        for parameter in &shape.parameters {
+            aliases.0.push(if *parameter==a {Type::Parameter(b)} else {assert_eq!(*parameter,b);Type::Meaning {index:integer,arguments:Vec::new()}});
+        }
+        let alias=call_context(&program,&machine.admission_shapes,site,&aliases.0,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let once=|ty:&Type|assert!(matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Parameter(first),Type::Meaning {index,..}] if *first==b && *index==integer)));
+        once(&alias.parameters()[0]);once(alias.result());once(&alias.witnesses()[0]);
+        assert_eq!(machine.charged(),fuel);
+        drop(tables);
+        let reply=arguments[0].clone();
+        let Outcome::Done(Ok(Value::Tuple(done)))=machine.reply(&program,Reply::Value(Ok(reply.clone()))) else {panic!("nested result")};
+        assert!(matches!(done.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s"));
+        let mut legacy=super::super::Machine::new(None);
+        assert!(matches!(legacy.run(&compiled.program),Outcome::Request(Request::Call {..})));
+        assert!(matches!(legacy.reply(&compiled.program,Reply::Value(Ok(reply))),Outcome::Done(Ok(Value::Tuple(_)))));
+        assert_eq!(machine.charged(),legacy.charged(),"metadata projection preserves original runtime fuel");
+    }
 }
