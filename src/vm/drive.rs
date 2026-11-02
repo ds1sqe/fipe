@@ -74,6 +74,7 @@ impl Machine {
                     )
                 };
                 let Value::Tuple(values) = value else {
+                    crate::value::resource::Values::drain(value);
                     return Err(invalid());
                 };
                 let mut values = crate::value::resource::Values(
@@ -178,6 +179,7 @@ impl Machine {
         pending: Pending,
         start: Start,
     ) -> Result<Flow, Fault> {
+        NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,start.node,reason))?;
         self.frames.push(Frame::Native(NativeFrame {
             node: start.node,
             pending,

@@ -45,6 +45,7 @@ impl Machine {
             After::Enter(entry),
             witnesses,
         )?;
+        NativeFrame::reserve(&self.resource_work().independent())?;
         self.frames.push(Frame::Native(NativeFrame {
             node,
             pending: Pending::Predicate(run),
@@ -143,9 +144,11 @@ impl Machine {
         let work = self.resource_work();
         let run = Run::guarded(job, value, &program.tables.borrow(), &work);
         self.pay(work.spent())?;
+        let run = run?;
+        NativeFrame::reserve(&self.resource_work().independent())?;
         self.frames.push(Frame::Native(NativeFrame {
             node,
-            pending: Pending::Predicate(run?),
+            pending: Pending::Predicate(run),
             back: Return::Resume,
             result: None,
         }));

@@ -236,6 +236,7 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
+        let mut args=crate::value::resource::Values(args);
         let natives = self.natives();
         // A declared row of a host's namespace is a host call.
         let Some(native) = natives
@@ -243,9 +244,9 @@ impl Machine {
             .map_err(|reason| Self::fault(program, node, reason))?
         else {
             let shape = shape.expect("a host call has an actual result");
-            return self.host_shaped(program, op, args, shape, back, node);
+            return self.host_shaped(program, op, core::mem::take(&mut args.0), shape, back, node);
         };
-        self.pay_native(native, &args)
+        self.pay_native(native, &args.0)
             .map_err(|reason| Self::fault(program, node, reason))?;
         let work = self.resource_work();
         let step = {
@@ -263,10 +264,9 @@ impl Machine {
                 shape: shape.as_ref(),
                 work: &work,
             };
-            natives.call(op, args, &ctx)
+            natives.call(op, core::mem::take(&mut args.0), &ctx)
         };
-        self.pay(work.spent())
-            .map_err(|reason| Self::fault(program, node, reason))?;
+        self.pay(work.spent()).map_err(|reason|Self::fault(program,node,reason))?;
         match step {
             Ok(Step::Done(value)) => self.deliver(program, value, back),
             Ok(Step::Start(pending)) => {
@@ -765,15 +765,16 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         closure: &Rc<Closure>,
-        mut args: Vec<Value>,
+        args: Vec<Value>,
         mut meanings: crate::value::resource::Forest,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        self.prepay_partial_slots(closure, args.len())
+        let mut args=crate::value::resource::Values(args);
+        self.prepay_partial_slots(closure, args.0.len())
             .map_err(|reason| Self::fault(program, node, reason))?;
-        let mut filled = closure.filled.clone();
-        filled.append(&mut args);
+        let mut filled = crate::value::resource::Values(closure.filled.clone());
+        filled.0.append(&mut args.0);
         if let Some(context) = program
             .receiver_contexts
             .get(closure.body)
@@ -783,13 +784,13 @@ impl Machine {
                 closure.guards.iter().any(|guard| {
                     guard.entry == entry
                         && guard.spot >= closure.filled.len()
-                        && guard.spot < filled.len()
+                        && guard.spot < filled.0.len()
                 })
             }) && !self.admit_receiver_only(
                 program,
                 context,
                 &meanings.0,
-                &mut filled,
+                &mut filled.0,
                 node,
             )? {
                 return self.deliver(program, self.prelude().bool(false), back);
@@ -815,7 +816,7 @@ impl Machine {
             .guard_jobs(closure, |guard| {
                 (input == Some(guard.entry)
                     && guard.spot >= closure.filled.len()
-                    && guard.spot < filled.len())
+                    && guard.spot < filled.0.len())
                 .then_some(guard.spot)
             })
             .map_err(|reason| Self::fault(program, node, reason))?;
@@ -823,7 +824,7 @@ impl Machine {
             body: closure.body,
             captures: closure.captures.clone(),
             meanings: core::mem::take(&mut meanings.0),
-            filled,
+            filled: core::mem::take(&mut filled.0),
             guards,
         }));
         if !guarded.is_empty() {
@@ -832,6 +833,7 @@ impl Machine {
             };
             let pending = super::pending::Arguments::partial(partial, guarded)
                 .map_err(|reason| Self::fault(program, node, reason))?;
+            super::frames::NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,node,reason))?;
             self.frames.push(Frame::Native(super::frames::NativeFrame {
                 node,
                 pending: Pending::Arguments(pending),
@@ -850,10 +852,11 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         function: &Value,
-        mut args: Vec<Value>,
+        args: Vec<Value>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
+        let mut args=crate::value::resource::Values(args);
         let Value::Function(closure) = function else {
             unreachable!("a function value, not {function:?}")
         };
@@ -863,17 +866,17 @@ impl Machine {
             program,
             closure,
             node,
-            args.len() < remaining && !closure.guards.is_empty(),
+            args.0.len() < remaining && !closure.guards.is_empty(),
         )?;
-        if args.len() < remaining {
+        if args.0.len() < remaining {
             return self
-                .partial_call(program, closure, args, meanings, back, node);
+                .partial_call(program, closure, core::mem::take(&mut args.0), meanings, back, node);
         }
         let work = self.resource_work().independent();
         BodyFrame::reserve(program, closure.body, &work)
             .map_err(|reason| Self::fault(program, node, reason))?;
         for count in [
-            args.len() - remaining,
+            args.0.len() - remaining,
             closure.filled.len(),
             arity,
             closure.captures.len(),
@@ -886,9 +889,9 @@ impl Machine {
                 })
                 .map_err(|reason| Self::fault(program, node, reason))?;
         }
-        let rest = args.split_off(remaining);
-        let mut spots = closure.filled.clone();
-        spots.append(&mut args);
+        let mut rest = crate::value::resource::Values(args.0.split_off(remaining));
+        let mut spots = crate::value::resource::Values(closure.filled.clone());
+        spots.0.append(&mut args.0);
         if let Some(context) = program
             .receiver_contexts
             .get(closure.body)
@@ -898,7 +901,7 @@ impl Machine {
                 program,
                 context,
                 &mut meanings,
-                &mut spots,
+                &mut spots.0,
                 back,
                 node,
             )? {
@@ -912,13 +915,14 @@ impl Machine {
                 (guard.spot >= arity).then(|| guard.spot - arity)
             })
             .map_err(|reason| Self::fault(program, node, reason))?;
-        let back = if rest.is_empty() && beyond.is_empty() {
+        let back = if rest.0.is_empty() && beyond.is_empty() {
             back
         } else {
+            super::frames::NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,node,reason))?;
             self.frames.push(Frame::Native(super::frames::NativeFrame {
                 node,
                 pending: Pending::Apply {
-                    rest: (!rest.is_empty()).then_some(rest),
+                    rest: (!rest.0.is_empty()).then(|| core::mem::take(&mut rest.0)),
                     guards: beyond,
                 },
                 back,
@@ -935,26 +939,29 @@ impl Machine {
             .guard_jobs(closure, |guard| {
                 ((input != Some(guard.entry)
                     || guard.spot >= closure.filled.len())
-                    && guard.spot < spots.len())
+                    && guard.spot < spots.0.len())
                 .then_some(guard.spot)
             })
             .map_err(|reason| Self::fault(program, node, reason))?;
         if !guarded.is_empty() {
-            work.edges(spots.len())
+            work.edges(spots.0.len())
                 .and_then(|()| {
                     work.proof(
-                        u64::try_from(spots.len())
+                        u64::try_from(spots.0.len())
                             .map_err(|_| Reason::Budget)?,
                     )
                 })
                 .map_err(|reason| Self::fault(program, node, reason))?;
         }
+        if !guarded.is_empty() {
+            super::frames::NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,node,reason))?;
+        }
         let pending = (!guarded.is_empty())
-            .then(|| super::pending::Arguments::new(spots.clone(), guarded));
+            .then(|| super::pending::Arguments::new(spots.0.clone(), guarded));
         let frame = BodyFrame::new(
             program,
             closure.body,
-            spots,
+            core::mem::take(&mut spots.0),
             closure.captures.clone(),
             core::mem::take(&mut meanings.0),
             back,

@@ -94,7 +94,17 @@ impl Sort {
         returned: Option<Value>,
     ) -> Step {
         let count = self.items.len();
+        if let Err(reason)=ctx.work.allocation(0,0,1) {
+            if let Some(value)=returned {crate::value::resource::Values::drain(value);}
+            return Step::Fault(reason);
+        }
         if self.keys.len() < count {
+            if self.keys.len()+usize::from(returned.is_some()) < count {
+                if let Err(reason)=ctx.work.allocation(1,1,2) {
+                    if let Some(value)=returned {crate::value::resource::Values::drain(value);}
+                    return Step::Fault(reason);
+                }
+            }
             if let Some(key) = returned {
                 self.keys.push(key);
             }
@@ -111,6 +121,7 @@ impl Sort {
         }
         let member = ctx.natives.members.cmp;
         while self.width < count {
+            if let Err(reason)=ctx.work.proof(1) {return Step::Fault(reason);}
             if self.k == self.end {
                 self.open(self.end);
                 continue;
@@ -118,8 +129,10 @@ impl Sort {
             if self.i < self.mid && self.j < self.end {
                 let right = &self.keys[self.order[self.j]];
                 let left = &self.keys[self.order[self.i]];
-                if plain(member, right, left) {
-                    let ordering = structural::cmp(right, left);
+                if plain(member, right, left) && (!ctx.work.is_bounded() || (super::step::leaf(right) && super::step::leaf(left))) {
+                    let ordering = if ctx.work.is_bounded() {
+                        match super::immediate::order_leaf(right,left,ctx) { Ok(ordering)=>ordering, Err(reason)=>return Step::Fault(reason) }
+                    } else { structural::cmp(right,left) };
                     self.decide(ordering);
                     continue;
                 }
@@ -127,6 +140,7 @@ impl Sort {
                     Ok(ty) => ty,
                     Err(reason) => return Step::Fault(reason),
                 };
+                if let Err(reason)=ctx.work.allocation(2,1,2) {return Step::Fault(reason);}
                 return walk(
                     Walk::cmp(right.clone(), left.clone()).with_type(projected),
                 );
@@ -140,6 +154,7 @@ impl Sort {
             *from += 1;
             self.k += 1;
         }
+        if let Err(reason)=ctx.work.allocation(1,count,count) {return Step::Fault(reason);}
         let sorted = self
             .order
             .iter()
@@ -225,27 +240,37 @@ impl Count {
         }
         let member = ctx.natives.members.eq;
         loop {
+            if let Err(reason)=ctx.work.proof(1) {return Step::Fault(reason);}
             let Some(item) = self.current.clone() else {
                 if self.index == self.items.len() {
+                    if ctx.work.is_bounded() {
+                        let count=self.distinct.len();
+                        let allocation=ctx.work.sum(count,1).and_then(|nodes|ctx.work.product(count,3).and_then(|edges|ctx.work.allocation(nodes,edges,count)));
+                        if let Err(reason)=allocation {return Step::Fault(reason);}
+                    }
                     let counts = core::mem::take(&mut self.distinct)
                         .into_iter()
                         .map(|(item, n)| ctx.prelude.count(item, n))
                         .collect();
                     return Step::Done(Value::seq(counts));
                 }
+                if let Err(reason)=ctx.work.allocation(0,1,1) {return Step::Fault(reason);}
                 self.current = Some(self.items[self.index].clone());
                 self.index += 1;
                 self.probe = 0;
                 continue;
             };
             if self.probe == self.distinct.len() {
+                if let Err(reason)=ctx.work.allocation(1,1,2) {return Step::Fault(reason);}
                 self.distinct.push((item, 1));
                 self.current = None;
                 continue;
             }
             let known = &self.distinct[self.probe].0;
-            if plain(member, &item, known) {
-                let equal = structural::eq(&item, known);
+            if plain(member, &item, known) && (!ctx.work.is_bounded() || (super::step::leaf(&item) && super::step::leaf(known))) {
+                let equal = if ctx.work.is_bounded() {
+                    match super::immediate::equal_leaf(&item,known,ctx) { Ok(equal)=>equal, Err(reason)=>return Step::Fault(reason) }
+                } else { structural::eq(&item,known) };
                 self.answer(equal);
                 continue;
             }
@@ -253,6 +278,7 @@ impl Count {
                 Ok(ty) => ty,
                 Err(reason) => return Step::Fault(reason),
             };
+            if let Err(reason)=ctx.work.allocation(2,1,2) {return Step::Fault(reason);}
             return walk(Walk::eq(item, known.clone()).with_type(projected));
         }
     }

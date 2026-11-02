@@ -73,8 +73,16 @@ impl Work {
         }
         Reason::Budget
     }
-    pub(super) fn reserve(&self, nodes: usize, edges: usize, work: u64) -> Result<(), Reason> {
+    pub(super) fn sum(&self, left: usize, right: usize) -> Result<usize, Reason> {
+        left.checked_add(right).ok_or_else(|| self.overflow())
+    }
+    pub(super) fn product(&self, left: usize, right: usize) -> Result<usize, Reason> {
+        left.checked_mul(right).ok_or_else(|| self.overflow())
+    }
+    /// Allocation slots and copies contribute work as in nodes/edges.
+    pub(super) fn allocation(&self, nodes: usize, edges: usize, work: usize) -> Result<(), Reason> {
         if let Some(meter) = &self.admission {
+            let work = u64::try_from(self.sum(self.sum(nodes, edges)?, work)?).map_err(|_| self.overflow())?;
             meter.reserve(crate::admission::Charges { nodes, edges, work, members: 0 }).map_err(|_| Reason::Budget)?;
         }
         Ok(())

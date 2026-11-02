@@ -37,6 +37,7 @@ impl GuardJobs {
         work: &super::resource::Work,
         mut select: impl FnMut(&crate::value::Guard) -> Option<usize>,
     ) -> Result<Self, Reason> {
+        work.allocation(1,owner.guards.len(),0)?;
         work.pay(u64::try_from(owner.guards.len()).unwrap_or(u64::MAX))?;
         let mut indices = Vec::new();
         for (index, guard) in owner.guards.iter().enumerate() {
@@ -138,27 +139,30 @@ impl Arguments {
         })
     }
 
-    fn step(&mut self, returned: Option<Value>) -> Step {
-        let returned = returned.or_else(|| self.completed.take());
+    fn step(&mut self, ctx:&Ctx<'_>, returned:&mut crate::value::resource::Values) -> Step {
+        if returned.0.is_empty() && self.completed.is_some() {
+            if let Err(reason)=ctx.work.allocation(1,1,1) {return Step::Fault(reason);}
+            returned.0.push(self.completed.take().expect("completed fallback"));
+        }
         if let Some((spot, function)) = self.waiting.take() {
-            let Some(value) = returned else {
+            if returned.0.is_empty() {
                 return Step::Fault(Reason::Host(
                     "missing argument completion".into(),
                 ));
-            };
+            }
             if function {
                 let Some(current) = self.values.get_mut(spot) else {
                     return Step::Fault(Reason::Host(
                         "missing guarded argument".into(),
                     ));
                 };
-                *current = value;
-            } else if !matches!(value, Value::Unit) {
+                crate::value::resource::Values::drain(core::mem::replace(current,returned.take(0)));
+            } else if !matches!(returned.0[0], Value::Unit) {
                 return Step::Fault(Reason::Host(
                     "invalid predicate completion".into(),
                 ));
             }
-        } else if returned.is_some() {
+        } else if !returned.0.is_empty() {
             return Step::Fault(Reason::Host(
                 "unexpected argument completion".into(),
             ));
@@ -206,11 +210,13 @@ impl Pending {
         value: Value,
     ) -> Result<(), Reason> {
         let Self::Arguments(arguments) = self else {
+            crate::value::resource::Values::drain(value);
             return Err(Reason::Host("missing argument sequence".into()));
         };
         if !matches!(arguments.waiting, Some((_, true)))
             || arguments.completed.is_some()
         {
+            crate::value::resource::Values::drain(value);
             return Err(Reason::Host(
                 "unexpected function argument completion".into(),
             ));
@@ -398,24 +404,43 @@ impl Pending {
         ctx: &Ctx<'_>,
         returned: Option<Value>,
     ) -> Step {
+        let mut returned = match returned {
+            Some(value) => {
+                if let Err(reason) = ctx.work.allocation(1,1,1) {
+                    crate::value::resource::Values::drain(value);
+                    return Step::Fault(reason);
+                }
+                crate::value::resource::Values(alloc::vec![value])
+            }
+            None => crate::value::resource::Values::default(),
+        };
+        if let Err(reason) = ctx.work.allocation(1,0,1) { return Step::Fault(reason); }
         match self {
             Self::Apply { rest, guards } => {
-                apply_step(rest, guards, ctx, returned)
+                apply_step(rest, guards, ctx, returned.0.pop())
             }
-            Self::Once(call) => match (call.take(), returned) {
+            Self::Once(call) => match (call.take(), returned.0.pop()) {
                 (Some(invoke), None) => Step::Call(invoke),
                 (None, Some(value)) => Step::Done(value),
                 _ => unreachable!("a once calls once"),
             },
-            Self::Then(call) => match (call.take(), returned) {
+            Self::Then(call) => {
+                if call.is_some() {
+                    if let Err(reason)=ctx.work.allocation(1,1,1) {return Step::Fault(reason);}
+                }
+                match (call.take(), returned.0.pop()) {
                 (Some((function, payload)), None) => {
                     Step::Call(Invoke::Function(function, alloc::vec![payload]))
                 }
                 (None, Some(value)) => Step::Done(value),
                 _ => unreachable!("a then calls once"),
+                }
             },
             Self::Map(map) => {
-                if let Some(value) = returned {
+                if map.index < map.items.len() {
+                    if let Err(reason)=ctx.work.allocation(1,1,2) {return Step::Fault(reason);}
+                }
+                if let Some(value) = returned.0.pop() {
                     map.out.push(value);
                 }
                 if map.index < map.items.len() {
@@ -439,8 +464,14 @@ impl Pending {
                 })
             }
             Self::Fold(fold) => {
-                if let Some(value) = returned {
-                    fold.acc = value;
+                if !returned.0.is_empty() {
+                    if let Err(reason)=ctx.work.allocation(1,1,1) {return Step::Fault(reason);}
+                }
+                if fold.index < fold.items.len() {
+                    if let Err(reason)=ctx.work.allocation(1,2,3) {return Step::Fault(reason);}
+                }
+                if let Some(value) = returned.0.pop() {
+                    crate::value::resource::Values::drain(core::mem::replace(&mut fold.acc,value));
                 }
                 if fold.index < fold.items.len() {
                     let item = fold.items[fold.index].clone();
@@ -453,7 +484,10 @@ impl Pending {
                 Step::Done(core::mem::replace(&mut fold.acc, Value::Unit))
             }
             Self::Filter(filter) => {
-                if let Some(value) = returned {
+                if filter.index < filter.items.len() {
+                    if let Err(reason)=ctx.work.allocation(1,1,3) {return Step::Fault(reason);}
+                }
+                if let Some(value) = returned.0.pop() {
                     let kept = filter.current.take().expect("the tested item");
                     if ctx.prelude.is_true(&value) {
                         filter.out.push(kept);
@@ -470,12 +504,12 @@ impl Pending {
                 }
                 Step::Done(Value::seq(core::mem::take(&mut filter.out)))
             }
-            Self::Sum(sum) => sum.step(ctx, returned),
-            Self::Walk(walk) => walk.step(ctx, returned),
-            Self::Predicate(run) => run.step(ctx, returned),
-            Self::Arguments(arguments) => arguments.step(returned),
-            Self::Sort(sort) => sort.step(ctx, returned),
-            Self::Count(count) => count.step(ctx, returned),
+            Self::Sum(sum) => sum.step(ctx, returned.0.pop()),
+            Self::Walk(walk) => walk.step(ctx, returned.0.pop()),
+            Self::Predicate(run) => run.step(ctx, returned.0.pop()),
+            Self::Arguments(arguments) => arguments.step(ctx,&mut returned),
+            Self::Sort(sort) => sort.step(ctx, returned.0.pop()),
+            Self::Count(count) => count.step(ctx, returned.0.pop()),
         }
     }
 }
@@ -555,27 +589,27 @@ impl Sum {
             };
         }
         while self.index < self.items.len() {
+            if let Err(reason) = ctx.work.allocation(0,1,1) { return Step::Fault(reason); }
+            if let Some(acc) = &self.acc {
+                if super::step::leaf(acc) {
+                    if let Err(reason) = super::immediate::arithmetic(super::natives::Native::Add,acc,&self.items[self.index],ctx) { return Step::Fault(reason); }
+                }
+                if let Err(reason) = ctx.work.allocation(2,3,3) { return Step::Fault(reason); }
+            }
             let item = self.items[self.index].clone();
             self.index += 1;
-            let Some(acc) = self.acc.take() else {
-                self.acc = Some(item);
-                continue;
-            };
-            if is_float(&acc) {
-                match float::add(&acc, &item) {
-                    Ok(value) => self.acc = Some(value),
-                    Err(reason) => return Step::Fault(reason),
+            let Some(acc) = self.acc.take() else { self.acc=Some(item); continue; };
+            let mut pair=crate::value::resource::Values(alloc::vec![acc,item]);
+            if is_float(&pair.0[0]) {
+                match float::add(&pair.0[0],&pair.0[1]) {
+                    Ok(value)=>self.acc=Some(value),
+                    Err(reason)=>return Step::Fault(reason),
                 }
-            } else if super::step::leaf(&acc) {
-                self.acc = Some(arith::add(&acc, &item));
+            } else if super::step::leaf(&pair.0[0]) {
+                self.acc=Some(arith::add(&pair.0[0],&pair.0[1]));
             } else {
-                return member_call(
-                    ctx,
-                    ctx.natives.members.add,
-                    &acc,
-                    alloc::vec![item],
-                    ctx.result,
-                );
+                let item=pair.take(1);
+                return member_call(ctx,ctx.natives.members.add,&pair.0[0],alloc::vec![item],ctx.result);
             }
         }
         Step::Done(self.acc.take().expect("a sum"))
@@ -639,9 +673,10 @@ fn member_invoke(
     ctx: &Ctx<'_>,
     member: Option<usize>,
     receiver: &Value,
-    mut args: Vec<Value>,
+    args: Vec<Value>,
     ty: Option<&ir::Type>,
 ) -> Result<Option<Invoke>, Reason> {
+    let mut args = crate::value::resource::Values(args);
     let Some(member) = member else {
         return Ok(None);
     };
@@ -657,12 +692,13 @@ fn member_invoke(
         return Ok(None);
     };
     let row = &ctx.tables.dispatch[member].rows[selected.row];
-    let spot = row.receiver_spot.unwrap_or(0).min(args.len());
-    args.insert(spot, receiver.clone());
+    let spot = row.receiver_spot.unwrap_or(0).min(args.0.len());
+    ctx.work.allocation(1,1,1)?;
+    args.0.insert(spot, receiver.clone());
     let eq = Some(member) == ctx.natives.members.eq;
     let cmp = Some(member) == ctx.natives.members.cmp;
     if !super::dispatch::unpack(
-        &mut args,
+        &mut args.0,
         spot,
         row,
         &selected.bindings,
@@ -701,7 +737,7 @@ fn member_invoke(
     } else {
         ctx.result
     };
-    supplied_target(ctx, row, &selected.bindings, args, result)
+    supplied_target(ctx, row, &selected.bindings, core::mem::take(&mut args.0), result)
 }
 
 /// Builtin declarations retain intrinsic fallbacks, never recursive interception.
@@ -743,10 +779,12 @@ pub(super) fn supplied_target(
     args: Vec<Value>,
     result: Option<&ir::Type>,
 ) -> Result<Option<Invoke>, Reason> {
+    let mut args = crate::value::resource::Values(args);
     match &row.target {
         ir::Implementation::Definition { index, meanings } => {
             let mut copied = crate::value::resource::Forest::default();
             for ty in meanings {
+                ctx.work.edges(1)?;
                 copied.0.push(super::resource::substitute_bindings(
                     ty, bindings, ctx.tables, ctx.work,
                 )?);
@@ -755,7 +793,7 @@ pub(super) fn supplied_target(
                 ctx.program,
                 ctx.globals,
                 *index,
-                args,
+                core::mem::take(&mut args.0),
                 core::mem::take(&mut copied.0),
             )))
         }
@@ -776,7 +814,7 @@ pub(super) fn supplied_target(
                 super::admission::InvocationShape::selected(
                     row,
                     bindings,
-                    args.len(),
+                    args.0.len(),
                     result,
                     ctx.tables,
                     &ctx.work.independent(),
@@ -786,7 +824,7 @@ pub(super) fn supplied_target(
             };
             Ok(Some(Invoke::Declared {
                 declaration: *op,
-                args,
+                args: core::mem::take(&mut args.0),
                 shape,
             }))
         }

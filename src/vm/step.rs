@@ -354,6 +354,8 @@ impl Machine {
                 witnesses,
             )
             .map_err(|reason| Self::fault(program, node, reason))?;
+        NativeFrame::reserve(&self.resource_work().independent())
+            .map_err(|reason| Self::fault(program,node,reason))?;
         self.frames.push(Frame::Native(NativeFrame {
             node,
             pending: Pending::Predicate(run),

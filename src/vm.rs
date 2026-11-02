@@ -740,6 +740,7 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
+        let mut arguments=crate::value::resource::Values(arguments);
         let work = self.resource_work();
         let expected = resource::Frozen::capture(
             shape.result(),
@@ -751,6 +752,8 @@ impl Machine {
             .map_err(|reason| Self::fault(program, node, reason))?;
         let expected =
             expected.map_err(|reason| Self::fault(program, node, reason))?;
+        work.allocation(1,self.environment.len(),self.environment.len())
+            .map_err(|reason|Self::fault(program,node,reason))?;
         self.waiting = Some(Owed {
             back,
             expected,
@@ -760,7 +763,7 @@ impl Machine {
         });
         Ok(Flow::Request(Request::Call {
             declaration,
-            arguments,
+            arguments:core::mem::take(&mut arguments.0),
             environment: self.environment.clone(),
         }))
     }

@@ -168,13 +168,14 @@ impl Machine {
             let Value::Tuple(values) = tuple else {
                 unreachable!("admitted binding tuple")
             };
-            let values = Rc::try_unwrap(values).map_err(|_| {
+            let mut values = crate::value::resource::Values(Rc::try_unwrap(values).map_err(|_| {
                 Reason::Host("shared admitted binding tuple".into())
-            })?;
+            })?);
+            NativeFrame::reserve(&self.resource_work().independent())?;
             self.frames.push(Frame::Native(NativeFrame {
                 node,
                 pending: Pending::Arguments(super::pending::Arguments::new(
-                    values, guards,
+                    core::mem::take(&mut values.0), guards,
                 )),
                 back: Return::Into {
                     dest,
@@ -321,13 +322,13 @@ impl Machine {
         op: usize,
         args: &[mir::Operand],
     ) -> Result<Value, Reason> {
-        let args = self.operands(program, args)?;
+        let mut args = crate::value::resource::Values(self.operands(program, args)?);
         let result = crate::value::resource::Forest(alloc::vec![
             self.local_type(program, dest)?
         ]);
         let natives = self.natives();
         let native = natives.required(op, &program.tables.borrow())?;
-        self.pay_native(native, &args)?;
+        self.pay_native(native, &args.0)?;
         let prelude = self.prelude();
         let tables = program.tables.borrow();
         let work = self.resource_work();
@@ -341,7 +342,7 @@ impl Machine {
             shape: None,
             work: &work,
         };
-        let step = natives.call(op, args, &ctx);
+        let step = natives.call(op, core::mem::take(&mut args.0), &ctx);
         drop(tables);
         self.pay(work.spent())?;
         match step? {
@@ -399,6 +400,7 @@ impl Machine {
                     super::predicates::After::Convert(mode),
                     witnesses,
                 )?;
+                NativeFrame::reserve(&self.resource_work().independent())?;
                 self.frames.push(Frame::Native(NativeFrame {
                     node,
                     pending: Pending::Predicate(run),
