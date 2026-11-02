@@ -292,6 +292,7 @@ impl Builder<'_, '_> {
         callable: &mut crate::value::resource::Forest,
         arguments: &mut Arguments,
         from: usize,
+        parameters: &mut crate::value::resource::Forest,
         node: usize,
     ) -> super::Lowered<Option<Callee>> {
         Ok({
@@ -361,6 +362,10 @@ impl Builder<'_, '_> {
                 node,
             )?;
             arguments.args[..=from].rotate_right(1);
+            if !parameters.0.is_empty() {
+                self.lowering.charge(0,0,u64::try_from(from.checked_add(1).ok_or(RunBound::Work)?).map_err(|_| RunBound::Work)?)?;
+                parameters.0[..=from].rotate_right(1);
+            }
             Some(Callee::Value(Operand::Local(function)))
         })
     }
@@ -372,13 +377,18 @@ impl Builder<'_, '_> {
         witness: &Type,
         arguments: &mut Arguments,
         dest: usize,
+        parameters: &mut crate::value::resource::Forest,
         node: usize,
     ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
         Ok({
             Some(match &row.target {
                 ir::Implementation::Field(index) => {
-                    let value =
-                        arguments.args.remove(row.receiver_spot.unwrap_or(0));
+                    let receiver=row.receiver_spot.unwrap_or(0);
+                    let value = arguments.args.remove(receiver);
+                    if !parameters.0.is_empty() {
+                        self.lowering.charge(0,0,u64::try_from(parameters.0.len()-receiver).map_err(|_| RunBound::Work)?)?;
+                        drop(crate::value::resource::Forest(alloc::vec![parameters.0.remove(receiver)]));
+                    }
                     if arguments.args.is_empty() {
                         self.assign(dest, Rvalue::Field(value, *index), node)?;
                         return Ok(None);
@@ -428,6 +438,10 @@ impl Builder<'_, '_> {
         node: usize,
     ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
         Ok({
+            let meter=self.lowering.admission_meter.as_ref().map(Rc::clone);
+            let mut parameters=if let Some(meter)=&meter {
+                self.copy_call_parameters(&arguments.args,signature.0.first(),meter)?
+            } else {crate::value::resource::Forest::default()};
             let source_receiver = if matches!(by, ir::Receiver::Value(_)) {
                 arguments.receiver.map(|receiver| {
                     let mut positions =
@@ -513,6 +527,7 @@ impl Builder<'_, '_> {
                         )
                     }
                 };
+                if let Some(meter)=&meter { self.record_call_parameters(parameters,None,meter)?; }
                 return Ok(Some((
                     Callee::Dispatch { member, witness },
                     core::mem::take(&mut callable.0),
@@ -538,25 +553,38 @@ impl Builder<'_, '_> {
                     &mut callable,
                     arguments,
                     from,
+                    &mut parameters,
                     node,
                 )? {
+                    if let Some(meter)=&meter { self.record_call_parameters(parameters,None,meter)?; }
                     return Ok(Some((callee, Vec::new())));
                 }
                 let to = row.receiver_spot.expect("a value row has a receiver");
                 if from < to {
                     arguments.args[from..=to].rotate_left(1);
+                    if !parameters.0.is_empty() {
+                        self.lowering.charge(0,0,u64::try_from(to-from+1).map_err(|_| RunBound::Work)?)?;
+                        parameters.0[from..=to].rotate_left(1);
+                    }
                 } else {
                     arguments.args[to..=from].rotate_right(1);
+                    if !parameters.0.is_empty() {
+                        self.lowering.charge(0,0,u64::try_from(from-to+1).map_err(|_| RunBound::Work)?)?;
+                        parameters.0[to..=from].rotate_right(1);
+                    }
                 }
             }
-            self.selected_target(
+            let result=self.selected_target(
                 row,
                 &selected.bindings,
                 &witness.0[0],
                 arguments,
                 dest,
+                &mut parameters,
                 node,
-            )?
+            )?;
+            if result.is_some() { if let Some(meter)=&meter {self.record_call_parameters(parameters,None,meter)?;} }
+            result
         })
     }
 }

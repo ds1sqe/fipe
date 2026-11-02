@@ -345,12 +345,21 @@ impl super::builder::Builder<'_, '_> {
         {
             return Ok(());
         }
-        let parameters = {
+        let prototype=source.map(|node| &self.tables().nodes[node].ty);
+        let parameters=self.copy_call_parameters(args,prototype,&meter)?;
+        self.record_call_parameters(parameters,source,&meter)
+    }
+
+    pub(super) fn copy_call_parameters(
+        &self,
+        args:&[mir::Operand],
+        mut prototype:Option<&ir::Type>,
+        meter:&Rc<RunMeter>,
+    )->super::Lowered<Forest> {
+        Ok({
             meter.nodes(1)?;
             meter.edges(args.len().checked_add(1).ok_or(RunBound::Edges)?)?;
             let mut parameters = Forest::default();
-            let mut prototype =
-                source.map(|node| &self.tables().nodes[node].ty);
             for operand in args {
                 let ty = if let Some(ty) = prototype {
                     let ir::Type::Function { parameter, result } = ty else {
@@ -369,7 +378,7 @@ impl super::builder::Builder<'_, '_> {
                                 }
                             }
                         }
-                        mir::Operand::Global(_) | mir::Operand::Const(_) | mir::Operand::Hidden(_) => unreachable!("an untyped synthetic operand needs its original callable: body_node={} span={:?} block={} operand={:?} callee={:?}",self.node,self.tables().nodes[self.node].span,self.current,operand,core::mem::discriminant(_callee)),
+                        mir::Operand::Global(_) | mir::Operand::Const(_) | mir::Operand::Hidden(_) => unreachable!("an untyped synthetic operand needs its original callable"),
                     }
                 };
                 let mut copied =
@@ -377,7 +386,15 @@ impl super::builder::Builder<'_, '_> {
                 parameters.0.append(&mut copied.0);
             }
             parameters
-        };
+        })
+    }
+
+    pub(super) fn record_call_parameters(
+        &mut self,
+        parameters:Forest,
+        source:Option<usize>,
+        meter:&Rc<RunMeter>,
+    )->super::Lowered<()> {
         let instantiation=if let Some(source)=source {
             meter.work(u64::try_from(self.tables().instantiations.len()).unwrap_or(u64::MAX).saturating_add(1))?;
             self.tables().instantiations.iter().find(|record|record.node==source).map(|record|record.clone())

@@ -1766,9 +1766,8 @@ mod instantiation_scope_tests {
 
     #[test]
     fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel() {
-        let module=crate::parse::parse(crate::lex::lex("type W<A,B> { unit: () }\nimpl W<a,b> { probe: () -> Integer = _ => { x: W<a,b> = W ()\ny: W<c,c> = W ()\n0 }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer,String> = W ()\nx.call")).unwrap();
-        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
-        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let executable=crate::admission::producer::Executable::check_source("type W<A,B> { unit: () }\nimpl W<a,b> { probe: () -> Integer = _ => { x: W<a,b> = W ()\ny: W<c,c> = W ()\n0 }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer,String> = W ()\nx.call",crate::decl::Declarations::new(),Vec::new(),crate::check::Options::default(),crate::admission::Limits::default(),crate::admission::ProducerLimits::default()).unwrap();
+        let compiled=&executable.0;
         let tables=compiled.program.tables.borrow();
         let definition=tables.definitions.iter().position(|definition|definition.label=="probe").unwrap();
         let body_index=compiled.shapes.iter().position(|shape|shape.owner==Some(ir::InstantiationTarget::Definition(definition))).unwrap();
