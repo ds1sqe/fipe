@@ -153,7 +153,7 @@ impl<'a> InputRoots<'a> {
                     meter.nodes(1)?;
                     trace.insert(target,Rc::new(meanings),None,&meter)?;
                 } else if let crate::mir::Callee::Value(operand)=callee {
-                    for value in borrowed_values(program,body,(block,current.statements.len()),*operand,origin,references,&meter)? {
+                    for value in borrowed_values(program,body,(block,current.statements.len()),*operand,&[],origin,references,&meter)? {
                         let Value::Function(closure)=value else {return Err(RunError::InvalidInputReference {at:Locator {body:Some(body),block:Some(block),..Locator::default()}})};
                         let expected=crate::vm::admission::invocation_callable(&shape,&program.tables.borrow(),Rc::clone(&meter))?;
                         let prelude=Prelude::new(&program.tables.borrow());
@@ -194,6 +194,7 @@ fn borrowed_values<'a>(
     body_index:usize,
     site:(usize,usize),
     operand:crate::mir::Operand,
+    fields:&[usize],
     origin:Option<&'a Value>,
     references:&[(usize,usize)],
     meter:&Rc<RunMeter>,
@@ -207,7 +208,7 @@ fn borrowed_values<'a>(
         meter.work(u64::try_from(fields.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
         pending.push(OperandUse {block,before,operand,fields:fields.to_vec()});Ok(())
     };
-    push(&mut pending,site.0,site.1,operand,&[])?;
+    push(&mut pending,site.0,site.1,operand,fields)?;
     'walk: while let Some(mut item)=pending.pop() {
         meter.work(1)?;
         let mut known=false;
@@ -788,18 +789,32 @@ mod tests {
         let mut bodies=vec![wrapper.body];bodies.extend(callbacks.iter().map(|closure|closure.body));
         let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         assert!(body.blocks.iter().any(|block|block.statements.iter().any(|statement|matches!(statement,crate::mir::Statement::Assign(_,crate::mir::Rvalue::Field(..))))));
-        let returns=body.blocks.iter().enumerate().filter(|(_,block)|matches!(block.terminator,crate::mir::Terminator::Return)).map(|(index,block)|(index,block.statements.len())).collect::<Vec<_>>();
-        assert!(!returns.is_empty());let fuel=machine.charged();let strong=Rc::strong_count(wrapper);
-        for site in returns {
-            let meter=Rc::new(RunMeter::new(RunLimits::default()));
-            let values=borrowed_values(program,wrapper.body,site,crate::mir::Operand::Local(0),Some(value),&references,&meter).unwrap();
-            assert!(!values.is_empty(),"Just/Nothing discovery: fixture={roots_count} body={} site={site:?} refs={references:?} blocks={:?}",wrapper.body,body.blocks.iter().enumerate().map(|(block,current)|(block,current.statements.iter().filter_map(|statement|if let crate::mir::Statement::Assign(local,value)=statement {Some((*local,core::mem::discriminant(value),match value {crate::mir::Rvalue::Use(operand)|crate::mir::Rvalue::Field(operand,_)=>Some(*operand),_=>None},match value {crate::mir::Rvalue::Field(_,field)=>Some(*field),_=>None}))}else{None}).collect::<Vec<_>>(),core::mem::discriminant(&current.terminator),match current.terminator {crate::mir::Terminator::Call {dest,target,..}=>Some((dest,target)),_=>None})).collect::<Vec<_>>());
+        let projection=body.blocks.iter().enumerate().find_map(|(block,current)|current.statements.iter().enumerate().find_map(|(statement,operation)| {
+            let crate::mir::Statement::Assign(_,crate::mir::Rvalue::Admit {values,..})=operation else {return None};
+            let crate::mir::Operand::Local(local)=values[1] else {return None};
+            matches!(&body.locals[local].ty,ir::Type::Meaning {index,..} if program.tables.borrow().meanings[*index].label=="Maybe").then_some(((block,statement),values[1]))
+        })).expect("original pattern-call supply has typed Maybe provenance");
+        let (site,operand)=projection;
+        let fuel=machine.charged();let strong=Rc::strong_count(wrapper);
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));
+        let values=borrowed_values(program,wrapper.body,site,operand,&[0],Some(value),&references,&meter).unwrap();
+        let boxed=wrapper.captures.iter().find_map(|value|if let Value::Record(record)=value {Some(record)}else{None});
+        if boxed.is_some_and(|record|record.fields.is_empty()) {assert!(values.is_empty(),"Nothing contributes no field source and is not an invalid reference");}
+        else {
+            assert!(!values.is_empty(),"Just constructor projects its actual captured callback");
             assert!(values.iter().all(|value|matches!(value,Value::Function(actual) if callbacks.iter().any(|callback|Rc::ptr_eq(actual,callback)))));
+        }
             let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-            borrowed_values(program,wrapper.body,site,crate::mir::Operand::Local(0),Some(value),&references,&Rc::new(RunMeter::new(exact))).unwrap();
+            borrowed_values(program,wrapper.body,site,operand,&[0],Some(value),&references,&Rc::new(RunMeter::new(exact))).unwrap();
             for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
                 let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                assert!(matches!(borrowed_values(program,wrapper.body,site,crate::mir::Operand::Local(0),Some(value),&references,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+                assert!(matches!(borrowed_values(program,wrapper.body,site,operand,&[0],Some(value),&references,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            }
+        // The original Return-local query crosses a real Call.dest. Its full
+        // result edge remains a separate requirement, not a borrowed alias.
+        for (block,current) in body.blocks.iter().enumerate() {
+            if matches!(current.terminator,crate::mir::Terminator::Return) {
+                assert!(borrowed_values(program,wrapper.body,(block,current.statements.len()),crate::mir::Operand::Local(0),&[],Some(value),&references,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap().is_empty());
             }
         }
         if roots_count==1 {
@@ -826,7 +841,7 @@ mod tests {
                     _=>unreachable!(),
                 }
                 let before=graph.bodies[wrapper.body].blocks[1].statements.len();
-                let sources=borrowed_values(&graph,wrapper.body,(1,before),Operand::Local(1),Some(&filled),&reachable,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+                let sources=borrowed_values(&graph,wrapper.body,(1,before),Operand::Local(1),&[],Some(&filled),&reachable,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
                 if boundary==0 {assert!(matches!(sources.as_slice(),[Value::Int(7)]),"last Assign replaces the initial filled source");}
                 else {assert!(sources.is_empty(),"guard/call definitions and unreachable predecessors cannot resurrect a stale filled source: {boundary}");}
             }
@@ -834,6 +849,37 @@ mod tests {
         assert_eq!(Rc::strong_count(wrapper),strong);assert_eq!(machine.charged(),fuel);
         }
         }
+    }
+
+    #[test]
+    fn created_admitted_returned_callables_reach_their_actual_host_context() {
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+        let module=crate::parse::parse(crate::lex::lex("make = callback => { flag => { v = if flag { Just callback } else { Nothing }\nselected = v | { Just f => f, Nothing => callback }\nn: Integer = 7\nselected n } }\n(make (x => echo x), 7, \"s\")")).unwrap();
+        let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine=Machine::new(None);let mut shapes=Vec::new();
+        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+            shapes.resize_with(program.bodies.len(),||None);
+            for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
+            Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let Outcome::Done(Ok(Value::Tuple(result)))=outcome else {panic!("original higher-order source")};
+        let Value::Function(wrapper)=&result[0] else {panic!("actual source wrapper")};
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);
+        let integer=prelude.integer.unwrap();
+        let expected=ir::Type::Function {parameter:Box::new(ir::Type::Meaning {index:prelude.bool.unwrap(),arguments:Vec::new()}),result:Box::new(ir::Type::Meaning {index:integer,arguments:Vec::new()})};
+        let mut roots=InputRoots::collect(&result[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
+        let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        roots.callables.truncate(1);
+        let fuel=machine.charged();let trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let host=trace.calls.iter().find(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(_),..})).expect("created/admitted/returned Value path reaches actual callback Host");
+        assert_ne!(host.site.0,wrapper.body);
+        assert!(matches!(host.shape.parameters(),[ir::Type::Meaning {index,..}] if *index==integer));
+        assert!(matches!(host.shape.result(),ir::Type::Meaning {index,..} if *index==integer));
+        assert!(matches!(host.shape.witnesses(),[ir::Type::Meaning {index,..}] if *index==integer));
+        assert_eq!(machine.charged(),fuel);
     }
 
 }
