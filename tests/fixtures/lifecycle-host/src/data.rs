@@ -1697,7 +1697,7 @@ mod tests {
         abort: &AtomicBool,
         census: Arc<Mutex<Census>>,
     ) -> std::result::Result<(), String> {
-        let (index,n,negative,injection)=settings;
+        let (index, n, negative, injection) = settings;
         let _exit = Exit(census.clone());
         let mut c = Context::default();
         let mut h = Host::default();
@@ -1847,8 +1847,12 @@ mod tests {
                 .name(format!("checked-data-{index}"))
                 .spawn(move || {
                     let result = worker_body(
-                        (index,n,negative,injection), attachment, commands,
-                        &reports, &abort, count,
+                        (index, n, negative, injection),
+                        attachment,
+                        commands,
+                        &reports,
+                        &abort,
+                        count,
                     );
                     if let Err(e) = &result {
                         let _ = reports.send(Report::Failed(e.clone()));
@@ -1907,7 +1911,9 @@ mod tests {
                     }
                     *slot = value;
                 }
-                if injection == Injection::ParentPanic { panic!("injected parent panic before store release"); }
+                if injection == Injection::ParentPanic {
+                    panic!("injected parent panic before store release");
+                }
                 if injection == Injection::Parent {
                     return Err(
                         "injected parent failure before store release".into()
@@ -2062,11 +2068,22 @@ mod tests {
     #[test]
     fn one_round_and_overflow_configuration_are_checked_before_spawn() {
         successful_cohort(1, false, false);
-        let p=SharedRecord::new([0,7],DataLimits::default()).unwrap();
-        let census=Arc::new(Mutex::new(Census::default()));
-        assert!(cohort(&p,usize::MAX,false,false,Injection::None,census.clone()).is_err());
-        assert!(cohort(&p,0,false,false,Injection::None,census.clone()).is_err());
-        assert_eq!(census.lock().unwrap().started,0);assert_eq!(p.status().unwrap().lifetime_attachments(),0);assert_eq!(physical(&p).1,[0,7]);
+        let p = SharedRecord::new([0, 7], DataLimits::default()).unwrap();
+        let census = Arc::new(Mutex::new(Census::default()));
+        assert!(cohort(
+            &p,
+            usize::MAX,
+            false,
+            false,
+            Injection::None,
+            census.clone()
+        )
+        .is_err());
+        assert!(cohort(&p, 0, false, false, Injection::None, census.clone())
+            .is_err());
+        assert_eq!(census.lock().unwrap().started, 0);
+        assert_eq!(p.status().unwrap().lifetime_attachments(), 0);
+        assert_eq!(physical(&p).1, [0, 7]);
     }
     #[test]
     fn every_injected_coordination_failure_aborts_wakes_and_joins_all_started_workers(
@@ -2563,8 +2580,26 @@ mod tests {
 
     #[test]
     fn parent_panic_before_store_unwinds_guard_and_joins_every_worker() {
-        let p=SharedRecord::new([0,7],DataLimits::default()).unwrap();let book=p.0.book.clone();let census=Arc::new(Mutex::new(Census::default()));
-        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||cohort(&p,3,true,false,Injection::ParentPanic,census.clone())));
-        assert!(result.is_err());let count=census.lock().unwrap();assert_eq!((count.started,count.exited,count.joined),(10,10,10));println!("parent panic rescued all native={count:?}");drop(count);drop(p);assert_eq!(Ledger::accounting(&book).live(Dimension::Backings),0);
+        let p = SharedRecord::new([0, 7], DataLimits::default()).unwrap();
+        let book = p.0.book.clone();
+        let census = Arc::new(Mutex::new(Census::default()));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cohort(
+                    &p,
+                    3,
+                    true,
+                    false,
+                    Injection::ParentPanic,
+                    census.clone(),
+                )
+            }));
+        assert!(result.is_err());
+        let count = census.lock().unwrap();
+        assert_eq!((count.started, count.exited, count.joined), (10, 10, 10));
+        println!("parent panic rescued all native={count:?}");
+        drop(count);
+        drop(p);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::Backings), 0);
     }
 }
