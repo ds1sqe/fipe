@@ -22,7 +22,10 @@ pub(super) fn merge(
     merge_with_map(merged, program).0
 }
 
-pub(super) fn merge_with_map(merged: &mut Option<Rc<Program>>, program: &Program) -> (bool, Vec<Option<usize>>) {
+pub(super) fn merge_with_map(
+    merged: &mut Option<Rc<Program>>,
+    program: &Program,
+) -> (bool, Vec<Option<usize>>) {
     let fresh = merged
         .as_ref()
         .is_none_or(|kept| !Rc::ptr_eq(&kept.tables, &program.tables));

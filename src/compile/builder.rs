@@ -439,7 +439,9 @@ impl<'l, 'a> Builder<'l, 'a> {
             call_parameters,
             ..
         } = self;
-        if let Some(shape) = &mut shape { shape.calls = call_parameters; }
+        if let Some(shape) = &mut shape {
+            shape.calls = call_parameters;
+        }
         let blocks = blocks
             .into_iter()
             .map(|open| {

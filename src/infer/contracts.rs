@@ -174,8 +174,13 @@ impl<'a> Infer<'a> {
                 self.lower(&scope, claim, &mut vars);
             }
         }
-        if source.member.origin == Origin::Prelude && source.member.owner.is_none() && matches!(source.member.name.as_str(), "to" | "try") {
-            if let Some(index) = vars.names.iter().position(|(name, _)| name == "b") {
+        if source.member.origin == Origin::Prelude
+            && source.member.owner.is_none()
+            && matches!(source.member.name.as_str(), "to" | "try")
+        {
+            if let Some(index) =
+                vars.names.iter().position(|(name, _)| name == "b")
+            {
                 let target = vars.names.remove(index);
                 vars.names.insert(0, target);
             }
@@ -197,17 +202,29 @@ impl<'a> Infer<'a> {
 
     /// Map the original declaration's binder names to this signature's actual
     /// values before `finish_callee` discards names and retains impl aliases.
-    pub(super) fn declared_source_arguments(&self, source: &SourceContract, vars: &Vars) -> Option<Vec<Type>> {
+    pub(super) fn declared_source_arguments(
+        &self,
+        source: &SourceContract,
+        vars: &Vars,
+    ) -> Option<Vec<Type>> {
         let cache = self.file_cache.documentation_fork();
         let mut query = self.contract_query(&cache);
         query.state.subst = crate::types::Subst::default();
         let (binders, _) = query.source_binders(source);
-        if !query.state.errors.is_empty() { return None; }
+        if !query.state.errors.is_empty() {
+            return None;
+        }
         let mut actual = alloc::vec![None; source.scheme.variables.len()];
         for (name, ordinal) in binders {
-            let value = &vars.names.iter().find(|(candidate, _)| *candidate == name)?.1;
+            let value = &vars
+                .names
+                .iter()
+                .find(|(candidate, _)| *candidate == name)?
+                .1;
             let place = actual.get_mut(ordinal.0 as usize)?;
-            if place.is_none() { *place = Some(value.clone()); }
+            if place.is_none() {
+                *place = Some(value.clone());
+            }
         }
         actual.into_iter().collect()
     }

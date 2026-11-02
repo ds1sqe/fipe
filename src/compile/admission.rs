@@ -140,17 +140,29 @@ pub(crate) fn compile(
     finish(program, &mut lowering)
 }
 
-pub(super) fn finish(program: mir::Program, lowering: &mut Lowering<'_>) -> Result<Compiled, RunBound> {
-    if let Some(bound) = lowering.admission_error { return Err(bound); }
+pub(super) fn finish(
+    program: mir::Program,
+    lowering: &mut Lowering<'_>,
+) -> Result<Compiled, RunBound> {
+    if let Some(bound) = lowering.admission_error {
+        return Err(bound);
+    }
     let mut shapes = Vec::new();
     if let Some(recorded) = lowering.admission_shapes.take() {
-        let meter = lowering.admission_meter.as_ref().expect("checked collector meter");
+        let meter = lowering
+            .admission_meter
+            .as_ref()
+            .expect("checked collector meter");
         meter.edges(recorded.len())?;
         for (index, shape) in recorded.into_iter().enumerate() {
             meter.nodes(1)?;
             let body = &program.bodies[index];
             meter.work(u64::try_from(body.blocks.len()).unwrap_or(u64::MAX))?;
-            for block in &body.blocks { meter.work(u64::try_from(block.statements.len()).unwrap_or(u64::MAX))?; }
+            for block in &body.blocks {
+                meter.work(
+                    u64::try_from(block.statements.len()).unwrap_or(u64::MAX),
+                )?;
+            }
             let mut shape = shape.expect("every reserved body completed");
             shape.complete(body, program.receiver_contexts[index].as_ref());
             shapes.push(Rc::new(shape));
@@ -163,7 +175,12 @@ pub(crate) enum EvaluationError {
     Unavailable(super::Unavailable),
     Limit(RunBound),
 }
-pub(crate) fn evaluation(unit: &ir::Unit, node: usize, contexts: &[usize], meter: Rc<RunMeter>) -> Result<Compiled, EvaluationError> {
+pub(crate) fn evaluation(
+    unit: &ir::Unit,
+    node: usize,
+    contexts: &[usize],
+    meter: Rc<RunMeter>,
+) -> Result<Compiled, EvaluationError> {
     super::lower_evaluation(unit, node, contexts, Some(meter))
 }
 
@@ -202,20 +219,46 @@ mod tests {
 
 impl super::builder::Builder<'_, '_> {
     /// Retain the source-typed formal places before MIR operands erase them.
-    pub(super) fn record_actual_call(&mut self, callee: &mir::Callee, args: &[mir::Operand], source: Option<usize>) {
-        if !matches!(callee, mir::Callee::Native(_) | mir::Callee::Host(_)) { return; }
-        let Some(meter) = self.lowering.admission_meter.as_ref().map(Rc::clone) else { return; };
-        if self.lowering.admission_error.is_some() { return; }
-        if let Err(bound) = meter.work(u64::try_from(self.call_parameters.len()).unwrap_or(u64::MAX)) { self.lowering.admission_error = Some(bound); return; }
-        if self.call_parameters.iter().any(|(block, _)| *block == self.current) { return; }
+    pub(super) fn record_actual_call(
+        &mut self,
+        callee: &mir::Callee,
+        args: &[mir::Operand],
+        source: Option<usize>,
+    ) {
+        if !matches!(callee, mir::Callee::Native(_) | mir::Callee::Host(_)) {
+            return;
+        }
+        let Some(meter) = self.lowering.admission_meter.as_ref().map(Rc::clone)
+        else {
+            return;
+        };
+        if self.lowering.admission_error.is_some() {
+            return;
+        }
+        if let Err(bound) = meter
+            .work(u64::try_from(self.call_parameters.len()).unwrap_or(u64::MAX))
+        {
+            self.lowering.admission_error = Some(bound);
+            return;
+        }
+        if self
+            .call_parameters
+            .iter()
+            .any(|(block, _)| *block == self.current)
+        {
+            return;
+        }
         let copied = (|| {
             meter.nodes(1)?;
             meter.edges(args.len().checked_add(1).ok_or(RunBound::Edges)?)?;
             let mut parameters = Forest::default();
-            let mut prototype = source.map(|node| &self.tables().nodes[node].ty);
+            let mut prototype =
+                source.map(|node| &self.tables().nodes[node].ty);
             for operand in args {
                 let ty = if let Some(ty) = prototype {
-                    let ir::Type::Function { parameter, result } = ty else { unreachable!("source callable has every emitted formal") };
+                    let ir::Type::Function { parameter, result } = ty else {
+                        unreachable!("source callable has every emitted formal")
+                    };
                     prototype = Some(result);
                     parameter.as_ref()
                 } else {
@@ -232,12 +275,18 @@ impl super::builder::Builder<'_, '_> {
                         mir::Operand::Global(_) | mir::Operand::Const(_) | mir::Operand::Hidden(_) => unreachable!("an untyped synthetic operand needs its original callable"),
                     }
                 };
-                let mut copied = crate::vm::admission::copy_type(ty, Rc::clone(&meter))?;
+                let mut copied =
+                    crate::vm::admission::copy_type(ty, Rc::clone(&meter))?;
                 parameters.0.append(&mut copied.0);
             }
             Ok::<_, RunBound>(parameters)
         })();
-        match copied { Ok(parameters) => self.call_parameters.push((self.current, parameters)), Err(bound) => self.lowering.admission_error = Some(bound) }
+        match copied {
+            Ok(parameters) => {
+                self.call_parameters.push((self.current, parameters))
+            }
+            Err(bound) => self.lowering.admission_error = Some(bound),
+        }
     }
 }
 
@@ -250,25 +299,58 @@ mod invocation_tests {
         declarations.module("host", "pub type Phantom<T> { value: Bool }\npub echo: a -> a\npub accept: Phantom<a> -> Integer").unwrap();
         let source = "use host\nx: Integer = host.echo 1\ny: String = host.echo \"x\"\np: host.Phantom<Integer> = host.Phantom\nq: host.Phantom<String> = host.Phantom\nhost.accept p\nhost.accept q\n(x, y)";
         let module = crate::parse::parse(crate::lex::lex(source)).unwrap();
-        let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
-        let compiled = compile(&unit, Rc::new(RunMeter::new(crate::admission::ProducerLimits::default()))).unwrap();
+        let unit = crate::check::check(
+            &module,
+            &declarations,
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let compiled = compile(
+            &unit,
+            Rc::new(RunMeter::new(crate::admission::ProducerLimits::default())),
+        )
+        .unwrap();
         let tables = compiled.program.tables.borrow();
         let mut echoed = Vec::new();
         let mut accepted = Vec::new();
-        for (body, shape) in compiled.program.bodies.iter().zip(&compiled.shapes) {
+        for (body, shape) in
+            compiled.program.bodies.iter().zip(&compiled.shapes)
+        {
             for (block, parameters) in &shape.calls {
-                let mir::Terminator::Call { callee: mir::Callee::Host(declaration), args, .. } = &body.blocks[*block].terminator else { continue; };
+                let mir::Terminator::Call {
+                    callee: mir::Callee::Host(declaration),
+                    args,
+                    ..
+                } = &body.blocks[*block].terminator
+                else {
+                    continue;
+                };
                 assert_eq!(args.len(), parameters.0.len());
                 match tables.declarations[*declaration].label.as_str() {
                     "echo" => echoed.push(&parameters.0[0]),
                     "accept" => accepted.push(&parameters.0[0]),
-                    _ => {},
+                    _ => {}
                 }
             }
         }
-        let named = |ty: &ir::Type| match ty { ir::Type::Meaning { index, .. } => tables.meanings[*index].label.as_str(), _ => panic!("concrete source formal: {ty:?}") };
-        assert_eq!(echoed.iter().map(|ty| named(ty)).collect::<Vec<_>>(), ["Integer", "String"]);
-        let arguments: Vec<_> = accepted.iter().map(|ty| match ty { ir::Type::Meaning { arguments, .. } => named(&arguments[0]), _ => panic!("source phantom formal") }).collect();
+        let named = |ty: &ir::Type| match ty {
+            ir::Type::Meaning { index, .. } => {
+                tables.meanings[*index].label.as_str()
+            }
+            _ => panic!("concrete source formal: {ty:?}"),
+        };
+        assert_eq!(
+            echoed.iter().map(|ty| named(ty)).collect::<Vec<_>>(),
+            ["Integer", "String"]
+        );
+        let arguments: Vec<_> = accepted
+            .iter()
+            .map(|ty| match ty {
+                ir::Type::Meaning { arguments, .. } => named(&arguments[0]),
+                _ => panic!("source phantom formal"),
+            })
+            .collect();
         assert_eq!(arguments, ["Integer", "String"]);
     }
 }

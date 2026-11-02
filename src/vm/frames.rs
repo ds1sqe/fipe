@@ -54,7 +54,6 @@ pub struct NativeFrame {
     pub(super) result: Option<super::admission::InvocationShape>,
 }
 
-
 impl BodyFrame {
     /// A frame entering `body` with its spots filled by `args`.
     pub(super) fn new(

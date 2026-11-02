@@ -1140,7 +1140,14 @@ impl<'a> Infer<'a> {
                     } else {
                         None
                     };
-                    let mut callee = self.finish_declared_callee(slots, result, self_slot, vars, span, source_contract);
+                    let mut callee = self.finish_declared_callee(
+                        slots,
+                        result,
+                        self_slot,
+                        vars,
+                        span,
+                        source_contract,
+                    );
                     callee.home = Some(origin.clone());
                     if let Some(written) = written {
                         let Some(written) = self.overlay_written_member(

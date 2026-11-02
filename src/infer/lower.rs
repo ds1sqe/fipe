@@ -770,7 +770,14 @@ impl<'a> Infer<'a> {
                     self_slot,
                     &vars,
                 );
-                let mut callee = self.finish_declared_callee(slots, result, self_slot, vars, span, source_contract);
+                let mut callee = self.finish_declared_callee(
+                    slots,
+                    result,
+                    self_slot,
+                    vars,
+                    span,
+                    source_contract,
+                );
                 callee.home = Some(origin.clone());
                 callee.selected = Some(crate::typed::Selected::Declared {
                     origin: origin.clone(),
@@ -969,12 +976,23 @@ impl<'a> Infer<'a> {
         source: Option<alloc::rc::Rc<crate::admission::SourceContract>>,
     ) -> Callee {
         let meanings = if let Some(source) = &source {
-            self.declared_source_arguments(source, &vars).unwrap_or_else(|| {
-                self.error(span, super::Reason::DeclarationValue { name: source.member.name.clone(), origin: source.member.origin.clone(), declaration: source.member.declaration });
-                Vec::new()
-            })
-        } else { Vec::new() };
-        let mut callee = self.finish_callee(slots, result, self_slot, vars, span);
+            self.declared_source_arguments(source, &vars)
+                .unwrap_or_else(|| {
+                    self.error(
+                        span,
+                        super::Reason::DeclarationValue {
+                            name: source.member.name.clone(),
+                            origin: source.member.origin.clone(),
+                            declaration: source.member.declaration,
+                        },
+                    );
+                    Vec::new()
+                })
+        } else {
+            Vec::new()
+        };
+        let mut callee =
+            self.finish_callee(slots, result, self_slot, vars, span);
         callee.meanings = meanings;
         callee.source_contract = source;
         callee

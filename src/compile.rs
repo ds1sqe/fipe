@@ -73,29 +73,54 @@ pub(crate) fn evaluation(
 ) -> Result<mir::Program, Unavailable> {
     ordinary_evaluation(unit, node, &[])
 }
-fn ordinary_evaluation(unit: &ir::Unit, node: usize, contexts: &[usize]) -> Result<mir::Program, Unavailable> {
+fn ordinary_evaluation(
+    unit: &ir::Unit,
+    node: usize,
+    contexts: &[usize],
+) -> Result<mir::Program, Unavailable> {
     match lower_evaluation(unit, node, contexts, None) {
         Ok(compiled) => Ok(compiled.program),
         Err(admission::EvaluationError::Unavailable(what)) => Err(what),
-        Err(admission::EvaluationError::Limit(_)) => unreachable!("ordinary lowering has no admission limit"),
+        Err(admission::EvaluationError::Limit(_)) => {
+            unreachable!("ordinary lowering has no admission limit")
+        }
     }
 }
-fn lower_evaluation(unit: &ir::Unit, node: usize, contexts: &[usize], meter: Option<Rc<crate::admission::RunMeter>>) -> Result<admission::Compiled, admission::EvaluationError> {
+fn lower_evaluation(
+    unit: &ir::Unit,
+    node: usize,
+    contexts: &[usize],
+    meter: Option<Rc<crate::admission::RunMeter>>,
+) -> Result<admission::Compiled, admission::EvaluationError> {
     let tables = unit.tables();
     let mut lowering = Lowering::new(&tables, destructured(&tables));
     lowering.evaluating = true;
-    if let Some(meter) = meter { lowering.admission_shapes = Some(Vec::new()); lowering.admission_meter = Some(meter); }
-    let main = if contexts.is_empty() { lowering.lines(&[node]) } else {
+    if let Some(meter) = meter {
+        lowering.admission_shapes = Some(Vec::new());
+        lowering.admission_meter = Some(meter);
+    }
+    let main = if contexts.is_empty() {
+        lowering.lines(&[node])
+    } else {
         let result = outcomes::context_type(&tables, node, contexts);
-        let mut builder = Builder::new(&mut lowering, node, result.clone(), Vec::new(), Vec::new());
+        let mut builder = Builder::new(
+            &mut lowering,
+            node,
+            result.clone(),
+            Vec::new(),
+            Vec::new(),
+        );
         let value = builder.contextual_target(node, contexts, &result);
         builder.place(value, Some(0), node);
         builder.terminate(Terminator::Return, node);
         builder.finish(None)
     };
     let program = lowering.program(unit, Vec::new(), main);
-    if let Some(what) = lowering.unavailable.get() { return Err(admission::EvaluationError::Unavailable(what)); }
-    admission::finish(program, &mut lowering).map_err(admission::EvaluationError::Limit)
+    if let Some(what) = lowering.unavailable.get() {
+        return Err(admission::EvaluationError::Unavailable(what));
+    }
+    admission::finish(program, &mut lowering)
+        .map_err(admission::EvaluationError::Limit)
 }
 
 /// The definitions a destructuring line stores: a part of its value,

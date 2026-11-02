@@ -96,7 +96,18 @@ pub(crate) fn run_checked(
         // The source transaction returns the retained typed preparation error.
         return Err(Vec::new());
     }
-    run_with_context(unit, first, budget, demands, origins, Some(Checked { context, declarations, files }))
+    run_with_context(
+        unit,
+        first,
+        budget,
+        demands,
+        origins,
+        Some(Checked {
+            context,
+            declarations,
+            files,
+        }),
+    )
 }
 
 fn run_with_context(
@@ -108,14 +119,16 @@ fn run_with_context(
     checked: Option<Checked<'_>>,
 ) -> Result<Phase, Vec<Error>> {
     let mut phase = Phase::default();
-    let mut errors = literals(unit, first, budget, &mut phase, origins, checked);
+    let mut errors =
+        literals(unit, first, budget, &mut phase, origins, checked);
     if errors.is_empty() {
         errors = sequences(unit, first, budget, &mut phase, origins, checked);
     }
     if !errors.is_empty() {
         return Err(errors);
     }
-    let errors = demanded(unit, first, budget, demands, &mut phase, origins, checked);
+    let errors =
+        demanded(unit, first, budget, demands, &mut phase, origins, checked);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -148,7 +161,9 @@ fn literals(
     for node in nodes {
         let span = unit.tables().nodes[node].span;
         match evaluate(unit, node, budget, checked) {
-            Evaluation::Value(value) => prepare(unit, node, &value, phase, checked),
+            Evaluation::Value(value) => {
+                prepare(unit, node, &value, phase, checked)
+            }
             // A generic body's reader dispatches on its witness when it
             // runs; a reader out of budget runs then too.
             Evaluation::Inactive
@@ -195,7 +210,9 @@ fn sequences(
     for node in nodes {
         let span = unit.tables().nodes[node].span;
         match evaluate(unit, node, budget, checked) {
-            Evaluation::Value(value) => prepare(unit, node, &value, phase, checked),
+            Evaluation::Value(value) => {
+                prepare(unit, node, &value, phase, checked)
+            }
             Evaluation::Inactive
             | Evaluation::Unavailable(_)
             | Evaluation::Fault(Fault {
@@ -280,16 +297,33 @@ fn meaning_label(unit: &ir::Unit, node: usize) -> String {
 }
 
 /// Keep a computed value as the node's constant, when it is one.
-fn prepared_constant(value: &Value, checked: Option<Checked<'_>>) -> Option<ir::Constant> {
-    match constant_with_meter(value, checked.map(|checked| checked.context.meter())) {
+fn prepared_constant(
+    value: &Value,
+    checked: Option<Checked<'_>>,
+) -> Option<ir::Constant> {
+    match constant_with_meter(
+        value,
+        checked.map(|checked| checked.context.meter()),
+    ) {
         Ok(constant) => constant,
         Err(bound) => {
-            checked.expect("only bounded conversion fails").context.failed(crate::admission::PrepareError::LimitExceeded { bound });
+            checked
+                .expect("only bounded conversion fails")
+                .context
+                .failed(crate::admission::PrepareError::LimitExceeded {
+                    bound,
+                });
             None
         }
     }
 }
-fn prepare(unit: &ir::Unit, node: usize, value: &Value, phase: &mut Phase, checked: Option<Checked<'_>>) {
+fn prepare(
+    unit: &ir::Unit,
+    node: usize,
+    value: &Value,
+    phase: &mut Phase,
+    checked: Option<Checked<'_>>,
+) {
     if let Some(constant) = prepared_constant(value, checked) {
         unit.tables.borrow_mut().prepared.insert(node, constant);
     } else {
@@ -428,12 +462,29 @@ fn failure(
     }
 }
 
-fn shown(value: &Value, tables: &ir::Tables, checked: Option<Checked<'_>>) -> String {
-    let Some(checked) = checked else { return value::structural::show(value, tables); };
-    match value::structural::show_with(value, tables, &mut |amount| checked.context.meter().reserve(amount).map_err(|_| value::Reason::Budget)) {
+fn shown(
+    value: &Value,
+    tables: &ir::Tables,
+    checked: Option<Checked<'_>>,
+) -> String {
+    let Some(checked) = checked else {
+        return value::structural::show(value, tables);
+    };
+    match value::structural::show_with(value, tables, &mut |amount| {
+        checked
+            .context
+            .meter()
+            .reserve(amount)
+            .map_err(|_| value::Reason::Budget)
+    }) {
         Ok(shown) => shown,
         Err(_) => {
-            let error = checked.context.meter().exhausted().map_or(crate::admission::PrepareError::InvalidSource { site: Span::default() }, |bound| crate::admission::PrepareError::LimitExceeded { bound });
+            let error = checked.context.meter().exhausted().map_or(
+                crate::admission::PrepareError::InvalidSource {
+                    site: Span::default(),
+                },
+                |bound| crate::admission::PrepareError::LimitExceeded { bound },
+            );
             checked.context.failed(error);
             String::new()
         }
@@ -442,7 +493,11 @@ fn shown(value: &Value, tables: &ir::Tables, checked: Option<Checked<'_>>) -> St
 
 /// What is known of a prepared value: an `Integer`'s exact range, a
 /// `Bool`, else the value in the language's spelling.
-fn known(value: &Value, tables: &ir::Tables, checked: Option<Checked<'_>>) -> Known {
+fn known(
+    value: &Value,
+    tables: &ir::Tables,
+    checked: Option<Checked<'_>>,
+) -> Known {
     use crate::limits::known::{Integer, Range};
     match value {
         Value::Int(n) => Known {
@@ -504,7 +559,14 @@ fn entries(
             plan.push(entry);
             continue;
         };
-        match settle(unit, (node, value), (index, &entry), budget, origins, checked) {
+        match settle(
+            unit,
+            (node, value),
+            (index, &entry),
+            budget,
+            origins,
+            checked,
+        ) {
             Settled::Inactive => plan.push(entry),
             Settled::Proved(shown) => {
                 // The entry leaves the node; its value stays the one child.
@@ -572,24 +634,25 @@ fn settle(
         Ok(c) => c,
         Err(what) => return Settled::Unavailable(what),
     };
-    let computed = match evaluate_context(unit, value, budget, &contexts, checked) {
-        Evaluation::Inactive => return Settled::Inactive,
-        Evaluation::Value(computed) => computed,
-        Evaluation::Fault(Fault {
-            reason: value::Reason::Budget,
-            ..
-        }) => return Settled::Exhausted,
-        Evaluation::Fault(fault) => {
-            return Settled::Failed(failure(
-                unit,
-                fault,
-                (unit.tables().nodes[value].namespace, span),
-                limit(None),
-                origins,
-            ))
-        }
-        Evaluation::Unavailable(what) => return Settled::Unavailable(what),
-    };
+    let computed =
+        match evaluate_context(unit, value, budget, &contexts, checked) {
+            Evaluation::Inactive => return Settled::Inactive,
+            Evaluation::Value(computed) => computed,
+            Evaluation::Fault(Fault {
+                reason: value::Reason::Budget,
+                ..
+            }) => return Settled::Exhausted,
+            Evaluation::Fault(fault) => {
+                return Settled::Failed(failure(
+                    unit,
+                    fault,
+                    (unit.tables().nodes[value].namespace, span),
+                    limit(None),
+                    origins,
+                ))
+            }
+            Evaluation::Unavailable(what) => return Settled::Unavailable(what),
+        };
     let shown = shown(&computed, &unit.tables(), checked);
     let original_left = contexts.iter().any(|context| matches!(unit.tables().nodes[*context].kind, ir::Kind::Marked { left, .. } if left == value));
     if !original_left {
@@ -659,7 +722,12 @@ fn enter_node(
 
 /// Run one node of the unit alone, on a fresh machine with the full
 /// budget.
-fn evaluate(unit: &ir::Unit, node: usize, budget: u64, checked: Option<Checked<'_>>) -> Evaluation {
+fn evaluate(
+    unit: &ir::Unit,
+    node: usize,
+    budget: u64,
+    checked: Option<Checked<'_>>,
+) -> Evaluation {
     let contexts = match compile::marked_contexts(&unit.tables(), node) {
         Ok(c) => c,
         Err(what) => return Evaluation::Unavailable(what),
@@ -677,36 +745,83 @@ fn evaluate_context(
     if checked.is_some_and(|checked| checked.context.is_failed()) {
         return Evaluation::Fault({
             let tables = unit.tables();
-            Fault { span: tables.nodes[node].span, namespace: tables.nodes[node].namespace, reason: value::Reason::Host("checked preparation failed".into()) }
+            Fault {
+                span: tables.nodes[node].span,
+                namespace: tables.nodes[node].namespace,
+                reason: value::Reason::Host(
+                    "checked preparation failed".into(),
+                ),
+            }
         });
     }
     let (program, shapes) = if let Some(checked) = checked {
-        match compile::admission::evaluation(unit, node, contexts, checked.context.shared_meter()) {
+        match compile::admission::evaluation(
+            unit,
+            node,
+            contexts,
+            checked.context.shared_meter(),
+        ) {
             Ok(compiled) => (compiled.program, compiled.shapes),
-            Err(compile::admission::EvaluationError::Unavailable(what)) => return Evaluation::Unavailable(what),
+            Err(compile::admission::EvaluationError::Unavailable(what)) => {
+                return Evaluation::Unavailable(what)
+            }
             Err(compile::admission::EvaluationError::Limit(bound)) => {
-                checked.context.failed(crate::admission::PrepareError::LimitExceeded { bound });
+                checked.context.failed(
+                    crate::admission::PrepareError::LimitExceeded { bound },
+                );
                 let tables = unit.tables();
-                return Evaluation::Fault(Fault { span: tables.nodes[node].span, namespace: tables.nodes[node].namespace, reason: value::Reason::Budget });
+                return Evaluation::Fault(Fault {
+                    span: tables.nodes[node].span,
+                    namespace: tables.nodes[node].namespace,
+                    reason: value::Reason::Budget,
+                });
             }
         }
     } else {
-        let lowered = if contexts.is_empty() { compile::evaluation(unit, node) } else { compile::contextual_evaluation(unit, node, contexts) };
-        match lowered { Ok(program) => (program, Vec::new()), Err(what) => return Evaluation::Unavailable(what) }
+        let lowered = if contexts.is_empty() {
+            compile::evaluation(unit, node)
+        } else {
+            compile::contextual_evaluation(unit, node, contexts)
+        };
+        match lowered {
+            Ok(program) => (program, Vec::new()),
+            Err(what) => return Evaluation::Unavailable(what),
+        }
     };
     let mut machine = Machine::new(Some(budget));
     let outcome = if let Some(checked) = checked {
-        match crate::vm::admission::evaluate_prepared(&mut machine, &program, |machine, program, mapping| {
-            crate::vm::admission::install_shapes(machine, program, mapping, &shapes, checked.context.meter())?;
-            checked.context.install(machine, program, checked.declarations, checked.files)
-        }) {
+        match crate::vm::admission::evaluate_prepared(
+            &mut machine,
+            &program,
+            |machine, program, mapping| {
+                crate::vm::admission::install_shapes(
+                    machine,
+                    program,
+                    mapping,
+                    &shapes,
+                    checked.context.meter(),
+                )?;
+                checked.context.install(
+                    machine,
+                    program,
+                    checked.declarations,
+                    checked.files,
+                )
+            },
+        ) {
             Ok(outcome) => outcome,
             Err(error) => {
                 checked.context.failed(error);
-                return Evaluation::Fault(Machine::fault(&program, node, value::Reason::Host("checked preparation failed".into())));
+                return Evaluation::Fault(Machine::fault(
+                    &program,
+                    node,
+                    value::Reason::Host("checked preparation failed".into()),
+                ));
             }
         }
-    } else { machine.run(&program) };
+    } else {
+        machine.run(&program)
+    };
     match outcome {
         Outcome::Done(Ok(mut value)) => {
             if !contexts.is_empty() {
@@ -751,14 +866,25 @@ fn host_reached(program: &mir::Program, request: &Request) -> ! {
 /// A value as a constant of the unit; `None` when it holds a closure or
 /// a witness, which stay code.
 pub fn constant(value: &Value) -> Option<ir::Constant> {
-    constant_with_meter(value, None).expect("ordinary constant conversion is unbounded")
+    constant_with_meter(value, None)
+        .expect("ordinary constant conversion is unbounded")
 }
 
-fn constant_with_meter(value: &Value, meter: Option<&crate::admission::RunMeter>) -> Result<Option<ir::Constant>, crate::admission::RunBound> {
+fn constant_with_meter(
+    value: &Value,
+    meter: Option<&crate::admission::RunMeter>,
+) -> Result<Option<ir::Constant>, crate::admission::RunBound> {
     use crate::admission::{producer::Constants, RunBound};
-    enum Job<'a> { Read(&'a Value), Finish(&'a Value, usize) }
+    enum Job<'a> {
+        Read(&'a Value),
+        Finish(&'a Value, usize),
+    }
     let pay = |nodes, edges, work| -> Result<(), RunBound> {
-        if let Some(meter) = meter { meter.nodes(nodes)?; meter.edges(edges)?; meter.work(work)?; }
+        if let Some(meter) = meter {
+            meter.nodes(nodes)?;
+            meter.edges(edges)?;
+            meter.work(work)?;
+        }
         Ok(())
     };
     pay(0, 1, 0)?;
@@ -771,27 +897,63 @@ fn constant_with_meter(value: &Value, meter: Option<&crate::admission::RunMeter>
                 pay(1, 1, 0)?;
                 let constant = match value {
                     Value::Unit => ir::Constant::Unit,
-                    Value::Int(n) => ir::Constant::Integer { negative: *n < 0, magnitude: crate::token::Magnitude::from(n.unsigned_abs()) },
+                    Value::Int(n) => ir::Constant::Integer {
+                        negative: *n < 0,
+                        magnitude: crate::token::Magnitude::from(
+                            n.unsigned_abs(),
+                        ),
+                    },
                     Value::Big(big) => {
-                        pay(0, 0, u64::try_from(big.magnitude.bit_length().div_ceil(64)).map_err(|_| RunBound::Work)?)?;
-                        ir::Constant::Integer { negative: big.negative, magnitude: big.magnitude.clone() }
+                        pay(
+                            0,
+                            0,
+                            u64::try_from(
+                                big.magnitude.bit_length().div_ceil(64),
+                            )
+                            .map_err(|_| RunBound::Work)?,
+                        )?;
+                        ir::Constant::Integer {
+                            negative: big.negative,
+                            magnitude: big.magnitude.clone(),
+                        }
                     }
                     Value::F32(n) => ir::Constant::F32(n.to_bits()),
                     Value::F64(n) => ir::Constant::F64(n.to_bits()),
                     Value::Text(text) => {
-                        pay(0, text.len(), u64::try_from(text.len()).map_err(|_| RunBound::Work)?)?;
+                        pay(
+                            0,
+                            text.len(),
+                            u64::try_from(text.len())
+                                .map_err(|_| RunBound::Work)?,
+                        )?;
                         ir::Constant::Text(String::clone(text))
                     }
                     Value::Seq(parts) | Value::Tuple(parts) => {
-                        pay(0, parts.len().checked_add(1).ok_or(RunBound::Edges)?, 0)?;
+                        pay(
+                            0,
+                            parts
+                                .len()
+                                .checked_add(1)
+                                .ok_or(RunBound::Edges)?,
+                            0,
+                        )?;
                         pending.push(Job::Finish(value, parts.len()));
                         pending.extend(parts.iter().rev().map(Job::Read));
                         continue;
                     }
                     Value::Record(record) => {
-                        pay(0, record.fields.len().checked_add(1).ok_or(RunBound::Edges)?, 0)?;
+                        pay(
+                            0,
+                            record
+                                .fields
+                                .len()
+                                .checked_add(1)
+                                .ok_or(RunBound::Edges)?,
+                            0,
+                        )?;
                         pending.push(Job::Finish(value, record.fields.len()));
-                        pending.extend(record.fields.iter().rev().map(Job::Read));
+                        pending
+                            .extend(record.fields.iter().rev().map(Job::Read));
                         continue;
                     }
                     Value::Packed(packed) => {
@@ -800,21 +962,48 @@ fn constant_with_meter(value: &Value, meter: Option<&crate::admission::RunMeter>
                         pending.push(Job::Read(packed.value()));
                         continue;
                     }
-                    Value::Resource(_) | Value::Function(_) | Value::Meaning(_) => return Ok(None),
+                    Value::Resource(_)
+                    | Value::Function(_)
+                    | Value::Meaning(_) => return Ok(None),
                 };
                 done.0.push(constant);
             }
             Job::Finish(value, count) => {
-                let mut parts = Constants(done.0.split_off(done.0.len() - count));
+                let mut parts =
+                    Constants(done.0.split_off(done.0.len() - count));
                 let constant = match value {
-                    Value::Seq(_) => ir::Constant::Sequence(core::mem::take(&mut parts.0)),
-                    Value::Tuple(_) => ir::Constant::Tuple(core::mem::take(&mut parts.0)),
-                    Value::Record(record) => ir::Constant::Record { meaning: record.meaning, constructor: record.constructor, fields: core::mem::take(&mut parts.0) },
+                    Value::Seq(_) => {
+                        ir::Constant::Sequence(core::mem::take(&mut parts.0))
+                    }
+                    Value::Tuple(_) => {
+                        ir::Constant::Tuple(core::mem::take(&mut parts.0))
+                    }
+                    Value::Record(record) => ir::Constant::Record {
+                        meaning: record.meaning,
+                        constructor: record.constructor,
+                        fields: core::mem::take(&mut parts.0),
+                    },
                     Value::Packed(packed) => {
                         let (source, target) = packed.roots();
-                        ir::Constant::Packed { source, target, value: Box::new(parts.0.pop().expect("packed payload")) }
+                        ir::Constant::Packed {
+                            source,
+                            target,
+                            value: Box::new(
+                                parts.0.pop().expect("packed payload"),
+                            ),
+                        }
                     }
-                    Value::Unit | Value::Int(_) | Value::Big(_) | Value::F32(_) | Value::F64(_) | Value::Text(_) | Value::Resource(_) | Value::Function(_) | Value::Meaning(_) => unreachable!("leaf has no finish job"),
+                    Value::Unit
+                    | Value::Int(_)
+                    | Value::Big(_)
+                    | Value::F32(_)
+                    | Value::F64(_)
+                    | Value::Text(_)
+                    | Value::Resource(_)
+                    | Value::Function(_)
+                    | Value::Meaning(_) => {
+                        unreachable!("leaf has no finish job")
+                    }
                 };
                 done.0.push(constant);
             }
@@ -831,18 +1020,54 @@ mod bounded_tests {
 
     #[test]
     fn compile_constant_copy_is_iterative_and_checks_each_limit() {
-        let value = Value::Tuple(Rc::new(alloc::vec![Value::text("constant"), Value::Int(7)]));
+        let value = Value::Tuple(Rc::new(alloc::vec![
+            Value::text("constant"),
+            Value::Int(7)
+        ]));
         let meter = RunMeter::new(RunLimits::default());
-        let copied = constant_with_meter(&value, Some(&meter)).unwrap().unwrap();
+        let copied =
+            constant_with_meter(&value, Some(&meter)).unwrap().unwrap();
         assert_eq!(Some(copied.clone()), constant(&value));
         let exact = meter.charges();
         drop(Constants(alloc::vec![copied]));
-        assert!(constant_with_meter(&value, Some(&RunMeter::new(RunLimits { nodes: exact.nodes, edges: exact.edges, members: 0, work: exact.work }))).is_ok());
-        for limits in [RunLimits { nodes: exact.nodes - 1, ..RunLimits::default() }, RunLimits { edges: exact.edges - 1, ..RunLimits::default() }, RunLimits { work: exact.work - 1, ..RunLimits::default() }] {
-            assert!(constant_with_meter(&value, Some(&RunMeter::new(limits))).is_err());
+        assert!(constant_with_meter(
+            &value,
+            Some(&RunMeter::new(RunLimits {
+                nodes: exact.nodes,
+                edges: exact.edges,
+                members: 0,
+                work: exact.work
+            }))
+        )
+        .is_ok());
+        for limits in [
+            RunLimits {
+                nodes: exact.nodes - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: exact.edges - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: exact.work - 1,
+                ..RunLimits::default()
+            },
+        ] {
+            assert!(constant_with_meter(&value, Some(&RunMeter::new(limits)))
+                .is_err());
         }
         let mut dag = Value::Int(1);
-        for _ in 0..48 { dag = Value::Tuple(Rc::new(alloc::vec![dag.clone(), dag])); }
-        assert!(constant_with_meter(&dag, Some(&RunMeter::new(RunLimits { nodes: 128, ..RunLimits::default() }))).is_err());
+        for _ in 0..48 {
+            dag = Value::Tuple(Rc::new(alloc::vec![dag.clone(), dag]));
+        }
+        assert!(constant_with_meter(
+            &dag,
+            Some(&RunMeter::new(RunLimits {
+                nodes: 128,
+                ..RunLimits::default()
+            }))
+        )
+        .is_err());
     }
 }

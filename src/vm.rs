@@ -417,11 +417,23 @@ impl Machine {
 
     /// Join a run's program, size the machine to it and reset the run.
     fn open(&mut self, program: &mir::Program) -> Rc<mir::Program> {
-        self.open_prepared(program, |_, _, _| Ok::<(), core::convert::Infallible>(())).expect("ordinary preparation cannot fail")
+        self.open_prepared(program, |_, _, _| {
+            Ok::<(), core::convert::Infallible>(())
+        })
+        .expect("ordinary preparation cannot fail")
     }
 
-    fn open_prepared<E>(&mut self, program: &mir::Program, prepare: impl FnOnce(&mut Self, &mir::Program, &[Option<usize>]) -> Result<(), E>) -> Result<Rc<mir::Program>, E> {
-        let (fresh, mapping) = merge::merge_with_map(&mut self.program, program);
+    fn open_prepared<E>(
+        &mut self,
+        program: &mir::Program,
+        prepare: impl FnOnce(
+            &mut Self,
+            &mir::Program,
+            &[Option<usize>],
+        ) -> Result<(), E>,
+    ) -> Result<Rc<mir::Program>, E> {
+        let (fresh, mapping) =
+            merge::merge_with_map(&mut self.program, program);
         if fresh {
             self.globals.clear();
             self.initialized.clear();
@@ -633,7 +645,14 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        self.host_shaped(program, declaration, arguments, admission::InvocationShape::result_only(ty), back, node)
+        self.host_shaped(
+            program,
+            declaration,
+            arguments,
+            admission::InvocationShape::result_only(ty),
+            back,
+            node,
+        )
     }
     pub(super) fn host_shaped(
         &mut self,
@@ -672,7 +691,9 @@ impl Machine {
     fn resource_work(&self) -> resource::Work {
         let left = self.budget.map(|limit| limit.saturating_sub(self.charged));
         match &self.admission_meter {
-            Some(meter) => resource::Work::bounded_with_left(Rc::clone(meter), left),
+            Some(meter) => {
+                resource::Work::bounded_with_left(Rc::clone(meter), left)
+            }
             None => resource::Work::new(left),
         }
     }

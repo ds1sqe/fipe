@@ -73,7 +73,11 @@ impl Machine {
                 program,
                 *op,
                 args,
-                shape.or_else(|| Some(super::admission::InvocationShape::result_only(result.0.pop().expect("result")))),
+                shape.or_else(|| {
+                    Some(super::admission::InvocationShape::result_only(
+                        result.0.pop().expect("result"),
+                    ))
+                }),
                 back,
                 node,
             ),
@@ -81,7 +85,11 @@ impl Machine {
                 program,
                 *declaration,
                 args,
-                shape.unwrap_or_else(|| super::admission::InvocationShape::result_only(result.0.pop().expect("result"))),
+                shape.unwrap_or_else(|| {
+                    super::admission::InvocationShape::result_only(
+                        result.0.pop().expect("result"),
+                    )
+                }),
                 back,
                 node,
             ),
@@ -179,7 +187,14 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        self.native_shaped(program, op, args, result.map(super::admission::InvocationShape::result_only), back, node)
+        self.native_shaped(
+            program,
+            op,
+            args,
+            result.map(super::admission::InvocationShape::result_only),
+            back,
+            node,
+        )
     }
     pub(super) fn native_shaped(
         &mut self,
@@ -211,7 +226,9 @@ impl Machine {
                 prelude: &prelude,
                 natives: &natives,
                 globals: &self.globals,
-                result: shape.as_ref().map(super::admission::InvocationShape::result),
+                result: shape
+                    .as_ref()
+                    .map(super::admission::InvocationShape::result),
                 shape: shape.as_ref(),
                 work: &work,
             };
@@ -221,11 +238,9 @@ impl Machine {
             .map_err(|reason| Self::fault(program, node, reason))?;
         match step {
             Ok(Step::Done(value)) => self.deliver(program, value, back),
-            Ok(Step::Start(pending)) => self.start(
-                program,
-                pending,
-                Start::shaped(back, node, shape),
-            ),
+            Ok(Step::Start(pending)) => {
+                self.start(program, pending, Start::shaped(back, node, shape))
+            }
             Ok(Step::Call(_)) => unreachable!("a native starts as a frame"),
             Ok(Step::AdmitArgument { .. }) => unreachable!(
                 "argument guards start only in their private queue"
@@ -310,14 +325,37 @@ impl Machine {
             ir::Implementation::Declared(declaration) => {
                 if self.admission_meter.is_some() {
                     let work = self.resource_work();
-                    let shape = super::admission::InvocationShape::selected(row, &selected.bindings, args.len(), &result.0[0], &tables, &work);
-                    self.pay(work.spent()).map_err(|reason| Self::fault(program, node, reason))?;
-                    let shape = shape.map_err(|reason| Self::fault(program, node, reason))?;
-                    self.native_shaped(program, *declaration, args, Some(shape), back, node)
+                    let shape = super::admission::InvocationShape::selected(
+                        row,
+                        &selected.bindings,
+                        args.len(),
+                        &result.0[0],
+                        &tables,
+                        &work,
+                    );
+                    self.pay(work.spent())
+                        .map_err(|reason| Self::fault(program, node, reason))?;
+                    let shape = shape
+                        .map_err(|reason| Self::fault(program, node, reason))?;
+                    self.native_shaped(
+                        program,
+                        *declaration,
+                        args,
+                        Some(shape),
+                        back,
+                        node,
+                    )
                 } else {
-                    self.native(program, *declaration, args, Some(result.0.pop().expect("result")), back, node)
+                    self.native(
+                        program,
+                        *declaration,
+                        args,
+                        Some(result.0.pop().expect("result")),
+                        back,
+                        node,
+                    )
                 }
-            },
+            }
             ir::Implementation::Derived { kind, ty } => {
                 let ty = self
                     .bound_types(

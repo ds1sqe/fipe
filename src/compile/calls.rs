@@ -198,7 +198,9 @@ impl Builder<'_, '_> {
         node: usize,
     ) -> Operand {
         let (callee, meanings, source) = match target {
-            Target::Static(callee, meanings, source) => (callee, meanings, source),
+            Target::Static(callee, meanings, source) => {
+                (callee, meanings, source)
+            }
             Target::Construct {
                 meaning,
                 constructor,
@@ -242,7 +244,9 @@ impl Builder<'_, '_> {
                 };
                 (resolved.0, resolved.1, None)
             }
-            Target::Value(operand) => (Callee::Value(operand), Vec::new(), None),
+            Target::Value(operand) => {
+                (Callee::Value(operand), Vec::new(), None)
+            }
             Target::Convert(conversion) => {
                 let [value] = arguments.args.as_slice() else {
                     unreachable!("a conversion takes one value")

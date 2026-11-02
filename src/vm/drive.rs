@@ -24,10 +24,19 @@ impl Start {
         node: usize,
         result: Option<ir::Type>,
     ) -> Self {
-        Self { back, node, result: result.map(super::admission::InvocationShape::result_only) }
+        Self {
+            back,
+            node,
+            result: result.map(super::admission::InvocationShape::result_only),
+        }
     }
-    pub(super) fn shaped(back: Return, node: usize, result: Option<super::admission::InvocationShape>) -> Self { Self { back, node, result } }
-
+    pub(super) fn shaped(
+        back: Return,
+        node: usize,
+        result: Option<super::admission::InvocationShape>,
+    ) -> Self {
+        Self { back, node, result }
+    }
 }
 
 impl Machine {
@@ -122,7 +131,10 @@ impl Machine {
                 prelude: &prelude,
                 natives: &natives,
                 globals: &self.globals,
-                result: frame.result.as_ref().map(super::admission::InvocationShape::result),
+                result: frame
+                    .result
+                    .as_ref()
+                    .map(super::admission::InvocationShape::result),
                 shape: frame.result.as_ref(),
                 work: &work,
             };

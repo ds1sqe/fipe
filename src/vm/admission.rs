@@ -39,23 +39,79 @@ pub(crate) fn checked_natives(
     selected: &[usize],
     meter: Rc<RunMeter>,
 ) -> Result<Rc<super::Natives>, CheckedNativeError> {
-    super::Natives::checked(tables, selected, &super::resource::Work::bounded(meter)).map(Rc::new)
+    super::Natives::checked(
+        tables,
+        selected,
+        &super::resource::Work::bounded(meter),
+    )
+    .map(Rc::new)
 }
-pub(crate) fn install_natives(machine: &mut super::Machine, program: &crate::mir::Program, natives: Rc<super::Natives>) {
-    machine.natives = Some((program.tables.borrow().declarations.len(), natives));
+pub(crate) fn install_natives(
+    machine: &mut super::Machine,
+    program: &crate::mir::Program,
+    natives: Rc<super::Natives>,
+) {
+    machine.natives =
+        Some((program.tables.borrow().declarations.len(), natives));
 }
 
-pub(crate) fn checked_prelude(tables: &ir::Tables, meter: &RunMeter) -> Result<Rc<crate::value::Prelude>, RunBound> {
-    let work = u64::try_from(tables.meanings.len()).ok().and_then(|n| n.checked_mul(16)).ok_or(RunBound::Work)?;
+pub(crate) fn checked_prelude(
+    tables: &ir::Tables,
+    meter: &RunMeter,
+) -> Result<Rc<crate::value::Prelude>, RunBound> {
+    let work = u64::try_from(tables.meanings.len())
+        .ok()
+        .and_then(|n| n.checked_mul(16))
+        .ok_or(RunBound::Work)?;
     meter.work(work)?;
     meter.nodes(1)?;
     Ok(Rc::new(crate::value::Prelude::new(tables)))
 }
-pub(crate) fn prelude_indices(prelude: &crate::value::Prelude) -> [Option<usize>; 16] {
-    let crate::value::Prelude { bool, ordering, maybe, result, either, parse_error, utf8_error, count, form, integer, f32, f64, string, vec, deque, limit_error } = prelude;
-    [*bool, *ordering, *maybe, *result, *either, *parse_error, *utf8_error, *count, *form, *integer, *f32, *f64, *string, *vec, *deque, *limit_error]
+pub(crate) fn prelude_indices(
+    prelude: &crate::value::Prelude,
+) -> [Option<usize>; 16] {
+    let crate::value::Prelude {
+        bool,
+        ordering,
+        maybe,
+        result,
+        either,
+        parse_error,
+        utf8_error,
+        count,
+        form,
+        integer,
+        f32,
+        f64,
+        string,
+        vec,
+        deque,
+        limit_error,
+    } = prelude;
+    [
+        *bool,
+        *ordering,
+        *maybe,
+        *result,
+        *either,
+        *parse_error,
+        *utf8_error,
+        *count,
+        *form,
+        *integer,
+        *f32,
+        *f64,
+        *string,
+        *vec,
+        *deque,
+        *limit_error,
+    ]
 }
-pub(crate) fn install_prelude(machine: &mut super::Machine, program: &crate::mir::Program, prelude: Rc<crate::value::Prelude>) {
+pub(crate) fn install_prelude(
+    machine: &mut super::Machine,
+    program: &crate::mir::Program,
+    prelude: Rc<crate::value::Prelude>,
+) {
     machine.prelude = Some((program.tables.borrow().meanings.len(), prelude));
 }
 
@@ -117,30 +173,58 @@ mod dag_tests {
     #[test]
     fn resource_free_shared_dag_is_paid_by_nodes_edges_and_comparisons() {
         let mut value = Value::Int(1);
-        for _ in 0..48 { value = Value::Tuple(Rc::new(alloc::vec![value.clone(), value])); }
+        for _ in 0..48 {
+            value = Value::Tuple(Rc::new(alloc::vec![value.clone(), value]));
+        }
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let work = super::super::resource::Work::bounded(Rc::clone(&meter));
-        assert!(super::super::resource::logical_data_only(&value, &work).unwrap());
+        assert!(
+            super::super::resource::logical_data_only(&value, &work).unwrap()
+        );
         let exact = meter.charges();
         assert!(exact.nodes < 300);
         assert!(exact.edges < 200);
         assert!(exact.work > exact.nodes as u64);
         for limits in [
-            RunLimits { nodes: exact.nodes - 1, ..RunLimits::default() },
-            RunLimits { edges: exact.edges - 1, ..RunLimits::default() },
-            RunLimits { work: exact.work - 1, ..RunLimits::default() },
+            RunLimits {
+                nodes: exact.nodes - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: exact.edges - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: exact.work - 1,
+                ..RunLimits::default()
+            },
         ] {
             let meter = Rc::new(RunMeter::new(limits));
-            assert!(super::super::resource::logical_data_only(&value, &super::super::resource::Work::bounded(meter)).is_err());
+            assert!(super::super::resource::logical_data_only(
+                &value,
+                &super::super::resource::Work::bounded(meter)
+            )
+            .is_err());
         }
     }
 }
 
-pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) { machine.admission_meter = Some(meter); }
+pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) {
+    machine.admission_meter = Some(meter);
+}
 
 /// Compile evaluation owns a fresh machine; install policy after the original
 /// join clears its caches and before original preparation can choose natives.
-pub(crate) fn evaluate_prepared<E>(machine: &mut super::Machine, program: &crate::mir::Program, prepare: impl FnOnce(&mut super::Machine, &crate::mir::Program, &[Option<usize>]) -> Result<(), E>) -> Result<crate::embed::Outcome<Result<crate::value::Value, super::Fault>>, E> {
+pub(crate) fn evaluate_prepared<E>(
+    machine: &mut super::Machine,
+    program: &crate::mir::Program,
+    prepare: impl FnOnce(
+        &mut super::Machine,
+        &crate::mir::Program,
+        &[Option<usize>],
+    ) -> Result<(), E>,
+) -> Result<crate::embed::Outcome<Result<crate::value::Value, super::Fault>>, E>
+{
     let program = machine.open_prepared(program, prepare)?;
     Ok(machine.advance(&program))
 }
@@ -154,11 +238,20 @@ pub(super) struct InvocationShape {
 }
 impl InvocationShape {
     pub(super) fn result_only(result: Type) -> Self {
-        Self { types: Forest(alloc::vec![result]), arity: 0 }
+        Self {
+            types: Forest(alloc::vec![result]),
+            arity: 0,
+        }
     }
-    pub(super) fn parameters(&self) -> &[Type] { &self.types.0[..self.arity] }
-    pub(super) fn result(&self) -> &Type { &self.types.0[self.arity] }
-    pub(super) fn witnesses(&self) -> &[Type] { &self.types.0[self.arity + 1..] }
+    pub(super) fn parameters(&self) -> &[Type] {
+        &self.types.0[..self.arity]
+    }
+    pub(super) fn result(&self) -> &Type {
+        &self.types.0[self.arity]
+    }
+    pub(super) fn witnesses(&self) -> &[Type] {
+        &self.types.0[self.arity + 1..]
+    }
     pub(super) fn selected(
         row: &ir::DispatchRow,
         bindings: &[(usize, Type)],
@@ -169,8 +262,17 @@ impl InvocationShape {
     ) -> Result<Self, crate::value::Reason> {
         use crate::value::Reason;
         if !work.is_bounded() {
-            let mut copied = super::resource::materialize(result, &[], &[], tables, work, &mut Ok)?;
-            return Ok(Self::result_only(copied.0.pop().expect("supplied result")));
+            let mut copied = super::resource::materialize(
+                result,
+                &[],
+                &[],
+                tables,
+                work,
+                &mut Ok,
+            )?;
+            return Ok(Self::result_only(
+                copied.0.pop().expect("supplied result"),
+            ));
         }
         work.nodes(1)?;
         let mut types = Forest::default();
@@ -178,18 +280,36 @@ impl InvocationShape {
         for _ in 0..arity {
             work.pay(1)?;
             let Type::Function { parameter, result } = callable else {
-                return Err(Reason::Host("invalid supplied member arity".into()));
+                return Err(Reason::Host(
+                    "invalid supplied member arity".into(),
+                ));
             };
             work.edges(1)?;
-            types.0.push(super::resource::substitute_bindings(parameter, bindings, tables, work)?);
+            types.0.push(super::resource::substitute_bindings(
+                parameter, bindings, tables, work,
+            )?);
             callable = result;
         }
         work.edges(1)?;
-        let mut copied = super::resource::materialize(result, &[], &[], tables, work, &mut Ok)?;
+        let mut copied = super::resource::materialize(
+            result,
+            &[],
+            &[],
+            tables,
+            work,
+            &mut Ok,
+        )?;
         types.0.append(&mut copied.0);
         work.edges(bindings.len())?;
         for (_, ty) in bindings {
-            let mut copied = super::resource::materialize(ty, &[], &[], tables, work, &mut Ok)?;
+            let mut copied = super::resource::materialize(
+                ty,
+                &[],
+                &[],
+                tables,
+                work,
+                &mut Ok,
+            )?;
             types.0.append(&mut copied.0);
         }
         Ok(Self { types, arity })
@@ -204,30 +324,79 @@ impl super::Machine {
         result: &Type,
         witnesses: &[Type],
     ) -> Result<Option<InvocationShape>, crate::value::Reason> {
-        if self.admission_shapes.is_empty() { return Ok(None); }
+        if self.admission_shapes.is_empty() {
+            return Ok(None);
+        }
         let work = self.resource_work();
         let shape = (|| {
-            let frame = self.frames.iter().rev().find_map(|frame| match frame { super::Frame::Body(frame) => Some(frame), super::Frame::Native(_) => None }).expect("caller's body");
-            let metadata = self.admission_shapes.get(frame.body).and_then(Option::as_ref).ok_or_else(|| crate::value::Reason::Host("missing invocation creation shape".into()))?;
+            let frame = self
+                .frames
+                .iter()
+                .rev()
+                .find_map(|frame| match frame {
+                    super::Frame::Body(frame) => Some(frame),
+                    super::Frame::Native(_) => None,
+                })
+                .expect("caller's body");
+            let metadata = self
+                .admission_shapes
+                .get(frame.body)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| {
+                    crate::value::Reason::Host(
+                        "missing invocation creation shape".into(),
+                    )
+                })?;
             work.pay(u64::try_from(metadata.calls.len()).unwrap_or(u64::MAX))?;
-            let parameters = metadata.calls.iter().find(|(block, _)| *block == frame.block).map(|(_, types)| types).ok_or_else(|| crate::value::Reason::Host("missing invocation formal shapes".into()))?;
+            let parameters = metadata
+                .calls
+                .iter()
+                .find(|(block, _)| *block == frame.block)
+                .map(|(_, types)| types)
+                .ok_or_else(|| {
+                    crate::value::Reason::Host(
+                        "missing invocation formal shapes".into(),
+                    )
+                })?;
             let body = &program.bodies[frame.body];
             let tables = program.tables.borrow();
             let mut types = Forest::default();
             work.nodes(1)?;
-            work.edges(parameters.0.len().checked_add(1).and_then(|n| n.checked_add(witnesses.len())).ok_or(crate::value::Reason::Budget)?)?;
+            work.edges(
+                parameters
+                    .0
+                    .len()
+                    .checked_add(1)
+                    .and_then(|n| n.checked_add(witnesses.len()))
+                    .ok_or(crate::value::Reason::Budget)?,
+            )?;
             for ty in &parameters.0 {
-                let mut copied = super::resource::materialize(ty, &body.hidden, &frame.meanings, &tables, &work, &mut Ok)?;
+                let mut copied = super::resource::materialize(
+                    ty,
+                    &body.hidden,
+                    &frame.meanings,
+                    &tables,
+                    &work,
+                    &mut Ok,
+                )?;
                 types.0.append(&mut copied.0);
             }
             let arity = types.0.len();
             for ty in core::iter::once(result).chain(witnesses) {
-                let mut copied = super::resource::materialize(ty, &[], &[], &tables, &work, &mut Ok)?;
+                let mut copied = super::resource::materialize(
+                    ty,
+                    &[],
+                    &[],
+                    &tables,
+                    &work,
+                    &mut Ok,
+                )?;
                 types.0.append(&mut copied.0);
             }
             if witnesses.is_empty() {
                 if let Some(requirements) = &program.host_contracts {
-                    let operations = requirements.body_operations(frame.body).unwrap_or(&[]);
+                    let operations =
+                        requirements.body_operations(frame.body).unwrap_or(&[]);
                     let mut selected = None;
                     // The actual source call precedes its selected-row prototype;
                     // receiver adapters retain that row's original source use.
@@ -240,15 +409,36 @@ impl super::Machine {
                                 crate::admission::Operation::ReceiverAdapter { .. } if priority == 2 => Some(&[][..]),
                                 crate::admission::Operation::Source { .. } | crate::admission::Operation::Call { .. } | crate::admission::Operation::SelectedRow { .. } | crate::admission::Operation::DynamicRow { .. } | crate::admission::Operation::WalkedRow { .. } | crate::admission::Operation::ReceiverAdapter { .. } => None,
                             };
-                            if let Some(bindings) = bindings { selected = Some((operation.usage, bindings)); break 'source; }
+                            if let Some(bindings) = bindings {
+                                selected = Some((operation.usage, bindings));
+                                break 'source;
+                            }
                         }
                     }
                     if let Some((selected, bindings)) = selected {
-                        let usage = requirements.uses().get(selected).ok_or_else(|| crate::value::Reason::Host("invalid invocation source use".into()))?;
+                        let usage = requirements
+                            .uses()
+                            .get(selected)
+                            .ok_or_else(|| {
+                                crate::value::Reason::Host(
+                                    "invalid invocation source use".into(),
+                                )
+                            })?;
                         work.edges(usage.lowered_meanings.len())?;
                         for ty in &usage.lowered_meanings {
-                            let bound = Forest(alloc::vec![super::resource::substitute_bindings(ty, bindings, &tables, &work)?]);
-                            let mut copied = super::resource::materialize(&bound.0[0], &body.hidden, &frame.meanings, &tables, &work, &mut Ok)?;
+                            let bound = Forest(alloc::vec![
+                                super::resource::substitute_bindings(
+                                    ty, bindings, &tables, &work
+                                )?
+                            ]);
+                            let mut copied = super::resource::materialize(
+                                &bound.0[0],
+                                &body.hidden,
+                                &frame.meanings,
+                                &tables,
+                                &work,
+                                &mut Ok,
+                            )?;
                             types.0.append(&mut copied.0);
                         }
                     }
@@ -261,18 +451,39 @@ impl super::Machine {
     }
 }
 
-pub(crate) fn pending_shape(machine: &super::Machine) -> Option<(&[Type], &Type, &[Type])> {
+pub(crate) fn pending_shape(
+    machine: &super::Machine,
+) -> Option<(&[Type], &Type, &[Type])> {
     let shape = machine.waiting.as_ref()?.shape.as_ref()?;
     Some((shape.parameters(), shape.result(), shape.witnesses()))
 }
 
-pub(crate) fn install_shapes(machine: &mut super::Machine, program: &crate::mir::Program, mapping: &[Option<usize>], shapes: &[Rc<crate::compile::admission::BodyShape>], meter: &RunMeter) -> Result<(), crate::admission::PrepareError> {
-    if mapping.len() != shapes.len() { return Err(crate::admission::PrepareError::InvalidState); }
-    meter.edges(program.bodies.len()).map_err(|bound| crate::admission::PrepareError::LimitExceeded { bound })?;
-    meter.work(u64::try_from(mapping.len()).unwrap_or(u64::MAX)).map_err(|bound| crate::admission::PrepareError::LimitExceeded { bound })?;
-    machine.admission_shapes.resize_with(program.bodies.len(), || None);
+pub(crate) fn install_shapes(
+    machine: &mut super::Machine,
+    program: &crate::mir::Program,
+    mapping: &[Option<usize>],
+    shapes: &[Rc<crate::compile::admission::BodyShape>],
+    meter: &RunMeter,
+) -> Result<(), crate::admission::PrepareError> {
+    if mapping.len() != shapes.len() {
+        return Err(crate::admission::PrepareError::InvalidState);
+    }
+    meter.edges(program.bodies.len()).map_err(|bound| {
+        crate::admission::PrepareError::LimitExceeded { bound }
+    })?;
+    meter
+        .work(u64::try_from(mapping.len()).unwrap_or(u64::MAX))
+        .map_err(|bound| crate::admission::PrepareError::LimitExceeded {
+            bound,
+        })?;
+    machine
+        .admission_shapes
+        .resize_with(program.bodies.len(), || None);
     for (original, destination) in mapping.iter().enumerate() {
-        if let Some(destination) = destination { machine.admission_shapes[*destination] = Some(Rc::clone(&shapes[original])); }
+        if let Some(destination) = destination {
+            machine.admission_shapes[*destination] =
+                Some(Rc::clone(&shapes[original]));
+        }
     }
     Ok(())
 }
