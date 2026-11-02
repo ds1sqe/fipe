@@ -139,9 +139,10 @@ pub(crate) fn compile(
 }
 
 pub(super) fn finish(
-    program: mir::Program,
+    mut program: mir::Program,
     lowering: &mut Lowering<'_>,
 ) -> Result<Compiled, RunBound> {
+    let shapes = (|| -> Result<_, RunBound> {
     let mut shapes = Vec::new();
     if let Some(recorded) = lowering.admission_shapes.take() {
         let meter = lowering
@@ -163,7 +164,12 @@ pub(super) fn finish(
             shapes.push(Rc::new(shape));
         }
     }
-    Ok(Compiled { program, shapes })
+    Ok(shapes)
+    })();
+    match shapes {
+        Ok(shapes) => Ok(Compiled { program, shapes }),
+        Err(bound) => { drain_bodies(&mut program.bodies); Err(bound) }
+    }
 }
 
 pub(crate) enum EvaluationError {
@@ -346,6 +352,19 @@ mod lowering_quota_tests {
     use super::*;
     use crate::{admission::RunLimits, embed::Outcome, vm::Machine};
     #[test]
+    fn deep_mir_cleanup_drains_one_subtree_without_recursive_drop() {
+        let module = crate::parse::parse(crate::lex::lex("1")).unwrap();
+        let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
+        let mut compiled = compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        // Cleanup stress only; this modified MIR is never published or run.
+        let mut ty = ir::Type::Unit;
+        for _ in 0..20_000 { ty = ir::Type::Not(Box::new(ty)); }
+        compiled.program.bodies[0].locals[0].ty = ty;
+        drain_bodies(&mut compiled.program.bodies);
+        assert!(compiled.program.bodies.iter().flat_map(|body| &body.locals).all(|local| matches!(local.ty, ir::Type::Unit)));
+    }
+
+    #[test]
     fn original_patterns_outcomes_and_literals_keep_output_fuel_and_exact_quotas() {
         let mut sources = alloc::vec![
             alloc::string::String::from("f: (Integer * String) -> Integer = { (n, _) => n }\nf (7, \"x\")"),
@@ -359,7 +378,8 @@ mod lowering_quota_tests {
             alloc::string::String::from("123456789.123456789e-7"),
         ];
         let declarations = crate::decl::Declarations::new();
-        for source in sources.drain(..) {
+        let known = ["7", "1", "(3, 0, 1)", "(4, 0)", "Ok 16"];
+        for (index, source) in sources.drain(..).enumerate() {
             let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
             let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
             let legacy = crate::compile::compile(&unit);
@@ -369,7 +389,9 @@ mod lowering_quota_tests {
             let Outcome::Done(Ok(expected)) = ordinary.run(&legacy) else { panic!("original pure source must finish") };
             let mut checked = Machine::new(None);
             let Outcome::Done(Ok(actual)) = checked.run(&compiled.program) else { panic!("same compiled pure source must finish") };
-            assert_eq!(crate::value::structural::show(&actual, &compiled.program.tables.borrow()), crate::value::structural::show(&expected, &legacy.tables.borrow()));
+            let actual = crate::value::structural::show(&actual, &compiled.program.tables.borrow());
+            assert_eq!(actual, crate::value::structural::show(&expected, &legacy.tables.borrow()));
+            if let Some(expected) = known.get(index) { assert_eq!(actual, *expected); }
             assert_eq!(ordinary.charged(), checked.charged());
             let exact = meter.charges();
             let limits = RunLimits { nodes: exact.nodes, edges: exact.edges, members: exact.members, work: exact.work };
@@ -382,6 +404,50 @@ mod lowering_quota_tests {
             ] {
                 assert!(matches!(compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound));
             }
+        }
+    }
+}
+
+pub(crate) fn drain_bodies(bodies: &mut [mir::Body]) {
+    for body in bodies {
+        for local in &mut body.locals { drain_type(&mut local.ty); }
+        for block in &mut body.blocks {
+            for statement in &mut block.statements { drain_statement(statement); }
+            drain_terminator(&mut block.terminator);
+        }
+    }
+}
+pub(super) fn drain_type(ty: &mut ir::Type) { drop(Forest(alloc::vec![core::mem::replace(ty, ir::Type::Unit)])); }
+fn drain_predicate(predicate: &mut ir::Predicate) { drop(crate::value::resource::Predicates(alloc::vec![core::mem::replace(predicate, ir::Predicate::All(Vec::new()))])); }
+pub(super) fn drain_statement(statement: &mut mir::Statement) {
+    if let mir::Statement::Assign(_, value) = statement {
+        match value {
+            mir::Rvalue::Closure { meanings, .. } => drop(Forest(core::mem::take(meanings))),
+            mir::Rvalue::Cast { from, to, .. } => { drain_type(from); drain_type(to); }
+            mir::Rvalue::Pack { tag, .. } => drain_type(tag),
+            mir::Rvalue::Convert { predicate, .. } => drain_predicate(predicate),
+            mir::Rvalue::Use(_) | mir::Rvalue::Admit { .. } | mir::Rvalue::Construct { .. } | mir::Rvalue::Tuple(_) | mir::Rvalue::Array(_) | mir::Rvalue::Repeat { .. } | mir::Rvalue::Field(_, _) | mir::Rvalue::Length(_) | mir::Rvalue::Wrap { .. } | mir::Rvalue::Native { .. } => {}
+        }
+    }
+}
+pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
+    match terminator {
+        mir::Terminator::Test { predicate, .. } => drain_predicate(predicate),
+        mir::Terminator::Call { callee, meanings, .. } => {
+            match callee {
+                mir::Callee::Derived { ty, .. } | mir::Callee::Dispatch { witness: mir::Witness::Meaning(ty), .. } => drain_type(ty),
+                mir::Callee::Body(_) | mir::Callee::Native(_) | mir::Callee::Host(_) | mir::Callee::Value(_) | mir::Callee::Dispatch { .. } => {}
+            }
+            drop(Forest(core::mem::take(meanings)));
+        }
+        mir::Terminator::Goto(_) | mir::Terminator::Switch { .. } | mir::Terminator::Return | mir::Terminator::Unreachable => {}
+    }
+}
+pub(super) fn drain_records(records: &mut [crate::admission::BodyRecord]) {
+    for record in records {
+        if let crate::admission::Operation::SelectedRow { receiver, bindings, .. } = &mut record.operation {
+            drain_type(receiver);
+            for (_, mut ty) in bindings.drain(..) { drain_type(&mut ty); }
         }
     }
 }

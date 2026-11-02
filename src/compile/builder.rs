@@ -45,6 +45,19 @@ pub(super) struct Builder<'l, 'a> {
     pub(super) current: usize,
 }
 
+impl Drop for Builder<'_, '_> {
+    fn drop(&mut self) {
+        if self.lowering.admission_meter.is_some() {
+            for local in &mut self.locals { super::admission::drain_type(&mut local.ty); }
+            for block in &mut self.blocks {
+                for statement in &mut block.statements { super::admission::drain_statement(statement); }
+                if let Some((terminator, _)) = &mut block.terminator { super::admission::drain_terminator(terminator); }
+            }
+            super::admission::drain_records(&mut self.host_uses);
+        }
+    }
+}
+
 impl<'l, 'a> Builder<'l, 'a> {
     /// A body for `node` whose `_0` has type `result`.
     pub(super) fn new(
@@ -55,7 +68,10 @@ impl<'l, 'a> Builder<'l, 'a> {
         captured: Vec<usize>,
     ) -> super::Lowered<Self> {
         Ok({
-        lowering.charge(1, 2, 1)?;
+        if let Err(bound) = lowering.charge(1, 2, 1) {
+            drop(crate::value::resource::Forest(alloc::vec![result]));
+            return Err(bound);
+        }
         Self {
             lowering,
             node,
@@ -106,7 +122,10 @@ impl<'l, 'a> Builder<'l, 'a> {
 
     pub(super) fn local(&mut self, ty: ir::Type, slot: Option<usize>) -> super::Lowered<usize> {
         Ok({
-        self.lowering.charge(1, 1, 1)?;
+        if let Err(bound) = self.lowering.charge(1, 1, 1) {
+            drop(crate::value::resource::Forest(alloc::vec![ty]));
+            return Err(bound);
+        }
         self.locals.push(mir::Local { ty, slot });
         self.locals.len() - 1
 
@@ -465,31 +484,28 @@ impl<'l, 'a> Builder<'l, 'a> {
 
     /// Close the body: `Return` on the current block, charges at each
     /// block head; pushed as a new body or into a reserved index.
-    pub(super) fn finish(self, reserved: Option<usize>) -> super::Lowered<usize> {
+    pub(super) fn finish(mut self, reserved: Option<usize>) -> super::Lowered<usize> {
         Ok({
         let mut shape = self.lowering.admission_meter.as_ref().map(|meter| super::admission::BodyShape::capture(&self, meter)).transpose()?;
-        let Self {
-            lowering,
-            node,
-            arity,
-            binding,
-            hidden,
-            captures,
-            locals,
-            blocks,
-            host_uses,
-            call_parameters,
-            ..
-        } = self;
+        self.lowering.charge(3, self.blocks.len().checked_add(3).ok_or(crate::admission::RunBound::Edges)?, u64::try_from(self.blocks.len()).unwrap_or(u64::MAX))?;
+        for open in &self.blocks {
+            let edges = open.statements.len().checked_add(open.nodes.len()).and_then(|n| n.checked_add(3)).ok_or(crate::admission::RunBound::Edges)?;
+            self.lowering.charge(1, edges, u64::try_from(edges).unwrap_or(u64::MAX))?;
+        }
+        let lowering = &mut *self.lowering;
+        let (node, arity, captures) = (self.node, self.arity, self.captures);
+        let binding = self.binding.take();
+        let hidden = core::mem::take(&mut self.hidden);
+        let locals = core::mem::take(&mut self.locals);
+        let blocks = core::mem::take(&mut self.blocks);
+        let host_uses = core::mem::take(&mut self.host_uses);
+        let call_parameters = core::mem::take(&mut self.call_parameters);
         if let Some(shape) = &mut shape {
             shape.calls = call_parameters;
         }
-        lowering.charge(1, blocks.len(), u64::try_from(blocks.len()).unwrap_or(u64::MAX))?;
         let blocks = blocks
             .into_iter()
-            .map(|open| -> super::Lowered<mir::Block> {
-                let edges = open.statements.len().checked_add(open.nodes.len()).and_then(|n| n.checked_add(3)).ok_or(crate::admission::RunBound::Edges)?;
-                lowering.charge(1, edges, u64::try_from(edges).unwrap_or(u64::MAX))?;
+            .map(|open| {
                 let (terminator, last) =
                     open.terminator.expect("every block is terminated");
                 let mut statements =
@@ -502,13 +518,13 @@ impl<'l, 'a> Builder<'l, 'a> {
                 statements.extend(open.statements);
                 nodes.extend(open.nodes);
                 nodes.push(last);
-                Ok(mir::Block {
+                mir::Block {
                     statements,
                     terminator,
                     nodes,
-                })
+                }
             })
-            .collect::<super::Lowered<Vec<_>>>()?;
+            .collect();
         let body = mir::Body {
             node,
             arity,

@@ -104,8 +104,8 @@ fn lower_evaluation(
     let main = if contexts.is_empty() {
         lowering.lines(&[node])?
     } else {
-        let result = outcomes::context_type(&lowering, node, contexts)?;
-        let result_copy = lowering.copied_type(&result)?;
+        let result = crate::value::resource::Forest(alloc::vec![outcomes::context_type(&lowering, node, contexts)?]);
+        let result_copy = lowering.copied_type(&result.0[0])?;
         let mut builder = Builder::new(
             &mut lowering,
             node,
@@ -113,13 +113,14 @@ fn lower_evaluation(
             Vec::new(),
             Vec::new(),
         )?;
-        let value = builder.contextual_target(node, contexts, &result)?;
+        let value = builder.contextual_target(node, contexts, &result.0[0])?;
         builder.place(value, Some(0), node)?;
         builder.terminate(Terminator::Return, node)?;
         builder.finish(None)?
     };
-    let program = lowering.program(unit, Vec::new(), main)?;
+    let mut program = lowering.program(unit, Vec::new(), main)?;
     if let Some(what) = lowering.unavailable.get() {
+        if lowering.admission_meter.is_some() { admission::drain_bodies(&mut program.bodies); }
         return Err(admission::EvaluationError::Unavailable(what));
     }
     admission::finish(program, &mut lowering)
@@ -243,6 +244,15 @@ struct Lowering<'a> {
     evaluating: bool,
     /// The first thing the evaluated node reads from outside itself.
     unavailable: Cell<Option<Unavailable>>,
+}
+
+impl Drop for Lowering<'_> {
+    fn drop(&mut self) {
+        if self.admission_meter.is_some() {
+            admission::drain_bodies(&mut self.bodies);
+            for records in &mut self.host_bodies { admission::drain_records(records); }
+        }
+    }
 }
 
 impl<'a> Lowering<'a> {

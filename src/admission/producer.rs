@@ -1520,6 +1520,9 @@ pub(crate) struct Code {
     pub(crate) owner: Rc<Producer>,
     pub(crate) charges: super::Charges,
 }
+impl Drop for Code {
+    fn drop(&mut self) { crate::compile::admission::drain_bodies(&mut self.program.bodies); }
+}
 /// Original compiler code, with no conversion from public Unit or Program.
 #[derive(Clone)]
 pub struct Executable(pub(crate) Rc<Code>);
