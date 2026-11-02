@@ -598,7 +598,10 @@ fn real_scope_cancel_close_and_sibling_fault_discard_queued_metadata() {
             assert!(scope.publish_metadata(&mut h, &task, reply).is_ok());
             if action == "cancel" {
                 scope.cancel(&mut h).unwrap();
-                assert!(r.status().unwrap().accounting().live(Dimension::CopyBytes) > 0);
+                assert!(
+                    r.status().unwrap().accounting().live(Dimension::CopyBytes)
+                        > 0
+                );
                 scope.drive(&mut h).unwrap();
             } else {
                 scope.close(&mut h).unwrap();
