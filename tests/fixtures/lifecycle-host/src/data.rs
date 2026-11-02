@@ -1815,7 +1815,7 @@ mod tests {
                 sum += i128::from(old);
             }
         }
-        let work = h.accounting().ok_or("missing bounded Work domain")?;
+        let work = h.accounting().map_err(|e| format!("{e:?}"))?;
         for dimension in [
             Dimension::Tasks,
             Dimension::PhysicalJobs,
