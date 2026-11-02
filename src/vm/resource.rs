@@ -56,10 +56,15 @@ impl Work {
     }
     /// Proof quotas are shared, while original VM fuel remains independent.
     pub(super) fn independent(&self) -> Self {
-        self.admission.as_ref().map_or_else(|| Self::new(None), |meter| Self::bounded(Rc::clone(meter)))
+        self.admission.as_ref().map_or_else(
+            || Self::new(None),
+            |meter| Self::bounded(Rc::clone(meter)),
+        )
     }
     pub(super) fn proof(&self, units: u64) -> Result<(), Reason> {
-        if let Some(meter) = &self.admission { meter.work(units).map_err(|_| Reason::Budget)?; }
+        if let Some(meter) = &self.admission {
+            meter.work(units).map_err(|_| Reason::Budget)?;
+        }
         Ok(())
     }
     pub(super) fn nodes(&self, nodes: usize) -> Result<(), Reason> {
@@ -643,17 +648,14 @@ impl Frozen {
         work: &Work,
     ) -> Result<Self, Reason> {
         let ordinary = work.independent();
-        let work = if tables.has_resources { work } else { &ordinary };
+        let work = if tables.has_resources {
+            work
+        } else {
+            &ordinary
+        };
         if !tables.has_resources {
             return Ok(Self {
-                root: materialize(
-                    ty,
-                    &[],
-                    &[],
-                    tables,
-                    work,
-                    &mut Ok,
-                )?,
+                root: materialize(ty, &[], &[], tables, work, &mut Ok)?,
                 templates: BTreeMap::new(),
                 prelude,
                 label: super::fits::named_with(ty, tables, work)?,
@@ -1162,10 +1164,22 @@ fn scan_data_only(
                 let count =
                     usize::try_from(amount).map_err(|_| Reason::Budget)?;
                 match kind {
-                    DataCharge::Visit => { work.nodes(count)?; work.pay(amount) }
-                    DataCharge::Edges => { work.edges(count)?; work.pay(amount) }
-                    DataCharge::Allocation => { work.nodes(count)?; work.proof(amount) }
-                    DataCharge::PackedEdge => { work.edges(count)?; work.proof(amount) }
+                    DataCharge::Visit => {
+                        work.nodes(count)?;
+                        work.pay(amount)
+                    }
+                    DataCharge::Edges => {
+                        work.edges(count)?;
+                        work.pay(amount)
+                    }
+                    DataCharge::Allocation => {
+                        work.nodes(count)?;
+                        work.proof(amount)
+                    }
+                    DataCharge::PackedEdge => {
+                        work.edges(count)?;
+                        work.proof(amount)
+                    }
                     DataCharge::Search => work.proof(amount),
                 }
             },
@@ -1815,9 +1829,8 @@ fn copy_closure_mode(
         .map(|result| result.meaning);
     let mut meanings = Forest::default();
     for (position, ty) in closure.meanings.iter().enumerate() {
-        let charged = guarded
-            || tables.has_resources
-            || callable == Some(position);
+        let charged =
+            guarded || tables.has_resources || callable == Some(position);
         let mut copied = materialize(
             ty,
             &[],

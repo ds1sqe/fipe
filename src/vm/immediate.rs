@@ -68,14 +68,18 @@ pub(super) fn immediate(
             } else {
                 Walk::cmp(this, other)
             };
-            Ok(Step::Start(Pending::Walk(walk.with_type(ctx.parameter(1)?))))
+            Ok(Step::Start(Pending::Walk(
+                walk.with_type(ctx.parameter(1)?),
+            )))
         }
         Native::Show => {
             let value = arg(0);
             if super::step::leaf(&value) {
                 return done(super::step::show_leaf(&value, ctx.tables));
             }
-            Ok(Step::Start(Pending::Walk(Walk::show(value).with_type(ctx.parameter(0)?))))
+            Ok(Step::Start(Pending::Walk(
+                Walk::show(value).with_type(ctx.parameter(0)?),
+            )))
         }
         Native::Len => {
             let value = arg(0);

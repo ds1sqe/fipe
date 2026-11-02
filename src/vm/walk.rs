@@ -97,8 +97,16 @@ impl Walk {
     pub(super) fn with_type(mut self, ty: Option<Forest>) -> Self {
         match &mut self {
             Self::Eq { work } => work.last_mut().expect("root").2 = ty,
-            Self::Cmp { work } => if let Some(Order::Pair(_, _, root)) = work.last_mut() { *root = ty; },
-            Self::Show { work, .. } => if let Some(Piece::Value(_, _, root)) = work.last_mut() { *root = ty; },
+            Self::Cmp { work } => {
+                if let Some(Order::Pair(_, _, root)) = work.last_mut() {
+                    *root = ty;
+                }
+            }
+            Self::Show { work, .. } => {
+                if let Some(Piece::Value(_, _, root)) = work.last_mut() {
+                    *root = ty;
+                }
+            }
             Self::Default { .. } => {}
         }
         self
@@ -159,20 +167,41 @@ impl Walk {
 
 /// The children of two values of one shape, `None` when they differ
 /// here, `Some(empty)` for equal leaves.
-fn children<'a>(a: &'a Value, b: &'a Value, ctx: &Ctx<'_>) -> Result<Option<(&'a [Value], &'a [Value])>, Reason> {
-    let zip = |a: &'a [Value], b: &'a [Value]| (a.len() == b.len()).then_some((a, b));
+fn children<'a>(
+    a: &'a Value,
+    b: &'a Value,
+    ctx: &Ctx<'_>,
+) -> Result<Option<(&'a [Value], &'a [Value])>, Reason> {
+    let zip =
+        |a: &'a [Value], b: &'a [Value]| (a.len() == b.len()).then_some((a, b));
     Ok(match (a, b) {
-        (Value::Seq(a), Value::Seq(b)) | (Value::Tuple(a), Value::Tuple(b)) => zip(a, b),
-        (Value::Record(a), Value::Record(b)) if a.meaning == b.meaning && a.constructor == b.constructor => zip(&a.fields, &b.fields),
+        (Value::Seq(a), Value::Seq(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
+            zip(a, b)
+        }
+        (Value::Record(a), Value::Record(b))
+            if a.meaning == b.meaning && a.constructor == b.constructor =>
+        {
+            zip(&a.fields, &b.fields)
+        }
         (Value::Record(_), Value::Record(_)) => None,
         (Value::Packed(a), Value::Packed(b)) => {
             let equal = if ctx.work.is_bounded() {
                 let work = ctx.work.independent();
-                let a = super::resource::packed_type(a, false, ctx.tables, &work)?;
-                let b = super::resource::packed_type(b, false, ctx.tables, &work)?;
+                let a =
+                    super::resource::packed_type(a, false, ctx.tables, &work)?;
+                let b =
+                    super::resource::packed_type(b, false, ctx.tables, &work)?;
                 super::resource::equal_current(&a.0[0], &b.0[0], &work)?
-            } else { crate::value::resource::type_equal(a.source_type(), b.source_type()) };
-            equal.then_some((core::slice::from_ref(a.value()), core::slice::from_ref(b.value())))
+            } else {
+                crate::value::resource::type_equal(
+                    a.source_type(),
+                    b.source_type(),
+                )
+            };
+            equal.then_some((
+                core::slice::from_ref(a.value()),
+                core::slice::from_ref(b.value()),
+            ))
         }
         _ => structural::eq(a, b).then_some((&[], &[])),
     })
@@ -190,7 +219,9 @@ fn eq_step(
     }
     while let Some((a, b, ty)) = work.pop() {
         let ty = ty.as_ref().map(|owned| &owned.0[0]);
-        if let Err(reason) = ctx.work.independent().proof(1) { return Step::Fault(reason); }
+        if let Err(reason) = ctx.work.independent().proof(1) {
+            return Step::Fault(reason);
+        }
         if matches!(
             (&a, &b),
             (Value::Record(_), Value::Record(_))
@@ -223,12 +254,18 @@ fn eq_step(
             Err(reason) => return Step::Fault(reason),
             Ok(None) => return Step::Done(ctx.prelude.bool(false)),
             Ok(Some((left, right))) => {
-                if let Err(reason) = reserve(ctx, left.len()) { return Step::Fault(reason); }
-                for (index, (x, y)) in left.iter().zip(right).enumerate().rev() {
-                    let projected = match child(ctx, ty, &a, index) { Ok(ty) => ty, Err(reason) => return Step::Fault(reason) };
+                if let Err(reason) = reserve(ctx, left.len()) {
+                    return Step::Fault(reason);
+                }
+                for (index, (x, y)) in left.iter().zip(right).enumerate().rev()
+                {
+                    let projected = match child(ctx, ty, &a, index) {
+                        Ok(ty) => ty,
+                        Err(reason) => return Step::Fault(reason),
+                    };
                     work.push((x.clone(), y.clone(), projected));
                 }
-            },
+            }
         }
     }
     Step::Done(ctx.prelude.bool(true))
@@ -247,10 +284,18 @@ fn ordering_of(value: &Value) -> Ordering {
 }
 
 fn ordered_children(
-    a: &[Value], b: &[Value], after: Ordering, parent: &Value,
-    ty: Option<&ir::Type>, work: &mut Vec<Order>, ctx: &Ctx<'_>,
+    a: &[Value],
+    b: &[Value],
+    after: Ordering,
+    parent: &Value,
+    ty: Option<&ir::Type>,
+    work: &mut Vec<Order>,
+    ctx: &Ctx<'_>,
 ) -> Result<(), Reason> {
-    reserve(ctx, a.len().min(b.len()).checked_add(1).ok_or(Reason::Budget)?)?;
+    reserve(
+        ctx,
+        a.len().min(b.len()).checked_add(1).ok_or(Reason::Budget)?,
+    )?;
     work.push(Order::Decided(after));
     for (index, (a, b)) in a.iter().zip(b).enumerate().rev() {
         let projected = child(ctx, ty, parent, index)?;
@@ -281,7 +326,9 @@ fn cmp_step(
             Order::Pair(a, b, ty) => (a, b, ty),
         };
         let ty = ty.as_ref().map(|owned| &owned.0[0]);
-        if let Err(reason) = ctx.work.independent().proof(1) { return Step::Fault(reason); }
+        if let Err(reason) = ctx.work.independent().proof(1) {
+            return Step::Fault(reason);
+        }
         if matches!(a, Value::Packed(_)) {
             match written_row(ctx, ctx.natives.members.cmp, &a, ty) {
                 Ok(Some(())) => {
@@ -379,7 +426,13 @@ fn append_shown_return(
         let Value::Text(shown) = answer else {
             unreachable!("show gives text")
         };
-        ctx.work.independent().proof(u64::try_from(shown.len()).unwrap_or(u64::MAX).checked_mul(2).and_then(|n| n.checked_add(2)).ok_or(Reason::Budget)?)?;
+        ctx.work.independent().proof(
+            u64::try_from(shown.len())
+                .unwrap_or(u64::MAX)
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(2))
+                .ok_or(Reason::Budget)?,
+        )?;
         if argument && shown.contains(' ') {
             out.push('(');
             out.push_str(&shown);
@@ -397,7 +450,15 @@ fn record_pieces(
     ty: Option<&ir::Type>,
     ctx: &Ctx<'_>,
 ) -> Result<(), Reason> {
-    reserve(ctx, record.fields.len().checked_mul(2).and_then(|n| n.checked_add(3)).ok_or(Reason::Budget)?)?;
+    reserve(
+        ctx,
+        record
+            .fields
+            .len()
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(3))
+            .ok_or(Reason::Budget)?,
+    )?;
     let parenthesize = is_argument && !record.fields.is_empty();
     if parenthesize {
         work.push(Piece::Text(String::from(")")));
@@ -412,7 +473,9 @@ fn record_pieces(
         .constructors
         .get(record.constructor)
         .map_or(&meaning.label, |constructor| &constructor.label);
-    ctx.work.independent().proof(u64::try_from(label.len()).unwrap_or(u64::MAX))?;
+    ctx.work
+        .independent()
+        .proof(u64::try_from(label.len()).unwrap_or(u64::MAX))?;
     work.push(Piece::Text(label.clone()));
     if parenthesize {
         work.push(Piece::Text(String::from("(")));
@@ -427,18 +490,28 @@ fn show_step(
     ctx: &Ctx<'_>,
     returned: Option<Value>,
 ) -> Step {
-    if let Err(reason) = append_shown_return(out, *argument, returned, ctx) { return Step::Fault(reason); }
+    if let Err(reason) = append_shown_return(out, *argument, returned, ctx) {
+        return Step::Fault(reason);
+    }
     while let Some(piece) = work.pop() {
         let (value, is_argument, ty) = match piece {
             Piece::Text(text) => {
-                if let Err(reason) = ctx.work.independent().proof(u64::try_from(text.len()).unwrap_or(u64::MAX)) { return Step::Fault(reason); }
+                if let Err(reason) = ctx
+                    .work
+                    .independent()
+                    .proof(u64::try_from(text.len()).unwrap_or(u64::MAX))
+                {
+                    return Step::Fault(reason);
+                }
                 out.push_str(&text);
                 continue;
             }
             Piece::Value(value, is_argument, ty) => (value, is_argument, ty),
         };
         let ty = ty.as_ref().map(|owned| &owned.0[0]);
-        if let Err(reason) = ctx.work.independent().proof(1) { return Step::Fault(reason); }
+        if let Err(reason) = ctx.work.independent().proof(1) {
+            return Step::Fault(reason);
+        }
         if matches!(value, Value::Resource(_)) {
             match written_row(ctx, ctx.natives.members.show, &value, ty) {
                 Ok(Some(())) => {
@@ -453,7 +526,9 @@ fn show_step(
                 }
                 Err(reason) => return Step::Fault(reason),
                 Ok(None) => {
-                    if let Err(reason) = ctx.work.independent().proof(10) { return Step::Fault(reason); }
+                    if let Err(reason) = ctx.work.independent().proof(10) {
+                        return Step::Fault(reason);
+                    }
                     out.push_str("<resource>");
                     continue;
                 }
@@ -461,7 +536,8 @@ fn show_step(
         }
         match &value {
             Value::Record(record) => {
-                if match written_row(ctx, ctx.natives.members.show, &value, ty) {
+                if match written_row(ctx, ctx.natives.members.show, &value, ty)
+                {
                     Ok(row) => row.is_some(),
                     Err(reason) => return Step::Fault(reason),
                 } {
@@ -474,7 +550,11 @@ fn show_step(
                         ty,
                     );
                 }
-                if let Err(reason) = record_pieces(work, record, is_argument, ty, ctx) { return Step::Fault(reason); }
+                if let Err(reason) =
+                    record_pieces(work, record, is_argument, ty, ctx)
+                {
+                    return Step::Fault(reason);
+                }
             }
             Value::Seq(parts) | Value::Tuple(parts) => {
                 let (open, close) = if matches!(value, Value::Seq(_)) {
@@ -482,10 +562,22 @@ fn show_step(
                 } else {
                     ("(", ")")
                 };
-                if let Err(reason) = reserve(ctx, parts.len().checked_mul(2).and_then(|n| n.checked_add(2)).unwrap_or(usize::MAX)) { return Step::Fault(reason); }
+                if let Err(reason) = reserve(
+                    ctx,
+                    parts
+                        .len()
+                        .checked_mul(2)
+                        .and_then(|n| n.checked_add(2))
+                        .unwrap_or(usize::MAX),
+                ) {
+                    return Step::Fault(reason);
+                }
                 work.push(Piece::Text(String::from(close)));
                 for (index, part) in parts.iter().enumerate().rev() {
-                    let projected = match child(ctx, ty, &value, index) { Ok(ty) => ty, Err(reason) => return Step::Fault(reason) };
+                    let projected = match child(ctx, ty, &value, index) {
+                        Ok(ty) => ty,
+                        Err(reason) => return Step::Fault(reason),
+                    };
                     work.push(Piece::Value(part.clone(), false, projected));
                     if index > 0 {
                         work.push(Piece::Text(String::from(", ")));
@@ -508,21 +600,50 @@ fn show_step(
                     Err(reason) => return Step::Fault(reason),
                     Ok(None) => {}
                 }
-                let projected = match child(ctx, ty, &value, 0) { Ok(ty) => ty, Err(reason) => return Step::Fault(reason) };
-                if let Err(reason) = reserve(ctx, 1) { return Step::Fault(reason); }
-                work.push(Piece::Value(packed.value().clone(), is_argument, projected));
+                let projected = match child(ctx, ty, &value, 0) {
+                    Ok(ty) => ty,
+                    Err(reason) => return Step::Fault(reason),
+                };
+                if let Err(reason) = reserve(ctx, 1) {
+                    return Step::Fault(reason);
+                }
+                work.push(Piece::Value(
+                    packed.value().clone(),
+                    is_argument,
+                    projected,
+                ));
             }
-            Value::Int(_) | Value::Big(_) | Value::F32(_) | Value::F64(_) | Value::Text(_) | Value::Resource(_)
+            Value::Int(_)
+            | Value::Big(_)
+            | Value::F32(_)
+            | Value::F64(_)
+            | Value::Text(_)
+            | Value::Resource(_)
             | Value::Unit
             | Value::Function(_)
             | Value::Meaning(_) => {
-                let shown = match ctx.work.render(&value, ctx.tables) { Ok(shown) => shown, Err(reason) => return Step::Fault(reason) };
-                if let Err(reason) = ctx.work.independent().proof(u64::try_from(shown.len()).unwrap_or(u64::MAX)) { return Step::Fault(reason); }
+                let shown = match ctx.work.render(&value, ctx.tables) {
+                    Ok(shown) => shown,
+                    Err(reason) => return Step::Fault(reason),
+                };
+                if let Err(reason) = ctx
+                    .work
+                    .independent()
+                    .proof(u64::try_from(shown.len()).unwrap_or(u64::MAX))
+                {
+                    return Step::Fault(reason);
+                }
                 out.push_str(&shown);
             }
         }
     }
-    if let Err(reason) = ctx.work.independent().proof(u64::try_from(out.len()).unwrap_or(u64::MAX)) { return Step::Fault(reason); }
+    if let Err(reason) = ctx
+        .work
+        .independent()
+        .proof(u64::try_from(out.len()).unwrap_or(u64::MAX))
+    {
+        return Step::Fault(reason);
+    }
     Step::Done(Value::text(out))
 }
 
@@ -531,26 +652,81 @@ fn reserve(ctx: &Ctx<'_>, count: usize) -> Result<(), Reason> {
     work.edges(count)?;
     work.proof(u64::try_from(count).unwrap_or(u64::MAX))
 }
-fn missing() -> Reason { Reason::Host("invalid structural projection".into()) }
-fn record_field(ctx: &Ctx<'_>, ty: Option<&ir::Type>, record: &crate::value::Record, field: usize) -> Result<Option<Forest>, Reason> {
-    if !ctx.work.is_bounded() { return Ok(None); }
-    let Some(ir::Type::Meaning { index, arguments }) = ty else { return Err(missing()); };
-    if *index != record.meaning { return Err(missing()); }
-    let meaning = ctx.tables.meanings.get(*index).ok_or_else(missing)?;
-    let original = &meaning.constructors.get(record.constructor).and_then(|ctor| ctor.fields.get(field)).ok_or_else(missing)?.ty;
-    super::resource::materialize(original, &meaning.parameters, arguments, ctx.tables, &ctx.work.independent(), &mut Ok).map(Some)
+fn missing() -> Reason {
+    Reason::Host("invalid structural projection".into())
 }
-fn child(ctx: &Ctx<'_>, ty: Option<&ir::Type>, value: &Value, index: usize) -> Result<Option<Forest>, Reason> {
-    if !ctx.work.is_bounded() { return Ok(None); }
-    if let Value::Record(record) = value { return record_field(ctx, ty, record, index); }
+fn record_field(
+    ctx: &Ctx<'_>,
+    ty: Option<&ir::Type>,
+    record: &crate::value::Record,
+    field: usize,
+) -> Result<Option<Forest>, Reason> {
+    if !ctx.work.is_bounded() {
+        return Ok(None);
+    }
+    let Some(ir::Type::Meaning { index, arguments }) = ty else {
+        return Err(missing());
+    };
+    if *index != record.meaning {
+        return Err(missing());
+    }
+    let meaning = ctx.tables.meanings.get(*index).ok_or_else(missing)?;
+    let original = &meaning
+        .constructors
+        .get(record.constructor)
+        .and_then(|ctor| ctor.fields.get(field))
+        .ok_or_else(missing)?
+        .ty;
+    super::resource::materialize(
+        original,
+        &meaning.parameters,
+        arguments,
+        ctx.tables,
+        &ctx.work.independent(),
+        &mut Ok,
+    )
+    .map(Some)
+}
+fn child(
+    ctx: &Ctx<'_>,
+    ty: Option<&ir::Type>,
+    value: &Value,
+    index: usize,
+) -> Result<Option<Forest>, Reason> {
+    if !ctx.work.is_bounded() {
+        return Ok(None);
+    }
+    if let Value::Record(record) = value {
+        return record_field(ctx, ty, record, index);
+    }
     if let Value::Packed(packed) = value {
-        return super::resource::packed_type(packed, false, ctx.tables, &ctx.work.independent()).map(Some);
+        return super::resource::packed_type(
+            packed,
+            false,
+            ctx.tables,
+            &ctx.work.independent(),
+        )
+        .map(Some);
     }
     let original = match ty {
         Some(ir::Type::Tuple(parts)) => parts.get(index),
         Some(ir::Type::Array { element, .. }) => Some(element.as_ref()),
-        Some(ir::Type::Meaning { index, arguments }) if Some(*index) == ctx.prelude.vec || Some(*index) == ctx.prelude.deque => arguments.first(),
+        Some(ir::Type::Meaning { index, arguments })
+            if Some(*index) == ctx.prelude.vec
+                || Some(*index) == ctx.prelude.deque =>
+        {
+            arguments.first()
+        }
         _ => None,
-    }.ok_or_else(missing)?;
-    super::resource::materialize(original, &[], &[], ctx.tables, &ctx.work.independent(), &mut Ok).map(Some)
+    }
+    .ok_or_else(missing)?;
+    super::resource::materialize(
+        original,
+        &[],
+        &[],
+        ctx.tables,
+        &ctx.work.independent(),
+        &mut Ok,
+    )
+    .map(Some)
 }

@@ -37,10 +37,28 @@ pub(super) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    pub(super) fn parameter(&self, index: usize) -> Result<Option<crate::value::resource::Forest>, Reason> {
-        if !self.work.is_bounded() { return Ok(None); }
-        let ty = self.shape.and_then(|shape| shape.parameters().get(index)).ok_or_else(|| Reason::Host("missing native argument shape".into()))?;
-        super::resource::materialize(ty, &[], &[], self.tables, &self.work.independent(), &mut Ok).map(Some)
+    pub(super) fn parameter(
+        &self,
+        index: usize,
+    ) -> Result<Option<crate::value::resource::Forest>, Reason> {
+        if !self.work.is_bounded() {
+            return Ok(None);
+        }
+        let ty = self
+            .shape
+            .and_then(|shape| shape.parameters().get(index))
+            .ok_or_else(|| {
+                Reason::Host("missing native argument shape".into())
+            })?;
+        super::resource::materialize(
+            ty,
+            &[],
+            &[],
+            self.tables,
+            &self.work.independent(),
+            &mut Ok,
+        )
+        .map(Some)
     }
 }
 

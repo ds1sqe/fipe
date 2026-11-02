@@ -691,11 +691,27 @@ pub(super) fn supplied_target(
             let result = result.ok_or_else(|| {
                 Reason::Message("missing actual supplied member result".into())
             })?;
-            let mut copied = super::resource::materialize(result, &[], &[], ctx.tables, ctx.work, &mut Ok)?;
+            let mut copied = super::resource::materialize(
+                result,
+                &[],
+                &[],
+                ctx.tables,
+                ctx.work,
+                &mut Ok,
+            )?;
             let result = copied.0.pop().expect("supplied result");
             let shape = if ctx.work.is_bounded() {
-                super::admission::InvocationShape::selected(row, bindings, args.len(), result, ctx.tables, &ctx.work.independent())?
-            } else { super::admission::InvocationShape::result_only(result) };
+                super::admission::InvocationShape::selected(
+                    row,
+                    bindings,
+                    args.len(),
+                    result,
+                    ctx.tables,
+                    &ctx.work.independent(),
+                )?
+            } else {
+                super::admission::InvocationShape::result_only(result)
+            };
             Ok(Some(Invoke::Declared {
                 declaration: *op,
                 args,

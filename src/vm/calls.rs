@@ -97,11 +97,30 @@ impl Machine {
                 let ty = { self.substitute(program, ty).map_err(&fault)? };
                 let checked = self.admission_meter.is_some();
                 let mut owned = crate::value::resource::Forest(alloc::vec![ty]);
-                let projected = if checked && !matches!(kind, ir::Derived::Default) {
+                let projected = if checked
+                    && !matches!(kind, ir::Derived::Default)
+                {
                     let work = self.resource_work().independent();
-                    Some(super::resource::materialize(&owned.0[0], &[], &[], &program.tables.borrow(), &work, &mut Ok).map_err(|reason| Self::fault(program, node, reason))?)
-                } else { None };
-                let walk = Walk::derived(*kind, args, owned.0.pop().expect("derived type")).with_type(projected);
+                    Some(
+                        super::resource::materialize(
+                            &owned.0[0],
+                            &[],
+                            &[],
+                            &program.tables.borrow(),
+                            &work,
+                            &mut Ok,
+                        )
+                        .map_err(|reason| Self::fault(program, node, reason))?,
+                    )
+                } else {
+                    None
+                };
+                let walk = Walk::derived(
+                    *kind,
+                    args,
+                    owned.0.pop().expect("derived type"),
+                )
+                .with_type(projected);
                 let start = Start::new(
                     back,
                     node,
@@ -372,11 +391,30 @@ impl Machine {
                     .expect("derived type");
                 let checked = self.admission_meter.is_some();
                 let mut owned = crate::value::resource::Forest(alloc::vec![ty]);
-                let projected = if checked && !matches!(kind, ir::Derived::Default) {
+                let projected = if checked
+                    && !matches!(kind, ir::Derived::Default)
+                {
                     let work = self.resource_work().independent();
-                    Some(super::resource::materialize(&owned.0[0], &[], &[], &program.tables.borrow(), &work, &mut Ok).map_err(|reason| Self::fault(program, node, reason))?)
-                } else { None };
-                let walk = Walk::derived(*kind, args, owned.0.pop().expect("derived type")).with_type(projected);
+                    Some(
+                        super::resource::materialize(
+                            &owned.0[0],
+                            &[],
+                            &[],
+                            &program.tables.borrow(),
+                            &work,
+                            &mut Ok,
+                        )
+                        .map_err(|reason| Self::fault(program, node, reason))?,
+                    )
+                } else {
+                    None
+                };
+                let walk = Walk::derived(
+                    *kind,
+                    args,
+                    owned.0.pop().expect("derived type"),
+                )
+                .with_type(projected);
                 let start = Start::new(
                     back,
                     node,
