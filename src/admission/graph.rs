@@ -6,13 +6,14 @@ use alloc::{rc::Rc, vec::Vec};
 /// An instantiated call site; requirements are compared only after graph closure.
 pub(super) struct Call {
     pub(super) site:(usize,usize),
+    pub(super) context:usize,
     pub(super) shape:crate::vm::admission::InvocationShape,
 }
 
 pub(super) struct CallableRoot<'a> {
     pub(super) value: &'a Value,
     pub(super) expected: Option<Forest>,
-    pub(super) meanings: Option<Forest>,
+    pub(super) meanings: Option<Rc<Forest>>,
 }
 
 /// Owned expectations outlive the matcher's work item; values remain borrowed
@@ -109,7 +110,8 @@ impl<'a> InputRoots<'a> {
                 }
                 Ok(())
             })?;
-            self.callables[index].meanings=Some(meanings);
+            meter.nodes(1)?;
+            self.callables[index].meanings=Some(Rc::new(meanings));
             index+=1;
         }
         Ok(())
@@ -121,26 +123,76 @@ impl<'a> InputRoots<'a> {
         shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
         references:&[(usize,usize)],
         meter:Rc<RunMeter>,
-    )->Result<Vec<Call>,RunError> {
-        let mut calls=Vec::new();
+    )->Result<Trace<'a>,RunError> {
+        let mut trace=Trace {contexts:Vec::new(),calls:Vec::new()};
         for root in &self.callables {
             meter.work(1)?;
             let Value::Function(closure)=root.value else {unreachable!("collected callable")};
             let meanings=root.meanings.as_ref().ok_or(RunError::InvalidReference {at:Locator {body:Some(closure.body),..Locator::default()}})?;
-            for &(body,block) in references {
-                meter.work(1)?;
-                if body!=closure.body {continue;}
-                let current=program.bodies.get(body).and_then(|body|body.blocks.get(block)).ok_or(RunError::InvalidReference {at:Locator {body:Some(body),block:Some(block),..Locator::default()}})?;
-                if !matches!(current.terminator,crate::mir::Terminator::Call {..}) {continue;}
-                meter.nodes(1)?;
-                meter.edges(1)?;
-                let shape=crate::vm::admission::call_context(program,shapes,(body,block),&meanings.0,Rc::clone(&meter))?;
-                calls.push(Call {site:(body,block),shape});
-            }
+            let origin=(!closure.captures.is_empty()||!closure.filled.is_empty()||!closure.guards.is_empty()).then_some(root.value);
+            trace.insert(closure.body,Rc::clone(meanings),origin,&meter)?;
         }
-        Ok(calls)
+        let mut cursor=0;
+        while cursor<trace.contexts.len() {
+            meter.work(1)?;
+            let context=&trace.contexts[cursor];
+            let body=context.body;
+            let meanings=Rc::clone(&context.meanings);
+            let mut present=false;
+            for &(current,block) in references {
+                meter.work(1)?;
+                if current!=body {continue;}
+                present=true;
+                let current=program.bodies.get(body).and_then(|body|body.blocks.get(block)).ok_or(RunError::InvalidReference {at:Locator {body:Some(body),block:Some(block),..Locator::default()}})?;
+                let crate::mir::Terminator::Call {callee,..}=&current.terminator else {continue};
+                meter.nodes(1)?;meter.edges(1)?;
+                let shape=crate::vm::admission::call_context(program,shapes,(body,block),&meanings.0,Rc::clone(&meter))?;
+                if matches!(callee,crate::mir::Callee::Body(_)) {
+                    let (target,meanings)=crate::vm::admission::static_body_context(program,shapes,(body,block),&meanings.0,&shape,Rc::clone(&meter))?;
+                    meter.nodes(1)?;
+                    trace.insert(target,Rc::new(meanings),None,&meter)?;
+                }
+                trace.calls.push(Call {site:(body,block),context:cursor,shape});
+            }
+            if !present {return Err(RunError::InvalidReference {at:Locator {body:Some(body),..Locator::default()}});}
+            cursor+=1;
+        }
+        Ok(trace)
     }
 
+}
+
+/// Static Body edges share the semantic queue, rather than the physical site key.
+/// Value/dispatch/native edges extend this queue when their provenance is known.
+pub(super) struct Trace<'a> {
+    pub(super) contexts:Vec<Context<'a>>,
+    pub(super) calls:Vec<Call>,
+}
+pub(super) struct Context<'a> {
+    pub(super) body:usize,
+    pub(super) meanings:Rc<Forest>,
+    pub(super) origin:Option<&'a Value>,
+}
+impl<'a> Trace<'a> {
+    fn insert(&mut self,body:usize,meanings:Rc<Forest>,origin:Option<&'a Value>,meter:&Rc<RunMeter>)->Result<(),RunError> {
+        for prior in &self.contexts {
+            meter.work(1)?;
+            let same=match (prior.origin,origin) {
+                (None,None)=>true,
+                (Some(Value::Function(a)),Some(Value::Function(b)))=>Rc::ptr_eq(a,b),
+                _=>false,
+            };
+            if prior.body!=body || !same || prior.meanings.0.len()!=meanings.0.len() {continue;}
+            let mut equal=true;
+            for (a,b) in prior.meanings.0.iter().zip(&meanings.0) {
+                if !crate::vm::admission::types_equal(a,b,meter)? {equal=false;break;}
+            }
+            if equal {return Ok(());}
+        }
+        meter.nodes(1)?;meter.edges(1)?;
+        self.contexts.push(Context {body,meanings,origin});
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -292,9 +344,9 @@ mod tests {
         let fuel=machine.charged();
         let meter=Rc::new(RunMeter::new(RunLimits::default()));
         let calls=roots.calls(program,&shapes,&references,Rc::clone(&meter)).unwrap();
-        assert_eq!(calls.len(),2);
+        assert_eq!(calls.calls.len(),2);
         let mut actual=Vec::new();
-        for call in &calls {
+        for call in &calls.calls {
             let crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(declaration),..}=&program.bodies[call.site.0].blocks[call.site.1].terminator else {panic!("actual original Host call")};
             assert_eq!(program.tables.borrow().declarations[*declaration].label,"echo");
             let [ir::Type::Meaning {index,arguments}]=call.shape.parameters() else {
@@ -311,7 +363,7 @@ mod tests {
         assert!(actual.contains(&integer)&&actual.contains(&string));
         let used=meter.charges();
         let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-        assert_eq!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(exact))).unwrap().len(),2);
+        assert_eq!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(exact))).unwrap().calls.len(),2);
         for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
             let mut limits=exact;
             match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
@@ -394,8 +446,8 @@ mod tests {
                     let bodies=roots.callables.iter().map(|root|if let Value::Function(closure)=root.value {closure.body}else{unreachable!()}).collect::<Vec<_>>();
                     let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
                     let calls=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-                    assert_eq!(calls.len(),2);
-                    for call in calls {
+                    assert_eq!(calls.calls.len(),2);
+                    for call in calls.calls {
                         assert_eq!(call.shape.parameters().len(),3);
                         assert!(matches!(call.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.integer));
                         assert!(matches!(call.shape.witnesses(),[ir::Type::Meaning {index,..}] if Some(*index)==prelude.integer),"adapter witnesses: {:?}",call.shape.witnesses());
@@ -414,6 +466,64 @@ mod tests {
             }
             assert!(matches!(machine.reply(&compiled.program,Reply::Value(Ok(Value::Int(42)))),Outcome::Done(Ok(Value::Int(42)))));
             if let Some(previous)=fuel {assert_eq!(machine.charged(),previous,"shared peel preserves original runtime fuel");} else {fuel=Some(machine.charged());}
+        }
+    }
+
+    #[test]
+    fn two_hop_body_calls_keep_distinct_inner_contexts_and_recursive_contexts_terminate() {
+        for (source,recursive) in [
+            ("inner = x => echo x\nouter = x => inner x\n(outer, 7, \"s\")",false),
+            ("f = n => if n == 0 { n } else { f (n - 1) }\n(f, 7, \"s\")",true),
+        ] {
+            let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+            let module=crate::parse::parse(crate::lex::lex(source)).unwrap();
+            let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+            let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let mut machine=Machine::new(None);let mut shapes=Vec::new();
+            let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+                shapes.resize_with(program.bodies.len(),||None);
+                for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
+                Ok::<_,crate::admission::PrepareError>(())
+            }).unwrap();
+            let Outcome::Done(Ok(Value::Tuple(result)))=outcome else {panic!("genuine stored source functions")};
+            let Value::Function(function)=&result[0] else {panic!("root function")};
+            let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);
+            let integer=prelude.integer.unwrap();let string=prelude.string.unwrap();
+            let scalar=|index|ir::Type::Meaning {index,arguments:Vec::new()};
+            let callable=|index|ir::Type::Function {parameter:Box::new(scalar(index)),result:Box::new(scalar(index))};
+            let input=if recursive {result[0].clone()} else {Value::Tuple(Rc::new(vec![result[0].clone(),result[0].clone()]))};
+            let expected=if recursive {callable(integer)} else {ir::Type::Tuple(vec![callable(integer),callable(string)])};
+            let mut roots=InputRoots::collect(&input,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+            roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let references=crate::vm::admission::program_references(program,&shapes,&[function.body],Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let meter=Rc::new(RunMeter::new(RunLimits::default()));let fuel=machine.charged();
+            let trace=roots.calls(program,&shapes,&references,Rc::clone(&meter)).unwrap();
+            if recursive {
+                assert_eq!(trace.contexts.len(),1,"same recursive body/witness/provenance reaches the existing context");
+                assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(target),..} if target==function.body)));
+                assert!(trace.calls.iter().all(|call|call.context==0));
+            } else {
+                let host=trace.calls.iter().filter(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(_),..})).collect::<Vec<_>>();
+                assert_eq!(host.len(),2,"inner Host site under two outer invocations");
+                assert_eq!(host[0].site,host[1].site);assert_ne!(host[0].context,host[1].context);
+                assert_eq!(trace.contexts[host[0].context].body,trace.contexts[host[1].context].body);
+                let mut actual=Vec::new();
+                for call in host {
+                    let [ir::Type::Meaning {index,..}]=call.shape.parameters() else {panic!("concrete inner parameter")};
+                    assert!(matches!(call.shape.result(),ir::Type::Meaning {index:result,..} if result==index));
+                    assert!(matches!(call.shape.witnesses(),[ir::Type::Meaning {index:witness,..}] if witness==index));
+                    actual.push(*index);
+                }
+                assert!(actual.contains(&integer)&&actual.contains(&string));
+            }
+            let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+            assert_eq!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(exact))).unwrap().contexts.len(),trace.contexts.len());
+            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+                let mut limits=exact;
+                match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
+                assert!(matches!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            }
+            assert_eq!(machine.charged(),fuel);
         }
     }
 

@@ -945,6 +945,26 @@ impl super::Machine {
         }
         if shape.parameters.is_empty() {return Ok(());}
         if let Some(explicit)=explicit.or_else(||invocation.and_then(|invocation|invocation.instantiation.as_ref())).filter(|explicit|shape.owner==Some(explicit.target)) {
+            apply_instantiation(body,shape,meanings,explicit,&program.tables.borrow(),&work)?;
+        }
+        let Some(invocation)=invocation else {return Ok(())};
+        let tables=program.tables.borrow();
+        let actual=invocation.callable(&work,&tables)?;
+        specialize_meanings(body,shape,meanings,&actual.0[0],filled,&tables,body.hidden.len(),&work)?;
+        Ok(())
+    }
+}
+
+fn apply_instantiation(
+    body:&crate::mir::Body,
+    shape:&crate::compile::admission::BodyShape,
+    meanings:&mut Forest,
+    explicit:&ir::Instantiation,
+    tables:&ir::Tables,
+    work:&super::resource::Work,
+)->Result<(),crate::value::Reason> {
+    use crate::value::Reason;
+    let prefix=body.hidden.len();
             let bindings=&explicit.bindings;
             if bindings.parameters.len()!=bindings.arguments.0.len() {return Err(Reason::Host("invalid checked instantiation count".into()));}
             work.edges(bindings.parameters.len())?;
@@ -953,26 +973,62 @@ impl super::Machine {
             for (parameter,ty) in bindings.parameters.iter().zip(&bindings.arguments.0) {
                 work.proof(u64::try_from(actual.len()).map_err(|_|work.overflow())?)?;
                 if let Some((_,known))=actual.iter().find(|(known,_)|known==parameter) {
-                    if !super::resource::equal_current(known,ty,&work)? {return Err(Reason::Host("inconsistent checked source binder".into()));}
+                    if !super::resource::equal_current(known,ty,work)? {return Err(Reason::Host("inconsistent checked source binder".into()));}
                 } else {actual.push((*parameter,ty));}
             }
             let mut suffix=Forest::default();
             work.edges(shape.parameters.len())?;
             for (parameter,ty) in shape.parameters.iter().zip(&meanings.0[prefix..]) {
                 work.proof(u64::try_from(actual.len()).map_err(|_|work.overflow())?)?;
-                let source=actual.iter().find_map(|(id,ty)|(id==parameter).then_some(*ty)).unwrap_or(ty);
-                let mut copied=super::resource::materialize_borrowed(source,&actual,&program.tables.borrow(),&work)?;
+                let source=actual.iter().find_map(|(id,ty)|(id==parameter).then_some(*ty));
+                let mut copied=if let Some(source)=source {
+                    // Explicit arguments already belong to the caller's scope.
+                    super::resource::materialize_borrowed(source,&[],tables,work)?
+                } else {super::resource::materialize_borrowed(ty,&actual,tables,work)?};
                 suffix.0.append(&mut copied.0);
             }
             while meanings.0.len()>prefix {drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));}
             meanings.0.append(&mut suffix.0);
-        }
-        let Some(invocation)=invocation else {return Ok(())};
+    Ok(())
+}
+
+/// Enter a statically named Body with original emitted witnesses and use evidence.
+/// Unbound metadata stays symbolic; unrelated caller IDs supply no creator proof.
+pub(crate) fn static_body_context(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    site:(usize,usize),
+    caller_meanings:&[Type],
+    invocation:&InvocationShape,
+    meter:Rc<RunMeter>,
+)->Result<(usize,Forest),crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason};
+    let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        let invalid=||Reason::Host("invalid static body context".into());
+        let caller=program.bodies.get(site.0).ok_or_else(invalid)?;
+        let caller_shape=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
+        let crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(index),args,meanings,..}=&caller.blocks.get(site.1).ok_or_else(invalid)?.terminator else {return Err(invalid())};
+        let body=program.bodies.get(*index).ok_or_else(invalid)?;
+        let shape=shapes.get(*index).and_then(Option::as_ref).ok_or_else(invalid)?;
+        if body.captures!=0 || body.arity!=args.len() || body.hidden.len()!=meanings.len() || shape.source_node!=body.node {return Err(invalid());}
         let tables=program.tables.borrow();
+        let mut projected=Forest::default();
+        work.edges(work.sum(meanings.len(),shape.parameters.len())?)?;
+        for ty in meanings {
+            let mut ty=project_context(ty,caller,caller_shape,caller_meanings,&tables,&work)?;
+            projected.0.append(&mut ty.0);
+        }
+        for parameter in &shape.parameters {work.nodes(1)?;projected.0.push(Type::Parameter(*parameter));}
+        if let Some(explicit)=invocation.instantiation.as_ref().filter(|explicit|shape.owner==Some(explicit.target)) {
+            apply_instantiation(body,shape,&mut projected,explicit,&tables,&work)?;
+        }
         let actual=invocation.callable(&work,&tables)?;
-        specialize_meanings(body,shape,meanings,&actual.0[0],filled,&tables,body.hidden.len(),&work)?;
-        Ok(())
-    }
+        specialize_meanings(body,shape,&mut projected,&actual.0[0],0,&tables,0,&work)?;
+        Ok((*index,projected))
+    })();
+    result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
 
 fn specialize_meanings(
@@ -1699,5 +1755,48 @@ mod call_context_tests {
         assert!(matches!(legacy.run(&compiled.program),Outcome::Request(Request::Call {..})));
         assert!(matches!(legacy.reply(&compiled.program,Reply::Value(Ok(reply))),Outcome::Done(Ok(Value::Tuple(_)))));
         assert_eq!(machine.charged(),legacy.charged(),"metadata projection preserves original runtime fuel");
+    }
+}
+
+#[cfg(test)]
+mod instantiation_scope_tests {
+    use super::*;
+    use crate::admission::RunLimits;
+    use alloc::{vec,vec::Vec};
+
+    #[test]
+    fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel() {
+        let module=crate::parse::parse(crate::lex::lex("type W<A,B> { unit: () }\nimpl W<a,b> { probe: () -> Integer = _ => { x: W<a,b> = W ()\ny: W<c,c> = W ()\n0 } }\nx: W<Integer,String> = W ()\nx.probe ()")).unwrap();
+        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let tables=compiled.program.tables.borrow();
+        let definition=tables.definitions.iter().position(|definition|definition.label=="probe").unwrap();
+        let body_index=compiled.shapes.iter().position(|shape|shape.owner==Some(ir::InstantiationTarget::Definition(definition))).unwrap();
+        let body=&compiled.program.bodies[body_index];let shape=&compiled.shapes[body_index];
+        assert!(body.hidden.is_empty());assert_eq!(tables.definitions[definition].parameters.len(),2);
+        let a=tables.definitions[definition].parameters[0];let b=tables.definitions[definition].parameters[1];
+        let c=*shape.parameters.iter().find(|parameter|**parameter!=a&&**parameter!=b).expect("original annotation-only binder");
+        let original=tables.instantiations.iter().find(|record|record.target==ir::InstantiationTarget::Definition(definition)).unwrap();
+        let integer=crate::value::Prelude::new(&tables).integer.unwrap();
+        // Mechanical overlap uses the genuine source target and original formal
+        // order, not a manufactured successful source inference or executable.
+        let mut record=original.clone();
+        record.bindings=Rc::new(ir::InstantiationBindings {parameters:vec![a,b],arguments:Forest(vec![Type::Parameter(b),Type::Meaning {index:integer,arguments:Vec::new()}])});
+        let initial=||Forest(shape.parameters.iter().map(|id|if *id==c {Type::Tuple(vec![Type::Parameter(a)])}else{Type::Parameter(*id)}).collect());
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));let work=super::super::resource::Work::bounded(Rc::clone(&meter));
+        let mut meanings=initial();apply_instantiation(body,shape,&mut meanings,&record,&tables,&work).unwrap();
+        for (id,ty) in shape.parameters.iter().zip(&meanings.0) {
+            if *id==a {assert!(matches!(ty,Type::Parameter(value) if *value==b));}
+            else if *id==b {assert!(matches!(ty,Type::Meaning {index,arguments} if *index==integer&&arguments.is_empty()));}
+            else {assert_eq!(*id,c);assert!(matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Parameter(value)] if *value==b)));}
+        }
+        let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+        let mut meanings=initial();apply_instantiation(body,shape,&mut meanings,&record,&tables,&super::super::resource::Work::bounded(Rc::new(RunMeter::new(exact)))).unwrap();
+        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+            let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
+            let meter=Rc::new(RunMeter::new(limits));let mut meanings=initial();
+            assert!(apply_instantiation(body,shape,&mut meanings,&record,&tables,&super::super::resource::Work::bounded(Rc::clone(&meter))).is_err());
+            assert_eq!(meter.exhausted(),Some(bound));
+        }
     }
 }
