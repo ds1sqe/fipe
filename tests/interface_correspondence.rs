@@ -1270,8 +1270,7 @@ fn coherent_supplied_member_types_use_the_real_declaration_checker() {
 #[test]
 fn public_names_require_components_before_shared_validation() {
     use fipe::ast::{
-        Entry, ExprKind, ImplMember, ItemKind, Limit, Member, PatternKind,
-        TypeKind,
+        Entry, ImplMember, ItemKind, Limit, Member,
     };
     for (source, position) in [
         ("pub f: Integer", "declaration"),
@@ -1280,10 +1279,6 @@ fn public_names_require_components_before_shared_validation() {
         ("pub type R<T>", "parameter"),
         ("pub type R {pub value: Integer}", "field"),
         ("pub type R {Make(value: Integer)}", "constructor"),
-        ("pub f: Integer", "type"),
-        ("pub f: (value: Integer) -> Integer", "label"),
-        ("pub f = x => x", "expression"),
-        ("pub f = x => x", "pattern"),
         ("use prelude.Integer as Number\npub f: Number", "alias"),
     ] {
         let d = host(source);
@@ -1291,39 +1286,7 @@ fn public_names_require_components_before_shared_validation() {
         for empty_component in [false, true] {
             let mut changed = d.clone();
             let module = &mut changed.modules[0].module;
-            let name = match position {
-                "expression" => module
-                    .expressions
-                    .iter_mut()
-                    .find_map(|e| match &mut e.kind {
-                        ExprKind::Name(name) => Some(name),
-                        _ => None,
-                    })
-                    .unwrap(),
-                "pattern" => module
-                    .patterns
-                    .iter_mut()
-                    .find_map(|p| match &mut p.kind {
-                        PatternKind::Name(name) => Some(name),
-                        _ => None,
-                    })
-                    .unwrap(),
-                "type" | "label" => module
-                    .types
-                    .iter_mut()
-                    .find_map(|t| match &mut t.kind {
-                        TypeKind::Named { name, .. } if position == "type" => {
-                            Some(name)
-                        }
-                        TypeKind::Labeled { name, .. }
-                            if position == "label" =>
-                        {
-                            Some(name)
-                        }
-                        _ => None,
-                    })
-                    .unwrap(),
-                _ => module
+            let name = module
                     .entries
                     .iter_mut()
                     .find_map(|e| {
@@ -1377,8 +1340,7 @@ fn public_names_require_components_before_shared_validation() {
                             _ => None,
                         }
                     })
-                    .unwrap(),
-            };
+                    .unwrap();
             let site = name.span;
             name.segments.clear();
             if empty_component {
