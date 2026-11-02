@@ -249,11 +249,6 @@ pub(crate) fn check(
             return Err(invalid(index, namespace.module.span));
         }
     }
-    for (index, (context, origin)) in declared_contexts {
-        if let Some(error) = super::check_declarations(&context, origin).first() {
-            return Err(invalid(index, error.span));
-        }
-    }
     let mut stems = BTreeSet::new();
     for (stem, module) in files {
         meter.work(stem.len() as u64)?;
@@ -275,6 +270,12 @@ pub(crate) fn check(
                 meter.work(amount)
             })?
             .first()
+        {
+            return Err(invalid(index, error.span));
+        }
+    }
+    for (index, (context, origin)) in declared_contexts {
+        if let Some(error) = super::check_declarations(&context, origin).first()
         {
             return Err(invalid(index, error.span));
         }

@@ -337,10 +337,11 @@ impl Namespace {
         prepare: &mut impl FnMut(&str, &Module) -> Result<(), E>,
     ) -> Result<(Declarations, crate::resolve::Origin), E> {
         let mut supplied = Vec::new();
-        for (name, module) in others.iter().copied().chain(core::iter::once((
-            self.name.as_str(),
-            &self.module,
-        ))) {
+        for (name, module) in others
+            .iter()
+            .copied()
+            .chain(core::iter::once((self.name.as_str(), &self.module)))
+        {
             prepare(name, module)?;
             let mut namespace = Self {
                 name: String::from(name),
@@ -353,9 +354,8 @@ impl Namespace {
             }
             supplied.push(namespace);
         }
-        let prelude = supplied.remove(
-            supplied.iter().position(|n| n.name == "prelude").unwrap(),
-        );
+        let prelude = supplied
+            .remove(supplied.iter().position(|n| n.name == "prelude").unwrap());
         let commands = supplied
             .iter()
             .position(|n| n.name == "commands")
