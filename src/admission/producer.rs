@@ -1192,6 +1192,7 @@ mod compile_policy_tests {
 
 #[cfg(test)]
 mod supplied_shape_tests {
+    extern crate std;
     use super::*;
     use crate::{admission::{Limits, ProducerLimits}, value::{Prelude, Record, Value}, vm::Machine};
 
