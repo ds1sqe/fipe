@@ -53,7 +53,7 @@ impl Builder<'_, '_> {
         let arguments = Arguments {
             args: alloc::vec![Operand::Const(constant)],
             receiver: None,
-            argument: Some(self.lowering.copied_type(parameter)?),
+            argument: Some(self.lowering.copied_forest(parameter)?),
         };
         self.apply(target, arguments, dest, node)?
 

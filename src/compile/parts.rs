@@ -20,7 +20,7 @@ pub(super) enum Shape {
 
 impl<'a> Builder<'_, 'a> {
     /// The type of a place, with fixed session meanings substituted.
-    pub(super) fn place_type(&self, place: Operand) -> super::Lowered<Type> {
+    pub(super) fn place_type(&self, place: Operand) -> super::Lowered<crate::value::resource::Forest> {
         Ok({
         let Operand::Local(index) = place else {
             unreachable!("a place is a local")
@@ -132,7 +132,7 @@ impl<'a> Builder<'_, 'a> {
                 }
                 PatternKind::List(parts) => {
                     assert!(
-                        matches!(ty, Type::Array { .. }),
+                        matches!(&ty.0[0], Type::Array { .. }),
                         "a list binding takes an array"
                     );
                     (Shape::Array, parts.iter().enumerate().collect())
@@ -166,7 +166,7 @@ impl<'a> Builder<'_, 'a> {
             if matches!(part.kind, PatternKind::Any) {
                 continue;
             }
-            let operand = self.part(place, &ty, shape, index, &mut read, node)?;
+            let operand = self.part(place, &ty.0[0], shape, index, &mut read, node)?;
             self.bind_pattern(part, operand, node)?;
         }
 

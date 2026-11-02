@@ -35,7 +35,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> super::Lowered<()> {
         Ok({
         let node = arms.node;
-        let ty = crate::value::resource::Forest(alloc::vec![self.place_type(place)?]);
+        let ty = self.place_type(place)?;
         let mut read = Vec::new();
         for row in &mut rows {
             let Some(pattern) = self.at(row, place)? else {
@@ -146,7 +146,7 @@ impl<'a> Builder<'_, 'a> {
         arms: &mut Match<'a>,
     ) -> super::Lowered<()> {
         Ok({
-        let ty = crate::value::resource::Forest(alloc::vec![self.place_type(place)?]);
+        let ty = self.place_type(place)?;
         let tables = self.tables();
         let mut keys: Vec<usize> = Vec::new();
         let mut total = None;
@@ -198,7 +198,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> super::Lowered<()> {
         Ok({
         let node = arms.node;
-        let ty = crate::value::resource::Forest(alloc::vec![self.place_type(place)?]);
+        let ty = self.place_type(place)?;
         let tables = self.tables();
         let integer = tables
             .meanings

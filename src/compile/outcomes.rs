@@ -569,7 +569,7 @@ pub(super) fn context_type(lowering: &super::Lowering<'_>, node: usize, contexts
     Ok(ir::Type::Sum(vec![ir::Type::Tuple(Vec::new()), ir::Type::Tuple(vec![target.0.pop().expect("context target")])]))
 }
 fn context_payload(lowering: &super::Lowering<'_>, left: usize, good: bool) -> super::Lowered<Option<ir::Type>> {
-    let outcome = crate::value::resource::Forest(alloc::vec![lowering.fixed(&lowering.tables.nodes[left].ty)?]);
+    let outcome = lowering.fixed(&lowering.tables.nodes[left].ty)?;
     let meaning = meaning_of(lowering.tables, &outcome.0[0]);
     let (yes, no) = sides(lowering.tables, &outcome.0[0]);
     let Some(field) = lowering.tables.meanings[meaning].constructors[if good { yes } else { no }].fields.first() else { return Ok(None); };

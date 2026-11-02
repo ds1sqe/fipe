@@ -454,14 +454,17 @@ impl Lowering<'_> {
     }
 
     /// A type with every fixed session meaning substituted.
-    pub(super) fn fixed(&self, ty: &ir::Type) -> Lowered<ir::Type> {
-        Ok({
+    pub(super) fn fixed(&self, ty: &ir::Type) -> Lowered<crate::value::resource::Forest> {
         match &self.admission_meter {
-            Some(meter) => crate::vm::admission::project_type(ty, &[], &[], self.tables, Rc::clone(meter))?.0.pop().expect("one fixed type"),
-            None => dispatch::fixed(self.tables, ty),
+            Some(meter) => crate::vm::admission::project_type(ty, &[], &[], self.tables, Rc::clone(meter)),
+            None => Ok(crate::value::resource::Forest(alloc::vec![dispatch::fixed(self.tables, ty)])),
         }
-
-        })
+    }
+    fn copied_forest(&self, ty: &ir::Type) -> Lowered<crate::value::resource::Forest> {
+        match &self.admission_meter {
+            Some(meter) => crate::vm::admission::copy_type(ty, Rc::clone(meter)),
+            None => Ok(crate::value::resource::Forest(alloc::vec![ty.clone()])),
+        }
     }
 
     /// Lower every written row of the members a native or derived

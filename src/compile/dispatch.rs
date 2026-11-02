@@ -441,15 +441,15 @@ impl Builder<'_, '_> {
             ));
         }
         let tables = self.tables();
-        let argument = arguments.argument.as_ref();
-        let witness = match by {
+        let argument = arguments.argument.as_ref().map(|types| &types.0[0]);
+        let mut witness = match by {
             ir::Receiver::Meaning(ty) => self.lowering.fixed(ty)?,
             ir::Receiver::Value(value) => {
                 self.lowering.fixed(&tables.nodes[*value].ty)?
             }
         };
-        let selected = concrete(&witness)
-            .then(|| select(tables, member, &witness, argument))
+        let selected = concrete(&witness.0[0])
+            .then(|| select(tables, member, &witness.0[0], argument))
             .flatten()
             .filter(|selected| {
                 selected_input_witnesses_bound(tables, member, selected)
@@ -473,7 +473,7 @@ impl Builder<'_, '_> {
                         self.materialize(
                             Rvalue::Use(receiver),
                             None,
-                            &witness,
+                            &witness.0[0],
                             node,
                         )?
                     } else {
@@ -486,10 +486,10 @@ impl Builder<'_, '_> {
                     mir::Witness::Value(receiver)
                 }
                 ir::Receiver::Meaning(_) => {
-                    if let Some(parameter) = unbound(&witness, &self.hidden) {
+                    if let Some(parameter) = unbound(&witness.0[0], &self.hidden) {
                         self.lowering.unbound_witness(parameter);
                     }
-                    mir::Witness::Meaning(witness)
+                    mir::Witness::Meaning(witness.0.pop().expect("meaning witness"))
                 }
             };
             return Ok(Some((
@@ -504,7 +504,7 @@ impl Builder<'_, '_> {
                 block: self.current,
                 dispatch: member,
                 row: selected.row,
-                receiver: witness.clone(),
+                receiver: self.lowering.copied_type(&witness.0[0])?,
                 bindings: selected.bindings.clone(),
             },
         )?;
@@ -530,7 +530,7 @@ impl Builder<'_, '_> {
         self.selected_target(
             row,
             &selected.bindings,
-            &witness,
+            &witness.0[0],
             arguments,
             dest,
             node,

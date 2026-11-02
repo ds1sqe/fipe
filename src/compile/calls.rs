@@ -37,7 +37,7 @@ pub(super) enum Target {
 pub(super) struct Arguments {
     pub(super) args: Vec<Operand>,
     pub(super) receiver: Option<Operand>,
-    pub(super) argument: Option<ir::Type>,
+    pub(super) argument: Option<crate::value::resource::Forest>,
 }
 
 /// A call node's recorded parts.
@@ -111,8 +111,8 @@ impl Builder<'_, '_> {
             }
             ir::Kind::Derived { kind, ty } => {
                 self.count(node)?;
-                let ty = self.lowering.fixed(ty)?;
-                Target::Static(self.derived(*kind, ty)?, Vec::new(), None)
+                let mut ty = self.lowering.fixed(ty)?;
+                Target::Static(self.derived(*kind, ty.0.pop().expect("derived type"))?, Vec::new(), None)
             }
             ir::Kind::Constructor {
                 meaning,

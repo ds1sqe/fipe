@@ -36,10 +36,10 @@ impl Builder<'_, '_> {
                 Target::Static(self.declared(*index)?, Vec::new(), Some(node)),
             ),
             ir::Kind::Derived { kind, ty: on } => {
-                let on = self.lowering.fixed(on)?;
+                let mut on = self.lowering.fixed(on)?;
                 (
                     super::Lowering::arity(ty),
-                    Target::Static(self.derived(*kind, on)?, Vec::new(), None),
+                    Target::Static(self.derived(*kind, on.0.pop().expect("derived type"))?, Vec::new(), None),
                 )
             }
             ir::Kind::Constructor {
@@ -79,7 +79,7 @@ impl Builder<'_, '_> {
         locals: &[Option<usize>],
         target: Target,
         receiver_spot: Option<usize>,
-        argument: Option<ir::Type>,
+        argument: Option<crate::value::resource::Forest>,
     ) -> super::Lowered<Rvalue> {
         Ok({
         let Site {
@@ -204,10 +204,10 @@ impl Builder<'_, '_> {
                 Target::Static(self.declared(*index)?, Vec::new(), Some(node)),
             ),
             ir::Kind::Derived { kind, ty: on } => {
-                let on = self.lowering.fixed(on)?;
+                let mut on = self.lowering.fixed(on)?;
                 (
                     super::Lowering::arity(ty),
-                    Target::Static(self.derived(*kind, on)?, Vec::new(), None),
+                    Target::Static(self.derived(*kind, on.0.pop().expect("derived type"))?, Vec::new(), None),
                 )
             }
             ir::Kind::Dispatch { receiver, member } => (

@@ -346,7 +346,7 @@ impl<'a> Builder<'_, 'a> {
             PatternKind::Tuple(_) => {
                 self.expand_column(rows, place, Shape::Tuple, miss, arms)?;
             }
-            PatternKind::List(_) if matches!(ty, Type::Array { .. }) => {
+            PatternKind::List(_) if matches!(&ty.0[0], Type::Array { .. }) => {
                 self.expand_column(rows, place, Shape::Array, miss, arms)?;
             }
             PatternKind::List(_) => {
