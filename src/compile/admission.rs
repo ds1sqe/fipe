@@ -132,11 +132,11 @@ pub(crate) fn compile(
     let mut lowering = Lowering::new(&tables, super::stored(&tables));
     lowering.admission_shapes = Some(Vec::new());
     lowering.admission_meter = Some(meter);
-    let main = lowering.main(&unit.main);
+    let main = lowering.main(&unit.main)?;
     let inits = (0..tables.modules.len())
-        .map(|module| (module, lowering.lines(&tables.modules[module].lines)))
-        .collect();
-    let program = lowering.program(unit, inits, main);
+        .map(|module| lowering.lines(&tables.modules[module].lines).map(|body| (module, body)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let program = lowering.program(unit, inits, main)?;
     finish(program, &mut lowering)
 }
 
@@ -174,6 +174,9 @@ pub(super) fn finish(
 pub(crate) enum EvaluationError {
     Unavailable(super::Unavailable),
     Limit(RunBound),
+}
+impl From<RunBound> for EvaluationError {
+    fn from(bound: RunBound) -> Self { Self::Limit(bound) }
 }
 pub(crate) fn evaluation(
     unit: &ir::Unit,

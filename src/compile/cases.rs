@@ -21,9 +21,10 @@ impl<'a> Builder<'_, 'a> {
         shape: Shape,
         miss: Option<usize>,
         arms: &mut Match<'a>,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let node = arms.node;
-        let ty = self.place_type(place);
+        let ty = self.place_type(place)?;
         let mut read = Vec::new();
         for row in &mut rows {
             let Some(pattern) = Self::at(row, place) else {
@@ -42,10 +43,12 @@ impl<'a> Builder<'_, 'a> {
                     .collect(),
                 other => unreachable!("a composite, found {other:?}"),
             };
-            let with = self.parts(place, &ty, shape, parts, &mut read, node);
+            let with = self.parts(place, &ty, shape, parts, &mut read, node)?;
             replace(&mut row.tests, place, with);
         }
-        self.decide(rows, miss, arms);
+        self.decide(rows, miss, arms)?;
+
+        })
     }
 
     /// A row specialized to the constructor it tests at `place`: its
@@ -57,14 +60,15 @@ impl<'a> Builder<'_, 'a> {
         ty: &Type,
         read: &mut Vec<(usize, Operand)>,
         node: usize,
-    ) -> Row<'a> {
+    ) -> super::Lowered<Row<'a>> {
+        Ok({
         let mut row = row.clone();
         let Some(pattern) = Self::at(&row, place) else {
-            return row;
+            return Ok(row);
         };
         let (shape, parts): (Shape, Vec<(usize, &'a Pattern)>) =
             match &pattern.kind {
-                PatternKind::Any | PatternKind::Slot(_) => return row,
+                PatternKind::Any | PatternKind::Slot(_) => return Ok(row),
                 PatternKind::Constructor {
                     meaning,
                     constructor,
@@ -102,9 +106,11 @@ impl<'a> Builder<'_, 'a> {
                 }
                 other => unreachable!("a case, found {other:?}"),
             };
-        let with = self.parts(place, ty, shape, parts, read, node);
+        let with = self.parts(place, ty, shape, parts, read, node)?;
         replace(&mut row.tests, place, with);
         row
+
+        })
     }
 
     /// The key a pattern switches on: a constructor, a side, a tag.
@@ -127,8 +133,9 @@ impl<'a> Builder<'_, 'a> {
         place: Operand,
         miss: Option<usize>,
         arms: &mut Match<'a>,
-    ) {
-        let ty = self.place_type(place);
+    ) -> super::Lowered<()> {
+        Ok({
+        let ty = self.place_type(place)?;
         let tables = self.tables();
         let mut keys: Vec<usize> = Vec::new();
         let mut total = None;
@@ -162,7 +169,9 @@ impl<'a> Builder<'_, 'a> {
             keys,
             covered,
         };
-        self.branches(cases, rows, miss, arms);
+        self.branches(cases, rows, miss, arms)?;
+
+        })
     }
 
     /// A switch on the length of the sequence at `place`; a length never
@@ -173,9 +182,10 @@ impl<'a> Builder<'_, 'a> {
         place: Operand,
         miss: Option<usize>,
         arms: &mut Match<'a>,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let node = arms.node;
-        let ty = self.place_type(place);
+        let ty = self.place_type(place)?;
         let tables = self.tables();
         let integer = tables
             .meanings
@@ -191,8 +201,8 @@ impl<'a> Builder<'_, 'a> {
                 arguments: Vec::new(),
             },
             None,
-        );
-        self.assign(length, Rvalue::Length(place), node);
+        )?;
+        self.assign(length, Rvalue::Length(place), node)?;
         let mut keys = Vec::new();
         for row in rows {
             if let Some(key) = Self::at(row, place).and_then(Self::key) {
@@ -208,7 +218,9 @@ impl<'a> Builder<'_, 'a> {
             keys,
             covered: false,
         };
-        self.branches(cases, rows, miss, arms);
+        self.branches(cases, rows, miss, arms)?;
+
+        })
     }
 
     /// One block per key, the rows that pass or test that key in it; the
@@ -219,7 +231,8 @@ impl<'a> Builder<'_, 'a> {
         rows: &[Row<'a>],
         miss: Option<usize>,
         arms: &mut Match<'a>,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let node = arms.node;
         let Cases {
             value,
@@ -233,13 +246,13 @@ impl<'a> Builder<'_, 'a> {
             .filter(|row| Self::passes(row, place))
             .cloned()
             .collect();
-        let blocks: Vec<usize> = keys.iter().map(|_| self.open(node)).collect();
+        let blocks: Vec<usize> = keys.iter().map(|_| self.open(node)?).collect();
         let otherwise = if covered {
             None
         } else if defaults.is_empty() {
-            Some(self.miss_block(miss, node))
+            Some(self.miss_block(miss, node)?)
         } else {
-            Some(self.open(node))
+            Some(self.open(node)?)
         };
         self.terminate(
             Terminator::Switch {
@@ -252,7 +265,7 @@ impl<'a> Builder<'_, 'a> {
                 otherwise,
             },
             node,
-        );
+        )?;
         for (key, block) in keys.iter().zip(blocks) {
             self.switch_to(block);
             let mut read = Vec::new();
@@ -261,20 +274,22 @@ impl<'a> Builder<'_, 'a> {
                 match Self::at(row, place).and_then(Self::key) {
                     Some(written) if written == *key => {
                         branch.push(
-                            self.specialize(row, place, &ty, &mut read, node),
+                            self.specialize(row, place, &ty, &mut read, node)?,
                         );
                     }
                     Some(_) => (),
                     None => branch.push(row.clone()),
                 }
             }
-            self.decide(branch, miss, arms);
+            self.decide(branch, miss, arms)?;
         }
         if let Some(block) = otherwise {
             if !defaults.is_empty() {
                 self.switch_to(block);
-                self.decide(defaults, miss, arms);
+                self.decide(defaults, miss, arms)?;
             }
         }
+
+        })
     }
 }

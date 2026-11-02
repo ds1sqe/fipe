@@ -18,33 +18,36 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
         kind: &'a ir::Kind,
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         match kind {
             ir::Kind::Marked {
                 good,
                 left,
                 stage,
                 rebuild,
-            } => self.marked(node, *good, *left, *stage, *rebuild, dest),
-            ir::Kind::Lift { .. } => self.lift(node, dest, false),
+            } => self.marked(node, *good, *left, *stage, *rebuild, dest)?,
+            ir::Kind::Lift { .. } => self.lift(node, dest, false)?,
             ir::Kind::Or { mode, left, right } => {
-                self.fallback(node, *mode, *left, *right, dest)
+                self.fallback(node, *mode, *left, *right, dest)?
             }
             ir::Kind::And {
                 mode,
                 rebuild,
                 left,
                 right,
-            } => self.sequencing(node, *mode, *rebuild, *left, *right, dest),
+            } => self.sequencing(node, *mode, *rebuild, *left, *right, dest)?,
             ir::Kind::Ordering { value, accepted } => {
-                self.ordering(node, *value, accepted, dest)
+                self.ordering(node, *value, accepted, dest)?
             }
             ir::Kind::Cast { .. }
             | ir::Kind::Convert { .. }
             | ir::Kind::Pack { .. }
-            | ir::Kind::Enter { .. } => self.adapter(node, kind, dest),
+            | ir::Kind::Enter { .. } => self.adapter(node, kind, dest)?,
             other => unreachable!("an outcome of {other:?}"),
         }
+
+        })
     }
 
     /// A marked pipe: the inactive side keeps its value; the marked side's
@@ -57,10 +60,11 @@ impl<'a> Builder<'_, 'a> {
         stage: usize,
         rebuild: ir::Rebuild,
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let ty = &self.tables().nodes[node].ty;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None));
-        let value = self.lower(left);
+        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let value = self.lower(left)?;
         let (good_side, bad_side) =
             sides(self.tables(), &self.tables().nodes[left].ty);
         let (side, other) = if good {
@@ -68,9 +72,9 @@ impl<'a> Builder<'_, 'a> {
         } else {
             (bad_side, good_side)
         };
-        let marked = self.open(node);
-        let kept = self.open(node);
-        let join = self.open(node);
+        let marked = self.open(node)?;
+        let kept = self.open(node)?;
+        let join = self.open(node)?;
         self.terminate(
             Terminator::Switch {
                 value,
@@ -78,18 +82,20 @@ impl<'a> Builder<'_, 'a> {
                 otherwise: None,
             },
             node,
-        );
+        )?;
         self.switch_to(kept);
-        self.count(node);
-        self.assign(dest, Rvalue::Use(value), node);
-        self.terminate(Terminator::Goto(join), node);
+        self.count(node)?;
+        self.assign(dest, Rvalue::Use(value), node)?;
+        self.terminate(Terminator::Goto(join), node)?;
         self.switch_to(marked);
-        let result = self.stage(left, value, side, stage);
-        self.count(node);
-        self.rebuild(rebuild, side, ty, result, dest, node);
-        self.terminate(Terminator::Goto(join), node);
+        let result = self.stage(left, value, side, stage)?;
+        self.count(node)?;
+        self.rebuild(rebuild, side, ty, result, dest, node)?;
+        self.terminate(Terminator::Goto(join), node)?;
         self.switch_to(join);
         Operand::Local(dest)
+
+        })
     }
 
     /// The marked side's stage: a value when the side has no payload, a
@@ -101,35 +107,36 @@ impl<'a> Builder<'_, 'a> {
         value: Operand,
         side: usize,
         stage: usize,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let tables = self.tables();
         let outcome = &tables.nodes[left].ty;
         let meaning = meaning_of(tables, outcome);
         let Some(field) =
             tables.meanings[meaning].constructors[side].fields.first()
         else {
-            return self.lower(stage);
+            return Ok(self.lower(stage)?);
         };
         let payload_ty = instantiate(
             &field.ty,
             &tables.meanings[meaning].parameters,
             outcome,
         );
-        let payload = self.local(payload_ty, None);
-        self.assign(payload, Rvalue::Field(value, 0), stage);
+        let payload = self.local(payload_ty, None)?;
+        self.assign(payload, Rvalue::Field(value, 0), stage)?;
         let supplied = supplied_stage(tables, stage, left);
         if supplied {
             self.substituted.insert(left, Operand::Local(payload));
-            let result = self.lower(stage);
+            let result = self.lower(stage)?;
             self.substituted.remove(&left);
-            return result;
+            return Ok(result);
         }
-        let function = self.lower(stage);
+        let function = self.lower(stage)?;
         let ir::Type::Function { result, .. } = &tables.nodes[stage].ty else {
             unreachable!("a stage takes the payload")
         };
-        let dest = self.local((**result).clone(), None);
-        let target = self.open(stage);
+        let dest = self.local((**result).clone(), None)?;
+        let target = self.open(stage)?;
         self.terminate(
             Terminator::Call {
                 callee: Callee::Value(function),
@@ -139,9 +146,11 @@ impl<'a> Builder<'_, 'a> {
                 target,
             },
             stage,
-        );
+        )?;
         self.switch_to(target);
         Operand::Local(dest)
+
+        })
     }
 
     /// A stage's result into the outcome `ty` by the recorded rebuild.
@@ -153,7 +162,8 @@ impl<'a> Builder<'_, 'a> {
         result: Operand,
         dest: usize,
         node: usize,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let rvalue = match rebuild {
             ir::Rebuild::Direct => Rvalue::Use(result),
             ir::Rebuild::Wrap => Rvalue::Wrap {
@@ -167,7 +177,9 @@ impl<'a> Builder<'_, 'a> {
                 fields: Vec::new(),
             },
         };
-        self.assign(dest, rvalue, node);
+        self.assign(dest, rvalue, node)?;
+
+        })
     }
 
     /// The main's lines in order into `dest`, each expression line's
@@ -178,9 +190,10 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
         lines: &[usize],
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let Some(last) = lines.last() else {
-            return self.sequence(node, lines, dest);
+            return Ok(self.sequence(node, lines, dest)?);
         };
         let mut result = None;
         for line in lines {
@@ -190,18 +203,20 @@ impl<'a> Builder<'_, 'a> {
                 || tables.prepared.contains_key(line);
             let value = match &tables.nodes[*line].kind {
                 ir::Kind::Lift { .. } if !substituted => {
-                    self.lift(*line, dest, true)
+                    self.lift(*line, dest, true)?
                 }
-                ir::Kind::Bind { .. } => self.lower_to(*line, dest),
+                ir::Kind::Bind { .. } => self.lower_to(*line, dest)?,
                 _ => {
-                    let value = self.lower_to(*line, dest);
-                    self.emit(Statement::Line(value), *line);
+                    let value = self.lower_to(*line, dest)?;
+                    self.emit(Statement::Line(value), *line)?;
                     value
                 }
             };
             result = Some(value);
         }
         result.expect("a line")
+
+        })
     }
 
     /// A pattern binding on an outcome: the hit binds the payload and
@@ -212,7 +227,8 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
         dest: Option<usize>,
         main: bool,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let ir::Kind::Lift {
             pattern,
             value,
@@ -224,8 +240,8 @@ impl<'a> Builder<'_, 'a> {
         };
         let (value, body, rebuild) = (*value, *body, *rebuild);
         let ty = &self.tables().nodes[node].ty;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None));
-        let outcome = self.lower(value);
+        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let outcome = self.lower(value)?;
         // Rebuild sites retain the original binding span; good-side patterns
         // lower to Side or bundled Prelude Just/Ok's single payload field.
         // A compound payload stays inside that field.
@@ -244,9 +260,9 @@ impl<'a> Builder<'_, 'a> {
             },
             other => unreachable!("checked lift is an outcome side or Prelude Just/Ok constructor: {other:?}"),
         };
-        let hit = self.open(node);
-        let miss = self.open(node);
-        let join = self.open(node);
+        let hit = self.open(node)?;
+        let miss = self.open(node)?;
+        let join = self.open(node)?;
         self.terminate(
             Terminator::Switch {
                 value: outcome,
@@ -254,19 +270,19 @@ impl<'a> Builder<'_, 'a> {
                 otherwise: Some(miss),
             },
             node,
-        );
+        )?;
         self.switch_to(miss);
-        self.count(node);
-        self.assign(dest, Rvalue::Use(outcome), node);
-        self.terminate(Terminator::Goto(join), node);
+        self.count(node)?;
+        self.assign(dest, Rvalue::Use(outcome), node)?;
+        self.terminate(Terminator::Goto(join), node)?;
         self.switch_to(hit);
         match payload.map(|payload| &payload.kind) {
             None | Some(ir::PatternKind::Any) => (),
             Some(ir::PatternKind::Slot(slot))
                 if self.tables().slots[*slot].definition.is_none() =>
             {
-                let local = self.slot_local(*slot);
-                self.assign(local, Rvalue::Field(outcome, 0), node);
+                let local = self.slot_local(*slot)?;
+                self.assign(local, Rvalue::Field(outcome, 0), node)?;
             }
             Some(_) => {
                 let payload = payload.expect("a payload pattern");
@@ -280,23 +296,25 @@ impl<'a> Builder<'_, 'a> {
                     &tables.meanings[meaning].parameters,
                     outcome_ty,
                 );
-                let local = self.local(payload_ty, None);
-                self.assign(local, Rvalue::Field(outcome, 0), node);
-                self.bind_pattern(payload, Operand::Local(local), node);
+                let local = self.local(payload_ty, None)?;
+                self.assign(local, Rvalue::Field(outcome, 0), node)?;
+                self.bind_pattern(payload, Operand::Local(local), node)?;
             }
         }
         let result = match &self.tables().nodes[body].kind {
             ir::Kind::Block(lines) if main => {
-                self.count(body);
-                self.main_lines(body, lines, None)
+                self.count(body)?;
+                self.main_lines(body, lines, None)?
             }
-            _ => self.lower(body),
+            _ => self.lower(body)?,
         };
-        self.count(node);
-        self.rebuild(rebuild, constructor, ty, result, dest, node);
-        self.terminate(Terminator::Goto(join), node);
+        self.count(node)?;
+        self.rebuild(rebuild, constructor, ty, result, dest, node)?;
+        self.terminate(Terminator::Goto(join), node)?;
         self.switch_to(join);
         Operand::Local(dest)
+
+        })
     }
 
     /// `||`: a true or good left is kept (its payload in payload mode);
@@ -308,20 +326,21 @@ impl<'a> Builder<'_, 'a> {
         left: usize,
         right: usize,
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let tables = self.tables();
         let ty = &tables.nodes[node].ty;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None));
-        let value = self.lower(left);
+        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let value = self.lower(left)?;
         let (keep, take) = match mode {
             ir::Mode::Bool => bool_cases(tables, &tables.nodes[left].ty),
             ir::Mode::Family | ir::Mode::Payload => {
                 sides(tables, &tables.nodes[left].ty)
             }
         };
-        let kept = self.open(node);
-        let taken = self.open(node);
-        let join = self.open(node);
+        let kept = self.open(node)?;
+        let taken = self.open(node)?;
+        let join = self.open(node)?;
         self.terminate(
             Terminator::Switch {
                 value,
@@ -329,24 +348,26 @@ impl<'a> Builder<'_, 'a> {
                 otherwise: None,
             },
             node,
-        );
+        )?;
         self.switch_to(kept);
-        self.count(node);
+        self.count(node)?;
         let rvalue = match mode {
             ir::Mode::Payload => Rvalue::Field(value, 0),
             ir::Mode::Bool | ir::Mode::Family => Rvalue::Use(value),
         };
-        self.assign(dest, rvalue, node);
-        self.terminate(Terminator::Goto(join), node);
+        self.assign(dest, rvalue, node)?;
+        self.terminate(Terminator::Goto(join), node)?;
         self.switch_to(taken);
         // The right's value is the node's result on this side too, so a
         // stepped run sees the node write it, whichever side ran.
-        let result = self.lower(right);
-        self.count(node);
-        self.assign(dest, Rvalue::Use(result), node);
-        self.terminate(Terminator::Goto(join), node);
+        let result = self.lower(right)?;
+        self.count(node)?;
+        self.assign(dest, Rvalue::Use(result), node)?;
+        self.terminate(Terminator::Goto(join), node)?;
         self.switch_to(join);
         Operand::Local(dest)
+
+        })
     }
 
     /// `&&`: a false or bad left is kept; otherwise the right runs and is
@@ -359,20 +380,21 @@ impl<'a> Builder<'_, 'a> {
         left: usize,
         right: usize,
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let tables = self.tables();
         let ty = &tables.nodes[node].ty;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None));
-        let value = self.lower(left);
+        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let value = self.lower(left)?;
         let (take, keep) = match mode {
             ir::Mode::Bool => bool_cases(tables, &tables.nodes[left].ty),
             ir::Mode::Family | ir::Mode::Payload => {
                 sides(tables, &tables.nodes[left].ty)
             }
         };
-        let taken = self.open(node);
-        let kept = self.open(node);
-        let join = self.open(node);
+        let taken = self.open(node)?;
+        let kept = self.open(node)?;
+        let join = self.open(node)?;
         self.terminate(
             Terminator::Switch {
                 value,
@@ -380,27 +402,29 @@ impl<'a> Builder<'_, 'a> {
                 otherwise: None,
             },
             node,
-        );
+        )?;
         self.switch_to(kept);
-        self.count(node);
-        self.assign(dest, Rvalue::Use(value), node);
-        self.terminate(Terminator::Goto(join), node);
+        self.count(node)?;
+        self.assign(dest, Rvalue::Use(value), node)?;
+        self.terminate(Terminator::Goto(join), node)?;
         self.switch_to(taken);
         match rebuild {
             None => {
-                let result = self.lower(right);
-                self.count(node);
-                self.assign(dest, Rvalue::Use(result), node);
+                let result = self.lower(right)?;
+                self.count(node)?;
+                self.assign(dest, Rvalue::Use(result), node)?;
             }
             Some(rebuild) => {
-                let result = self.lower(right);
-                self.count(node);
-                self.rebuild(rebuild, take, ty, result, dest, node);
+                let result = self.lower(right)?;
+                self.count(node)?;
+                self.rebuild(rebuild, take, ty, result, dest, node)?;
             }
         }
-        self.terminate(Terminator::Goto(join), node);
+        self.terminate(Terminator::Goto(join), node)?;
         self.switch_to(join);
         Operand::Local(dest)
+
+        })
     }
 
     /// A comparison: the `Ordering` switched to `True` on an accepted
@@ -411,16 +435,17 @@ impl<'a> Builder<'_, 'a> {
         value: usize,
         accepted: &[usize],
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let tables = self.tables();
         let ty = &tables.nodes[node].ty;
         let bool = meaning_of(tables, ty);
         let (yes, no) = bool_cases(tables, ty);
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None));
-        let ordering = self.lower(value);
-        let accepted_block = self.open(node);
-        let refused = self.open(node);
-        let join = self.open(node);
+        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let ordering = self.lower(value)?;
+        let accepted_block = self.open(node)?;
+        let refused = self.open(node)?;
+        let join = self.open(node)?;
         self.terminate(
             Terminator::Switch {
                 value: ordering,
@@ -431,20 +456,22 @@ impl<'a> Builder<'_, 'a> {
                 otherwise: Some(refused),
             },
             node,
-        );
+        )?;
         for (block, constructor) in [(accepted_block, yes), (refused, no)] {
             self.switch_to(block);
-            self.count(node);
+            self.count(node)?;
             let rvalue = Rvalue::Construct {
                 meaning: bool,
                 constructor,
                 fields: Vec::new(),
             };
-            self.assign(dest, rvalue, node);
-            self.terminate(Terminator::Goto(join), node);
+            self.assign(dest, rvalue, node)?;
+            self.terminate(Terminator::Goto(join), node)?;
         }
         self.switch_to(join);
         Operand::Local(dest)
+
+        })
     }
 }
 
@@ -585,24 +612,25 @@ impl Builder<'_, '_> {
         node: usize,
         contexts: &[usize],
         result_type: &ir::Type,
-    ) -> Operand {
-        let dest = self.local(result_type.clone(), None);
+    ) -> super::Lowered<Operand> {
+        Ok({
+        let dest = self.local(result_type.clone(), None)?;
         let Some((&context, nested)) = contexts.split_first() else {
-            let value = self.lower(node);
-            self.assign(dest, Rvalue::Tuple(vec![value]), node);
-            return Operand::Local(dest);
+            let value = self.lower(node)?;
+            self.assign(dest, Rvalue::Tuple(vec![value]), node)?;
+            return Ok(Operand::Local(dest));
         };
         let ir::Kind::Marked { left, good, .. } =
             self.tables().nodes[context].kind
         else {
             unreachable!("marked context")
         };
-        let value = self.lower(left);
+        let value = self.lower(left)?;
         let (yes, no) = sides(self.tables(), &self.tables().nodes[left].ty);
         let (side, other) = if good { (yes, no) } else { (no, yes) };
-        let active = self.open(context);
-        let inactive = self.open(context);
-        let join = self.open(context);
+        let active = self.open(context)?;
+        let inactive = self.open(context)?;
+        let join = self.open(context)?;
         self.terminate(
             Terminator::Switch {
                 value,
@@ -610,21 +638,21 @@ impl Builder<'_, '_> {
                 otherwise: None,
             },
             context,
-        );
+        )?;
         self.switch_to(inactive);
-        self.count(context);
-        self.assign(dest, Rvalue::Tuple(Vec::new()), context);
-        self.terminate(Terminator::Goto(join), context);
+        self.count(context)?;
+        self.assign(dest, Rvalue::Tuple(Vec::new()), context)?;
+        self.terminate(Terminator::Goto(join), context)?;
         self.switch_to(active);
         let mut substituted = false;
         let previous =
             context_payload(self.tables(), left, good).and_then(|ty| {
-                let payload = self.local(ty, None);
-                self.assign(payload, Rvalue::Field(value, 0), context);
+                let payload = self.local(ty, None)?;
+                self.assign(payload, Rvalue::Field(value, 0), context)?;
                 substituted = true;
                 self.substituted.insert(left, Operand::Local(payload))
             });
-        let result = self.contextual_target(node, nested, result_type);
+        let result = self.contextual_target(node, nested, result_type)?;
         if substituted {
             if let Some(previous) = previous {
                 self.substituted.insert(left, previous);
@@ -632,10 +660,12 @@ impl Builder<'_, '_> {
                 self.substituted.remove(&left);
             }
         }
-        self.count(context);
-        self.assign(dest, Rvalue::Use(result), context);
-        self.terminate(Terminator::Goto(join), context);
+        self.count(context)?;
+        self.assign(dest, Rvalue::Use(result), context)?;
+        self.terminate(Terminator::Goto(join), context)?;
         self.switch_to(join);
         Operand::Local(dest)
+
+        })
     }
 }

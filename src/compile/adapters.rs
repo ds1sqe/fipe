@@ -16,7 +16,8 @@ impl Builder<'_, '_> {
         node: usize,
         kind: &ir::Kind,
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let tables = self.tables();
         let ty = &tables.nodes[node].ty;
         match kind {
@@ -27,58 +28,60 @@ impl Builder<'_, '_> {
                 to,
                 value,
             } => {
-                let mut operand = self.lower(*value);
+                let mut operand = self.lower(*value)?;
                 if let Some(operation) = operation {
-                    operand = self.operate(*operation, operand, node);
+                    operand = self.operate(*operation, operand, node)?;
                 }
-                self.count(node);
+                self.count(node)?;
                 let rvalue = Rvalue::Cast {
                     row: *row,
                     from: from.clone(),
                     to: to.clone(),
                     value: operand,
                 };
-                self.materialize(rvalue, dest, ty, node)
+                self.materialize(rvalue, dest, ty, node)?
             }
             ir::Kind::Convert { .. } => {
-                let closure = self.convert_thunk(node);
-                self.count(node);
-                self.materialize(closure, dest, ty, node)
+                let closure = self.convert_thunk(node)?;
+                self.count(node)?;
+                self.materialize(closure, dest, ty, node)?
             }
             ir::Kind::Pack { tag, value } => {
-                let value = self.lower(*value);
-                self.count(node);
+                let value = self.lower(*value)?;
+                self.count(node)?;
                 let rvalue = Rvalue::Pack {
                     tag: tag.clone(),
                     value,
                 };
-                self.materialize(rvalue, dest, ty, node)
+                self.materialize(rvalue, dest, ty, node)?
             }
             ir::Kind::Enter { entry, value } => {
-                let mut value = self.lower_to(*value, dest);
+                let mut value = self.lower_to(*value, dest)?;
                 // A function entry guards the value in its local.
                 if matches!(
                     tables.entries[*entry].predicate,
                     ir::Predicate::Function { .. }
                 ) && !matches!(value, Operand::Local(_))
                 {
-                    let local = self.local(ty.clone(), None);
-                    value = self.place(value, Some(local), node);
+                    let local = self.local(ty.clone(), None)?;
+                    value = self.place(value, Some(local), node)?;
                 }
                 self.lowering
-                    .reach_predicate(&tables.entries[*entry].predicate);
-                self.count(node);
+                    .reach_predicate(&tables.entries[*entry].predicate)?;
+                self.count(node)?;
                 self.emit(
                     Statement::Enter {
                         entry: *entry,
                         value,
                     },
                     node,
-                );
+                )?;
                 value
             }
             other => unreachable!("an adapter of {other:?}"),
         }
+
+        })
     }
 
     /// Apply a selected operation (a cast's reader or shower, a
@@ -88,20 +91,23 @@ impl Builder<'_, '_> {
         operation: usize,
         value: Operand,
         node: usize,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let tables = self.tables();
         let ir::Type::Function { result, .. } = &tables.nodes[operation].ty
         else {
             unreachable!("an operation takes the value")
         };
-        let target: Target = self.callee(operation);
-        let out = self.local((**result).clone(), None);
+        let target: Target = self.callee(operation)?;
+        let out = self.local((**result).clone(), None)?;
         let arguments = Arguments {
             args: vec![value],
             receiver: Some(value),
             argument: None,
         };
-        self.apply(target, arguments, out, node)
+        self.apply(target, arguments, out, node)?
+
+        })
     }
 
     /// A conversion of `value` into `dest`: with a selected callee, its
@@ -112,7 +118,8 @@ impl Builder<'_, '_> {
         node: usize,
         value: Operand,
         dest: usize,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let tables = self.tables();
         let ir::Kind::Convert {
             callee,
@@ -126,33 +133,36 @@ impl Builder<'_, '_> {
             unreachable!("a conversion")
         };
         // The machine runs the limits' tests; their bodies are reached.
-        self.lowering.reach_predicate(parameter);
-        self.lowering.reach_predicate(target);
+        self.lowering.reach_predicate(parameter)?;
+        self.lowering.reach_predicate(target)?;
         let mut value = value;
         if let Some(callee) = callee {
             if !trivial(parameter) {
-                let checked = self.local(from.clone(), None);
+                let checked = self.local(from.clone(), None)?;
                 let rvalue = Rvalue::Convert {
                     mode: ir::ConversionMode::Check,
                     predicate: parameter.clone(),
                     value,
                 };
-                self.assign(checked, rvalue, node);
+                self.assign(checked, rvalue, node)?;
                 value = Operand::Local(checked);
             }
-            value = self.operate(*callee, value, node);
+            value = self.operate(*callee, value, node)?;
         }
         let rvalue = Rvalue::Convert {
             mode: *mode,
             predicate: target.clone(),
             value,
         };
-        self.assign(dest, rvalue, node);
+        self.assign(dest, rvalue, node)?;
         Operand::Local(dest)
+
+        })
     }
 
     /// A conversion as a value: a thunk of one spot.
-    fn convert_thunk(&mut self, node: usize) -> Rvalue {
+    fn convert_thunk(&mut self, node: usize) -> super::Lowered<Rvalue> {
+        Ok({
         let tables = self.tables();
         let ir::Type::Function { parameter, result } = &tables.nodes[node].ty
         else {
@@ -165,17 +175,19 @@ impl Builder<'_, '_> {
             (**result).clone(),
             hidden,
             Vec::new(),
-        );
-        builder.count(node);
-        builder.spot(None, (**parameter).clone());
-        builder.convert(node, Operand::Local(1), 0);
-        builder.terminate(Terminator::Return, node);
-        let body = builder.finish(None);
+        )?;
+        builder.count(node)?;
+        builder.spot(None, (**parameter).clone())?;
+        builder.convert(node, Operand::Local(1), 0)?;
+        builder.terminate(Terminator::Return, node)?;
+        let body = builder.finish(None)?;
         Rvalue::Closure {
             body,
             captures: Vec::new(),
-            meanings: self.inherited(),
+            meanings: self.inherited()?,
         }
+
+        })
     }
 }
 

@@ -88,38 +88,39 @@ impl Site<'_> {
 impl Builder<'_, '_> {
     /// Resolve a callee node; a static one is counted here, a value is
     /// lowered.
-    pub(super) fn callee(&mut self, node: usize) -> Target {
+    pub(super) fn callee(&mut self, node: usize) -> super::Lowered<Target> {
+        Ok({
         let tables = self.tables();
         match &tables.nodes[node].kind {
             ir::Kind::Definition { index, meanings } => {
-                self.count(node);
-                if let Some(body) = self.lowering.function_body(*index) {
+                self.count(node)?;
+                if let Some(body) = self.lowering.function_body(*index)? {
                     Target::Static(Callee::Body(body), meanings.clone(), None)
                 } else if self.lowering.generic(*index) {
                     let ty = tables.nodes[node].ty.clone();
                     let value =
-                        self.generic_value(*index, meanings, &ty, node, None);
+                        self.generic_value(*index, meanings, &ty, node, None)?;
                     Target::Value(value)
                 } else {
-                    self.lowering.reach_global(*index);
+                    self.lowering.reach_global(*index)?;
                     Target::Value(Operand::Global(*index))
                 }
             }
             ir::Kind::Declared(index) => {
-                self.count(node);
-                Target::Static(self.declared(*index), Vec::new(), Some(node))
+                self.count(node)?;
+                Target::Static(self.declared(*index)?, Vec::new(), Some(node))
             }
             ir::Kind::Derived { kind, ty } => {
-                self.count(node);
-                let ty = self.lowering.fixed(ty);
-                Target::Static(self.derived(*kind, ty), Vec::new(), None)
+                self.count(node)?;
+                let ty = self.lowering.fixed(ty)?;
+                Target::Static(self.derived(*kind, ty)?, Vec::new(), None)
             }
             ir::Kind::Constructor {
                 meaning,
                 constructor,
                 fields,
             } => {
-                self.count(node);
+                self.count(node)?;
                 Target::Construct {
                     meaning: *meaning,
                     constructor: *constructor,
@@ -127,7 +128,7 @@ impl Builder<'_, '_> {
                 }
             }
             ir::Kind::Dispatch { receiver, member } => {
-                self.count(node);
+                self.count(node)?;
                 Target::Dispatch {
                     member: *member,
                     receiver: receiver.clone(),
@@ -137,24 +138,29 @@ impl Builder<'_, '_> {
                 }
             }
             ir::Kind::Convert { .. } => {
-                self.count(node);
+                self.count(node)?;
                 Target::Convert(node)
             }
-            _ => Target::Value(self.lower(node)),
+            _ => Target::Value(self.lower(node)?),
         }
+
+        })
     }
 
     /// The prelude's declarations are native; any other namespace's are
     /// the host's.
-    pub(super) fn declared(&mut self, declaration: usize) -> Callee {
+    pub(super) fn declared(&mut self, declaration: usize) -> super::Lowered<Callee> {
+        Ok({
         if self.lowering.native(declaration) {
             let label = &self.tables().declarations[declaration].label;
             let walked = super::Lowering::walked_members(label);
-            self.lowering.reach_members(walked);
+            self.lowering.reach_members(walked)?;
             Callee::Native(declaration)
         } else {
             Callee::Host(declaration)
         }
+
+        })
     }
 
     /// A derived operation walks its value by tag, so the written rows
@@ -163,15 +169,18 @@ impl Builder<'_, '_> {
         &mut self,
         kind: ir::Derived,
         ty: ir::Type,
-    ) -> Callee {
+    ) -> super::Lowered<Callee> {
+        Ok({
         let member = match kind {
             ir::Derived::Eq => "eq",
             ir::Derived::Cmp => "cmp",
             ir::Derived::Show => "show",
             ir::Derived::Default => "default",
         };
-        self.lowering.reach_members(&[member]);
+        self.lowering.reach_members(&[member])?;
         Callee::Derived { kind, ty }
+
+        })
     }
 
     /// A call with every spot in hand: the terminator, the construction
@@ -182,7 +191,8 @@ impl Builder<'_, '_> {
         mut arguments: Arguments,
         dest: usize,
         node: usize,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let (callee, meanings, source) = match target {
             Target::Static(callee, meanings, source) => {
                 (callee, meanings, source)
@@ -209,8 +219,8 @@ impl Builder<'_, '_> {
                     constructor,
                     fields,
                 };
-                self.assign(dest, rvalue, node);
-                return Operand::Local(dest);
+                self.assign(dest, rvalue, node)?;
+                return Ok(Operand::Local(dest));
             }
             Target::Dispatch {
                 member,
@@ -224,9 +234,9 @@ impl Builder<'_, '_> {
                     &mut arguments,
                     dest,
                     node,
-                );
+                )?;
                 let Some(resolved) = resolved else {
-                    return Operand::Local(dest);
+                    return Ok(Operand::Local(dest));
                 };
                 (resolved.0, resolved.1, None)
             }
@@ -237,12 +247,12 @@ impl Builder<'_, '_> {
                 let [value] = arguments.args.as_slice() else {
                     unreachable!("a conversion takes one value")
                 };
-                return self.convert(conversion, *value, dest);
+                return Ok(self.convert(conversion, *value, dest)?);
             }
         };
         self.record_actual_call(&callee, &arguments.args, source);
-        self.record_contract_call(node, &callee);
-        let target = self.open(node);
+        self.record_contract_call(node, &callee)?;
+        let target = self.open(node)?;
         self.terminate(
             Terminator::Call {
                 callee,
@@ -252,9 +262,11 @@ impl Builder<'_, '_> {
                 target,
             },
             node,
-        );
+        )?;
         self.switch_to(target);
         Operand::Local(dest)
+
+        })
     }
 
     fn lower_supplies(
@@ -264,12 +276,13 @@ impl Builder<'_, '_> {
         open: &[usize],
         target: &Target,
         node: usize,
-    ) -> Vec<Option<usize>> {
+    ) -> super::Lowered<Vec<Option<usize>>> {
+        Ok({
         let locals: Vec<Option<usize>> = (0..slots.len())
             .map(|spot| {
                 let filled = open.is_empty()
                     || supplies.iter().any(|supply| supply.spot == spot);
-                filled.then(|| self.slot_local(slots[spot]))
+                filled.then(|| self.slot_local(slots[spot])?)
             })
             .collect();
         let local = |spot: usize| locals[spot].expect("a filled spot");
@@ -282,12 +295,12 @@ impl Builder<'_, '_> {
                     && supplies[index].element
                     && supplies[index].spot == supply.spot
                 {
-                    elements.push(self.lower(supplies[index].value));
+                    elements.push(self.lower(supplies[index].value)?);
                     index += 1;
                 }
-                self.assign(local(supply.spot), Rvalue::Array(elements), node);
+                self.assign(local(supply.spot), Rvalue::Array(elements), node)?;
             } else {
-                self.lower_to(supply.value, Some(local(supply.spot)));
+                self.lower_to(supply.value, Some(local(supply.spot)))?;
                 index += 1;
             }
             if let Target::Value(Operand::Local(private)) = *target {
@@ -296,7 +309,7 @@ impl Builder<'_, '_> {
                     self.locals[private].ty.clone(),
                     self.locals[argument].ty.clone()
                 ]);
-                let admitted = self.local(tuple_ty, None);
+                let admitted = self.local(tuple_ty, None)?;
                 self.assign(
                     admitted,
                     Rvalue::Admit {
@@ -307,20 +320,22 @@ impl Builder<'_, '_> {
                         spot: supply.spot,
                     },
                     node,
-                );
+                )?;
                 self.assign(
                     private,
                     Rvalue::Field(Operand::Local(admitted), 0),
                     node,
-                );
+                )?;
                 self.assign(
                     argument,
                     Rvalue::Field(Operand::Local(admitted), 1),
                     node,
-                );
+                )?;
             }
         }
         locals
+
+        })
     }
 
     /// A call node: supplies in source order into the call's locals, then
@@ -330,7 +345,8 @@ impl Builder<'_, '_> {
         &mut self,
         site: &Site<'_>,
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let Site {
             node,
             callee,
@@ -340,8 +356,8 @@ impl Builder<'_, '_> {
             ..
         } = *site;
         if slots.is_empty() {
-            self.count(node);
-            return self.lower_to(callee, dest);
+            self.count(node)?;
+            return Ok(self.lower_to(callee, dest)?);
         }
         let ty = &self.tables().nodes[node].ty;
         let bound_member = matches!(
@@ -355,14 +371,14 @@ impl Builder<'_, '_> {
         // member value through its capture thunk, rather than expect the
         // receiver among this call's remaining supplies.
         let mut target = if bound_member {
-            Target::Value(self.lower(callee))
+            Target::Value(self.lower(callee)?)
         } else {
-            self.callee(callee)
+            self.callee(callee)?
         };
         if let Target::Dispatch { signature, .. } = &mut target {
             // The actual Site, including synthetic operators and applied inner
             // calls, owns the supplied formal types and residual result.
-            let (_, result) = self.lowering.signature(ty, site.open.len());
+            let (_, result) = self.lowering.signature(ty, site.open.len())?;
             *signature = crate::value::resource::Forest(alloc::vec![slots
                 .iter()
                 .rev()
@@ -377,17 +393,17 @@ impl Builder<'_, '_> {
         }
         if let Target::Value(value) = target {
             let private =
-                self.local(self.tables().nodes[callee].ty.clone(), None);
-            self.assign(private, Rvalue::Use(value), node);
+                self.local(self.tables().nodes[callee].ty.clone(), None)?;
+            self.assign(private, Rvalue::Use(value), node)?;
             target = Target::Value(Operand::Local(private));
         }
         // A spot gets a local here when this body fills it: every spot of
         // a full call, only the supplied ones when the rest go to a thunk.
-        let locals = self.lower_supplies(slots, supplies, open, &target, node);
+        let locals = self.lower_supplies(slots, supplies, open, &target, node)?;
         let local = |spot: usize| locals[spot].expect("a filled spot");
         let receiver_spot = site.receiver_spot(&target);
         let argument = argument_spot(slots.len(), receiver_spot).map(|spot| {
-            self.lowering.fixed(&self.tables().slots[slots[spot]].ty)
+            self.lowering.fixed(&self.tables().slots[slots[spot]].ty)?
         });
         // A value callee already owns its raw arity. Supplying a complete
         // prefix must enter those arguments now, even when its result is partial.
@@ -402,8 +418,8 @@ impl Builder<'_, '_> {
             && (0..prefix)
                 .all(|spot| supplies.iter().any(|supply| supply.spot == spot));
         if prefix_value {
-            self.count(node);
-            let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None));
+            self.count(node)?;
+            let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
             let arguments = Arguments {
                 args: (0..prefix)
                     .map(|spot| Operand::Local(local(spot)))
@@ -411,14 +427,14 @@ impl Builder<'_, '_> {
                 receiver: None,
                 argument,
             };
-            return self.apply(target, arguments, dest, node);
+            return Ok(self.apply(target, arguments, dest, node)?);
         }
         if open.is_empty() {
             for (spot, default) in site.defaults {
-                self.lower_to(*default, Some(local(*spot)));
+                self.lower_to(*default, Some(local(*spot)))?;
             }
-            self.count(node);
-            let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None));
+            self.count(node)?;
+            let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
             let args = (0..slots.len())
                 .map(|spot| Operand::Local(local(spot)))
                 .collect();
@@ -429,11 +445,13 @@ impl Builder<'_, '_> {
                 receiver,
                 argument,
             };
-            return self.apply(target, arguments, dest, node);
+            return Ok(self.apply(target, arguments, dest, node)?);
         }
         let closure =
-            self.thunk(site, &locals, target, receiver_spot, argument);
-        self.count(node);
-        self.materialize(closure, dest, ty, node)
+            self.thunk(site, &locals, target, receiver_spot, argument)?;
+        self.count(node)?;
+        self.materialize(closure, dest, ty, node)?
+
+        })
     }
 }

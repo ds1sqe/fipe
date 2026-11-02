@@ -53,7 +53,8 @@ impl<'l, 'a> Builder<'l, 'a> {
         result: ir::Type,
         hidden: Vec<usize>,
         captured: Vec<usize>,
-    ) -> Self {
+    ) -> super::Lowered<Self> {
+        Ok({
         Self {
             lowering,
             node,
@@ -80,6 +81,8 @@ impl<'l, 'a> Builder<'l, 'a> {
             }],
             current: 0,
         }
+
+        })
     }
 
     pub(super) fn tables(&self) -> &'a ir::Tables {
@@ -87,30 +90,39 @@ impl<'l, 'a> Builder<'l, 'a> {
     }
 
     /// The next spot, declared before any other local.
-    pub(super) fn spot(&mut self, slot: Option<usize>, ty: ir::Type) -> usize {
+    pub(super) fn spot(&mut self, slot: Option<usize>, ty: ir::Type) -> super::Lowered<usize> {
+        Ok({
         debug_assert_eq!(self.locals.len(), self.arity + 1);
-        let local = self.local(ty, slot);
+        let local = self.local(ty, slot)?;
         self.arity += 1;
         if let Some(slot) = slot {
             self.slots.insert(slot, local);
         }
         local
+
+        })
     }
 
-    pub(super) fn local(&mut self, ty: ir::Type, slot: Option<usize>) -> usize {
+    pub(super) fn local(&mut self, ty: ir::Type, slot: Option<usize>) -> super::Lowered<usize> {
+        Ok({
         self.locals.push(mir::Local { ty, slot });
         self.locals.len() - 1
+
+        })
     }
 
     /// The local of an IR slot, made on first use.
-    pub(super) fn slot_local(&mut self, slot: usize) -> usize {
+    pub(super) fn slot_local(&mut self, slot: usize) -> super::Lowered<usize> {
+        Ok({
         if let Some(local) = self.slots.get(&slot) {
-            return *local;
+            return Ok(*local);
         }
         let ty = self.tables().slots[slot].ty.clone();
-        let local = self.local(ty, Some(slot));
+        let local = self.local(ty, Some(slot))?;
         self.slots.insert(slot, local);
         local
+
+        })
     }
 
     /// Where a slot's value is read from in this body.
@@ -143,16 +155,20 @@ impl<'l, 'a> Builder<'l, 'a> {
     }
 
     /// The meanings a closure made here hands its body: the frame's own.
-    pub(super) fn inherited(&self) -> Vec<ir::Type> {
+    pub(super) fn inherited(&self) -> super::Lowered<Vec<ir::Type>> {
+        Ok({
         self.hidden
             .iter()
             .copied()
             .map(ir::Type::Parameter)
             .collect()
+
+        })
     }
 
     /// One more IR node lowered into the current block.
-    pub(super) fn count(&mut self, node: usize) {
+    pub(super) fn count(&mut self, node: usize) -> super::Lowered<()> {
+        Ok({
         self.blocks[self.current].charged.push(node);
         let target = match &self.tables().nodes[node].kind {
             ir::Kind::Declared(index) => {
@@ -171,8 +187,10 @@ impl<'l, 'a> Builder<'l, 'a> {
                 node,
                 &target,
                 crate::admission::Operation::Source { node },
-            );
+            )?;
         }
+
+        })
     }
 
     fn record_contract_target(
@@ -180,7 +198,8 @@ impl<'l, 'a> Builder<'l, 'a> {
         node: usize,
         target: &ir::Implementation,
         operation: crate::admission::Operation,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let matching = |known: &ir::Implementation| match (known, target) {
             (
                 ir::Implementation::Declared(a),
@@ -216,25 +235,31 @@ impl<'l, 'a> Builder<'l, 'a> {
                 operation: operation.clone(),
             })
             .collect();
-        self.record_contracts(references);
+        self.record_contracts(references)?;
+
+        })
     }
 
     fn record_contracts(
         &mut self,
         references: Vec<crate::admission::BodyRecord>,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         for reference in references {
             if !self.host_uses.contains(&reference) {
                 self.host_uses.push(reference);
             }
         }
+
+        })
     }
 
     pub(super) fn record_contract_call(
         &mut self,
         node: usize,
         callee: &mir::Callee,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         match callee {
             mir::Callee::Host(index) => self.record_contract_target(
                 node,
@@ -242,7 +267,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                 crate::admission::Operation::Call {
                     block: self.current,
                 },
-            ),
+            )?,
             mir::Callee::Body(body) => {
                 let definitions: Vec<_> = self
                     .lowering
@@ -263,14 +288,14 @@ impl<'l, 'a> Builder<'l, 'a> {
                         crate::admission::Operation::Call {
                             block: self.current,
                         },
-                    );
+                    )?;
                 }
             }
             mir::Callee::Native(index) => {
                 let label = &self.tables().declarations[*index].label;
                 self.record_walked_contracts(super::Lowering::walked_members(
                     label,
-                ));
+                ))?;
             }
             mir::Callee::Derived { kind, .. } => {
                 let member = match kind {
@@ -279,7 +304,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                     ir::Derived::Show => "show",
                     ir::Derived::Default => "default",
                 };
-                self.record_walked_contracts(&[member]);
+                self.record_walked_contracts(&[member])?;
             }
             mir::Callee::Dispatch { member, .. } => {
                 let rows: Vec<_> = self
@@ -297,13 +322,16 @@ impl<'l, 'a> Builder<'l, 'a> {
                         },
                     })
                     .collect();
-                self.record_contracts(rows);
+                self.record_contracts(rows)?;
             }
             _ => (),
         }
+
+        })
     }
 
-    fn record_walked_contracts(&mut self, labels: &[&str]) {
+    fn record_walked_contracts(&mut self, labels: &[&str]) -> super::Lowered<()> {
+        Ok({
         let references: Vec<_> = self
             .tables()
             .host_rows
@@ -323,7 +351,9 @@ impl<'l, 'a> Builder<'l, 'a> {
                 },
             })
             .collect();
-        self.record_contracts(references);
+        self.record_contracts(references)?;
+
+        })
     }
 
     pub(super) fn record_contract_row(
@@ -331,7 +361,8 @@ impl<'l, 'a> Builder<'l, 'a> {
         dispatch: usize,
         row: usize,
         operation: crate::admission::Operation,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let references: Vec<_> = self
             .tables()
             .host_rows
@@ -343,21 +374,30 @@ impl<'l, 'a> Builder<'l, 'a> {
                 operation: operation.clone(),
             })
             .collect();
-        self.record_contracts(references);
+        self.record_contracts(references)?;
+
+        })
     }
 
-    pub(super) fn emit(&mut self, statement: Statement, node: usize) {
+    pub(super) fn emit(&mut self, statement: Statement, node: usize) -> super::Lowered<()> {
+        Ok({
         let block = &mut self.blocks[self.current];
         block.statements.push(statement);
         block.nodes.push(node);
+
+        })
     }
 
-    pub(super) fn assign(&mut self, dest: usize, rvalue: Rvalue, node: usize) {
-        self.emit(Statement::Assign(dest, rvalue), node);
+    pub(super) fn assign(&mut self, dest: usize, rvalue: Rvalue, node: usize) -> super::Lowered<()> {
+        Ok({
+        self.emit(Statement::Assign(dest, rvalue), node)?;
+
+        })
     }
 
     /// A new block, not yet current.
-    pub(super) fn open(&mut self, opener: usize) -> usize {
+    pub(super) fn open(&mut self, opener: usize) -> super::Lowered<usize> {
+        Ok({
         self.blocks.push(Open {
             statements: Vec::new(),
             nodes: Vec::new(),
@@ -366,16 +406,21 @@ impl<'l, 'a> Builder<'l, 'a> {
             opener,
         });
         self.blocks.len() - 1
+
+        })
     }
 
     pub(super) const fn switch_to(&mut self, block: usize) {
         self.current = block;
     }
 
-    pub(super) fn terminate(&mut self, terminator: Terminator, node: usize) {
+    pub(super) fn terminate(&mut self, terminator: Terminator, node: usize) -> super::Lowered<()> {
+        Ok({
         let block = &mut self.blocks[self.current];
         assert!(block.terminator.is_none(), "block terminated twice");
         block.terminator = Some((terminator, node));
+
+        })
     }
 
     /// Place an rvalue in `dest` or a fresh temporary.
@@ -385,10 +430,13 @@ impl<'l, 'a> Builder<'l, 'a> {
         dest: Option<usize>,
         ty: &ir::Type,
         node: usize,
-    ) -> Operand {
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None));
-        self.assign(dest, rvalue, node);
+    ) -> super::Lowered<Operand> {
+        Ok({
+        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        self.assign(dest, rvalue, node)?;
         Operand::Local(dest)
+
+        })
     }
 
     /// An operand already computed, copied into `dest` when one is asked.
@@ -397,19 +445,23 @@ impl<'l, 'a> Builder<'l, 'a> {
         operand: Operand,
         dest: Option<usize>,
         node: usize,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         match dest {
             Some(dest) if operand != Operand::Local(dest) => {
-                self.assign(dest, Rvalue::Use(operand), node);
+                self.assign(dest, Rvalue::Use(operand), node)?;
                 Operand::Local(dest)
             }
             _ => operand,
         }
+
+        })
     }
 
     /// Close the body: `Return` on the current block, charges at each
     /// block head; pushed as a new body or into a reserved index.
-    pub(super) fn finish(self, reserved: Option<usize>) -> usize {
+    pub(super) fn finish(self, reserved: Option<usize>) -> super::Lowered<usize> {
+        Ok({
         let shape = if self.lowering.admission_error.is_none() {
             self.lowering
                 .admission_meter
@@ -489,5 +541,7 @@ impl<'l, 'a> Builder<'l, 'a> {
             shapes[index] = shape;
         }
         index
+
+        })
     }
 }

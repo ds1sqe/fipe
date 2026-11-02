@@ -21,15 +21,16 @@ impl Builder<'_, '_> {
         form: &ir::Form,
         reader: Option<usize>,
         dest: Option<usize>,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         let tables = self.tables();
         let prepared = reader.map_or_else(
             || Some(plain(form)),
             |reader| self.prepared(reader, form),
         );
         if let Some(value) = prepared {
-            let constant = self.lowering.constant(value);
-            return self.place(Operand::Const(constant), dest, node);
+            let constant = self.lowering.constant(value)?;
+            return Ok(self.place(Operand::Const(constant), dest, node)?);
         }
         let reader = reader.expect("an unprepared literal has a reader");
         let ir::Type::Function { parameter, .. } = &tables.nodes[reader].ty
@@ -40,10 +41,10 @@ impl Builder<'_, '_> {
             unreachable!("the form is a record")
         };
         let record = form_record(form, *meaning, tables);
-        let constant = self.lowering.constant(record);
+        let constant = self.lowering.constant(record)?;
         let ty = tables.nodes[node].ty.clone();
-        let dest = dest.unwrap_or_else(|| self.local(ty, None));
-        let target = self.callee(reader);
+        let dest = dest.unwrap_or_else(|| self.local(ty, None)?);
+        let target = self.callee(reader)?;
         assert!(
             !matches!(target, Target::Construct { .. } | Target::Value(_)),
             "a literal reader is a member or a declaration"
@@ -53,7 +54,9 @@ impl Builder<'_, '_> {
             receiver: None,
             argument: Some((**parameter).clone()),
         };
-        self.apply(target, arguments, dest, node)
+        self.apply(target, arguments, dest, node)?
+
+        })
     }
 
     /// The value a reader prepares now.

@@ -20,7 +20,8 @@ impl<'a> Builder<'_, 'a> {
         place: Operand,
         miss: Option<usize>,
         arms: &mut Match<'a>,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let node = arms.node;
         let first = Self::at(&rows[0], place).expect("the column's pattern");
         let PatternKind::Literal {
@@ -42,14 +43,14 @@ impl<'a> Builder<'_, 'a> {
             _ => None,
         };
         let written = form(first);
-        let literal = self.lower(*value);
-        let target = self.callee(*equality);
+        let literal = self.lower(*value)?;
+        let target = self.callee(*equality)?;
         let args = if *self_spot == 0 {
             alloc::vec![place, literal]
         } else {
             alloc::vec![literal, place]
         };
-        let ty = self.place_type(place);
+        let ty = self.place_type(place)?;
         let result = &tables.nodes[*equality].ty;
         let bool = self.local(
             Type::Meaning {
@@ -57,22 +58,22 @@ impl<'a> Builder<'_, 'a> {
                 arguments: Vec::new(),
             },
             None,
-        );
+        )?;
         let arguments = Arguments {
             args,
             receiver: Some(literal),
             argument: Some(ty),
         };
-        self.apply(target, arguments, bool, node);
-        let pass = self.open(node);
-        let fail = self.open(node);
+        self.apply(target, arguments, bool, node)?;
+        let pass = self.open(node)?;
+        let fail = self.open(node)?;
         self.switch_bool(
             Operand::Local(bool),
             result_meaning(result),
             pass,
             fail,
             node,
-        );
+        )?;
         let same = |row: &Row<'a>| {
             Self::at(row, place).is_some_and(|pattern| form(pattern) == written)
         };
@@ -90,9 +91,11 @@ impl<'a> Builder<'_, 'a> {
         let failing: Vec<Row<'a>> =
             rows.iter().filter(|row| !same(row)).cloned().collect();
         self.switch_to(pass);
-        self.decide(passing, miss, arms);
+        self.decide(passing, miss, arms)?;
         self.switch_to(fail);
-        self.decide(failing, miss, arms);
+        self.decide(failing, miss, arms)?;
+
+        })
     }
 
     /// The gate at `place`: its predicate tested, the payload matched
@@ -103,15 +106,16 @@ impl<'a> Builder<'_, 'a> {
         place: Operand,
         miss: Option<usize>,
         arms: &mut Match<'a>,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let node = arms.node;
         let first = Self::at(&rows[0], place).expect("the column's pattern");
         let PatternKind::Gate { predicate, .. } = &first.kind else {
             unreachable!("a gate column")
         };
-        self.lowering.reach_predicate(predicate);
-        let pass = self.open(node);
-        let fail = self.open(node);
+        self.lowering.reach_predicate(predicate)?;
+        let pass = self.open(node)?;
+        let fail = self.open(node)?;
         self.terminate(
             Terminator::Test {
                 predicate: predicate.clone(),
@@ -120,7 +124,7 @@ impl<'a> Builder<'_, 'a> {
                 fail,
             },
             node,
-        );
+        )?;
         let same = |row: &Row<'a>| {
             matches!(
                 Self::at(row, place).map(|pattern| &pattern.kind),
@@ -149,8 +153,10 @@ impl<'a> Builder<'_, 'a> {
         let failing: Vec<Row<'a>> =
             rows.iter().filter(|row| !same(row)).cloned().collect();
         self.switch_to(pass);
-        self.decide(passing, miss, arms);
+        self.decide(passing, miss, arms)?;
         self.switch_to(fail);
-        self.decide(failing, miss, arms);
+        self.decide(failing, miss, arms)?;
+
+        })
     }
 }

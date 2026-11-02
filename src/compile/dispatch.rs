@@ -301,7 +301,8 @@ impl Builder<'_, '_> {
         arguments: &mut Arguments,
         from: usize,
         node: usize,
-    ) -> Option<Callee> {
+    ) -> super::Lowered<Option<Callee>> {
+        Ok({
         let row = &self.tables().dispatch[member].rows[selected.row];
         let body =
             self.lowering.receiver_adapter(member, selected.row, node)?;
@@ -336,7 +337,7 @@ impl Builder<'_, '_> {
                     .expect("a value dispatch has its checked callable"),
             );
         }
-        let function = self.local(function_type, None);
+        let function = self.local(function_type, None)?;
         self.assign(
             function,
             Rvalue::Closure {
@@ -345,9 +346,11 @@ impl Builder<'_, '_> {
                 meanings: witnesses,
             },
             node,
-        );
+        )?;
         arguments.args[..=from].rotate_right(1);
         Some(Callee::Value(Operand::Local(function)))
+
+        })
     }
 
     fn selected_target(
@@ -358,22 +361,23 @@ impl Builder<'_, '_> {
         arguments: &mut Arguments,
         dest: usize,
         node: usize,
-    ) -> Option<(Callee, Vec<ir::Type>)> {
+    ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
+        Ok({
         Some(match &row.target {
             ir::Implementation::Field(index) => {
                 let value =
                     arguments.args.remove(row.receiver_spot.unwrap_or(0));
                 if arguments.args.is_empty() {
-                    self.assign(dest, Rvalue::Field(value, *index), node);
-                    return None;
+                    self.assign(dest, Rvalue::Field(value, *index), node)?;
+                    return Ok(None);
                 }
                 let ir::Type::Meaning { index: meaning, .. } = witness else {
                     unreachable!("a field dispatch receiver is a record")
                 };
                 let ty =
                     field_type(self.tables(), witness, *meaning, 0, *index);
-                let local = self.local(ty, None);
-                self.assign(local, Rvalue::Field(value, *index), node);
+                let local = self.local(ty, None)?;
+                self.assign(local, Rvalue::Field(value, *index), node)?;
                 (Callee::Value(Operand::Local(local)), Vec::new())
             }
             ir::Implementation::Definition { index, meanings } => {
@@ -381,18 +385,20 @@ impl Builder<'_, '_> {
                     .iter()
                     .map(|ty| substitute(ty, bindings))
                     .collect();
-                self.lowering.function_body(*index).map_or_else(
+                self.lowering.function_body(*index)?.map_or_else(
                     || (Callee::Value(Operand::Global(*index)), Vec::new()),
                     |body| (Callee::Body(body), meanings),
                 )
             }
             ir::Implementation::Declared(index) => {
-                (self.declared(*index), Vec::new())
+                (self.declared(*index)?, Vec::new())
             }
             ir::Implementation::Derived { kind, ty } => {
                 let ty = substitute(ty, bindings);
-                (self.derived(*kind, ty), Vec::new())
+                (self.derived(*kind, ty)?, Vec::new())
             }
+        })
+
         })
     }
 
@@ -407,7 +413,8 @@ impl Builder<'_, '_> {
         arguments: &mut Arguments,
         dest: usize,
         node: usize,
-    ) -> Option<(Callee, Vec<ir::Type>)> {
+    ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
+        Ok({
         let source_receiver = if matches!(by, ir::Receiver::Value(_)) {
             arguments.receiver.map(|receiver| {
                 let mut positions =
@@ -437,9 +444,9 @@ impl Builder<'_, '_> {
         let tables = self.tables();
         let argument = arguments.argument.as_ref();
         let witness = match by {
-            ir::Receiver::Meaning(ty) => self.lowering.fixed(ty),
+            ir::Receiver::Meaning(ty) => self.lowering.fixed(ty)?,
             ir::Receiver::Value(value) => {
-                self.lowering.fixed(&tables.nodes[*value].ty)
+                self.lowering.fixed(&tables.nodes[*value].ty)?
             }
         };
         let selected = concrete(&witness)
@@ -451,10 +458,10 @@ impl Builder<'_, '_> {
         let Some(selected) = selected else {
             for (index, row) in tables.dispatch[member].rows.iter().enumerate()
             {
-                self.lowering.receiver_adapter(member, index, node);
+                self.lowering.receiver_adapter(member, index, node)?;
                 if let ir::Implementation::Definition { index, .. } = row.target
                 {
-                    self.lowering.function_body(index);
+                    self.lowering.function_body(index)?;
                 }
             }
             let witness = match by {
@@ -469,7 +476,7 @@ impl Builder<'_, '_> {
                             None,
                             &witness,
                             node,
-                        )
+                        )?
                     } else {
                         receiver
                     };
@@ -486,10 +493,10 @@ impl Builder<'_, '_> {
                     mir::Witness::Meaning(witness)
                 }
             };
-            return Some((
+            return Ok(Some((
                 Callee::Dispatch { member, witness },
                 core::mem::take(&mut callable.0),
-            ));
+            )));
         };
         self.record_contract_row(
             member,
@@ -501,7 +508,7 @@ impl Builder<'_, '_> {
                 receiver: witness.clone(),
                 bindings: selected.bindings.clone(),
             },
-        );
+        )?;
         let row = &tables.dispatch[member].rows[selected.row];
         if let Some(from) = source_receiver {
             if let Some(callee) = self.selected_receiver_adapter(
@@ -511,8 +518,8 @@ impl Builder<'_, '_> {
                 arguments,
                 from,
                 node,
-            ) {
-                return Some((callee, Vec::new()));
+            )? {
+                return Ok(Some((callee, Vec::new())));
             }
             let to = row.receiver_spot.expect("a value row has a receiver");
             if from < to {
@@ -528,7 +535,9 @@ impl Builder<'_, '_> {
             arguments,
             dest,
             node,
-        )
+        )?
+
+        })
     }
 }
 

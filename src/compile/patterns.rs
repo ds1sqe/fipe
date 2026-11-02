@@ -92,16 +92,17 @@ pub(super) fn build_function<'a>(
     arms: &'a [ir::Arm],
     reserved: Option<usize>,
     recursive: Option<usize>,
-) -> usize {
+) -> super::Lowered<usize> {
+        Ok({
     let arity = arms.first().map_or(0, |arm| arm.patterns.len());
-    let (spots, result) = lowering.signature(&lowering.tables.nodes[node].ty, arity);
+    let (spots, result) = lowering.signature(&lowering.tables.nodes[node].ty, arity)?;
     let mut builder = Builder::new(
         lowering,
         node,
         result,
         hidden.to_vec(),
         captures.to_vec(),
-    );
+    )?;
     let plain = match arms {
         [arm] => arm.guard.is_none() && arm.patterns.iter().all(irrefutable),
         _ => false,
@@ -113,18 +114,18 @@ pub(super) fn build_function<'a>(
                 PatternKind::Slot(slot) => Some(*slot),
                 _ => None,
             };
-            builder.spot(slot, ty);
+            builder.spot(slot, ty)?;
         }
-        builder.recursive_closure(recursive, reserved, node);
-        builder.lower_to(arm.body, Some(0));
-        builder.terminate(Terminator::Return, node);
-        return builder.finish(reserved);
+        builder.recursive_closure(recursive, reserved, node)?;
+        builder.lower_to(arm.body, Some(0))?;
+        builder.terminate(Terminator::Return, node)?;
+        return Ok(builder.finish(reserved)?);
     }
     let places: Vec<Operand> = spots
         .into_iter()
-        .map(|ty| Operand::Local(builder.spot(None, ty)))
+        .map(|ty| Operand::Local(builder.spot(None, ty)?))
         .collect();
-    builder.recursive_closure(recursive, reserved, node);
+    builder.recursive_closure(recursive, reserved, node)?;
     let rows = arms
         .iter()
         .enumerate()
@@ -138,9 +139,11 @@ pub(super) fn build_function<'a>(
         arms,
         bodies: alloc::vec![None; arms.len()],
     };
-    builder.decide(rows, None, &mut context);
-    builder.finish(reserved)
-}
+    builder.decide(rows, None, &mut context)?;
+    builder.finish(reserved)?
+
+        })
+    }
 
 impl<'a> Builder<'_, 'a> {
     /// Re-create self from external captures; never capture its uninitialized slot.
@@ -149,9 +152,10 @@ impl<'a> Builder<'_, 'a> {
         recursive: Option<usize>,
         reserved: Option<usize>,
         node: usize,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         if let Some(slot) = recursive {
-            let local = self.slot_local(slot);
+            let local = self.slot_local(slot)?;
             self.assign(
                 local,
                 Rvalue::Closure {
@@ -159,11 +163,13 @@ impl<'a> Builder<'_, 'a> {
                     captures: (0..self.captured.len())
                         .map(Operand::Capture)
                         .collect(),
-                    meanings: self.inherited(),
+                    meanings: self.inherited()?,
                 },
                 node,
-            );
+            )?;
         }
+
+        })
     }
 
     /// A branch on `Bool`: `True` to `pass`, `False` to `fail`.
@@ -174,7 +180,8 @@ impl<'a> Builder<'_, 'a> {
         pass: usize,
         fail: usize,
         node: usize,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let (yes, no) = true_false(self.tables(), meaning);
         self.terminate(
             Terminator::Switch {
@@ -183,7 +190,9 @@ impl<'a> Builder<'_, 'a> {
                 otherwise: None,
             },
             node,
-        );
+        )?;
+
+        })
     }
 
     /// A block no run reaches, or the given miss.
@@ -191,44 +200,53 @@ impl<'a> Builder<'_, 'a> {
         &mut self,
         miss: Option<usize>,
         node: usize,
-    ) -> usize {
+    ) -> super::Lowered<usize> {
+        Ok({
         miss.unwrap_or_else(|| {
             let saved = self.current;
-            let block = self.open(node);
+            let block = self.open(node)?;
             self.switch_to(block);
-            self.terminate(Terminator::Unreachable, node);
+            self.terminate(Terminator::Unreachable, node)?;
             self.switch_to(saved);
             block
+        })
+
         })
     }
 
     /// Bind each slot pattern to its place.
-    fn binds(&mut self, tests: &[(Operand, &Pattern)], node: usize) {
+    fn binds(&mut self, tests: &[(Operand, &Pattern)], node: usize) -> super::Lowered<()> {
+        Ok({
         for (place, pattern) in tests {
             match &pattern.kind {
                 PatternKind::Any => (),
                 PatternKind::Slot(slot) => {
-                    let local = self.slot_local(*slot);
-                    self.assign(local, Rvalue::Use(*place), node);
+                    let local = self.slot_local(*slot)?;
+                    self.assign(local, Rvalue::Use(*place), node)?;
                 }
                 other => unreachable!("a test left to bind: {other:?}"),
             }
         }
+
+        })
     }
 
     /// An arm's body block, lowered once.
-    fn arm_body(&mut self, arms: &mut Match<'a>, arm: usize) -> usize {
+    fn arm_body(&mut self, arms: &mut Match<'a>, arm: usize) -> super::Lowered<usize> {
+        Ok({
         if let Some(block) = arms.bodies[arm] {
-            return block;
+            return Ok(block);
         }
         let saved = self.current;
-        let block = self.open(arms.node);
+        let block = self.open(arms.node)?;
         arms.bodies[arm] = Some(block);
         self.switch_to(block);
-        self.lower_to(arms.arms[arm].body, Some(0));
-        self.terminate(Terminator::Return, arms.node);
+        self.lower_to(arms.arms[arm].body, Some(0))?;
+        self.terminate(Terminator::Return, arms.node)?;
         self.switch_to(saved);
         block
+
+        })
     }
 
     /// The tree for the rows still possible, in the current block; a
@@ -238,14 +256,15 @@ impl<'a> Builder<'_, 'a> {
         mut rows: Vec<Row<'a>>,
         miss: Option<usize>,
         arms: &mut Match<'a>,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         let node = arms.node;
         let Some(first) = rows.first() else {
             match miss {
-                Some(block) => self.terminate(Terminator::Goto(block), node),
-                None => self.terminate(Terminator::Unreachable, node),
+                Some(block) => self.terminate(Terminator::Goto(block), node)?,
+                None => self.terminate(Terminator::Unreachable, node)?,
             }
-            return;
+            return Ok(());
         };
         let Some(column) = first
             .tests
@@ -253,33 +272,33 @@ impl<'a> Builder<'_, 'a> {
             .position(|(_, pattern)| !irrefutable(pattern))
         else {
             let row = rows.remove(0);
-            self.binds(&row.tests, node);
+            self.binds(&row.tests, node)?;
             if let Some(guard) = arms.arms[row.arm].guard {
-                let value = self.lower(guard);
+                let value = self.lower(guard)?;
                 let meaning = result_meaning(&self.tables().nodes[guard].ty);
-                let pass = self.open(node);
-                let fail = self.open(node);
-                self.switch_bool(value, meaning, pass, fail, node);
+                let pass = self.open(node)?;
+                let fail = self.open(node)?;
+                self.switch_bool(value, meaning, pass, fail, node)?;
                 self.switch_to(fail);
-                self.decide(rows, miss, arms);
+                self.decide(rows, miss, arms)?;
                 self.switch_to(pass);
             }
-            let body = self.arm_body(arms, row.arm);
-            self.terminate(Terminator::Goto(body), node);
-            return;
+            let body = self.arm_body(arms, row.arm)?;
+            self.terminate(Terminator::Goto(body), node)?;
+            return Ok(());
         };
         let (place, pattern) = first.tests[column];
-        let ty = self.place_type(place);
+        let ty = self.place_type(place)?;
         let tables = self.tables();
         match &pattern.kind {
             PatternKind::Tuple(_) => {
-                self.expand_column(rows, place, Shape::Tuple, miss, arms);
+                self.expand_column(rows, place, Shape::Tuple, miss, arms)?;
             }
             PatternKind::List(_) if matches!(ty, Type::Array { .. }) => {
-                self.expand_column(rows, place, Shape::Array, miss, arms);
+                self.expand_column(rows, place, Shape::Array, miss, arms)?;
             }
             PatternKind::List(_) => {
-                self.length_column(&rows, place, miss, arms);
+                self.length_column(&rows, place, miss, arms)?;
             }
             PatternKind::Constructor {
                 meaning,
@@ -295,22 +314,24 @@ impl<'a> Builder<'_, 'a> {
                     meaning: *meaning,
                     constructor: *constructor,
                 };
-                self.expand_column(rows, place, shape, miss, arms);
+                self.expand_column(rows, place, shape, miss, arms)?;
             }
             PatternKind::Constructor { .. }
             | PatternKind::Record { .. }
             | PatternKind::Side { .. }
             | PatternKind::Tag { .. } => {
-                self.switch_column(&rows, place, miss, arms);
+                self.switch_column(&rows, place, miss, arms)?;
             }
             PatternKind::Literal { .. } => {
-                self.literal_column(&rows, place, miss, arms);
+                self.literal_column(&rows, place, miss, arms)?;
             }
             PatternKind::Gate { .. } => {
-                self.gate_column(&rows, place, miss, arms);
+                self.gate_column(&rows, place, miss, arms)?;
             }
             PatternKind::Any | PatternKind::Slot(_) => unreachable!(),
         }
+
+        })
     }
 
     /// The pattern a row tests at `place`, if any.

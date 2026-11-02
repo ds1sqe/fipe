@@ -20,15 +20,19 @@ pub(super) enum Shape {
 
 impl<'a> Builder<'_, 'a> {
     /// The type of a place, with fixed session meanings substituted.
-    pub(super) fn place_type(&self, place: Operand) -> Type {
+    pub(super) fn place_type(&self, place: Operand) -> super::Lowered<Type> {
+        Ok({
         let Operand::Local(index) = place else {
             unreachable!("a place is a local")
         };
-        self.lowering.fixed(&self.locals[index].ty)
+        self.lowering.fixed(&self.locals[index].ty)?
+
+        })
     }
 
     /// The type of part `index` of a value of `ty` split by `shape`.
-    fn part_type(&self, ty: &Type, shape: Shape, index: usize) -> Type {
+    fn part_type(&self, ty: &Type, shape: Shape, index: usize) -> super::Lowered<Type> {
+        Ok({
         match (shape, ty) {
             (Shape::Tuple, Type::Tuple(parts)) => parts[index].clone(),
             (Shape::Array, Type::Array { element, .. }) => (**element).clone(),
@@ -60,6 +64,8 @@ impl<'a> Builder<'_, 'a> {
                 }),
             (_, other) => unreachable!("parts of {other:?}"),
         }
+
+        })
     }
 
     /// Part `index` of `place`, read once per branch.
@@ -71,14 +77,17 @@ impl<'a> Builder<'_, 'a> {
         index: usize,
         read: &mut Vec<(usize, Operand)>,
         node: usize,
-    ) -> Operand {
+    ) -> super::Lowered<Operand> {
+        Ok({
         if let Some((_, operand)) = read.iter().find(|(at, _)| *at == index) {
-            return *operand;
+            return Ok(*operand);
         }
-        let local = self.local(self.part_type(ty, shape, index), None);
-        self.assign(local, Rvalue::Field(place, index), node);
+        let local = self.local(self.part_type(ty, shape, index)?, None)?;
+        self.assign(local, Rvalue::Field(place, index), node)?;
         read.push((index, Operand::Local(local)));
         Operand::Local(local)
+
+        })
     }
 
     /// The sub-tests of the parts of a pattern at `place`.
@@ -90,14 +99,17 @@ impl<'a> Builder<'_, 'a> {
         parts: Vec<(usize, &'a Pattern)>,
         read: &mut Vec<(usize, Operand)>,
         node: usize,
-    ) -> Vec<(Operand, &'a Pattern)> {
+    ) -> super::Lowered<Vec<(Operand, &'a Pattern)>> {
+        Ok({
         parts
             .into_iter()
             .filter(|(_, part)| !matches!(part.kind, PatternKind::Any))
             .map(|(index, part)| {
-                (self.part(place, ty, shape, index, read, node), part)
+                (self.part(place, ty, shape, index, read, node)?, part)
             })
             .collect()
+
+        })
     }
 
     /// An irrefutable binding pattern: its parts into locals.
@@ -106,14 +118,15 @@ impl<'a> Builder<'_, 'a> {
         pattern: &'a Pattern,
         place: Operand,
         node: usize,
-    ) {
-        let ty = self.place_type(place);
+    ) -> super::Lowered<()> {
+        Ok({
+        let ty = self.place_type(place)?;
         let (shape, parts): (Shape, Vec<(usize, &'a Pattern)>) =
             match &pattern.kind {
-                PatternKind::Any => return,
+                PatternKind::Any => return Ok(()),
                 PatternKind::Slot(slot) => {
-                    self.bind_slot(*slot, place, node);
-                    return;
+                    self.bind_slot(*slot, place, node)?;
+                    return Ok(());
                 }
                 PatternKind::Tuple(parts) => {
                     (Shape::Tuple, parts.iter().enumerate().collect())
@@ -154,9 +167,11 @@ impl<'a> Builder<'_, 'a> {
             if matches!(part.kind, PatternKind::Any) {
                 continue;
             }
-            let operand = self.part(place, &ty, shape, index, &mut read, node);
-            self.bind_pattern(part, operand, node);
+            let operand = self.part(place, &ty, shape, index, &mut read, node)?;
+            self.bind_pattern(part, operand, node)?;
         }
+
+        })
     }
 
     /// A pattern's slot takes a part: a line's name stores its global,
@@ -166,12 +181,15 @@ impl<'a> Builder<'_, 'a> {
         slot: usize,
         value: Operand,
         node: usize,
-    ) {
+    ) -> super::Lowered<()> {
+        Ok({
         if let Some(definition) = self.tables().slots[slot].definition {
-            self.emit(crate::mir::Statement::Store { definition, value }, node);
+            self.emit(crate::mir::Statement::Store { definition, value }, node)?;
         } else {
-            let local = self.slot_local(slot);
-            self.assign(local, Rvalue::Use(value), node);
+            let local = self.slot_local(slot)?;
+            self.assign(local, Rvalue::Use(value), node)?;
         }
+
+        })
     }
 }
