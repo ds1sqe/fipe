@@ -1205,12 +1205,11 @@ mod supplied_shape_tests {
                 declarations.module("host", "pub type Token<T>: Read & Default { value: Bool }\nimpl Token<a>: Read { read: String -> Result<Self, ParseError> }\nimpl Token<a>: Default { default: Self }").unwrap();
                 let mut checked = CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
                 let mut source = String::from("use host\n");
-                if operation == "default" { source.push_str("type Holder<T> { value: T }\nmake: Default a => () -> Holder<a> = _ => Holder {}\n"); }
                 for (index, ty) in order.iter().enumerate() {
                     if operation == "read" {
                         source.push_str(&alloc::format!("v{index}: Result<host.Token<{ty}>, ParseError> = read \"{ty}\"\n"));
                     } else {
-                        source.push_str(&alloc::format!("v{index}: Holder<host.Token<{ty}>> = make ()\n"));
+                        source.push_str(&alloc::format!("v{index}: host.Token<{ty}> = host.Token.default\n"));
                     }
                 }
                 source.push_str("(v0, v1)");
@@ -1241,7 +1240,8 @@ mod supplied_shape_tests {
                     let ir::Type::Meaning { index: token_index, arguments: types } = token else { panic!("actual Token") };
                     assert_eq!(tables.meanings[*token_index].label, "Token");
                     assert!(matches!(types.as_slice(), [ir::Type::Meaning { index, .. }] if tables.meanings[*index].label == expected));
-                    assert!(witnesses.iter().any(|ty| matches!(ty, ir::Type::Meaning { index, .. } if tables.meanings[*index].label == expected)));
+                    assert_eq!(witnesses.len(), 1, "one actual source binder, not duplicate operation records");
+                    assert!(matches!(&witnesses[0], ir::Type::Meaning { index, .. } if tables.meanings[*index].label == expected));
                     // This handler mutates real state and returns the actual row's type.
                     actual_calls += 1;
                     let prelude = Prelude::new(&tables);

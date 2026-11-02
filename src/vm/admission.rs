@@ -228,21 +228,23 @@ impl super::Machine {
             if witnesses.is_empty() {
                 if let Some(requirements) = &program.host_contracts {
                     let operations = requirements.body_operations(frame.body).unwrap_or(&[]);
-                    work.pay(u64::try_from(operations.len()).unwrap_or(u64::MAX))?;
-                    work.edges(operations.len())?;
-                    let mut seen = alloc::vec::Vec::new();
-                    for operation in operations {
-                        let bindings = match &operation.operation {
-                            crate::admission::Operation::Call { block } if *block == frame.block => Some(&[][..]),
-                            crate::admission::Operation::SelectedRow { block, bindings, .. } if *block == frame.block => Some(bindings.as_slice()),
-                            crate::admission::Operation::ReceiverAdapter { .. } => Some(&[][..]),
-                            crate::admission::Operation::Source { .. } | crate::admission::Operation::Call { .. } | crate::admission::Operation::SelectedRow { .. } | crate::admission::Operation::DynamicRow { .. } | crate::admission::Operation::WalkedRow { .. } => None,
-                        };
-                        let Some(bindings) = bindings else { continue; };
-                        work.pay(u64::try_from(seen.len()).unwrap_or(u64::MAX))?;
-                        if seen.contains(&operation.usage) { continue; }
-                        seen.push(operation.usage);
-                        let usage = requirements.uses().get(operation.usage).ok_or_else(|| crate::value::Reason::Host("invalid invocation source use".into()))?;
+                    let mut selected = None;
+                    // The actual source call precedes its selected-row prototype;
+                    // receiver adapters retain that row's original source use.
+                    'source: for priority in 0..3 {
+                        for operation in operations {
+                            work.pay(1)?;
+                            let bindings = match &operation.operation {
+                                crate::admission::Operation::Call { block } if priority == 0 && *block == frame.block => Some(&[][..]),
+                                crate::admission::Operation::SelectedRow { block, bindings, .. } if priority == 1 && *block == frame.block => Some(bindings.as_slice()),
+                                crate::admission::Operation::ReceiverAdapter { .. } if priority == 2 => Some(&[][..]),
+                                crate::admission::Operation::Source { .. } | crate::admission::Operation::Call { .. } | crate::admission::Operation::SelectedRow { .. } | crate::admission::Operation::DynamicRow { .. } | crate::admission::Operation::WalkedRow { .. } | crate::admission::Operation::ReceiverAdapter { .. } => None,
+                            };
+                            if let Some(bindings) = bindings { selected = Some((operation.usage, bindings)); break 'source; }
+                        }
+                    }
+                    if let Some((selected, bindings)) = selected {
+                        let usage = requirements.uses().get(selected).ok_or_else(|| crate::value::Reason::Host("invalid invocation source use".into()))?;
                         work.edges(usage.lowered_meanings.len())?;
                         for ty in &usage.lowered_meanings {
                             let bound = Forest(alloc::vec![super::resource::substitute_bindings(ty, bindings, &tables, &work)?]);
