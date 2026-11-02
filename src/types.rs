@@ -50,6 +50,37 @@ pub enum Type {
     },
 }
 
+#[derive(Default)]
+pub(crate) struct SourceTypes(pub(crate) Vec<Type>);
+impl Drop for SourceTypes {
+    fn drop(&mut self) {
+        use Type as T;
+        while let Some(ty) = self.0.pop() {
+            match ty {
+                T::Named { arguments, .. }
+                | T::Sum(arguments)
+                | T::Tuple(arguments)
+                | T::Either(arguments)
+                | T::Both(arguments) => self.0.extend(arguments),
+                T::Not(inner) => self.0.push(*inner),
+                T::Limited { name, meaning } => {
+                    self.0.push(*name);
+                    self.0.push(*meaning);
+                }
+                T::Array { element, length } => {
+                    self.0.push(*element);
+                    self.0.push(*length);
+                }
+                T::Function { parameter, result } => {
+                    self.0.push(*parameter);
+                    self.0.push(*result);
+                }
+                T::Unit | T::Number(_) | T::Var(_) | T::Rigid(_) => {}
+            }
+        }
+    }
+}
+
 impl Type {
     /// Normalize addition without evaluating a program.
     #[must_use]
@@ -501,11 +532,30 @@ pub struct Subst {
     marks: usize,
 }
 
+impl Drop for Subst {
+    fn drop(&mut self) {
+        for binding in &mut self.bindings {
+            if let Some(ty) = binding.take() { drop(SourceTypes(alloc::vec![ty])); }
+        }
+        drain_lengths(&mut self.lengths);
+    }
+}
+fn drain_lengths(lengths: &mut Vec<(Type, Type)>) {
+    for (left, right) in lengths.drain(..) {
+        drop(SourceTypes(alloc::vec![left]));
+        drop(SourceTypes(alloc::vec![right]));
+    }
+}
+
 /// Where a trial of a [`Subst`] began ([`Subst::mark`]).
 pub(crate) struct SubstMark {
     count: usize,
     trail: usize,
     lengths: Vec<(Type, Type)>,
+}
+
+impl Drop for SubstMark {
+    fn drop(&mut self) { drain_lengths(&mut self.lengths); }
 }
 
 impl Subst {
@@ -540,14 +590,15 @@ impl Subst {
     }
 
     /// Undo what a trial solved and made.
-    pub(crate) fn restore(&mut self, mark: SubstMark) {
+    pub(crate) fn restore(&mut self, mut mark: SubstMark) {
         for var in self.trail.drain(mark.trail..) {
             if let Some(binding) = self.bindings.get_mut(var.0 as usize) {
-                *binding = None;
+                if let Some(ty) = binding.take() { drop(SourceTypes(alloc::vec![ty])); }
             }
         }
-        self.bindings.truncate(mark.count);
-        self.lengths = mark.lengths;
+        for ty in self.bindings.drain(mark.count..).flatten() { drop(SourceTypes(alloc::vec![ty])); }
+        drain_lengths(&mut self.lengths);
+        self.lengths = core::mem::take(&mut mark.lengths);
         self.marks -= 1;
         if self.marks == 0 {
             self.trail.clear();

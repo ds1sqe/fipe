@@ -991,10 +991,9 @@ mod pending_access_tests {
         };
         assert!(Rc::ptr_eq(&kept.typed, &provisional));
         let mut finished = child;
-        finished.typed = Rc::new(Typed {
-            main: Some(Type::Tuple(vec![Type::Unit])),
-            ..Typed::default()
-        });
+        let mut typed = Typed::default();
+        typed.main = Some(Type::Tuple(vec![Type::Unit]));
+        finished.typed = Rc::new(typed);
         let outer =
             super::replace_recorded(&outer, &[(provisional, finished.clone())]);
         let DefaultValue::Expression(replaced) = &outer.typed.accesses[&(0, 1)]

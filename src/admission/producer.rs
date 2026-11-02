@@ -576,36 +576,7 @@ impl Drop for Patterns {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct SourceTypes(pub(crate) Vec<crate::types::Type>);
-impl Drop for SourceTypes {
-    fn drop(&mut self) {
-        use crate::types::Type as T;
-        while let Some(ty) = self.0.pop() {
-            match ty {
-                T::Named { arguments, .. }
-                | T::Sum(arguments)
-                | T::Tuple(arguments)
-                | T::Either(arguments)
-                | T::Both(arguments) => self.0.extend(arguments),
-                T::Not(inner) => self.0.push(*inner),
-                T::Limited { name, meaning } => {
-                    self.0.push(*name);
-                    self.0.push(*meaning);
-                }
-                T::Array { element, length } => {
-                    self.0.push(*element);
-                    self.0.push(*length);
-                }
-                T::Function { parameter, result } => {
-                    self.0.push(*parameter);
-                    self.0.push(*result);
-                }
-                T::Unit | T::Number(_) | T::Var(_) | T::Rigid(_) => {}
-            }
-        }
-    }
-}
+pub(crate) use crate::types::SourceTypes;
 impl Copier {
     pub(crate) fn origin(
         &self,
@@ -2534,6 +2505,74 @@ impl CompileContext {
 }
 
 #[cfg(test)]
+mod source_owner_tests {
+    extern crate std;
+    use super::*;
+    use crate::admission::{Limits, ProducerLimits};
+
+    #[test]
+    fn genuine_checked_defaults_release_both_last_owner_orders() {
+        const CHILD: &str = "FIPE_CHECKED_SOURCE_OWNER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "admission::producer::source_owner_tests::genuine_checked_defaults_release_both_last_owner_orders", "--nocapture"])
+                .env(CHILD, "small").status().unwrap();
+            assert!(status.success(), "checked source owner child: {status}");
+            return;
+        }
+        std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+            for source_first in [true, false] {
+                let mut declarations = crate::decl::Declarations::new();
+                declarations.module("host", "pub type R<T> { pub items: Vec<T>, checked: Integer = (helper items) }\nhelper: Vec<a> -> Integer = xs => 0\nimpl R<T> { build: Vec<T> -> Self = xs => R { items: xs } }\npub read: R<a> -> Integer").unwrap();
+                let mut session = CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+                let Outcome::Done(Ok(report)) = session.line("use host\nmake = xs => host.R.build xs\n(host.read (make [1]), host.read (make [\"s\"]))") else { panic!("authentic supplied default") };
+                assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+                let code = report.into_executable().unwrap();
+                let mut limited = CheckedSession::new(session.source.admission_declarations().clone(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+                limited.limits.nodes = code.preparation_charges().nodes - 1;
+                assert!(matches!(limited.line(code.source()), Outcome::Done(Err(super::super::PrepareError::LimitExceeded { bound: RunBound::Nodes }))));
+                assert!(limited.source.source().is_empty());
+                assert!(limited.owner.published.borrow().latest.is_none());
+                limited.limits = ProducerLimits::default();
+                let Outcome::Done(Ok(healthy)) = limited.line(code.source()) else { panic!("healthy after partial preparation limit") };
+                assert!(healthy.diagnostics().is_empty() && healthy.executable().is_some());
+                let limited_typed = Rc::downgrade(&healthy.executable().unwrap().0.program.host_contracts.as_ref().unwrap().checked_expressions()[0].typed);
+                drop(limited);
+                assert!(limited_typed.upgrade().is_some());
+                drop(healthy);
+                assert!(limited_typed.upgrade().is_none());
+                let requirements = code.0.program.host_contracts.as_ref().unwrap();
+                assert!(!requirements.checked_expressions().is_empty());
+                let checked = Rc::downgrade(&requirements.checked_expressions()[0].typed);
+                let source = Rc::downgrade(requirements.sources().iter().find(|source| source.member.name == "build").expect("written helper contract"));
+                let before = String::from(session.source.source());
+                let Outcome::Done(Ok(refused)) = session.line("x = host.R.build [2]\nx + true") else { panic!("genuine type refusal") };
+                assert!(!refused.diagnostics().is_empty());
+                assert!(refused.executable().is_none());
+                assert_eq!(session.source.source(), before);
+                drop(refused);
+                assert!(checked.upgrade().is_some() && source.upgrade().is_some());
+                if source_first {
+                    drop(session);
+                    assert!(checked.upgrade().is_some() && source.upgrade().is_some());
+                    assert!(!code.source().is_empty());
+                    drop(code);
+                } else {
+                    drop(code);
+                    assert!(checked.upgrade().is_some() && source.upgrade().is_some());
+                    let Outcome::Done(Ok(healthy)) = session.line("host.R.build [3]") else { panic!("surviving Session") };
+                    assert!(healthy.diagnostics().is_empty(), "{:?}", healthy.diagnostics());
+                    assert!(healthy.executable().is_some());
+                    drop(healthy);
+                    drop(session);
+                }
+                assert!(checked.upgrade().is_none() && source.upgrade().is_none());
+            }
+        }).unwrap().join().unwrap();
+    }
+}
+
+#[cfg(test)]
 mod frame_allocation_tests {
     use super::*;
     use crate::{admission::{Limits, ProducerLimits, RunLimits}, value::Value, vm::Machine};
@@ -2541,7 +2580,7 @@ mod frame_allocation_tests {
     #[test]
     fn genuine_globals_repeat_and_captured_closure_keep_values_fuel_and_exact_quotas() {
         let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let Outcome::Done(Ok(report)) = session.line("type Box { xs: [Integer; 32] }\nmake = x => { y => x + y }\nf = make 3\nk = 6\nm = k * 7\n(Box, f 4, m)") else { panic!("genuine source") };
+        let Outcome::Done(Ok(report)) = session.line("type Box { xs: [Integer; 32] }\nmake = x => { y => x + y }\nf = make 3\nk = 6\nm = k * 7\n(Box {}, f 4, m)") else { panic!("genuine source") };
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
         let code = &report.executable().unwrap().0;
         let verify = |outcome| {

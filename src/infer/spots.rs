@@ -2731,19 +2731,16 @@ impl<'a> Infer<'a> {
         self.record_operations();
         let shapes = self.record_shapes();
         let dispatch = self.record_dispatch(&shapes);
-        let mut typed = crate::typed::Typed {
-            dispatch,
-            shapes,
-            rebuilds: self.state.rebuilds.clone(),
-            modes: self.state.modes.clone(),
-            expressions: self
+        let recorded_rebuilds = self.state.rebuilds.clone();
+let recorded_modes = self.state.modes.clone();
+let recorded_expressions = self
                 .state
                 .types
                 .iter()
                 .map(|ty| ty.as_ref().map(|ty| self.apply(ty)))
-                .collect(),
-            supplied: self.state.supplied.clone(),
-            checks: self
+                .collect();
+let recorded_supplied = self.state.supplied.clone();
+let recorded_checks = self
                 .state
                 .checks
                 .iter()
@@ -2752,15 +2749,22 @@ impl<'a> Infer<'a> {
                     check.target = check.target.map(|ty| self.apply(&ty));
                     check
                 })
-                .collect(),
-            frozen: self
+                .collect();
+let recorded_frozen = self
                 .state
                 .locals
                 .iter()
                 .map(|(site, local)| (*site, local.clone()))
-                .collect(),
-            ..self.record_decisions()
-        };
+                .collect();
+let mut typed = self.record_decisions();
+typed.dispatch = dispatch;
+typed.shapes = shapes;
+typed.rebuilds = recorded_rebuilds;
+typed.modes = recorded_modes;
+typed.expressions = recorded_expressions;
+typed.supplied = recorded_supplied;
+typed.checks = recorded_checks;
+typed.frozen = recorded_frozen;
         let entries: Vec<_> = self
             .state
             .entries

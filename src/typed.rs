@@ -112,6 +112,220 @@ pub struct Typed {
     pub(crate) weak: Subst,
 }
 
+// Last-owner cleanup shares one worklist across source contracts and checked defaults.
+// Raw type subtrees are destroyed immediately, never accumulated in that list.
+enum OwnedMetadata {
+    Typed(alloc::rc::Rc<Typed>),
+    Contract(alloc::rc::Rc<crate::admission::SourceContract>),
+    Default(DefaultValue),
+    Known(Known),
+}
+#[derive(Default)]
+struct Teardown(Vec<OwnedMetadata>);
+impl Drop for Typed {
+    fn drop(&mut self) {
+        let mut work = Teardown::default();
+        work.typed(self);
+        work.finish();
+    }
+}
+pub(crate) fn drain_contract(contract: &mut crate::admission::SourceContract) {
+    let mut work = Teardown::default();
+    work.contract(contract);
+    work.finish();
+}
+impl Teardown {
+    fn ty(ty: &mut Type) {
+        drop(crate::types::SourceTypes(alloc::vec![core::mem::replace(ty, Type::Unit)]));
+    }
+    fn types(types: &mut Vec<Type>) {
+        drop(crate::types::SourceTypes(core::mem::take(types)));
+    }
+    fn obligations(obligations: &mut Vec<Obligation>) {
+        for obligation in obligations {
+            match obligation {
+                Obligation::Claim { head, class, .. } => { Self::ty(head); Self::ty(class); }
+                Obligation::Member { head, ty, .. } => { Self::ty(head); Self::ty(ty); }
+            }
+        }
+    }
+    fn scheme(scheme: &mut Scheme) {
+        Self::ty(&mut scheme.ty);
+        Self::obligations(&mut scheme.obligations);
+        for (ty, _, _) in &mut scheme.literals { Self::ty(ty); }
+    }
+    fn usage(&mut self, mut usage: crate::admission::ContractUse) {
+        Self::ty(&mut usage.callable);
+        Self::types(&mut usage.meanings);
+        if let Some(mut receiver) = usage.receiver.take() { Self::ty(&mut receiver); }
+        self.0.push(OwnedMetadata::Contract(usage.source));
+    }
+    fn selected(selected: &mut Selected) {
+        match selected {
+            Selected::Static { head, .. } | Selected::Field { head, .. } => Self::ty(head),
+            Selected::Member { head, argument, .. } => {
+                Self::ty(head);
+                if let Some(mut argument) = argument.take() { Self::ty(&mut argument); }
+            }
+            Selected::Constructor { ty, .. } | Selected::Derived { ty, .. } => Self::ty(ty),
+            Selected::Value { .. } | Selected::Declared { .. } => (),
+        }
+    }
+    fn expression(&mut self, expression: DeclaredExpression) {
+        self.0.push(OwnedMetadata::Typed(expression.typed));
+    }
+    fn shape(&mut self, shape: &mut Shape) {
+        Self::ty(&mut shape.ty);
+        Self::types(&mut shape.bases);
+        for field in shape.constructors.iter_mut().flat_map(|constructor| &mut constructor.fields) {
+            Self::ty(&mut field.ty);
+            if let Some(default) = field.default.take() { self.0.push(OwnedMetadata::Default(default)); }
+        }
+    }
+    fn bound(&mut self, bound: &mut Bound) {
+        for (_, ty) in &mut bound.spots { Self::ty(ty); }
+        for (ty, _) in &mut bound.applied { Self::ty(ty); }
+        for (_, default) in bound.defaults.drain(..) { self.0.push(OwnedMetadata::Default(default)); }
+    }
+    fn comparison(comparison: &mut Comparison) {
+        Self::selected(&mut comparison.selected);
+        Self::types(&mut comparison.meanings);
+        Self::ty(&mut comparison.ty);
+    }
+    fn contract(&mut self, contract: &mut crate::admission::SourceContract) {
+        if let Some(mut owner) = contract.member.owner.take() { Self::ty(&mut owner); }
+        if let Some(mut claim) = contract.member.claim.take() { Self::ty(&mut claim); }
+        Self::scheme(&mut contract.scheme);
+        for place in &mut contract.places { Self::ty(&mut place.ty); }
+        for named in &mut contract.named {
+            self.shape(&mut named.shape);
+            for (_, bounds, default) in &mut named.parameters {
+                Self::types(bounds);
+                if let Some(mut ty) = default.take() { Self::ty(&mut ty); }
+            }
+            Self::obligations(&mut named.members);
+        }
+    }
+    fn typed(&mut self, typed: &mut Typed) {
+        for usage in core::mem::take(&mut typed.host_uses).into_values() { self.usage(usage); }
+        for contract in typed.member_contracts.values_mut() {
+            Self::selected(&mut contract.selected);
+            Self::types(&mut contract.meanings);
+            Self::ty(&mut contract.receiver);
+            Self::ty(&mut contract.callable);
+        }
+        for default in core::mem::take(&mut typed.derived_defaults).into_values() { self.0.push(OwnedMetadata::Default(default)); }
+        for conversion in typed.conversions.values_mut() {
+            Self::ty(&mut conversion.result); Self::ty(&mut conversion.from);
+            Self::ty(&mut conversion.to); Self::ty(&mut conversion.parameter);
+        }
+        for comparison in typed.pattern_equals.values_mut() { Self::comparison(comparison); }
+        for types in typed.body_parameters.values_mut().chain(typed.meaning_arguments.values_mut()) { Self::types(types); }
+        for test in &mut typed.tests {
+            Self::ty(&mut test.owner);
+            if let Some(expression) = test.expression.take() { self.expression(expression); }
+        }
+        for row in typed.dispatch.iter_mut().flat_map(|dispatch| &mut dispatch.rows) {
+            if let Some(usage) = row.host_contract.take() { self.usage(usage); }
+            Self::ty(&mut row.receiver); Self::ty(&mut row.ty);
+            if let Some(mut argument) = row.argument.take() { Self::ty(&mut argument); }
+            Self::selected(&mut row.selected); Self::types(&mut row.meanings);
+        }
+        for access in typed.accesses.values_mut().flatten() {
+            Self::ty(&mut access.head); Self::ty(&mut access.callee); Self::ty(&mut access.result);
+            Self::selected(&mut access.selected); Self::types(&mut access.meanings);
+            if let Some(bound) = &mut access.bound { self.bound(bound); }
+        }
+        for root in typed.roots.values_mut() { Self::selected(&mut root.selected); Self::types(&mut root.meanings); }
+        for scheme in typed.schemes.values_mut().chain(typed.bindings.iter_mut().flatten()) { Self::scheme(scheme); }
+        for shape in &mut typed.shapes { self.shape(shape); }
+        for ty in typed.pattern_types.values_mut().chain(typed.callee_types.values_mut()).chain(typed.rebuild_types.values_mut()).chain(typed.expressions.iter_mut().flatten()) { Self::ty(ty); }
+        if let Some(mut main) = typed.main.take() { Self::ty(&mut main); }
+        for expression in core::mem::take(&mut typed.default_instances).into_values().chain(typed.declared.drain(..)) { self.expression(expression); }
+        for constructor in typed.constructors.drain(..) { self.0.push(OwnedMetadata::Typed(constructor.typed)); }
+        for selected in typed.selected.values_mut() { Self::selected(selected); }
+        for cast in typed.casts.iter_mut().flatten() {
+            Self::ty(&mut cast.from); Self::ty(&mut cast.to);
+            if let Some(comparison) = &mut cast.operation { Self::comparison(comparison); }
+        }
+        for bound in typed.bound.values_mut() { self.bound(bound); }
+        Self::obligations(&mut typed.unsolved);
+        for check in &mut typed.checks {
+            if let Some(mut target) = check.target.take() { Self::ty(&mut target); }
+            self.0.push(OwnedMetadata::Known(core::mem::take(&mut check.known)));
+        }
+        for (_, local) in &mut typed.frozen {
+            if let Some(mut owner) = local.owner.take() { Self::ty(&mut owner); }
+            Self::scheme(&mut local.scheme);
+        }
+        for known in typed.known.drain(..).chain(typed.facts.drain(..).map(|(_, known)| known)) { self.0.push(OwnedMetadata::Known(known)); }
+        for (_, supply) in typed.supplied.values_mut().flatten() {
+            match supply {
+                crate::infer::Supply::Typed(ty, _) => Self::ty(ty),
+                crate::infer::Supply::Default(known) => self.0.push(OwnedMetadata::Known(core::mem::take(known))),
+                _ => (),
+            }
+        }
+        for issue in typed.documentation.iter_mut().flat_map(|link| link.issues.drain(..)) {
+            if let DocumentationIssue::Inference(error) = issue { Self::error(error.reason); }
+        }
+    }
+    fn error(mut reason: crate::infer::Reason) {
+        use crate::infer::Reason as R;
+        loop {
+            match reason {
+                R::Default { cause: Some(cause), .. } => reason = *cause,
+                R::Mismatch { expected, actual, .. } => { drop(crate::types::SourceTypes(alloc::vec![expected, actual])); break; }
+                R::OutcomeText { family: ty } | R::NoField { ty, .. } | R::ClaimBlock { claim: ty, .. }
+                | R::MissingMember { ty, .. } | R::NotExact { ty } | R::NoBracketForm { ty }
+                | R::MissingPayload { ty, .. } => { drop(crate::types::SourceTypes(alloc::vec![ty])); break; }
+                R::MissingClaim { ty, claim } => { drop(crate::types::SourceTypes(alloc::vec![ty, claim])); break; }
+                R::FamilyClash { left, right } => { drop(crate::types::SourceTypes(alloc::vec![left, right])); break; }
+                R::Conversion { source, target, candidates } => {
+                    if let Some(source) = source { drop(crate::types::SourceTypes(alloc::vec![source])); }
+                    drop(crate::types::SourceTypes(alloc::vec![target]));
+                    drop(crate::types::SourceTypes(candidates)); break;
+                }
+                _ => break,
+            }
+        }
+    }
+    fn finish(&mut self) {
+        while let Some(owner) = self.0.pop() {
+            match owner {
+                OwnedMetadata::Typed(typed) => {
+                    if let Ok(mut typed) = alloc::rc::Rc::try_unwrap(typed) { self.typed(&mut typed); }
+                }
+                OwnedMetadata::Contract(contract) => {
+                    if let Ok(mut contract) = alloc::rc::Rc::try_unwrap(contract) { self.contract(&mut contract); }
+                }
+                OwnedMetadata::Default(value) => match value {
+                    DefaultValue::Record { mut ty, fields } => {
+                        Self::ty(&mut ty);
+                        for (_, mut ty, default) in fields { Self::ty(&mut ty); self.0.push(OwnedMetadata::Default(default)); }
+                    }
+                    DefaultValue::Array { mut ty, element } => { Self::ty(&mut ty); self.0.push(OwnedMetadata::Default(*element)); }
+                    DefaultValue::Expression(expression) => self.expression(*expression),
+                    DefaultValue::Prepared { contract, mut selected, mut meanings, mut ty } => {
+                        if let Some(usage) = contract { self.usage(usage); }
+                        Self::selected(&mut selected); Self::types(&mut meanings); Self::ty(&mut ty);
+                    }
+                    DefaultValue::Type(mut ty) => Self::ty(&mut ty),
+                    DefaultValue::Declared { .. } => (),
+                },
+                OwnedMetadata::Known(mut known) => {
+                    for (_, part) in known.parts { self.0.push(OwnedMetadata::Known(part)); }
+                    if let Some(element) = known.element { self.0.push(OwnedMetadata::Known(*element)); }
+                    if let Some(function) = known.function.take() {
+                        for mut ty in function.parameters.into_iter().flatten() { Self::ty(&mut ty); }
+                        self.0.push(OwnedMetadata::Known(function.result));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A value-member link in original source coordinates.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentationLink {
@@ -1136,5 +1350,56 @@ mod same_owner_done_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod teardown_tests {
+    extern crate std;
+    use super::*;
+    use alloc::{boxed::Box, rc::Rc, vec};
+    fn deep() -> Type {
+        let mut ty = Type::Unit;
+        for _ in 0..20_000 { ty = Type::Not(Box::new(ty)); }
+        ty
+    }
+    #[test]
+    fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
+        std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+            let module = Rc::new(crate::parse::parse(crate::lex::lex("1")).unwrap());
+            let resolved = Rc::new(crate::resolve::resolve(&module, &crate::decl::Declarations::new(), &[]).unwrap());
+            let expression = |typed| DeclaredExpression { origin: crate::resolve::Origin::This, value: ExprId(0), resolved: Rc::clone(&resolved), typed };
+            let mut child = Rc::new(Typed::default());
+            let weak_child = Rc::downgrade(&child);
+            for _ in 0..20_000 {
+                let mut typed = Typed::default();
+                typed.declared.push(expression(child));
+                child = Rc::new(typed);
+            }
+            let mut default = DefaultValue::Expression(Box::new(expression(child)));
+            let mut known = Known::default();
+            known.function = Some(Box::new(crate::limits::known::Function { parameters: vec![Some(deep())], result: Known::default(), feeds: None, takes: Vec::new() }));
+            for _ in 0..20_000 {
+                default = DefaultValue::Array { ty: Type::Unit, element: Box::new(default) };
+                let mut parent = Known::default(); parent.element = Some(Box::new(known)); known = parent;
+            }
+            let mut typed = Typed::default();
+            typed.derived_defaults.insert((0, 0), default);
+            typed.known.push(known);
+            typed.main = Some(deep());
+            typed.weak = Subst::from_bindings(vec![Some(deep())]);
+            let mut scheme = Scheme::mono(deep());
+            scheme.literals.push((deep(), crate::types::Lit::Text, crate::token::Span::default()));
+            scheme.obligations.push(Obligation::Claim { head: deep(), class: deep(), dot: crate::token::Span::default() });
+            let source = Rc::new(crate::admission::SourceContract {
+                member: crate::admission::Member { origin: crate::resolve::Origin::This, owner: Some(deep()), name: "cleanup-only".into(), declaration: crate::token::Span::default(), claim: Some(deep()), provider: false },
+                scheme, places: Vec::new(), self_spot: None, body: None,
+                named: vec![crate::admission::Named { module: Rc::clone(&module), shape: Shape { resource: false, ty: deep(), bases: vec![deep()], constructors: vec![ConstructorShape { name: "cleanup-only".into(), fields: vec![FieldShape { name: "value".into(), ty: deep(), default: Some(DefaultValue::Type(deep())), public: false }] }] }, parameters: vec![(false, vec![deep()], Some(deep()))], members: Vec::new(), predicates: Vec::new() }],
+            });
+            let weak_source = Rc::downgrade(&source);
+            typed.host_uses.insert(crate::admission::UseSite::Callee(crate::token::Span::default()), crate::admission::ContractUse { source, callable: deep(), meanings: vec![deep()], receiver: Some(deep()) });
+            drop(typed);
+            assert!(weak_child.upgrade().is_none() && weak_source.upgrade().is_none());
+        }).unwrap().join().unwrap();
     }
 }

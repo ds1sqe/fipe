@@ -74,6 +74,10 @@ pub struct SourceContract {
     pub named: Vec<Named>,
 }
 
+impl Drop for SourceContract {
+    fn drop(&mut self) { crate::typed::drain_contract(self); }
+}
+
 /// An actual selected use; its types belong to the caller, not source binders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContractUse {

@@ -33,6 +33,13 @@ struct Identity {
     owner_shape: Option<Type>,
     binders: usize,
 }
+impl Drop for Identity {
+    fn drop(&mut self) {
+        drop(crate::types::SourceTypes(vec![core::mem::replace(&mut self.shape, Type::Unit)]));
+        if let Some(ty) = self.claim.take() { drop(crate::types::SourceTypes(vec![ty])); }
+        if let Some(ty) = self.owner_shape.take() { drop(crate::types::SourceTypes(vec![ty])); }
+    }
+}
 fn nominal(ty: &Type) -> Option<TypeName> {
     match ty {
         Type::Named { name, .. } => Some(name.clone()),
@@ -77,6 +84,26 @@ pub(crate) struct Projection {
     atoms: Vec<Atom>,
     modules: Vec<Origin>,
     members: usize,
+}
+impl Drop for Projection {
+    fn drop(&mut self) {
+        for atom in self.atoms.drain(..) {
+            match atom {
+                Atom::Type(ty) => drop(crate::types::SourceTypes(vec![ty])),
+                Atom::Bounds(types) => drop(crate::types::SourceTypes(types)),
+                Atom::Obligations(obligations) => {
+                    for obligation in obligations {
+                        let (left, right) = match obligation {
+                            Obligation::Claim { head, class, .. } => (head, class),
+                            Obligation::Member { head, ty, .. } => (head, ty),
+                        };
+                        drop(crate::types::SourceTypes(vec![left, right]));
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Atom {

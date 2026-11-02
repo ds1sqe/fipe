@@ -108,6 +108,31 @@ pub struct Resolved {
     /// definition of a name shadows an earlier one.
     pub(crate) definitions: Vec<Definition>,
 }
+impl Drop for Resolved {
+    fn drop(&mut self) {
+        for targets in [&mut self.expressions, &mut self.patterns, &mut self.types] {
+            for target in targets.drain(..).flatten() { drain_target(target); }
+        }
+        for link in &mut self.documentation_links {
+            if let Some(target) = link.target.take() { drain_target(target); }
+        }
+        for reference in self.references.drain(..) { drain_target(reference.target); }
+        for definition in self.definitions.drain(..) { drain_target(definition.target); }
+        for export in self.exports.drain(..) { drain_target(export.target); }
+        for import in &mut self.imports {
+            for target in import.targets.drain(..) { drain_target(target); }
+        }
+    }
+}
+fn drain_target(mut target: Target) {
+    loop {
+        target = match target {
+            Target::Members { head, .. } => *head,
+            Target::TypeMember { ty, .. } => *ty,
+            _ => break,
+        };
+    }
+}
 
 /// A documentation symbol link in original source coordinates.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3791,5 +3816,23 @@ mod original_context_tests {
             &[]
         )
         .is_empty());
+    }
+}
+
+#[cfg(test)]
+mod teardown_tests {
+    extern crate std;
+    use super::*;
+    #[test]
+    fn deeply_nested_original_target_storage_drops_with_constant_stack() {
+        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
+            let mut target = Target::Word;
+            for n in 0..20_000 {
+                target = if n % 2 == 0 { Target::TypeMember { ty: Box::new(target), member: String::new() } }
+                    else { Target::Members { head: Box::new(target), members: Vec::new() } };
+            }
+            let resolved = Resolved { context_owner: None, documentation_links: Vec::new(), references: Vec::new(), expressions: vec![Some(target)], patterns: Vec::new(), types: Vec::new(), exports: Vec::new(), imports: Vec::new(), definitions: Vec::new() };
+            drop(resolved);
+        }).unwrap().join().unwrap();
     }
 }

@@ -1825,46 +1825,43 @@ impl Infer<'_> {
         let inputs = self.limit_inputs();
         let documentation = self.documentation();
         let subst = &self.state.subst;
-        let mut typed = Typed {
-            documentation,
-            dispatch,
-            shapes,
-            declared: self.file_cache.used(),
-            constructors: self.file_cache.used_constructors(),
-            main: Some(subst.apply(&main)),
-            rebuilds: core::mem::take(&mut self.state.rebuilds),
-            modes: core::mem::take(&mut self.state.modes),
-            warnings: core::mem::take(&mut self.state.warnings),
-            expressions: self
+        let mut typed = decisions;
+typed.documentation = documentation;
+typed.dispatch = dispatch;
+typed.shapes = shapes;
+typed.declared = self.file_cache.used();
+typed.constructors = self.file_cache.used_constructors();
+typed.main = Some(subst.apply(&main));
+typed.rebuilds = core::mem::take(&mut self.state.rebuilds);
+typed.modes = core::mem::take(&mut self.state.modes);
+typed.warnings = core::mem::take(&mut self.state.warnings);
+typed.expressions = self
                 .state
                 .types
                 .iter()
                 .map(|ty| ty.as_ref().map(|ty| subst.apply(ty)))
-                .collect(),
-            bindings: self
+                .collect();
+typed.bindings = self
                 .state
                 .bindings
                 .iter()
                 .map(|scheme| scheme.as_ref().map(|s| bind::applied(s, subst)))
-                .collect(),
-
-            unsolved,
-            supplied: core::mem::take(&mut self.state.supplied),
-            checks: core::mem::take(&mut self.state.checks)
+                .collect();
+typed.unsolved = unsolved;
+typed.supplied = core::mem::take(&mut self.state.supplied);
+typed.checks = core::mem::take(&mut self.state.checks)
                 .into_iter()
                 .map(|mut check| {
                     check.target = check.target.map(|ty| subst.apply(&ty));
                     check
                 })
-                .collect(),
-            known: Vec::new(),
-            facts: Vec::new(),
-            frozen,
-            weak,
-            session_variables,
-            weak_before: self.weak,
-            ..decisions
-        };
+                .collect();
+typed.known = Vec::new();
+typed.facts = Vec::new();
+typed.frozen = frozen;
+typed.weak = weak;
+typed.session_variables = session_variables;
+typed.weak_before = self.weak;
         let entries: Vec<_> = self
             .state
             .entries
@@ -2333,26 +2330,27 @@ impl State {
         for binding in bound.values_mut() {
             record::apply_bound_preserving(binding, subst, &pending);
         }
-        Typed {
-            host_uses: self
+{
+let mut typed = Typed::default();
+typed.host_uses = self
                 .host_uses
                 .iter()
                 .map(|(site, usage)| (*site, usage.applied(subst)))
-                .collect(),
-            member_contract_reads: self.member_contract_reads.clone(),
-            member_contracts: self.applied_member_contracts(),
-            constructor_fields: self.constructor_fields.clone(),
-            derived_defaults: self.applied_derived_defaults(&pending),
-            body_parameters: self.body_parameters.clone(),
-            tests: self
+                .collect();
+typed.member_contract_reads = self.member_contract_reads.clone();
+typed.member_contracts = self.applied_member_contracts();
+typed.constructor_fields = self.constructor_fields.clone();
+typed.derived_defaults = self.applied_derived_defaults(&pending);
+typed.body_parameters = self.body_parameters.clone();
+typed.tests = self
                 .tests
                 .iter()
                 .map(|test| crate::typed::Test {
                     owner: subst.apply(&test.owner),
                     ..test.clone()
                 })
-                .collect(),
-            default_instances: self
+                .collect();
+typed.default_instances = self
                 .default_instances
                 .iter()
                 .map(|(site, instance)| {
@@ -2363,63 +2361,63 @@ impl State {
                         ),
                     )
                 })
-                .collect(),
-            rebuild_types: self
+                .collect();
+typed.rebuild_types = self
                 .rebuild_types
                 .iter()
                 .map(|(site, ty)| (*site, subst.apply(ty)))
-                .collect(),
-            accesses: self.applied_access_decisions(&pending),
-            roots: self
+                .collect();
+typed.accesses = self.applied_access_decisions(&pending);
+typed.roots = self
                 .roots
                 .iter()
                 .map(|(site, saved)| (*site, saved.root.applied(subst)))
-                .collect(),
-            schemes: self
+                .collect();
+typed.schemes = self
                 .locals
                 .iter()
                 .map(|(site, local)| {
                     (*site, bind::applied(&local.scheme, subst))
                 })
-                .collect(),
-            bound,
-            pattern_types: self
+                .collect();
+typed.bound = bound;
+typed.pattern_types = self
                 .pattern_types
                 .iter()
                 .map(|(i, t)| (*i, subst.apply(t)))
-                .collect(),
-            meaning_arguments: self
+                .collect();
+typed.meaning_arguments = self
                 .meaning_arguments
                 .iter()
                 .map(|(s, ts)| {
                     (*s, ts.iter().map(|t| subst.apply(t)).collect())
                 })
-                .collect(),
-            conversions: self
+                .collect();
+typed.conversions = self
                 .conversions
                 .iter()
                 .map(|(site, conversion)| (*site, conversion.applied(subst)))
-                .collect(),
-            pattern_equals: self
+                .collect();
+typed.pattern_equals = self
                 .pattern_equals
                 .iter()
                 .map(|(id, comparison)| (*id, comparison.applied(subst)))
-                .collect(),
-            selected: self
+                .collect();
+typed.selected = self
                 .selected
                 .iter()
                 .map(|(site, selected)| {
                     let selected = selected.applied(subst);
                     (*site, selected)
                 })
-                .collect(),
-            callee_types: self
+                .collect();
+typed.callee_types = self
                 .callee_types
                 .iter()
                 .map(|(s, t)| (*s, subst.apply(t)))
-                .collect(),
-            ..Typed::default()
-        }
+                .collect();
+typed
+}
     }
 }
 
