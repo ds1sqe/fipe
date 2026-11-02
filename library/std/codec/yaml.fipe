@@ -1005,10 +1005,16 @@ pub parse:
                 }
                 else {
                     Ok s = line_tail s
+                    content_spaces: Natural -> State -> Result<Natural * State, Failure> = n s => {
+                        Ok s = spend 1 s
+                        if (peek s) == 32 { content_spaces (n + 1) (move 1 s) }
+                        else if ((peek s) == 9 && n <= parent) { Err (Failure Indentation s.pos) }
+                        else { Ok (n, s) }
+                    }
                     # Leading empty indentation is remembered until the first content line.
                     collect: Maybe<Natural> -> Natural -> Vec<Piece> -> State -> Result<Vec<Piece> * State, Failure> = indent leading pieces s => {
                         line_start = s
-                        Ok (spaces, content) = indentation 0 s
+                        Ok (spaces, content) = content_spaces 0 s
                         endline:
                             State ->                                        Result<State, Failure> =
                             s => {
@@ -1067,7 +1073,7 @@ pub parse:
                                 } else {
                                     end
                                 }
-                                collect (Just actual) 0 (pieces ++ [Piece part -more=(spaces > actual) -ended=((peek end) != -1)]) next
+                                collect (Just actual) 0 (pieces ++ [Piece part -more=(spaces > actual || (peek content) == 9) -ended=((peek end) != -1)]) next
                             }
                         }
                     }
