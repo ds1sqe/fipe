@@ -458,6 +458,17 @@ impl<'a> Infer<'a> {
             });
             let mut vars = Vars::new(SelfKind::None);
             let named = if let Some((target, _)) = implementation {
+                if self.capture_intrinsics && *origin == Origin::Prelude {
+                    if let ast::TypeKind::Array { element, length } = &module.types[target.0].kind {
+                        for id in [element, length] {
+                            if let ast::TypeKind::Named { name, arguments } = &module.types[id.0].kind {
+                                if arguments.is_empty() && name.segments.len() == 1 {
+                                    vars.names.push((super::last(name), query.fresh()));
+                                }
+                            }
+                        }
+                    }
+                }
                 query.lower(&scope, target, &mut vars)
             } else {
                 let parameters =

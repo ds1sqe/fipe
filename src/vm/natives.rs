@@ -368,7 +368,7 @@ mod checked_table_tests {
         let source = "pub type Integer\npub add: Integer -> Integer -> Integer\npub unknown: () -> Integer\n";
         let mut declarations = crate::decl::Declarations::new();
         declarations.prelude = crate::decl::Namespace::parse("prelude", source).unwrap();
-        let module = crate::parse::parse(crate::lex::lex("(add 1 2, unknown ())")).unwrap();
+        let module = crate::parse::parse(crate::lex::lex("add (unknown ()) (unknown ())")).unwrap();
         let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
         let tables = unit.tables();
         let add = tables.declarations.iter().position(|declaration| declaration.label == "add").unwrap();

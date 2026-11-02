@@ -688,6 +688,25 @@ pub(crate) fn resolve_declared_source_in(
     home: &Origin,
     files: &[(String, Module)],
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
+    resolve_declared_source_mode(module, declarations, home, files, false)
+}
+
+pub(crate) fn resolve_original_context_source(
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    files: &[(String, Module)],
+) -> (Resolved, Vec<(Span, Vec<Error>)>) {
+    resolve_declared_source_mode(module, declarations, home, files, *home == Origin::Prelude)
+}
+
+fn resolve_declared_source_mode(
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    files: &[(String, Module)],
+    structural: bool,
+) -> (Resolved, Vec<(Span, Vec<Error>)>) {
     let mut resolver =
         declared_resolver(module, declarations, home, None, files);
     let mut errors = Vec::new();
@@ -710,6 +729,7 @@ pub(crate) fn resolve_declared_source_in(
                     })
                     .cloned()
                     .collect();
+                if structural { resolver.structural_parameters(*target); }
                 resolver.walk_impl(
                     *target,
                     *claim,
@@ -717,6 +737,7 @@ pub(crate) fn resolve_declared_source_in(
                     true,
                     item.doc.as_ref(),
                 );
+                resolver.structural_self = false;
                 item.span
             }
             Entry::Line(id) => {
@@ -745,6 +766,25 @@ pub(crate) fn resolve_declared_catalog(
     declarations: &Declarations,
     home: &Origin,
     files: &[(String, Module)],
+) -> Vec<Error> {
+    resolve_declared_catalog_mode(module, declarations, home, files, false)
+}
+
+pub(crate) fn resolve_original_context_catalog(
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    files: &[(String, Module)],
+) -> Vec<Error> {
+    resolve_declared_catalog_mode(module, declarations, home, files, *home == Origin::Prelude)
+}
+
+fn resolve_declared_catalog_mode(
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    files: &[(String, Module)],
+    structural: bool,
 ) -> Vec<Error> {
     let mut resolver =
         declared_resolver(module, declarations, home, None, files);
@@ -813,6 +853,7 @@ pub(crate) fn resolve_declared_catalog(
                         })
                         .collect();
                 }
+                if structural { resolver.structural_parameters(*target); }
                 resolver.ty(*target);
                 resolver.self_type = named(module, *target);
                 if let Some(id) = claim {
@@ -829,6 +870,7 @@ pub(crate) fn resolve_declared_catalog(
                 }
                 resolver.self_type = None;
                 resolver.parameters.clear();
+                resolver.structural_self = false;
             }
             ItemKind::Use { .. } => {}
         }
@@ -975,6 +1017,8 @@ struct Resolver<'a> {
     /// line lives in the first one.
     scopes: Vec<Vec<(String, Target)>>,
     self_type: Option<String>,
+    /// Only private original Prelude projection has structural Self owners.
+    structural_self: bool,
     /// The type parameters of the `type` item being walked.
     parameters: Vec<String>,
     /// Every impl member of this module, by (type, name), for coherence.
@@ -1034,6 +1078,7 @@ impl<'a> Resolver<'a> {
             reached: Vec::new(),
             scopes: Vec::new(),
             self_type: None,
+            structural_self: false,
             parameters: Vec::new(),
             members: alloc::collections::BTreeMap::new(),
             errors: Vec::new(),
@@ -2093,6 +2138,19 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    fn structural_parameters(&mut self, target: TypeId) {
+        let TypeKind::Array { element, length } = &self.module.types[target.0].kind else { return; };
+        self.structural_self = true;
+        self.parameters.clear();
+        for id in [element, length] {
+            if let TypeKind::Named { name, arguments } = &self.module.types[id.0].kind {
+                if arguments.is_empty() && name.segments.len() == 1 {
+                    self.parameters.push(last(name));
+                }
+            }
+        }
+    }
+
     fn walk_impl(
         &mut self,
         target: TypeId,
@@ -2679,7 +2737,7 @@ impl<'a> Resolver<'a> {
             && (first == "Self" || first.starts_with(char::is_uppercase))
         {
             let ty = if first == "Self" {
-                if self.self_type.is_none() {
+                if self.self_type.is_none() && !self.structural_self {
                     self.error(name.span, Reason::SelfOutsideBody);
                     return None;
                 }
@@ -2692,7 +2750,7 @@ impl<'a> Resolver<'a> {
             }
         }
         let head = if first == "Self" {
-            if self.self_type.is_some() {
+            if self.self_type.is_some() || self.structural_self {
                 Some(Target::SelfType)
             } else {
                 self.error(name.span, Reason::SelfOutsideBody);
@@ -2815,7 +2873,7 @@ impl<'a> Resolver<'a> {
     fn type_name_target(&mut self, name: &Name) -> Option<Target> {
         let first = &name.segments[0];
         if first == "Self" {
-            if self.self_type.is_some() {
+            if self.self_type.is_some() || self.structural_self {
                 if name.segments.len() != 1 {
                     self.error(name.span, Reason::UnknownType);
                     return None;
@@ -3676,5 +3734,21 @@ fn contextual_target(target: &Target, owner: &Origin) -> Target {
             member: member.clone(),
         },
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod original_context_tests {
+    use super::*;
+
+    #[test]
+    fn private_prelude_structural_binders_preserve_ordinary_mode() {
+        let declarations = Declarations::new();
+        let module = &declarations.prelude.module;
+        let original = resolve_original_context_catalog(module, &declarations, &Origin::Prelude, &[]);
+        assert!(original.is_empty(), "{original:?}");
+        let (_, errors) = resolve_original_context_source(module, &declarations, &Origin::Prelude, &[]);
+        assert!(errors.iter().all(|(_, errors)| errors.is_empty()), "{errors:?}");
+        assert!(!resolve_declared_catalog(module, &declarations, &Origin::Prelude, &[]).is_empty());
     }
 }

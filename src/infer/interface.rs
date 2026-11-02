@@ -320,7 +320,8 @@ fn check_mode(
                 + module.types.len()
                 + 1) as u64,
         )?;
-        if let Some(error) = resolve::resolve_declared_catalog(
+        let resolve_catalog = if capture_intrinsics { resolve::resolve_original_context_catalog } else { resolve::resolve_declared_catalog };
+        if let Some(error) = resolve_catalog(
             module,
             declarations,
             &home,
@@ -330,7 +331,8 @@ fn check_mode(
         {
             return Err(invalid(module_index, error.span));
         }
-        let (source_resolved, errors) = resolve::resolve_declared_source_in(
+        let resolve_source = if capture_intrinsics { resolve::resolve_original_context_source } else { resolve::resolve_declared_source_in };
+        let (source_resolved, errors) = resolve_source(
             module,
             declarations,
             &home,
