@@ -164,6 +164,7 @@ fn field_metadata_reuses_full_table_without_views_and_preserves_modes() {
         Some(fields[0].clone()),
     );
     let reply = e.take_metadata_reply(&h, &t).unwrap();
+    assert_eq!(reply.kind(), MetadataKind::Field);
     assert_eq!(reply.field().unwrap().id, FieldId::Counter);
     let reused = done(publish(&mut e, &mut h, reply));
     assert_eq!(reused, fields[0]);

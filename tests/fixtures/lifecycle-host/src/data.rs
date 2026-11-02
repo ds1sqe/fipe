@@ -722,7 +722,7 @@ pub(crate) struct MetadataSubject {
     revision: u64,
     provider: Arc<()>,
     witness: ResourceType,
-    field: Option<(u64, bool, bool)>,
+    field: Option<(bool, bool)>,
     id: u64,
     reserved: Cell<bool>,
 }
@@ -857,7 +857,7 @@ impl Registry {
             revision: b.revision,
             provider: p.0.identity.clone(),
             witness,
-            field: field.as_ref().map(|(id, f)| (*id, f.read, f.write)),
+            field: field.as_ref().map(|(_, f)| (f.read, f.write)),
             id,
             reserved: Cell::new(schema),
         });
@@ -902,11 +902,11 @@ impl Registry {
         {
             return Err(DataError::Stale);
         }
-        if let Some((id, read, write)) = subject.field {
+        if let Some((read, write)) = subject.field {
             let slot = self
                 .fields
                 .iter()
-                .find(|f| f.id == id)
+                .find(|f| f.id == subject.id)
                 .ok_or(DataError::Stale)?;
             if slot.witness != subject.witness {
                 return Err(DataError::Type);
@@ -927,7 +927,7 @@ impl Registry {
                 f.field.offset,
                 f.field.width,
             )?;
-            Ok(self.key(&subject.witness, id, 1))
+            Ok(self.key(&subject.witness, subject.id, 1))
         } else {
             if !subject.reserved.get() {
                 return Err(DataError::Stale);

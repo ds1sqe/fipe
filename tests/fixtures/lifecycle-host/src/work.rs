@@ -1365,7 +1365,6 @@ pub struct MetadataTicket(MetadataAssociation);
 pub struct MetadataReply {
     association: MetadataAssociation,
     snapshot: SchemaObservation,
-    kind: MetadataKind,
     field: Option<FieldId>,
 }
 impl MetadataReply {
@@ -1376,7 +1375,11 @@ impl MetadataReply {
         self.snapshot.site()
     }
     pub fn kind(&self) -> MetadataKind {
-        self.kind
+        if self.field.is_some() {
+            MetadataKind::Field
+        } else {
+            MetadataKind::Schema
+        }
     }
     pub fn field(&self) -> Option<&FieldSchema> {
         self.field
@@ -1617,7 +1620,6 @@ impl Running {
                 prepared: Some(MetadataReply {
                     association: association.clone(),
                     snapshot,
-                    kind,
                     field,
                 }),
                 queued: None,
