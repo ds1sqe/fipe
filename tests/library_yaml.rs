@@ -448,3 +448,15 @@ fn empty_explicit_document_and_plain_continuation_policies() {
         ("...\n", "(yaml.parse p input) == (Ok yaml.Null)"),
     ]);
 }
+
+#[test]
+fn block_scalar_caps_apply_after_chomping_without_raw_output_growth() {
+ let mut h = Harness::new();
+ h.checks(&[
+  ("|-\n  a\n\n", "(yaml.parse (yaml.ParseLimits 100 10 10 1 1000000) input) == (Ok (yaml.Text \"a\")) && (yaml.parse (yaml.ParseLimits 100 10 10 0 1000000) input | { Err e => e.reason == yaml.ScalarLimit, _ => False })"),
+  ("|\n  a\n\n", "(yaml.parse (yaml.ParseLimits 100 10 10 2 1000000) input) == (Ok (yaml.Text \"a\\n\")) && (yaml.parse (yaml.ParseLimits 100 10 10 1 1000000) input | { Err e => e.reason == yaml.ScalarLimit, _ => False })"),
+  ("|+\n  a\n\n", "(yaml.parse (yaml.ParseLimits 100 10 10 3 1000000) input) == (Ok (yaml.Text \"a\\n\\n\")) && (yaml.parse (yaml.ParseLimits 100 10 10 2 1000000) input | { Err e => e.reason == yaml.ScalarLimit, _ => False })"),
+  ("|\n\n", "(yaml.parse (yaml.ParseLimits 100 10 10 0 1000000) input) == (Ok (yaml.Text \"\"))"),
+  ("|+\n\n", "(yaml.parse (yaml.ParseLimits 100 10 10 1 1000000) input) == (Ok (yaml.Text \"\\n\")) && (yaml.parse (yaml.ParseLimits 100 10 10 0 1000000) input | { Err e => e.reason == yaml.ScalarLimit, _ => False })"),
+ ]);
+}

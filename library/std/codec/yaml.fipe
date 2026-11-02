@@ -1078,104 +1078,52 @@ pub parse:
                         }
                     }
                     Ok (pieces, s) = collect Nothing 0 [] s
-                    build:
-                        Natural ->     String ->     State ->     Result<String * State, Failure> =
-                        i              out           s => {
-                        grow: Natural -> String -> String -> State -> Result<String * State, Failure> = i out addition s => {
-                            Ok s = spend (4 * ((len out) + (len addition))) s
-                            if (len (bytes out)) + (len (bytes addition)) > limits.scalar_bytes {
-                                Err (Failure ScalarLimit start.pos)
-                            }
+                    # Keep trailing line breaks as a count until chomping decides which are data.
+                    write_text: String -> Natural -> String -> State -> Result<String * State, Failure> = out pending part s => {
+                        lines: Natural -> String -> State -> Result<String * State, Failure> = n out s => {
+                            if n == 0 { Ok (out, s) }
+                            else { Ok s = spend (4 * ((len out) + 1)) s
+                                lines (n - 1) (out ++ "\n") s }
+                        }
+                        if (pending == 0 && part == "") { Ok (out, s) }
+                        else if ((len out) + pending + (len part)) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
+                        else {
+                            Ok s = spend (4 * ((len out) + (len part))) s
+                            if ((len (bytes out)) + pending + (len (bytes part))) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
                             else {
-                                build (i + 1) (out ++ addition) s
+                                Ok (out, s) = lines pending out s
+                                if part == "" { Ok (out, s) }
+                                else { Ok s = spend (4 * ((len out) + (len part))) s
+                                    Ok (out ++ part, s) }
                             }
                         }
-
-                        if i >= (len pieces) {
-                            Ok (out, s)
-                        } else {
-                            piece = nth i pieces
-                                        | { Just p =>
-                                    p, _ =>
-                                    fault "YAML block index" }
+                    }
+                    build: Natural -> String -> Natural -> State -> Result<String * Natural * State, Failure> = i out pending s => {
+                        if i >= (len pieces) { Ok (out, pending, s) }
+                        else {
+                            Ok s = spend 1 s
+                            piece = nth i pieces | { Just p => p, _ => fault "YAML block index" }
                             next = nth (i + 1) pieces
-                            separator = if piece.ended == False {
-                                ""
-                            }
-                            else if (folded == False
-                                         || piece.more) {
-                                "\n"
-                            }
-                            else {
-                                next
-                                    | {
-                                    Nothing =>
-                                        "\n",
-                                    Just next =>
-                                        if next.more {
-                                            "\n"
-                                        } else if next.text == "" {
-                                            "\n"
-                                        } else if piece.text == "" {
-                                            if i == 0 {
-                                                "\n"
-                                            } else {
-                                                ""
-                                            }
-                                        } else {
-                                            " "
-                                        },
-                                }
-                            }
-                            addition = piece.text ++ separator
-                            if (4 * ((len out) + (len addition))) > limits.scalar_bytes {
-                                # Exact bytes are checked below; scalar count is only a lower bound.
-                                if ((len out) + (len addition)) > limits.scalar_bytes {
-                                    Err (Failure ScalarLimit start.pos)
-                                }
-                                else {
-                                    grow i out addition s
-                                }
-                            } else {
-                                grow i out addition s
-                            }
+                            separator = if piece.ended == False { "" }
+                                else if (folded == False || piece.more) { "\n" }
+                                else { next | {
+                                    Nothing => "\n",
+                                    Just next => if next.more { "\n" } else if next.text == "" { "\n" }
+                                        else if piece.text == "" { if i == 0 { "\n" } else { "" } } else { " " },
+                                } }
+                            Ok (out, s) = if piece.text == "" { Ok (out, s) } else { write_text out pending piece.text s }
+                            pending = if piece.text == "" { pending } else { 0 }
+                            if separator == "\n" { build (i + 1) out (pending + 1) s }
+                            else if separator == " " { Ok (out, s) = write_text out pending " " s
+                                build (i + 1) out 0 s }
+                            else { build (i + 1) out pending s }
                         }
                     }
-                    Ok (raw, s) = build 0 "" s
-                    # Chomping must retain available breaks, never invent one at EOF.
-                    Ok s = spend (8 * (len raw)) s
-                    rb = bytes raw
-                    trim:
-                        Natural ->                                                         Natural =
-                        n =>
-                        if n == 0 {
-                            0
-                        } else if (nth (n - 1) rb
-                                       | { Just b =>
-                                    b, _ =>
-                                    0 }) == 10 {
-                            trim (n - 1)
-                        } else {
-                            n
-                        }
-                    kept = trim (len rb)
-                    result = if chomp == 43 {
-                        raw
-                    }
-                    else {
-                        body = utf8 (take kept rb)
-                                   | { Ok t =>
-                                t, _ =>
-                                fault "YAML block UTF8" }
-                        if (chomp == 45
-                                || kept == 0
-                                || kept == (len rb)) {
-                            body
-                        } else {
-                            body ++ "\n"
-                        }
-                    }
-                    Ok (Text result, s)
+                    Ok (out, pending, s) = build 0 "" 0 s
+                    tail: Natural = if chomp == 43 { pending }
+                        else if (chomp == 45 || out == "" || pending == 0) { 0 } else { 1 }
+                    Ok (out, s) = write_text out tail "" s
+                    Ok (Text out, s)
                 }
             }
             inline:
