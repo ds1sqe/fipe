@@ -140,7 +140,7 @@ pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) {
 
 /// Compile evaluation owns a fresh machine; install policy after the original
 /// join clears its caches and before original preparation can choose natives.
-pub(crate) fn evaluate_prepared<E>(machine: &mut super::Machine, program: &crate::mir::Program, prepare: impl FnOnce(&mut super::Machine, &crate::mir::Program) -> Result<(), E>) -> Result<crate::embed::Outcome<Result<crate::value::Value, super::Fault>>, E> {
+pub(crate) fn evaluate_prepared<E>(machine: &mut super::Machine, program: &crate::mir::Program, prepare: impl FnOnce(&mut super::Machine, &crate::mir::Program, &[Option<usize>]) -> Result<(), E>) -> Result<crate::embed::Outcome<Result<crate::value::Value, super::Fault>>, E> {
     let program = machine.open_prepared(program, prepare)?;
     Ok(machine.advance(&program))
 }
@@ -208,7 +208,7 @@ impl super::Machine {
         let work = self.resource_work();
         let shape = (|| {
             let frame = self.frames.iter().rev().find_map(|frame| match frame { super::Frame::Body(frame) => Some(frame), super::Frame::Native(_) => None }).expect("caller's body");
-            let metadata = self.admission_shapes.get(frame.body).ok_or_else(|| crate::value::Reason::Host("missing invocation creation shape".into()))?;
+            let metadata = self.admission_shapes.get(frame.body).and_then(Option::as_ref).ok_or_else(|| crate::value::Reason::Host("missing invocation creation shape".into()))?;
             work.pay(u64::try_from(metadata.calls.len()).unwrap_or(u64::MAX))?;
             let parameters = metadata.calls.iter().find(|(block, _)| *block == frame.block).map(|(_, types)| types).ok_or_else(|| crate::value::Reason::Host("missing invocation formal shapes".into()))?;
             let body = &program.bodies[frame.body];
@@ -225,6 +225,33 @@ impl super::Machine {
                 let mut copied = super::resource::materialize(ty, &[], &[], &tables, &work, &mut Ok)?;
                 types.0.append(&mut copied.0);
             }
+            if witnesses.is_empty() {
+                if let Some(requirements) = &program.host_contracts {
+                    let operations = requirements.body_operations(frame.body).unwrap_or(&[]);
+                    work.pay(u64::try_from(operations.len()).unwrap_or(u64::MAX))?;
+                    work.edges(operations.len())?;
+                    let mut seen = alloc::vec::Vec::new();
+                    for operation in operations {
+                        let bindings = match &operation.operation {
+                            crate::admission::Operation::Call { block } if *block == frame.block => Some(&[][..]),
+                            crate::admission::Operation::SelectedRow { block, bindings, .. } if *block == frame.block => Some(bindings.as_slice()),
+                            crate::admission::Operation::ReceiverAdapter { .. } => Some(&[][..]),
+                            crate::admission::Operation::Source { .. } | crate::admission::Operation::Call { .. } | crate::admission::Operation::SelectedRow { .. } | crate::admission::Operation::DynamicRow { .. } | crate::admission::Operation::WalkedRow { .. } => None,
+                        };
+                        let Some(bindings) = bindings else { continue; };
+                        work.pay(u64::try_from(seen.len()).unwrap_or(u64::MAX))?;
+                        if seen.contains(&operation.usage) { continue; }
+                        seen.push(operation.usage);
+                        let usage = requirements.uses().get(operation.usage).ok_or_else(|| crate::value::Reason::Host("invalid invocation source use".into()))?;
+                        work.edges(usage.lowered_meanings.len())?;
+                        for ty in &usage.lowered_meanings {
+                            let bound = Forest(alloc::vec![super::resource::substitute_bindings(ty, bindings, &tables, &work)?]);
+                            let mut copied = super::resource::materialize(&bound.0[0], &body.hidden, &frame.meanings, &tables, &work, &mut Ok)?;
+                            types.0.append(&mut copied.0);
+                        }
+                    }
+                }
+            }
             Ok(Some(InvocationShape { types, arity }))
         })();
         self.pay(work.spent())?;
@@ -235,4 +262,15 @@ impl super::Machine {
 pub(crate) fn pending_shape(machine: &super::Machine) -> Option<(&[Type], &Type, &[Type])> {
     let shape = machine.waiting.as_ref()?.shape.as_ref()?;
     Some((shape.parameters(), shape.result(), shape.witnesses()))
+}
+
+pub(crate) fn install_shapes(machine: &mut super::Machine, program: &crate::mir::Program, mapping: &[Option<usize>], shapes: &[Rc<crate::compile::admission::BodyShape>], meter: &RunMeter) -> Result<(), crate::admission::PrepareError> {
+    if mapping.len() != shapes.len() { return Err(crate::admission::PrepareError::InvalidState); }
+    meter.edges(program.bodies.len()).map_err(|bound| crate::admission::PrepareError::LimitExceeded { bound })?;
+    meter.work(u64::try_from(mapping.len()).unwrap_or(u64::MAX)).map_err(|bound| crate::admission::PrepareError::LimitExceeded { bound })?;
+    machine.admission_shapes.resize_with(program.bodies.len(), || None);
+    for (original, destination) in mapping.iter().enumerate() {
+        if let Some(destination) = destination { machine.admission_shapes[*destination] = Some(Rc::clone(&shapes[original])); }
+    }
+    Ok(())
 }

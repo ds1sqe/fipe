@@ -706,7 +706,7 @@ pub(crate) struct Producer {
 pub(crate) struct Code {
     // The program drops before its catalog owner.
     pub(crate) program: crate::mir::Program,
-    pub(crate) shapes: Vec<crate::compile::admission::BodyShape>,
+    pub(crate) shapes: Vec<Rc<crate::compile::admission::BodyShape>>,
     pub(crate) catalog: Rc<Catalog>,
     pub(crate) owner: Rc<Producer>,
     pub(crate) charges: super::Charges,
@@ -1148,6 +1148,7 @@ impl CompileContext {
         Ok(())
     }
     pub(crate) fn meter(&self) -> &RunMeter { &self.meter }
+    pub(crate) fn shared_meter(&self) -> Rc<RunMeter> { Rc::clone(&self.meter) }
     pub(crate) fn is_failed(&self) -> bool { self.error.borrow().is_some() }
     pub(crate) fn failed(&self, error: super::PrepareError) { self.remember(error); }
 }
@@ -1195,14 +1196,16 @@ mod supplied_shape_tests {
     use crate::{admission::{Limits, ProducerLimits}, value::{Prelude, Record, Value}, vm::Machine};
 
     #[test]
-    fn actual_generic_read_and_default_keep_arguments_results_and_witnesses() {
-        for operation in ["read", "default"] {
+    fn actual_generic_read_keeps_arguments_results_and_witnesses() { supplied_shapes("read"); }
+    #[test]
+    fn actual_generic_default_keeps_arguments_results_and_witnesses() { supplied_shapes("default"); }
+    fn supplied_shapes(operation: &str) {
             for order in [["Integer", "String"], ["String", "Integer"]] {
                 let mut declarations = crate::decl::Declarations::new();
                 declarations.module("host", "pub type Token<T>: Read & Default { value: Bool }\nimpl Token<a>: Read { read: String -> Result<Self, ParseError> }\nimpl Token<a>: Default { default: Self }").unwrap();
                 let mut checked = CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
                 let mut source = String::from("use host\n");
-                if operation == "default" { source.push_str("type Holder<T> { value: T }\nmake: Default a => () -> Holder<a> = _ => Holder\n"); }
+                if operation == "default" { source.push_str("type Holder<T> { value: T }\nmake: Default a => () -> Holder<a> = _ => Holder {}\n"); }
                 for (index, ty) in order.iter().enumerate() {
                     if operation == "read" {
                         source.push_str(&alloc::format!("v{index}: Result<host.Token<{ty}>, ParseError> = read \"{ty}\"\n"));
@@ -1216,7 +1219,10 @@ mod supplied_shape_tests {
                 let code = &report.executable().unwrap().0;
                 let context = CompileContext::new(Rc::clone(&checked.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
                 let mut machine = Machine::new(None);
-                let mut outcome = crate::vm::admission::evaluate_prepared(&mut machine, &code.program, |machine, program| context.install(machine, program, checked.source.admission_declarations(), checked.source.admission_files())).unwrap();
+                let mut outcome = crate::vm::admission::evaluate_prepared(&mut machine, &code.program, |machine, program, mapping| {
+                    crate::vm::admission::install_shapes(machine, program, mapping, &code.shapes, context.meter())?;
+                    context.install(machine, program, checked.source.admission_declarations(), checked.source.admission_files())
+                }).unwrap();
                 let mut actual_calls = 0;
                 for expected in order {
                     let Outcome::Request(Request::Call { declaration, arguments, .. }) = outcome else { panic!("actual supplied {operation} request: {outcome:?}") };
@@ -1247,6 +1253,5 @@ mod supplied_shape_tests {
                 assert_eq!(actual_calls, 2);
                 assert!(matches!(outcome, Outcome::Done(Ok(Value::Tuple(_)))));
             }
-        }
     }
 }

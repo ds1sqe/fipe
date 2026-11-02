@@ -19,6 +19,10 @@ pub(super) fn merge(
     merged: &mut Option<Rc<Program>>,
     program: &Program,
 ) -> bool {
+    merge_with_map(merged, program).0
+}
+
+pub(super) fn merge_with_map(merged: &mut Option<Rc<Program>>, program: &Program) -> (bool, Vec<Option<usize>>) {
     let fresh = merged
         .as_ref()
         .is_none_or(|kept| !Rc::ptr_eq(&kept.tables, &program.tables));
@@ -38,8 +42,8 @@ pub(super) fn merge(
         }));
     }
     let kept = Rc::make_mut(merged.as_mut().expect("a program"));
-    Joining::new(kept, program).join();
-    fresh
+    let mapping = Joining::new(kept, program).join();
+    (fresh, mapping)
 }
 
 /// Forget the definitions and tests from `definitions` and `tests` on:
@@ -111,7 +115,7 @@ impl<'a> Joining<'a> {
         }
     }
 
-    fn join(mut self) {
+    fn join(mut self) -> Vec<Option<usize>> {
         let program = self.program;
         // A body the kept program holds already is the same body: the
         // tables are shared and a definition never changes.
@@ -200,6 +204,7 @@ impl<'a> Joining<'a> {
             .map(|(module, body)| (*module, at(*body, &self.bodies)))
             .collect();
         self.kept.main = at(program.main, &self.bodies);
+        self.bodies
     }
 
     /// A body of `program` with its body and constant indices in `kept`.

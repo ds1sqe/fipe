@@ -120,7 +120,7 @@ impl BodyShape {
 
 pub(crate) struct Compiled {
     pub(crate) program: mir::Program,
-    pub(crate) shapes: Vec<BodyShape>,
+    pub(crate) shapes: Vec<Rc<BodyShape>>,
 }
 
 /// Called only inside the source-owning admission producer, before Unit escapes.
@@ -137,23 +137,34 @@ pub(crate) fn compile(
         .map(|module| (module, lowering.lines(&tables.modules[module].lines)))
         .collect();
     let program = lowering.program(unit, inits, main);
-    if let Some(bound) = lowering.admission_error {
-        return Err(bound);
-    }
-    let mut shapes: Vec<_> = lowering
-        .admission_shapes
-        .take()
-        .expect("checked lowering records shapes")
-        .into_iter()
-        .map(|shape| shape.expect("every reserved body completed"))
-        .collect();
-    for (index, shape) in shapes.iter_mut().enumerate() {
-        shape.complete(
-            &program.bodies[index],
-            program.receiver_contexts[index].as_ref(),
-        );
+    finish(program, &mut lowering)
+}
+
+pub(super) fn finish(program: mir::Program, lowering: &mut Lowering<'_>) -> Result<Compiled, RunBound> {
+    if let Some(bound) = lowering.admission_error { return Err(bound); }
+    let mut shapes = Vec::new();
+    if let Some(recorded) = lowering.admission_shapes.take() {
+        let meter = lowering.admission_meter.as_ref().expect("checked collector meter");
+        meter.edges(recorded.len())?;
+        for (index, shape) in recorded.into_iter().enumerate() {
+            meter.nodes(1)?;
+            let body = &program.bodies[index];
+            meter.work(u64::try_from(body.blocks.len()).unwrap_or(u64::MAX))?;
+            for block in &body.blocks { meter.work(u64::try_from(block.statements.len()).unwrap_or(u64::MAX))?; }
+            let mut shape = shape.expect("every reserved body completed");
+            shape.complete(body, program.receiver_contexts[index].as_ref());
+            shapes.push(Rc::new(shape));
+        }
     }
     Ok(Compiled { program, shapes })
+}
+
+pub(crate) enum EvaluationError {
+    Unavailable(super::Unavailable),
+    Limit(RunBound),
+}
+pub(crate) fn evaluation(unit: &ir::Unit, node: usize, contexts: &[usize], meter: Rc<RunMeter>) -> Result<Compiled, EvaluationError> {
+    super::lower_evaluation(unit, node, contexts, Some(meter))
 }
 
 #[cfg(test)]

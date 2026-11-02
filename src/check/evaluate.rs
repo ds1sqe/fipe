@@ -680,18 +680,26 @@ fn evaluate_context(
             Fault { span: tables.nodes[node].span, namespace: tables.nodes[node].namespace, reason: value::Reason::Host("checked preparation failed".into()) }
         });
     }
-    let lowered = if contexts.is_empty() {
-        compile::evaluation(unit, node)
+    let (program, shapes) = if let Some(checked) = checked {
+        match compile::admission::evaluation(unit, node, contexts, checked.context.shared_meter()) {
+            Ok(compiled) => (compiled.program, compiled.shapes),
+            Err(compile::admission::EvaluationError::Unavailable(what)) => return Evaluation::Unavailable(what),
+            Err(compile::admission::EvaluationError::Limit(bound)) => {
+                checked.context.failed(crate::admission::PrepareError::LimitExceeded { bound });
+                let tables = unit.tables();
+                return Evaluation::Fault(Fault { span: tables.nodes[node].span, namespace: tables.nodes[node].namespace, reason: value::Reason::Budget });
+            }
+        }
     } else {
-        compile::contextual_evaluation(unit, node, contexts)
-    };
-    let program = match lowered {
-        Ok(program) => program,
-        Err(what) => return Evaluation::Unavailable(what),
+        let lowered = if contexts.is_empty() { compile::evaluation(unit, node) } else { compile::contextual_evaluation(unit, node, contexts) };
+        match lowered { Ok(program) => (program, Vec::new()), Err(what) => return Evaluation::Unavailable(what) }
     };
     let mut machine = Machine::new(Some(budget));
     let outcome = if let Some(checked) = checked {
-        match crate::vm::admission::evaluate_prepared(&mut machine, &program, |machine, program| checked.context.install(machine, program, checked.declarations, checked.files)) {
+        match crate::vm::admission::evaluate_prepared(&mut machine, &program, |machine, program, mapping| {
+            crate::vm::admission::install_shapes(machine, program, mapping, &shapes, checked.context.meter())?;
+            checked.context.install(machine, program, checked.declarations, checked.files)
+        }) {
             Ok(outcome) => outcome,
             Err(error) => {
                 checked.context.failed(error);

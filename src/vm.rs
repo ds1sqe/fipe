@@ -168,7 +168,7 @@ pub struct Machine {
     budget: Option<u64>,
     charged: u64,
     admission_meter: Option<Rc<crate::admission::RunMeter>>,
-    admission_shapes: Vec<Rc<crate::compile::admission::BodyShape>>,
+    admission_shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
     frames: Vec<Frame>,
     /// The natives, chosen once per tables; rebuilt when the tables grew.
     natives: Option<(usize, Rc<Natives>)>,
@@ -417,18 +417,19 @@ impl Machine {
 
     /// Join a run's program, size the machine to it and reset the run.
     fn open(&mut self, program: &mir::Program) -> Rc<mir::Program> {
-        self.open_prepared(program, |_, _| Ok::<(), core::convert::Infallible>(())).expect("ordinary preparation cannot fail")
+        self.open_prepared(program, |_, _, _| Ok::<(), core::convert::Infallible>(())).expect("ordinary preparation cannot fail")
     }
 
-    fn open_prepared<E>(&mut self, program: &mir::Program, prepare: impl FnOnce(&mut Self, &mir::Program) -> Result<(), E>) -> Result<Rc<mir::Program>, E> {
-        if merge::merge(&mut self.program, program) {
+    fn open_prepared<E>(&mut self, program: &mir::Program, prepare: impl FnOnce(&mut Self, &mir::Program, &[Option<usize>]) -> Result<(), E>) -> Result<Rc<mir::Program>, E> {
+        let (fresh, mapping) = merge::merge_with_map(&mut self.program, program);
+        if fresh {
             self.globals.clear();
             self.initialized.clear();
             self.natives = None;
             self.prelude = None;
         }
         let program = self.joined();
-        prepare(self, &program)?;
+        prepare(self, &program, &mapping)?;
         self.prepare(&program);
         self.charged = 0;
         self.frames.clear();
