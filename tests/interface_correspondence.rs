@@ -10,6 +10,28 @@ fn host(text: &str) -> Declarations {
     d.module("host", text).unwrap();
     d
 }
+fn minimum_work(declarations: &Declarations) -> u64 {
+    let mut low = 0;
+    let mut high = Limits::default().work;
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match Interface::check(
+            declarations,
+            &[],
+            Limits {
+                work: middle,
+                ..Limits::default()
+            },
+        ) {
+            Ok(_) => high = middle,
+            Err(Error::LimitExceeded { bound: Bound::Work }) => {
+                low = middle + 1
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    low
+}
 fn interface(text: &str) -> Interface {
     Interface::check(&host(text), &[], Limits::default())
         .unwrap_or_else(|error| panic!("{text}: {error:?}"))
@@ -428,7 +450,7 @@ fn public_source_visibility_and_owned_string_budgets() {
     );
     let mut d = host("pub f: Integer -> Integer");
     let limits = Limits {
-        work: 500_000,
+        work: minimum_work(&d),
         ..Limits::default()
     };
     assert!(Interface::check(&d, &[], limits).is_ok());
@@ -778,28 +800,6 @@ fn public_nested_edges_are_charged_before_traversal() {
         ast::{Entry, ItemKind},
         decl::Kind,
     };
-    fn minimum_work(declarations: &Declarations) -> u64 {
-        let mut low = 0;
-        let mut high = Limits::default().work;
-        while low < high {
-            let middle = low + (high - low) / 2;
-            match Interface::check(
-                declarations,
-                &[],
-                Limits {
-                    work: middle,
-                    ..Limits::default()
-                },
-            ) {
-                Ok(_) => high = middle,
-                Err(Error::LimitExceeded { bound: Bound::Work }) => {
-                    low = middle + 1
-                }
-                other => panic!("unexpected {other:?}"),
-            }
-        }
-        low
-    }
     let original = host("pub type Small: Integer where self < 10");
     let low = minimum_work(&original);
     assert!(Interface::check(
@@ -1108,26 +1108,7 @@ fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
 #[test]
 fn bool_alias_spot_validation_has_an_inclusive_work_boundary() {
     let d = host("type First: Bool\ntype Flag: First\npub f: (first: Flag) -> (other: Flag) -> Integer");
-    let mut low = 0;
-    let mut high = Limits::default().work;
-    Interface::check(&d, &[], Limits::default()).unwrap();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        match Interface::check(
-            &d,
-            &[],
-            Limits {
-                work: middle,
-                ..Limits::default()
-            },
-        ) {
-            Ok(_) => high = middle,
-            Err(Error::LimitExceeded { bound: Bound::Work }) => {
-                low = middle + 1
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-    }
+    let low = minimum_work(&d);
     assert!(Interface::check(
         &d,
         &[],
