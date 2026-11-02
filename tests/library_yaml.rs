@@ -363,16 +363,16 @@ fn collection_keys_use_parsed_flow_boundaries() {
     h.text_cases(
         "doc = must (yaml.parse p input)\nmust (yaml.stringify e doc)",
         &[
-        ("[it's]", "- \"it's\""),
-        ("[a\"b]", "- \"a\\\"b\""),
-        ("[it's, \"don't ]: x\"]", "- \"it's\"\n- \"don't ]: x\""),
-        ("{it's: x}", "\"it's\": \"x\""),
-        ("key: [it's]", "\"key\":\n  - \"it's\""),
-        ("- [it's]", "-\n  - \"it's\""),
-        ("\"[it's]\": value", "\"[it's]\": \"value\""),
-        ("[it's,\n x]", "- \"it's\"\n- \"x\""),
-        ("[] # value", "[]"),
-        ("{} # value", "{}"),
+            ("[it's]", "- \"it's\""),
+            ("[a\"b]", "- \"a\\\"b\""),
+            ("[it's, \"don't ]: x\"]", "- \"it's\"\n- \"don't ]: x\""),
+            ("{it's: x}", "\"it's\": \"x\""),
+            ("key: [it's]", "\"key\":\n  - \"it's\""),
+            ("- [it's]", "-\n  - \"it's\""),
+            ("\"[it's]\": value", "\"[it's]\": \"value\""),
+            ("[it's,\n x]", "- \"it's\"\n- \"x\""),
+            ("[] # value", "[]"),
+            ("{} # value", "{}"),
         ],
     );
 }
@@ -380,13 +380,20 @@ fn collection_keys_use_parsed_flow_boundaries() {
 #[test]
 fn nonfinite_resolution_matches_only_selected_core_spellings() {
     let mut h = Harness::new();
-    let refusal = "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonFinite 0 1 1))";
+    let refusal =
+        "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonFinite 0 1 1))";
     let text = "(yaml.parse p input) == (Ok (yaml.Text input))";
     let mut cases = Vec::new();
-    for input in [".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF", ".nan", ".NaN", ".NAN"] {
+    for input in [
+        ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf",
+        "-.INF", ".nan", ".NaN", ".NAN",
+    ] {
         cases.push((input, refusal));
     }
-    for input in [".nAn", ".iNf", "+.iNf", "-.iNf", "+.nan", "-.nan", "+.NaN", "-.NAN", ".naN", ".inF", ".NAn", ".Nan", "tRuE", "nUlL"] {
+    for input in [
+        ".nAn", ".iNf", "+.iNf", "-.iNf", "+.nan", "-.nan", "+.NaN", "-.NAN",
+        ".naN", ".inF", ".NAn", ".Nan", "tRuE", "nUlL",
+    ] {
         cases.push((input, text));
     }
     h.checks(&cases);
@@ -399,9 +406,9 @@ fn nonfinite_resolution_matches_only_selected_core_spellings() {
     h.text_cases(
         "doc = must (yaml.parse p input)\nmust (yaml.stringify e doc)",
         &[
-        (".nAn", "\".nAn\""),
-        (".iNf", "\".iNf\""),
-        ("\".NaN\"", "\".NaN\""),
+            (".nAn", "\".nAn\""),
+            (".iNf", "\".iNf\""),
+            ("\".NaN\"", "\".NaN\""),
         ],
     );
 }

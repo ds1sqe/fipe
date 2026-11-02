@@ -945,8 +945,8 @@ pub parse:
             }
             # Real flow parsing owns collection boundaries; this lookahead only recognizes scalar keys.
             mapping_colon:
-                Natural -> Integer -> State -> Result<Maybe<Natural> * State, Failure> =
-                pos        quote      s => {
+                Natural ->     Integer ->     State ->     Result<Maybe<Natural> * State, Failure> =
+                pos            quote          s => {
                 Ok s = spend 1 s
                 b = at pos
                 if ended b {
