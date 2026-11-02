@@ -1239,8 +1239,11 @@ pub parse:
                             line_tail s
                         }
                         if block_text {
-                            Ok (_, s) = next_line s
-                            Ok (doc, s)
+                            Ok (next_indent, s) = next_line s
+                            doc | {
+                             Sequence _ => Ok (doc, s), Mapping _ => Ok (doc, s),
+                             _ => if (next_indent > parent && (peek s) != -1) { Err (Failure UnsupportedMultilineScalar s.pos) } else { Ok (doc, s) },
+                            }
                         } else {
                             Ok (_, s) = next_line s
                             Ok (doc, s)
@@ -1369,7 +1372,7 @@ pub parse:
                     } else {
                         Ok (indent, s)
                     }
-                    Ok (doc, s) = if (peek s) == -1 {
+                    Ok (doc, s) = if ((peek s) == -1 || marker 46 s) {
                         if limits.depth == 0 {
                             Err (Failure DepthLimit s.pos)
                         } else {

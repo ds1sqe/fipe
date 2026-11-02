@@ -262,6 +262,7 @@ fn exact_block_chomping_at_eof_and_folding() {
             (">+\n  a\n    b\n  c\n", "a\n  b\nc\n"),
         ],
     );
+    h.text_cases("yaml.parse p input | { Ok (yaml.Text text) => text, _ => fault \"expected block text\" }", &[("|\n  \tx", "\tx"), (">-\n  a\n  \tb\n  c", "a\n\tb\nc")]);
 }
 
 #[test]
@@ -388,4 +389,12 @@ fn scalar_resolution_manual_validation_and_unicode_coordinates() {
 fn mapping_keys_count_as_nodes_and_child_depth() {
  let mut h = Harness::new();
  h.yes("a: 1", "(yaml.parse (yaml.ParseLimits 4 2 3 1 1000000) input) == (Ok (yaml.Mapping [(\"a\", yaml.Number \"1\")])) &&\n(yaml.parse (yaml.ParseLimits 100 2 2 100 1000000) input | { Err e => e.reason == yaml.NodeLimit, _ => False }) &&\n(yaml.parse (yaml.ParseLimits 100 1 100 100 1000000) input | { Err e => e.reason == yaml.DepthLimit, _ => False }) &&\n(yaml.stringify (yaml.EncodeLimits 6 2 3 1 1000000) (yaml.Mapping [(\"a\", yaml.Number \"1\")])) == (Ok \"\\\"a\\\": 1\") &&\n(yaml.stringify (yaml.EncodeLimits 100 100 2 100 1000000) (yaml.Mapping [(\"a\", yaml.Number \"1\")]) | { Err e => e.reason == yaml.NodeLimit, _ => False })");
+}
+
+#[test]
+fn empty_explicit_document_and_plain_continuation_policies() {
+ let mut h = Harness::new();
+ h.yes("---\n...\n", "(yaml.parse p input) == (Ok yaml.Null)");
+ h.yes("...\n", "(yaml.parse p input) == (Ok yaml.Null)");
+ h.parse_reason("a: one\n  continued", "UnsupportedMultilineScalar");
 }
