@@ -160,6 +160,11 @@ fn yaml_block_flow_and_core_numbers() {
     h.parse_reason("a: 1\n---\nb: 2", "MultipleDocuments");
     h.parse_reason("{a:1}", "UnsupportedFlowEntry");
     
+
+    h.checks(&[
+        ("items:\n  - label: a,b\n    count: 2\n  - label: 'x'\n    count: 4\n", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"items\", yaml.Sequence [yaml.Mapping [(\"label\", yaml.Text \"a,b\"), (\"count\", yaml.Number \"2\")], yaml.Mapping [(\"label\", yaml.Text \"x\"), (\"count\", yaml.Number \"4\")]])]))"),
+        ("{\"a\":1}", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"a\", yaml.Number \"1\")]))"),
+    ]);
 }
 
 const COUNTER: &str = r##"
@@ -183,11 +188,6 @@ convert: yaml.Document -> Result<Counter, yaml.ConversionError> = doc => {
         },
         _ => Err (yaml.ConversionError yaml.WrongType []),
     }
-
-    h.checks(&[
-        ("items:\n  - label: a,b\n    count: 2\n  - label: 'x'\n    count: 4\n", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"items\", yaml.Sequence [yaml.Mapping [(\"label\", yaml.Text \"a,b\"), (\"count\", yaml.Number \"2\")], yaml.Mapping [(\"label\", yaml.Text \"x\"), (\"count\", yaml.Number \"4\")]])]))"),
-        ("{\"a\":1}", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"a\", yaml.Number \"1\")]))"),
-    ]);
 }
 emit: Counter -> Result<yaml.Document, yaml.ConversionError> = c => Ok (yaml.Mapping [("label", yaml.Text c.label), ("count", yaml.Number (show c.count))])
 "##;

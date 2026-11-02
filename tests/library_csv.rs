@@ -148,6 +148,13 @@ fn csv_complete_records_and_numeric_cells() {
     
     h.parse_reason("a\r", "Syntax");
     
+
+    h.checks(&[
+        ("\"a,b\",\"x\ny\"", "(csv.parse o p input) == (Ok (csv.Table Nothing [csv.Row [\"a,b\", \"x\\ny\"]]))"),
+        ("9007199254740993", "(csv.integer i input) == (Ok 9007199254740993)"),
+        ("0e99999999999999999999999999", "(csv.integer i input) == (Ok 0)"),
+        ("a,b\n1,2,3", "csv.parse o p input | { Err e => e.reason == csv.RaggedRow && e.offset == 8 && e.line == 2 && e.column == 5 && e.row == 2 && e.field == 3, _ => False }"),
+    ]);
 }
 
 const COUNTER: &str = r##"
@@ -183,13 +190,6 @@ convert: csv.Table -> Result<Vec<Counter>, csv.ConversionError> = table => {
             _ => Err (csv.ConversionError csv.MissingField [csv.DataRow index]),
         }
     }) | collect
-
-    h.checks(&[
-        ("\"a,b\",\"x\ny\"", "(csv.parse o p input) == (Ok (csv.Table Nothing [csv.Row [\"a,b\", \"x\\ny\"]]))"),
-        ("9007199254740993", "(csv.integer i input) == (Ok 9007199254740993)"),
-        ("0e99999999999999999999999999", "(csv.integer i input) == (Ok 0)"),
-        ("a,b\n1,2,3", "csv.parse o p input | { Err e => e.reason == csv.RaggedRow && e.offset == 8 && e.line == 2 && e.column == 5 && e.row == 2 && e.field == 3, _ => False }"),
-    ]);
 }
 emit: Vec<Counter> -> Result<csv.Table, csv.ConversionError> = counters =>
     Ok (csv.Table (Just (csv.Row ["label", "count"])) (counters | map (c => csv.Row [c.label, show c.count])))
