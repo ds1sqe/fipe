@@ -21,7 +21,13 @@ impl Machine {
         rvalue: &Rvalue,
         node: usize,
     ) -> Result<Flow, Reason> {
-        if matches!(rvalue, Rvalue::Construct { .. } | Rvalue::Tuple(_) | Rvalue::Array(_) | Rvalue::Wrap { .. }) {
+        if matches!(
+            rvalue,
+            Rvalue::Construct { .. }
+                | Rvalue::Tuple(_)
+                | Rvalue::Array(_)
+                | Rvalue::Wrap { .. }
+        ) {
             self.resource_work().nodes(1)?;
         }
         let value = match rvalue {

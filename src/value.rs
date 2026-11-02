@@ -146,8 +146,11 @@ impl Packed {
         value: &Value,
     ) -> Option<Self> {
         Self::data_roots_with(source, target, value, |value| {
-            resource::data_only(value, &mut |_| Ok::<(), core::convert::Infallible>(()))
-        }).unwrap_or_else(|never| match never {})
+            resource::data_only(value, &mut |_| {
+                Ok::<(), core::convert::Infallible>(())
+            })
+        })
+        .unwrap_or_else(|never| match never {})
     }
     pub(crate) fn data_roots_with<E>(
         source: Rc<Meaning>,

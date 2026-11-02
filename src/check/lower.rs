@@ -946,8 +946,9 @@ mod shape_completion_tests {
         let module = parse(lex("use layout\nlayout.value")).unwrap();
         let resolved =
             crate::resolve::resolve(&module, &declarations, &[]).unwrap();
-        let mut typed = crate::infer::infer(&module, &resolved, &declarations, &[])
-            .unwrap();
+        let mut typed =
+            crate::infer::infer(&module, &resolved, &declarations, &[])
+                .unwrap();
         let key = typed
             .shapes
             .iter()

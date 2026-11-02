@@ -144,11 +144,25 @@ pub(crate) fn constant_value(
     root: &ir::Constant,
     meter: Option<&Rc<crate::admission::RunMeter>>,
 ) -> Lowered<Value> {
-    use crate::{admission::RunBound, value::{resource::{DataCharge, Values}, Packed, Record}};
-    enum Job<'a> { Read(&'a ir::Constant), Finish(&'a ir::Constant, usize) }
+    use crate::{
+        admission::RunBound,
+        value::{
+            resource::{DataCharge, Values},
+            Packed, Record,
+        },
+    };
+    enum Job<'a> {
+        Read(&'a ir::Constant),
+        Finish(&'a ir::Constant, usize),
+    }
     let pay = |nodes, edges, work| -> Lowered<()> {
         if let Some(meter) = meter {
-            meter.reserve(crate::admission::Charges { nodes, edges, work, members: 0 })?;
+            meter.reserve(crate::admission::Charges {
+                nodes,
+                edges,
+                work,
+                members: 0,
+            })?;
         }
         Ok(())
     };
@@ -162,20 +176,47 @@ pub(crate) fn constant_value(
                 pay(1, 1, 0)?;
                 let value = match constant {
                     ir::Constant::Unit => Value::Unit,
-                    ir::Constant::Integer { negative, magnitude } => {
+                    ir::Constant::Integer {
+                        negative,
+                        magnitude,
+                    } => {
                         let limbs = magnitude.bit_length().div_ceil(64);
-                        pay(0, limbs, u64::try_from(limbs).map_err(|_| RunBound::Work)?)?;
+                        pay(
+                            0,
+                            limbs,
+                            u64::try_from(limbs).map_err(|_| RunBound::Work)?,
+                        )?;
                         Value::integer(*negative, magnitude.clone())
                     }
-                    ir::Constant::F32(bits) => Value::F32(f32::from_bits(*bits)),
-                    ir::Constant::F64(bits) => Value::F64(f64::from_bits(*bits)),
+                    ir::Constant::F32(bits) => {
+                        Value::F32(f32::from_bits(*bits))
+                    }
+                    ir::Constant::F64(bits) => {
+                        Value::F64(f64::from_bits(*bits))
+                    }
                     ir::Constant::Text(text) => {
-                        pay(0, text.len(), u64::try_from(text.len()).map_err(|_| RunBound::Work)?)?;
+                        pay(
+                            0,
+                            text.len(),
+                            u64::try_from(text.len())
+                                .map_err(|_| RunBound::Work)?,
+                        )?;
                         Value::text(text)
                     }
-                    ir::Constant::Sequence(parts) | ir::Constant::Tuple(parts)
+                    ir::Constant::Sequence(parts)
+                    | ir::Constant::Tuple(parts)
                     | ir::Constant::Record { fields: parts, .. } => {
-                        pay(0, parts.len().checked_add(1).ok_or(RunBound::Edges)?, u64::try_from(parts.len()).map_err(|_| RunBound::Work)?.checked_add(1).ok_or(RunBound::Work)?)?;
+                        pay(
+                            0,
+                            parts
+                                .len()
+                                .checked_add(1)
+                                .ok_or(RunBound::Edges)?,
+                            u64::try_from(parts.len())
+                                .map_err(|_| RunBound::Work)?
+                                .checked_add(1)
+                                .ok_or(RunBound::Work)?,
+                        )?;
                         pending.push(Job::Finish(constant, parts.len()));
                         pending.extend(parts.iter().rev().map(Job::Read));
                         continue;
@@ -190,30 +231,73 @@ pub(crate) fn constant_value(
                 done.0.push(value);
             }
             Job::Finish(constant, count) => {
-                pay(0, count, u64::try_from(count).map_err(|_| RunBound::Work)?)?;
+                pay(
+                    0,
+                    count,
+                    u64::try_from(count).map_err(|_| RunBound::Work)?,
+                )?;
                 let mut parts = Values(done.0.split_off(done.0.len() - count));
                 let value = match constant {
-                    ir::Constant::Sequence(_) => Value::seq(core::mem::take(&mut parts.0)),
-                    ir::Constant::Tuple(_) => Value::Tuple(Rc::new(core::mem::take(&mut parts.0))),
-                    ir::Constant::Record { meaning, constructor, .. } => Value::Record(Rc::new(Record { meaning: *meaning, constructor: *constructor, fields: core::mem::take(&mut parts.0) })),
+                    ir::Constant::Sequence(_) => {
+                        Value::seq(core::mem::take(&mut parts.0))
+                    }
+                    ir::Constant::Tuple(_) => {
+                        Value::Tuple(Rc::new(core::mem::take(&mut parts.0)))
+                    }
+                    ir::Constant::Record {
+                        meaning,
+                        constructor,
+                        ..
+                    } => Value::Record(Rc::new(Record {
+                        meaning: *meaning,
+                        constructor: *constructor,
+                        fields: core::mem::take(&mut parts.0),
+                    })),
                     ir::Constant::Packed { source, target, .. } => {
-                        let packed = Packed::data_roots_with(Rc::clone(source), Rc::clone(target), &parts.0[0], |value| {
-                            match meter {
-                                None => crate::value::resource::data_only(value, &mut |_| Ok(())),
-                                Some(_) => crate::value::resource::bounded_data_only(value, &mut |kind, amount| {
-                                    let count = usize::try_from(amount).map_err(|_| RunBound::Work)?;
-                                    match kind {
-                                        DataCharge::Visit | DataCharge::Allocation => pay(count, 0, amount),
-                                        DataCharge::Edges | DataCharge::PackedEdge => pay(0, count, amount),
-                                        DataCharge::Search => pay(0, 0, amount),
-                                    }
-                                }, false),
-                            }
-                        })?.expect("a prepared constant is resource-free");
+                        let packed = Packed::data_roots_with(
+                            Rc::clone(source),
+                            Rc::clone(target),
+                            &parts.0[0],
+                            |value| match meter {
+                                None => crate::value::resource::data_only(
+                                    value,
+                                    &mut |_| Ok(()),
+                                ),
+                                Some(_) => {
+                                    crate::value::resource::bounded_data_only(
+                                        value,
+                                        &mut |kind, amount| {
+                                            let count = usize::try_from(amount)
+                                                .map_err(|_| RunBound::Work)?;
+                                            match kind {
+                                                DataCharge::Visit
+                                                | DataCharge::Allocation => {
+                                                    pay(count, 0, amount)
+                                                }
+                                                DataCharge::Edges
+                                                | DataCharge::PackedEdge => {
+                                                    pay(0, count, amount)
+                                                }
+                                                DataCharge::Search => {
+                                                    pay(0, 0, amount)
+                                                }
+                                            }
+                                        },
+                                        false,
+                                    )
+                                }
+                            },
+                        )?
+                        .expect("a prepared constant is resource-free");
                         Value::Packed(Rc::new(packed))
                     }
-                    ir::Constant::Unit | ir::Constant::Integer { .. } | ir::Constant::F32(_)
-                    | ir::Constant::F64(_) | ir::Constant::Text(_) => unreachable!("constant leaf has no finish job"),
+                    ir::Constant::Unit
+                    | ir::Constant::Integer { .. }
+                    | ir::Constant::F32(_)
+                    | ir::Constant::F64(_)
+                    | ir::Constant::Text(_) => {
+                        unreachable!("constant leaf has no finish job")
+                    }
                 };
                 done.0.push(value);
             }
@@ -348,7 +432,9 @@ impl Drop for Lowering<'_> {
     fn drop(&mut self) {
         if self.admission_meter.is_some() {
             admission::drain_bodies(&mut self.bodies);
-            drop(crate::value::resource::Values(core::mem::take(&mut self.constants)));
+            drop(crate::value::resource::Values(core::mem::take(
+                &mut self.constants,
+            )));
             for records in &mut self.host_bodies {
                 admission::drain_records(records);
             }
@@ -755,7 +841,8 @@ impl Lowering<'_> {
         }
         self.charge(0, 1, 1)?;
         let index = self.constants.len();
-        self.constants.push(value.0.pop().expect("one compiler constant"));
+        self.constants
+            .push(value.0.pop().expect("one compiler constant"));
         Ok(index)
     }
 
@@ -793,9 +880,16 @@ impl Lowering<'_> {
 
 // All original constant emitters supply data: literals/form records or ir::Constant.
 // Root float bits distinguish literals; nested values retain derived float equality.
-fn same(a: &Value, b: &Value, meter: Option<&crate::admission::RunMeter>) -> Lowered<bool> {
+fn same(
+    a: &Value,
+    b: &Value,
+    meter: Option<&crate::admission::RunMeter>,
+) -> Lowered<bool> {
     let pay = |edges, work| -> Lowered<()> {
-        if let Some(meter) = meter { meter.edges(edges)?; meter.work(work)?; }
+        if let Some(meter) = meter {
+            meter.edges(edges)?;
+            meter.work(work)?;
+        }
         Ok(())
     };
     pay(1, 1)?;
@@ -807,9 +901,16 @@ fn same(a: &Value, b: &Value, meter: Option<&crate::admission::RunMeter>) -> Low
     let mut pending = alloc::vec![(a, b)];
     while let Some((a, b)) = pending.pop() {
         pay(0, 1)?;
-        if matches!(a, Value::Resource(_) | Value::Function(_) | Value::Meaning(_))
-            || matches!(b, Value::Resource(_) | Value::Function(_) | Value::Meaning(_)) {
-            unreachable!("original compiler constant emitters only supply data");
+        if matches!(
+            a,
+            Value::Resource(_) | Value::Function(_) | Value::Meaning(_)
+        ) || matches!(
+            b,
+            Value::Resource(_) | Value::Function(_) | Value::Meaning(_)
+        ) {
+            unreachable!(
+                "original compiler constant emitters only supply data"
+            );
         }
         let parts = match (a, b) {
             (Value::Packed(_), _) | (_, Value::Packed(_)) => return Ok(false),
@@ -818,19 +919,51 @@ fn same(a: &Value, b: &Value, meter: Option<&crate::admission::RunMeter>) -> Low
             (Value::F32(a), Value::F32(b)) if a == b => continue,
             (Value::F64(a), Value::F64(b)) if a == b => continue,
             (Value::Big(a), Value::Big(b)) => {
-                pay(0, u64::try_from(a.magnitude.bit_length().max(b.magnitude.bit_length()).div_ceil(64)).map_err(|_| crate::admission::RunBound::Work)?)?;
-                if a != b { return Ok(false); } continue;
+                pay(
+                    0,
+                    u64::try_from(
+                        a.magnitude
+                            .bit_length()
+                            .max(b.magnitude.bit_length())
+                            .div_ceil(64),
+                    )
+                    .map_err(|_| crate::admission::RunBound::Work)?,
+                )?;
+                if a != b {
+                    return Ok(false);
+                }
+                continue;
             }
             (Value::Text(a), Value::Text(b)) => {
-                pay(0, u64::try_from(a.len().min(b.len())).map_err(|_| crate::admission::RunBound::Work)?)?;
-                if a != b { return Ok(false); } continue;
+                pay(
+                    0,
+                    u64::try_from(a.len().min(b.len()))
+                        .map_err(|_| crate::admission::RunBound::Work)?,
+                )?;
+                if a != b {
+                    return Ok(false);
+                }
+                continue;
             }
-            (Value::Seq(a), Value::Seq(b)) | (Value::Tuple(a), Value::Tuple(b)) => (a.as_slice(), b.as_slice()),
-            (Value::Record(a), Value::Record(b)) if a.meaning == b.meaning && a.constructor == b.constructor => (a.fields.as_slice(), b.fields.as_slice()),
+            (Value::Seq(a), Value::Seq(b))
+            | (Value::Tuple(a), Value::Tuple(b)) => {
+                (a.as_slice(), b.as_slice())
+            }
+            (Value::Record(a), Value::Record(b))
+                if a.meaning == b.meaning && a.constructor == b.constructor =>
+            {
+                (a.fields.as_slice(), b.fields.as_slice())
+            }
             _ => return Ok(false),
         };
-        if parts.0.len() != parts.1.len() { return Ok(false); }
-        pay(parts.0.len(), u64::try_from(parts.0.len()).map_err(|_| crate::admission::RunBound::Work)?)?;
+        if parts.0.len() != parts.1.len() {
+            return Ok(false);
+        }
+        pay(
+            parts.0.len(),
+            u64::try_from(parts.0.len())
+                .map_err(|_| crate::admission::RunBound::Work)?,
+        )?;
         pending.extend(parts.0.iter().zip(parts.1).rev());
     }
     Ok(true)

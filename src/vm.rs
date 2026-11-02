@@ -545,7 +545,9 @@ impl Machine {
         loop {
             if self.frames.is_empty() {
                 if let Err(fault) = self.enter_next(program) {
-                    return self.settle(program, Err(fault)).expect("a fault settles the run");
+                    return self
+                        .settle(program, Err(fault))
+                        .expect("a fault settles the run");
                 }
             }
             let flow = self.step(program);
@@ -557,11 +559,16 @@ impl Machine {
 
     /// The body the stage runs next: the first init not yet run from
     /// the stage's position, else the main.
-    fn next_body(&self, program: &mir::Program) -> Result<(Option<Stage>, usize), Reason> {
+    fn next_body(
+        &self,
+        program: &mir::Program,
+    ) -> Result<(Option<Stage>, usize), Reason> {
         let work = self.resource_work().independent();
         work.proof(1)?;
         if let Some(Stage::Init(position)) = self.stage {
-            for (offset, (module, body)) in program.inits[position..].iter().enumerate() {
+            for (offset, (module, body)) in
+                program.inits[position..].iter().enumerate()
+            {
                 work.proof(1)?;
                 if !self.initialized[*module] {
                     return Ok((Some(Stage::Init(position + offset)), *body));

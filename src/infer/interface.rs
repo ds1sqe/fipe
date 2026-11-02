@@ -35,9 +35,16 @@ struct Identity {
 }
 impl Drop for Identity {
     fn drop(&mut self) {
-        drop(crate::types::SourceTypes(vec![core::mem::replace(&mut self.shape, Type::Unit)]));
-        if let Some(ty) = self.claim.take() { drop(crate::types::SourceTypes(vec![ty])); }
-        if let Some(ty) = self.owner_shape.take() { drop(crate::types::SourceTypes(vec![ty])); }
+        drop(crate::types::SourceTypes(vec![core::mem::replace(
+            &mut self.shape,
+            Type::Unit,
+        )]));
+        if let Some(ty) = self.claim.take() {
+            drop(crate::types::SourceTypes(vec![ty]));
+        }
+        if let Some(ty) = self.owner_shape.take() {
+            drop(crate::types::SourceTypes(vec![ty]));
+        }
     }
 }
 fn nominal(ty: &Type) -> Option<TypeName> {
@@ -94,7 +101,9 @@ impl Drop for Projection {
                 Atom::Obligations(obligations) => {
                     for obligation in obligations {
                         let (left, right) = match obligation {
-                            Obligation::Claim { head, class, .. } => (head, class),
+                            Obligation::Claim { head, class, .. } => {
+                                (head, class)
+                            }
                             Obligation::Member { head, ty, .. } => (head, ty),
                         };
                         drop(crate::types::SourceTypes(vec![left, right]));

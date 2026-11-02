@@ -540,7 +540,9 @@ pub struct Subst {
 impl Drop for Subst {
     fn drop(&mut self) {
         for binding in &mut self.bindings {
-            if let Some(ty) = binding.take() { drop(SourceTypes(alloc::vec![ty])); }
+            if let Some(ty) = binding.take() {
+                drop(SourceTypes(alloc::vec![ty]));
+            }
         }
         drain_lengths(&mut self.lengths);
     }
@@ -560,7 +562,9 @@ pub(crate) struct SubstMark {
 }
 
 impl Drop for SubstMark {
-    fn drop(&mut self) { drain_lengths(&mut self.lengths); }
+    fn drop(&mut self) {
+        drain_lengths(&mut self.lengths);
+    }
 }
 
 impl Subst {
@@ -598,10 +602,14 @@ impl Subst {
     pub(crate) fn restore(&mut self, mut mark: SubstMark) {
         for var in self.trail.drain(mark.trail..) {
             if let Some(binding) = self.bindings.get_mut(var.0 as usize) {
-                if let Some(ty) = binding.take() { drop(SourceTypes(alloc::vec![ty])); }
+                if let Some(ty) = binding.take() {
+                    drop(SourceTypes(alloc::vec![ty]));
+                }
             }
         }
-        for ty in self.bindings.drain(mark.count..).flatten() { drop(SourceTypes(alloc::vec![ty])); }
+        for ty in self.bindings.drain(mark.count..).flatten() {
+            drop(SourceTypes(alloc::vec![ty]));
+        }
         drain_lengths(&mut self.lengths);
         self.lengths = core::mem::take(&mut mark.lengths);
         self.marks -= 1;

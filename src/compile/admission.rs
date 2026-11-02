@@ -124,7 +124,9 @@ pub(crate) struct Compiled {
 }
 pub(crate) fn drain_program(program: &mut mir::Program) {
     drain_bodies(&mut program.bodies);
-    drop(crate::value::resource::Values(core::mem::take(&mut program.constants)));
+    drop(crate::value::resource::Values(core::mem::take(
+        &mut program.constants,
+    )));
 }
 
 /// Called only inside the source-owning admission producer, before Unit escapes.
@@ -585,7 +587,9 @@ pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
             Forest::drain(to);
         }
         mir::Rvalue::Pack { tag, .. } => Forest::drain(tag),
-        mir::Rvalue::Convert { predicate, .. } => crate::value::resource::Predicates::drain(predicate),
+        mir::Rvalue::Convert { predicate, .. } => {
+            crate::value::resource::Predicates::drain(predicate)
+        }
         mir::Rvalue::Use(_)
         | mir::Rvalue::Admit { .. }
         | mir::Rvalue::Construct { .. }
@@ -600,7 +604,9 @@ pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
 }
 pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
     match terminator {
-        mir::Terminator::Test { predicate, .. } => crate::value::resource::Predicates::drain(predicate),
+        mir::Terminator::Test { predicate, .. } => {
+            crate::value::resource::Predicates::drain(predicate)
+        }
         mir::Terminator::Call {
             callee, meanings, ..
         } => {
@@ -633,7 +639,10 @@ pub(super) fn drain_records(records: &mut [crate::admission::BodyRecord]) {
 #[cfg(test)]
 mod prepared_constant_tests {
     use super::*;
-    use crate::{admission::RunLimits, value::{Packed, Value}};
+    use crate::{
+        admission::RunLimits,
+        value::{Packed, Value},
+    };
     use alloc::vec;
 
     #[test]
@@ -692,19 +701,40 @@ mod prepared_constant_tests {
 
     #[test]
     fn wide_constant_enqueue_refuses_work_before_extending_children() {
-        let constant = crate::admission::producer::Constants(vec![ir::Constant::Tuple(vec![ir::Constant::Unit; 20_000])]);
-        let meter = Rc::new(RunMeter::new(RunLimits { work: 2, ..RunLimits::default() }));
-        assert!(matches!(super::super::constant_value(&constant.0[0], Some(&meter)), Err(RunBound::Work)));
-        assert_eq!(meter.charges().edges, 2, "only root scratch/read admitted before wide enqueue");
+        let constant =
+            crate::admission::producer::Constants(vec![ir::Constant::Tuple(
+                vec![ir::Constant::Unit; 20_000],
+            )]);
+        let meter = Rc::new(RunMeter::new(RunLimits {
+            work: 2,
+            ..RunLimits::default()
+        }));
+        assert!(matches!(
+            super::super::constant_value(&constant.0[0], Some(&meter)),
+            Err(RunBound::Work)
+        ));
+        assert_eq!(
+            meter.charges().edges,
+            2,
+            "only root scratch/read admitted before wide enqueue"
+        );
     }
 
     #[test]
-    fn dedup_retains_root_float_bits_nested_equality_first_match_and_packed_policy() {
+    fn dedup_retains_root_float_bits_nested_equality_first_match_and_packed_policy(
+    ) {
         let module = crate::parse::parse(crate::lex::lex("()")).unwrap();
-        let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
+        let unit = crate::check::check(
+            &module,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
         let tables = unit.tables();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let stored = super::super::stored(&tables, false, Some(&meter)).unwrap();
+        let stored =
+            super::super::stored(&tables, false, Some(&meter)).unwrap();
         let mut lowering = Lowering::new(&tables, stored, Some(meter)).unwrap();
         let positive = lowering.constant(Value::F64(0.0)).unwrap();
         let negative = lowering.constant(Value::F64(-0.0)).unwrap();
@@ -714,26 +744,68 @@ mod prepared_constant_tests {
         let first = lowering.constant(tuple(0.0)).unwrap();
         assert_eq!(lowering.constant(tuple(-0.0)).unwrap(), first);
         assert_eq!(lowering.constant(tuple(0.0)).unwrap(), first);
-        let packed = || Value::Packed(Rc::new(Packed::from_data(ir::Type::Unit, ir::Type::Unit, &Value::Int(7)).unwrap()));
+        let packed = || {
+            Value::Packed(Rc::new(
+                Packed::from_data(
+                    ir::Type::Unit,
+                    ir::Type::Unit,
+                    &Value::Int(7),
+                )
+                .unwrap(),
+            ))
+        };
         let first = lowering.constant(packed()).unwrap();
         assert_ne!(lowering.constant(packed()).unwrap(), first);
-        let first = lowering.constant(Value::Tuple(Rc::new(vec![packed()]))).unwrap();
-        assert_ne!(lowering.constant(Value::Tuple(Rc::new(vec![packed()]))).unwrap(), first);
+        let first = lowering
+            .constant(Value::Tuple(Rc::new(vec![packed()])))
+            .unwrap();
+        assert_ne!(
+            lowering
+                .constant(Value::Tuple(Rc::new(vec![packed()])))
+                .unwrap(),
+            first
+        );
     }
 
     #[test]
     fn shared_packed_constructor_rejects_a_genuine_issued_resource() {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub type resource Handle\npub value: Handle").unwrap();
-        let module = crate::parse::parse(crate::lex::lex("host.value")).unwrap();
-        let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
-        let resource = crate::value::resource::ResourceType::registered(&unit.tables(), "host", "Handle").unwrap();
-        let value = crate::value::resource::ResourceDomain::new().issue(&resource, Rc::from(&b"issued"[..]));
+        declarations
+            .module("host", "pub type resource Handle\npub value: Handle")
+            .unwrap();
+        let module =
+            crate::parse::parse(crate::lex::lex("host.value")).unwrap();
+        let unit = crate::check::check(
+            &module,
+            &declarations,
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let resource = crate::value::resource::ResourceType::registered(
+            &unit.tables(),
+            "host",
+            "Handle",
+        )
+        .unwrap();
+        let value = crate::value::resource::ResourceDomain::new()
+            .issue(&resource, Rc::from(&b"issued"[..]));
         let source = Rc::new(crate::value::Meaning::new(ir::Type::Unit));
         let target = Rc::new(crate::value::Meaning::new(ir::Type::Unit));
-        assert!(Packed::data_roots(Rc::clone(&source), Rc::clone(&target), &value).is_none());
+        assert!(Packed::data_roots(
+            Rc::clone(&source),
+            Rc::clone(&target),
+            &value
+        )
+        .is_none());
         let meter = RunMeter::new(RunLimits::default());
-        let result = Packed::data_roots_with(source, target, &value, |value| crate::value::resource::bounded_data_only(value, &mut |_, amount| meter.work(amount), false));
+        let result = Packed::data_roots_with(source, target, &value, |value| {
+            crate::value::resource::bounded_data_only(
+                value,
+                &mut |_, amount| meter.work(amount),
+                false,
+            )
+        });
         assert!(result.unwrap().is_none());
         assert!(meter.charges().work > 0);
     }

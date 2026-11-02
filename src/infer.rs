@@ -1826,42 +1826,42 @@ impl Infer<'_> {
         let documentation = self.documentation();
         let subst = &self.state.subst;
         let mut typed = decisions;
-typed.documentation = documentation;
-typed.dispatch = dispatch;
-typed.shapes = shapes;
-typed.declared = self.file_cache.used();
-typed.constructors = self.file_cache.used_constructors();
-typed.main = Some(subst.apply(&main));
-typed.rebuilds = core::mem::take(&mut self.state.rebuilds);
-typed.modes = core::mem::take(&mut self.state.modes);
-typed.warnings = core::mem::take(&mut self.state.warnings);
-typed.expressions = self
-                .state
-                .types
-                .iter()
-                .map(|ty| ty.as_ref().map(|ty| subst.apply(ty)))
-                .collect();
-typed.bindings = self
-                .state
-                .bindings
-                .iter()
-                .map(|scheme| scheme.as_ref().map(|s| bind::applied(s, subst)))
-                .collect();
-typed.unsolved = unsolved;
-typed.supplied = core::mem::take(&mut self.state.supplied);
-typed.checks = core::mem::take(&mut self.state.checks)
-                .into_iter()
-                .map(|mut check| {
-                    check.target = check.target.map(|ty| subst.apply(&ty));
-                    check
-                })
-                .collect();
-typed.known = Vec::new();
-typed.facts = Vec::new();
-typed.frozen = frozen;
-typed.weak = weak;
-typed.session_variables = session_variables;
-typed.weak_before = self.weak;
+        typed.documentation = documentation;
+        typed.dispatch = dispatch;
+        typed.shapes = shapes;
+        typed.declared = self.file_cache.used();
+        typed.constructors = self.file_cache.used_constructors();
+        typed.main = Some(subst.apply(&main));
+        typed.rebuilds = core::mem::take(&mut self.state.rebuilds);
+        typed.modes = core::mem::take(&mut self.state.modes);
+        typed.warnings = core::mem::take(&mut self.state.warnings);
+        typed.expressions = self
+            .state
+            .types
+            .iter()
+            .map(|ty| ty.as_ref().map(|ty| subst.apply(ty)))
+            .collect();
+        typed.bindings = self
+            .state
+            .bindings
+            .iter()
+            .map(|scheme| scheme.as_ref().map(|s| bind::applied(s, subst)))
+            .collect();
+        typed.unsolved = unsolved;
+        typed.supplied = core::mem::take(&mut self.state.supplied);
+        typed.checks = core::mem::take(&mut self.state.checks)
+            .into_iter()
+            .map(|mut check| {
+                check.target = check.target.map(|ty| subst.apply(&ty));
+                check
+            })
+            .collect();
+        typed.known = Vec::new();
+        typed.facts = Vec::new();
+        typed.frozen = frozen;
+        typed.weak = weak;
+        typed.session_variables = session_variables;
+        typed.weak_before = self.weak;
         let entries: Vec<_> = self
             .state
             .entries
@@ -2330,19 +2330,19 @@ impl State {
         for binding in bound.values_mut() {
             record::apply_bound_preserving(binding, subst, &pending);
         }
-{
-let mut typed = Typed::default();
-typed.host_uses = self
+        {
+            let mut typed = Typed::default();
+            typed.host_uses = self
                 .host_uses
                 .iter()
                 .map(|(site, usage)| (*site, usage.applied(subst)))
                 .collect();
-typed.member_contract_reads = self.member_contract_reads.clone();
-typed.member_contracts = self.applied_member_contracts();
-typed.constructor_fields = self.constructor_fields.clone();
-typed.derived_defaults = self.applied_derived_defaults(&pending);
-typed.body_parameters = self.body_parameters.clone();
-typed.tests = self
+            typed.member_contract_reads = self.member_contract_reads.clone();
+            typed.member_contracts = self.applied_member_contracts();
+            typed.constructor_fields = self.constructor_fields.clone();
+            typed.derived_defaults = self.applied_derived_defaults(&pending);
+            typed.body_parameters = self.body_parameters.clone();
+            typed.tests = self
                 .tests
                 .iter()
                 .map(|test| crate::typed::Test {
@@ -2350,7 +2350,7 @@ typed.tests = self
                     ..test.clone()
                 })
                 .collect();
-typed.default_instances = self
+            typed.default_instances = self
                 .default_instances
                 .iter()
                 .map(|(site, instance)| {
@@ -2362,48 +2362,48 @@ typed.default_instances = self
                     )
                 })
                 .collect();
-typed.rebuild_types = self
+            typed.rebuild_types = self
                 .rebuild_types
                 .iter()
                 .map(|(site, ty)| (*site, subst.apply(ty)))
                 .collect();
-typed.accesses = self.applied_access_decisions(&pending);
-typed.roots = self
+            typed.accesses = self.applied_access_decisions(&pending);
+            typed.roots = self
                 .roots
                 .iter()
                 .map(|(site, saved)| (*site, saved.root.applied(subst)))
                 .collect();
-typed.schemes = self
+            typed.schemes = self
                 .locals
                 .iter()
                 .map(|(site, local)| {
                     (*site, bind::applied(&local.scheme, subst))
                 })
                 .collect();
-typed.bound = bound;
-typed.pattern_types = self
+            typed.bound = bound;
+            typed.pattern_types = self
                 .pattern_types
                 .iter()
                 .map(|(i, t)| (*i, subst.apply(t)))
                 .collect();
-typed.meaning_arguments = self
+            typed.meaning_arguments = self
                 .meaning_arguments
                 .iter()
                 .map(|(s, ts)| {
                     (*s, ts.iter().map(|t| subst.apply(t)).collect())
                 })
                 .collect();
-typed.conversions = self
+            typed.conversions = self
                 .conversions
                 .iter()
                 .map(|(site, conversion)| (*site, conversion.applied(subst)))
                 .collect();
-typed.pattern_equals = self
+            typed.pattern_equals = self
                 .pattern_equals
                 .iter()
                 .map(|(id, comparison)| (*id, comparison.applied(subst)))
                 .collect();
-typed.selected = self
+            typed.selected = self
                 .selected
                 .iter()
                 .map(|(site, selected)| {
@@ -2411,13 +2411,13 @@ typed.selected = self
                     (*site, selected)
                 })
                 .collect();
-typed.callee_types = self
+            typed.callee_types = self
                 .callee_types
                 .iter()
                 .map(|(s, t)| (*s, subst.apply(t)))
                 .collect();
-typed
-}
+            typed
+        }
     }
 }
 

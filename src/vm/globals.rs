@@ -8,7 +8,9 @@ fn operands(
     visit: &mut impl FnMut(&Operand) -> Result<Option<usize>, Reason>,
 ) -> Result<Option<usize>, Reason> {
     for operand in operands {
-        if let Some(global) = visit(operand)? { return Ok(Some(global)); }
+        if let Some(global) = visit(operand)? {
+            return Ok(Some(global));
+        }
     }
     Ok(None)
 }
@@ -30,7 +32,9 @@ fn rvalue(
         Rvalue::Construct { fields: parts, .. }
         | Rvalue::Tuple(parts)
         | Rvalue::Array(parts)
-        | Rvalue::Closure { captures: parts, .. }
+        | Rvalue::Closure {
+            captures: parts, ..
+        }
         | Rvalue::Native { args: parts, .. } => operands(parts, visit),
     }
 }
@@ -55,17 +59,26 @@ pub(super) fn in_terminator(
     visit: &mut impl FnMut(&Operand) -> Result<Option<usize>, Reason>,
 ) -> Result<Option<usize>, Reason> {
     match terminator {
-        Terminator::Switch { value, .. } | Terminator::Test { value, .. } => visit(value),
+        Terminator::Switch { value, .. } | Terminator::Test { value, .. } => {
+            visit(value)
+        }
         Terminator::Call { callee, args, .. } => {
             match callee {
                 Callee::Value(value)
-                | Callee::Dispatch { witness: Witness::Value(value), .. } => {
-                    if let Some(global) = visit(value)? { return Ok(Some(global)); }
+                | Callee::Dispatch {
+                    witness: Witness::Value(value),
+                    ..
+                } => {
+                    if let Some(global) = visit(value)? {
+                        return Ok(Some(global));
+                    }
                 }
                 _ => (),
             }
             operands(args, visit)
         }
-        Terminator::Goto(_) | Terminator::Return | Terminator::Unreachable => Ok(None),
+        Terminator::Goto(_) | Terminator::Return | Terminator::Unreachable => {
+            Ok(None)
+        }
     }
 }

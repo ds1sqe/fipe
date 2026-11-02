@@ -75,7 +75,9 @@ pub struct SourceContract {
 }
 
 impl Drop for SourceContract {
-    fn drop(&mut self) { crate::typed::drain_contract(self); }
+    fn drop(&mut self) {
+        crate::typed::drain_contract(self);
+    }
 }
 
 /// An actual selected use; its types belong to the caller, not source binders.
@@ -306,9 +308,14 @@ impl Requirements {
         if let Some(copier) = copier {
             copier.meter.nodes(1)?;
             copier.meter.edges(2)?;
-            copier.meter.work(u64::try_from(self.sources.len()).map_err(|_| RunBound::Work)?)?;
+            copier.meter.work(
+                u64::try_from(self.sources.len())
+                    .map_err(|_| RunBound::Work)?,
+            )?;
         }
-        let source = self.sources.iter()
+        let source = self
+            .sources
+            .iter()
             .position(|source| Rc::ptr_eq(source, &usage.source))
             .unwrap_or_else(|| {
                 self.sources.push(Rc::clone(&usage.source));
@@ -317,12 +324,18 @@ impl Requirements {
         let result = self.uses.len();
         let copied = if let Some(copier) = copier {
             let origin = copier.origin(origin)?;
-            let mut lowered = crate::value::resource::Forest(copier.types(meanings)?);
-            let mut callable = crate::vm::admission::copy_type(callable, Rc::clone(&copier.meter))?;
+            let mut lowered =
+                crate::value::resource::Forest(copier.types(meanings)?);
+            let mut callable = crate::vm::admission::copy_type(
+                callable,
+                Rc::clone(&copier.meter),
+            )?;
             // Move the source roots only after every fallible IR copy succeeds.
             let usage = copier.contract_use(usage)?;
             Use {
-                source, origin, site,
+                source,
+                origin,
+                site,
                 callable: usage.callable,
                 meanings: usage.meanings,
                 receiver: usage.receiver,
@@ -331,7 +344,9 @@ impl Requirements {
             }
         } else {
             Use {
-                source, origin: origin.clone(), site,
+                source,
+                origin: origin.clone(),
+                site,
                 callable: usage.callable.clone(),
                 meanings: usage.meanings.clone(),
                 receiver: usage.receiver.clone(),
@@ -347,15 +362,22 @@ impl Requirements {
         bodies: &[Vec<BodyRecord>],
         meter: Option<&Rc<RunMeter>>,
     ) -> Result<Self, RunBound> {
-        let copier = meter.map(|meter| producer::Copier { meter: Rc::clone(meter) });
+        let copier = meter.map(|meter| producer::Copier {
+            meter: Rc::clone(meter),
+        });
         if let Some(meter) = meter {
             meter.nodes(1)?;
             meter.edges(bodies.len())?;
             meter.edges(bodies.len())?;
             meter.edges(tables.host_checked.len())?;
             meter.nodes(tables.host_checked.len())?;
-            for count in [bodies.len(), tables.host_checked.len(), tables.host_rows.len()] {
-                meter.work(u64::try_from(count).map_err(|_| RunBound::Work)?)?;
+            for count in [
+                bodies.len(),
+                tables.host_checked.len(),
+                tables.host_rows.len(),
+            ] {
+                meter
+                    .work(u64::try_from(count).map_err(|_| RunBound::Work)?)?;
             }
         }
         let mut result = Self::new();
@@ -376,7 +398,10 @@ impl Requirements {
         for (body_index, body) in bodies.iter().enumerate() {
             for record in body {
                 if let Some(meter) = meter {
-                    meter.work(u64::try_from(indexes.len()).map_err(|_| RunBound::Work)?)?;
+                    meter.work(
+                        u64::try_from(indexes.len())
+                            .map_err(|_| RunBound::Work)?,
+                    )?;
                     meter.nodes(1)?;
                     meter.edges(2)?;
                 }
@@ -387,21 +412,37 @@ impl Requirements {
                     let known = match reference {
                         BodyUse::Node(index) => {
                             let usage = &tables.host_uses[index];
-                            result.add(&usage.usage, &usage.origin, usage.site,
-                                &usage.callable, &usage.meanings, copier.as_ref())?
+                            result.add(
+                                &usage.usage,
+                                &usage.origin,
+                                usage.site,
+                                &usage.callable,
+                                &usage.meanings,
+                                copier.as_ref(),
+                            )?
                         }
                         BodyUse::Row(index) => {
                             let row = &tables.host_rows[index];
-                            result.add(&row.usage, &row.usage.source.member.origin,
-                                UseSite::Callee(row.usage.source.member.declaration),
-                                &row.callable, &row.meanings, copier.as_ref())?
+                            result.add(
+                                &row.usage,
+                                &row.usage.source.member.origin,
+                                UseSite::Callee(
+                                    row.usage.source.member.declaration,
+                                ),
+                                &row.callable,
+                                &row.meanings,
+                                copier.as_ref(),
+                            )?
                         }
                     };
                     indexes.insert(reference, known);
                     known
                 };
                 if let Some(meter) = meter {
-                    meter.work(u64::try_from(result.bodies[body_index].len()).map_err(|_| RunBound::Work)?)?;
+                    meter.work(
+                        u64::try_from(result.bodies[body_index].len())
+                            .map_err(|_| RunBound::Work)?,
+                    )?;
                 }
                 let operation = match &copier {
                     Some(copier) => copier.operation(&record.operation)?,
@@ -410,28 +451,51 @@ impl Requirements {
                 if !result.bodies[body_index].contains(&known) {
                     result.bodies[body_index].push(known);
                 }
-                result.operations[body_index].push(BodyOperation { usage: known, operation });
+                result.operations[body_index].push(BodyOperation {
+                    usage: known,
+                    operation,
+                });
             }
         }
         for (index, row) in tables.host_rows.iter().enumerate() {
             if let Some(meter) = meter {
-                meter.work(u64::try_from(indexes.len()).map_err(|_| RunBound::Work)?)?;
+                meter.work(
+                    u64::try_from(indexes.len()).map_err(|_| RunBound::Work)?,
+                )?;
             }
-            let Some(&usage) = indexes.get(&BodyUse::Row(index)) else { continue; };
-            let Some(identity) = tables.dispatch.get(row.dispatch).and_then(|dispatch| dispatch.rows.get(row.row)) else { continue; };
+            let Some(&usage) = indexes.get(&BodyUse::Row(index)) else {
+                continue;
+            };
+            let Some(identity) = tables
+                .dispatch
+                .get(row.dispatch)
+                .and_then(|dispatch| dispatch.rows.get(row.row))
+            else {
+                continue;
+            };
             if let Some(meter) = meter {
                 meter.nodes(1)?;
                 meter.edges(2)?;
-                meter.work(u64::try_from(result.row_identities.len()).map_err(|_| RunBound::Work)?)?;
+                meter.work(
+                    u64::try_from(result.row_identities.len())
+                        .map_err(|_| RunBound::Work)?,
+                )?;
             }
             let identity = match &copier {
                 Some(copier) => copier.row(identity)?,
                 None => identity.clone(),
             };
-            if let Some(mut replaced) = result.row_identities.insert((row.dispatch, row.row), identity) {
+            if let Some(mut replaced) = result
+                .row_identities
+                .insert((row.dispatch, row.row), identity)
+            {
                 producer::drain_row(&mut replaced);
             }
-            result.rows.push(Row { dispatch: row.dispatch, row: row.row, usage });
+            result.rows.push(Row {
+                dispatch: row.dispatch,
+                row: row.row,
+                usage,
+            });
         }
         Ok(result)
     }

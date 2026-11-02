@@ -38,8 +38,12 @@ impl Drop for BodyFrame {
         drop(crate::value::resource::Forest(core::mem::take(
             &mut self.meanings,
         )));
-        drop(crate::value::resource::Values(core::mem::take(&mut self.locals)));
-        drop(crate::value::resource::Values(core::mem::take(&mut self.captures)));
+        drop(crate::value::resource::Values(core::mem::take(
+            &mut self.locals,
+        )));
+        drop(crate::value::resource::Values(core::mem::take(
+            &mut self.captures,
+        )));
     }
 }
 
@@ -58,12 +62,28 @@ pub struct NativeFrame {
 
 impl BodyFrame {
     /// Reserve the frame vector slot and local initialization before caller mutation.
-    pub(super) fn reserve(program: &mir::Program, body: usize, work: &super::resource::Work) -> Result<(), crate::value::Reason> {
+    pub(super) fn reserve(
+        program: &mir::Program,
+        body: usize,
+        work: &super::resource::Work,
+    ) -> Result<(), crate::value::Reason> {
         let shape = &program.bodies[body];
         work.nodes(1)?;
-        work.edges(shape.locals.len().checked_add(1).ok_or(crate::value::Reason::Budget)?)?;
-        work.proof(u64::try_from(shape.locals.len()).map_err(|_| crate::value::Reason::Budget)?)?;
-        work.proof(u64::try_from(shape.arity).map_err(|_| crate::value::Reason::Budget)?)
+        work.edges(
+            shape
+                .locals
+                .len()
+                .checked_add(1)
+                .ok_or(crate::value::Reason::Budget)?,
+        )?;
+        work.proof(
+            u64::try_from(shape.locals.len())
+                .map_err(|_| crate::value::Reason::Budget)?,
+        )?;
+        work.proof(
+            u64::try_from(shape.arity)
+                .map_err(|_| crate::value::Reason::Budget)?,
+        )
     }
 
     /// A frame entering `body` with its spots filled by `args`.

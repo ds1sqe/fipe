@@ -58,7 +58,12 @@ impl Machine {
         let fault = |reason| Self::fault(program, node, reason);
         match callee {
             Callee::Body(body) => {
-                BodyFrame::reserve(program, *body, &self.resource_work().independent()).map_err(fault)?;
+                BodyFrame::reserve(
+                    program,
+                    *body,
+                    &self.resource_work().independent(),
+                )
+                .map_err(fault)?;
                 let frame = BodyFrame::new(
                     program,
                     *body,
@@ -867,8 +872,18 @@ impl Machine {
         let work = self.resource_work().independent();
         BodyFrame::reserve(program, closure.body, &work)
             .map_err(|reason| Self::fault(program, node, reason))?;
-        for count in [args.len() - remaining, closure.filled.len(), arity, closure.captures.len()] {
-            work.edges(count).and_then(|()| work.proof(u64::try_from(count).map_err(|_| Reason::Budget)?))
+        for count in [
+            args.len() - remaining,
+            closure.filled.len(),
+            arity,
+            closure.captures.len(),
+        ] {
+            work.edges(count)
+                .and_then(|()| {
+                    work.proof(
+                        u64::try_from(count).map_err(|_| Reason::Budget)?,
+                    )
+                })
                 .map_err(|reason| Self::fault(program, node, reason))?;
         }
         let rest = args.split_off(remaining);
@@ -925,7 +940,13 @@ impl Machine {
             })
             .map_err(|reason| Self::fault(program, node, reason))?;
         if !guarded.is_empty() {
-            work.edges(spots.len()).and_then(|()| work.proof(u64::try_from(spots.len()).map_err(|_| Reason::Budget)?))
+            work.edges(spots.len())
+                .and_then(|()| {
+                    work.proof(
+                        u64::try_from(spots.len())
+                            .map_err(|_| Reason::Budget)?,
+                    )
+                })
                 .map_err(|reason| Self::fault(program, node, reason))?;
         }
         let pending = (!guarded.is_empty())

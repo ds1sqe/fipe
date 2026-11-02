@@ -12,8 +12,11 @@ use core::{cell::RefCell, fmt};
 pub(crate) struct Values(pub(crate) Vec<Value>);
 impl Values {
     fn append(&mut self, mut values: Vec<Value>) {
-        if self.0.is_empty() { self.0 = values; }
-        else { self.0.append(&mut values); }
+        if self.0.is_empty() {
+            self.0 = values;
+        } else {
+            self.0.append(&mut values);
+        }
     }
 }
 impl Drop for Values {
@@ -21,10 +24,14 @@ impl Drop for Values {
         while let Some(value) = self.0.pop() {
             match value {
                 Value::Seq(values) | Value::Tuple(values) => {
-                    if let Ok(values) = Rc::try_unwrap(values) { self.append(values); }
+                    if let Ok(values) = Rc::try_unwrap(values) {
+                        self.append(values);
+                    }
                 }
                 Value::Record(record) => {
-                    if let Ok(record) = Rc::try_unwrap(record) { self.append(record.fields); }
+                    if let Ok(record) = Rc::try_unwrap(record) {
+                        self.append(record.fields);
+                    }
                 }
                 Value::Function(closure) => {
                     if let Ok(mut closure) = Rc::try_unwrap(closure) {
@@ -35,11 +42,20 @@ impl Drop for Values {
                 }
                 Value::Packed(packed) => {
                     if let Ok(mut packed) = Rc::try_unwrap(packed) {
-                        self.0.push(core::mem::replace(&mut packed.value, Value::Unit));
+                        self.0.push(core::mem::replace(
+                            &mut packed.value,
+                            Value::Unit,
+                        ));
                     }
                 }
-                Value::Unit | Value::Resource(_) | Value::Int(_) | Value::Big(_)
-                | Value::F32(_) | Value::F64(_) | Value::Text(_) | Value::Meaning(_) => (),
+                Value::Unit
+                | Value::Resource(_)
+                | Value::Int(_)
+                | Value::Big(_)
+                | Value::F32(_)
+                | Value::F64(_)
+                | Value::Text(_)
+                | Value::Meaning(_) => (),
             }
         }
     }
@@ -693,7 +709,10 @@ mod logical_data_tests {
 pub(crate) struct Predicates(pub(crate) Vec<crate::ir::Predicate>);
 impl Predicates {
     pub(crate) fn drain(predicate: &mut crate::ir::Predicate) {
-        drop(Self(alloc::vec![core::mem::replace(predicate, crate::ir::Predicate::All(Vec::new()))]));
+        drop(Self(alloc::vec![core::mem::replace(
+            predicate,
+            crate::ir::Predicate::All(Vec::new())
+        )]));
     }
 }
 impl fmt::Debug for Predicates {
@@ -727,33 +746,50 @@ mod value_owner_tests {
     use super::*;
     #[test]
     fn original_closure_last_rc_drop_protects_captured_and_filled_aliases() {
-        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
-            for guarded_first in [true, false] {
-                let leaf = Rc::new(alloc::vec![Value::Int(7)]);
-                let weak_leaf = Rc::downgrade(&leaf);
-                let mut value = Value::Seq(leaf);
-                let mut ty = Type::Unit;
-                for _ in 0..20_000 {
-                    value = Value::Tuple(Rc::new(alloc::vec![value]));
-                    ty = Type::Not(alloc::boxed::Box::new(ty));
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(|| {
+                for guarded_first in [true, false] {
+                    let leaf = Rc::new(alloc::vec![Value::Int(7)]);
+                    let weak_leaf = Rc::downgrade(&leaf);
+                    let mut value = Value::Seq(leaf);
+                    let mut ty = Type::Unit;
+                    for _ in 0..20_000 {
+                        value = Value::Tuple(Rc::new(alloc::vec![value]));
+                        ty = Type::Not(alloc::boxed::Box::new(ty));
+                    }
+                    let closure = Rc::new(super::super::Closure {
+                        body: 0,
+                        captures: alloc::vec![value.clone()],
+                        filled: alloc::vec![value],
+                        meanings: alloc::vec![ty],
+                        guards: Vec::new(),
+                    });
+                    let weak_closure = Rc::downgrade(&closure);
+                    let alias = Value::Function(Rc::clone(&closure));
+                    if guarded_first {
+                        drop(Values(alloc::vec![alias]));
+                        assert_eq!(closure.captures.len(), 1);
+                        assert_eq!(closure.filled.len(), 1);
+                        assert!(weak_leaf.upgrade().is_some());
+                        drop(closure); // The original ordinary final Rc owner.
+                    } else {
+                        drop(closure);
+                        assert!(
+                            weak_closure.upgrade().is_some()
+                                && weak_leaf.upgrade().is_some()
+                        );
+                        drop(Values(alloc::vec![alias]));
+                    }
+                    assert!(
+                        weak_closure.upgrade().is_none()
+                            && weak_leaf.upgrade().is_none()
+                    );
                 }
-                let closure = Rc::new(super::super::Closure { body: 0, captures: alloc::vec![value.clone()], filled: alloc::vec![value], meanings: alloc::vec![ty], guards: Vec::new() });
-                let weak_closure = Rc::downgrade(&closure);
-                let alias = Value::Function(Rc::clone(&closure));
-                if guarded_first {
-                    drop(Values(alloc::vec![alias]));
-                    assert_eq!(closure.captures.len(), 1);
-                    assert_eq!(closure.filled.len(), 1);
-                    assert!(weak_leaf.upgrade().is_some());
-                    drop(closure); // The original ordinary final Rc owner.
-                } else {
-                    drop(closure);
-                    assert!(weak_closure.upgrade().is_some() && weak_leaf.upgrade().is_some());
-                    drop(Values(alloc::vec![alias]));
-                }
-                assert!(weak_closure.upgrade().is_none() && weak_leaf.upgrade().is_none());
-            }
-        }).unwrap().join().unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

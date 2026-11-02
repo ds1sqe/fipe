@@ -28,7 +28,10 @@ impl<'a> Builder<'_, 'a> {
             if let Some(constant) = tables.prepared.get(&node) {
                 self.count(node)?;
                 let constant =
-                    self.lowering.constant(super::constant_value(constant, self.lowering.admission_meter.as_ref())?)?;
+                    self.lowering.constant(super::constant_value(
+                        constant,
+                        self.lowering.admission_meter.as_ref(),
+                    )?)?;
                 return Ok(self.place(Operand::Const(constant), dest, node)?);
             }
             let ir::Node { ty, kind, .. } = &tables.nodes[node];

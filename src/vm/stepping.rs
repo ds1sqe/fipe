@@ -181,10 +181,20 @@ impl Machine {
 
 impl Machine {
     /// Push the stage's next body as a fresh frame.
-    pub(super) fn enter_next(&mut self, program: &mir::Program) -> Result<(), Fault> {
-        let fault = |reason| Self::fault(program, program.bodies[program.main].node, reason);
+    pub(super) fn enter_next(
+        &mut self,
+        program: &mir::Program,
+    ) -> Result<(), Fault> {
+        let fault = |reason| {
+            Self::fault(program, program.bodies[program.main].node, reason)
+        };
         let (stage, body) = self.next_body(program).map_err(fault)?;
-        super::BodyFrame::reserve(program, body, &self.resource_work().independent()).map_err(fault)?;
+        super::BodyFrame::reserve(
+            program,
+            body,
+            &self.resource_work().independent(),
+        )
+        .map_err(fault)?;
         let frame = super::BodyFrame::new(
             program,
             body,

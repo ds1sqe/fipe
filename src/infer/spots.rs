@@ -1687,7 +1687,12 @@ impl Infer<'_> {
             };
         let recorded = valid.is_ok().then(|| typed.clone());
         if owner.is_none() && is_default {
-            self.adopt_checks(core::mem::take(&mut typed.checks), home, stage, !same_file);
+            self.adopt_checks(
+                core::mem::take(&mut typed.checks),
+                home,
+                stage,
+                !same_file,
+            );
         }
         let owed = inner
             .state
@@ -2732,39 +2737,39 @@ impl<'a> Infer<'a> {
         let shapes = self.record_shapes();
         let dispatch = self.record_dispatch(&shapes);
         let recorded_rebuilds = self.state.rebuilds.clone();
-let recorded_modes = self.state.modes.clone();
-let recorded_expressions = self
-                .state
-                .types
-                .iter()
-                .map(|ty| ty.as_ref().map(|ty| self.apply(ty)))
-                .collect();
-let recorded_supplied = self.state.supplied.clone();
-let recorded_checks = self
-                .state
-                .checks
-                .iter()
-                .cloned()
-                .map(|mut check| {
-                    check.target = check.target.map(|ty| self.apply(&ty));
-                    check
-                })
-                .collect();
-let recorded_frozen = self
-                .state
-                .locals
-                .iter()
-                .map(|(site, local)| (*site, local.clone()))
-                .collect();
-let mut typed = self.record_decisions();
-typed.dispatch = dispatch;
-typed.shapes = shapes;
-typed.rebuilds = recorded_rebuilds;
-typed.modes = recorded_modes;
-typed.expressions = recorded_expressions;
-typed.supplied = recorded_supplied;
-typed.checks = recorded_checks;
-typed.frozen = recorded_frozen;
+        let recorded_modes = self.state.modes.clone();
+        let recorded_expressions = self
+            .state
+            .types
+            .iter()
+            .map(|ty| ty.as_ref().map(|ty| self.apply(ty)))
+            .collect();
+        let recorded_supplied = self.state.supplied.clone();
+        let recorded_checks = self
+            .state
+            .checks
+            .iter()
+            .cloned()
+            .map(|mut check| {
+                check.target = check.target.map(|ty| self.apply(&ty));
+                check
+            })
+            .collect();
+        let recorded_frozen = self
+            .state
+            .locals
+            .iter()
+            .map(|(site, local)| (*site, local.clone()))
+            .collect();
+        let mut typed = self.record_decisions();
+        typed.dispatch = dispatch;
+        typed.shapes = shapes;
+        typed.rebuilds = recorded_rebuilds;
+        typed.modes = recorded_modes;
+        typed.expressions = recorded_expressions;
+        typed.supplied = recorded_supplied;
+        typed.checks = recorded_checks;
+        typed.frozen = recorded_frozen;
         let entries: Vec<_> = self
             .state
             .entries

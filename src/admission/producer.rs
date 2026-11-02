@@ -26,20 +26,37 @@ pub(crate) struct Copier {
     pub(crate) meter: Rc<RunMeter>,
 }
 impl Copier {
-    pub(crate) fn operation(&self, operation: &super::Operation) -> Result<super::Operation, RunBound> {
-        let super::Operation::SelectedRow { block, dispatch, row, receiver, bindings } = operation else {
+    pub(crate) fn operation(
+        &self,
+        operation: &super::Operation,
+    ) -> Result<super::Operation, RunBound> {
+        let super::Operation::SelectedRow {
+            block,
+            dispatch,
+            row,
+            receiver,
+            bindings,
+        } = operation
+        else {
             return Ok(operation.clone());
         };
         self.meter.edges(bindings.len())?;
-        let mut types = crate::vm::admission::copy_type(receiver, Rc::clone(&self.meter))?;
+        let mut types =
+            crate::vm::admission::copy_type(receiver, Rc::clone(&self.meter))?;
         for (_, ty) in bindings {
             types.0.push(self.ty(ty)?);
         }
         let receiver = types.0.remove(0);
         Ok(super::Operation::SelectedRow {
-            block: *block, dispatch: *dispatch, row: *row, receiver,
-            bindings: bindings.iter().map(|(index, _)| *index)
-                .zip(core::mem::take(&mut types.0)).collect(),
+            block: *block,
+            dispatch: *dispatch,
+            row: *row,
+            receiver,
+            bindings: bindings
+                .iter()
+                .map(|(index, _)| *index)
+                .zip(core::mem::take(&mut types.0))
+                .collect(),
         })
     }
     pub(crate) fn ty(&self, ty: &ir::Type) -> Result<ir::Type, RunBound> {
@@ -48,7 +65,10 @@ impl Copier {
             .pop()
             .expect("one copied type"))
     }
-    pub(crate) fn types(&self, types: &[ir::Type]) -> Result<Vec<ir::Type>, RunBound> {
+    pub(crate) fn types(
+        &self,
+        types: &[ir::Type],
+    ) -> Result<Vec<ir::Type>, RunBound> {
         self.meter.edges(types.len())?;
         let mut copied = Forest::default();
         for ty in types {
@@ -1158,25 +1178,55 @@ pub(crate) struct TableCopy(pub(crate) ir::Tables);
 impl Drop for TableCopy {
     fn drop(&mut self) {
         let tables = &mut self.0;
-        for field in tables.meanings.iter_mut().flat_map(|meaning| &mut meaning.constructors).flat_map(|constructor| &mut constructor.fields) {
+        for field in tables
+            .meanings
+            .iter_mut()
+            .flat_map(|meaning| &mut meaning.constructors)
+            .flat_map(|constructor| &mut constructor.fields)
+        {
             Forest::drain(&mut field.ty);
         }
-        for row in tables.dispatch.iter_mut().flat_map(|dispatch| &mut dispatch.rows) { drain_row(row); }
-        for ty in tables.definitions.iter_mut().map(|definition| &mut definition.ty)
-            .chain(tables.declarations.iter_mut().map(|declaration| &mut declaration.ty))
-            .chain(tables.slots.iter_mut().map(|slot| &mut slot.ty)) {
+        for row in tables
+            .dispatch
+            .iter_mut()
+            .flat_map(|dispatch| &mut dispatch.rows)
+        {
+            drain_row(row);
+        }
+        for ty in tables
+            .definitions
+            .iter_mut()
+            .map(|definition| &mut definition.ty)
+            .chain(
+                tables
+                    .declarations
+                    .iter_mut()
+                    .map(|declaration| &mut declaration.ty),
+            )
+            .chain(tables.slots.iter_mut().map(|slot| &mut slot.ty))
+        {
             Forest::drain(ty);
         }
-        for entry in &mut tables.entries { Predicates::drain(&mut entry.predicate); }
+        for entry in &mut tables.entries {
+            Predicates::drain(&mut entry.predicate);
+        }
         for node in &mut tables.nodes {
             Forest::drain(&mut node.ty);
-            drain_kind(core::mem::replace(&mut node.kind, ir::Kind::Declared(0)));
+            drain_kind(core::mem::replace(
+                &mut node.kind,
+                ir::Kind::Declared(0),
+            ));
         }
         for slot in &mut tables.session_meanings {
-            if let Some(ty) = slot.take() { drop(Forest(alloc::vec![ty])); }
+            if let Some(ty) = slot.take() {
+                drop(Forest(alloc::vec![ty]));
+            }
         }
         for target in &mut tables.host_targets {
-            drain_implementation(core::mem::replace(&mut target.target, ir::Implementation::Field(0)));
+            drain_implementation(core::mem::replace(
+                &mut target.target,
+                ir::Implementation::Field(0),
+            ));
         }
         for usage in &mut tables.host_uses {
             Forest::drain(&mut usage.callable);
@@ -1197,17 +1247,24 @@ impl Drop for TableCopy {
 fn drain_usage(usage: &mut super::ContractUse) {
     SourceTypes::drain(&mut usage.callable);
     drop(SourceTypes(core::mem::take(&mut usage.meanings)));
-    if let Some(ty) = usage.receiver.take() { drop(SourceTypes(alloc::vec![ty])); }
+    if let Some(ty) = usage.receiver.take() {
+        drop(SourceTypes(alloc::vec![ty]));
+    }
 }
 fn drain_implementation(target: ir::Implementation) {
     match target {
-        ir::Implementation::Definition { meanings, .. } => drop(Forest(meanings)),
+        ir::Implementation::Definition { meanings, .. } => {
+            drop(Forest(meanings))
+        }
         ir::Implementation::Derived { ty, .. } => drop(Forest(alloc::vec![ty])),
-        ir::Implementation::Field(_) | ir::Implementation::Declared(_) => ()
+        ir::Implementation::Field(_) | ir::Implementation::Declared(_) => (),
     }
 }
 pub(crate) fn drain_operation(operation: &mut super::Operation) {
-    if let super::Operation::SelectedRow { receiver, bindings, .. } = operation {
+    if let super::Operation::SelectedRow {
+        receiver, bindings, ..
+    } = operation
+    {
         Forest::drain(receiver);
         for (_, ty) in bindings.drain(..) {
             drop(Forest(alloc::vec![ty]));
@@ -1220,7 +1277,10 @@ pub(crate) fn drain_row(row: &mut ir::DispatchRow) {
     if let Some(argument) = row.argument.take() {
         drop(Forest(alloc::vec![argument]));
     }
-    drain_implementation(core::mem::replace(&mut row.target, ir::Implementation::Field(0)));
+    drain_implementation(core::mem::replace(
+        &mut row.target,
+        ir::Implementation::Field(0),
+    ));
 }
 fn drain_kind(kind: ir::Kind) {
     use ir::Kind as K;
@@ -1798,48 +1858,55 @@ impl CheckedSession {
             .transpose()
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         let prepared = (|| {
-        let copied = match self.source.admission_tables() {
-            Some(tables) => Copier {
-                meter: Rc::clone(&meter),
+            let copied = match self.source.admission_tables() {
+                Some(tables) => Copier {
+                    meter: Rc::clone(&meter),
+                }
+                .tables(&tables),
+                None => Copier {
+                    meter: Rc::clone(&meter),
+                }
+                .tables(&ir::Tables::default()),
             }
-            .tables(&tables),
-            None => Copier {
-                meter: Rc::clone(&meter),
-            }
-            .tables(&ir::Tables::default()),
-        }
-        .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        let mut copied = TableCopy(copied);
-        let state = self.owner.published.borrow();
-        let revision = state.next_revision;
-        revision
-            .checked_add(1)
-            .ok_or(super::PrepareError::RevisionExhausted)?;
-        let mut next = state.next_generation;
-        let generations = Generations::extend(
-            &copied.0,
-            state.latest.as_ref().map(|catalog| &catalog.generations),
-            &mut next,
-            &meter,
-        )
-        .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        meter
-            .work(u64::try_from(self.source.source().len()).unwrap_or(u64::MAX))
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        let catalog = Rc::new(Catalog {
-            tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))),
-            interface,
-            generations,
-            revision,
-            source: String::from(self.source.source()),
-        });
+            let mut copied = TableCopy(copied);
+            let state = self.owner.published.borrow();
+            let revision = state.next_revision;
+            revision
+                .checked_add(1)
+                .ok_or(super::PrepareError::RevisionExhausted)?;
+            let mut next = state.next_generation;
+            let generations = Generations::extend(
+                &copied.0,
+                state.latest.as_ref().map(|catalog| &catalog.generations),
+                &mut next,
+                &meter,
+            )
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+            meter
+                .work(
+                    u64::try_from(self.source.source().len())
+                        .unwrap_or(u64::MAX),
+                )
+                .map_err(|bound| super::PrepareError::LimitExceeded {
+                    bound,
+                })?;
+            let catalog = Rc::new(Catalog {
+                tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))),
+                interface,
+                generations,
+                revision,
+                source: String::from(self.source.source()),
+            });
             Ok((catalog, next))
         })();
         match prepared {
             Ok((catalog, next)) => Ok((catalog, compiled, next)),
             Err(error) => {
                 if let Some(compiled) = &mut compiled {
-                    crate::compile::admission::drain_program(&mut compiled.program);
+                    crate::compile::admission::drain_program(
+                        &mut compiled.program,
+                    );
                 }
                 Err(error)
             }
@@ -2523,61 +2590,165 @@ fn execute_metered(
     code: &Code,
     context: &CompileContext,
     limits: super::RunLimits,
-) -> (Outcome<Result<crate::value::Value, crate::vm::Fault>>, u64, Rc<RunMeter>) {
+) -> (
+    Outcome<Result<crate::value::Value, crate::vm::Fault>>,
+    u64,
+    Rc<RunMeter>,
+) {
     let meter = Rc::new(RunMeter::new(limits));
     let mut machine = crate::vm::Machine::new(None);
-    let outcome = crate::vm::admission::evaluate_prepared(&mut machine, &code.program, |machine, program, mapping| {
-        crate::vm::admission::install_shapes(machine, program, mapping, &code.shapes, context.meter())?;
-        context.install(machine, program, session.source.admission_declarations(), session.source.admission_files())?;
-        crate::vm::admission::install_meter(machine, Rc::clone(&meter));
-        Ok::<_, super::PrepareError>(())
-    }).unwrap();
+    let outcome = crate::vm::admission::evaluate_prepared(
+        &mut machine,
+        &code.program,
+        |machine, program, mapping| {
+            crate::vm::admission::install_shapes(
+                machine,
+                program,
+                mapping,
+                &code.shapes,
+                context.meter(),
+            )?;
+            context.install(
+                machine,
+                program,
+                session.source.admission_declarations(),
+                session.source.admission_files(),
+            )?;
+            crate::vm::admission::install_meter(machine, Rc::clone(&meter));
+            Ok::<_, super::PrepareError>(())
+        },
+    )
+    .unwrap();
     (outcome, machine.charged(), meter)
 }
 
 #[cfg(test)]
 mod immediate_allocation_tests {
     use super::*;
-    use crate::{admission::{Limits, ProducerLimits, RunLimits}, value::Value, vm::Machine};
+    use crate::{
+        admission::{Limits, ProducerLimits, RunLimits},
+        value::Value,
+        vm::Machine,
+    };
     #[test]
     fn genuine_leaf_show_and_concat_keep_values_fuel_and_exact_quotas() {
         let big = "9".repeat(512);
         for (source, expected) in [
             (alloc::format!("show {big}"), Value::Text(Rc::new(big))),
-            (String::from(r#"show "é\n\t\"""#), Value::Text(Rc::new(String::from("\"é\\n\\t\\\"\"")))),
-            (String::from(r#""é" ++ "雪""#), Value::Text(Rc::new(String::from("é雪")))),
-            (String::from(r#""" ++ "é""#), Value::Text(Rc::new(String::from("é")))),
-            (String::from(r#""é" ++ """#), Value::Text(Rc::new(String::from("é")))),
-            (String::from("[1, 2] ++ [3]"), Value::seq(alloc::vec![Value::Int(1), Value::Int(2), Value::Int(3)])),
-            (String::from("xs: [Integer; 0] = []\nxs ++ [3]"), Value::seq(alloc::vec![Value::Int(3)])),
-            (String::from("xs: [Integer; 0] = []\n[3] ++ xs"), Value::seq(alloc::vec![Value::Int(3)])),
+            (
+                String::from(r#"show "é\n\t\"""#),
+                Value::Text(Rc::new(String::from("\"é\\n\\t\\\"\""))),
+            ),
+            (
+                String::from(r#""é" ++ "雪""#),
+                Value::Text(Rc::new(String::from("é雪"))),
+            ),
+            (
+                String::from(r#""" ++ "é""#),
+                Value::Text(Rc::new(String::from("é"))),
+            ),
+            (
+                String::from(r#""é" ++ """#),
+                Value::Text(Rc::new(String::from("é"))),
+            ),
+            (
+                String::from("[1, 2] ++ [3]"),
+                Value::seq(alloc::vec![
+                    Value::Int(1),
+                    Value::Int(2),
+                    Value::Int(3)
+                ]),
+            ),
+            (
+                String::from("xs: [Integer; 0] = []\nxs ++ [3]"),
+                Value::seq(alloc::vec![Value::Int(3)]),
+            ),
+            (
+                String::from("xs: [Integer; 0] = []\n[3] ++ xs"),
+                Value::seq(alloc::vec![Value::Int(3)]),
+            ),
         ] {
-            let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-            let Outcome::Done(Ok(report)) = session.line(&source) else { panic!("genuine source") };
-            assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+            let mut session = CheckedSession::new(
+                crate::decl::Declarations::new(),
+                check::Options::default(),
+                Limits::default(),
+                ProducerLimits::default(),
+            )
+            .unwrap();
+            let Outcome::Done(Ok(report)) = session.line(&source) else {
+                panic!("genuine source")
+            };
+            assert!(
+                report.diagnostics().is_empty(),
+                "{:?}",
+                report.diagnostics()
+            );
             let code = &report.executable().unwrap().0;
-            let context = CompileContext::new(Rc::clone(&session.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
+            let context = CompileContext::new(
+                Rc::clone(&session.owner),
+                Rc::new(RunMeter::new(ProducerLimits::default())),
+                Limits::default(),
+            );
             let mut legacy = Machine::new(None);
-            assert!(matches!(legacy.run(&code.program), Outcome::Done(Ok(value)) if value == expected));
-            let (outcome, fuel, meter) = execute_metered(&session, code, &context, RunLimits::default());
-            assert!(matches!(outcome, Outcome::Done(Ok(value)) if value == expected));
+            assert!(
+                matches!(legacy.run(&code.program), Outcome::Done(Ok(value)) if value == expected)
+            );
+            let (outcome, fuel, meter) =
+                execute_metered(&session, code, &context, RunLimits::default());
+            assert!(
+                matches!(outcome, Outcome::Done(Ok(value)) if value == expected)
+            );
             assert_eq!(fuel, legacy.charged());
             let charges = meter.charges();
-            let exact = RunLimits { nodes: charges.nodes, edges: charges.edges, members: charges.members, work: charges.work };
-            assert!(matches!(execute_metered(&session, code, &context, exact).0, Outcome::Done(Ok(value)) if value == expected));
+            let exact = RunLimits {
+                nodes: charges.nodes,
+                edges: charges.edges,
+                members: charges.members,
+                work: charges.work,
+            };
+            assert!(
+                matches!(execute_metered(&session, code, &context, exact).0, Outcome::Done(Ok(value)) if value == expected)
+            );
             for (limits, bound) in [
                 (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
-                (RunLimits { nodes: exact.nodes - 1, ..exact }, RunBound::Nodes),
+                (
+                    RunLimits {
+                        nodes: exact.nodes - 1,
+                        ..exact
+                    },
+                    RunBound::Nodes,
+                ),
                 (RunLimits { edges: 0, ..exact }, RunBound::Edges),
-                (RunLimits { edges: exact.edges - 1, ..exact }, RunBound::Edges),
+                (
+                    RunLimits {
+                        edges: exact.edges - 1,
+                        ..exact
+                    },
+                    RunBound::Edges,
+                ),
                 (RunLimits { work: 0, ..exact }, RunBound::Work),
-                (RunLimits { work: exact.work - 1, ..exact }, RunBound::Work),
+                (
+                    RunLimits {
+                        work: exact.work - 1,
+                        ..exact
+                    },
+                    RunBound::Work,
+                ),
             ] {
-                let (outcome, _, meter) = execute_metered(&session, code, &context, limits);
-                assert!(matches!(outcome, Outcome::Done(Err(crate::vm::Fault { reason: crate::value::Reason::Budget, .. }))));
+                let (outcome, _, meter) =
+                    execute_metered(&session, code, &context, limits);
+                assert!(matches!(
+                    outcome,
+                    Outcome::Done(Err(crate::vm::Fault {
+                        reason: crate::value::Reason::Budget,
+                        ..
+                    }))
+                ));
                 assert_eq!(meter.exhausted(), Some(bound));
             }
-            assert!(matches!(execute_metered(&session, code, &context, RunLimits::default()).0, Outcome::Done(Ok(value)) if value == expected));
+            assert!(
+                matches!(execute_metered(&session, code, &context, RunLimits::default()).0, Outcome::Done(Ok(value)) if value == expected)
+            );
         }
     }
 }
@@ -2585,43 +2756,99 @@ mod immediate_allocation_tests {
 #[cfg(test)]
 mod frame_allocation_tests {
     use super::*;
-    use crate::{admission::{Limits, ProducerLimits, RunLimits}, value::Value, vm::Machine};
+    use crate::{
+        admission::{Limits, ProducerLimits, RunLimits},
+        value::Value,
+        vm::Machine,
+    };
 
     #[test]
-    fn genuine_globals_repeat_and_captured_closure_keep_values_fuel_and_exact_quotas() {
-        let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+    fn genuine_globals_repeat_and_captured_closure_keep_values_fuel_and_exact_quotas(
+    ) {
+        let mut session = CheckedSession::new(
+            crate::decl::Declarations::new(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let Outcome::Done(Ok(report)) = session.line("type Box { xs: [Maybe<Integer>; 32] }\nmake = x => { y => x + y }\nf = make 3\nk = 6\nm = k * 7\nb: Box = Box\n(b, f 4, m)") else { panic!("genuine source") };
-        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         let code = &report.executable().unwrap().0;
-        let nothing = crate::value::Prelude::new(&code.program.tables.borrow()).nothing();
+        let nothing =
+            crate::value::Prelude::new(&code.program.tables.borrow()).nothing();
         let verify = |outcome| {
-            let Outcome::Done(Ok(Value::Tuple(parts))) = outcome else { panic!("source must finish") };
+            let Outcome::Done(Ok(Value::Tuple(parts))) = outcome else {
+                panic!("source must finish")
+            };
             assert_eq!(&parts[1..], &[Value::Int(7), Value::Int(42)]);
-            let Value::Record(record) = &parts[0] else { panic!("Box") };
-            let Value::Seq(parts) = &record.fields[0] else { panic!("repeated array") };
+            let Value::Record(record) = &parts[0] else {
+                panic!("Box")
+            };
+            let Value::Seq(parts) = &record.fields[0] else {
+                panic!("repeated array")
+            };
             assert_eq!(parts.len(), 32);
             assert!(parts.iter().all(|value| *value == nothing));
         };
         let mut legacy = Machine::new(None);
         verify(legacy.run(&code.program));
-        let context = CompileContext::new(Rc::clone(&session.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
-        let execute = |limits| execute_metered(&session, code, &context, limits);
+        let context = CompileContext::new(
+            Rc::clone(&session.owner),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+            Limits::default(),
+        );
+        let execute =
+            |limits| execute_metered(&session, code, &context, limits);
         let (outcome, fuel, meter) = execute(RunLimits::default());
         verify(outcome);
         assert_eq!(fuel, legacy.charged());
         let charges = meter.charges();
-        let exact = RunLimits { nodes: charges.nodes, edges: charges.edges, members: charges.members, work: charges.work };
+        let exact = RunLimits {
+            nodes: charges.nodes,
+            edges: charges.edges,
+            members: charges.members,
+            work: charges.work,
+        };
         verify(execute(exact).0);
         for (limits, bound) in [
             (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
-            (RunLimits { nodes: exact.nodes - 1, ..exact }, RunBound::Nodes),
+            (
+                RunLimits {
+                    nodes: exact.nodes - 1,
+                    ..exact
+                },
+                RunBound::Nodes,
+            ),
             (RunLimits { edges: 0, ..exact }, RunBound::Edges),
-            (RunLimits { edges: exact.edges - 1, ..exact }, RunBound::Edges),
+            (
+                RunLimits {
+                    edges: exact.edges - 1,
+                    ..exact
+                },
+                RunBound::Edges,
+            ),
             (RunLimits { work: 0, ..exact }, RunBound::Work),
-            (RunLimits { work: exact.work - 1, ..exact }, RunBound::Work),
+            (
+                RunLimits {
+                    work: exact.work - 1,
+                    ..exact
+                },
+                RunBound::Work,
+            ),
         ] {
             let (outcome, _, meter) = execute(limits);
-            assert!(matches!(outcome, Outcome::Done(Err(crate::vm::Fault { reason: crate::value::Reason::Budget, .. }))));
+            assert!(matches!(
+                outcome,
+                Outcome::Done(Err(crate::vm::Fault {
+                    reason: crate::value::Reason::Budget,
+                    ..
+                }))
+            ));
             assert_eq!(meter.exhausted(), Some(bound));
         }
         verify(execute(RunLimits::default()).0);
@@ -2631,41 +2858,110 @@ mod frame_allocation_tests {
 #[cfg(test)]
 mod capture_quota_tests {
     use super::*;
-    use crate::{admission::{Charges, RunLimits}, embed::Outcome};
+    use crate::{
+        admission::{Charges, RunLimits},
+        embed::Outcome,
+    };
 
     #[test]
-    fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
+    fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables()
+    {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub type Probe where self.inspect: Integer\npub type resource Rd<T>\npub open: Rd<Integer>\nimpl Rd<a>: Probe { inspect: (self: Self) -> Integer }").unwrap();
-        let module = crate::parse::parse(crate::lex::lex("g: host.Probe -> Integer = x => x.inspect\ng host.open")).unwrap();
-        let unit = check::check(&module, &declarations, &[], check::Options::default()).unwrap();
+        let module = crate::parse::parse(crate::lex::lex(
+            "g: host.Probe -> Integer = x => x.inspect\ng host.open",
+        ))
+        .unwrap();
+        let unit = check::check(
+            &module,
+            &declarations,
+            &[],
+            check::Options::default(),
+        )
+        .unwrap();
         let ordinary = crate::compile::compile(&unit);
         let before = alloc::format!("{:?}", unit.tables.borrow().host_uses);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let checked = crate::compile::admission::compile(&unit, Rc::clone(&meter)).unwrap();
+        let checked =
+            crate::compile::admission::compile(&unit, Rc::clone(&meter))
+                .unwrap();
         let expected = alloc::format!("{:?}", ordinary.host_contracts);
-        assert_eq!(alloc::format!("{:?}", checked.program.host_contracts), expected);
-        assert!(!checked.program.host_contracts.as_ref().unwrap().rows().is_empty());
-        let Charges { nodes, edges, members, work } = meter.charges();
-        let exact = RunLimits { nodes, edges, members, work };
-        assert!(crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(exact))).is_ok());
+        assert_eq!(
+            alloc::format!("{:?}", checked.program.host_contracts),
+            expected
+        );
+        assert!(!checked
+            .program
+            .host_contracts
+            .as_ref()
+            .unwrap()
+            .rows()
+            .is_empty());
+        let Charges {
+            nodes,
+            edges,
+            members,
+            work,
+        } = meter.charges();
+        let exact = RunLimits {
+            nodes,
+            edges,
+            members,
+            work,
+        };
+        assert!(crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(exact))
+        )
+        .is_ok());
         for (limits, bound) in [
             (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
-            (RunLimits { nodes: nodes - 1, ..exact }, RunBound::Nodes),
+            (
+                RunLimits {
+                    nodes: nodes - 1,
+                    ..exact
+                },
+                RunBound::Nodes,
+            ),
             (RunLimits { edges: 0, ..exact }, RunBound::Edges),
-            (RunLimits { edges: edges - 1, ..exact }, RunBound::Edges),
+            (
+                RunLimits {
+                    edges: edges - 1,
+                    ..exact
+                },
+                RunBound::Edges,
+            ),
             (RunLimits { work: 0, ..exact }, RunBound::Work),
-            (RunLimits { work: work - 1, ..exact }, RunBound::Work),
+            (
+                RunLimits {
+                    work: work - 1,
+                    ..exact
+                },
+                RunBound::Work,
+            ),
         ] {
-            assert!(matches!(crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound));
-            assert_eq!(alloc::format!("{:?}", unit.tables.borrow().host_uses), before);
+            assert!(
+                matches!(crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound)
+            );
+            assert_eq!(
+                alloc::format!("{:?}", unit.tables.borrow().host_uses),
+                before
+            );
         }
-        let healthy = crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        assert_eq!(alloc::format!("{:?}", healthy.program.host_contracts), expected);
+        let healthy = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        assert_eq!(
+            alloc::format!("{:?}", healthy.program.host_contracts),
+            expected
+        );
     }
 
     #[test]
-    fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
+    fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements(
+    ) {
         let mut declarations = crate::decl::Declarations::new();
         let mut host = String::new();
         let mut source = String::from("(");
@@ -2676,25 +2972,42 @@ mod capture_quota_tests {
         source.push(')');
         declarations.module("host", &host).unwrap();
         let mut session = Session::new(declarations);
-        let Outcome::Done(first) = session.line(&source) else { panic!("source request") };
+        let Outcome::Done(first) = session.line(&source) else {
+            panic!("source request")
+        };
         assert!(first.diagnostics.is_empty(), "{:?}", first.diagnostics);
-        let Outcome::Done(pure) = session.line("42") else { panic!("source request") };
+        let Outcome::Done(pure) = session.line("42") else {
+            panic!("source request")
+        };
         assert!(pure.diagnostics.is_empty());
         let tables = pure.unit.as_ref().unwrap().tables();
         let rows = tables.host_rows.len();
         assert!(rows >= 32, "genuine source must retain unused rows");
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let empty = super::super::Requirements::capture(&tables, &[], Some(&meter)).unwrap();
+        let empty =
+            super::super::Requirements::capture(&tables, &[], Some(&meter))
+                .unwrap();
         assert!(empty.sources().is_empty() && empty.rows().is_empty());
         let work = meter.charges().work;
         assert!(work >= rows as u64);
         for limit in [0, work - 1] {
-            let meter = Rc::new(RunMeter::new(RunLimits { work: limit, ..RunLimits::default() }));
-            assert!(matches!(super::super::Requirements::capture(&tables, &[], Some(&meter)), Err(RunBound::Work)));
+            let meter = Rc::new(RunMeter::new(RunLimits {
+                work: limit,
+                ..RunLimits::default()
+            }));
+            assert!(matches!(
+                super::super::Requirements::capture(&tables, &[], Some(&meter)),
+                Err(RunBound::Work)
+            ));
             assert_eq!(tables.host_rows.len(), rows);
         }
-        let meter = Rc::new(RunMeter::new(RunLimits { work, ..RunLimits::default() }));
-        let healthy = super::super::Requirements::capture(&tables, &[], Some(&meter)).unwrap();
+        let meter = Rc::new(RunMeter::new(RunLimits {
+            work,
+            ..RunLimits::default()
+        }));
+        let healthy =
+            super::super::Requirements::capture(&tables, &[], Some(&meter))
+                .unwrap();
         assert!(healthy.sources().is_empty() && healthy.rows().is_empty());
     }
 }
@@ -3057,8 +3370,13 @@ mod accounting_tests {
             legacy.run(&code.program),
             Outcome::Done(Ok(Value::Tuple(_)))
         ));
-        let context = CompileContext::new(Rc::clone(&checked.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
-        let execute = |limits| execute_metered(&checked, code, &context, limits);
+        let context = CompileContext::new(
+            Rc::clone(&checked.owner),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+            Limits::default(),
+        );
+        let execute =
+            |limits| execute_metered(&checked, code, &context, limits);
         let (outcome, fuel, meter) = execute(RunLimits::default());
         assert!(matches!(outcome, Outcome::Done(Ok(Value::Tuple(_)))));
         assert_eq!(fuel, legacy.charged());

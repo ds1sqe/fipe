@@ -201,8 +201,12 @@ impl Machine {
                 meanings,
             } => {
                 let mut meanings = crate::value::resource::Forest(meanings);
-                BodyFrame::reserve(program, body, &self.resource_work().independent())
-                    .map_err(|reason| Self::fault(program, node, reason))?;
+                BodyFrame::reserve(
+                    program,
+                    body,
+                    &self.resource_work().independent(),
+                )
+                .map_err(|reason| Self::fault(program, node, reason))?;
                 let frame = BodyFrame::new(
                     program,
                     body,
