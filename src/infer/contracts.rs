@@ -207,6 +207,9 @@ impl<'a> Infer<'a> {
         source: &SourceContract,
         vars: &Vars,
     ) -> Option<Vec<Type>> {
+        if source.scheme.variables.is_empty() {
+            return Some(Vec::new());
+        }
         let cache = self.file_cache.documentation_fork();
         let mut query = self.contract_query(&cache);
         query.state.subst = crate::types::Subst::default();
