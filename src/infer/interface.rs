@@ -3981,21 +3981,45 @@ mod name_preflight_tests {
                 let mut changed = declarations.clone();
                 let module = &mut changed.modules[0].module;
                 let name = match position {
-                    "expression" => module.expressions.iter_mut().find_map(|e| match &mut e.kind {
-                        ExprKind::Name(name) => Some(name), _ => None,
-                    }).unwrap(),
-                    "pattern" => module.patterns.iter_mut().find_map(|p| match &mut p.kind {
-                        PatternKind::Name(name) => Some(name), _ => None,
-                    }).unwrap(),
-                    _ => module.types.iter_mut().find_map(|t| match &mut t.kind {
-                        TypeKind::Named {name, ..} if position == "type" => Some(name),
-                        TypeKind::Labeled {name, ..} if position == "label" => Some(name),
-                        _ => None,
-                    }).unwrap(),
+                    "expression" => module
+                        .expressions
+                        .iter_mut()
+                        .find_map(|e| match &mut e.kind {
+                            ExprKind::Name(name) => Some(name),
+                            _ => None,
+                        })
+                        .unwrap(),
+                    "pattern" => module
+                        .patterns
+                        .iter_mut()
+                        .find_map(|p| match &mut p.kind {
+                            PatternKind::Name(name) => Some(name),
+                            _ => None,
+                        })
+                        .unwrap(),
+                    _ => module
+                        .types
+                        .iter_mut()
+                        .find_map(|t| match &mut t.kind {
+                            TypeKind::Named { name, .. }
+                                if position == "type" =>
+                            {
+                                Some(name)
+                            }
+                            TypeKind::Labeled { name, .. }
+                                if position == "label" =>
+                            {
+                                Some(name)
+                            }
+                            _ => None,
+                        })
+                        .unwrap(),
                 };
                 let site = name.span;
                 name.segments.clear();
-                if empty_component { name.segments.push(String::new()); }
+                if empty_component {
+                    name.segments.push(String::new());
+                }
                 assert!(matches!(check(&changed, &[], Limits::default()),
                     Err(Error::InvalidContract {module: 1, site: actual}) if actual == site));
             }

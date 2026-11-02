@@ -1269,9 +1269,7 @@ fn coherent_supplied_member_types_use_the_real_declaration_checker() {
 
 #[test]
 fn public_names_require_components_before_shared_validation() {
-    use fipe::ast::{
-        Entry, ImplMember, ItemKind, Limit, Member,
-    };
+    use fipe::ast::{Entry, ImplMember, ItemKind, Limit, Member};
     for (source, position) in [
         ("pub f: Integer", "declaration"),
         ("type V\nimpl V: Zero {zero: Self}", "implementation"),
@@ -1287,60 +1285,58 @@ fn public_names_require_components_before_shared_validation() {
             let mut changed = d.clone();
             let module = &mut changed.modules[0].module;
             let name = module
-                    .entries
-                    .iter_mut()
-                    .find_map(|e| {
-                        let Entry::Item(item) = e else { return None };
-                        match &mut item.kind {
-                            ItemKind::Declare { name, .. }
-                                if position == "declaration" =>
+                .entries
+                .iter_mut()
+                .find_map(|e| {
+                    let Entry::Item(item) = e else { return None };
+                    match &mut item.kind {
+                        ItemKind::Declare { name, .. }
+                            if position == "declaration" =>
+                        {
+                            Some(name)
+                        }
+                        ItemKind::Impl { members, .. }
+                            if position == "implementation" =>
+                        {
+                            members.iter_mut().find_map(|m| match m {
+                                ImplMember::Named { name, .. } => Some(name),
+                                _ => None,
+                            })
+                        }
+                        ItemKind::Type { limits, .. }
+                            if position == "limit" =>
+                        {
+                            limits.iter_mut().find_map(|l| match l {
+                                Limit::Member { name, .. } => Some(name),
+                                _ => None,
+                            })
+                        }
+                        ItemKind::Type { parameters, .. }
+                            if position == "parameter" =>
+                        {
+                            parameters.first_mut().map(|p| &mut p.name)
+                        }
+                        ItemKind::Type {
+                            members: Some(members),
+                            ..
+                        } => members.iter_mut().find_map(|m| match m {
+                            Member::Field(field) if position == "field" => {
+                                Some(&mut field.name)
+                            }
+                            Member::Constructor { name, .. }
+                                if position == "constructor" =>
                             {
                                 Some(name)
                             }
-                            ItemKind::Impl { members, .. }
-                                if position == "implementation" =>
-                            {
-                                members.iter_mut().find_map(|m| match m {
-                                    ImplMember::Named { name, .. } => {
-                                        Some(name)
-                                    }
-                                    _ => None,
-                                })
-                            }
-                            ItemKind::Type { limits, .. }
-                                if position == "limit" =>
-                            {
-                                limits.iter_mut().find_map(|l| match l {
-                                    Limit::Member { name, .. } => Some(name),
-                                    _ => None,
-                                })
-                            }
-                            ItemKind::Type { parameters, .. }
-                                if position == "parameter" =>
-                            {
-                                parameters.first_mut().map(|p| &mut p.name)
-                            }
-                            ItemKind::Type {
-                                members: Some(members),
-                                ..
-                            } => members.iter_mut().find_map(|m| match m {
-                                Member::Field(field) if position == "field" => {
-                                    Some(&mut field.name)
-                                }
-                                Member::Constructor { name, .. }
-                                    if position == "constructor" =>
-                                {
-                                    Some(name)
-                                }
-                                _ => None,
-                            }),
-                            ItemKind::Use { names } if position == "alias" => {
-                                names.first_mut().and_then(|n| n.alias.as_mut())
-                            }
                             _ => None,
+                        }),
+                        ItemKind::Use { names } if position == "alias" => {
+                            names.first_mut().and_then(|n| n.alias.as_mut())
                         }
-                    })
-                    .unwrap();
+                        _ => None,
+                    }
+                })
+                .unwrap();
             let site = name.span;
             name.segments.clear();
             if empty_component {
