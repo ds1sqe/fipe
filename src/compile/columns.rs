@@ -80,8 +80,8 @@ impl<'a> Builder<'_, 'a> {
         for row in rows {
             let original = self.at(row, place)?;
             let actual = original.and_then(form);
-            if let Some(form) = actual { self.literal_form(form)?; }
-            if let Some(form) = written { self.literal_form(form)?; }
+            if let Some(form) = actual { self.literal_form(form, false)?; }
+            if let Some(form) = written { self.literal_form(form, false)?; }
             let same = original.is_some() && actual == written;
             if same || self.passes(row, place)? {
                 let mut copied = row.copied(self.lowering)?;
