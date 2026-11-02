@@ -453,15 +453,22 @@ fn based_integers_refuse_before_crossing_the_decimal_digit_cap() {
 
 #[test]
 fn quote_escapes_comments_and_unsupported_indicators_are_contextual() {
- let mut h = Harness::new();
- h.encoded("'a''b'", "\"a'b\"");
- h.encoded("\"\\x41\\u00e9\\U0001f600\"", "\"Aé😀\"");
- h.encoded("yes # comment", "\"yes\"");
- h.encoded("text: \"<<\"", "\"text\": \"<<\"");
- h.encoded("{a: [1,2,],}", "\"a\":\n  - 1\n  - 2");
- h.encoded("items:\n  - [a, {b: true}]", "\"items\":\n  -\n    - \"a\"\n    -\n      \"b\": true");
- h.text_cases("yaml.parse p input | { Ok (yaml.Text text) => text, _ => fault \"expected quoted indicator data\" }", &[("|-\n  &x *x !tag %YAML <<", "&x *x !tag %YAML <<")]);
- h.checks(&[
+    let mut h = Harness::new();
+    h.encoded("'a''b'", "\"a'b\"");
+    h.encoded("\"\\x41\\u00e9\\U0001f600\"", "\"Aé😀\"");
+    h.encoded("yes # comment", "\"yes\"");
+    h.encoded("1_0", "\"1_0\"");
+    h.encoded("2026-11-02", "\"2026-11-02\"");
+    h.encoded("1:20", "\"1:20\"");
+    h.encoded("text: \"<<\"", "\"text\": \"<<\"");
+    h.encoded("{a: [1,2,],}", "\"a\":\n  - 1\n  - 2");
+    h.encoded(
+        "items:\n  - [a, {b: true}]",
+        "\"items\":\n  -\n    - \"a\"\n    -\n      \"b\": true",
+    );
+    h.text_cases("yaml.parse p input | { Ok (yaml.Text text) => text, _ => fault \"expected quoted indicator data\" }", &[("|-\n  &x *x !tag %YAML <<", "&x *x !tag %YAML <<")]);
+    h.text_cases("yaml.parse p input | { Ok (yaml.Text text) => text, _ => fault \"expected escaped scalar\" }", &[(r#""\0\a\b\t\n\v\f\r\e\ \"\/\\\N\_\L\P""#, "\0\x07\x08\t\n\x0b\x0c\r\x1b \"/\\\u{85}\u{a0}\u{2028}\u{2029}")]);
+    h.checks(&[
   ("? [a]\n: b", "(yaml.parse p input) == (Err (yaml.ParseError yaml.UnsupportedKey 0 1 1))"),
   (".Inf", "yaml.parse p input | { Err e => e.reason == yaml.NonFinite, _ => False }"),
   ("-.INF", "yaml.parse p input | { Err e => e.reason == yaml.NonFinite, _ => False }"),
