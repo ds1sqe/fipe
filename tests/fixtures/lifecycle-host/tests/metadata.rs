@@ -564,28 +564,58 @@ fn real_scope_cancel_close_and_sibling_fault_discard_queued_metadata() {
         h.grant_cancel(true);
         let mut scope = h.scope(Limits::default()).unwrap();
         let checked = c.prepare("data.read_schema (data.request_schema (data.record \"r\")) \"counter\"").unwrap();
-        let (task, _) = scope.execute(&mut c, &mut h, &checked, None, OperationOptions::None).unwrap();
+        let (task, _) = scope
+            .execute(&mut c, &mut h, &checked, None, OperationOptions::None)
+            .unwrap();
         let mut ticket = None;
         for _ in 0..100 {
             ticket = scope.metadata_ticket(&h, &task).ok();
-            if ticket.is_some() { break; }
+            if ticket.is_some() {
+                break;
+            }
             scope.drive(&mut h).unwrap();
         }
-        let reply = scope.take_metadata_reply(&h, &task, &ticket.unwrap()).unwrap();
+        let reply = scope
+            .take_metadata_reply(&h, &task, &ticket.unwrap())
+            .unwrap();
         if action == "sibling" {
             // Keep the metadata externally taken so the failing task can win first.
             let fail = c.prepare("data.record \"missing\"").unwrap();
-            let (failed, _) = scope.execute(&mut c, &mut h, &fail, None, OperationOptions::None).unwrap();
-            for _ in 0..100 { if matches!(scope.observe(&mut h, &failed).unwrap(), ScopedProgress::Done(_)) { break; } }
+            let (failed, _) = scope
+                .execute(&mut c, &mut h, &fail, None, OperationOptions::None)
+                .unwrap();
+            for _ in 0..100 {
+                if matches!(
+                    scope.observe(&mut h, &failed).unwrap(),
+                    ScopedProgress::Done(_)
+                ) {
+                    break;
+                }
+            }
         } else {
             assert!(scope.publish_metadata(&mut h, &task, reply).is_ok());
-            if action == "cancel" { scope.cancel(&mut h).unwrap(); } else { scope.close(&mut h).unwrap(); }
-            assert_eq!(r.status().unwrap().accounting().live(Dimension::CopyBytes), 0);
+            if action == "cancel" {
+                scope.cancel(&mut h).unwrap();
+            } else {
+                scope.close(&mut h).unwrap();
+            }
+            assert_eq!(
+                r.status().unwrap().accounting().live(Dimension::CopyBytes),
+                0
+            );
             assert_eq!(r.status().unwrap().successful_reads(), 0);
             continue;
         }
-        let err = match scope.publish_metadata(&mut h, &task, reply) { Err(e) => e, Ok(_) => panic!("late sibling reply") };
+        let err = match scope.publish_metadata(&mut h, &task, reply) {
+            Err(e) => e,
+            Ok(_) => panic!("late sibling reply"),
+        };
         assert_eq!(err.error(), &MetadataError::Association);
-        drop(err);assert_eq!(r.status().unwrap().accounting().live(Dimension::CopyBytes), 0);assert_eq!(r.status().unwrap().successful_reads(), 0);
+        drop(err);
+        assert_eq!(
+            r.status().unwrap().accounting().live(Dimension::CopyBytes),
+            0
+        );
+        assert_eq!(r.status().unwrap().successful_reads(), 0);
     }
 }
