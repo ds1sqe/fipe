@@ -45,7 +45,10 @@ impl Machine {
         args: &[Value],
     ) -> Result<(), Reason> {
         let remaining = self.left();
-        if let Some(units) = size(native, args, remaining) {
+        let proof = self.admission_meter.as_ref().map(|meter| super::resource::Work::bounded(alloc::rc::Rc::clone(meter)));
+        let units = size_with(native, args, remaining, proof.as_ref());
+        if self.admission_meter.as_ref().is_some_and(|meter| meter.exhausted().is_some()) { return Err(Reason::Budget); }
+        if let Some(units) = units {
             self.pay(units)
         } else {
             self.pay(remaining)?;
@@ -85,10 +88,16 @@ fn length(value: &Value) -> Option<u64> {
 }
 
 /// Root costs zero; every queued child is an already-counted occurrence.
+#[cfg(test)]
 fn visited(value: &Value, allowance: u64) -> Option<u64> {
+    visited_with(value, allowance, None)
+}
+fn visited_with(value: &Value, allowance: u64, proof: Option<&super::resource::Work>) -> Option<u64> {
+    if let Some(proof) = proof { proof.edges(1).ok()?; }
     let mut count = 0_u64;
     let mut work: Vec<&Value> = alloc::vec![value];
     while let Some(value) = work.pop() {
+        if let Some(proof) = proof { proof.nodes(1).ok()?; proof.proof(1).ok()?; }
         let below: &[Value] = match value {
             Value::Seq(parts) | Value::Tuple(parts) => parts,
             Value::Record(record) => &record.fields,
@@ -98,13 +107,19 @@ fn visited(value: &Value, allowance: u64) -> Option<u64> {
         let children = u64::try_from(below.len()).ok()?;
         count = capped(count.checked_add(children), allowance)?;
         // A wide node is rejected before growing the worklist.
+        if let Some(proof) = proof { proof.edges(below.len()).ok()?; proof.proof(children).ok()?; }
         work.extend(below);
     }
     Some(count)
 }
 
 /// The original logical size term, or None before work exceeds its allowance.
+#[cfg(test)]
 fn size(native: Native, args: &[Value], allowance: u64) -> Option<u64> {
+    size_with(native, args, allowance, None)
+}
+fn size_with(native: Native, args: &[Value], allowance: u64, proof: Option<&super::resource::Work>) -> Option<u64> {
+    if let Some(proof) = proof { proof.nodes(args.len()).ok()?; proof.proof(u64::try_from(args.len()).ok()?).ok()?; }
     let integers = matches!(
         args,
         [Value::Int(_) | Value::Big(_), Value::Int(_) | Value::Big(_)]
@@ -119,12 +134,12 @@ fn size(native: Native, args: &[Value], allowance: u64) -> Option<u64> {
         Native::Eq | Native::Cmp => {
             return args
                 .get(1)
-                .map_or(Some(0), |value| visited(value, allowance))
+                .map_or(Some(0), |value| visited_with(value, allowance, proof))
         }
         Native::Show | Native::Default(_) => {
             return args
                 .first()
-                .map_or(Some(0), |value| visited(value, allowance))
+                .map_or(Some(0), |value| visited_with(value, allowance, proof))
         }
         Native::Map
         | Native::Fold
@@ -153,6 +168,7 @@ fn size(native: Native, args: &[Value], allowance: u64) -> Option<u64> {
             let outer =
                 capped(Some(u64::try_from(items.len()).ok()?), allowance)?;
             // Reject the outer length before inspecting any inner item.
+            if let Some(proof) = proof { proof.nodes(items.len()).ok()?; proof.proof(outer).ok()?; }
             return items.iter().try_fold(outer, |total, value| {
                 capped(total.checked_add(length(value)?), allowance)
             });
@@ -286,5 +302,37 @@ mod tests {
             Err(Reason::Budget)
         );
         assert_eq!(last.charged, u64::MAX);
+    }
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+    use crate::admission::{RunBound, RunLimits, RunMeter};
+    use alloc::rc::Rc;
+    fn shared(depth: usize) -> Value {
+        let mut value = Value::Unit;
+        for _ in 0..depth { value = Value::Tuple(Rc::new(alloc::vec![value.clone(), value])); }
+        value
+    }
+    #[test]
+    fn bounded_occurrence_prices_keep_original_fuel_and_stop_shared_dags() {
+        let value = shared(4);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let work = super::super::resource::Work::bounded_with_left(Rc::clone(&meter), Some(0));
+        assert_eq!(visited_with(&value, u64::MAX, Some(&work)), visited(&value, u64::MAX));
+        assert_eq!(work.spent(), 0);
+        let exact = meter.charges();
+        let limits = RunLimits { nodes: exact.nodes, edges: exact.edges, members: 0, work: exact.work };
+        assert_eq!(visited_with(&value, u64::MAX, Some(&super::super::resource::Work::bounded(Rc::new(RunMeter::new(limits))))), Some(30));
+        for limits in [RunLimits { nodes: exact.nodes - 1, ..RunLimits::default() }, RunLimits { edges: exact.edges - 1, ..RunLimits::default() }, RunLimits { work: exact.work - 1, ..RunLimits::default() }, RunLimits { nodes: 0, ..RunLimits::default() }] {
+            assert_eq!(visited_with(&value, u64::MAX, Some(&super::super::resource::Work::bounded(Rc::new(RunMeter::new(limits))))), None);
+        }
+        let mut machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits { nodes: 128, ..RunLimits::default() }));
+        super::super::admission::install_meter(&mut machine, Rc::clone(&meter));
+        assert_eq!(machine.pay_native(Native::Show, &[shared(48)]), Err(Reason::Budget));
+        assert_eq!(meter.exhausted(), Some(RunBound::Nodes));
+        assert_eq!(machine.charged(), 0);
     }
 }

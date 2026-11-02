@@ -324,17 +324,15 @@ impl Machine {
             ),
             ir::Implementation::Declared(declaration) => {
                 if self.admission_meter.is_some() {
-                    let work = self.resource_work();
+                    let work = self.resource_work().independent();
                     let shape = super::admission::InvocationShape::selected(
                         row,
                         &selected.bindings,
                         args.len(),
-                        &result.0[0],
+                        result.0.pop().expect("actual selected result"),
                         &tables,
                         &work,
                     );
-                    self.pay(work.spent())
-                        .map_err(|reason| Self::fault(program, node, reason))?;
                     let shape = shape
                         .map_err(|reason| Self::fault(program, node, reason))?;
                     self.native_shaped(

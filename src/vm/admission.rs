@@ -256,24 +256,11 @@ impl InvocationShape {
         row: &ir::DispatchRow,
         bindings: &[(usize, Type)],
         arity: usize,
-        result: &Type,
+        result: Type,
         tables: &ir::Tables,
         work: &super::resource::Work,
     ) -> Result<Self, crate::value::Reason> {
         use crate::value::Reason;
-        if !work.is_bounded() {
-            let mut copied = super::resource::materialize(
-                result,
-                &[],
-                &[],
-                tables,
-                work,
-                &mut Ok,
-            )?;
-            return Ok(Self::result_only(
-                copied.0.pop().expect("supplied result"),
-            ));
-        }
         work.nodes(1)?;
         let mut types = Forest::default();
         let mut callable = &row.ty;
@@ -291,15 +278,7 @@ impl InvocationShape {
             callable = result;
         }
         work.edges(1)?;
-        let mut copied = super::resource::materialize(
-            result,
-            &[],
-            &[],
-            tables,
-            work,
-            &mut Ok,
-        )?;
-        types.0.append(&mut copied.0);
+        types.0.push(result);
         work.edges(bindings.len())?;
         for (_, ty) in bindings {
             let mut copied = super::resource::materialize(
@@ -327,7 +306,7 @@ impl super::Machine {
         if self.admission_shapes.is_empty() {
             return Ok(None);
         }
-        let work = self.resource_work();
+        let work = self.resource_work().independent();
         let shape = (|| {
             let frame = self
                 .frames
@@ -446,7 +425,6 @@ impl super::Machine {
             }
             Ok(Some(InvocationShape { types, arity }))
         })();
-        self.pay(work.spent())?;
         shape
     }
 }

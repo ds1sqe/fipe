@@ -149,18 +149,21 @@ impl Machine {
         operand: Operand,
     ) -> Result<Value, Reason> {
         if let Operand::Hidden(index) = operand {
-            let work = self.resource_work();
+            let mut work = self.resource_work();
             let result = {
                 let Some(Frame::Body(frame)) = self.frames.last() else {
                     unreachable!("body frame")
                 };
                 let tables = program.tables.borrow();
-                if !tables.has_resources {
+                if !tables.has_resources && !work.is_bounded() {
                     return Ok(Value::Meaning(Rc::new(
                         crate::value::Meaning::new(
                             frame.meanings[index].clone(),
                         ),
                     )));
+                }
+                if !tables.has_resources {
+                    work = work.independent();
                 }
                 super::resource::materialize(
                     &frame.meanings[index],
@@ -195,6 +198,9 @@ impl Machine {
         program: &mir::Program,
         operands: &[Operand],
     ) -> Result<Vec<Value>, Reason> {
+        let work = self.resource_work().independent();
+        work.edges(operands.len())?;
+        work.proof(u64::try_from(operands.len()).unwrap_or(u64::MAX))?;
         operands
             .iter()
             .map(|operand| self.operand(program, *operand))

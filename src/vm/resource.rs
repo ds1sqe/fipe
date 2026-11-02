@@ -48,11 +48,19 @@ impl Work {
         crate::value::structural::show_with(value, tables, &mut |amount| {
             self.nodes(amount.nodes)?;
             self.edges(amount.edges)?;
-            self.pay(amount.work)
+            self.proof(amount.work)
         })
     }
     pub(super) fn is_bounded(&self) -> bool {
         self.admission.is_some()
+    }
+    /// Proof quotas are shared, while original VM fuel remains independent.
+    pub(super) fn independent(&self) -> Self {
+        self.admission.as_ref().map_or_else(|| Self::new(None), |meter| Self::bounded(Rc::clone(meter)))
+    }
+    pub(super) fn proof(&self, units: u64) -> Result<(), Reason> {
+        if let Some(meter) = &self.admission { meter.work(units).map_err(|_| Reason::Budget)?; }
+        Ok(())
     }
     pub(super) fn nodes(&self, nodes: usize) -> Result<(), Reason> {
         if let Some(meter) = &self.admission {
@@ -634,19 +642,21 @@ impl Frozen {
         prelude: Rc<Prelude>,
         work: &Work,
     ) -> Result<Self, Reason> {
-        if !tables.has_resources && !work.is_bounded() {
+        let ordinary = work.independent();
+        let work = if tables.has_resources { work } else { &ordinary };
+        if !tables.has_resources {
             return Ok(Self {
                 root: materialize(
                     ty,
                     &[],
                     &[],
                     tables,
-                    &Work::new(None),
+                    work,
                     &mut Ok,
                 )?,
                 templates: BTreeMap::new(),
                 prelude,
-                label: super::fits::named(ty, tables),
+                label: super::fits::named_with(ty, tables, work)?,
                 direct: None,
                 ordinary: true,
                 exposes_resources: false,
@@ -1152,15 +1162,12 @@ fn scan_data_only(
                 let count =
                     usize::try_from(amount).map_err(|_| Reason::Budget)?;
                 match kind {
-                    DataCharge::Visit | DataCharge::Allocation => {
-                        work.nodes(count)?
-                    }
-                    DataCharge::Edges | DataCharge::PackedEdge => {
-                        work.edges(count)?
-                    }
-                    DataCharge::Search => {}
+                    DataCharge::Visit => { work.nodes(count)?; work.pay(amount) }
+                    DataCharge::Edges => { work.edges(count)?; work.pay(amount) }
+                    DataCharge::Allocation => { work.nodes(count)?; work.proof(amount) }
+                    DataCharge::PackedEdge => { work.edges(count)?; work.proof(amount) }
+                    DataCharge::Search => work.proof(amount),
                 }
-                work.pay(amount)
             },
             logical,
         );
@@ -1763,8 +1770,8 @@ pub(super) fn substitute_bindings(
     tables: &ir::Tables,
     work: &Work,
 ) -> Result<Type, Reason> {
-    let ordinary = Work::new(None);
-    let work = if tables.has_resources || work.is_bounded() {
+    let ordinary = work.independent();
+    let work = if tables.has_resources {
         work
     } else {
         &ordinary
@@ -1794,7 +1801,7 @@ fn copy_closure_mode(
     work: &Work,
     guarded: bool,
 ) -> Result<crate::value::Closure, Reason> {
-    let ordinary = Work::new(None);
+    let ordinary = work.independent();
     if guarded {
         work.pay(1)?;
         work.pay(u64::try_from(closure.captures.len()).unwrap_or(u64::MAX))?;
@@ -1810,7 +1817,6 @@ fn copy_closure_mode(
     for (position, ty) in closure.meanings.iter().enumerate() {
         let charged = guarded
             || tables.has_resources
-            || work.is_bounded()
             || callable == Some(position);
         let mut copied = materialize(
             ty,

@@ -257,7 +257,7 @@ impl Machine {
         let work = if budgeted {
             self.resource_work()
         } else {
-            super::resource::Work::new(None)
+            self.resource_work().independent()
         };
         let result = (|| {
             let tables = program.tables.borrow();

@@ -58,12 +58,9 @@ fn fit(
     meter: &super::resource::Work,
     mode: Mode,
 ) -> Result<bool, crate::value::Reason> {
-    use super::resource::Work;
     use crate::value::resource::Forest;
-    let ordinary = Work::new(None);
-    let paid = if meter.is_bounded()
-        || (tables.has_resources && !matches!(mode, Mode::Ordinary))
-    {
+    let ordinary = meter.independent();
+    let paid = if tables.has_resources && !matches!(mode, Mode::Ordinary) {
         meter
     } else {
         &ordinary
@@ -348,28 +345,50 @@ impl Fit<'_> {
 /// A type in the language's spelling, with an article: `an Integer`,
 /// `a Vec<String>`, `a ()`.
 pub(super) fn named(ty: &ir::Type, tables: &ir::Tables) -> String {
-    let spelled = spell(ty, tables);
-    let vowel = spelled
-        .chars()
-        .next()
-        .is_some_and(|first| "AEIOUaeiou".contains(first));
-    format!("{} {spelled}", if vowel { "an" } else { "a" })
+    named_with(ty, tables, &super::resource::Work::new(None)).expect("ordinary type spelling")
+}
+pub(super) fn named_with(ty: &ir::Type, tables: &ir::Tables, work: &super::resource::Work) -> Result<String, crate::value::Reason> {
+    let spelled = spell_with(ty, tables, work)?;
+    let vowel = spelled.chars().next().is_some_and(|first| "AEIOUaeiou".contains(first));
+    let bytes = spelled.len().checked_add(3).ok_or(crate::value::Reason::Budget)?;
+    work.edges(bytes)?;
+    work.proof(u64::try_from(bytes).unwrap_or(u64::MAX))?;
+    Ok(format!("{} {spelled}", if vowel { "an" } else { "a" }))
 }
 
+#[cfg(test)]
 fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
+    spell_with(ty, tables, &super::resource::Work::new(None)).expect("ordinary type spelling")
+}
+fn spell_with(ty: &ir::Type, tables: &ir::Tables, work: &super::resource::Work) -> Result<String, crate::value::Reason> {
+    use crate::value::Reason;
     enum Job<'a> {
         Read(&'a ir::Type, bool),
         Text(&'a str),
     }
     let mut out = String::new();
+    work.edges(1)?;
     let mut jobs = vec![Job::Read(ty, false)];
     while let Some(job) = jobs.pop() {
+        work.proof(1)?;
         let Job::Read(ty, grouped) = job else {
             if let Job::Text(text) = job {
                 out.push_str(text);
             }
             continue;
         };
+        work.nodes(1)?;
+        // Static punctuation fits within sixteen bytes per type node.
+        work.edges(16)?;
+        work.proof(16)?;
+        let pending = match ty {
+            ir::Type::Meaning { arguments, .. } | ir::Type::Tuple(arguments) | ir::Type::Packed(arguments) | ir::Type::All(arguments) | ir::Type::Sum(arguments) => arguments.len().checked_mul(2).and_then(|n| n.checked_add(3)).ok_or(Reason::Budget)?,
+            ir::Type::Function { .. } | ir::Type::Array { .. } => 5,
+            ir::Type::Not(_) | ir::Type::Session(_) => 2,
+            ir::Type::Unit | ir::Type::Number(_) | ir::Type::Parameter(_) => 1,
+        };
+        work.edges(pending)?;
+        work.proof(u64::try_from(pending).unwrap_or(u64::MAX))?;
         let wrap = grouped
             && matches!(
                 ty,
@@ -392,17 +411,20 @@ fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
                 _ => out.push('_'),
             },
             ir::Type::Number(n) => {
+                let bits = n.bit_length().checked_add(1).ok_or(Reason::Budget)?;
+                let bytes = bits.checked_mul(3).ok_or(Reason::Budget)?;
+                work.edges(bytes)?;
+                let steps = bits.checked_mul(bits.div_ceil(64)).and_then(|n| n.checked_add(bytes)).ok_or(Reason::Budget)?;
+                work.proof(u64::try_from(steps).unwrap_or(u64::MAX))?;
                 let _ = write!(out, "{n}");
             }
             ir::Type::Meaning { index, arguments } => {
-                out.push_str(
-                    tables
-                        .meanings
-                        .get(*index)
-                        .map_or("checked value", |meaning| {
-                            meaning.label.as_str()
-                        }),
-                );
+                let meaning = tables.meanings.get(*index);
+                if meaning.is_none() && work.is_bounded() { return Err(Reason::Host("invalid type spelling meaning".into())); }
+                let label = meaning.map_or("checked value", |meaning| meaning.label.as_str());
+                work.edges(label.len())?;
+                work.proof(u64::try_from(label.len()).unwrap_or(u64::MAX))?;
+                out.push_str(label);
                 if !arguments.is_empty() {
                     out.push('<');
                     jobs.push(Job::Text(">"));
@@ -449,7 +471,7 @@ fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -819,7 +819,7 @@ impl Machine {
         let work = if budgeted {
             self.resource_work()
         } else {
-            resource::Work::new(None)
+            self.resource_work().independent()
         };
         let copied = {
             let Some(Frame::Body(frame)) = self.frames.last() else {

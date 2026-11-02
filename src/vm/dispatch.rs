@@ -109,8 +109,8 @@ pub(super) fn select_for(
     value: Option<&Value>,
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
-    let ordinary = Work::new(None);
-    let work = if tables.has_resources || work.is_bounded() {
+    let ordinary = work.independent();
+    let work = if tables.has_resources {
         work
     } else {
         &ordinary
@@ -241,8 +241,8 @@ pub(super) fn unpack(
     work: &Work,
 ) -> Result<bool, Reason> {
     let (eq, cmp) = comparison;
-    let ordinary = Work::new(None);
-    let work = if tables.has_resources || work.is_bounded() {
+    let ordinary = work.independent();
+    let work = if tables.has_resources {
         work
     } else {
         &ordinary
@@ -415,8 +415,8 @@ pub(super) fn resource_pair(
     tables: &ir::Tables,
     work: &Work,
 ) -> Result<Option<bool>, Reason> {
-    let ordinary = Work::new(None);
-    let work = if tables.has_resources || work.is_bounded() {
+    let ordinary = work.independent();
+    let work = if tables.has_resources {
         work
     } else {
         &ordinary
