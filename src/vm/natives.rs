@@ -36,6 +36,14 @@ pub(super) struct Ctx<'a> {
     pub(super) work: &'a super::resource::Work,
 }
 
+impl Ctx<'_> {
+    pub(super) fn parameter(&self, index: usize) -> Result<Option<crate::value::resource::Forest>, Reason> {
+        if !self.work.is_bounded() { return Ok(None); }
+        let ty = self.shape.and_then(|shape| shape.parameters().get(index)).ok_or_else(|| Reason::Host("missing native argument shape".into()))?;
+        super::resource::materialize(ty, &[], &[], self.tables, &self.work.independent(), &mut Ok).map(Some)
+    }
+}
+
 /// The meaning a shared label is declared for, where the value alone
 /// cannot tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -115,7 +115,8 @@ impl Sort {
                     self.decide(ordering);
                     continue;
                 }
-                return walk(Walk::cmp(right.clone(), left.clone()));
+                let projected = match key_type(ctx) { Ok(ty) => ty, Err(reason) => return Step::Fault(reason) };
+                return walk(Walk::cmp(right.clone(), left.clone()).with_type(projected));
             }
             let from = if self.i < self.mid {
                 &mut self.i
@@ -227,7 +228,8 @@ impl Count {
                 self.answer(equal);
                 continue;
             }
-            return walk(Walk::eq(item, known.clone()));
+            let projected = match item_type(ctx) { Ok(ty) => ty, Err(reason) => return Step::Fault(reason) };
+            return walk(Walk::eq(item, known.clone()).with_type(projected));
         }
     }
 
@@ -240,4 +242,21 @@ impl Count {
             self.probe += 1;
         }
     }
+}
+
+fn key_type(ctx: &Ctx<'_>) -> Result<Option<crate::value::resource::Forest>, crate::value::Reason> {
+    if !ctx.work.is_bounded() { return Ok(None); }
+    let Some(crate::ir::Type::Function { result, .. }) = ctx.shape.and_then(|shape| shape.parameters().first()) else {
+        return Err(crate::value::Reason::Host("missing sort key result shape".into()));
+    };
+    super::resource::materialize(result, &[], &[], ctx.tables, &ctx.work.independent(), &mut Ok).map(Some)
+}
+fn item_type(ctx: &Ctx<'_>) -> Result<Option<crate::value::resource::Forest>, crate::value::Reason> {
+    if !ctx.work.is_bounded() { return Ok(None); }
+    let original = match ctx.shape.and_then(|shape| shape.parameters().first()) {
+        Some(crate::ir::Type::Array { element, .. }) => Some(element.as_ref()),
+        Some(crate::ir::Type::Meaning { index, arguments }) if Some(*index) == ctx.prelude.vec => arguments.first(),
+        _ => None,
+    }.ok_or_else(|| crate::value::Reason::Host("missing count element shape".into()))?;
+    super::resource::materialize(original, &[], &[], ctx.tables, &ctx.work.independent(), &mut Ok).map(Some)
 }

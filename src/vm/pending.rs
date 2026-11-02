@@ -502,6 +502,7 @@ impl Sum {
                     ctx.natives.members.add,
                     &acc,
                     alloc::vec![item],
+                    ctx.result,
                 );
             }
         }
@@ -552,8 +553,9 @@ pub(super) fn member_call(
     member: Option<usize>,
     receiver: &Value,
     others: Vec<Value>,
+    ty: Option<&ir::Type>,
 ) -> Step {
-    match member_invoke(ctx, member, receiver, others) {
+    match member_invoke(ctx, member, receiver, others, ty) {
         Ok(Some(invoke)) => Step::Call(invoke),
         Ok(None) => Step::Fault(Reason::Message(
             "no written member for the value".into(),
@@ -566,15 +568,17 @@ fn member_invoke(
     member: Option<usize>,
     receiver: &Value,
     mut args: Vec<Value>,
+    ty: Option<&ir::Type>,
 ) -> Result<Option<Invoke>, Reason> {
     let Some(member) = member else {
         return Ok(None);
     };
-    let Some(selected) = super::dispatch::by_tag(
+    let Some(selected) = super::dispatch::select_for(
         ctx.tables,
         ctx.prelude,
         member,
-        receiver,
+        ty,
+        Some(receiver),
         ctx.work,
     )?
     else {
@@ -637,15 +641,17 @@ pub(super) fn written_presence(
     ctx: &Ctx<'_>,
     member: Option<usize>,
     receiver: &Value,
+    ty: Option<&ir::Type>,
 ) -> Result<Option<()>, Reason> {
     let Some(member) = member else {
         return Ok(None);
     };
-    let Some(selected) = super::dispatch::by_tag(
+    let Some(selected) = super::dispatch::select_for(
         ctx.tables,
         ctx.prelude,
         member,
-        receiver,
+        ty,
+        Some(receiver),
         ctx.work,
     )?
     else {
