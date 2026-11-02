@@ -37,6 +37,19 @@ pub(super) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    pub(super) fn call_function(&self,function:Value,args:Vec<Value>,parameter:usize)->Step {
+        let mut args=crate::value::resource::Values(args);
+        let shape=if self.work.is_bounded() {
+            let result=(|| {
+                let callable=self.shape.and_then(|shape|shape.parameters().get(parameter))
+                    .ok_or_else(||Reason::Host("missing native callback shape".into()))?;
+                super::admission::InvocationShape::from_callable(callable,args.0.len(),self.tables,&self.work.independent())
+            })();
+            match result {Ok(shape)=>Some(shape),Err(reason)=>return Step::Fault(reason)}
+        } else {None};
+        Step::Call(Invoke::Function(function,core::mem::take(&mut args.0),shape))
+    }
+
     pub(super) fn parameter(
         &self,
         index: usize,

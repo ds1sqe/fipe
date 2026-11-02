@@ -409,6 +409,12 @@ impl<'l, 'a> Builder<'l, 'a> {
                 super::admission::drain_terminator(&mut terminator);
                 return Err(bound);
             }
+            if let Terminator::Call {callee,args,..}=&terminator {
+                if let Err(bound)=self.record_actual_call(callee,args,None) {
+                    super::admission::drain_terminator(&mut terminator);
+                    return Err(bound);
+                }
+            }
             let block = &mut self.blocks[self.current];
             assert!(block.terminator.is_none(), "block terminated twice");
             block.terminator = Some((terminator, node));

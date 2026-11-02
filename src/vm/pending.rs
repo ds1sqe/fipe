@@ -324,7 +324,7 @@ impl Drop for Pending {
                 let mut call = call.take();
                 while let Some(invoke) = call.take() {
                     match invoke {
-                        Invoke::Function(function, args) => {
+                        Invoke::Function(function, args, _) => {
                             crate::value::resource::Values::drain(function);
                             drop(crate::value::resource::Values(args));
                         }
@@ -430,7 +430,7 @@ impl Pending {
                 }
                 match (call.take(), returned.0.pop()) {
                 (Some((function, payload)), None) => {
-                    Step::Call(Invoke::Function(function, alloc::vec![payload]))
+                    ctx.call_function(function,alloc::vec![payload],0)
                 }
                 (None, Some(value)) => Step::Done(value),
                 _ => unreachable!("a then calls once"),
@@ -446,10 +446,7 @@ impl Pending {
                 if map.index < map.items.len() {
                     let item = map.items[map.index].clone();
                     map.index += 1;
-                    return Step::Call(Invoke::Function(
-                        map.function.clone(),
-                        alloc::vec![item],
-                    ));
+                    return ctx.call_function(map.function.clone(),alloc::vec![item],0);
                 }
                 let out = core::mem::take(&mut map.out);
                 Step::Done(match map.wrap {
@@ -476,10 +473,7 @@ impl Pending {
                 if fold.index < fold.items.len() {
                     let item = fold.items[fold.index].clone();
                     fold.index += 1;
-                    return Step::Call(Invoke::Function(
-                        fold.function.clone(),
-                        alloc::vec![fold.acc.clone(), item],
-                    ));
+                    return ctx.call_function(fold.function.clone(),alloc::vec![fold.acc.clone(),item],1);
                 }
                 Step::Done(core::mem::replace(&mut fold.acc, Value::Unit))
             }
@@ -497,10 +491,7 @@ impl Pending {
                     let item = filter.items[filter.index].clone();
                     filter.index += 1;
                     filter.current = Some(item.clone());
-                    return Step::Call(Invoke::Function(
-                        filter.function.clone(),
-                        alloc::vec![item],
-                    ));
+                    return ctx.call_function(filter.function.clone(),alloc::vec![item],0);
                 }
                 Step::Done(Value::seq(core::mem::take(&mut filter.out)))
             }
@@ -559,7 +550,11 @@ fn apply_step(
     };
     match (rest.take(), returned) {
         (Some(rest), Some(function)) => {
-            Step::Call(Invoke::Function(function, rest))
+            let shape=if ctx.work.is_bounded() {
+                let Some(shape)=ctx.shape else {return Step::Fault(Reason::Host("missing overapplication shape".into()))};
+                match shape.remainder(0,ctx.tables,&ctx.work.independent()) {Ok(shape)=>Some(shape),Err(reason)=>return Step::Fault(reason)}
+            } else {None};
+            Step::Call(Invoke::Function(function,rest,shape))
         }
         (None, Some(value)) => Step::Done(value),
         (_, None) => unreachable!("an apply waits on the body"),
@@ -782,6 +777,7 @@ pub(super) fn supplied_target(
     let mut args = crate::value::resource::Values(args);
     match &row.target {
         ir::Implementation::Definition { index, meanings } => {
+            let shape=super::admission::InvocationShape::row(row,bindings,args.0.len(),result,ctx.tables,ctx.work)?;
             let mut copied = crate::value::resource::Forest::default();
             for ty in meanings {
                 ctx.work.edges(1)?;
@@ -795,7 +791,7 @@ pub(super) fn supplied_target(
                 *index,
                 core::mem::take(&mut args.0),
                 core::mem::take(&mut copied.0),
-            )))
+            ).with_shape(shape)))
         }
         ir::Implementation::Declared(op) if ctx.natives.get(*op).is_none() => {
             let result = result.ok_or_else(|| {

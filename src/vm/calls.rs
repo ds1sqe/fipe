@@ -19,12 +19,13 @@ use alloc::{format, rc::Rc, vec::Vec};
 #[derive(Debug)]
 pub(super) enum Invoke {
     /// A function value applied to arguments, by eval/apply.
-    Function(Value, Vec<Value>),
+    Function(Value, Vec<Value>, Option<super::admission::InvocationShape>),
     /// A body entered with its spots and witnesses.
     Body {
         body: usize,
         args: Vec<Value>,
         meanings: Vec<ir::Type>,
+        shape: Option<super::admission::InvocationShape>,
     },
     /// A supplied Host row with the exact result known by its native caller.
     Declared {
@@ -36,6 +37,16 @@ pub(super) enum Invoke {
     Value(Value),
     /// A native in its own frame, answering to the one that asked.
     Native(alloc::boxed::Box<super::pending::Pending>),
+}
+
+impl Invoke {
+    pub(super) fn with_shape(mut self,shape:Option<super::admission::InvocationShape>)->Self {
+        match &mut self {
+            Self::Function(_,_,current)|Self::Body {shape:current,..}=>*current=shape,
+            Self::Value(_)|Self::Declared {..}|Self::Native(_)=>(),
+        }
+        self
+    }
 }
 
 impl Machine {
@@ -58,6 +69,7 @@ impl Machine {
         let fault = |reason| Self::fault(program, node, reason);
         match callee {
             Callee::Body(body) => {
+                self.checked_meanings(program,*body,&mut meanings,shape.as_ref(),0).map_err(fault)?;
                 BodyFrame::reserve(
                     program,
                     *body,
@@ -188,7 +200,7 @@ impl Machine {
             Callee::Value(operand) => {
                 let function =
                     self.operand(program, *operand).map_err(&fault)?;
-                self.call_value(program, &function, args, back, node)
+                self.call_value_shaped(program, &function, args, shape.as_ref(), back, node)
             }
         }
     }
@@ -429,6 +441,9 @@ impl Machine {
                 self.start(program, Pending::Walk(walk), start)
             }
             ir::Implementation::Definition { index, meanings } => {
+                let mut args=crate::value::resource::Values(args);
+                let shape=super::admission::InvocationShape::row(row,&selected.bindings,args.0.len(),Some(&result.0[0]),&program.tables.borrow(),&self.resource_work().independent())
+                    .map_err(|reason|Self::fault(program,node,reason))?;
                 let meanings = self
                     .bound_types(program, meanings, &selected.bindings)
                     .map_err(|reason| Self::fault(program, node, reason))?;
@@ -436,9 +451,9 @@ impl Machine {
                     program,
                     &self.globals,
                     *index,
-                    args,
+                    core::mem::take(&mut args.0),
                     meanings,
-                );
+                ).with_shape(shape);
                 self.invoke(program, invoke, back, node)
             }
         }
@@ -633,8 +648,13 @@ impl Machine {
             .and_then(|context| context.protocol_result.as_ref())
             .map(|result| result.meaning);
         let mut meanings = crate::value::resource::Forest::default();
+        let prefix=program.bodies[closure.body].hidden.len();
         for (position, ty) in closure.meanings.iter().enumerate() {
-            if callable == Some(position) || guarded_partial {
+            if position>=prefix && !self.admission_shapes.is_empty() {
+                let work=self.resource_work().independent();
+                let mut copied=super::resource::materialize(ty,&[],&[],&program.tables.borrow(),&work,&mut Ok).map_err(|reason|Self::fault(program,node,reason))?;
+                meanings.0.append(&mut copied.0);
+            } else if callable == Some(position) || guarded_partial {
                 let work = self.resource_work();
                 let copied = {
                     let tables = program.tables.borrow();
@@ -856,6 +876,18 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
+        self.call_value_shaped(program,function,args,None,back,node)
+    }
+
+    pub(super) fn call_value_shaped(
+        &mut self,
+        program: &mir::Program,
+        function: &Value,
+        args: Vec<Value>,
+        shape: Option<&super::admission::InvocationShape>,
+        back: Return,
+        node: usize,
+    ) -> Result<Flow, Fault> {
         let mut args=crate::value::resource::Values(args);
         let Value::Function(closure) = function else {
             unreachable!("a function value, not {function:?}")
@@ -868,6 +900,8 @@ impl Machine {
             node,
             args.0.len() < remaining && !closure.guards.is_empty(),
         )?;
+        self.checked_meanings(program,closure.body,&mut meanings,shape,closure.filled.len())
+            .map_err(|reason|Self::fault(program,node,reason))?;
         if args.0.len() < remaining {
             return self
                 .partial_call(program, closure, core::mem::take(&mut args.0), meanings, back, node);
@@ -919,6 +953,9 @@ impl Machine {
             back
         } else {
             super::frames::NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,node,reason))?;
+            let remaining_shape=if let Some(shape)=shape {
+                Some(shape.remainder(remaining,&program.tables.borrow(),&work).map_err(|reason|Self::fault(program,node,reason))?)
+            } else {None};
             self.frames.push(Frame::Native(super::frames::NativeFrame {
                 node,
                 pending: Pending::Apply {
@@ -926,7 +963,7 @@ impl Machine {
                     guards: beyond,
                 },
                 back,
-                result: None,
+                result: remaining_shape,
             }));
             Return::Resume
         };
@@ -1004,12 +1041,14 @@ pub(super) fn definition_invoke(
                     guards: Vec::new(),
                 })),
                 args,
+                None,
             );
         }
         return Invoke::Body {
             body,
             args,
             meanings: core::mem::take(&mut meanings.0),
+            shape: None,
         };
     }
     // A value member no line stores, unset yet: its body computes it.
@@ -1021,6 +1060,7 @@ pub(super) fn definition_invoke(
                 body,
                 args,
                 meanings: core::mem::take(&mut meanings.0),
+                shape: None,
             };
         }
     }
@@ -1031,6 +1071,6 @@ pub(super) fn definition_invoke(
     if args.is_empty() {
         Invoke::Value(value)
     } else {
-        Invoke::Function(value, args)
+        Invoke::Function(value, args, None)
     }
 }

@@ -276,6 +276,7 @@ impl Run {
                         body,
                         args: alloc::vec![self.value.clone()],
                         meanings: core::mem::take(&mut meanings.0),
+                        shape: None,
                     });
                 }
             }

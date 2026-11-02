@@ -1607,7 +1607,7 @@ pub(super) fn concrete(ty: &Type, work: &Work) -> Result<bool, Reason> {
 
 pub(super) use crate::compile::dispatch::Selected as Selection;
 
-fn matches<'a>(
+pub(super) fn matches<'a>(
     pattern: &Type,
     actual: &'a Type,
     bindings: &mut Vec<(usize, &'a Type)>,
@@ -1783,6 +1783,15 @@ pub(super) fn current(
     })
 }
 
+pub(super) fn materialize_borrowed(
+    ty: &Type,
+    bindings: &[(usize,&Type)],
+    tables: &ir::Tables,
+    work: &Work,
+) -> Result<Forest,Reason> {
+    materialize_bound(ty,bindings,tables,work,true,&mut Ok)
+}
+
 pub(super) fn substitute_bindings(
     ty: &Type,
     bindings: &[(usize, Type)],
@@ -1835,8 +1844,8 @@ fn copy_closure_mode(
         .map(|result| result.meaning);
     let mut meanings = Forest::default();
     for (position, ty) in closure.meanings.iter().enumerate() {
-        let charged =
-            guarded || tables.has_resources || callable == Some(position);
+        let charged = position < program.bodies[closure.body].hidden.len()
+            && (guarded || tables.has_resources || callable == Some(position));
         let mut copied = materialize(
             ty,
             &[],
@@ -2664,7 +2673,7 @@ mod tests {
             assert!(matches!(machine.run(&program), crate::embed::Outcome::Request(_)));
             assert!(machine.abandon());
             machine.invoke(&program, crate::vm::calls::Invoke::Body {
-                body, args: vec![Value::Unit], meanings: core::mem::take(&mut witness.0),
+                body, args: vec![Value::Unit], meanings: core::mem::take(&mut witness.0), shape: None,
             }, crate::vm::Return::Finish, program.bodies[body].node).unwrap();
             std::eprintln!("HANDOFF entered-body");
             let mut returned = false;
@@ -2692,14 +2701,14 @@ mod tests {
             assert_eq!(effects, ["fresh", "touch"]);
             for _ in 0..2 {
                 let mut witness = materialize(&input.0[0], &[], &[], &program.tables.borrow(), &Work::new(None), &mut Ok).unwrap();
-                machine.invoke(&program, crate::vm::calls::Invoke::Body { body, args: vec![Value::Unit], meanings: core::mem::take(&mut witness.0) }, crate::vm::Return::Finish, program.bodies[body].node).unwrap();
+                machine.invoke(&program, crate::vm::calls::Invoke::Body { body, args: vec![Value::Unit], meanings: core::mem::take(&mut witness.0), shape: None }, crate::vm::Return::Finish, program.bodies[body].node).unwrap();
             }
             assert_eq!(machine.frames.len(), 2);
             machine.end();
             assert!(machine.frames.is_empty());
             let joined = machine.open(&program);
             let mut witness = materialize(&input.0[0], &[], &[], &joined.tables.borrow(), &Work::new(None), &mut Ok).unwrap();
-            machine.invoke(&joined, crate::vm::calls::Invoke::Body { body, args: vec![Value::Unit], meanings: core::mem::take(&mut witness.0) }, crate::vm::Return::Finish, joined.bodies[body].node).unwrap();
+            machine.invoke(&joined, crate::vm::calls::Invoke::Body { body, args: vec![Value::Unit], meanings: core::mem::take(&mut witness.0), shape: None }, crate::vm::Return::Finish, joined.bodies[body].node).unwrap();
             assert!(machine.abandon());
             assert!(machine.frames.is_empty());
             std::eprintln!("HANDOFF tail-clear-abandon");
@@ -2887,7 +2896,7 @@ mod tests {
                     }
                 },
                 "hidden" => {
-                    machine.invoke(&joined, crate::vm::calls::Invoke::Body { body, args: vec![Value::Unit], meanings: core::mem::take(&mut witness.0) }, crate::vm::Return::Finish, joined.bodies[body].node).unwrap();
+                    machine.invoke(&joined, crate::vm::calls::Invoke::Body { body, args: vec![Value::Unit], meanings: core::mem::take(&mut witness.0), shape: None }, crate::vm::Return::Finish, joined.bodies[body].node).unwrap();
                     let value = machine.operand(&joined, crate::mir::Operand::Hidden(0)).unwrap();
                     assert!(matches!(value, Value::Meaning(_)));
                     machine.end();

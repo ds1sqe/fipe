@@ -246,6 +246,7 @@ impl Machine {
                 callable == Some(position),
             )?);
         }
+        self.checked_meanings(program,body,&mut copied,None,0)?;
         let meanings = core::mem::take(&mut copied.0);
         self.receiver_closure(
             program,

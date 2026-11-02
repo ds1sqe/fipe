@@ -195,12 +195,14 @@ impl Machine {
             &self.resource_work().independent(),
         )
         .map_err(fault)?;
+        let mut meanings=crate::value::resource::Forest::default();
+        self.checked_meanings(program,body,&mut meanings,None,0).map_err(fault)?;
         let frame = super::BodyFrame::new(
             program,
             body,
             alloc::vec::Vec::new(),
             alloc::vec::Vec::new(),
-            alloc::vec::Vec::new(),
+            core::mem::take(&mut meanings.0),
             super::Return::Finish,
         );
         self.stage = stage;

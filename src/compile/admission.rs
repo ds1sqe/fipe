@@ -30,6 +30,8 @@ pub(crate) struct HiddenRole {
 #[derive(Debug)]
 pub(crate) struct BodyShape {
     pub(crate) source_node: usize,
+    /// Checked evidence only; these never select stored versus generic evaluation.
+    pub(crate) parameters: Vec<usize>,
     pub(crate) captures: Forest,
     pub(crate) callable: Forest,
     pub(crate) roles: Vec<HiddenRole>,
@@ -88,8 +90,20 @@ impl BodyShape {
                 result: Box::new(result),
             });
         }
+        let mut parameters = Vec::new();
+        for ty in captures.0.iter().chain(&callable.0).chain(builder.locals.iter().map(|local| &local.ty)) {
+            for parameter in super::thunks::type_parameters(ty, Some(meter))? {
+                meter.work(u64::try_from(builder.hidden.len()).unwrap_or(u64::MAX))?;
+                meter.work(u64::try_from(parameters.len()).unwrap_or(u64::MAX))?;
+                if !builder.hidden.contains(&parameter) && !parameters.contains(&parameter) {
+                    meter.edges(1)?;
+                    parameters.push(parameter);
+                }
+            }
+        }
         Ok(Self {
             source_node: builder.node,
+            parameters,
             calls: Vec::new(),
             captures,
             callable,
@@ -254,13 +268,10 @@ impl super::builder::Builder<'_, '_> {
     /// Retain the source-typed formal places before MIR operands erase them.
     pub(super) fn record_actual_call(
         &mut self,
-        callee: &mir::Callee,
+        _callee: &mir::Callee,
         args: &[mir::Operand],
         source: Option<usize>,
     ) -> super::Lowered<()> {
-        if !matches!(callee, mir::Callee::Native(_) | mir::Callee::Host(_)) {
-            return Ok(());
-        }
         let Some(meter) = self.lowering.admission_meter.as_ref().map(Rc::clone)
         else {
             return Ok(());

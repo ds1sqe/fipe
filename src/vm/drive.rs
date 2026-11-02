@@ -198,15 +198,17 @@ impl Machine {
         node: usize,
     ) -> Result<Flow, Fault> {
         match invoke {
-            Invoke::Function(function, args) => {
-                self.call_value(program, &function, args, back, node)
+            Invoke::Function(function, args, shape) => {
+                self.call_value_shaped(program, &function, args, shape.as_ref(), back, node)
             }
             Invoke::Body {
                 body,
                 args,
                 meanings,
+                shape,
             } => {
                 let mut meanings = crate::value::resource::Forest(meanings);
+                self.checked_meanings(program,body,&mut meanings,shape.as_ref(),0).map_err(|reason|Self::fault(program,node,reason))?;
                 BodyFrame::reserve(
                     program,
                     body,

@@ -110,10 +110,7 @@ impl Sort {
             }
             if self.keys.len() < count {
                 let item = self.items[self.keys.len()].clone();
-                return Step::Call(Invoke::Function(
-                    self.by.clone(),
-                    alloc::vec![item],
-                ));
+                return ctx.call_function(self.by.clone(),alloc::vec![item],0);
             }
             self.open(0);
         } else if let Some(answer) = returned {

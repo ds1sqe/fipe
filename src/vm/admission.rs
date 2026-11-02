@@ -24,13 +24,14 @@ pub(crate) fn visit_environment<'a>(
         let Some(super::Frame::Body(frame))=machine.frames.get(frame_index) else {return Err(invalid())};
         if frame.body!=body_index {return Err(invalid());}
         let body=program.bodies.get(body_index).ok_or_else(invalid)?;
-        if body.hidden.len()!=frame.meanings.len() {return Err(invalid());}
         let tables=program.tables.borrow();
         let node=tables.nodes.get(node_index).ok_or_else(invalid)?;
         let crate::ir::Kind::With {key,value,..}=&node.kind else {return Err(invalid())};
         if *key!=entry.key || tables.keys.get(*key).is_none() {return Err(invalid());}
         let original=&tables.nodes.get(*value).ok_or_else(invalid)?.ty;
-        let projected=super::resource::materialize(original,&body.hidden,&frame.meanings,&tables,&work,&mut Ok)
+        let projected=if machine.admission_shapes.is_empty() {
+            super::resource::materialize(original,&body.hidden,&frame.meanings,&tables,&work,&mut Ok)
+        } else {project_frame(machine,frame,program,original,&work)}
             .map_err(|_|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))?;
         drop(tables);
         meter.edges(1)?;
@@ -580,26 +581,12 @@ impl super::Machine {
                     .ok_or(crate::value::Reason::Budget)?,
             )?;
             for ty in &parameters.0 {
-                let mut copied = super::resource::materialize(
-                    ty,
-                    &body.hidden,
-                    &frame.meanings,
-                    &tables,
-                    &work,
-                    &mut Ok,
-                )?;
+                let mut copied = project_frame(self,frame,program,ty,&work)?;
                 types.0.append(&mut copied.0);
             }
             let arity = types.0.len();
             for ty in core::iter::once(result).chain(witnesses) {
-                let mut copied = super::resource::materialize(
-                    ty,
-                    &[],
-                    &[],
-                    &tables,
-                    &work,
-                    &mut Ok,
-                )?;
+                let mut copied = project_frame(self,frame,program,ty,&work)?;
                 types.0.append(&mut copied.0);
             }
             if witnesses.is_empty() {
@@ -640,14 +627,7 @@ impl super::Machine {
                                     ty, bindings, &tables, &work
                                 )?
                             ]);
-                            let mut copied = super::resource::materialize(
-                                &bound.0[0],
-                                &body.hidden,
-                                &frame.meanings,
-                                &tables,
-                                &work,
-                                &mut Ok,
-                            )?;
+                            let mut copied = project_frame(self,frame,program,&bound.0[0],&work)?;
                             types.0.append(&mut copied.0);
                         }
                     }
@@ -694,4 +674,162 @@ pub(crate) fn install_shapes(
         }
     }
     Ok(())
+}
+
+/// Project the checked suffix separately, leaving ordinary witness fuel unchanged.
+pub(super) fn project_frame(
+    machine: &super::Machine,
+    frame: &super::BodyFrame,
+    program: &crate::mir::Program,
+    ty: &Type,
+    work: &super::resource::Work,
+) -> Result<Forest, crate::value::Reason> {
+    use crate::value::Reason;
+    let independent=work.independent();
+    let work=&independent;
+    let body=program.bodies.get(frame.body).ok_or_else(||Reason::Host("invalid checked body".into()))?;
+    let shape=machine.admission_shapes.get(frame.body).and_then(Option::as_ref).ok_or_else(||Reason::Host("missing checked body shape".into()))?;
+    if shape.source_node!=body.node || frame.meanings.len()!=body.hidden.len().checked_add(shape.parameters.len()).ok_or_else(||work.overflow())? {
+        return Err(Reason::Host("invalid checked witness layout".into()));
+    }
+    let tables=program.tables.borrow();
+    let prefix=super::resource::materialize(ty,&body.hidden,&frame.meanings[..body.hidden.len()],&tables,work,&mut Ok)?;
+    if shape.parameters.is_empty() {return Ok(prefix);}
+    super::resource::materialize(&prefix.0[0],&shape.parameters,&frame.meanings[body.hidden.len()..],&tables,work,&mut Ok)
+}
+
+impl super::Machine {
+    /// Extend the original meanings owner; never change hidden-driven evaluation.
+    pub(super) fn checked_meanings(
+        &self,
+        program: &crate::mir::Program,
+        body_index: usize,
+        meanings: &mut Forest,
+        invocation: Option<&InvocationShape>,
+        filled: usize,
+    ) -> Result<(), crate::value::Reason> {
+        use crate::value::Reason;
+        if self.admission_shapes.is_empty() {return Ok(());}
+        let work=self.resource_work().independent();
+        let body=program.bodies.get(body_index).ok_or_else(||Reason::Host("invalid checked body".into()))?;
+        let shape=self.admission_shapes.get(body_index).and_then(Option::as_ref).ok_or_else(||Reason::Host("missing checked body shape".into()))?;
+        if shape.source_node!=body.node {return Err(Reason::Host("mismatched checked body shape".into()));}
+        let prefix=body.hidden.len();
+        let total=work.sum(prefix,shape.parameters.len())?;
+        if meanings.0.len()==prefix {
+            work.edges(shape.parameters.len())?;
+            for parameter in &shape.parameters {
+                let mut projected=if let Some(super::Frame::Body(frame))=self.frames.last() {
+                    project_frame(self,frame,program,&Type::Parameter(*parameter),&work)?
+                } else {
+                    work.nodes(1)?;
+                    Forest(alloc::vec![Type::Parameter(*parameter)])
+                };
+                meanings.0.append(&mut projected.0);
+            }
+        } else if meanings.0.len()!=total {
+            return Err(Reason::Host("invalid checked closure witnesses".into()));
+        }
+        if shape.parameters.is_empty() {return Ok(());}
+        let Some(invocation)=invocation else {return Ok(())};
+        let tables=program.tables.borrow();
+        let mut callable=&shape.callable.0[0];
+        for _ in 0..filled {
+            work.proof(1)?;
+            let Type::Function {result,..}=callable else {return Err(Reason::Host("invalid checked filled callable".into()))};
+            callable=result;
+        }
+        let original=super::resource::materialize(callable,&body.hidden,&meanings.0[..prefix],&tables,&work,&mut Ok)?;
+        let pattern=super::resource::materialize(&original.0[0],&shape.parameters,&meanings.0[prefix..],&tables,&work,&mut Ok)?;
+        let actual=invocation.callable(&work,&tables)?;
+        let mut bindings=alloc::vec::Vec::new();
+        if !super::resource::matches(&pattern.0[0],&actual.0[0],&mut bindings,&work)? {
+            return Err(Reason::Host("checked callable shape mismatch".into()));
+        }
+        let mut suffix=Forest::default();
+        work.edges(shape.parameters.len())?;
+        for ty in &meanings.0[prefix..] {
+            let mut copied=super::resource::materialize_borrowed(ty,&bindings,&tables,&work)?;
+            suffix.0.append(&mut copied.0);
+        }
+        while meanings.0.len()>prefix {
+            drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));
+        }
+        meanings.0.append(&mut suffix.0);
+        Ok(())
+    }
+}
+
+impl InvocationShape {
+    fn callable(&self,work:&super::resource::Work,tables:&ir::Tables)->Result<Forest,crate::value::Reason> {
+        let mut callable=super::resource::materialize(self.result(),&[],&[],tables,work,&mut Ok)?;
+        for parameter in self.parameters().iter().rev() {
+            work.allocation(1,2,2)?;
+            let mut parameter=super::resource::materialize(parameter,&[],&[],tables,work,&mut Ok)?;
+            let result=callable.0.pop().expect("one result");
+            callable.0.push(Type::Function {parameter:alloc::boxed::Box::new(parameter.0.pop().expect("one parameter")),result:alloc::boxed::Box::new(result)});
+        }
+        Ok(callable)
+    }
+}
+
+impl InvocationShape {
+    pub(super) fn from_callable(
+        callable:&Type,
+        arity:usize,
+        tables:&ir::Tables,
+        work:&super::resource::Work,
+    )->Result<Self,crate::value::Reason> {
+        let mut callable=callable;
+        let mut types=Forest::default();
+        work.allocation(1,work.sum(arity,1)?,arity)?;
+        for _ in 0..arity {
+            let Type::Function {parameter,result}=callable else {
+                return Err(crate::value::Reason::Host("invalid checked callback arity".into()));
+            };
+            let mut parameter=super::resource::materialize(parameter,&[],&[],tables,work,&mut Ok)?;
+            types.0.append(&mut parameter.0);
+            callable=result;
+        }
+        let mut result=super::resource::materialize(callable,&[],&[],tables,work,&mut Ok)?;
+        types.0.append(&mut result.0);
+        Ok(Self {types,arity})
+    }
+
+    pub(super) fn remainder(&self,applied:usize,tables:&ir::Tables,work:&super::resource::Work)->Result<Self,crate::value::Reason> {
+        if applied>self.arity {return Err(crate::value::Reason::Host("invalid checked applied arity".into()));}
+        let callable=self.callable(work,tables)?;
+        let mut root=&callable.0[0];
+        for _ in 0..applied {
+            work.proof(1)?;
+            let Type::Function {result,..}=root else {unreachable!("constructed callable")};
+            root=result;
+        }
+        let remainder=Self::from_callable(root,self.arity-applied,tables,work)?;
+        Ok(remainder)
+    }
+}
+
+impl InvocationShape {
+    pub(super) fn row(
+        row:&ir::DispatchRow,
+        bindings:&[(usize,Type)],
+        arity:usize,
+        result:Option<&Type>,
+        tables:&ir::Tables,
+        work:&super::resource::Work,
+    )->Result<Option<Self>,crate::value::Reason> {
+        if !work.is_bounded() {return Ok(None);}
+        let work=work.independent();
+        let mut selected=&row.ty;
+        for _ in 0..arity {
+            work.proof(1)?;
+            let Type::Function {result,..}=selected else {return Err(crate::value::Reason::Host("invalid selected callable arity".into()))};
+            selected=result;
+        }
+        let mut result=if let Some(result)=result {
+            super::resource::materialize(result,&[],&[],tables,&work,&mut Ok)?
+        } else {Forest(alloc::vec![super::resource::substitute_bindings(selected,bindings,tables,&work)?])};
+        Self::selected(row,bindings,arity,result.0.pop().expect("selected result"),tables,&work).map(Some)
+    }
 }
