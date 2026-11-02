@@ -1,9 +1,12 @@
 //! Bounded, in-memory source module preparation without initialization or I/O.
 
+pub mod codec;
+pub mod csv;
 pub mod ds;
 pub mod json;
 pub mod path;
 pub mod text;
+pub mod yaml;
 
 use crate::{
     ast::Module,

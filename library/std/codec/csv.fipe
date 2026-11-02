@@ -1,0 +1,22 @@
+## Bounded UTF8 CSV tables. Cells retain text without inference or trimming.
+pub type Row: Eq { pub fields: Vec<String> }
+pub type Table: Eq { pub header: Maybe<Row>, pub rows: Vec<Row> }
+pub type Header: Eq { NoHeader, FirstRow }
+pub type Newline: Eq { LF, CRLF }
+pub type Options { pub delimiter: U8, pub header: Header, pub newline: Newline }
+pub type Reason: Eq { Syntax, InvalidDialect, MissingHeader, EmptyHeader, DuplicateHeader, RaggedRow, InputLimit, OutputLimit, RowLimit, FieldLimit, FieldBytesLimit, WorkLimit, WrongType, InvalidNumber, NonIntegral, DigitLimit, MissingField, UnknownField, InvalidValue }
+pub type Step: Eq { DataRow(index: Natural), Column(index: Natural), Field(name: String) }
+pub type ParseLimits { pub input_bytes: Natural, pub rows: Natural, pub fields: Natural, pub field_bytes: Natural, pub work: Natural }
+pub type EncodeLimits { pub output_bytes: Natural, pub rows: Natural, pub fields: Natural, pub field_bytes: Natural, pub work: Natural }
+pub type IntegerLimits { pub digits: Natural, pub work: Natural }
+pub type ParseError: Eq { pub reason: Reason, pub offset: Natural, pub line: Natural, pub column: Natural, pub row: Natural, pub field: Natural }
+pub type ConversionError: Eq {
+    pub reason:    Reason,
+    pub path:   Vec<Step>
+}
+pub type EncodeError: Eq {
+    pub reason:                     Reason,
+    pub path:                    Vec<Step>,
+    pub conversion: Maybe<ConversionError>
+}
+pub type DecodeError: Eq { ParseFailed(error: ParseError), DecodeFailed(error: ConversionError) }
