@@ -992,12 +992,13 @@ fn apply_instantiation(
     Ok(())
 }
 
-/// Enter a statically named Body with original emitted witnesses and use evidence.
-/// Unbound metadata stays symbolic; unrelated caller IDs supply no creator proof.
-pub(crate) fn static_body_context(
+/// Project an original direct call or closure creation into its target body.
+/// Creator suffixes use the actual source context; unbound syntax stays symbolic.
+pub(crate) fn emitted_body_context(
     program:&crate::mir::Program,
     shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
     site:(usize,usize),
+    creation:Option<usize>,
     caller_meanings:&[Type],
     invocation:&InvocationShape,
     meter:Rc<RunMeter>,
@@ -1006,13 +1007,21 @@ pub(crate) fn static_body_context(
     let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};
     let work=super::resource::Work::bounded(Rc::clone(&meter));
     let result=(|| {
-        let invalid=||Reason::Host("invalid static body context".into());
+        let invalid=||Reason::Host("invalid emitted body context".into());
         let caller=program.bodies.get(site.0).ok_or_else(invalid)?;
         let caller_shape=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
-        let crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(index),args,meanings,..}=&caller.blocks.get(site.1).ok_or_else(invalid)?.terminator else {return Err(invalid())};
-        let body=program.bodies.get(*index).ok_or_else(invalid)?;
-        let shape=shapes.get(*index).and_then(Option::as_ref).ok_or_else(invalid)?;
-        if body.captures!=0 || body.arity!=args.len() || body.hidden.len()!=meanings.len() || shape.source_node!=body.node {return Err(invalid());}
+        let block=caller.blocks.get(site.1).ok_or_else(invalid)?;
+        let (index,meanings,captures)=if let Some(statement)=creation {
+            let Some(crate::mir::Statement::Assign(_,crate::mir::Rvalue::Closure {body,meanings,captures}))=block.statements.get(statement) else {return Err(invalid())};
+            (*body,meanings.as_slice(),captures.len())
+        } else {
+            let crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(index),args,meanings,..}=&block.terminator else {return Err(invalid())};
+            if program.bodies.get(*index).is_none_or(|body|body.arity!=args.len()) {return Err(invalid());}
+            (*index,meanings.as_slice(),0)
+        };
+        let body=program.bodies.get(index).ok_or_else(invalid)?;
+        let shape=shapes.get(index).and_then(Option::as_ref).ok_or_else(invalid)?;
+        if body.captures!=captures || body.hidden.len()!=meanings.len() || shape.source_node!=body.node {return Err(invalid());}
         let tables=program.tables.borrow();
         let mut projected=Forest::default();
         work.edges(work.sum(meanings.len(),shape.parameters.len())?)?;
@@ -1020,13 +1029,26 @@ pub(crate) fn static_body_context(
             let mut ty=project_context(ty,caller,caller_shape,caller_meanings,&tables,&work)?;
             projected.0.append(&mut ty.0);
         }
-        for parameter in &shape.parameters {work.nodes(1)?;projected.0.push(Type::Parameter(*parameter));}
-        if let Some(explicit)=invocation.instantiation.as_ref().filter(|explicit|shape.owner==Some(explicit.target)) {
+        for (position,parameter) in shape.parameters.iter().enumerate() {
+            if creation.is_some() && position<shape.creator {
+                let mut ty=project_context(&Type::Parameter(*parameter),caller,caller_shape,caller_meanings,&tables,&work)?;
+                projected.0.append(&mut ty.0);
+            } else {work.nodes(1)?;projected.0.push(Type::Parameter(*parameter));}
+        }
+        let mut explicit=None;
+        if let Some(statement)=creation {
+            let next=statement.checked_add(1).ok_or_else(||work.overflow())?;
+            work.proof(u64::try_from(caller_shape.creations.len()).map_err(|_|work.overflow())?.saturating_add(1))?;
+            if let Some((_,record))=caller_shape.creations.iter().find(|(position,_)|*position==(site.1,next)) {
+                explicit=Some(project_record(record,&tables,&work,&mut |ty|project_context(ty,caller,caller_shape,caller_meanings,&tables,&work))?);
+            }
+        }
+        if let Some(explicit)=explicit.as_ref().or(invocation.instantiation.as_ref()).filter(|explicit|shape.owner==Some(explicit.target)) {
             apply_instantiation(body,shape,&mut projected,explicit,&tables,&work)?;
         }
         let actual=invocation.callable(&work,&tables)?;
         specialize_meanings(body,shape,&mut projected,&actual.0[0],0,&tables,0,&work)?;
-        Ok((*index,projected))
+        Ok((index,projected))
     })();
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
