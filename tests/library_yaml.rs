@@ -439,3 +439,14 @@ fn block_scalar_caps_apply_after_chomping_without_raw_output_growth() {
   ("|+\n\n", "(yaml.parse (yaml.ParseLimits 100 10 10 1 1000000) input) == (Ok (yaml.Text \"\\n\")) && (yaml.parse (yaml.ParseLimits 100 10 10 0 1000000) input | { Err e => e.reason == yaml.ScalarLimit, _ => False })"),
  ]);
 }
+
+#[test]
+fn based_integers_refuse_before_crossing_the_decimal_digit_cap() {
+ let mut h = Harness::new();
+ h.checks(&[
+  ("0xF", "(yaml.integer (yaml.IntegerLimits 2 1000000) (yaml.Number input)) == (Ok 15) && (yaml.integer (yaml.IntegerLimits 1 1000000) (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))"),
+  ("0xFF", "(yaml.integer (yaml.IntegerLimits 3 1000000) (yaml.Number input)) == (Ok 255) && (yaml.integer (yaml.IntegerLimits 2 1000000) (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))"),
+  ("0o10", "(yaml.integer (yaml.IntegerLimits 1 1000000) (yaml.Number input)) == (Ok 8) && (yaml.integer (yaml.IntegerLimits 0 1000000) (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))"),
+  ("0x0000", "(yaml.integer (yaml.IntegerLimits 1 1000000) (yaml.Number input)) == (Ok 0)"),
+ ]);
+}
