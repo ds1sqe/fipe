@@ -389,8 +389,12 @@ impl Scope {
     /// One Host pass shares stop/observation/delivery allowances among runnable tasks.
     pub fn drive(&mut self, host: &mut Host) -> Result<(), Refusal> {
         self.host(host)?;
-        host.state.borrow_mut().pass_attempts = Some(self.limits.attempts);
-        host.drive();
+        {
+            let mut state = host.state.borrow_mut();
+            state.pass_attempts = Some(self.limits.attempts);
+            state.pass_started = [false; LIMIT];
+            for i in 0..state.works.len() { state.checkpoint(i); }
+        }
         let count = self.entries.len();
         let mut stops = 0;
         let mut observations = 0;
@@ -504,6 +508,7 @@ impl Scope {
         if count > 0 {
             self.cursor = (self.cursor + 1) % count;
         }
+        host.drive();
         host.state.borrow_mut().pass_attempts = None;
         Ok(())
     }

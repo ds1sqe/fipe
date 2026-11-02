@@ -303,7 +303,7 @@ impl Owner {
         let file = native.file.take().ok_or(Refusal::Closed)?;
         let buffer = match lease {
             Some(lease) => ReadBuffer::View {
-                lease,
+                lease: Some(lease),
                 retirement: self.native.clone(),
             },
             None => ReadBuffer::Legacy(Buffer {
@@ -376,7 +376,7 @@ impl Drop for Owner {
 enum ReadBuffer {
     Legacy(Buffer),
     View {
-        lease: buffer::Lease,
+        lease: Option<buffer::Lease>,
         retirement: Retirement,
     },
 }
@@ -391,13 +391,14 @@ impl ReadBuffer {
             Self::Legacy(buffer) => file
                 .read(&mut buffer.bytes)
                 .map(|size| buffer.bytes[..size].to_vec()),
-            Self::View { lease, .. } => lease.read(file),
+            Self::View { lease, .. } => lease.as_mut().unwrap().read(file),
         }
     }
 }
 impl Drop for ReadBuffer {
     fn drop(&mut self) {
-        if let Self::View { retirement, .. } = self {
+        if let Self::View { lease, retirement } = self {
+            drop(lease.take());
             retirement
                 .0
                 .lock()

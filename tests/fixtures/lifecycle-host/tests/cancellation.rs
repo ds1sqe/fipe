@@ -545,6 +545,38 @@ mod native {
         (c, h, scope, task, work, buffer, fifo, address)
     }
     #[test]
+    fn original_short_read_refunds_unused_native_reservations_without_refunding_handoff() {
+        let (_c, mut h, _scope, _task, work, buffer, mut fifo, _) = setup(OperationOptions::None);
+        assert_eq!(h.accounting().unwrap().reserved(Dimension::InputBytes), 3);
+        assert_eq!(h.accounting().unwrap().committed(Dimension::InputBytes), 0);
+        fifo.write(b"x"); fifo.drain(&mut h);
+        assert_eq!(&*buffer.snapshot().unwrap(), b"!xld?");
+        assert_eq!(h.accounting().unwrap().reserved(Dimension::InputBytes), 0);
+        assert_eq!(h.accounting().unwrap().committed(Dimension::InputBytes), 1);
+        assert_eq!(h.accounting().unwrap().committed(Dimension::OutputBytes), 1);
+        assert_eq!(h.accounting().unwrap().committed(Dimension::HandoffBytes), 3);
+        assert_eq!(h.accounting().unwrap().live(Dimension::InFlightBytes), 0);
+        assert_eq!(h.outcome(&work).unwrap().outcome, Some(WorkOutcome::Read(ReadOutcome::Text("x".into()))));
+    }
+    #[test]
+    fn physical_return_before_owner_publication_still_obeys_expired_deadline() {
+        let (_c, mut h, _scope, _task, work, buffer, mut fifo, _) = setup(OperationOptions::After(Duration::from_secs(1)));
+        let at = h.outcome(&work).unwrap().timing.deadline.unwrap();
+        fifo.write(b"end");
+        let guard = Instant::now() + Duration::from_secs(10);
+        while fifo.native.status().active { assert!(Instant::now() < guard); thread::yield_now(); }
+        assert_eq!(h.outcome(&work).unwrap().outcome, None);
+        assert!(h.status(&work).unwrap().physical);
+        while Instant::now() < at { thread::yield_now(); }
+        fifo.drain(&mut h);
+        let report = h.outcome(&work).unwrap();
+        assert_eq!(report.outcome, Some(WorkOutcome::TimedOut));
+        assert!(matches!(report.physical_read(), Some(NativeRead::Bytes(bytes)) if bytes.as_slice() == b"end"));
+        assert_eq!(report.status.publications, 1);
+        assert!(report.timing.checkpoint.unwrap() >= at);
+        assert_eq!(&*buffer.snapshot().unwrap(), b"!end?");
+    }
+    #[test]
     fn reset_cannot_refill_global_physical_or_backing_debt_and_old_cancel_never_targets_fresh_work() {
         let (mut c, mut h, mut scope, _task, work, buffer, mut fifo, address) = setup_limits(OperationOptions::None, Limits::default().with(Dimension::PhysicalJobs, 1));
         let cancel = h.cancel_handle(&work).unwrap();
@@ -666,6 +698,10 @@ mod native {
             panic!("stale view")
         };
         assert_eq!(fault.reason, fipe::value::Reason::Host("Stale".into()));
+        h.grant_view("bytes", false).unwrap();
+        let Progress::Done(Err(denied)) = c.execute(&mut h, &p, None).unwrap().1 else { panic!("revoked view") };
+        assert_eq!(denied.reason, fipe::value::Reason::Host("Grant".into()));
+        h.grant_view("bytes", true).unwrap();
         h.register_view("fresh", &buffer, 1, 3).unwrap();
         h.grant_view("fresh", true).unwrap();
         fifo.write(b"xyz");
@@ -969,4 +1005,28 @@ fn bounded_round_robin_progress_and_pending_attempts_do_not_spin_or_step_owed_ca
     assert!(matches!(finish(&mut s, &mut h, &waiting_a).end, TaskEnd::Cancelled { .. }));
     assert!(matches!(finish(&mut s, &mut h, &waiting_b).end, TaskEnd::Cancelled { .. }));
     assert_eq!(h.physical(), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn real_native_directory_error_remains_distinct_and_conservatively_consumes_view_revision() {
+    let mut c = Context::default();
+    let mut h = Host::with_limits(Limits::default()).unwrap();
+    h.grant_observe(true);
+    h.register_file("directory", std::env::temp_dir()).unwrap();
+    h.grant_start("directory", true).unwrap();
+    let buffer = h.buffer(b"!old?").unwrap();
+    h.register_view("bytes", &buffer, 1, 3).unwrap(); h.grant_view("bytes", true).unwrap();
+    let p = c.prepare("work.start_read_into (work.file \"directory\") (work.view \"bytes\")").unwrap();
+    let Progress::Done(Ok(work)) = c.execute(&mut h, &p, None).unwrap().1 else { panic!("accepted native read") };
+    while h.physical() != 0 { h.drive(); std::thread::yield_now(); }
+    let report = h.outcome(&work).unwrap();
+    assert_eq!(report.outcome, Some(WorkOutcome::Read(ReadOutcome::NativeError(std::io::ErrorKind::IsADirectory))));
+    assert_eq!(report.physical_read(), Some(&NativeRead::Error(std::io::ErrorKind::IsADirectory)));
+    assert_eq!(report.native.unwrap().status().primary_error, Some(std::io::ErrorKind::IsADirectory));
+    assert_eq!(&*buffer.snapshot().unwrap(), b"!old?");
+    assert_eq!(buffer.revision(), Ok(1));
+    assert_eq!(h.accounting().unwrap().committed(Dimension::InputBytes), 0);
+    assert_eq!(h.accounting().unwrap().reserved(Dimension::InputBytes), 0);
+    assert_eq!(h.accounting().unwrap().live(Dimension::PhysicalJobs), 0);
 }

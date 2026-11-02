@@ -263,6 +263,7 @@ struct State {
     clock: ResourceDomain,
     cursor: usize,
     pass_attempts: Option<usize>,
+    pass_started: [bool; LIMIT],
 }
 impl State {
     fn physical(&self) -> usize {
@@ -322,6 +323,7 @@ impl State {
             let i = (self.cursor + offset) % count;
             self.checkpoint(i);
             if matches!(self.works[i].job, Some(Job::Stream { .. })) {
+                if self.pass_attempts.is_some() && self.pass_started[i] { continue; }
                 let scope = self.works[i].scope;
                 let used = scope_attempts.iter().find(|s| s.0 == scope).map_or(0, |s| s.1);
                 if used >= self.works[i].attempt_quantum { continue; }
@@ -789,6 +791,7 @@ impl State {
         if let Some(left) = self.pass_attempts.as_mut() { *left -= 1; }
         endpoint.busy = true;
         let index = self.works.len() - 1;
+        if self.pass_attempts.is_some() { self.pass_started[index] = true; }
         match job {
             Job::Stream {
                 mut stream,
@@ -842,6 +845,7 @@ impl Default for Host {
                 clock: ResourceDomain::new(),
                 cursor: 0,
                 pass_attempts: None,
+                pass_started: [false; LIMIT],
             })),
         }
     }
