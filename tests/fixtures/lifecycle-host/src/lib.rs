@@ -272,6 +272,12 @@ impl Owner {
         Ok(file)
     }
     pub fn begin_read(&self, alias: &Value) -> Result<ReadJob, Refusal> {
+        self.begin_read_buffer(alias, None)
+    }
+    pub(crate) fn begin_read_into(&self, alias: &Value, lease: buffer::Lease) -> Result<ReadJob, Refusal> {
+        self.begin_read_buffer(alias, Some(lease))
+    }
+    fn begin_read_buffer(&self, alias: &Value, lease: Option<buffer::Lease>) -> Result<ReadJob, Refusal> {
         self.identity(alias)?;
         if self.session != self.issued_session {
             return Err(Refusal::Session);
@@ -287,9 +293,9 @@ impl Owner {
             return Err(Refusal::Busy);
         }
         let file = native.file.take().ok_or(Refusal::Closed)?;
-        let buffer = Buffer {
-            bytes: [0; 3],
-            retirement: self.native.clone(),
+        let buffer = match lease {
+            Some(lease) => ReadBuffer::View { lease, retirement: self.native.clone() },
+            None => ReadBuffer::Legacy(Buffer { bytes: [0; 3], retirement: self.native.clone() }),
         };
         native.status.active = true;
         native.status.events.push(Event::Start);
@@ -304,9 +310,7 @@ impl Owner {
                 std::fs::read_link("/proc/thread-self"),
                 file.as_raw_fd(),
             );
-            let result = file
-                .read(&mut buffer.bytes)
-                .map(|size| buffer.bytes[..size].to_vec());
+            let result = buffer.read(&mut file);
             {
                 let mut native = retirement.0.lock().unwrap();
                 native.status.events.push(Event::Returned);
@@ -333,13 +337,13 @@ impl Owner {
             retirement: self.native.clone(),
         })
     }
-    fn reject_worker_start(
+    fn reject_worker_start<B: Into<ReadBuffer>>(
         &self,
         file: File,
-        buffer: Buffer,
+        buffer: B,
         error: io::ErrorKind,
     ) {
-        drop(buffer);
+        drop(buffer.into());
         let mut native = self.native.0.lock().unwrap();
         native.file = Some(file);
         native.status.active = false;
@@ -352,6 +356,26 @@ impl Drop for Owner {
     fn drop(&mut self) {
         if self.ownership == Ownership::Session {
             self.native.0.lock().unwrap().close();
+        }
+    }
+}
+enum ReadBuffer {
+    Legacy(Buffer),
+    View { lease: buffer::Lease, retirement: Retirement },
+}
+impl From<Buffer> for ReadBuffer { fn from(buffer: Buffer) -> Self { Self::Legacy(buffer) } }
+impl ReadBuffer {
+    fn read(&mut self, file: &mut File) -> io::Result<Vec<u8>> {
+        match self {
+            Self::Legacy(buffer) => file.read(&mut buffer.bytes).map(|size| buffer.bytes[..size].to_vec()),
+            Self::View { lease, .. } => lease.read(file),
+        }
+    }
+}
+impl Drop for ReadBuffer {
+    fn drop(&mut self) {
+        if let Self::View { retirement, .. } = self {
+            retirement.0.lock().unwrap().status.events.push(Event::BufferRetired);
         }
     }
 }
@@ -796,3 +820,5 @@ mod tests {
 /// Bounded, application-owned completion example.
 #[cfg(unix)]
 pub mod work;
+
+pub mod buffer;

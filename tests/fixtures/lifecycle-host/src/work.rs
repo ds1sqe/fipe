@@ -1,5 +1,10 @@
 //! Bounded optional std producer. Checked identities are not grants or admission certificates.
 use crate::{Owner, Ownership, ReadJob};
+use crate::buffer::{Book, Charge, Ledger, View};
+pub use crate::buffer::{Accounting, Buffer, Dimension, Limits, Snapshot};
+use std::{sync::Arc, time::{Duration, Instant}};
+mod scope;
+pub use scope::*;
 use fipe::{
     ast::{Entry, ExprKind},
     compile,
@@ -22,7 +27,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-const API: &str = "pub type resource File\npub type resource Stream\npub type resource Work\npub file: String -> File\npub stream: String -> Stream\npub start_read: File -> Work\npub start_stream_read: Stream -> Work\npub wait: Work -> String";
+const API: &str = "pub type resource File\npub type resource Stream\npub type resource Work\npub type resource View\npub file: String -> File\npub stream: String -> Stream\npub start_read: File -> Work\npub start_stream_read: Stream -> Work\npub wait: Work -> String\npub view: String -> View\npub start_read_into: File -> View -> Work";
 const LIMIT: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -42,12 +47,18 @@ pub enum Refusal {
     Setup,
     Association,
     Input,
+    Range,
+    Stale,
+    Clock,
+    Budget(Dimension),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Terminal {
     Text(Rc<str>),
     Error(io::ErrorKind),
     Abandoned,
+    Cancelled,
+    TimedOut,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
@@ -79,6 +90,53 @@ pub struct Retired {
     pub result: Result<Vec<u8>, io::ErrorKind>,
     pub native: crate::Retirement,
 }
+/// The first logical publication is immutable, even when native retirement is later.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadOutcome { Text(Rc<str>), NativeError(io::ErrorKind), InvalidUtf8 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkOutcome { Read(ReadOutcome), Cancelled, TimedOut }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeRead { Bytes(Rc<[u8]>), Error(io::ErrorKind) }
+struct PhysicalRead { read: NativeRead, _charge: Option<Charge> }
+#[derive(Clone)]
+pub struct WorkReport {
+    pub status: Status,
+    pub outcome: Option<WorkOutcome>,
+    physical: Option<Rc<PhysicalRead>>,
+}
+impl WorkReport { pub fn physical_read(&self) -> Option<&NativeRead> { self.physical.as_ref().map(|p| &p.read) } }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause { Requested, SiblingFailed, ScopeExit, Deadline }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CancelStatus { pub requested: Option<Cause>, pub acknowledged: bool, pub physical: bool }
+struct Control {
+    status: CancelStatus,
+    deadline: Option<Instant>,
+    outcome: Option<WorkOutcome>,
+    physical: Option<Rc<PhysicalRead>>,
+}
+#[derive(Clone)]
+pub struct Cancel { state: Rc<RefCell<State>>, control: Rc<RefCell<Control>> }
+#[derive(Clone)]
+pub struct CancelRequest { control: Rc<RefCell<Control>> }
+impl CancelRequest { pub fn status(&self) -> CancelStatus { self.control.borrow().status.clone() } }
+impl Cancel {
+    pub fn request(&self) -> Result<CancelRequest, Refusal> {
+        let state = self.state.borrow();
+        if !state.cancel_granted { return Err(Refusal::Grant); }
+        let mut c = self.control.borrow_mut();
+        if c.outcome.is_none() && c.status.requested.is_none() { c.status.requested = Some(Cause::Requested); }
+        Ok(CancelRequest { control: self.control.clone() })
+    }
+    pub fn status(&self) -> CancelStatus { self.control.borrow().status.clone() }
+    pub fn retire(&self) -> Drive { self.state.borrow_mut().drive() }
+}
+/// Absolute deadlines belong to one immutable Host clock domain.
+#[derive(Clone)]
+pub struct Deadline { domain: ResourceDomain, at: Instant }
+#[derive(Clone, Default)]
+pub enum OperationOptions { #[default] None, After(Duration), At(Deadline) }
+struct ViewEntry { name: String, view: View, witness: Option<ResourceType>, granted: bool }
 enum Provider {
     File { owner: Box<Owner>, path: PathBuf },
     Stream(Option<UnixStream>),
@@ -100,11 +158,17 @@ struct Work {
     witness: ResourceType,
     endpoint: usize,
     job: Option<Job>,
+    control: Rc<RefCell<Control>>,
+    scope: Option<u64>,
+    charge: Option<Charge>,
 }
 struct Debt {
     status: Status,
     job: ReadJob,
     retirement: crate::Retirement,
+    control: Rc<RefCell<Control>>,
+    charge: Option<Charge>,
+    scope: Option<u64>,
 }
 struct State {
     domain: ResourceDomain,
@@ -118,6 +182,13 @@ struct State {
     observe_granted: bool,
     alive: bool,
     fail_setup: bool,
+    budget: Option<Book>,
+    views: Vec<ViewEntry>,
+    cancel_granted: bool,
+    next_scope: u64,
+    active_scope: Option<(u64, Book, Option<Instant>)>,
+    clock: ResourceDomain,
+    cursor: usize,
 }
 impl State {
     fn physical(&self) -> usize {
@@ -140,6 +211,9 @@ impl State {
                     status: work.status.clone(),
                     job,
                     retirement: owner.retirement(),
+                    control: work.control.clone(),
+                    charge: work.charge.take(),
+                    scope: work.scope,
                 });
             }
             work.status.physical = matches!(
@@ -150,13 +224,23 @@ impl State {
         }
         // Returned WouldBlock holds no kernel access. Dropping its job stops future attempts.
         self.endpoints.clear();
+        self.views.clear();
         self.context = None;
         self.observe_granted = false;
         abandoned
     }
     fn drive(&mut self) -> Drive {
         let mut report = Drive::default();
-        for i in 0..self.works.len() {
+        let quantum = self.budget.as_ref().map_or(LIMIT, |b| b.lock().unwrap().limits.attempts.min(LIMIT));
+        let count = self.works.len();
+        let mut attempts = 0;
+        for offset in 0..count {
+            let i = (self.cursor + offset) % count;
+            self.checkpoint(i);
+            if matches!(self.works[i].job, Some(Job::Stream { .. })) {
+                if attempts >= quantum { continue; }
+                attempts += 1;
+            }
             let Some(job) = self.works[i].job.take() else {
                 continue;
             };
@@ -168,7 +252,7 @@ impl State {
                     let result = job.finish().result;
                     self.publish(i, result);
                     report.retired += 1;
-                    report.published += 1;
+                    report.published += usize::from(self.works[i].status.publications == 1 && self.works[i].control.borrow().status.requested.is_none());
                 }
                 Job::Stream {
                     mut stream,
@@ -203,16 +287,15 @@ impl State {
                 }
             }
         }
+        if count > 0 { self.cursor = (self.cursor + 1) % count; }
         let mut i = 0;
         while i < self.debt.len() {
             if self.debt[i].job.is_finished() {
                 let mut debt = self.debt.remove(i);
                 debt.status.physical = false;
-                report.old.push(Retired {
-                    status: debt.status,
-                    result: debt.job.finish().result,
-                    native: debt.retirement,
-                });
+                let result = debt.job.finish().result;
+                Self::physical_result(&debt.control, debt.charge.take(), &result, false);
+                report.old.push(Retired { status: debt.status, result, native: debt.retirement });
                 report.retired += 1;
             } else {
                 i += 1;
@@ -221,19 +304,79 @@ impl State {
         report.pending = self.physical();
         report
     }
+    fn request_stop(&mut self, i: usize, cause: Cause) {
+        let mut c = self.works[i].control.borrow_mut();
+        if c.outcome.is_none() && c.status.requested.is_none() { c.status.requested = Some(cause); }
+    }
+    fn checkpoint(&mut self, i: usize) {
+        let due = self.works[i].control.borrow().deadline.is_some_and(|at| Instant::now() >= at);
+        if due { self.request_stop(i, Cause::Deadline); }
+        let cause = self.works[i].control.borrow().status.requested;
+        if let Some(cause) = cause {
+            if self.works[i].status.terminal.is_none() {
+                let timeout = cause == Cause::Deadline;
+                self.works[i].status.terminal = Some(if timeout { Terminal::TimedOut } else { Terminal::Cancelled });
+                self.works[i].status.publications += 1;
+                let mut c = self.works[i].control.borrow_mut();
+                c.outcome = Some(if timeout { WorkOutcome::TimedOut } else { WorkOutcome::Cancelled });
+                c.status.acknowledged = true;
+                drop(c);
+                if matches!(self.works[i].job, Some(Job::Stream { .. })) {
+                    if let Some(Job::Stream { stream, .. }) = self.works[i].job.take() {
+                        let endpoint = &mut self.endpoints[self.works[i].endpoint];
+                        if !endpoint.closed { endpoint.provider = Provider::Stream(Some(stream)); }
+                    }
+                    self.works[i].status.physical = false;
+                    self.works[i].control.borrow_mut().status.physical = false;
+                    self.works[i].charge.take();
+                    self.endpoints[self.works[i].endpoint].busy = false;
+                }
+            }
+        }
+    }
+    fn physical_result(control: &Rc<RefCell<Control>>, mut charge: Option<Charge>, result: &Result<Vec<u8>, io::ErrorKind>, text: bool) {
+        let n = result.as_ref().map_or(0, |b| b.len() as u64);
+        if let Some(charge) = &mut charge {
+            charge.retain(Dimension::PhysicalJobs, 0);
+            charge.commit(Dimension::InputBytes, n);
+            charge.commit(Dimension::OutputBytes, if text { n } else { 0 });
+            charge.commit(Dimension::CopiedBytes, n * if text { 2 } else { 1 });
+            charge.retain(Dimension::CopyBytes, n * if text { 2 } else { 1 });
+        }
+        let read = match result { Ok(bytes) => NativeRead::Bytes(Rc::from(bytes.as_slice())), Err(error) => NativeRead::Error(*error) };
+        let mut c = control.borrow_mut();
+        c.status.physical = false;
+        c.physical = Some(Rc::new(PhysicalRead { read, _charge: charge }));
+    }
     fn publish(&mut self, i: usize, result: Result<Vec<u8>, io::ErrorKind>) {
+        self.checkpoint(i);
         let work = &mut self.works[i];
-        assert!(work.status.terminal.is_none());
-        work.status.terminal = Some(match result {
-            Ok(bytes) => match std::str::from_utf8(&bytes) {
-                Ok(text) => Terminal::Text(Rc::from(text)),
-                Err(_) => Terminal::Error(io::ErrorKind::InvalidData),
-            },
-            Err(error) => Terminal::Error(error),
-        });
-        work.status.publications += 1;
+        let mut text = false;
+        if work.status.terminal.is_none() {
+            let read = match &result {
+                Ok(bytes) => match std::str::from_utf8(bytes) {
+                    Ok(value) => { text = true; ReadOutcome::Text(Rc::from(value)) },
+                    Err(_) => ReadOutcome::InvalidUtf8,
+                },
+                Err(error) => ReadOutcome::NativeError(*error),
+            };
+            work.status.terminal = Some(match &read { ReadOutcome::Text(text) => Terminal::Text(text.clone()), ReadOutcome::NativeError(e) => Terminal::Error(*e), ReadOutcome::InvalidUtf8 => Terminal::Error(io::ErrorKind::InvalidData) });
+            work.control.borrow_mut().outcome = Some(WorkOutcome::Read(read));
+            work.status.publications += 1;
+        }
+        Self::physical_result(&work.control, work.charge.take(), &result, text);
         work.status.physical = false;
         self.endpoints[work.endpoint].busy = false;
+    }
+    fn deliver(&mut self, i: usize, terminal: Terminal) -> Result<Value, String> {
+        let n = match &terminal { Terminal::Text(text) => text.len() as u64, _ => 0 };
+        if let Some(global) = &self.budget {
+            let mut charge = Charge::reserve(global, self.active_scope.as_ref().map(|s| &s.1), &[(Dimension::DeliveryBytes, n), (Dimension::CopiedBytes, n)]).map_err(|e| format!("{e:?}"))?;
+            charge.commit(Dimension::DeliveryBytes, n);
+            charge.commit(Dimension::CopiedBytes, n);
+        }
+        self.works[i].status.deliveries += 1;
+        terminal_value(terminal)
     }
     fn key(&self, witness: &ResourceType, slot: u64) -> Value {
         let mut key = self.generation.to_le_bytes().to_vec();
@@ -306,7 +449,8 @@ impl State {
         file: bool,
         witness: ResourceType,
         site: Site,
-    ) -> Result<Value, Refusal> {
+    ) -> Result<Value, Refusal> { self.start_into(value, file, witness, site, None) }
+    fn start_into(&mut self, value: &Value, file: bool, witness: ResourceType, site: Site, view: Option<&Value>) -> Result<Value, Refusal> {
         let (slot, ty) = self.identity(value)?;
         let i = usize::try_from(slot).map_err(|_| Refusal::Key)?;
         let endpoint = self.endpoints.get(i).ok_or(Refusal::Key)?;
@@ -315,7 +459,15 @@ impl State {
         {
             return Err(Refusal::Type);
         }
-        if !endpoint.start_granted {
+        let view_index = if let Some(value) = view {
+            if self.budget.is_none() { return Err(Refusal::Profile); }
+            let (slot, ty) = self.identity(value)?;
+            let index = usize::try_from(slot).map_err(|_| Refusal::Key)?;
+            let entry = self.views.get(index).ok_or(Refusal::Key)?;
+            if entry.witness.as_ref() != Some(&ty) { return Err(Refusal::Type); }
+            Some(index)
+        } else { None };
+        if !endpoint.start_granted || view_index.is_some_and(|i| !self.views[i].granted) {
             return Err(Refusal::Grant);
         }
         if endpoint.closed {
@@ -328,6 +480,12 @@ impl State {
         if self.works.len() == LIMIT || self.physical() == LIMIT {
             return Err(Refusal::Limit);
         }
+        let deadline = self.active_scope.as_ref().and_then(|s| s.2);
+        if deadline.is_some_and(|at| Instant::now() >= at) { return Err(Refusal::Closed); }
+        let lease = view_index.map(|i| self.views[i].view.lease()).transpose()?;
+        let len = view_index.map_or(3, |i| self.views[i].view.len) as u64;
+        let mut charge = self.budget.as_ref().map(|global| Charge::reserve(global, self.active_scope.as_ref().map(|s| &s.1), &[(Dimension::PhysicalJobs, 1), (Dimension::InputBytes, len), (Dimension::OutputBytes, len), (Dimension::HandoffBytes, len), (Dimension::CopyBytes, len * 2), (Dimension::CopiedBytes, len * 2)])).transpose()?;
+        let control = Rc::new(RefCell::new(Control { status: CancelStatus { requested: None, acknowledged: false, physical: false }, deadline, outcome: None, physical: None }));
         self.works.push(Work {
             status: Status {
                 id,
@@ -342,6 +500,9 @@ impl State {
             witness: witness.clone(),
             endpoint: i,
             job: None,
+            control,
+            scope: self.active_scope.as_ref().map(|s| s.0),
+            charge: None,
         });
         if self.fail_setup {
             self.fail_setup = false;
@@ -350,10 +511,10 @@ impl State {
         }
         let endpoint = &mut self.endpoints[i];
         let job = match &mut endpoint.provider {
-            Provider::File { owner, .. } => owner
-                .begin_read(&owner.alias().unwrap())
-                .map(Job::File)
-                .map_err(|_| Refusal::Setup),
+            Provider::File { owner, .. } => match lease {
+                Some(lease) => owner.begin_read_into(&owner.alias().unwrap(), lease),
+                None => owner.begin_read(&owner.alias().unwrap()),
+            }.map(Job::File).map_err(|_| Refusal::Setup),
             Provider::Stream(stream) => Ok(Job::Stream {
                 stream: stream.take().expect("idle endpoint"),
                 bytes: [0; 3],
@@ -366,6 +527,8 @@ impl State {
                 return Err(error);
             }
         };
+        if let Some(charge) = &mut charge { charge.commit(Dimension::HandoffBytes, len); }
+        self.works.last_mut().unwrap().charge = charge;
         self.next = id;
         endpoint.busy = true;
         let index = self.works.len() - 1;
@@ -390,6 +553,7 @@ impl State {
             job => self.works[index].job = Some(job),
         }
         self.works[index].status.physical = self.works[index].job.is_some();
+        self.works[index].control.borrow_mut().status.physical = self.works[index].job.is_some();
         Ok(self.key(&witness, id))
     }
 }
@@ -412,11 +576,60 @@ impl Default for Host {
                 observe_granted: false,
                 alive: true,
                 fail_setup: false,
+                budget: None,
+                views: vec![],
+                cancel_granted: false,
+                next_scope: 0,
+                active_scope: None,
+                clock: ResourceDomain::new(),
+                cursor: 0,
             })),
         }
     }
 }
 impl Host {
+    pub fn with_limits(global: Limits) -> Result<Self, Refusal> {
+        if global.stops == 0 || global.attempts == 0 || global.deliveries == 0 || global.observations == 0 { return Err(Refusal::Profile); }
+        let host = Self::default();
+        host.state.borrow_mut().budget = Some(Ledger::new(global));
+        Ok(host)
+    }
+    pub fn accounting(&self) -> Result<Accounting, Refusal> { self.state.borrow().budget.as_ref().map(Ledger::accounting).ok_or(Refusal::Profile) }
+    pub fn deadline_after(&self, duration: Duration) -> Result<Deadline, Refusal> {
+        let at = Instant::now().checked_add(duration).ok_or(Refusal::Clock)?;
+        Ok(Deadline { domain: self.state.borrow().clock.clone(), at })
+    }
+    pub fn buffer(&self, bytes: &[u8]) -> Result<Buffer, Refusal> {
+        let state = self.state.borrow();
+        Buffer::new(state.budget.as_ref().ok_or(Refusal::Profile)?, None, bytes)
+    }
+    pub fn register_view(&mut self, name: &str, buffer: &Buffer, offset: usize, len: usize) -> Result<(), Refusal> {
+        self.register_local_view(name, buffer, offset, len, None)
+    }
+    fn register_local_view(&mut self, name: &str, buffer: &Buffer, offset: usize, len: usize, local: Option<&Book>) -> Result<(), Refusal> {
+        let mut state = self.state.borrow_mut();
+        if state.views.iter().any(|v| v.name == name) { return Err(Refusal::Name); }
+        let view = buffer.view(state.budget.as_ref().ok_or(Refusal::Profile)?, local, offset, len)?;
+        state.views.push(ViewEntry { name: name.into(), view, witness: None, granted: false });
+        Ok(())
+    }
+    pub fn grant_view(&mut self, name: &str, granted: bool) -> Result<(), Refusal> {
+        self.state.borrow_mut().views.iter_mut().find(|v| v.name == name).ok_or(Refusal::Name)?.granted = granted;
+        Ok(())
+    }
+    pub fn grant_cancel(&mut self, granted: bool) { self.state.borrow_mut().cancel_granted = granted; }
+    pub fn cancel_handle(&self, value: &Value) -> Result<Cancel, Refusal> {
+        let state = self.state.borrow();
+        let i = state.work(value)?;
+        Ok(Cancel { state: self.state.clone(), control: state.works[i].control.clone() })
+    }
+    pub fn outcome(&self, value: &Value) -> Result<WorkReport, Refusal> {
+        let state = self.state.borrow();
+        let work = &state.works[state.work(value)?];
+        if !state.observe_granted { return Err(Refusal::Grant); }
+        let control = work.control.borrow();
+        Ok(WorkReport { status: work.status.clone(), outcome: control.outcome.clone(), physical: control.physical.clone() })
+    }
     pub fn register_file(
         &mut self,
         name: &str,
@@ -790,19 +1003,38 @@ impl Running {
             span: node.span,
         }
     }
-    fn pump(
-        &mut self,
-        host: &mut Host,
-        mut outcome: Outcome<Result<Value, Fault>>,
-    ) -> Progress {
+    fn pending_answer(&mut self, host: &mut Host, observer: &Observer) -> Result<Option<Result<Value, String>>, Refusal> {
+        if !self.valid || self.pending.as_ref().map(|p| &p.association) != Some(&observer.0) { return Err(Refusal::Association); }
+        let mut state = host.state.borrow_mut();
+        if !state.alive || observer.0.host != state.domain || observer.0.generation != state.generation || state.context.as_ref() != Some(&observer.0.context) { return Err(Refusal::Association); }
+        let i = observer.0.work;
+        state.checkpoint(i);
+        let result = if !state.observe_granted { Err(format!("{:?}", Refusal::Grant)) } else {
+            let Some(terminal) = state.works[i].status.terminal.clone() else { return Ok(None); };
+            state.deliver(i, terminal)
+        };
+        self.pending = None;
+        Ok(Some(result))
+    }
+    fn pump(&mut self, host: &mut Host, mut outcome: Outcome<Result<Value, Fault>>) -> Progress {
         loop {
-            let result = match outcome {
+            match outcome {
                 Outcome::Done(result) => return Progress::Done(result),
-                Outcome::Request(Request::Call {
+                Outcome::Request(request) => match self.route(host, request) {
+                    Route::Pending(observer) => return Progress::Pending(observer),
+                    Route::Encoded(result) => { outcome = self.machine.reply(&self.program, Reply::Value(result)); }
+                    Route::Reply(result) => { outcome = self.machine.reply(&self.program, Reply::Value(result.map_err(|e| format!("{e:?}")))); }
+                },
+            }
+        }
+    }
+    fn route(&mut self, host: &mut Host, request: Request) -> Route {
+        let result = match request {
+                Request::Call {
                     declaration,
                     arguments,
                     ..
-                }) => {
+                } => {
                     let route = {
                         let tables = self.program.tables.borrow();
                         let d = &tables.declarations[declaration];
@@ -811,22 +1043,34 @@ impl Running {
                             d.label.clone(),
                         )
                     };
-                    let Some(request) = self.request.checked_add(1) else {
-                        outcome = self.machine.reply(
-                            &self.program,
-                            Reply::Value(Err(format!(
-                                "{:?}",
-                                Refusal::Exhausted
-                            ))),
-                        );
-                        continue;
-                    };
+                    let Some(request) = self.request.checked_add(1) else { return Route::Reply(Err(Refusal::Exhausted)); };
                     self.request = request;
                     if route.0 != "app.work" {
                         Err(Refusal::Profile)
                     } else {
                         let mut state = host.state.borrow_mut();
                         match route.1.as_str() {
+                            "view" => {
+                                match (&arguments[0], self.machine.pending_resource_type()) {
+                                    (Value::Text(name), Ok(witness)) => {
+                                        let index = state.views.iter().position(|v| v.name == name.as_str()).ok_or(Refusal::Name);
+                                        match index {
+                                            Err(error) => Err(error),
+                                            Ok(i) => {
+                                                let v = &mut state.views[i];
+                                                if v.witness.as_ref().is_some_and(|ty| ty != &witness) { Err(Refusal::Type) }
+                                                else if !v.granted { Err(Refusal::Grant) }
+                                                else { v.witness = Some(witness.clone()); Ok(state.key(&witness, i as u64)) }
+                                            }
+                                        }
+                                    }
+                                    _ => Err(Refusal::Type),
+                                }
+                            }
+                            "start_read_into" => match self.machine.pending_resource_type() {
+                                Ok(witness) => state.start_into(&arguments[0], true, witness, self.site(), Some(&arguments[1])),
+                                Err(_) => Err(Refusal::Type),
+                            },
                             "file" | "stream" => match (
                                 &arguments[0],
                                 self.machine.pending_resource_type(),
@@ -856,21 +1100,7 @@ impl Running {
                                     .terminal
                                     .clone()
                                 {
-                                    Some(terminal) => {
-                                        state.works[i].status.deliveries =
-                                            state.works[i]
-                                                .status
-                                                .deliveries
-                                                .saturating_add(1);
-                                        drop(state);
-                                        outcome = self.machine.reply(
-                                            &self.program,
-                                            Reply::Value(terminal_value(
-                                                terminal,
-                                            )),
-                                        );
-                                        continue;
-                                    }
+                                    Some(terminal) => { return Route::Encoded(state.deliver(i, terminal)); },
                                     None => {
                                         state
                                             .observers
@@ -898,9 +1128,7 @@ impl Running {
                                                     .clone(),
                                                 _permit: permit,
                                             });
-                                            return Progress::Pending(
-                                                Observer(association),
-                                            );
+                                            return Route::Pending(Observer(association));
                                         }
                                     }
                                 },
@@ -909,20 +1137,20 @@ impl Running {
                         }
                     }
                 }
-                Outcome::Request(_) => Err(Refusal::Profile),
-            };
-            outcome = self.machine.reply(
-                &self.program,
-                Reply::Value(result.map_err(|e| format!("{e:?}"))),
-            );
-        }
+            _ => Err(Refusal::Profile),
+        };
+        Route::Reply(result)
     }
 }
+enum Route { Reply(Result<Value, Refusal>), Encoded(Result<Value, String>), Pending(Observer) }
+
 fn terminal_value(terminal: Terminal) -> Result<Value, String> {
     match terminal {
         Terminal::Text(text) => Ok(Value::text(&text)),
         Terminal::Error(error) => Err(format!("{error:?}")),
         Terminal::Abandoned => Err("Abandoned".into()),
+        Terminal::Cancelled => Err("Cancelled".into()),
+        Terminal::TimedOut => Err("TimedOut".into()),
     }
 }
 impl Execution {
@@ -933,33 +1161,7 @@ impl Execution {
         observer: &Observer,
     ) -> Result<Progress, Refusal> {
         let mut running = self.0.borrow_mut();
-        if !running.valid
-            || running.pending.as_ref().map(|p| &p.association)
-                != Some(&observer.0)
-        {
-            return Err(Refusal::Association);
-        }
-        let mut state = host.state.borrow_mut();
-        if !state.alive
-            || observer.0.host != state.domain
-            || observer.0.generation != state.generation
-            || state.context.as_ref() != Some(&observer.0.context)
-        {
-            return Err(Refusal::Association);
-        }
-        let i = observer.0.work;
-        let result = if !state.observe_granted {
-            Err(format!("{:?}", Refusal::Grant))
-        } else {
-            let Some(terminal) = state.works[i].status.terminal.clone() else {
-                return Ok(Progress::Pending(observer.clone()));
-            };
-            state.works[i].status.deliveries =
-                state.works[i].status.deliveries.saturating_add(1);
-            terminal_value(terminal)
-        };
-        drop(state);
-        running.pending = None;
+        let Some(result) = running.pending_answer(host, observer)? else { return Ok(Progress::Pending(observer.clone())); };
         let program = running.program.clone();
         let outcome = running.machine.reply(&program, Reply::Value(result));
         Ok(running.pump(host, outcome))

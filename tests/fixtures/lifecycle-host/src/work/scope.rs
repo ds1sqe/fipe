@@ -1,0 +1,267 @@
+//! One flat application scope over the existing checked Machine and Work routing.
+use super::*;
+use fipe::{ir::Type, vm::Stop};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TaskEnd {
+    Computed { value: Value, site: Site },
+    Fault { fault: Fault, source: Rc<str> },
+    Cancelled { site: Site },
+    TimedOut { site: Site },
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskReport { pub id: u64, pub end: TaskEnd, pub publications: u64 }
+#[derive(Clone, Debug, PartialEq)]
+pub enum FailureClassification {
+    RecoverableErr { task: u64, payload: Value, site: Site },
+    ExecutionFault { task: u64 },
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScopeStatus { pub closed: bool, pub failures: Vec<FailureClassification>, pub tasks: usize, pub physical: usize }
+pub enum Join { Pending(ScopeStatus), Done(ScopeStatus) }
+pub enum ScopedProgress { Yielded, Waiting, Done(TaskReport) }
+/// Exact scope/task association; callers cannot manufacture a task from a slot.
+#[derive(Clone)]
+pub struct Task { issuer: ResourceDomain, id: u64 }
+struct Entry {
+    id: u64,
+    running: Rc<RefCell<Running>>,
+    end: Option<TaskEnd>,
+    site: Site,
+    schema: Type,
+    deadline: Option<Instant>,
+    requested: Option<Cause>,
+    _charge: Charge,
+}
+/// Owner-thread scope; native ownership remains retained by Work/Retirement after wrapper loss.
+pub struct Scope {
+    state: Rc<RefCell<State>>,
+    issuer: ResourceDomain,
+    id: u64,
+    generation: u64,
+    local: Book,
+    limits: Limits,
+    entries: Vec<Entry>,
+    failures: Vec<FailureClassification>,
+    closed: bool,
+    sealed: bool,
+    cursor: usize,
+}
+impl Host {
+    pub fn scope(&mut self, local: Limits) -> Result<Scope, Refusal> {
+        let mut state = self.state.borrow_mut();
+        let global = state.budget.as_ref().ok_or(Refusal::Profile)?.lock().unwrap().limits.clone();
+        let limits = global.tighten(&local);
+        if limits.stops == 0 || limits.attempts == 0 || limits.deliveries == 0 || limits.observations == 0 { return Err(Refusal::Profile); }
+        let id = state.next_scope.checked_add(1).ok_or(Refusal::Exhausted)?;
+        state.next_scope = id;
+        Ok(Scope { state: self.state.clone(), issuer: ResourceDomain::new(), id, generation: state.generation, local: Ledger::new(local), limits, entries: vec![], failures: vec![], closed: false, sealed: false, cursor: 0 })
+    }
+}
+impl Scope {
+    fn host(&self, host: &Host) -> Result<(), Refusal> {
+        if !Rc::ptr_eq(&self.state, &host.state) { return Err(Refusal::Issuer); }
+        Ok(())
+    }
+    fn index(&self, task: &Task) -> Result<usize, Refusal> {
+        if task.issuer != self.issuer { return Err(Refusal::Association); }
+        self.entries.iter().position(|e| e.id == task.id).ok_or(Refusal::Association)
+    }
+    pub fn accounting(&self) -> Accounting { Ledger::accounting(&self.local) }
+    pub fn buffer(&self, host: &Host, bytes: &[u8]) -> Result<Buffer, Refusal> {
+        self.host(host)?;
+        if self.closed { return Err(Refusal::Closed); }
+        Buffer::new(self.state.borrow().budget.as_ref().unwrap(), Some(&self.local), bytes)
+    }
+    pub fn register_view(&self, host: &mut Host, name: &str, buffer: &Buffer, offset: usize, len: usize) -> Result<(), Refusal> {
+        self.host(host)?;
+        if self.closed { return Err(Refusal::Closed); }
+        host.register_local_view(name, buffer, offset, len, Some(&self.local))
+    }
+    pub fn execute(&mut self, context: &mut Context, host: &mut Host, checked: &Checked, input: Option<Value>, options: OperationOptions) -> Result<(Task, ScopedProgress), Refusal> {
+        self.host(host)?;
+        let identity = context.shared.borrow().identity.clone();
+        if identity != checked.context { return Err(Refusal::Context); }
+        let state = self.state.borrow();
+        if state.context.as_ref().is_some_and(|c| c != &identity) || state.generation != self.generation { return Err(Refusal::Context); }
+        let deadline = match options {
+            OperationOptions::None => None,
+            OperationOptions::After(duration) => Some(Instant::now().checked_add(duration).ok_or(Refusal::Clock)?),
+            OperationOptions::At(deadline) => {
+                if deadline.domain != state.clock { return Err(Refusal::Clock); }
+                Some(deadline.at)
+            }
+        };
+        if self.closed { return Err(Refusal::Closed); }
+        let id = (self.entries.len() as u64).checked_add(1).ok_or(Refusal::Exhausted)?;
+        let charge = Charge::reserve(state.budget.as_ref().unwrap(), Some(&self.local), &[(Dimension::Tasks, 1)])?;
+        drop(state);
+        let mut machine = Machine::new(Some(self.limits.fuel));
+        match input {
+            Some(input) => machine.begin_with_input(&checked.program, input).map_err(|_| Refusal::Input)?,
+            None => machine.begin(&checked.program),
+        }
+        let node = checked.program.bodies[checked.program.main].node;
+        let (site, mut schema) = {
+            let tables = checked.program.tables.borrow();
+            let node = &tables.nodes[node];
+            (Site { source: checked.source.clone(), namespace: node.namespace, span: node.span }, node.ty.clone())
+        };
+        if let Type::Function { result, .. } = schema { schema = *result; }
+        let running = Rc::new(RefCell::new(Running { machine, program: checked.program.clone(), source: checked.source.clone(), context: identity.clone(), execution: ResourceDomain::new(), run: 1, request: 0, pending: None, valid: true }));
+        context.shared.borrow_mut().executions.push(Rc::downgrade(&running));
+        self.state.borrow_mut().context = Some(identity);
+        self.entries.push(Entry { id, running, end: None, site, schema, deadline, requested: None, _charge: charge });
+        let task = Task { issuer: self.issuer.clone(), id };
+        self.checkpoint(self.entries.len() - 1);
+        Ok((task.clone(), self.progress(self.index(&task)?)))
+    }
+    fn progress(&self, i: usize) -> ScopedProgress {
+        let entry = &self.entries[i];
+        match &entry.end {
+            Some(end) => ScopedProgress::Done(TaskReport { id: entry.id, end: end.clone(), publications: 1 }),
+            None if entry.running.borrow().pending.is_some() => ScopedProgress::Waiting,
+            None => ScopedProgress::Yielded,
+        }
+    }
+    fn checkpoint(&mut self, i: usize) {
+        let entry = &mut self.entries[i];
+        if entry.end.is_some() { return; }
+        if entry.deadline.is_some_and(|at| Instant::now() >= at) && entry.requested.is_none() { entry.requested = Some(Cause::Deadline); }
+        if !entry.running.borrow().valid && entry.requested.is_none() { entry.requested = Some(Cause::ScopeExit); }
+        if let Some(cause) = entry.requested {
+            let mut running = entry.running.borrow_mut();
+            running.pending = None;
+            let _ = running.machine.abandon();
+            entry.end = Some(if cause == Cause::Deadline { TaskEnd::TimedOut { site: entry.site.clone() } } else { TaskEnd::Cancelled { site: entry.site.clone() } });
+        }
+    }
+    fn stop(&mut self, cause: Cause) {
+        self.closed = true;
+        for i in 0..self.entries.len() {
+            if self.entries[i].requested.is_none() { self.entries[i].requested = Some(cause); }
+            self.checkpoint(i);
+        }
+        let mut state = self.state.borrow_mut();
+        for i in 0..state.works.len() {
+            if state.works[i].scope == Some(self.id) { state.request_stop(i, cause); state.checkpoint(i); }
+        }
+    }
+    pub fn cancel(&mut self, host: &mut Host) -> Result<ScopeStatus, Refusal> {
+        self.host(host)?;
+        if !self.state.borrow().cancel_granted { return Err(Refusal::Grant); }
+        for entry in &mut self.entries { if entry.end.is_none() && entry.requested.is_none() { entry.requested = Some(Cause::Requested); } }
+        let mut state = self.state.borrow_mut();
+        for i in 0..state.works.len() { if state.works[i].scope == Some(self.id) { state.request_stop(i, Cause::Requested); } }
+        drop(state);
+        self.closed = true;
+        Ok(self.status())
+    }
+    pub fn close(&mut self, host: &mut Host) -> Result<ScopeStatus, Refusal> {
+        self.host(host)?;
+        self.stop(Cause::ScopeExit);
+        self.sealed = true;
+        Ok(self.status())
+    }
+    pub fn status(&self) -> ScopeStatus {
+        let state = self.state.borrow();
+        let physical = state.works.iter().filter(|w| w.scope == Some(self.id) && w.job.is_some()).count()
+            + state.debt.iter().filter(|d| d.scope == Some(self.id)).count();
+        ScopeStatus { closed: self.closed, failures: self.failures.clone(), tasks: self.entries.iter().filter(|e| e.end.is_none()).count(), physical }
+    }
+    pub fn join(&mut self, host: &mut Host) -> Result<Join, Refusal> {
+        self.host(host)?;
+        if !self.closed { self.close(host)?; }
+        self.drive(host)?;
+        let status = self.status();
+        Ok(if status.tasks == 0 && status.physical == 0 { Join::Done(status) } else { Join::Pending(status) })
+    }
+    pub fn observe(&mut self, host: &mut Host, task: &Task) -> Result<ScopedProgress, Refusal> {
+        self.host(host)?;
+        let i = self.index(task)?;
+        self.drive(host)?;
+        Ok(self.progress(i))
+    }
+    /// One Host pass shares stop/observation/delivery allowances among runnable tasks.
+    pub fn drive(&mut self, host: &mut Host) -> Result<(), Refusal> {
+        self.host(host)?;
+        host.drive();
+        let count = self.entries.len();
+        let mut stops = 0;
+        let mut observations = 0;
+        let mut deliveries = 0;
+        for offset in 0..count {
+            let i = (self.cursor + offset) % count;
+            self.checkpoint(i);
+            if self.entries[i].end.is_some() || stops >= self.limits.stops { continue; }
+            let deadline = self.entries[i].deadline;
+            host.state.borrow_mut().active_scope = Some((self.id, self.local.clone(), deadline));
+            let mut running = self.entries[i].running.borrow_mut();
+            if let Some(observer) = running.pending.as_ref().map(|p| Observer(p.association.clone())) {
+                if observations >= self.limits.observations || deliveries >= self.limits.deliveries { host.state.borrow_mut().active_scope = None; continue; }
+                observations += 1;
+                match running.pending_answer(host, &observer) {
+                    Ok(Some(result)) => { running.machine.answer(Reply::Value(result)); deliveries += 1; },
+                    Ok(None) => { host.state.borrow_mut().active_scope = None; continue; },
+                    Err(_) => { drop(running); host.state.borrow_mut().active_scope = None; self.entries[i].requested = Some(Cause::ScopeExit); self.checkpoint(i); continue; },
+                }
+            }
+            let stop = running.machine.next_stop();
+            stops += 1;
+            let mut end = None;
+            match stop {
+                Stop::Before(node) | Stop::After(node, _) => {
+                    let tables = running.program.tables.borrow();
+                    let node = &tables.nodes[node];
+                    self.entries[i].site = Site { source: running.source.clone(), namespace: node.namespace, span: node.span };
+                }
+                Stop::Request(request) => match running.route(host, request) {
+                    Route::Pending(_) => {},
+                    Route::Reply(result) => { running.machine.answer(Reply::Value(result.map_err(|e| format!("{e:?}")))); },
+                    Route::Encoded(result) => { running.machine.answer(Reply::Value(result)); deliveries += 1; },
+                },
+                Stop::Done(result) => {
+                    end = Some(match result {
+                        Ok(value) => TaskEnd::Computed { value, site: self.entries[i].site.clone() },
+                        Err(fault) => TaskEnd::Fault { fault, source: running.source.clone() },
+                    });
+                }
+            }
+            drop(running);
+            host.state.borrow_mut().active_scope = None;
+            if let Some(end) = end {
+                let fault = matches!(end, TaskEnd::Fault { .. });
+                self.entries[i].end = Some(end);
+                if fault {
+                    self.failures.push(FailureClassification::ExecutionFault { task: self.entries[i].id });
+                    self.stop(Cause::SiblingFailed);
+                }
+            }
+        }
+        if count > 0 { self.cursor = (self.cursor + 1) % count; }
+        Ok(())
+    }
+    /// Classify only this original checked task's stored Prelude Result::Err.
+    pub fn report_err(&mut self, host: &mut Host, task: &Task) -> Result<ScopeStatus, Refusal> {
+        self.host(host)?;
+        let i = self.index(task)?;
+        if self.sealed { return Err(Refusal::Closed); }
+        if self.failures.iter().any(|failure| matches!(failure, FailureClassification::RecoverableErr { task: id, .. } if *id == task.id)) { return Ok(self.status()); }
+        let entry = &self.entries[i];
+        let Some(TaskEnd::Computed { value: Value::Record(record), site }) = &entry.end else { return Err(Refusal::Type); };
+        let Type::Meaning { index, .. } = &entry.schema else { return Err(Refusal::Type); };
+        let running = entry.running.borrow();
+        let tables = running.program.tables.borrow();
+        let meaning = tables.meanings.get(*index).ok_or(Refusal::Type)?;
+        if Some(meaning.namespace) != tables.prelude_namespace || meaning.label != "Result" || record.meaning != *index { return Err(Refusal::Type); }
+        let constructor = meaning.constructors.get(record.constructor).ok_or(Refusal::Type)?;
+        if constructor.label != "Err" || constructor.fields.len() != 1 || record.fields.len() != 1 { return Err(Refusal::Type); }
+        let failure = FailureClassification::RecoverableErr { task: task.id, payload: record.fields[0].clone(), site: site.clone() };
+        drop(tables);
+        drop(running);
+        self.failures.push(failure);
+        self.stop(Cause::SiblingFailed);
+        Ok(self.status())
+    }
+}
+impl Drop for Scope { fn drop(&mut self) { self.stop(Cause::ScopeExit); } }
