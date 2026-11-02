@@ -2,8 +2,16 @@
 use super::Source;
 /// The three-module CSV-only profile.
 pub const SOURCES: &[Source<'static>] = &[
-    Source { name: "std", text: "pub use self.codec", dependencies: &["std.codec"] },
-    Source { name: "std.codec", text: "pub use self.csv", dependencies: &["std.codec.csv"] },
+    Source {
+        name: "std",
+        text: "pub use self.codec",
+        dependencies: &["std.codec"],
+    },
+    Source {
+        name: "std.codec",
+        text: "pub use self.csv",
+        dependencies: &["std.codec.csv"],
+    },
     CSV,
 ];
 pub(super) const CSV: Source<'static> = Source {

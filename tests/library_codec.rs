@@ -1,4 +1,10 @@
-use fipe::{check, decl::Declarations, lex::lex, library::{self, Limits}, parse::parse};
+use fipe::{
+    check,
+    decl::Declarations,
+    lex::lex,
+    library::{self, Limits},
+    parse::parse,
+};
 #[test]
 fn profiles_preserve_canonical_leaf_aliases() {
     for (sources, count, imports) in [

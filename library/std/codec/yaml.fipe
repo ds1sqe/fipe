@@ -15,11 +15,11 @@ pub type Reason: Eq {
 }
 pub type Step: Eq { Field(name: String), Index(index: Natural) }
 pub type ParseLimits {
-    pub input_bytes: Natural,
-    pub depth:       Natural,
-    pub nodes:       Natural,
+    pub input_bytes:  Natural,
+    pub depth:        Natural,
+    pub nodes:        Natural,
     pub scalar_bytes: Natural,
-    pub work:        Natural
+    pub work:         Natural
 }
 pub type EncodeLimits {
     pub output_bytes: Natural,
@@ -173,514 +173,1253 @@ scalar_bytes:
 }
 
 # Finite core spelling is checked without floating-point conversion.
-finite_number: String -> Bool = text => {
- bs = bytes text
- at: Natural -> Integer = i => nth i bs | { Just b => b, _ => -1 }
- digits: Natural -> Natural = i => if digit (at i) { digits (i + 1) } else { i }
- based: Natural -> Integer -> Bool = i base => {
-  if i >= (len bs) { True } else {
-   h = hex (at i)
-   if h < 0 { False } else if h >= base { False } else { based (i + 1) base }
-  }
- }
- if ((at 0) == 48 && (at 1) == 111) { (len bs) > 2 && based 2 8 }
- else if ((at 0) == 48 && (at 1) == 120) { (len bs) > 2 && based 2 16 }
- else {
-  start: Natural = if (at 0) == 43 { 1 } else if (at 0) == 45 { 1 } else { 0 }
-  whole = digits start
-  decimal = (at whole) == 46
-  fraction = if decimal { digits (whole + 1) } else { whole }
-  any_digit = whole > start || (decimal && fraction > whole + 1)
-  exponent = if (at fraction) == 101 { True } else { (at fraction) == 69 }
-  end = if exponent {
-   begin = fraction + 1
-   begin = if (at begin) == 43 { begin + 1 } else if (at begin) == 45 { begin + 1 } else { begin }
-   stop = digits begin
-   if stop == begin { 0 } else { stop }
-  } else { fraction }
-  any_digit && end == (len bs)
- }
+finite_number:
+    String ->                                                                                 Bool =
+    text => {
+    bs = bytes text
+    at:
+        Natural ->                                                                         Integer =
+        i =>
+        nth i bs
+            | { Just b =>
+                b, _ =>
+                -1 }
+    digits:
+        Natural ->                                                                         Natural =
+        i =>
+        if digit (at i) {
+            digits (i + 1)
+        } else {
+            i
+        }
+    based:
+        Natural ->                                 Integer ->                                 Bool =
+        i                                          base => {
+        if i >= (len bs) {
+            True
+        } else {
+            h = hex (at i)
+            if h < 0 {
+                False
+            } else if h >= base {
+                False
+            } else {
+                based (i + 1) base
+            }
+        }
+    }
+    if ((at 0) == 48
+            && (at 1) == 111) {
+        (len bs) > 2
+            && based 2 8
+    }
+    else if ((at 0) == 48
+                 && (at 1) == 120) {
+        (len bs) > 2
+            && based 2 16
+    }
+    else {
+        start: Natural = if (at 0) == 43 {
+            1
+        } else if (at 0) == 45 {
+            1
+        } else {
+            0
+        }
+        whole = digits start
+        decimal = (at whole) == 46
+        fraction = if decimal {
+            digits (whole + 1)
+        } else {
+            whole
+        }
+        any_digit = whole > start
+                        || (decimal
+                    && fraction > whole + 1)
+        exponent = if (at fraction) == 101 {
+            True
+        } else {
+            (at fraction) == 69
+        }
+        end = if exponent {
+            begin = fraction + 1
+            begin = if (at begin) == 43 {
+                begin + 1
+            } else if (at begin) == 45 {
+                begin + 1
+            } else {
+                begin
+            }
+            stop = digits begin
+            if stop == begin {
+                0
+            } else {
+                stop
+            }
+        } else {
+            fraction
+        }
+        any_digit
+            && end == (len bs)
+    }
 }
-number_work: Natural -> String -> Result<Natural, Reason> = work text => {
- cost = 8 * (len text) + 4
- if cost > work { Err WorkLimit }
- else if finite_number text { Ok (work - cost) } else { Err InvalidNumber }
-}
-nonfinite: String -> Bool = text => {
- t = lower text
- t == ".nan" || t == ".inf" || t == "+.inf" || t == "-.inf"
-}
-classify: String -> Result<Document, Reason> = text => {
- if (text == "null" || text == "Null" || text == "NULL" || text == "~" || text == "") { Ok Null }
- else if (text == "true" || text == "True" || text == "TRUE") { Ok (Boolean -value=True) }
- else if (text == "false" || text == "False" || text == "FALSE") { Ok (Boolean -value=False) }
- else if nonfinite text { Err NonFinite }
- else if finite_number text { Ok (Number text) }
- else { Ok (Text text) }
-}
-parse_location: Vec<U8> -> Failure -> ParseError = bs error => {
- go: Natural -> Natural -> Natural -> ParseError = pos line column => {
-  if pos >= error.offset { ParseError error.reason error.offset line column }
-  else {
-   b = nth pos bs | { Just b => b, _ => 0 }
-   if b == 10 { go (pos + 1) (line + 1) 1 }
-   else if b >= 128 { if b < 192 { go (pos + 1) line column } else { go (pos + 1) line (column + 1) } }
-   else { go (pos + 1) line (column + 1) }
-  }
- }
- go 0 1 1
-}
-type Piece { text: String, more: Bool, ended: Bool }
-## Parse one complete YAML Data Grammar v1 document, refusing unsupported features locally.
-pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text => {
- early: Reason -> Result<Document, ParseError> = reason => Err (ParseError reason 0 1 1)
- expansion = 4 * (len text)
- if (len text) > limits.input_bytes { early InputLimit }
- else if expansion > limits.work { early WorkLimit }
- else {
-  bs = bytes text
-  if (len bs) > limits.input_bytes { early InputLimit }
-  else {
-   at: Natural -> Integer = i => nth i bs | { Just b => b, _ => -1 }
-   peek: State -> Integer = s => at s.pos
-   horizontal: Integer -> Bool = b => b == 32 || b == 9
-   ended: Integer -> Bool = b => b == -1 || b == 10 || b == 13
-   sep: Integer -> Bool = b => ended b || horizontal b
-   slice: Natural -> Natural -> State -> Result<String * State, Failure> = start count s => {
-    if count > limits.scalar_bytes { Err (Failure ScalarLimit start) }
-    else {
-     Ok s = spend ((len bs) - start + count) s
-     utf8 (take count (drop start bs)) | { Ok t => Ok (t, s), Err _ => Err (Failure Syntax start) }
+number_work:
+    Natural ->                          String ->                          Result<Natural, Reason> =
+    work                                text => {
+    cost = 8 * (len text) + 4
+    if cost > work {
+        Err WorkLimit
     }
-   }
-   raw_check: Natural -> State -> Result<State, Failure> = i s => {
-    if i >= (len bs) { Ok s } else {
-     Ok s = spend 1 s
-     b = at i
-     if b == 13 { if (at (i + 1)) != 10 { Err (Failure Syntax i) } else { raw_check (i + 2) s } }
-     else if (b < 32 && b != 9 && b != 10) { Err (Failure Syntax i) }
-     else if b == 127 { Err (Failure Syntax i) }
-     else { raw_check (i + 1) s }
-    }
-   }
-   hspace: State -> Result<State, Failure> = s => {
-    Ok s = spend 1 s
-    if horizontal (peek s) { hspace (move 1 s) } else { Ok s }
-   }
-   comment: State -> Result<State, Failure> = s => {
-    Ok s = spend 1 s
-    if ended (peek s) { Ok s } else { comment (move 1 s) }
-   }
-   line_tail: State -> Result<State, Failure> = s => {
-    Ok s = hspace s
-    Ok s = if (peek s) == 35 {
-     if (s.pos > 0 && (white (at (s.pos - 1))) == False) { Err (Failure Syntax s.pos) } else { comment s }
-    } else { Ok s }
-    if (peek s) == 13 { Ok (move 2 s) }
-    else if (peek s) == 10 { Ok (move 1 s) }
-    else if (peek s) == -1 { Ok s }
-    else { Err (Failure Syntax s.pos) }
-   }
-   indentation: Natural -> State -> Result<Natural * State, Failure> = n s => {
-    Ok s = spend 1 s
-    if (peek s) == 32 { indentation (n + 1) (move 1 s) }
-    else if (peek s) == 9 { Err (Failure Indentation s.pos) }
-    else { Ok (n, s) }
-   }
-   next_line: State -> Result<Natural * State, Failure> = s => {
-    Ok (n, s) = indentation 0 s
-    if (peek s) == 35 { Ok s = line_tail s
-     next_line s }
-    else if ((peek s) == 10 || (peek s) == 13) { Ok s = line_tail s
-     next_line s }
-    else { Ok (n, s) }
-   }
-   column: Natural -> Natural = pos => {
-    back: Natural -> Natural = p => if p == 0 { 0 } else if (at (p - 1)) == 10 { p } else { back (p - 1) }
-    pos - (back pos)
-   }
-   marker: Integer -> State -> Bool = b s => {
-    (column s.pos) == 0 && (at s.pos) == b && (at (s.pos + 1)) == b && (at (s.pos + 2)) == b && sep (at (s.pos + 3))
-   }
-   flow_space: State -> Result<State, Failure> = s => {
-    Ok s = hspace s
-    if (peek s) == 35 { Ok s = comment s
-     flow_space s }
-    else if (peek s) == 10 { flow_space (move 1 s) }
-    else if (peek s) == 13 { flow_space (move 2 s) }
-    else { Ok s }
-   }
-   append: Vec<U8> -> Vec<U8> -> State -> Result<Vec<U8> * State, Failure> = part out s => {
-    if (len part) > limits.scalar_bytes - (len out) { Err (Failure ScalarLimit s.pos) }
-    else { Ok s = spend ((len out) + (len part)) s
-     Ok (out ++ part, s) }
-   }
-   hexn: Natural -> Integer -> State -> Result<Integer * State, Failure> = n value s => {
-    if n == 0 { Ok (value, s) } else {
-     Ok s = spend 1 s
-     h = hex (peek s)
-     if h < 0 { Err (Failure InvalidEscape s.pos) }
-     else { hexn (n - 1) (value * 16 + h) (move 1 s) }
-    }
-   }
-   escape: State -> Result<Vec<U8> * State, Failure> = start => {
-    Ok s = spend 1 start
-    b = peek s
-    s = move 1 s
-    if (b == 120 || b == 117 || b == 85) {
-     Ok (code, s) = hexn (if b == 120 { 2 } else if b == 117 { 4 } else { 8 }) 0 s
-     if code > 1114111 { Err (Failure InvalidSurrogate start.pos) }
-     else if (code >= 55296 && code <= 57343) { Err (Failure InvalidSurrogate start.pos) }
-     else { Ok (scalar_bytes code, s) }
-    }
-    else if b == 48 { Ok ([0], s) }
-    else if b == 97 { Ok ([7], s) }
-    else if b == 98 { Ok ([8], s) }
-    else if (b == 116 || b == 9) { Ok ([9], s) }
-    else if b == 110 { Ok ([10], s) }
-    else if b == 118 { Ok ([11], s) }
-    else if b == 102 { Ok ([12], s) }
-    else if b == 114 { Ok ([13], s) }
-    else if b == 101 { Ok ([27], s) }
-    else if b == 32 { Ok ([32], s) }
-    else if b == 34 { Ok ([34], s) }
-    else if b == 47 { Ok ([47], s) }
-    else if b == 92 { Ok ([92], s) }
-    else if b == 78 { Ok (scalar_bytes 133, s) }
-    else if b == 95 { Ok (scalar_bytes 160, s) }
-    else if b == 76 { Ok (scalar_bytes 8232, s) }
-    else if b == 80 { Ok (scalar_bytes 8233, s) }
-    else if (b == 10 || b == 13) { Err (Failure UnsupportedMultilineScalar start.pos) }
-    else { Err (Failure InvalidEscape start.pos) }
-   }
-   quoted: Integer -> Vec<U8> -> State -> Result<String * State, Failure> = quote out s => {
-    Ok s = spend 1 s
-    b = peek s
-    if b == quote {
-     if (quote == 39 && (at (s.pos + 1)) == 39) {
-      Ok (out, s) = append [39] out s
-      quoted quote out (move 2 s)
-     } else { Ok s = spend (len out) s
-      utf8 out | { Ok t => Ok (t, move 1 s), Err _ => Err (Failure Syntax s.pos) } }
-    }
-    else if b == -1 { Err (Failure Syntax s.pos) }
-    else if (b == 10 || b == 13) { Err (Failure UnsupportedMultilineScalar s.pos) }
-    else {
-     Ok (part, s) = if (quote == 34 && b == 92) { escape (move 1 s) } else { Ok ([b | to<U8>], move 1 s) }
-     Ok (out, s) = append part out s
-     quoted quote out s
-    }
-   }
-   plain: Bool -> Natural -> Natural -> State -> Result<String * State, Failure> = flow start last s => {
-    Ok s = spend 1 s
-    b = peek s
-    stop = if ended b { True }
-     else if (flow && (b == 44 || b == 93 || b == 125 || b == 91 || b == 123)) { True }
-     else if (b == 35 && (s.pos == start || horizontal (at (s.pos - 1)))) { True }
-     else if (b == 58 && (sep (at (s.pos + 1)) || (flow && ((at (s.pos + 1)) == 91 || (at (s.pos + 1)) == 123 || (at (s.pos + 1)) == 93 || (at (s.pos + 1)) == 125 || (at (s.pos + 1)) == 44)))) { True }
-     else { False }
-    if stop { slice start (last - start) s }
-    else { plain -flow=flow start (if horizontal b { last } else { s.pos + 1 }) (move 1 s) }
-   }
-   token: Bool -> Bool -> State -> Result<Document * State, Failure> = flow key s => {
-    b = peek s
-    if b == 33 { Err (Failure UnsupportedTag s.pos) }
-    else if b == 38 { Err (Failure UnsupportedAnchor s.pos) }
-    else if b == 42 { Err (Failure UnsupportedAlias s.pos) }
-    else if b == 37 { Err (Failure UnsupportedDirective s.pos) }
-    else if (b == 63 && sep (at (s.pos + 1))) { Err (Failure UnsupportedKey s.pos) }
-    else if (b == 34 || b == 39) { Ok (t, s) = quoted b [] (move 1 s)
-     Ok (Text t, s) }
-    else if (b == 64 || b == 96 || b == 44 || b == 93 || b == 125) { Err (Failure Syntax s.pos) }
-    else {
-     Ok (t, end) = plain -flow=flow s.pos s.pos s
-     if (key && t == "<<") { Err (Failure UnsupportedMerge s.pos) }
-     else { Ok end = spend (8 * (len t) + 4) end
-      classify t | { Ok doc => Ok (doc, end), Err reason => Err (Failure reason s.pos) } }
-    }
-   }
-   key_text: Document -> State -> Result<String, Failure> = doc start => doc | { Text t => Ok t, _ => Err (Failure NonStringKey start.pos) }
-   absent: String -> Vec<String * Document> -> Natural -> State -> Result<State, Failure> = key entries i s => {
-    if i >= (len entries) { Ok s } else {
-     (other, _) = nth i entries | { Just entry => entry, _ => fault "YAML key index" }
-     Ok s = spend (1 + 4 * ((len key) + (len other))) s
-     if key == other { Err (Failure DuplicateKey s.pos) } else { absent key entries (i + 1) s }
-    }
-   }
-   # Flow collections own their separators; quoted keys permit JSON-style adjacency.
-   flow_node: Natural -> State -> Result<Document * State, Failure> = depth s => {
-   flow_seq: Natural -> Vec<Document> -> State -> Result<Document * State, Failure> = depth items s => {
-    Ok s = flow_space s
-    if (peek s) == 93 { Ok (Sequence items, move 1 s) }
-    else if (peek s) == -1 { Err (Failure Syntax s.pos) }
-    else {
-     start = s
-     Ok (item, s) = flow_node (depth + 1) s
-     Ok s = flow_space s
-     if (peek s) == 58 { Err (Failure UnsupportedFlowEntry start.pos) }
-     else {
-      Ok s = spend ((len items) + 1) s
-      items = items ++ [item]
-      if (peek s) == 44 { flow_seq depth items (move 1 s) }
-      else if (peek s) == 93 { Ok (Sequence items, move 1 s) }
-      else { Err (Failure Syntax s.pos) }
-     }
-    }
-   }
-   flow_map: Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth entries s => {
-    Ok s = flow_space s
-    if (peek s) == 125 { Ok (Mapping entries, move 1 s) }
-    else if (peek s) == -1 { Err (Failure Syntax s.pos) }
-    else {
-     start = s
-     if depth >= limits.depth { Err (Failure DepthLimit s.pos) }
-     else {
-      Ok s = node s
-      quoted_key = (peek s) == 34 || (peek s) == 39
-      Ok (doc, s) = token -flow=True -key=True s
-      Ok key = key_text doc start
-      Ok s = hspace s
-      if (peek s) != 58 { Err (Failure UnsupportedFlowEntry start.pos) }
-      else {
-       after = move 1 s
-       if (quoted_key == False && (sep (peek after)) == False && (peek after) != 44 && (peek after) != 125) { Err (Failure Syntax after.pos) }
-       else {
-        Ok checked = absent key entries 0 (State start.pos after.work after.nodes after.max_depth after.max_nodes)
-        s = State after.pos checked.work checked.nodes checked.max_depth checked.max_nodes
-        Ok s = flow_space s
-        Ok (value, s) = if ((peek s) == 44 || (peek s) == 125) { Ok s = node s
-         Ok (Null, s) } else { flow_node (depth + 1) s }
-        Ok s = spend ((len entries) + 1) s
-        entries = entries ++ [(key, value)]
-        Ok s = flow_space s
-        if (peek s) == 44 { flow_map depth entries (move 1 s) }
-        else if (peek s) == 125 { Ok (Mapping entries, move 1 s) }
-        else { Err (Failure Syntax s.pos) }
-       }
-      }
-     }
-    }
-   }
-
-    if depth > limits.depth { Err (Failure DepthLimit s.pos) }
-    else {
-     Ok s = node s
-     b = peek s
-     if b == 91 { flow_seq depth [] (move 1 s) }
-     else if b == 123 { flow_map depth [] (move 1 s) }
-     else { token -flow=True -key=False s }
-    }
-   }
-   # A mapping indicator is recognized only outside scalar quotes and flow collections.
-   mapping_colon: Natural -> Integer -> Natural -> State -> Result<Maybe<Natural> * State, Failure> = pos quote nested s => {
-    Ok s = spend 1 s
-    b = at pos
-    if ended b { Ok (Nothing, s) }
-    else if quote != 0 {
-     if (quote == 34 && b == 92) { mapping_colon (pos + 2) quote nested s }
-     else if b == quote { if (quote == 39 && (at (pos + 1)) == 39) { mapping_colon (pos + 2) quote nested s } else { mapping_colon (pos + 1) 0 nested s } }
-     else { mapping_colon (pos + 1) quote nested s }
-    }
-    else if (b == 34 || b == 39) { mapping_colon (pos + 1) b nested s }
-    else if (b == 91 || b == 123) { mapping_colon (pos + 1) 0 (nested + 1) s }
-    else if (b == 93 || b == 125) { if nested == 0 { Ok (Nothing, s) } else { mapping_colon (pos + 1) 0 (nested - 1) s } }
-    else if (b == 35 && (pos == 0 || horizontal (at (pos - 1)))) { Ok (Nothing, s) }
-    else if (b == 58 && nested == 0 && sep (at (pos + 1))) { Ok (Just pos, s) }
-    else { mapping_colon (pos + 1) 0 nested s }
-   }
-   scalar_block: Natural -> State -> Result<Document * State, Failure> = parent start => {
-    folded = (peek start) == 62
-    s = move 1 start
-    chomp = peek s
-    s = if (chomp == 45 || chomp == 43) { move 1 s } else { s }
-    if digit (peek s) { Err (Failure UnsupportedBlockIndent s.pos) }
-    else {
-     Ok s = line_tail s
-     # Leading empty indentation is remembered until the first content line.
-     collect: Maybe<Natural> -> Natural -> Vec<Piece> -> State -> Result<Vec<Piece> * State, Failure> = indent leading pieces s => {
-      line_start = s
-      Ok (spaces, content) = indentation 0 s
-      endline: State -> Result<State, Failure> = s => { Ok s = spend 1 s
-       if ended (peek s) { Ok s } else { endline (move 1 s) } }
-      Ok end = endline content
-      blank = end.pos == content.pos
-      if (peek content) == -1 { Ok (pieces, content) }
-      else if blank {
-       Ok checked = spend ((len pieces) + 1) end
-       next = if (peek end) == 13 { move 2 checked } else if (peek end) == 10 { move 1 checked } else { checked }
-       collect indent (if spaces > leading { spaces } else { leading }) (pieces ++ [Piece "" -more=False -ended=((peek end) != -1)]) next
-      }
-      else if spaces <= parent { Ok (pieces, line_start) }
-      else {
-       actual = indent | { Just n => n, Nothing => spaces }
-       if leading > actual { Err (Failure Indentation line_start.pos) }
-       else if spaces < actual { Err (Failure Indentation content.pos) }
-       else {
-        Ok (part, end) = slice (line_start.pos + actual) (end.pos - line_start.pos - actual) end
-        Ok end = spend ((len pieces) + 1) end
-        next = if (peek end) == 13 { move 2 end } else if (peek end) == 10 { move 1 end } else { end }
-        collect (Just actual) 0 (pieces ++ [Piece part -more=(spaces > actual) -ended=((peek end) != -1)]) next
-       }
-      }
-     }
-     Ok (pieces, s) = collect Nothing 0 [] s
-     build: Natural -> String -> State -> Result<String * State, Failure> = i out s => {
-     grow: Natural -> String -> String -> State -> Result<String * State, Failure> = i out addition s => {
-      Ok s = spend (4 * ((len out) + (len addition))) s
-      if (len (bytes out)) + (len (bytes addition)) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
-      else { build (i + 1) (out ++ addition) s }
-     }
-
-      if i >= (len pieces) { Ok (out, s) } else {
-       piece = nth i pieces | { Just p => p, _ => fault "YAML block index" }
-       next = nth (i + 1) pieces
-       separator = if piece.ended == False { "" }
-        else if (folded == False || piece.more) { "\n" }
-        else { next | {
-         Nothing => "\n",
-         Just next => if next.more { "\n" } else if next.text == "" { "\n" } else if piece.text == "" {
-          if i == 0 { "\n" } else { "" }
-         } else { " " },
-        } }
-       addition = piece.text ++ separator
-       if (4 * ((len out) + (len addition))) > limits.scalar_bytes {
-        # Exact bytes are checked below; scalar count is only a lower bound.
-        if ((len out) + (len addition)) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
-        else { grow i out addition s }
-       } else { grow i out addition s }
-      }
-     }
-     Ok (raw, s) = build 0 "" s
-     # Chomping must retain available breaks, never invent one at EOF.
-     Ok s = spend (8 * (len raw)) s
-     rb = bytes raw
-     trim: Natural -> Natural = n => if n == 0 { 0 } else if (nth (n - 1) rb | { Just b => b, _ => 0 }) == 10 { trim (n - 1) } else { n }
-     kept = trim (len rb)
-     result = if chomp == 43 { raw }
-      else { body = utf8 (take kept rb) | { Ok t => t, _ => fault "YAML block UTF8" }
-       if (chomp == 45 || kept == 0 || kept == (len rb)) { body } else { body ++ "\n" } }
-     Ok (Text result, s)
-    }
-   }
-   inline: Natural -> Natural -> State -> Result<Document * State, Failure> = depth indent s => {
-    if depth > limits.depth { Err (Failure DepthLimit s.pos) }
-    else if ((peek s) == 91 || (peek s) == 123) { flow_node depth s }
-    else {
-     Ok s = node s
-     if ((peek s) == 124 || (peek s) == 62) { scalar_block indent s }
-     else { token -flow=False -key=False s }
-    }
-   }
-   # Values are either inline or a genuinely indented child; no prefix document is accepted.
-   block: Natural -> Natural -> State -> Result<Document * State, Failure> = depth indent s => {
-   value_after: Bool -> Natural -> Natural -> State -> Result<Document * State, Failure> = mapping depth parent s => {
-    Ok s = hspace s
-    if (ended (peek s) || (peek s) == 35) {
-     Ok s = line_tail s
-     Ok (indent, s) = next_line s
-     if ((peek s) == -1 || indent <= parent) {
-      if (mapping && indent == parent && (peek s) == 45 && sep (at (s.pos + 1))) { Err (Failure UnsupportedIndentlessSequence s.pos) }
-      else if depth > limits.depth { Err (Failure DepthLimit s.pos) }
-      else { Ok s = node s
-       Ok (Null, s) }
-     } else { block depth indent s }
+    else if finite_number text {
+        Ok (work - cost)
     } else {
-     block_text = (peek s) == 124 || (peek s) == 62
-     Ok (doc, s) = inline depth parent s
-     Ok s = if block_text { Ok s } else { line_tail s }
-     if block_text { Ok (_, s) = next_line s
-      Ok (doc, s) } else { Ok (_, s) = next_line s
-      Ok (doc, s) }
+        Err InvalidNumber
     }
-   }
-   block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
-    if ((peek s) == -1 || (column s.pos) < indent || marker 45 s || marker 46 s) { Ok (Mapping entries, s) }
-    else if (column s.pos) > indent { Err (Failure Indentation s.pos) }
-    else if depth >= limits.depth { Err (Failure DepthLimit s.pos) }
+}
+nonfinite:
+    String ->                                                                                 Bool =
+    text => {
+    t = lower text
+    t == ".nan"
+        || t == ".inf"
+        || t == "+.inf"
+        || t == "-.inf"
+}
+classify:
+    String ->                                                             Result<Document, Reason> =
+    text => {
+    if (text == "null"
+            || text == "Null"
+            || text == "NULL"
+            || text == "~"
+            || text == "") {
+        Ok Null
+    }
+    else if (text == "true"
+                 || text == "True"
+                 || text == "TRUE") {
+        Ok (Boolean -value=True)
+    }
+    else if (text == "false"
+                 || text == "False"
+                 || text == "FALSE") {
+        Ok (Boolean -value=False)
+    }
+    else if nonfinite text {
+        Err NonFinite
+    }
+    else if finite_number text {
+        Ok (Number text)
+    }
     else {
-     start = s
-     Ok s = node s
-     Ok (key, s) = token -flow=False -key=True s
-     Ok key = key_text key start
-     Ok s = hspace s
-     if (peek s) != 58 { Err (Failure Syntax s.pos) }
-     else {
-      Ok checked = absent key entries 0 (State start.pos s.work s.nodes s.max_depth s.max_nodes)
-      s = State (s.pos + 1) checked.work checked.nodes checked.max_depth checked.max_nodes
-      Ok (value, s) = value_after -mapping=True (depth + 1) indent s
-      Ok s = spend ((len entries) + 1) s
-      block_map depth indent (entries ++ [(key, value)]) s
-     }
+        Ok (Text text)
     }
-   }
-   block_seq: Natural -> Natural -> Vec<Document> -> State -> Result<Document * State, Failure> = depth indent items s => {
-    if ((peek s) == -1 || (column s.pos) < indent || marker 45 s || marker 46 s) { Ok (Sequence items, s) }
-    else if (column s.pos) > indent { Err (Failure Indentation s.pos) }
-    else if ((peek s) != 45 || (sep (at (s.pos + 1))) == False) { Err (Failure Syntax s.pos) }
+}
+parse_location:
+    Vec<U8> ->                                Failure ->                                ParseError =
+    bs                                        error => {
+    go:
+        Natural ->                Natural ->                Natural ->                ParseError =
+        pos                       line                      column => {
+        if pos >= error.offset {
+            ParseError error.reason error.offset line column
+        }
+        else {
+            b = nth pos bs
+                    | { Just b =>
+                    b, _ =>
+                    0 }
+            if b == 10 {
+                go (pos + 1) (line + 1) 1
+            }
+            else if b >= 128 {
+                if b < 192 {
+                    go (pos + 1) line column
+                } else {
+                    go (pos + 1) line (column + 1)
+                }
+            }
+            else {
+                go (pos + 1) line (column + 1)
+            }
+        }
+    }
+    go 0 1 1
+}
+type Piece {
+    text:  String,
+    more:    Bool,
+    ended:   Bool
+}
+## Parse one complete YAML Data Grammar v1 document, refusing unsupported features locally.
+pub parse:
+    ParseLimits ->                     String ->                     Result<Document, ParseError> =
+    limits                             text => {
+    early:
+        Reason ->                                                     Result<Document, ParseError> =
+        reason =>
+        Err (ParseError reason 0 1 1)
+    expansion = 4 * (len text)
+    if (len text) > limits.input_bytes {
+        early InputLimit
+    }
+    else if expansion > limits.work {
+        early WorkLimit
+    }
     else {
-     Ok after = hspace (move 1 s)
-     Ok (value, s) = if (ended (peek after) || (peek after) == 35) { value_after -mapping=False (depth + 1) indent after }
-      else {
-       Ok (colon, after) = mapping_colon after.pos 0 0 after
-       colon | {
-        Just _ => if depth >= limits.depth { Err (Failure DepthLimit after.pos) } else { Ok after = node after
-         block_map (depth + 1) (column after.pos) [] after },
-        Nothing => value_after -mapping=False (depth + 1) indent after,
-       }
-      }
-     Ok s = spend ((len items) + 1) s
-     block_seq depth indent (items ++ [value]) s
-    }
-   }
+        bs = bytes text
+        if (len bs) > limits.input_bytes {
+            early InputLimit
+        }
+        else {
+            at:
+                Natural ->                                                                 Integer =
+                i =>
+                nth i bs
+                    | { Just b =>
+                        b, _ =>
+                        -1 }
+            peek:
+                State ->                                                                   Integer =
+                s =>
+                at s.pos
+            horizontal:
+                Integer ->                                                                    Bool =
+                b =>
+                b == 32
+                    || b == 9
+            ended:
+                Integer ->                                                                    Bool =
+                b =>
+                b == -1
+                    || b == 10
+                    || b == 13
+            sep:
+                Integer ->                                                                    Bool =
+                b =>
+                ended b
+                    || horizontal b
+            slice:
+                Natural ->       Natural ->       State ->       Result<String * State, Failure> =
+                start            count            s => {
+                if count > limits.scalar_bytes {
+                    Err (Failure ScalarLimit start)
+                }
+                else {
+                    Ok s = spend ((len bs) - start + count) s
+                    utf8 (take count (drop start bs))
+                        | { Ok t =>
+                            Ok (t, s), Err _ =>
+                            Err (Failure Syntax start) }
+                }
+            }
+            raw_check:
+                Natural ->                     State ->                     Result<State, Failure> =
+                i                              s => {
+                if i >= (len bs) {
+                    Ok s
+                } else {
+                    Ok s = spend 1 s
+                    b = at i
+                    if b == 13 {
+                        if (at (i + 1)) != 10 {
+                            Err (Failure Syntax i)
+                        } else {
+                            raw_check (i + 2) s
+                        }
+                    }
+                    else if (b < 32
+                                 && b != 9
+                                 && b != 10) {
+                        Err (Failure Syntax i)
+                    }
+                    else if b == 127 {
+                        Err (Failure Syntax i)
+                    }
+                    else {
+                        raw_check (i + 1) s
+                    }
+                }
+            }
+            hspace:
+                State ->                                                    Result<State, Failure> =
+                s => {
+                Ok s = spend 1 s
+                if horizontal (peek s) {
+                    hspace (move 1 s)
+                } else {
+                    Ok s
+                }
+            }
+            comment:
+                State ->                                                    Result<State, Failure> =
+                s => {
+                Ok s = spend 1 s
+                if ended (peek s) {
+                    Ok s
+                } else {
+                    comment (move 1 s)
+                }
+            }
+            line_tail:
+                State ->                                                    Result<State, Failure> =
+                s => {
+                Ok s = hspace s
+                Ok s = if (peek s) == 35 {
+                    if (s.pos > 0
+                            && (white (at (s.pos - 1))) == False) {
+                        Err (Failure Syntax s.pos)
+                    } else {
+                        comment s
+                    }
+                } else {
+                    Ok s
+                }
+                if (peek s) == 13 {
+                    Ok (move 2 s)
+                }
+                else if (peek s) == 10 {
+                    Ok (move 1 s)
+                }
+                else if (peek s) == -1 {
+                    Ok s
+                }
+                else {
+                    Err (Failure Syntax s.pos)
+                }
+            }
+            indentation:
+                Natural ->                State ->                Result<Natural * State, Failure> =
+                n                         s => {
+                Ok s = spend 1 s
+                if (peek s) == 32 {
+                    indentation (n + 1) (move 1 s)
+                }
+                else if (peek s) == 9 {
+                    Err (Failure Indentation s.pos)
+                }
+                else {
+                    Ok (n, s)
+                }
+            }
+            next_line:
+                State ->                                          Result<Natural * State, Failure> =
+                s => {
+                Ok (n, s) = indentation 0 s
+                if (peek s) == 35 {
+                    Ok s = line_tail s
+                    next_line s
+                }
+                else if ((peek s) == 10
+                             || (peek s) == 13) {
+                    Ok s = line_tail s
+                    next_line s
+                }
+                else {
+                    Ok (n, s)
+                }
+            }
+            column:
+                Natural ->                                                                 Natural =
+                pos => {
+                back:
+                    Natural ->                                                             Natural =
+                    p =>
+                    if p == 0 {
+                        0
+                    } else if (at (p - 1)) == 10 {
+                        p
+                    } else {
+                        back (p - 1)
+                    }
+                pos - (back pos)
+            }
+            marker:
+                Integer ->                              State ->                              Bool =
+                b                                       s => {
+                (column s.pos) == 0
+                    && (at s.pos) == b
+                    && (at (s.pos + 1)) == b
+                    && (at (s.pos + 2)) == b
+                    && sep (at (s.pos + 3))
+            }
+            flow_space:
+                State ->                                                    Result<State, Failure> =
+                s => {
+                Ok s = hspace s
+                if (peek s) == 35 {
+                    Ok s = comment s
+                    flow_space s
+                }
+                else if (peek s) == 10 {
+                    flow_space (move 1 s)
+                }
+                else if (peek s) == 13 {
+                    flow_space (move 2 s)
+                }
+                else {
+                    Ok s
+                }
+            }
+            append:
+                Vec<U8> ->       Vec<U8> ->       State ->       Result<Vec<U8> * State, Failure> =
+                part             out              s => {
+                if (len part) > limits.scalar_bytes - (len out) {
+                    Err (Failure ScalarLimit s.pos)
+                }
+                else {
+                    Ok s = spend ((len out) + (len part)) s
+                    Ok (out ++ part, s)
+                }
+            }
+            hexn:
+                Natural ->       Integer ->       State ->       Result<Integer * State, Failure> =
+                n                value            s => {
+                if n == 0 {
+                    Ok (value, s)
+                } else {
+                    Ok s = spend 1 s
+                    h = hex (peek s)
+                    if h < 0 {
+                        Err (Failure InvalidEscape s.pos)
+                    }
+                    else {
+                        hexn (n - 1) (value * 16 + h) (move 1 s)
+                    }
+                }
+            }
+            escape:
+                State ->                                          Result<Vec<U8> * State, Failure> =
+                start => {
+                Ok s = spend 1 start
+                b = peek s
+                s = move 1 s
+                if (b == 120
+                        || b == 117
+                        || b == 85) {
+                    Ok (code, s) = hexn (if b == 120 {
+                            2
+                        } else if b == 117 {
+                            4
+                        } else {
+                            8
+                        }) 0 s
+                    if code > 1114111 {
+                        Err (Failure InvalidSurrogate start.pos)
+                    }
+                    else if (code >= 55296
+                                 && code <= 57343) {
+                        Err (Failure InvalidSurrogate start.pos)
+                    }
+                    else {
+                        Ok (scalar_bytes code, s)
+                    }
+                }
+                else if b == 48 {
+                    Ok ([0], s)
+                }
+                else if b == 97 {
+                    Ok ([7], s)
+                }
+                else if b == 98 {
+                    Ok ([8], s)
+                }
+                else if (b == 116
+                             || b == 9) {
+                    Ok ([9], s)
+                }
+                else if b == 110 {
+                    Ok ([10], s)
+                }
+                else if b == 118 {
+                    Ok ([11], s)
+                }
+                else if b == 102 {
+                    Ok ([12], s)
+                }
+                else if b == 114 {
+                    Ok ([13], s)
+                }
+                else if b == 101 {
+                    Ok ([27], s)
+                }
+                else if b == 32 {
+                    Ok ([32], s)
+                }
+                else if b == 34 {
+                    Ok ([34], s)
+                }
+                else if b == 47 {
+                    Ok ([47], s)
+                }
+                else if b == 92 {
+                    Ok ([92], s)
+                }
+                else if b == 78 {
+                    Ok (scalar_bytes 133, s)
+                }
+                else if b == 95 {
+                    Ok (scalar_bytes 160, s)
+                }
+                else if b == 76 {
+                    Ok (scalar_bytes 8232, s)
+                }
+                else if b == 80 {
+                    Ok (scalar_bytes 8233, s)
+                }
+                else if (b == 10
+                             || b == 13) {
+                    Err (Failure UnsupportedMultilineScalar start.pos)
+                }
+                else {
+                    Err (Failure InvalidEscape start.pos)
+                }
+            }
+            quoted:
+                Integer ->       Vec<U8> ->       State ->       Result<String * State, Failure> =
+                quote            out              s => {
+                Ok s = spend 1 s
+                b = peek s
+                if b == quote {
+                    if (quote == 39
+                            && (at (s.pos + 1)) == 39) {
+                        Ok (out, s) = append [39] out s
+                        quoted quote out (move 2 s)
+                    } else {
+                        Ok s = spend (len out) s
+                        utf8 out
+                            | { Ok t =>
+                                Ok (t, move 1 s), Err _ =>
+                                Err (Failure Syntax s.pos) }
+                    }
+                }
+                else if b == -1 {
+                    Err (Failure Syntax s.pos)
+                }
+                else if (b == 10
+                             || b == 13) {
+                    Err (Failure UnsupportedMultilineScalar s.pos)
+                }
+                else {
+                    Ok (part, s) = if (quote == 34
+                                           && b == 92) {
+                        escape (move 1 s)
+                    } else {
+                        Ok ([b
+                                 | to<U8>], move 1 s)
+                    }
+                    Ok (out, s) = append part out s
+                    quoted quote out s
+                }
+            }
+            plain:
+                Bool ->    Natural ->    Natural ->    State ->    Result<String * State, Failure> =
+                flow       start         last          s => {
+                Ok s = spend 1 s
+                b = peek s
+                stop = if ended b {
+                    True
+                }
+                else if (flow
+                             && (b == 44
+                                || b == 93
+                                || b == 125
+                                || b == 91
+                                || b == 123)) {
+                    True
+                }
+                else if (b == 35
+                             && (s.pos == start
+                                || horizontal (at (s.pos - 1)))) {
+                    True
+                }
+                else if (b == 58
+                             && (sep (at (s.pos + 1))
+                                || (flow
+                                    && ((at (s.pos + 1)) == 91
+                                        || (at (s.pos + 1)) == 123
+                                        || (at (s.pos + 1)) == 93
+                                        || (at (s.pos + 1)) == 125
+                                        || (at (s.pos + 1)) == 44)))) {
+                    True
+                }
+                else {
+                    False
+                }
+                if stop {
+                    slice start (last - start) s
+                }
+                else {
+                    plain -flow=flow start (if horizontal b {
+                            last
+                        } else {
+                            s.pos + 1
+                        }) (move 1 s)
+                }
+            }
+            token:
+                Bool ->         Bool ->         State ->         Result<Document * State, Failure> =
+                flow            key             s => {
+                b = peek s
+                if b == 33 {
+                    Err (Failure UnsupportedTag s.pos)
+                }
+                else if b == 38 {
+                    Err (Failure UnsupportedAnchor s.pos)
+                }
+                else if b == 42 {
+                    Err (Failure UnsupportedAlias s.pos)
+                }
+                else if b == 37 {
+                    Err (Failure UnsupportedDirective s.pos)
+                }
+                else if (b == 63
+                             && sep (at (s.pos + 1))) {
+                    Err (Failure UnsupportedKey s.pos)
+                }
+                else if (b == 34
+                             || b == 39) {
+                    Ok (t, s) = quoted b [] (move 1 s)
+                    Ok (Text t, s)
+                }
+                else if (b == 64
+                             || b == 96
+                             || b == 44
+                             || b == 93
+                             || b == 125) {
+                    Err (Failure Syntax s.pos)
+                }
+                else {
+                    Ok (t, end) = plain -flow=flow s.pos s.pos s
+                    if (key
+                            && t == "<<") {
+                        Err (Failure UnsupportedMerge s.pos)
+                    }
+                    else {
+                        Ok end = spend (8 * (len t) + 4) end
+                        classify t
+                            | { Ok doc =>
+                                Ok (doc, end), Err reason =>
+                                Err (Failure reason s.pos) }
+                    }
+                }
+            }
+            key_text:
+                Document ->                    State ->                    Result<String, Failure> =
+                doc                            start =>
+                doc
+                    | { Text t =>
+                        Ok t, _ =>
+                        Err (Failure NonStringKey start.pos) }
+            absent:
+                String ->  Vec<String * Document> ->  Natural ->  State ->  Result<State, Failure> =
+                key        entries                    i           s => {
+                if i >= (len entries) {
+                    Ok s
+                } else {
+                    (other, _) = nth i entries
+                                     | { Just entry =>
+                            entry, _ =>
+                            fault "YAML key index" }
+                    Ok s = spend (1 + 4 * ((len key) + (len other))) s
+                    if key == other {
+                        Err (Failure DuplicateKey s.pos)
+                    } else {
+                        absent key entries (i + 1) s
+                    }
+                }
+            }
+            # Flow collections own their separators; quoted keys permit JSON-style adjacency.
+            flow_node:
+                Natural ->               State ->               Result<Document * State, Failure> =
+                depth                    s => {
+                flow_seq:
+                    Natural ->   Vec<Document> ->   State ->   Result<Document * State, Failure> =
+                    depth        items              s => {
+                    Ok s = flow_space s
+                    if (peek s) == 93 {
+                        Ok (Sequence items, move 1 s)
+                    }
+                    else if (peek s) == -1 {
+                        Err (Failure Syntax s.pos)
+                    }
+                    else {
+                        start = s
+                        Ok (item, s) = flow_node (depth + 1) s
+                        Ok s = flow_space s
+                        if (peek s) == 58 {
+                            Err (Failure UnsupportedFlowEntry start.pos)
+                        }
+                        else {
+                            Ok s = spend ((len items) + 1) s
+                            items = items ++ [item]
+                            if (peek s) == 44 {
+                                flow_seq depth items (move 1 s)
+                            }
+                            else if (peek s) == 93 {
+                                Ok (Sequence items, move 1 s)
+                            }
+                            else {
+                                Err (Failure Syntax s.pos)
+                            }
+                        }
+                    }
+                }
+                flow_map: Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth entries s => {
+                    Ok s = flow_space s
+                    if (peek s) == 125 {
+                        Ok (Mapping entries, move 1 s)
+                    }
+                    else if (peek s) == -1 {
+                        Err (Failure Syntax s.pos)
+                    }
+                    else {
+                        start = s
+                        if depth >= limits.depth {
+                            Err (Failure DepthLimit s.pos)
+                        }
+                        else {
+                            Ok s = node s
+                            quoted_key = (peek s) == 34
+                                             || (peek s) == 39
+                            Ok (doc, s) = token -flow=True -key=True s
+                            Ok key = key_text doc start
+                            Ok s = hspace s
+                            if (peek s) != 58 {
+                                Err (Failure UnsupportedFlowEntry start.pos)
+                            }
+                            else {
+                                after = move 1 s
+                                if (quoted_key == False
+                                        && (sep (peek after)) == False
+                                        && (peek after) != 44
+                                        && (peek after) != 125) {
+                                    Err (Failure Syntax after.pos)
+                                }
+                                else {
+                                    Ok checked = absent key entries 0 (State start.pos after.work after.nodes after.max_depth after.max_nodes)
+                                    s = State after.pos checked.work checked.nodes checked.max_depth checked.max_nodes
+                                    Ok s = flow_space s
+                                    Ok (value, s) = if ((peek s) == 44
+                                                            || (peek s) == 125) {
+                                        Ok s = node s
+                                        Ok (Null, s)
+                                    } else {
+                                        flow_node (depth + 1) s
+                                    }
+                                    Ok s = spend ((len entries) + 1) s
+                                    entries = entries ++ [(key, value)]
+                                    Ok s = flow_space s
+                                    if (peek s) == 44 {
+                                        flow_map depth entries (move 1 s)
+                                    }
+                                    else if (peek s) == 125 {
+                                        Ok (Mapping entries, move 1 s)
+                                    }
+                                    else {
+                                        Err (Failure Syntax s.pos)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
-    if depth > limits.depth { Err (Failure DepthLimit s.pos) }
-    else if (marker 45 s || marker 46 s) { Err (Failure MultipleDocuments s.pos) }
-    else if ((peek s) == 45 && sep (at (s.pos + 1))) { Ok s = node s
-     block_seq depth indent [] s }
-    else {
-     Ok (colon, s) = mapping_colon s.pos 0 0 s
-     colon | {
-      Just _ => { Ok s = node s
-       block_map depth indent [] s },
-      Nothing => { block_text = (peek s) == 124 || (peek s) == 62
-       Ok (doc, s) = inline depth indent s
-       if block_text { Ok (_, s) = next_line s
-        Ok (doc, s) } else { Ok s = line_tail s
-        Ok (_, s) = next_line s
-        Ok (doc, s) }
-      },
-     }
+                if depth > limits.depth {
+                    Err (Failure DepthLimit s.pos)
+                }
+                else {
+                    Ok s = node s
+                    b = peek s
+                    if b == 91 {
+                        flow_seq depth [] (move 1 s)
+                    }
+                    else if b == 123 {
+                        flow_map depth [] (move 1 s)
+                    }
+                    else {
+                        token -flow=True -key=False s
+                    }
+                }
+            }
+            # A mapping indicator is recognized only outside scalar quotes and flow collections.
+            mapping_colon:
+                Natural -> Integer -> Natural -> State -> Result<Maybe<Natural> * State, Failure> =
+                pos        quote      nested     s => {
+                Ok s = spend 1 s
+                b = at pos
+                if ended b {
+                    Ok (Nothing, s)
+                }
+                else if quote != 0 {
+                    if (quote == 34
+                            && b == 92) {
+                        mapping_colon (pos + 2) quote nested s
+                    }
+                    else if b == quote {
+                        if (quote == 39
+                                && (at (pos + 1)) == 39) {
+                            mapping_colon (pos + 2) quote nested s
+                        } else {
+                            mapping_colon (pos + 1) 0 nested s
+                        }
+                    }
+                    else {
+                        mapping_colon (pos + 1) quote nested s
+                    }
+                }
+                else if (b == 34
+                             || b == 39) {
+                    mapping_colon (pos + 1) b nested s
+                }
+                else if (b == 91
+                             || b == 123) {
+                    mapping_colon (pos + 1) 0 (nested + 1) s
+                }
+                else if (b == 93
+                             || b == 125) {
+                    if nested == 0 {
+                        Ok (Nothing, s)
+                    } else {
+                        mapping_colon (pos + 1) 0 (nested - 1) s
+                    }
+                }
+                else if (b == 35
+                             && (pos == 0
+                                || horizontal (at (pos - 1)))) {
+                    Ok (Nothing, s)
+                }
+                else if (b == 58
+                             && nested == 0
+                             && sep (at (pos + 1))) {
+                    Ok (Just pos, s)
+                }
+                else {
+                    mapping_colon (pos + 1) 0 nested s
+                }
+            }
+            scalar_block:
+                Natural ->               State ->               Result<Document * State, Failure> =
+                parent                   start => {
+                folded = (peek start) == 62
+                s = move 1 start
+                chomp = peek s
+                s = if (chomp == 45
+                            || chomp == 43) {
+                    move 1 s
+                } else {
+                    s
+                }
+                if digit (peek s) {
+                    Err (Failure UnsupportedBlockIndent s.pos)
+                }
+                else {
+                    Ok s = line_tail s
+                    # Leading empty indentation is remembered until the first content line.
+                    collect: Maybe<Natural> -> Natural -> Vec<Piece> -> State -> Result<Vec<Piece> * State, Failure> = indent leading pieces s => {
+                        line_start = s
+                        Ok (spaces, content) = indentation 0 s
+                        endline:
+                            State ->                                        Result<State, Failure> =
+                            s => {
+                            Ok s = spend 1 s
+                            if ended (peek s) {
+                                Ok s
+                            } else {
+                                endline (move 1 s)
+                            }
+                        }
+                        Ok end = endline content
+                        blank = end.pos == content.pos
+                        if (peek content) == -1 {
+                            Ok (pieces, content)
+                        }
+                        else if blank {
+                            Ok checked = spend ((len pieces) + 1) end
+                            next = if (peek end) == 13 {
+                                move 2 checked
+                            } else if (peek end) == 10 {
+                                move 1 checked
+                            } else {
+                                checked
+                            }
+                            collect indent (if spaces > leading {
+                                    spaces
+                                } else {
+                                    leading
+                                }) (pieces ++ [Piece "" -more=False -ended=((peek end) != -1)]) next
+                        }
+                        else if spaces <= parent {
+                            Ok (pieces, line_start)
+                        }
+                        else {
+                            actual = indent
+                                         | { Just n =>
+                                    n, Nothing =>
+                                    spaces }
+                            if leading > actual {
+                                Err (Failure Indentation line_start.pos)
+                            }
+                            else if spaces < actual {
+                                Err (Failure Indentation content.pos)
+                            }
+                            else {
+                                Ok (part, end) = slice (line_start.pos + actual) (end.pos - line_start.pos - actual) end
+                                Ok end = spend ((len pieces) + 1) end
+                                next = if (peek end) == 13 {
+                                    move 2 end
+                                } else if (peek end) == 10 {
+                                    move 1 end
+                                } else {
+                                    end
+                                }
+                                collect (Just actual) 0 (pieces ++ [Piece part -more=(spaces > actual) -ended=((peek end) != -1)]) next
+                            }
+                        }
+                    }
+                    Ok (pieces, s) = collect Nothing 0 [] s
+                    build:
+                        Natural ->     String ->     State ->     Result<String * State, Failure> =
+                        i              out           s => {
+                        grow: Natural -> String -> String -> State -> Result<String * State, Failure> = i out addition s => {
+                            Ok s = spend (4 * ((len out) + (len addition))) s
+                            if (len (bytes out)) + (len (bytes addition)) > limits.scalar_bytes {
+                                Err (Failure ScalarLimit start.pos)
+                            }
+                            else {
+                                build (i + 1) (out ++ addition) s
+                            }
+                        }
+
+                        if i >= (len pieces) {
+                            Ok (out, s)
+                        } else {
+                            piece = nth i pieces
+                                        | { Just p =>
+                                    p, _ =>
+                                    fault "YAML block index" }
+                            next = nth (i + 1) pieces
+                            separator = if piece.ended == False {
+                                ""
+                            }
+                            else if (folded == False
+                                         || piece.more) {
+                                "\n"
+                            }
+                            else {
+                                next
+                                    | {
+                                    Nothing =>
+                                        "\n",
+                                    Just next =>
+                                        if next.more {
+                                            "\n"
+                                        } else if next.text == "" {
+                                            "\n"
+                                        } else if piece.text == "" {
+                                            if i == 0 {
+                                                "\n"
+                                            } else {
+                                                ""
+                                            }
+                                        } else {
+                                            " "
+                                        },
+                                }
+                            }
+                            addition = piece.text ++ separator
+                            if (4 * ((len out) + (len addition))) > limits.scalar_bytes {
+                                # Exact bytes are checked below; scalar count is only a lower bound.
+                                if ((len out) + (len addition)) > limits.scalar_bytes {
+                                    Err (Failure ScalarLimit start.pos)
+                                }
+                                else {
+                                    grow i out addition s
+                                }
+                            } else {
+                                grow i out addition s
+                            }
+                        }
+                    }
+                    Ok (raw, s) = build 0 "" s
+                    # Chomping must retain available breaks, never invent one at EOF.
+                    Ok s = spend (8 * (len raw)) s
+                    rb = bytes raw
+                    trim:
+                        Natural ->                                                         Natural =
+                        n =>
+                        if n == 0 {
+                            0
+                        } else if (nth (n - 1) rb
+                                       | { Just b =>
+                                    b, _ =>
+                                    0 }) == 10 {
+                            trim (n - 1)
+                        } else {
+                            n
+                        }
+                    kept = trim (len rb)
+                    result = if chomp == 43 {
+                        raw
+                    }
+                    else {
+                        body = utf8 (take kept rb)
+                                   | { Ok t =>
+                                t, _ =>
+                                fault "YAML block UTF8" }
+                        if (chomp == 45
+                                || kept == 0
+                                || kept == (len rb)) {
+                            body
+                        } else {
+                            body ++ "\n"
+                        }
+                    }
+                    Ok (Text result, s)
+                }
+            }
+            inline:
+                Natural ->       Natural ->       State ->       Result<Document * State, Failure> =
+                depth            indent           s => {
+                if depth > limits.depth {
+                    Err (Failure DepthLimit s.pos)
+                }
+                else if ((peek s) == 91
+                             || (peek s) == 123) {
+                    flow_node depth s
+                }
+                else {
+                    Ok s = node s
+                    if ((peek s) == 124
+                            || (peek s) == 62) {
+                        scalar_block indent s
+                    }
+                    else {
+                        token -flow=False -key=False s
+                    }
+                }
+            }
+            # Values are either inline or a genuinely indented child; no prefix document is accepted.
+            block:
+                Natural ->       Natural ->       State ->       Result<Document * State, Failure> =
+                depth            indent           s => {
+                value_after:
+                    Bool ->  Natural ->  Natural ->  State ->  Result<Document * State, Failure> =
+                    mapping  depth       parent      s => {
+                    Ok s = hspace s
+                    if (ended (peek s)
+                            || (peek s) == 35) {
+                        Ok s = line_tail s
+                        Ok (indent, s) = next_line s
+                        if ((peek s) == -1
+                                || indent <= parent) {
+                            if (mapping
+                                    && indent == parent
+                                    && (peek s) == 45
+                                    && sep (at (s.pos + 1))) {
+                                Err (Failure UnsupportedIndentlessSequence s.pos)
+                            }
+                            else if depth > limits.depth {
+                                Err (Failure DepthLimit s.pos)
+                            }
+                            else {
+                                Ok s = node s
+                                Ok (Null, s)
+                            }
+                        } else {
+                            block depth indent s
+                        }
+                    } else {
+                        block_text = (peek s) == 124
+                                         || (peek s) == 62
+                        Ok (doc, s) = inline depth parent s
+                        Ok s = if block_text {
+                            Ok s
+                        } else {
+                            line_tail s
+                        }
+                        if block_text {
+                            Ok (_, s) = next_line s
+                            Ok (doc, s)
+                        } else {
+                            Ok (_, s) = next_line s
+                            Ok (doc, s)
+                        }
+                    }
+                }
+                block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
+                    if ((peek s) == -1
+                            || (column s.pos) < indent
+                            || marker 45 s
+                            || marker 46 s) {
+                        Ok (Mapping entries, s)
+                    }
+                    else if (column s.pos) > indent {
+                        Err (Failure Indentation s.pos)
+                    }
+                    else if depth >= limits.depth {
+                        Err (Failure DepthLimit s.pos)
+                    }
+                    else {
+                        start = s
+                        Ok s = node s
+                        Ok (key, s) = token -flow=False -key=True s
+                        Ok key = key_text key start
+                        Ok s = hspace s
+                        if (peek s) != 58 {
+                            Err (Failure Syntax s.pos)
+                        }
+                        else {
+                            Ok checked = absent key entries 0 (State start.pos s.work s.nodes s.max_depth s.max_nodes)
+                            s = State (s.pos + 1) checked.work checked.nodes checked.max_depth checked.max_nodes
+                            Ok (value, s) = value_after -mapping=True (depth + 1) indent s
+                            Ok s = spend ((len entries) + 1) s
+                            block_map depth indent (entries ++ [(key, value)]) s
+                        }
+                    }
+                }
+                block_seq: Natural -> Natural -> Vec<Document> -> State -> Result<Document * State, Failure> = depth indent items s => {
+                    if ((peek s) == -1
+                            || (column s.pos) < indent
+                            || marker 45 s
+                            || marker 46 s) {
+                        Ok (Sequence items, s)
+                    }
+                    else if (column s.pos) > indent {
+                        Err (Failure Indentation s.pos)
+                    }
+                    else if ((peek s) != 45
+                                 || (sep (at (s.pos + 1))) == False) {
+                        Err (Failure Syntax s.pos)
+                    }
+                    else {
+                        Ok after = hspace (move 1 s)
+                        Ok (value, s) = if (ended (peek after)
+                                                || (peek after) == 35) {
+                            value_after -mapping=False (depth + 1) indent after
+                        }
+                        else {
+                            Ok (colon, after) = mapping_colon after.pos 0 0 after
+                            colon
+                                | {
+                                Just _ =>
+                                    if depth >= limits.depth {
+                                        Err (Failure DepthLimit after.pos)
+                                    } else {
+                                        Ok after = node after
+                                        block_map (depth + 1) (column after.pos) [] after
+                                    },
+                                Nothing =>
+                                    value_after -mapping=False (depth + 1) indent after,
+                            }
+                        }
+                        Ok s = spend ((len items) + 1) s
+                        block_seq depth indent (items ++ [value]) s
+                    }
+                }
+
+                if depth > limits.depth {
+                    Err (Failure DepthLimit s.pos)
+                }
+                else if (marker 45 s
+                             || marker 46 s) {
+                    Err (Failure MultipleDocuments s.pos)
+                }
+                else if ((peek s) == 45
+                             && sep (at (s.pos + 1))) {
+                    Ok s = node s
+                    block_seq depth indent [] s
+                }
+                else {
+                    Ok (colon, s) = mapping_colon s.pos 0 0 s
+                    colon
+                        | {
+                        Just _ => {
+                            Ok s = node s
+                            block_map depth indent [] s
+                        },
+                        Nothing => {
+                            block_text = (peek s) == 124
+                                             || (peek s) == 62
+                            Ok (doc, s) = inline depth indent s
+                            if block_text {
+                                Ok (_, s) = next_line s
+                                Ok (doc, s)
+                            } else {
+                                Ok s = line_tail s
+                                Ok (_, s) = next_line s
+                                Ok (doc, s)
+                            }
+                        },
+                    }
+                }
+            }
+            result = {
+                Ok s = raw_check 0 (State 0 (limits.work - expansion) 0 limits.depth limits.nodes)
+                if ((at 0) == 239
+                        && (at 1) == 187
+                        && (at 2) == 191) {
+                    Err (Failure Syntax 0)
+                }
+                else {
+                    Ok (indent, s) = next_line s
+                    Ok (indent, s) = if marker 45 s {
+                        Ok s = line_tail (move 3 s)
+                        next_line s
+                    } else {
+                        Ok (indent, s)
+                    }
+                    Ok (doc, s) = if (peek s) == -1 {
+                        if limits.depth == 0 {
+                            Err (Failure DepthLimit s.pos)
+                        } else {
+                            Ok s = node s
+                            Ok (Null, s)
+                        }
+                    }
+                    else if indent != 0 {
+                        Err (Failure Indentation s.pos)
+                    }
+                    else {
+                        block 1 0 s
+                    }
+                    Ok (_, s) = next_line s
+                    Ok s = if marker 46 s {
+                        Ok s = line_tail (move 3 s)
+                        Ok (_, s) = next_line s
+                        if (peek s) == -1 {
+                            Ok s
+                        } else {
+                            Err (Failure MultipleDocuments s.pos)
+                        }
+                    }
+                    else {
+                        Ok s
+                    }
+                    if (peek s) == -1 {
+                        Ok doc
+                    }
+                    else if marker 45 s {
+                        Err (Failure MultipleDocuments s.pos)
+                    }
+                    else if (peek s) == 37 {
+                        Err (Failure UnsupportedDirective s.pos)
+                    }
+                    else {
+                        Err (Failure UnsupportedMultilineScalar s.pos)
+                    }
+                }
+            }
+            result
+                | { Ok doc =>
+                    Ok doc, Err error =>
+                    Err (parse_location bs error) }
+        }
     }
-   }
-   result = {
-    Ok s = raw_check 0 (State 0 (limits.work - expansion) 0 limits.depth limits.nodes)
-    if ((at 0) == 239 && (at 1) == 187 && (at 2) == 191) { Err (Failure Syntax 0) }
-    else {
-     Ok (indent, s) = next_line s
-     Ok (indent, s) = if marker 45 s { Ok s = line_tail (move 3 s)
-      next_line s } else { Ok (indent, s) }
-     Ok (doc, s) = if (peek s) == -1 { if limits.depth == 0 { Err (Failure DepthLimit s.pos) } else { Ok s = node s
-       Ok (Null, s) } }
-      else if indent != 0 { Err (Failure Indentation s.pos) }
-      else { block 1 0 s }
-     Ok (_, s) = next_line s
-     Ok s = if marker 46 s { Ok s = line_tail (move 3 s)
-      Ok (_, s) = next_line s
-      if (peek s) == -1 { Ok s } else { Err (Failure MultipleDocuments s.pos) } }
-      else { Ok s }
-     if (peek s) == -1 { Ok doc }
-     else if marker 45 s { Err (Failure MultipleDocuments s.pos) }
-     else if (peek s) == 37 { Err (Failure UnsupportedDirective s.pos) }
-     else { Err (Failure UnsupportedMultilineScalar s.pos) }
-    }
-   }
-   result | { Ok doc => Ok doc, Err error => Err (parse_location bs error) }
-  }
- }
 }
 unique_after:
-    String ->                Vec<String * Document> ->                Natural ->                Bool =
-    key                      entries                               i => {
+    String ->               Vec<String * Document> ->               Natural ->               Bool =
+    key                     entries                                 i => {
     if i >= (len entries) {
         True
     }
@@ -697,8 +1436,8 @@ unique_after:
     }
 }
 unique:
-    Vec<String * Document> ->                             Natural ->                             Bool =
-    entries                                            i => {
+    Vec<String * Document> ->                           Natural ->                           Bool =
+    entries                                             i => {
     if i >= (len entries) {
         True
     }
@@ -716,8 +1455,8 @@ unique:
 }
 ## Look up an object key. Missing differs from null; ambiguous objects refuse.
 pub get:
-    String ->                    Document ->                    Result<Maybe<Document>, ConversionError> =
-    key                          value =>
+    String ->                 Document ->                 Result<Maybe<Document>, ConversionError> =
+    key                       value =>
     value
         | {
         Mapping entries => {
@@ -779,44 +1518,49 @@ output:
 quoted_measure:
     String ->     EncodeLimits ->     Vec<Step> ->     EState ->     Result<EState, EncodeError> =
     text          limits              path             s => {
-    if (len text) > limits.scalar_bytes { Err (encoding_error ScalarLimit path) } else {
-    Ok s = output 2 limits path s
-    if (len text) > (limits.output_bytes - s.size) {
-        Err (encoding_error OutputLimit path)
-    }
-    else {
-        Ok s = espend (4 * (len text)) path s
-        bs = bytes text
-        if (len bs) > limits.scalar_bytes { Err (encoding_error ScalarLimit path) } else {
-        quoted_bytes:
-            Natural ->                    EState ->                    Result<EState, EncodeError> =
-            i                             s => {
-            if i >= (len bs) {
-                Ok s
-            }
-            else {
-                Ok s = espend 1 path s
-                b = nth i bs
-                        | { Just b =>
-                        b, _ =>
-                        fault "internal YAML quote index" }
-                n: Natural = if (b < 32 || b == 127) {
-                    6
-                } else if b == 34 {
-                    2
-                } else if b == 92 {
-                    2
-                } else {
-                    1
+    if (len text) > limits.scalar_bytes {
+        Err (encoding_error ScalarLimit path)
+    } else {
+        Ok s = output 2 limits path s
+        if (len text) > (limits.output_bytes - s.size) {
+            Err (encoding_error OutputLimit path)
+        }
+        else {
+            Ok s = espend (4 * (len text)) path s
+            bs = bytes text
+            if (len bs) > limits.scalar_bytes {
+                Err (encoding_error ScalarLimit path)
+            } else {
+                quoted_bytes:
+                    Natural ->                EState ->                Result<EState, EncodeError> =
+                    i                         s => {
+                    if i >= (len bs) {
+                        Ok s
+                    }
+                    else {
+                        Ok s = espend 1 path s
+                        b = nth i bs
+                                | { Just b =>
+                                b, _ =>
+                                fault "internal YAML quote index" }
+                        n: Natural = if (b < 32
+                                             || b == 127) {
+                            6
+                        } else if b == 34 {
+                            2
+                        } else if b == 92 {
+                            2
+                        } else {
+                            1
+                        }
+                        Ok s = output n limits path s
+                        quoted_bytes (i + 1) s
+                    }
                 }
-                Ok s = output n limits path s
-                quoted_bytes (i + 1) s
+                quoted_bytes 0 s
             }
         }
-        quoted_bytes 0 s
-        }
     }
-}
 }
 encode_unique: String -> Vec<String * Document> -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = key entries i limits path s => {
     if i >= (len entries) {
@@ -846,7 +1590,8 @@ escape_byte:
     else if b == 92 {
         [92, 92]
     }
-    else if (b < 32 || b == 127) {
+    else if (b < 32
+                 || b == 127) {
         [92, 117, 48, 48, (nth (b / 16) hex_digits
                                | { Just h =>
                         h, _ =>
@@ -871,77 +1616,194 @@ quote:
             fault "internal YAML UTF8 encoding" }
 }
 
-indentation: Natural -> String = depth => if depth == 0 { "" } else { "  " ++ (indentation (depth - 1)) }
-container: Document -> Bool = doc => doc | { Sequence xs => (len xs) > 0, Mapping xs => (len xs) > 0, _ => False }
-render: Natural -> Document -> String = depth doc => doc | {
- Null => "null", Boolean b => if b { "true" } else { "false" }, Number text => text, Text text => quote text,
- Sequence xs => if (len xs) == 0 { "[]" } else {
-  xs | map (item => (indentation depth) ++ "-" ++ (if container item { "\n" ++ (render (depth + 1) item) } else { " " ++ (render (depth + 1) item) })) | join "\n"
- },
- Mapping xs => if (len xs) == 0 { "{}" } else {
-  xs | map ((key, item) => (indentation depth) ++ (quote key) ++ ":" ++ (if container item { "\n" ++ (render (depth + 1) item) } else { " " ++ (render (depth + 1) item) })) | join "\n"
- },
-}
-measure: Document -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = doc depth limits path s => {
- if depth > limits.depth { Err (encoding_error DepthLimit path) } else {
-  Ok s = enode limits path s
-  Ok s = espend (1 + (len path)) path s
-  scalar: Natural -> EState -> Result<EState, EncodeError> = n s => output n limits path s
-  child: Document -> Vec<Step> -> EState -> Result<EState, EncodeError> = value child_path s => {
-   Ok s = output (if container value { 1 } else { 1 }) limits child_path s
-   measure value (depth + 1) limits child_path s
-  }
-  doc | {
-   Null => scalar 4 s,
-   Boolean b => scalar (if b { 4 } else { 5 }) s,
-   Text text => quoted_measure text limits path s,
-   Number text => {
-    if (len text) > limits.scalar_bytes { Err (encoding_error ScalarLimit path) } else {
-     number_work s.work text | {
-      Err reason => Err (encoding_error reason path),
-      Ok remaining => output (len text) limits path (EState remaining s.nodes s.size),
-     }
+indentation:
+    Natural ->                                                                              String =
+    depth =>
+    if depth == 0 {
+        ""
+    } else {
+        "  " ++ (indentation (depth - 1))
     }
-   },
-   Sequence xs => {
-    loop: Natural -> EState -> Result<EState, EncodeError> = i s => if i >= (len xs) { Ok s } else {
-     value = nth i xs | { Just v => v, _ => fault "YAML sequence index" }
-     Ok s = output (2 * (depth - 1) + 1 + (if i == 0 { 0 } else { 1 })) limits path s
-     Ok s = child value (path ++ [Index i]) s
-     loop (i + 1) s
+container:
+    Document ->                                                                               Bool =
+    doc =>
+    doc
+        | { Sequence xs =>
+            (len xs) > 0, Mapping xs =>
+            (len xs) > 0, _ =>
+            False }
+render:
+    Natural ->                                 Document ->                                 String =
+    depth                                      doc =>
+    doc
+        | {
+        Null =>
+            "null", Boolean b =>
+            if b {
+                "true"
+            } else {
+                "false"
+            }, Number text =>
+            text, Text text =>
+            quote text,
+        Sequence xs =>
+            if (len xs) == 0 {
+                "[]"
+            } else {
+                xs
+                    | map (item =>
+                        (indentation depth) ++ "-" ++ (if container item {
+                                "\n" ++ (render (depth + 1) item)
+                            } else {
+                                " " ++ (render (depth + 1) item)
+                            }))
+                    | join "\n"
+            },
+        Mapping xs =>
+            if (len xs) == 0 {
+                "{}"
+            } else {
+                xs
+                    | map ((key, item) =>
+                        (indentation depth) ++ (quote key) ++ ":" ++ (if container item {
+                                "\n" ++ (render (depth + 1) item)
+                            } else {
+                                " " ++ (render (depth + 1) item)
+                            }))
+                    | join "\n"
+            },
     }
-    if (len xs) == 0 { scalar 2 s } else { loop 0 s }
-   },
-   Mapping entries => {
-    loop: Natural -> EState -> Result<EState, EncodeError> = i s => if i >= (len entries) { Ok s } else {
-     (key, value) = nth i entries | { Just v => v, _ => fault "YAML mapping index" }
-     child_path = path ++ [Field key]
-     if depth >= limits.depth { Err (encoding_error DepthLimit child_path) } else {
-      Ok s = enode limits child_path s
-      Ok s = encode_unique key entries (i + 1) limits path s
-      Ok s = output (2 * (depth - 1) + 1 + (if i == 0 { 0 } else { 1 })) limits child_path s
-      Ok s = quoted_measure key limits child_path s
-      Ok s = child value child_path s
-      loop (i + 1) s
-     }
+measure:
+    Document ->  Natural ->  EncodeLimits ->  Vec<Step> ->  EState ->  Result<EState, EncodeError> =
+    doc          depth       limits           path          s => {
+    if depth > limits.depth {
+        Err (encoding_error DepthLimit path)
+    } else {
+        Ok s = enode limits path s
+        Ok s = espend (1 + (len path)) path s
+        scalar:
+            Natural ->                    EState ->                    Result<EState, EncodeError> =
+            n                             s =>
+            output n limits path s
+        child:
+            Document ->         Vec<Step> ->         EState ->         Result<EState, EncodeError> =
+            value               child_path           s => {
+            Ok s = output (if container value {
+                    1
+                } else {
+                    1
+                }) limits child_path s
+            measure value (depth + 1) limits child_path s
+        }
+        doc
+            | {
+            Null =>
+                scalar 4 s,
+            Boolean b =>
+                scalar (if b {
+                        4
+                    } else {
+                        5
+                    }) s,
+            Text text =>
+                quoted_measure text limits path s,
+            Number text => {
+                if (len text) > limits.scalar_bytes {
+                    Err (encoding_error ScalarLimit path)
+                } else {
+                    number_work s.work text
+                        | {
+                        Err reason =>
+                            Err (encoding_error reason path),
+                        Ok remaining =>
+                            output (len text) limits path (EState remaining s.nodes s.size),
+                    }
+                }
+            },
+            Sequence xs => {
+                loop:
+                    Natural ->                EState ->                Result<EState, EncodeError> =
+                    i                         s =>
+                    if i >= (len xs) {
+                        Ok s
+                    } else {
+                        value = nth i xs
+                                    | { Just v =>
+                                v, _ =>
+                                fault "YAML sequence index" }
+                        Ok s = output (2 * (depth - 1) + 1 + (if i == 0 {
+                                    0
+                                } else {
+                                    1
+                                })) limits path s
+                        Ok s = child value (path ++ [Index i]) s
+                        loop (i + 1) s
+                    }
+                if (len xs) == 0 {
+                    scalar 2 s
+                } else {
+                    loop 0 s
+                }
+            },
+            Mapping entries => {
+                loop:
+                    Natural ->                EState ->                Result<EState, EncodeError> =
+                    i                         s =>
+                    if i >= (len entries) {
+                        Ok s
+                    } else {
+                        (key, value) = nth i entries
+                                           | { Just v =>
+                                v, _ =>
+                                fault "YAML mapping index" }
+                        child_path = path ++ [Field key]
+                        if depth >= limits.depth {
+                            Err (encoding_error DepthLimit child_path)
+                        } else {
+                            Ok s = enode limits child_path s
+                            Ok s = encode_unique key entries (i + 1) limits path s
+                            Ok s = output (2 * (depth - 1) + 1 + (if i == 0 {
+                                        0
+                                    } else {
+                                        1
+                                    })) limits child_path s
+                            Ok s = quoted_measure key limits child_path s
+                            Ok s = child value child_path s
+                            loop (i + 1) s
+                        }
+                    }
+                if (len entries) == 0 {
+                    scalar 2 s
+                } else {
+                    loop 0 s
+                }
+            },
+        }
     }
-    if (len entries) == 0 { scalar 2 s } else { loop 0 s }
-   },
-  }
- }
 }
 ## Validate manual documents and measure the deterministic block output before rendering.
-pub stringify: EncodeLimits -> Document -> Result<String, EncodeError> = limits doc => {
- path: Vec<Step> = []
- Ok s = measure doc 1 limits path (EState limits.work 0 0)
- Ok _ = espend (8 * s.size * (s.nodes + 1)) path s
- Ok (render 0 doc)
+pub stringify:
+    EncodeLimits ->                    Document ->                    Result<String, EncodeError> =
+    limits                             doc => {
+    path: Vec<Step> = []
+    Ok s = measure doc 1 limits path (EState limits.work 0 0)
+    Ok _ = espend (8 * s.size * (s.nodes + 1)) path s
+    Ok (render 0 doc)
 }
 pub decode: (Document -> Result<a, ConversionError>) -> ParseLimits -> String -> Result<a, DecodeError> = convert limits text => {
- parse limits text | { Err error => Err (ParseFailed error), Ok doc => convert doc | { Ok value => Ok value, Err error => Err (DecodeFailed error) } }
+    parse limits text
+        | { Err error =>
+            Err (ParseFailed error), Ok doc =>
+            convert doc
+                | { Ok value =>
+                    Ok value, Err error =>
+                    Err (DecodeFailed error) } }
 }
 pub encode: (a -> Result<Document, ConversionError>) -> EncodeLimits -> a -> Result<String, EncodeError> = convert limits input => {
- convert input | { Err error => Err (EncodeError error.reason error.path (Just error)), Ok doc => stringify limits doc }
+    convert input
+        | { Err error =>
+            Err (EncodeError error.reason error.path (Just error)), Ok doc =>
+            stringify limits doc }
 }
 conversion_error:
     Reason ->                                                                      ConversionError =
@@ -1176,56 +2038,132 @@ decimal_integer:
             Err (conversion_error reason) }
 }
 
-integer_text: IntegerLimits -> String -> Result<Integer, ConversionError> = limits text => {
- result = {
-  Ok work = number_work limits.work text
-  if (starts_with "0o" text || starts_with "0x" text) {
-   if limits.digits == 0 { Err DigitLimit } else {
-    cost = 8 * (len text)
-    if cost > work { Err WorkLimit } else {
-     bs = bytes text
-     base: Integer = if starts_with "0o" text { 8 } else { 16 }
-     loop: Natural -> Integer -> Natural -> Result<Integer, Reason> = i value work => {
-      if i >= (len bs) { Ok value } else {
-       # Multiplication can add at most two decimal digits; charge before growth.
-       size = len (show value)
-       cost = 8 * (size + 2) * (size + 2)
-       if cost > work { Err WorkLimit } else {
-        h = hex (nth i bs | { Just b => b, _ => 0 })
-        next = value * base + h
-        if (len (show next)) > limits.digits { Err DigitLimit }
-        else { loop (i + 1) next (work - cost) }
-       }
-      }
-     }
-     loop 2 0 (work - cost)
+integer_text:
+    IntegerLimits ->                  String ->                  Result<Integer, ConversionError> =
+    limits                            text => {
+    result = {
+        Ok work = number_work limits.work text
+        if (starts_with "0o" text
+                || starts_with "0x" text) {
+            if limits.digits == 0 {
+                Err DigitLimit
+            } else {
+                cost = 8 * (len text)
+                if cost > work {
+                    Err WorkLimit
+                } else {
+                    bs = bytes text
+                    base: Integer = if starts_with "0o" text {
+                        8
+                    } else {
+                        16
+                    }
+                    loop:
+                        Natural ->       Integer ->       Natural ->       Result<Integer, Reason> =
+                        i                value            work => {
+                        if i >= (len bs) {
+                            Ok value
+                        } else {
+                            # Multiplication can add at most two decimal digits; charge before growth.
+                            size = len (show value)
+                            cost = 8 * (size + 2) * (size + 2)
+                            if cost > work {
+                                Err WorkLimit
+                            } else {
+                                h = hex (nth i bs
+                                             | { Just b =>
+                                            b, _ =>
+                                            0 })
+                                next = value * base + h
+                                if (len (show next)) > limits.digits {
+                                    Err DigitLimit
+                                }
+                                else {
+                                    loop (i + 1) next (work - cost)
+                                }
+                            }
+                        }
+                    }
+                    loop 2 0 (work - cost)
+                }
+            }
+        } else {
+            cost = 24 * (len text) + 8
+            if cost > work {
+                Err WorkLimit
+            } else {
+                # Work only on bytes to avoid the platform's empty-separator split semantics.
+                ub = if (starts_with "+" text
+                             || starts_with "-" text) {
+                    drop 1 (bytes text)
+                } else {
+                    bytes text
+                }
+                unsigned = utf8 ub
+                               | { Ok t =>
+                        t, _ =>
+                        fault "YAML numeric UTF8" }
+                parts = split "e" (lower unsigned)
+                mantissa = head parts
+                exponent = nth 1 parts
+                               | { Just e =>
+                        "e" ++ e, Nothing =>
+                        "" }
+                parts = split "." mantissa
+                whole = head parts
+                fraction = nth 1 parts
+                               | { Just f =>
+                        f, Nothing =>
+                        "" }
+                wb = bytes whole
+                skip:
+                    Natural ->                                                             Natural =
+                    i =>
+                    if (nth i wb
+                            | { Just b =>
+                                b, _ =>
+                                -1 }) == 48 {
+                        skip (i + 1)
+                    } else {
+                        i
+                    }
+                clean = utf8 (drop (skip 0) wb)
+                            | { Ok t =>
+                        if t == "" {
+                            "0"
+                        } else {
+                            t
+                        }, _ =>
+                        fault "YAML integer UTF8" }
+                clean = (if starts_with "-" text {
+                        "-"
+                    } else {
+                        ""
+                    }) ++ clean ++ (if fraction == "" {
+                        ""
+                    } else {
+                        "." ++ fraction
+                    }) ++ exponent
+                decimal_integer (IntegerLimits limits.digits (work - cost)) clean
+                    | { Ok n =>
+                        Ok n, Err error =>
+                        Err error.reason }
+            }
+        }
     }
-   }
-  } else {
-   cost = 24 * (len text) + 8
-   if cost > work { Err WorkLimit } else {
-    # Work only on bytes to avoid the platform's empty-separator split semantics.
-    ub = if (starts_with "+" text || starts_with "-" text) { drop 1 (bytes text) } else { bytes text }
-    unsigned = utf8 ub | { Ok t => t, _ => fault "YAML numeric UTF8" }
-    parts = split "e" (lower unsigned)
-    mantissa = head parts
-    exponent = nth 1 parts | { Just e => "e" ++ e, Nothing => "" }
-    parts = split "." mantissa
-    whole = head parts
-    fraction = nth 1 parts | { Just f => f, Nothing => "" }
-    wb = bytes whole
-    skip: Natural -> Natural = i => if (nth i wb | { Just b => b, _ => -1 }) == 48 { skip (i + 1) } else { i }
-    clean = utf8 (drop (skip 0) wb) | { Ok t => if t == "" { "0" } else { t }, _ => fault "YAML integer UTF8" }
-    clean = (if starts_with "-" text { "-" } else { "" }) ++ clean ++ (if fraction == "" { "" } else { "." ++ fraction }) ++ exponent
-    decimal_integer (IntegerLimits limits.digits (work - cost)) clean
-     | { Ok n => Ok n, Err error => Err error.reason }
-   }
-  }
- }
- result | { Ok n => Ok n, Err reason => Err (conversion_error reason) }
+    result
+        | { Ok n =>
+            Ok n, Err reason =>
+            Err (conversion_error reason) }
 }
 ## Convert finite numbers exactly without an F64 intermediate.
-pub integer: IntegerLimits -> Document -> Result<Integer, ConversionError> = limits doc => doc | {
- Number text => integer_text limits text,
- _ => Err (conversion_error WrongType),
-}
+pub integer:
+    IntegerLimits ->                 Document ->                 Result<Integer, ConversionError> =
+    limits                           doc =>
+    doc
+        | {
+        Number text =>
+            integer_text limits text,
+        _ =>
+            Err (conversion_error WrongType),
+    }
