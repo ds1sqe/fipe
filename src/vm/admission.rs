@@ -144,3 +144,90 @@ pub(crate) fn evaluate_prepared<E>(machine: &mut super::Machine, program: &crate
     let program = machine.open_prepared(program, prepare)?;
     Ok(machine.advance(&program))
 }
+
+/// One actual invocation owns its parameter, result and hidden witness syntax.
+/// Parameters precede the result; remaining roots are the selected witnesses.
+#[derive(Debug)]
+pub(super) struct InvocationShape {
+    types: Forest,
+    arity: usize,
+}
+impl InvocationShape {
+    pub(super) fn result_only(result: Type) -> Self {
+        Self { types: Forest(alloc::vec![result]), arity: 0 }
+    }
+    pub(super) fn parameters(&self) -> &[Type] { &self.types.0[..self.arity] }
+    pub(super) fn result(&self) -> &Type { &self.types.0[self.arity] }
+    pub(super) fn witnesses(&self) -> &[Type] { &self.types.0[self.arity + 1..] }
+    pub(super) fn selected(
+        row: &ir::DispatchRow,
+        bindings: &[(usize, Type)],
+        arity: usize,
+        result: &Type,
+        tables: &ir::Tables,
+        work: &super::resource::Work,
+    ) -> Result<Self, crate::value::Reason> {
+        use crate::value::Reason;
+        if !work.is_bounded() {
+            let mut copied = super::resource::materialize(result, &[], &[], tables, work, &mut Ok)?;
+            return Ok(Self::result_only(copied.0.pop().expect("supplied result")));
+        }
+        work.nodes(1)?;
+        let mut types = Forest::default();
+        let mut callable = &row.ty;
+        for _ in 0..arity {
+            work.pay(1)?;
+            let Type::Function { parameter, result } = callable else {
+                return Err(Reason::Host("invalid supplied member arity".into()));
+            };
+            work.edges(1)?;
+            types.0.push(super::resource::substitute_bindings(parameter, bindings, tables, work)?);
+            callable = result;
+        }
+        work.edges(1)?;
+        let mut copied = super::resource::materialize(result, &[], &[], tables, work, &mut Ok)?;
+        types.0.append(&mut copied.0);
+        work.edges(bindings.len())?;
+        for (_, ty) in bindings {
+            let mut copied = super::resource::materialize(ty, &[], &[], tables, work, &mut Ok)?;
+            types.0.append(&mut copied.0);
+        }
+        Ok(Self { types, arity })
+    }
+}
+
+impl super::Machine {
+    /// Read the compiler's actual formal places at the paused call terminator.
+    pub(super) fn invocation_shape(
+        &mut self,
+        program: &crate::mir::Program,
+        result: &Type,
+        witnesses: &[Type],
+    ) -> Result<Option<InvocationShape>, crate::value::Reason> {
+        if self.admission_shapes.is_empty() { return Ok(None); }
+        let work = self.resource_work();
+        let shape = (|| {
+            let frame = self.frames.iter().rev().find_map(|frame| match frame { super::Frame::Body(frame) => Some(frame), super::Frame::Native(_) => None }).expect("caller's body");
+            let metadata = self.admission_shapes.get(frame.body).ok_or_else(|| crate::value::Reason::Host("missing invocation creation shape".into()))?;
+            work.pay(u64::try_from(metadata.calls.len()).unwrap_or(u64::MAX))?;
+            let parameters = metadata.calls.iter().find(|(block, _)| *block == frame.block).map(|(_, types)| types).ok_or_else(|| crate::value::Reason::Host("missing invocation formal shapes".into()))?;
+            let body = &program.bodies[frame.body];
+            let tables = program.tables.borrow();
+            let mut types = Forest::default();
+            work.nodes(1)?;
+            work.edges(parameters.0.len().checked_add(1).and_then(|n| n.checked_add(witnesses.len())).ok_or(crate::value::Reason::Budget)?)?;
+            for ty in &parameters.0 {
+                let mut copied = super::resource::materialize(ty, &body.hidden, &frame.meanings, &tables, &work, &mut Ok)?;
+                types.0.append(&mut copied.0);
+            }
+            let arity = types.0.len();
+            for ty in core::iter::once(result).chain(witnesses) {
+                let mut copied = super::resource::materialize(ty, &[], &[], &tables, &work, &mut Ok)?;
+                types.0.append(&mut copied.0);
+            }
+            Ok(Some(InvocationShape { types, arity }))
+        })();
+        self.pay(work.spent())?;
+        shape
+    }
+}

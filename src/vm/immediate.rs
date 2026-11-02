@@ -377,7 +377,7 @@ fn written_read(
     };
     Ok(super::pending::supplied_target(
         ctx,
-        &ctx.tables.dispatch[member].rows[selected.row].target,
+        &ctx.tables.dispatch[member].rows[selected.row],
         &selected.bindings,
         alloc::vec![text.clone()],
         ctx.result,

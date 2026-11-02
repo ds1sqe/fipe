@@ -386,6 +386,9 @@ impl Machine {
         let result = self
             .local_type(program, dest)
             .map_err(|reason| Self::fault(program, node, reason))?;
+        let shape = if matches!(callee, mir::Callee::Native(_) | mir::Callee::Host(_)) {
+            self.invocation_shape(program, &result, &copied.0).map_err(|reason| Self::fault(program, node, reason))?
+        } else { None };
         let meanings = core::mem::take(&mut copied.0);
         let back = Return::Into {
             dest,
@@ -406,6 +409,7 @@ impl Machine {
             args,
             meanings,
             result,
+            shape,
             back,
             node,
         )?;

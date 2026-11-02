@@ -30,7 +30,7 @@ pub(super) enum Invoke {
     Declared {
         declaration: usize,
         args: Vec<Value>,
-        result: crate::value::resource::Forest,
+        shape: super::admission::InvocationShape,
     },
     /// A value already in hand.
     Value(Value),
@@ -49,6 +49,7 @@ impl Machine {
         args: Vec<Value>,
         meanings: Vec<ir::Type>,
         result: ir::Type,
+        shape: Option<super::admission::InvocationShape>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
@@ -68,19 +69,19 @@ impl Machine {
                 self.frames.push(Frame::Body(frame));
                 Ok(Flow::Continue)
             }
-            Callee::Native(op) => self.native(
+            Callee::Native(op) => self.native_shaped(
                 program,
                 *op,
                 args,
-                Some(result.0.pop().expect("result")),
+                shape.or_else(|| Some(super::admission::InvocationShape::result_only(result.0.pop().expect("result")))),
                 back,
                 node,
             ),
-            Callee::Host(declaration) => self.host(
+            Callee::Host(declaration) => self.host_shaped(
                 program,
                 *declaration,
                 args,
-                result.0.pop().expect("result"),
+                shape.unwrap_or_else(|| super::admission::InvocationShape::result_only(result.0.pop().expect("result"))),
                 back,
                 node,
             ),
@@ -178,16 +179,25 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut result =
-            crate::value::resource::Forest(result.into_iter().collect());
+        self.native_shaped(program, op, args, result.map(super::admission::InvocationShape::result_only), back, node)
+    }
+    pub(super) fn native_shaped(
+        &mut self,
+        program: &mir::Program,
+        op: usize,
+        args: Vec<Value>,
+        shape: Option<super::admission::InvocationShape>,
+        back: Return,
+        node: usize,
+    ) -> Result<Flow, Fault> {
         let natives = self.natives();
         // A declared row of a host's namespace is a host call.
         let Some(native) = natives
             .routed(op, &program.tables.borrow())
             .map_err(|reason| Self::fault(program, node, reason))?
         else {
-            let ty = result.0.pop().expect("a host call has a result type");
-            return self.host(program, op, args, ty, back, node);
+            let shape = shape.expect("a host call has an actual result");
+            return self.host_shaped(program, op, args, shape, back, node);
         };
         self.pay_native(native, &args)
             .map_err(|reason| Self::fault(program, node, reason))?;
@@ -201,7 +211,8 @@ impl Machine {
                 prelude: &prelude,
                 natives: &natives,
                 globals: &self.globals,
-                result: result.0.first(),
+                result: shape.as_ref().map(super::admission::InvocationShape::result),
+                shape: shape.as_ref(),
                 work: &work,
             };
             natives.call(op, args, &ctx)
@@ -213,7 +224,7 @@ impl Machine {
             Ok(Step::Start(pending)) => self.start(
                 program,
                 pending,
-                Start::new(back, node, result.0.pop()),
+                Start::shaped(back, node, shape),
             ),
             Ok(Step::Call(_)) => unreachable!("a native starts as a frame"),
             Ok(Step::AdmitArgument { .. }) => unreachable!(

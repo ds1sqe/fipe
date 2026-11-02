@@ -15,17 +15,19 @@ use alloc::vec::Vec;
 pub(super) struct Start {
     back: Return,
     node: usize,
-    result: Option<ir::Type>,
+    result: Option<super::admission::InvocationShape>,
 }
 
 impl Start {
-    pub(super) const fn new(
+    pub(super) fn new(
         back: Return,
         node: usize,
         result: Option<ir::Type>,
     ) -> Self {
-        Self { back, node, result }
+        Self { back, node, result: result.map(super::admission::InvocationShape::result_only) }
     }
+    pub(super) fn shaped(back: Return, node: usize, result: Option<super::admission::InvocationShape>) -> Self { Self { back, node, result } }
+
 }
 
 impl Machine {
@@ -120,7 +122,8 @@ impl Machine {
                 prelude: &prelude,
                 natives: &natives,
                 globals: &self.globals,
-                result: frame.result.as_ref(),
+                result: frame.result.as_ref().map(super::admission::InvocationShape::result),
+                shape: frame.result.as_ref(),
                 work: &work,
             };
             let step = frame.pending.step(&ctx, returned);
@@ -199,12 +202,12 @@ impl Machine {
             Invoke::Declared {
                 declaration,
                 args,
-                mut result,
-            } => self.native(
+                shape,
+            } => self.native_shaped(
                 program,
                 declaration,
                 args,
-                Some(result.0.pop().expect("supplied result")),
+                Some(shape),
                 back,
                 node,
             ),

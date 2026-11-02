@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 /// What a callee node resolves to before its arguments are known.
 pub(super) enum Target {
     /// A callee fixed at compile time, with its witnesses.
-    Static(Callee, Vec<ir::Type>),
+    Static(Callee, Vec<ir::Type>, Option<usize>),
     /// A constructor: `fields[spot]` is the physical field each spot fills.
     Construct {
         meaning: usize,
@@ -108,7 +108,7 @@ impl Builder<'_, '_> {
             ir::Kind::Definition { index, meanings } => {
                 self.count(node);
                 if let Some(body) = self.lowering.function_body(*index) {
-                    Target::Static(Callee::Body(body), meanings.clone())
+                    Target::Static(Callee::Body(body), meanings.clone(), None)
                 } else if self.lowering.generic(*index) {
                     let ty = tables.nodes[node].ty.clone();
                     let value =
@@ -121,12 +121,12 @@ impl Builder<'_, '_> {
             }
             ir::Kind::Declared(index) => {
                 self.count(node);
-                Target::Static(self.declared(*index), Vec::new())
+                Target::Static(self.declared(*index), Vec::new(), Some(node))
             }
             ir::Kind::Derived { kind, ty } => {
                 self.count(node);
                 let ty = self.lowering.fixed(ty);
-                Target::Static(self.derived(*kind, ty), Vec::new())
+                Target::Static(self.derived(*kind, ty), Vec::new(), None)
             }
             ir::Kind::Constructor {
                 meaning,
@@ -197,8 +197,8 @@ impl Builder<'_, '_> {
         dest: usize,
         node: usize,
     ) -> Operand {
-        let (callee, meanings) = match target {
-            Target::Static(callee, meanings) => (callee, meanings),
+        let (callee, meanings, source) = match target {
+            Target::Static(callee, meanings, source) => (callee, meanings, source),
             Target::Construct {
                 meaning,
                 constructor,
@@ -240,9 +240,9 @@ impl Builder<'_, '_> {
                 let Some(resolved) = resolved else {
                     return Operand::Local(dest);
                 };
-                resolved
+                (resolved.0, resolved.1, None)
             }
-            Target::Value(operand) => (Callee::Value(operand), Vec::new()),
+            Target::Value(operand) => (Callee::Value(operand), Vec::new(), None),
             Target::Convert(conversion) => {
                 let [value] = arguments.args.as_slice() else {
                     unreachable!("a conversion takes one value")
@@ -250,6 +250,7 @@ impl Builder<'_, '_> {
                 return self.convert(conversion, *value, dest);
             }
         };
+        self.record_actual_call(&callee, &arguments.args, source);
         self.record_contract_call(node, &callee);
         let target = self.open(node);
         self.terminate(

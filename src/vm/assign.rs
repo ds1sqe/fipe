@@ -318,6 +318,7 @@ impl Machine {
             natives: &natives,
             globals: &self.globals,
             result: result.0.first(),
+            shape: None,
             work: &work,
         };
         let step = natives.call(op, args, &ctx);

@@ -51,16 +51,9 @@ pub struct NativeFrame {
     /// The type of the call's destination, witnesses in place, which
     /// every move of the frame reads; `None` for a frame no call typed
     /// (a test, an application, a walk another native asked for).
-    pub(super) result: Option<ir::Type>,
+    pub(super) result: Option<super::admission::InvocationShape>,
 }
 
-impl Drop for NativeFrame {
-    fn drop(&mut self) {
-        if let Some(result) = self.result.take() {
-            drop(crate::value::resource::Forest(alloc::vec![result]));
-        }
-    }
-}
 
 impl BodyFrame {
     /// A frame entering `body` with its spots filled by `args`.

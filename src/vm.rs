@@ -168,6 +168,7 @@ pub struct Machine {
     budget: Option<u64>,
     charged: u64,
     admission_meter: Option<Rc<crate::admission::RunMeter>>,
+    admission_shapes: Vec<Rc<crate::compile::admission::BodyShape>>,
     frames: Vec<Frame>,
     /// The natives, chosen once per tables; rebuilt when the tables grew.
     natives: Option<(usize, Rc<Natives>)>,
@@ -228,6 +229,7 @@ pub(crate) enum Return {
 pub(crate) struct Owed {
     back: Return,
     expected: resource::Frozen,
+    shape: Option<admission::InvocationShape>,
     refused: bool,
     site: Fault,
 }
@@ -254,6 +256,7 @@ impl Machine {
             budget,
             charged: 0,
             admission_meter: None,
+            admission_shapes: Vec::new(),
             frames: Vec::new(),
             natives: None,
             prelude: None,
@@ -487,6 +490,7 @@ impl Machine {
         let Owed {
             back,
             expected,
+            shape: _,
             refused,
             mut site,
         } = self.waiting.take().expect("a host request is owed");
@@ -628,10 +632,20 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let ty = crate::value::resource::Forest(alloc::vec![ty]);
+        self.host_shaped(program, declaration, arguments, admission::InvocationShape::result_only(ty), back, node)
+    }
+    pub(super) fn host_shaped(
+        &mut self,
+        program: &mir::Program,
+        declaration: usize,
+        arguments: Vec<Value>,
+        shape: admission::InvocationShape,
+        back: Return,
+        node: usize,
+    ) -> Result<Flow, Fault> {
         let work = self.resource_work();
         let expected = resource::Frozen::capture(
-            &ty.0[0],
+            shape.result(),
             &program.tables.borrow(),
             self.prelude(),
             &work,
@@ -643,6 +657,7 @@ impl Machine {
         self.waiting = Some(Owed {
             back,
             expected,
+            shape: self.admission_meter.as_ref().map(|_| shape),
             refused: false,
             site: Self::fault(program, node, Reason::Budget),
         });

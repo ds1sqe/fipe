@@ -53,7 +53,7 @@ fn written(
     };
     super::pending::supplied_target(
         ctx,
-        &ctx.tables.dispatch[member].rows[selected.row].target,
+        &ctx.tables.dispatch[member].rows[selected.row],
         &selected.bindings,
         Vec::new(),
         Some(ty),

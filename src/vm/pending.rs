@@ -533,7 +533,7 @@ fn zero_of(meaning: usize, ctx: &Ctx<'_>) -> Step {
     };
     match supplied_target(
         ctx,
-        &ctx.tables.dispatch[member].rows[selected.row].target,
+        &ctx.tables.dispatch[member].rows[selected.row],
         &selected.bindings,
         Vec::new(),
         ctx.result,
@@ -625,7 +625,7 @@ fn member_invoke(
     } else {
         ctx.result
     };
-    supplied_target(ctx, &row.target, &selected.bindings, args, result)
+    supplied_target(ctx, row, &selected.bindings, args, result)
 }
 
 /// Builtin declarations retain intrinsic fallbacks, never recursive interception.
@@ -660,12 +660,12 @@ pub(super) fn written_presence(
 /// Invoke a checked row using its caller's actual result, not cached Declaration.ty.
 pub(super) fn supplied_target(
     ctx: &Ctx<'_>,
-    target: &ir::Implementation,
+    row: &ir::DispatchRow,
     bindings: &[(usize, ir::Type)],
     args: Vec<Value>,
     result: Option<&ir::Type>,
 ) -> Result<Option<Invoke>, Reason> {
-    match target {
+    match &row.target {
         ir::Implementation::Definition { index, meanings } => {
             let mut copied = crate::value::resource::Forest::default();
             for ty in meanings {
@@ -685,18 +685,11 @@ pub(super) fn supplied_target(
             let result = result.ok_or_else(|| {
                 Reason::Message("missing actual supplied member result".into())
             })?;
-            let result = super::resource::materialize(
-                result,
-                &[],
-                &[],
-                ctx.tables,
-                ctx.work,
-                &mut Ok,
-            )?;
+            let shape = super::admission::InvocationShape::selected(row, bindings, args.len(), result, ctx.tables, ctx.work)?;
             Ok(Some(Invoke::Declared {
                 declaration: *op,
                 args,
-                result,
+                shape,
             }))
         }
         _ => Ok(None),

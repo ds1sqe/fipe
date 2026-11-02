@@ -46,13 +46,13 @@ impl Builder<'_, '_> {
         let (arity, target) = match &tables.nodes[node].kind {
             ir::Kind::Declared(index) => (
                 super::Lowering::arity(ty),
-                Target::Static(self.declared(*index), Vec::new()),
+                Target::Static(self.declared(*index), Vec::new(), Some(node)),
             ),
             ir::Kind::Derived { kind, ty: on } => {
                 let on = self.lowering.fixed(on);
                 (
                     super::Lowering::arity(ty),
-                    Target::Static(self.derived(*kind, on), Vec::new()),
+                    Target::Static(self.derived(*kind, on), Vec::new(), None),
                 )
             }
             ir::Kind::Constructor {
@@ -205,13 +205,13 @@ impl Builder<'_, '_> {
         let (arity, target) = match &tables.nodes[node].kind {
             ir::Kind::Declared(index) => (
                 super::Lowering::arity(ty),
-                Target::Static(self.declared(*index), Vec::new()),
+                Target::Static(self.declared(*index), Vec::new(), Some(node)),
             ),
             ir::Kind::Derived { kind, ty: on } => {
                 let on = self.lowering.fixed(on);
                 (
                     super::Lowering::arity(ty),
-                    Target::Static(self.derived(*kind, on), Vec::new()),
+                    Target::Static(self.derived(*kind, on), Vec::new(), None),
                 )
             }
             ir::Kind::Dispatch { receiver, member } => (
@@ -359,6 +359,7 @@ impl super::Lowering<'_> {
                             .copied()
                             .map(ir::Type::Parameter)
                             .collect(),
+                        None,
                     ),
                 )
             }
@@ -377,7 +378,7 @@ impl super::Lowering<'_> {
                     parameters,
                     result,
                     hidden,
-                    super::calls::Target::Static(callee, Vec::new()),
+                    super::calls::Target::Static(callee, Vec::new(), None),
                 )
             }
             ir::Implementation::Derived { kind, ty } => {
@@ -395,6 +396,7 @@ impl super::Lowering<'_> {
                     super::calls::Target::Static(
                         crate::mir::Callee::Derived { kind, ty },
                         Vec::new(),
+                        None,
                     ),
                 )
             }

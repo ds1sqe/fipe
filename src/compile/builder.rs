@@ -34,6 +34,7 @@ pub(super) struct Builder<'l, 'a> {
     pub(super) captures: usize,
     /// Value thunks have creation-site types rather than captured IR slots.
     pub(super) capture_sources: Vec<super::admission::CaptureSource>,
+    pub(super) call_parameters: Vec<(usize, crate::value::resource::Forest)>,
     /// IR slot to local.
     pub(super) slots: BTreeMap<usize, usize>,
     /// Nodes read as another operand while a marked stage is lowered:
@@ -62,6 +63,7 @@ impl<'l, 'a> Builder<'l, 'a> {
             hidden,
             captures: captured.len(),
             capture_sources: Vec::new(),
+            call_parameters: Vec::new(),
             captured,
             slots: BTreeMap::new(),
             substituted: BTreeMap::new(),
@@ -416,7 +418,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         } else {
             None
         };
-        let shape = match shape {
+        let mut shape = match shape {
             Some(Ok(shape)) => Some(shape),
             Some(Err(bound)) => {
                 self.lowering.admission_error = Some(bound);
@@ -434,8 +436,10 @@ impl<'l, 'a> Builder<'l, 'a> {
             locals,
             blocks,
             host_uses,
+            call_parameters,
             ..
         } = self;
+        if let Some(shape) = &mut shape { shape.calls = call_parameters; }
         let blocks = blocks
             .into_iter()
             .map(|open| {
