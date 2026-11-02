@@ -307,14 +307,17 @@ impl Machine {
                 back,
                 node,
             ),
-            ir::Implementation::Declared(declaration) => self.native(
-                program,
-                *declaration,
-                args,
-                Some(result.0.pop().expect("result")),
-                back,
-                node,
-            ),
+            ir::Implementation::Declared(declaration) => {
+                if self.admission_meter.is_some() {
+                    let work = self.resource_work();
+                    let shape = super::admission::InvocationShape::selected(row, &selected.bindings, args.len(), &result.0[0], &tables, &work);
+                    self.pay(work.spent()).map_err(|reason| Self::fault(program, node, reason))?;
+                    let shape = shape.map_err(|reason| Self::fault(program, node, reason))?;
+                    self.native_shaped(program, *declaration, args, Some(shape), back, node)
+                } else {
+                    self.native(program, *declaration, args, Some(result.0.pop().expect("result")), back, node)
+                }
+            },
             ir::Implementation::Derived { kind, ty } => {
                 let ty = self
                     .bound_types(
