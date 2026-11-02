@@ -469,6 +469,7 @@ impl State {
         let n = result.as_ref().map_or(0, |b| b.len() as u64);
         if let Some(charge) = &mut charge {
             charge.retain(Dimension::PhysicalJobs, 0);
+            charge.retain(Dimension::InFlightBytes, 0);
             charge.retain(Dimension::Backings, 0);
             charge.retain(Dimension::BackingBytes, 0);
             charge.commit(Dimension::InputBytes, n);
@@ -570,6 +571,19 @@ impl State {
             return Err(Refusal::Type);
         }
         Ok(i)
+    }
+    fn scoped_input(&self, value: &Value) -> Result<(), Refusal> {
+        let check = |value: &Value| {
+            let (id, ty) = self.identity(value)?;
+            if self.works.iter().any(|w| w.status.id == id && w.witness == ty) { return Ok(()); }
+            let i = usize::try_from(id).map_err(|_| Refusal::Key)?;
+            match self.views.get(i) { Some(v) if v.witness.as_ref() == Some(&ty) => Ok(()), _ => Err(Refusal::Type) }
+        };
+        match value {
+            Value::Resource(_) => check(value),
+            Value::Tuple(values) if values.len() == 2 && values.iter().all(|v| matches!(v, Value::Resource(_))) => { check(&values[0])?; check(&values[1]) },
+            _ => Err(Refusal::Input),
+        }
     }
     fn acquire(
         &mut self,
@@ -692,6 +706,7 @@ impl State {
                     self.active_scope.as_ref().map(|s| &s.1),
                     &[
                         (Dimension::PhysicalJobs, 1),
+                        (Dimension::InFlightBytes, len),
                         (Dimension::Backings, u64::from(!file)),
                         (Dimension::BackingBytes, if file { 0 } else { 3 }),
                         (Dimension::InputBytes, len),
@@ -1083,6 +1098,9 @@ pub struct Retirement(Rc<RefCell<State>>);
 impl Retirement {
     pub fn drive(&self) -> Drive {
         self.0.borrow_mut().drive()
+    }
+    pub fn accounting(&self) -> Result<Accounting, Refusal> {
+        self.0.borrow().budget.as_ref().map(Ledger::accounting).ok_or(Refusal::Profile)
     }
     pub fn physical(&self) -> usize {
         self.0.borrow().physical()

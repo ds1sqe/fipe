@@ -108,10 +108,10 @@ fn fault_keeps_original_span_and_stops_siblings_while_err_is_ordinary_data() {
         TaskEnd::Computed { .. }
     ));
     assert!(!s.status().closed);
-    let fault = c.prepare("{ n => 1 / n }").unwrap();
-    let Progress::Done(Err(expected)) = c.execute(&mut h, &fault, Some(Value::Int(0))).unwrap().1 else { panic!("legacy fault") };
+    let fault = c.prepare("work.file \"missing\"").unwrap();
+    let Progress::Done(Err(expected)) = c.execute(&mut h, &fault, None).unwrap().1 else { panic!("legacy fault") };
     let (t, _) = s
-        .execute(&mut c, &mut h, &fault, Some(Value::Int(0)), OperationOptions::None)
+        .execute(&mut c, &mut h, &fault, None, OperationOptions::None)
         .unwrap();
     let report = finish(&mut s, &mut h, &t);
     let TaskEnd::Fault {
@@ -122,7 +122,7 @@ fn fault_keeps_original_span_and_stops_siblings_while_err_is_ordinary_data() {
         panic!("Fault")
     };
     assert_eq!(span, &expected.span);
-    assert_eq!(&source[span.start..span.end], "n");
+    assert_eq!(&source[span.start..span.end], "work.file \"missing\"");
     assert_eq!(s.status().failures.len(), 1);
     assert_eq!(finish(&mut s, &mut h, &t), report);
 }
@@ -260,6 +260,7 @@ fn independent_io_reservations_precede_effect_and_exact_boundary_succeeds() {
     use std::io::Read;
     for (dimension, exact) in [
         (Dimension::PhysicalJobs, 1),
+        (Dimension::InFlightBytes, 3),
         (Dimension::InputBytes, 3),
         (Dimension::OutputBytes, 3),
         (Dimension::HandoffBytes, 3),
@@ -533,6 +534,57 @@ mod native {
         (c, h, scope, task, work, buffer, fifo, address)
     }
     #[test]
+    fn wrapper_loss_retains_native_backing_and_debt_until_actual_return_and_join() {
+        let (_c, mut h, scope, _task, work, buffer, mut fifo, address) = setup(OperationOptions::None);
+        let cancel = h.cancel_handle(&work).unwrap();
+        let retirement = h.retirement();
+        cancel.request().unwrap();
+        h.drive();
+        assert!(cancel.status().acknowledged);
+        h.grant_observe(false);
+        h.grant_start("native", false).unwrap();
+        h.grant_view("bytes", false).unwrap();
+        assert_eq!(h.outcome(&work).err().map(|_| Refusal::Grant), Some(Refusal::Grant));
+        drop(buffer);
+        drop(scope);
+        drop(h);
+        fifo.blocked(address, 3);
+        assert_eq!(retirement.accounting().unwrap().live(Dimension::BackingBytes), 5);
+        assert_eq!(retirement.accounting().unwrap().live(Dimension::PhysicalJobs), 1);
+        assert_eq!(retirement.accounting().unwrap().reserved(Dimension::InputBytes), 3);
+        fifo.write(b"old");
+        while cancel.status().physical { cancel.retire(); thread::yield_now(); }
+        assert_eq!(retirement.accounting().unwrap().live(Dimension::BackingBytes), 0);
+        assert_eq!(retirement.accounting().unwrap().live(Dimension::PhysicalJobs), 0);
+        assert_eq!(retirement.accounting().unwrap().committed(Dimension::InputBytes), 3);
+        assert_eq!(retirement.accounting().unwrap().live(Dimension::CopyBytes), 3);
+        assert_eq!(fifo.native.status().cleanup, fipe_lifecycle_host_proof::Cleanup::Closed);
+        drop(cancel);
+        assert_eq!(retirement.accounting().unwrap().live(Dimension::CopyBytes), 0);
+        println!("wrapper loss original address={address:#x} retained until return/join; events={:?}", fifo.native.status().events);
+    }
+    #[test]
+    fn actual_sibling_fault_cancels_blocked_work_and_cancellation_keeps_late_invalid_bytes() {
+        let (mut c, mut h, mut scope, task, work, buffer, mut fifo, address) = setup(OperationOptions::None);
+        let original = finish(&mut scope, &mut h, &task);
+        let p = c.prepare("work.file \"absent\"").unwrap();
+        let (failed, _) = scope.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+        assert!(matches!(finish(&mut scope, &mut h, &failed).end, TaskEnd::Fault { .. }));
+        assert_eq!(scope.status().failures.len(), 1);
+        fifo.blocked(address, 3);
+        assert_eq!(h.outcome(&work).unwrap().outcome, Some(WorkOutcome::Cancelled));
+        fifo.write(&[0xff, b'x', b'y']);
+        fifo.drain(&mut h);
+        assert_eq!(&*buffer.snapshot().unwrap(), &[b'!', 0xff, b'x', b'y', b'?']);
+        let report = h.outcome(&work).unwrap();
+        assert_eq!(report.outcome, Some(WorkOutcome::Cancelled));
+        assert!(matches!(report.physical_read(), Some(NativeRead::Bytes(bytes)) if bytes.as_slice() == [0xff, b'x', b'y']));
+        assert_eq!(report.status.publications, 1);
+        assert_eq!(h.accounting().unwrap().committed(Dimension::InputBytes), 3);
+        assert_eq!(h.accounting().unwrap().committed(Dimension::OutputBytes), 0);
+        assert_eq!(finish(&mut scope, &mut h, &task), original);
+    }
+    #[test]
     fn original_view_survives_sibling_err_ack_then_late_bytes_and_fresh_use() {
         let (mut c, mut h, mut scope, task, work, buffer, mut fifo, address) =
             setup(OperationOptions::None);
@@ -726,4 +778,107 @@ fn malformed_views_cannot_gain_authority_and_range_and_cross_host_refusals_do_no
     let p = fresh.prepare("{ v => work.start_read_into (work.file \"a\") v }").unwrap();
     assert_eq!(fresh.execute(&mut h, &p, Some(original)).err(), Some(Refusal::Context));
     assert_eq!(h.physical(), 0);
+}
+
+#[test]
+fn each_local_io_dimension_refuses_independently_with_generous_global_limits() {
+    use std::io::Read;
+    for (dimension, exact) in [(Dimension::PhysicalJobs, 1), (Dimension::InFlightBytes, 3), (Dimension::Backings, 1), (Dimension::BackingBytes, 3), (Dimension::InputBytes, 3), (Dimension::OutputBytes, 3), (Dimension::HandoffBytes, 3), (Dimension::CopyBytes, 6), (Dimension::CopiedBytes, 6)] {
+        for ceiling in [exact, exact - 1] {
+            let mut c = Context::default();
+            let mut h = Host::with_limits(Limits::default()).unwrap();
+            h.grant_observe(true);
+            let (stream, mut peer) = UnixStream::pair().unwrap();
+            let mut untouched = stream.try_clone().unwrap();
+            h.register_stream("local", stream).unwrap();
+            h.grant_start("local", true).unwrap();
+            peer.write_all(b"abc").unwrap();
+            let mut scope = h.scope(Limits::default().with(dimension, ceiling)).unwrap();
+            let p = c.prepare("work.start_stream_read (work.stream \"local\")").unwrap();
+            let (task, _) = scope.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+            let report = finish(&mut scope, &mut h, &task);
+            if ceiling == exact {
+                let work = value(report);
+                assert!(matches!(h.outcome(&work).unwrap().outcome, Some(WorkOutcome::Read(_))));
+            } else {
+                assert!(matches!(report.end, TaskEnd::Fault { fault: Fault { reason: fipe::value::Reason::Host(message), .. }, .. } if message == format!("Budget({dimension:?})")));
+                let mut bytes = [0; 3];
+                assert_eq!(untouched.read(&mut bytes).unwrap(), 3);
+                assert_eq!(&bytes, b"abc");
+                assert_eq!(h.accounting().unwrap().used(Dimension::InputBytes), 0);
+            }
+        }
+    }
+}
+#[test]
+fn local_view_snapshot_and_delivery_reservations_do_not_borrow_global_capacity() {
+    for (dimension, exact) in [(Dimension::Backings, 1), (Dimension::BackingBytes, 5), (Dimension::Views, 1), (Dimension::CopyBytes, 5), (Dimension::CopiedBytes, 5)] {
+        for ceiling in [exact, exact - 1] {
+            let mut h = Host::with_limits(Limits::default()).unwrap();
+            let scope = h.scope(Limits::default().with(dimension, ceiling)).unwrap();
+            let buffer = scope.buffer(&h, b"abcde");
+            if matches!(dimension, Dimension::Backings | Dimension::BackingBytes) && ceiling != exact {
+                assert_eq!(buffer.err(), Some(Refusal::Budget(dimension)));
+                continue;
+            }
+            let buffer = buffer.unwrap();
+            let view = scope.register_view(&mut h, "v", &buffer, 1, 3);
+            if dimension == Dimension::Views && ceiling != exact {
+                assert_eq!(view, Err(Refusal::Budget(dimension)));
+                continue;
+            }
+            view.unwrap();
+            let snapshot = buffer.snapshot();
+            if matches!(dimension, Dimension::CopyBytes | Dimension::CopiedBytes) && ceiling != exact {
+                assert_eq!(snapshot.err(), Some(Refusal::Budget(dimension)));
+            } else { assert_eq!(&*snapshot.unwrap(), b"abcde"); }
+        }
+    }
+    let mut c = Context::default();
+    let mut h = Host::with_limits(Limits::default()).unwrap();
+    let (_owner, _, work, mut peer) = start(&mut c, &mut h);
+    peer.write_all(b"abc").unwrap(); h.drive();
+    let p = c.prepare("work.wait").unwrap();
+    let mut scope = h.scope(Limits::default().with(Dimension::DeliveryBytes, 2)).unwrap();
+    let (task, _) = scope.execute(&mut c, &mut h, &p, Some(work.clone()), OperationOptions::None).unwrap();
+    assert!(matches!(finish(&mut scope, &mut h, &task).end, TaskEnd::Fault { fault: Fault { reason: fipe::value::Reason::Host(message), .. }, .. } if message == "Budget(DeliveryBytes)"));
+    assert!(matches!(h.outcome(&work).unwrap().outcome, Some(WorkOutcome::Read(_))));
+    assert_eq!(h.accounting().unwrap().committed(Dimension::DeliveryBytes), 0);
+}
+#[test]
+fn scoped_input_rejects_nested_or_ordinary_graphs_and_fuel_fault_is_not_cancellation() {
+    let mut c = Context::default();
+    let mut h = Host::with_limits(Limits::default()).unwrap();
+    let mut scope = h.scope(Limits::default()).unwrap();
+    let p = c.prepare("{ x => x }").unwrap();
+    for input in [Value::Int(7), Value::seq(vec![Value::Int(1)]), Value::Tuple(std::rc::Rc::new(vec![Value::Tuple(std::rc::Rc::new(vec![])), Value::Unit]))] {
+        assert_eq!(scope.execute(&mut c, &mut h, &p, Some(input), OperationOptions::None).err(), Some(Refusal::Input));
+    }
+    assert_eq!(h.accounting().unwrap().live(Dimension::Tasks), 0);
+    let mut limits = Limits::default(); limits.fuel = 0;
+    let mut fuel = h.scope(limits).unwrap();
+    let p = c.prepare("7").unwrap();
+    let (task, _) = fuel.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+    assert!(matches!(finish(&mut fuel, &mut h, &task).end, TaskEnd::Fault { .. }));
+    assert_eq!(fuel.status().failures.len(), 1);
+}
+#[test]
+fn err_policy_rejects_ok_spoofed_nominal_schema_and_foreign_task_without_cancelling() {
+    let mut c = Context::default();
+    let mut h = Host::with_limits(Limits::default()).unwrap();
+    let mut scope = h.scope(Limits::default()).unwrap();
+    for source in ["Ok 7", "{ type Pretend { Err(e: String) }, Pretend.Err \"fake\" }"] {
+        let p = c.prepare(source).unwrap();
+        let (task, _) = scope.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+        finish(&mut scope, &mut h, &task);
+        assert_eq!(scope.report_err(&mut h, &task).err(), Some(Refusal::Type));
+        assert!(!scope.status().closed);
+        assert!(scope.status().failures.is_empty());
+    }
+    let mut foreign = h.scope(Limits::default()).unwrap();
+    let p = c.prepare("Err \"foreign\"").unwrap();
+    let (task, _) = foreign.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+    finish(&mut foreign, &mut h, &task);
+    assert_eq!(scope.report_err(&mut h, &task).err(), Some(Refusal::Association));
+    assert!(!scope.status().closed);
 }

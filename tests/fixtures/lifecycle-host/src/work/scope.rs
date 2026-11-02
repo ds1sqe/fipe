@@ -172,6 +172,7 @@ impl Scope {
         {
             return Err(Refusal::Context);
         }
+        if let Some(input) = &input { state.scoped_input(input)?; }
         let deadline = match options {
             OperationOptions::None => None,
             OperationOptions::After(duration) => Some(
@@ -435,6 +436,13 @@ impl Scope {
                 None => running.machine.next_stop(),
             };
             stops += 1;
+            if deadline.is_some_and(|at| Instant::now() >= at) {
+                drop(running);
+                host.state.borrow_mut().active_scope = None;
+                self.entries[i].requested = Some(Cause::Deadline);
+                self.checkpoint(i);
+                continue;
+            }
             let mut end = None;
             match stop {
                 Stop::Before(node) | Stop::After(node, _) => {

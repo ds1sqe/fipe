@@ -21,8 +21,9 @@ pub enum Dimension {
     HandoffBytes,
     DeliveryBytes,
     CopiedBytes,
+    InFlightBytes,
 }
-const N: usize = 11;
+const N: usize = 12;
 #[derive(Clone, Debug)]
 pub struct Limits {
     ceilings: [u64; N],
@@ -68,12 +69,17 @@ impl Limits {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Accounting {
     amounts: [u64; N],
+    reserved: [u64; N],
+    committed: [u64; N],
 }
 impl Accounting {
-    pub fn used(&self, dimension: Dimension) -> u64 {
-        self.amounts[dimension as usize]
-    }
+    /// Occupancy, or committed plus pending reservations for cumulative dimensions.
+    pub fn used(&self, dimension: Dimension) -> u64 { self.amounts[dimension as usize] }
+    pub fn reserved(&self, dimension: Dimension) -> u64 { self.reserved[dimension as usize] }
+    pub fn committed(&self, dimension: Dimension) -> u64 { self.committed[dimension as usize] }
+    pub fn live(&self, dimension: Dimension) -> u64 { if cumulative(dimension) { 0 } else { self.used(dimension) } }
 }
+fn cumulative(dimension: Dimension) -> bool { matches!(dimension, Dimension::InputBytes | Dimension::OutputBytes | Dimension::HandoffBytes | Dimension::DeliveryBytes | Dimension::CopiedBytes) }
 pub(crate) struct Ledger {
     pub limits: Limits,
     used: Accounting,
@@ -122,8 +128,10 @@ impl Charge {
         }
         for (i, &amount) in requested.iter().enumerate() {
             g.used.amounts[i] += amount;
+            if cumulative(DIMENSIONS[i]) { g.used.reserved[i] += amount; }
             if let Some(l) = l.as_mut() {
                 l.used.amounts[i] += amount;
+                if cumulative(DIMENSIONS[i]) { l.used.reserved[i] += amount; }
             }
         }
         Ok(Self {
@@ -133,12 +141,15 @@ impl Charge {
         })
     }
     pub fn commit(&mut self, dimension: Dimension, actual: u64) {
+        assert!(cumulative(dimension));
         let i = dimension as usize;
-        assert!(actual <= self.amounts[i]);
-        let refund = self.amounts[i] - actual;
-        self.global.lock().unwrap().used.amounts[i] -= refund;
-        if let Some(local) = &self.local {
-            local.lock().unwrap().used.amounts[i] -= refund;
+        let reserved = self.amounts[i];
+        assert!(actual <= reserved);
+        for book in std::iter::once(&self.global).chain(self.local.iter()) {
+            let mut ledger = book.lock().unwrap();
+            ledger.used.amounts[i] -= reserved - actual;
+            ledger.used.reserved[i] -= reserved;
+            ledger.used.committed[i] += actual;
         }
         self.amounts[i] = 0;
     }
@@ -166,11 +177,13 @@ impl Drop for Charge {
         let mut g = self.global.lock().unwrap();
         for (i, &n) in self.amounts.iter().enumerate() {
             g.used.amounts[i] -= n;
+            if cumulative(DIMENSIONS[i]) { g.used.reserved[i] -= n; }
         }
         if let Some(local) = &self.local {
             let mut l = local.lock().unwrap();
             for (i, &n) in self.amounts.iter().enumerate() {
                 l.used.amounts[i] -= n;
+                if cumulative(DIMENSIONS[i]) { l.used.reserved[i] -= n; }
             }
         }
     }
@@ -187,6 +200,7 @@ const DIMENSIONS: [Dimension; N] = [
     Dimension::HandoffBytes,
     Dimension::DeliveryBytes,
     Dimension::CopiedBytes,
+    Dimension::InFlightBytes,
 ];
 struct Bytes {
     data: Box<[u8]>,

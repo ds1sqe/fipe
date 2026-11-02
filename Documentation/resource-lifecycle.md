@@ -100,3 +100,14 @@ A regular-file control covers grants, aliases and borrowed ownership; it does no
 replace the blocked FIFO test. This proves neither arbitrary regular-file pending
 I/O, physical OS close errors, portable syscall numbers, RTOS scheduling, dynamic
 provider unload, nor foreign/deferred transport. Those profile gates remain open.
+
+The bounded scoped Work profile additionally supports fixed retained byte views;
+see [work completion](work-completion.md#bounded-scopes-and-retained-byte-views).
+Its `Owner::begin_read_into` internal entry uses the same File worker launch,
+restoration, setup rollback and cleanup path as public `begin_read`. The worker
+receives only an owned File and accepted Arc-backed lease. Rc Session/VM/Value
+objects stay on the owner thread. Logical cancellation/timeout never interrupts
+that syscall, frees its original byte range, or closes its File prematurely.
+Current grant revocation prevents new access while retained control/Retirement
+ownership continues physical retirement. The original public Owner/ReadJob,
+private three-byte buffer and legacy event ordering remain available unchanged.
