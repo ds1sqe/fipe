@@ -2,7 +2,7 @@
 use crate::{Owner, Ownership, ReadJob};
 use crate::buffer::{Book, Charge, Ledger, View};
 pub use crate::buffer::{Accounting, Buffer, Dimension, Limits, Snapshot};
-use std::{sync::Arc, time::{Duration, Instant}};
+use std::time::{Duration, Instant};
 mod scope;
 pub use scope::*;
 use fipe::{
@@ -101,6 +101,7 @@ struct PhysicalRead { read: NativeRead, _charge: Option<Charge> }
 #[derive(Clone)]
 pub struct WorkReport {
     pub status: Status,
+    pub native: Option<crate::Retirement>,
     pub outcome: Option<WorkOutcome>,
     physical: Option<Rc<PhysicalRead>>,
 }
@@ -196,6 +197,9 @@ impl State {
     }
     fn invalidate(&mut self) -> Vec<Status> {
         self.observers.clear();
+        for i in 0..self.works.len() {
+            if self.works[i].scope.is_some() { self.request_stop(i, Cause::ScopeExit); self.checkpoint(i); }
+        }
         let mut abandoned = Vec::new();
         for mut work in self.works.drain(..) {
             if work.status.terminal.is_none() {
@@ -482,7 +486,14 @@ impl State {
         }
         let deadline = self.active_scope.as_ref().and_then(|s| s.2);
         if deadline.is_some_and(|at| Instant::now() >= at) { return Err(Refusal::Closed); }
-        let lease = view_index.map(|i| self.views[i].view.lease()).transpose()?;
+        let lease = match view_index {
+            Some(i) => Some(self.views[i].view.lease()?),
+            None if file && self.budget.is_some() => {
+                let buffer = Buffer::new(self.budget.as_ref().unwrap(), self.active_scope.as_ref().map(|s| &s.1), &[0; 3])?;
+                Some(buffer.view(self.budget.as_ref().unwrap(), self.active_scope.as_ref().map(|s| &s.1), 0, 3)?.lease()?)
+            }
+            None => None,
+        };
         let len = view_index.map_or(3, |i| self.views[i].view.len) as u64;
         let mut charge = self.budget.as_ref().map(|global| Charge::reserve(global, self.active_scope.as_ref().map(|s| &s.1), &[(Dimension::PhysicalJobs, 1), (Dimension::InputBytes, len), (Dimension::OutputBytes, len), (Dimension::HandoffBytes, len), (Dimension::CopyBytes, len * 2), (Dimension::CopiedBytes, len * 2)])).transpose()?;
         let control = Rc::new(RefCell::new(Control { status: CancelStatus { requested: None, acknowledged: false, physical: false }, deadline, outcome: None, physical: None }));
@@ -628,7 +639,7 @@ impl Host {
         let work = &state.works[state.work(value)?];
         if !state.observe_granted { return Err(Refusal::Grant); }
         let control = work.control.borrow();
-        Ok(WorkReport { status: work.status.clone(), outcome: control.outcome.clone(), physical: control.physical.clone() })
+        Ok(WorkReport { status: work.status.clone(), native: match &state.endpoints[work.endpoint].provider { Provider::File { owner, .. } => Some(owner.retirement()), _ => None }, outcome: control.outcome.clone(), physical: control.physical.clone() })
     }
     pub fn register_file(
         &mut self,

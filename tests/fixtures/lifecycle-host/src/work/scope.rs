@@ -196,7 +196,8 @@ impl Scope {
             if self.entries[i].end.is_some() || stops >= self.limits.stops { continue; }
             let deadline = self.entries[i].deadline;
             host.state.borrow_mut().active_scope = Some((self.id, self.local.clone(), deadline));
-            let mut running = self.entries[i].running.borrow_mut();
+            let handle = self.entries[i].running.clone();
+            let mut running = handle.borrow_mut();
             if let Some(observer) = running.pending.as_ref().map(|p| Observer(p.association.clone())) {
                 if observations >= self.limits.observations || deliveries >= self.limits.deliveries { host.state.borrow_mut().active_scope = None; continue; }
                 observations += 1;
