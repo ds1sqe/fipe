@@ -153,14 +153,7 @@ impl<'a> InputRoots<'a> {
                     meter.nodes(1)?;
                     trace.insert(target,Rc::new(meanings),None,&meter)?;
                 } else if let crate::mir::Callee::Value(operand)=callee {
-                    // Only actual borrowed value provenance supplies these edges;
-                    // unknown local/call-result paths are resolved separately.
-                    let value=match (operand,origin) {
-                        (crate::mir::Operand::Capture(index),Some(Value::Function(closure)))=>closure.captures.get(*index),
-                        (crate::mir::Operand::Const(index),_)=>program.constants.get(*index),
-                        _=>None,
-                    };
-                    if let Some(value)=value {
+                    for value in borrowed_values(program,body,(block,current.statements.len()),*operand,origin,references,&meter)? {
                         let Value::Function(closure)=value else {return Err(RunError::InvalidInputReference {at:Locator {body:Some(body),block:Some(block),..Locator::default()}})};
                         let expected=crate::vm::admission::invocation_callable(&shape,&program.tables.borrow(),Rc::clone(&meter))?;
                         let prelude=Prelude::new(&program.tables.borrow());
@@ -184,6 +177,131 @@ impl<'a> InputRoots<'a> {
         Ok(trace)
     }
 
+}
+
+#[derive(PartialEq,Eq)]
+struct OperandUse {
+    block:usize,
+    before:usize,
+    operand:crate::mir::Operand,
+    fields:Vec<usize>,
+}
+
+/// Borrowed source reach only. Calls and guard-producing transformations are
+/// boundaries until their original result/guard provenance is supplied.
+fn borrowed_values<'a>(
+    program:&'a crate::mir::Program,
+    body_index:usize,
+    site:(usize,usize),
+    operand:crate::mir::Operand,
+    origin:Option<&'a Value>,
+    references:&[(usize,usize)],
+    meter:&Rc<RunMeter>,
+)->Result<Vec<&'a Value>,RunError> {
+    use crate::mir::{Operand,Rvalue,Statement,Terminator};
+    let invalid=||RunError::InvalidReference {at:Locator {body:Some(body_index),block:Some(site.0),..Locator::default()}};
+    let body=program.bodies.get(body_index).ok_or_else(invalid)?;
+    let mut pending=Vec::new();let mut visited:Vec<OperandUse>=Vec::new();let mut values=Vec::new();
+    let push=|pending:&mut Vec<OperandUse>,block,before,operand,fields:&[usize]|->Result<(),RunError> {
+        meter.nodes(1)?;meter.edges(fields.len().checked_add(1).ok_or_else(||meter.refuse(super::RunBound::Edges))?)?;
+        meter.work(u64::try_from(fields.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
+        pending.push(OperandUse {block,before,operand,fields:fields.to_vec()});Ok(())
+    };
+    push(&mut pending,site.0,site.1,operand,&[])?;
+    'walk: while let Some(mut item)=pending.pop() {
+        meter.work(1)?;
+        let mut known=false;
+        for prior in &visited {
+            meter.work(u64::try_from(item.fields.len()).map_err(|_|meter.refuse(super::RunBound::Work))?.checked_add(1).ok_or_else(||meter.refuse(super::RunBound::Work))?)?;
+            if prior==&item {known=true;break;}
+        }
+        if known {continue;}
+        meter.nodes(1)?;meter.edges(item.fields.len().checked_add(1).ok_or_else(||meter.refuse(super::RunBound::Edges))?)?;
+        meter.work(u64::try_from(item.fields.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
+        visited.push(OperandUse {block:item.block,before:item.before,operand:item.operand,fields:item.fields.clone()});
+        let block=body.blocks.get(item.block).ok_or_else(invalid)?;
+        if item.before>block.statements.len() {return Err(invalid());}
+        let mut actual=match item.operand {
+            Operand::Const(index)=>Some(program.constants.get(index).ok_or_else(invalid)?),
+            Operand::Capture(index)=>match origin {Some(Value::Function(closure))=>Some(closure.captures.get(index).ok_or_else(invalid)?),_=>None},
+            Operand::Global(_)|Operand::Hidden(_)=>None,
+            Operand::Local(local)=>{
+                if local>=body.locals.len() {return Err(invalid());}
+                let mut defined=false;
+                for index in (0..item.before).rev() {
+                    meter.work(1)?;
+                    match &block.statements[index] {
+                        Statement::Assign(target,value) if *target==local=>{
+                            defined=true;
+                            match value {
+                                Rvalue::Use(operand)=>push(&mut pending,item.block,index,*operand,&item.fields)?,
+                                Rvalue::Field(operand,field)=>{
+                                    meter.edges(1)?;item.fields.push(*field);
+                                    push(&mut pending,item.block,index,*operand,&item.fields)?;
+                                },
+                                Rvalue::Tuple(parts)|Rvalue::Array(parts)|Rvalue::Construct {fields:parts,..}=>{
+                                    if let Some(field)=item.fields.pop() {if let Some(operand)=parts.get(field) {push(&mut pending,item.block,index,*operand,&item.fields)?;}}
+                                },
+                                Rvalue::Repeat {value,length:crate::mir::Length::Fixed(length)}=>{
+                                    if let Some(field)=item.fields.pop() {
+                                        if u64::try_from(field).map_err(|_|invalid())?>=*length {continue 'walk;}
+                                        push(&mut pending,item.block,index,*value,&item.fields)?;
+                                    }
+                                },
+                                Rvalue::Pack {value,..}=>{
+                                    if item.fields.pop().is_some() {push(&mut pending,item.block,index,*value,&item.fields)?;}
+                                },
+                                // Admit/Convert/Check can change guards or values;
+                                // retaining their input Rc as output would be false.
+                                _=>(),
+                            }
+                            break;
+                        },
+                        Statement::Enter {value:Operand::Local(target),..} if *target==local=>{defined=true;break;},
+                        _=>(),
+                    }
+                }
+                let mut initial=None;
+                if !defined {
+                    // Entry values are used only after all preceding definitions
+                    // have been excluded. Argument local numbers alone prove none.
+                    if item.block==0 && local>0 {
+                        if let Some(Value::Function(closure))=origin {
+                            initial=closure.filled.get(local-1);
+                        }
+                    }
+                    for &(current,predecessor) in references {
+                        meter.work(1)?;
+                        if current!=body_index {continue;}
+                        let prior=body.blocks.get(predecessor).ok_or_else(invalid)?;
+                        let reaches=match &prior.terminator {
+                            Terminator::Goto(target)=>*target==item.block,
+                            Terminator::Call {target,..}=>*target==item.block,
+                            Terminator::Switch {cases,otherwise,..}=>{
+                                meter.work(u64::try_from(cases.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
+                                otherwise==&Some(item.block)||cases.iter().any(|(_,target)|*target==item.block)
+                            },
+                            Terminator::Test {pass,fail,..}=>*pass==item.block||*fail==item.block,
+                            Terminator::Return|Terminator::Unreachable=>false,
+                        };
+                        if reaches && !matches!(prior.terminator,Terminator::Call {dest,..} if dest==local) {
+                            push(&mut pending,predecessor,prior.statements.len(),item.operand,&item.fields)?;
+                        }
+                    }
+                }
+                initial
+            },
+        };
+        if let Some(mut value)=actual.take() {
+            while let Some(field)=item.fields.pop() {
+                meter.work(1)?;
+                let Some(next)= (match value {Value::Record(record)=>record.fields.get(field),Value::Tuple(parts)|Value::Seq(parts)=>parts.get(field),Value::Packed(packed)=>Some(packed.value()),_=>None}) else {continue 'walk;};
+                value=next;
+            }
+            meter.edges(1)?;values.push(value);
+        }
+    }
+    Ok(values)
 }
 
 /// Static Body edges share the semantic queue, rather than the physical site key.
@@ -638,6 +756,83 @@ mod tests {
                 assert!(matches!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
             }
             assert_eq!(wrapper.meanings,original);assert_eq!(Rc::strong_count(wrapper),strong);assert_eq!(machine.charged(),fuel);
+        }
+    }
+
+    #[test]
+    fn borrowed_local_sources_follow_reachable_branch_and_constructor_definitions() {
+        for (source,roots_count) in [
+            ("make = callback => { flag => { v = if flag { Just callback } else { Nothing }\nv | { Just f => f, Nothing => callback } } }\n(make (x => echo x), 7, \"s\")",1),
+            ("make = boxed callback => { _ => boxed | { Just f => f, Nothing => callback } }\ncallback = x => echo x\n(make (Just callback) callback, make Nothing callback, 7, \"s\")",2),
+        ] {
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+        let module=crate::parse::parse(crate::lex::lex(source)).unwrap();
+        let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine=Machine::new(None);let mut shapes=Vec::new();
+        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+            shapes.resize_with(program.bodies.len(),||None);
+            for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
+            Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let Outcome::Done(Ok(Value::Tuple(result)))=outcome else {panic!("genuine captured branch function")};
+        for value in result.iter().take(roots_count) {
+        let Value::Function(wrapper)=value else {panic!("branch callback")};
+        let mut callbacks=Vec::new();
+        crate::vm::admission::visit_values(value,Rc::new(RunMeter::new(RunLimits::default())),|value| {
+            if let Value::Function(closure)=value {if !Rc::ptr_eq(closure,wrapper) {callbacks.push(closure);}}
+            Ok(())
+        }).unwrap();
+        assert!(!callbacks.is_empty());
+        let program=machine.program().unwrap();let body=&program.bodies[wrapper.body];
+        let mut bodies=vec![wrapper.body];bodies.extend(callbacks.iter().map(|closure|closure.body));
+        let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(body.blocks.iter().any(|block|block.statements.iter().any(|statement|matches!(statement,crate::mir::Statement::Assign(_,crate::mir::Rvalue::Field(..))))));
+        let returns=body.blocks.iter().enumerate().filter(|(_,block)|matches!(block.terminator,crate::mir::Terminator::Return)).map(|(index,block)|(index,block.statements.len())).collect::<Vec<_>>();
+        assert!(!returns.is_empty());let fuel=machine.charged();let strong=Rc::strong_count(wrapper);
+        for site in returns {
+            let meter=Rc::new(RunMeter::new(RunLimits::default()));
+            let values=borrowed_values(program,wrapper.body,site,crate::mir::Operand::Local(0),Some(value),&references,&meter).unwrap();
+            assert!(!values.is_empty(),"Just and Nothing paths preserve actual captured callback reach");
+            assert!(values.iter().all(|value|matches!(value,Value::Function(actual) if callbacks.iter().any(|callback|Rc::ptr_eq(actual,callback)))));
+            let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+            borrowed_values(program,wrapper.body,site,crate::mir::Operand::Local(0),Some(value),&references,&Rc::new(RunMeter::new(exact))).unwrap();
+            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+                let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
+                assert!(matches!(borrowed_values(program,wrapper.body,site,crate::mir::Operand::Local(0),Some(value),&references,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            }
+        }
+        if roots_count==1 {
+            // Mechanical definition/CFG negatives, never compiled, admitted, or
+            // executed. The genuine branch discovery assertions are above.
+            use crate::mir::{Block,Operand,Rvalue,Statement,Terminator};
+            let mut graph=program.clone();let node=body.node;
+            let constant=graph.constants.iter().position(|value|matches!(value,Value::Int(7))).unwrap();
+            let capture=wrapper.captures.iter().position(|value|matches!(value,Value::Function(_))).unwrap();
+            let mut filled=wrapper.as_ref().clone();filled.filled=vec![Value::Function(Rc::clone(callbacks[0]))];
+            let filled=Value::Function(Rc::new(filled));
+            let reachable=[(wrapper.body,0),(wrapper.body,1)];
+            for boundary in 0..4 {
+                graph.bodies[wrapper.body].blocks=vec![
+                    Block {statements:vec![Statement::Assign(1,Rvalue::Use(Operand::Const(constant)))],nodes:vec![node;2],terminator:Terminator::Goto(1)},
+                    Block {statements:Vec::new(),nodes:vec![node],terminator:Terminator::Return},
+                    Block {statements:vec![Statement::Assign(1,Rvalue::Use(Operand::Capture(capture)))],nodes:vec![node;2],terminator:Terminator::Goto(1)},
+                ];
+                match boundary {
+                    0=>graph.bodies[wrapper.body].blocks[1].statements.push(Statement::Assign(1,Rvalue::Use(Operand::Const(constant)))),
+                    1=>graph.bodies[wrapper.body].blocks[1].statements.push(Statement::Enter {entry:usize::MAX,value:Operand::Local(1)}),
+                    2=>graph.bodies[wrapper.body].blocks[0].terminator=Terminator::Call {callee:crate::mir::Callee::Body(wrapper.body),args:Vec::new(),meanings:Vec::new(),dest:1,target:1},
+                    3=>graph.bodies[wrapper.body].blocks[1].statements.push(Statement::Assign(1,Rvalue::Admit {values:[Operand::Capture(capture),Operand::Const(constant)],spot:0})),
+                    _=>unreachable!(),
+                }
+                let before=graph.bodies[wrapper.body].blocks[1].statements.len();
+                let sources=borrowed_values(&graph,wrapper.body,(1,before),Operand::Local(1),Some(&filled),&reachable,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+                if boundary==0 {assert!(matches!(sources.as_slice(),[Value::Int(7)]),"last Assign replaces the initial filled source");}
+                else {assert!(sources.is_empty(),"guard/call definitions and unreachable predecessors cannot resurrect a stale filled source: {boundary}");}
+            }
+        }
+        assert_eq!(Rc::strong_count(wrapper),strong);assert_eq!(machine.charged(),fuel);
+        }
         }
     }
 
