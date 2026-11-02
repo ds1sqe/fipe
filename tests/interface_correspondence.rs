@@ -1266,3 +1266,96 @@ fn coherent_supplied_member_types_use_the_real_declaration_checker() {
         );
     }
 }
+
+#[test]
+fn public_names_require_components_before_shared_validation() {
+    use fipe::ast::{Entry, ExprKind, ImplMember, ItemKind, Limit, Member, PatternKind, TypeKind};
+    for (source, position) in [
+        ("pub f: Integer", "declaration"),
+        ("type V\nimpl V: Zero {zero: Self}", "implementation"),
+        ("pub type Probe where self.inspect: Integer", "limit"),
+        ("pub type R<T>", "parameter"),
+        ("pub type R {pub value: Integer}", "field"),
+        ("pub type R {Make(value: Integer)}", "constructor"),
+        ("pub f: Integer", "type"),
+        ("pub f: (value: Integer) -> Integer", "label"),
+        ("pub f = x => x", "expression"),
+        ("pub f = x => x", "pattern"),
+        ("use prelude.Integer as Number\npub f: Number", "alias"),
+    ] {
+        let d = host(source);
+        Interface::check(&d, &[], Limits::default()).unwrap();
+        for empty_component in [false, true] {
+            let mut changed = d.clone();
+            let module = &mut changed.modules[0].module;
+            let name = match position {
+                "expression" => module.expressions.iter_mut().find_map(|e| match &mut e.kind {
+                    ExprKind::Name(name) => Some(name), _ => None,
+                }).unwrap(),
+                "pattern" => module.patterns.iter_mut().find_map(|p| match &mut p.kind {
+                    PatternKind::Name(name) => Some(name), _ => None,
+                }).unwrap(),
+                "type" | "label" => module.types.iter_mut().find_map(|t| match &mut t.kind {
+                    TypeKind::Named {name, ..} if position == "type" => Some(name),
+                    TypeKind::Labeled {name, ..} if position == "label" => Some(name),
+                    _ => None,
+                }).unwrap(),
+                _ => module.entries.iter_mut().find_map(|e| {
+                    let Entry::Item(item) = e else {return None};
+                    match &mut item.kind {
+                        ItemKind::Declare {name, ..} if position == "declaration" => Some(name),
+                        ItemKind::Impl {members, ..} if position == "implementation" => members.iter_mut().find_map(|m| match m {
+                            ImplMember::Named {name, ..} => Some(name), _ => None,
+                        }),
+                        ItemKind::Type {limits, ..} if position == "limit" => limits.iter_mut().find_map(|l| match l {
+                            Limit::Member {name, ..} => Some(name), _ => None,
+                        }),
+                        ItemKind::Type {parameters, ..} if position == "parameter" => parameters.first_mut().map(|p| &mut p.name),
+                        ItemKind::Type {members: Some(members), ..} => members.iter_mut().find_map(|m| match m {
+                            Member::Field(field) if position == "field" => Some(&mut field.name),
+                            Member::Constructor {name, ..} if position == "constructor" => Some(name),
+                            _ => None,
+                        }),
+                        ItemKind::Use {names} if position == "alias" => names.first_mut().and_then(|n| n.alias.as_mut()),
+                        _ => None,
+                    }
+                }).unwrap(),
+            };
+            let site = name.span;
+            name.segments.clear();
+            if empty_component { name.segments.push(String::new()); }
+            assert!(matches!(Interface::check(&changed, &[], Limits::default()),
+                Err(Error::InvalidContract {module: 1, site: actual}) if actual == site), "{position} component={empty_component}");
+        }
+    }
+}
+
+#[test]
+fn name_preflight_preserves_module_indices_and_work_precedence() {
+    use fipe::ast::{Entry, ItemKind};
+    let mut d = host("pub host_value: Integer");
+    d.commands("pub command_value: Integer").unwrap();
+    let file = parse(lex("pub file_value: Integer")).unwrap();
+    Interface::check(&d, &[("helper".into(), file.clone())], Limits::default()).unwrap();
+    for index in 0..4 {
+        let mut changed = d.clone();
+        let mut files = vec![("helper".into(), file.clone())];
+        let module = match index {
+            0 => &mut changed.prelude.module,
+            1 => &mut changed.commands.as_mut().unwrap().module,
+            2 => &mut changed.modules[0].module,
+            _ => &mut files[0].1,
+        };
+        let name = module.entries.iter_mut().find_map(|e| match e {
+            Entry::Item(item) => match &mut item.kind {
+                ItemKind::Declare {name, ..} => Some(name), _ => None,
+            }, _ => None,
+        }).unwrap();
+        let site = name.span;
+        name.segments.clear();
+        assert!(matches!(Interface::check(&changed, &files, Limits::default()),
+            Err(Error::InvalidContract {module, site: actual}) if module == index && actual == site));
+        assert!(matches!(Interface::check(&changed, &files, Limits {work: 0, ..Limits::default()}),
+            Err(Error::LimitExceeded {bound: Bound::Work})));
+    }
+}

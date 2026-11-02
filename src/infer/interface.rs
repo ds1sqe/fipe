@@ -625,7 +625,10 @@ fn validate(
             + module.types.len()
             + module.entries.len(),
     )?;
-    charge_module(module, meter)?;
+    charge_module(module, meter).map_err(|error| match error {
+        Error::InvalidContract { site, .. } => invalid(index, site),
+        other => other,
+    })?;
     if !module.malformed.is_empty() || !module.errors.is_empty() {
         return Err(invalid(index, module.span));
     }
@@ -3687,9 +3690,16 @@ fn charge_metadata(
 }
 
 fn charge_name(name: &ast::Name, meter: &mut Meter) -> Result<(), Error> {
+    meter.work(1)?;
+    if name.segments.is_empty() {
+        return Err(invalid(0, name.span));
+    }
     meter.work(name.segments.len() as u64)?;
     for part in &name.segments {
         meter.work(part.len() as u64 + 1)?;
+        if part.is_empty() {
+            return Err(invalid(0, name.span));
+        }
     }
     Ok(())
 }
