@@ -226,6 +226,29 @@ pub struct Requirements {
     /// Actual checked defaults/predicates already consumed by the checker.
     checked: Vec<typed::DeclaredExpression>,
 }
+impl Drop for Requirements {
+    fn drop(&mut self) {
+        use crate::value::resource::Forest;
+        // Drain one owned subtree at a time, including quota-failure prefixes.
+        for usage in &mut self.uses {
+            drop(producer::SourceTypes(alloc::vec![core::mem::replace(&mut usage.callable, Type::Unit)]));
+            drop(producer::SourceTypes(core::mem::take(&mut usage.meanings)));
+            if let Some(receiver) = usage.receiver.take() {
+                drop(producer::SourceTypes(alloc::vec![receiver]));
+            }
+            drop(Forest(alloc::vec![core::mem::replace(&mut usage.lowered_callable, ir::Type::Unit)]));
+            drop(Forest(core::mem::take(&mut usage.lowered_meanings)));
+        }
+        for operations in &mut self.operations {
+            for record in operations {
+                producer::drain_operation(&mut record.operation);
+            }
+        }
+        for row in self.row_identities.values_mut() {
+            producer::drain_row(row);
+        }
+    }
+}
 impl Requirements {
     fn new() -> Self {
         Self {
@@ -270,114 +293,143 @@ impl Requirements {
     fn add(
         &mut self,
         usage: &ContractUse,
-        origin: Origin,
+        origin: &Origin,
         site: UseSite,
         callable: &ir::Type,
         meanings: &[ir::Type],
-    ) -> usize {
-        let source = self
-            .sources
-            .iter()
+        copier: Option<&producer::Copier>,
+    ) -> Result<usize, RunBound> {
+        if let Some(copier) = copier {
+            copier.meter.nodes(1)?;
+            copier.meter.edges(2)?;
+            copier.meter.work(u64::try_from(self.sources.len()).map_err(|_| RunBound::Work)?)?;
+        }
+        let source = self.sources.iter()
             .position(|source| Rc::ptr_eq(source, &usage.source))
             .unwrap_or_else(|| {
                 self.sources.push(Rc::clone(&usage.source));
                 self.sources.len() - 1
             });
         let result = self.uses.len();
-        self.uses.push(Use {
-            source,
-            origin,
-            site,
-            callable: usage.callable.clone(),
-            meanings: usage.meanings.clone(),
-            receiver: usage.receiver.clone(),
-            lowered_callable: callable.clone(),
-            lowered_meanings: meanings.to_vec(),
-        });
-        result
+        let copied = if let Some(copier) = copier {
+            let origin = copier.origin(origin)?;
+            let mut lowered = crate::value::resource::Forest(copier.types(meanings)?);
+            let mut callable = crate::vm::admission::copy_type(callable, Rc::clone(&copier.meter))?;
+            // Move the source roots only after every fallible IR copy succeeds.
+            let usage = copier.contract_use(usage)?;
+            Use {
+                source, origin, site,
+                callable: usage.callable,
+                meanings: usage.meanings,
+                receiver: usage.receiver,
+                lowered_callable: callable.0.pop().expect("one use callable"),
+                lowered_meanings: core::mem::take(&mut lowered.0),
+            }
+        } else {
+            Use {
+                source, origin: origin.clone(), site,
+                callable: usage.callable.clone(),
+                meanings: usage.meanings.clone(),
+                receiver: usage.receiver.clone(),
+                lowered_callable: callable.clone(),
+                lowered_meanings: meanings.to_vec(),
+            }
+        };
+        self.uses.push(copied);
+        Ok(result)
     }
     pub(crate) fn capture(
         tables: &ir::Tables,
         bodies: &[Vec<BodyRecord>],
-    ) -> Self {
-        let mut result = Self {
-            bodies: alloc::vec![Vec::new(); bodies.len()],
-            operations: alloc::vec![Vec::new(); bodies.len()],
-            checked: tables.host_checked.clone(),
-            ..Self::new()
-        };
+        meter: Option<&Rc<RunMeter>>,
+    ) -> Result<Self, RunBound> {
+        let copier = meter.map(|meter| producer::Copier { meter: Rc::clone(meter) });
+        if let Some(meter) = meter {
+            meter.nodes(1)?;
+            meter.edges(bodies.len())?;
+            meter.edges(bodies.len())?;
+            meter.edges(tables.host_checked.len())?;
+            meter.nodes(tables.host_checked.len())?;
+            for count in [bodies.len(), tables.host_checked.len(), tables.host_rows.len()] {
+                meter.work(u64::try_from(count).map_err(|_| RunBound::Work)?)?;
+            }
+        }
+        let mut result = Self::new();
+        result.bodies.resize_with(bodies.len(), Vec::new);
+        result.operations.resize_with(bodies.len(), Vec::new);
+        for checked in &tables.host_checked {
+            result.checked.push(typed::DeclaredExpression {
+                origin: match &copier {
+                    Some(copier) => copier.origin(&checked.origin)?,
+                    None => checked.origin.clone(),
+                },
+                value: checked.value,
+                resolved: Rc::clone(&checked.resolved),
+                typed: Rc::clone(&checked.typed),
+            });
+        }
         let mut indexes = BTreeMap::new();
         for (body_index, body) in bodies.iter().enumerate() {
             for record in body {
+                if let Some(meter) = meter {
+                    meter.work(u64::try_from(indexes.len()).map_err(|_| RunBound::Work)?)?;
+                    meter.nodes(1)?;
+                    meter.edges(2)?;
+                }
                 let reference = record.reference;
-                let known =
-                    *indexes.entry(reference).or_insert_with(
-                        || match reference {
-                            BodyUse::Node(index) => {
-                                let usage = &tables.host_uses[index];
-                                result.add(
-                                    &usage.usage,
-                                    usage.origin.clone(),
-                                    usage.site,
-                                    &usage.callable,
-                                    &usage.meanings,
-                                )
-                            }
-                            BodyUse::Row(index) => {
-                                let row = &tables.host_rows[index];
-                                result.add(
-                                    &row.usage,
-                                    row.usage.source.member.origin.clone(),
-                                    UseSite::Callee(
-                                        row.usage.source.member.declaration,
-                                    ),
-                                    &row.callable,
-                                    &row.meanings,
-                                )
-                            }
-                        },
-                    );
+                let known = if let Some(known) = indexes.get(&reference) {
+                    *known
+                } else {
+                    let known = match reference {
+                        BodyUse::Node(index) => {
+                            let usage = &tables.host_uses[index];
+                            result.add(&usage.usage, &usage.origin, usage.site,
+                                &usage.callable, &usage.meanings, copier.as_ref())?
+                        }
+                        BodyUse::Row(index) => {
+                            let row = &tables.host_rows[index];
+                            result.add(&row.usage, &row.usage.source.member.origin,
+                                UseSite::Callee(row.usage.source.member.declaration),
+                                &row.callable, &row.meanings, copier.as_ref())?
+                        }
+                    };
+                    indexes.insert(reference, known);
+                    known
+                };
+                if let Some(meter) = meter {
+                    meter.work(u64::try_from(result.bodies[body_index].len()).map_err(|_| RunBound::Work)?)?;
+                }
+                let operation = match &copier {
+                    Some(copier) => copier.operation(&record.operation)?,
+                    None => record.operation.clone(),
+                };
                 if !result.bodies[body_index].contains(&known) {
                     result.bodies[body_index].push(known);
                 }
-                result.operations[body_index].push(BodyOperation {
-                    usage: known,
-                    operation: record.operation.clone(),
-                });
+                result.operations[body_index].push(BodyOperation { usage: known, operation });
             }
         }
         for (index, row) in tables.host_rows.iter().enumerate() {
-            if !indexes.contains_key(&BodyUse::Row(index)) {
-                continue;
+            if let Some(meter) = meter {
+                meter.work(u64::try_from(indexes.len()).map_err(|_| RunBound::Work)?)?;
             }
-            if tables
-                .dispatch
-                .get(row.dispatch)
-                .is_none_or(|dispatch| row.row >= dispatch.rows.len())
-            {
-                continue;
+            let Some(&usage) = indexes.get(&BodyUse::Row(index)) else { continue; };
+            let Some(identity) = tables.dispatch.get(row.dispatch).and_then(|dispatch| dispatch.rows.get(row.row)) else { continue; };
+            if let Some(meter) = meter {
+                meter.nodes(1)?;
+                meter.edges(2)?;
+                meter.work(u64::try_from(result.row_identities.len()).map_err(|_| RunBound::Work)?)?;
             }
-            let usage =
-                *indexes.entry(BodyUse::Row(index)).or_insert_with(|| {
-                    result.add(
-                        &row.usage,
-                        row.usage.source.member.origin.clone(),
-                        UseSite::Callee(row.usage.source.member.declaration),
-                        &row.callable,
-                        &row.meanings,
-                    )
-                });
-            result.row_identities.insert(
-                (row.dispatch, row.row),
-                tables.dispatch[row.dispatch].rows[row.row].clone(),
-            );
-            result.rows.push(Row {
-                dispatch: row.dispatch,
-                row: row.row,
-                usage,
-            });
+            let identity = match &copier {
+                Some(copier) => copier.row(identity)?,
+                None => identity.clone(),
+            };
+            if let Some(mut replaced) = result.row_identities.insert((row.dispatch, row.row), identity) {
+                producer::drain_row(&mut replaced);
+            }
+            result.rows.push(Row { dispatch: row.dispatch, row: row.row, usage });
         }
-        result
+        Ok(result)
     }
     pub(crate) fn joined(
         kept: Option<&Self>,

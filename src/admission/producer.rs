@@ -26,13 +26,29 @@ pub(crate) struct Copier {
     pub(crate) meter: Rc<RunMeter>,
 }
 impl Copier {
+    pub(crate) fn operation(&self, operation: &super::Operation) -> Result<super::Operation, RunBound> {
+        let super::Operation::SelectedRow { block, dispatch, row, receiver, bindings } = operation else {
+            return Ok(operation.clone());
+        };
+        self.meter.edges(bindings.len())?;
+        let mut types = crate::vm::admission::copy_type(receiver, Rc::clone(&self.meter))?;
+        for (_, ty) in bindings {
+            types.0.push(self.ty(ty)?);
+        }
+        let receiver = types.0.remove(0);
+        Ok(super::Operation::SelectedRow {
+            block: *block, dispatch: *dispatch, row: *row, receiver,
+            bindings: bindings.iter().map(|(index, _)| *index)
+                .zip(core::mem::take(&mut types.0)).collect(),
+        })
+    }
     pub(crate) fn ty(&self, ty: &ir::Type) -> Result<ir::Type, RunBound> {
         Ok(crate::vm::admission::copy_type(ty, Rc::clone(&self.meter))?
             .0
             .pop()
             .expect("one copied type"))
     }
-    fn types(&self, types: &[ir::Type]) -> Result<Vec<ir::Type>, RunBound> {
+    pub(crate) fn types(&self, types: &[ir::Type]) -> Result<Vec<ir::Type>, RunBound> {
         self.meter.edges(types.len())?;
         let mut copied = Forest::default();
         for ty in types {
@@ -561,7 +577,7 @@ impl Drop for Patterns {
 }
 
 #[derive(Default)]
-struct SourceTypes(Vec<crate::types::Type>);
+pub(crate) struct SourceTypes(pub(crate) Vec<crate::types::Type>);
 impl Drop for SourceTypes {
     fn drop(&mut self) {
         use crate::types::Type as T;
@@ -591,7 +607,7 @@ impl Drop for SourceTypes {
     }
 }
 impl Copier {
-    fn origin(
+    pub(crate) fn origin(
         &self,
         origin: &crate::resolve::Origin,
     ) -> Result<crate::resolve::Origin, RunBound> {
@@ -831,7 +847,7 @@ impl Copier {
             kind,
         })
     }
-    fn contract_use(
+    pub(crate) fn contract_use(
         &self,
         usage: &super::ContractUse,
     ) -> Result<super::ContractUse, RunBound> {
@@ -1275,7 +1291,7 @@ fn drain_usage(usage: &mut super::ContractUse, types: &mut SourceTypes) {
     types.0.append(&mut usage.meanings);
     types.0.extend(usage.receiver.take());
 }
-fn drain_implementation(target: ir::Implementation, types: &mut Forest) {
+pub(crate) fn drain_implementation(target: ir::Implementation, types: &mut Forest) {
     match target {
         ir::Implementation::Definition { meanings, .. } => {
             types.0.extend(meanings)
@@ -1283,6 +1299,23 @@ fn drain_implementation(target: ir::Implementation, types: &mut Forest) {
         ir::Implementation::Derived { ty, .. } => types.0.push(ty),
         ir::Implementation::Field(_) | ir::Implementation::Declared(_) => {}
     }
+}
+pub(crate) fn drain_operation(operation: &mut super::Operation) {
+    if let super::Operation::SelectedRow { receiver, bindings, .. } = operation {
+        drop(Forest(alloc::vec![core::mem::replace(receiver, ir::Type::Unit)]));
+        for (_, ty) in bindings.drain(..) {
+            drop(Forest(alloc::vec![ty]));
+        }
+    }
+}
+pub(crate) fn drain_row(row: &mut ir::DispatchRow) {
+    drop(Forest(alloc::vec![core::mem::replace(&mut row.ty, ir::Type::Unit)]));
+    drop(Forest(alloc::vec![core::mem::replace(&mut row.receiver, ir::Type::Unit)]));
+    if let Some(argument) = row.argument.take() {
+        drop(Forest(alloc::vec![argument]));
+    }
+    let mut types = Forest::default();
+    drain_implementation(core::mem::replace(&mut row.target, ir::Implementation::Field(0)), &mut types);
 }
 fn drain_kind(kind: ir::Kind, types: &mut Forest, predicates: &mut Predicates) {
     use ir::Kind as K;
@@ -2497,6 +2530,77 @@ impl CompileContext {
     }
     pub(crate) fn failed(&self, error: super::PrepareError) {
         self.remember(error);
+    }
+}
+
+#[cfg(test)]
+mod capture_quota_tests {
+    use super::*;
+    use crate::{admission::{Charges, RunLimits}, embed::Outcome};
+
+    #[test]
+    fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub type Probe where self.inspect: Integer\npub type resource Rd<T>\npub open: Rd<Integer>\nimpl Rd<a>: Probe { inspect: (self: Self) -> Integer }").unwrap();
+        let module = crate::parse::parse(crate::lex::lex("g: host.Probe -> Integer = x => x.inspect\ng host.open")).unwrap();
+        let unit = check::check(&module, &declarations, &[], check::Options::default()).unwrap();
+        let ordinary = crate::compile::compile(&unit);
+        let before = alloc::format!("{:?}", unit.tables.borrow().host_uses);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let checked = crate::compile::admission::compile(&unit, Rc::clone(&meter)).unwrap();
+        let expected = alloc::format!("{:?}", ordinary.host_contracts);
+        assert_eq!(alloc::format!("{:?}", checked.program.host_contracts), expected);
+        assert!(!checked.program.host_contracts.as_ref().unwrap().rows().is_empty());
+        let Charges { nodes, edges, members, work } = meter.charges();
+        let exact = RunLimits { nodes, edges, members, work };
+        assert!(crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(exact))).is_ok());
+        for (limits, bound) in [
+            (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
+            (RunLimits { nodes: nodes - 1, ..exact }, RunBound::Nodes),
+            (RunLimits { edges: 0, ..exact }, RunBound::Edges),
+            (RunLimits { edges: edges - 1, ..exact }, RunBound::Edges),
+            (RunLimits { work: 0, ..exact }, RunBound::Work),
+            (RunLimits { work: work - 1, ..exact }, RunBound::Work),
+        ] {
+            assert!(matches!(crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound));
+            assert_eq!(alloc::format!("{:?}", unit.tables.borrow().host_uses), before);
+        }
+        let healthy = crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert_eq!(alloc::format!("{:?}", healthy.program.host_contracts), expected);
+    }
+
+    #[test]
+    fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
+        let mut declarations = crate::decl::Declarations::new();
+        let mut host = String::new();
+        let mut source = String::from("(");
+        for n in 0..32 {
+            host.push_str(&alloc::format!("pub type resource Rd{n}<T>\npub first{n}: Rd{n}<()>\nimpl Rd{n}<a>: Show {{ show: (self: Self) -> String }}\n"));
+            source.push_str(&alloc::format!("show [host.first{n}],"));
+        }
+        source.push(')');
+        declarations.module("host", &host).unwrap();
+        let mut session = Session::new(declarations);
+        let Outcome::Done(first) = session.line(&source) else { panic!("source request") };
+        assert!(first.diagnostics.is_empty(), "{:?}", first.diagnostics);
+        let Outcome::Done(pure) = session.line("42") else { panic!("source request") };
+        assert!(pure.diagnostics.is_empty());
+        let tables = pure.unit.as_ref().unwrap().tables();
+        let rows = tables.host_rows.len();
+        assert!(rows >= 32, "genuine source must retain unused rows");
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let empty = super::super::Requirements::capture(&tables, &[], Some(&meter)).unwrap();
+        assert!(empty.sources().is_empty() && empty.rows().is_empty());
+        let work = meter.charges().work;
+        assert!(work >= rows as u64);
+        for limit in [0, work - 1] {
+            let meter = Rc::new(RunMeter::new(RunLimits { work: limit, ..RunLimits::default() }));
+            assert!(matches!(super::super::Requirements::capture(&tables, &[], Some(&meter)), Err(RunBound::Work)));
+            assert_eq!(tables.host_rows.len(), rows);
+        }
+        let meter = Rc::new(RunMeter::new(RunLimits { work, ..RunLimits::default() }));
+        let healthy = super::super::Requirements::capture(&tables, &[], Some(&meter)).unwrap();
+        assert!(healthy.sources().is_empty() && healthy.rows().is_empty());
     }
 }
 

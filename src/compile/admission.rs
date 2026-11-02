@@ -630,16 +630,6 @@ pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
 }
 pub(super) fn drain_records(records: &mut [crate::admission::BodyRecord]) {
     for record in records {
-        if let crate::admission::Operation::SelectedRow {
-            receiver,
-            bindings,
-            ..
-        } = &mut record.operation
-        {
-            drain_type(receiver);
-            for (_, mut ty) in bindings.drain(..) {
-                drain_type(&mut ty);
-            }
-        }
+        crate::admission::producer::drain_operation(&mut record.operation);
     }
 }

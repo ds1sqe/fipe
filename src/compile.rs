@@ -384,7 +384,8 @@ impl<'a> Lowering<'a> {
                     crate::admission::Requirements::capture(
                         self.tables,
                         &self.host_bodies,
-                    ),
+                        self.admission_meter.as_ref(),
+                    )?,
                 )),
                 tables: Rc::clone(&unit.tables),
                 bodies: core::mem::take(&mut self.bodies),
