@@ -250,7 +250,6 @@ struct Lowering<'a> {
     host_bodies: Vec<Vec<crate::admission::BodyRecord>>,
     admission_shapes: Option<Vec<Option<admission::BodyShape>>>,
     admission_meter: Option<Rc<crate::admission::RunMeter>>,
-    admission_error: Option<crate::admission::RunBound>,
     constants: Vec<Value>,
     receiver_adapters: Vec<mir::ReceiverAdapter>,
     receiver_contexts: Vec<Option<mir::ReceiverContext>>,
@@ -281,7 +280,6 @@ impl<'a> Lowering<'a> {
             host_bodies: Vec::new(),
             admission_shapes: None,
             admission_meter: None,
-            admission_error: None,
             constants: Vec::new(),
             receiver_adapters: Vec::new(),
             receiver_contexts: Vec::new(),
@@ -610,7 +608,7 @@ impl Lowering<'_> {
         let node = lines.last().copied().unwrap_or(0);
         let result = lines
             .last()
-            .map_or(ir::Type::Unit, |last| self.copied_type(&self.tables.nodes[*last].ty)?);
+            .map(|last| self.copied_type(&self.tables.nodes[*last].ty)).transpose()?.unwrap_or(ir::Type::Unit);
         let mut builder =
             Builder::new(self, node, result, Vec::new(), Vec::new())?;
         builder.sequence(node, lines, Some(0))?;
@@ -628,7 +626,7 @@ impl Lowering<'_> {
         let node = lines.last().copied().unwrap_or(0);
         let result = lines
             .last()
-            .map_or(ir::Type::Unit, |last| self.copied_type(&self.tables.nodes[*last].ty)?);
+            .map(|last| self.copied_type(&self.tables.nodes[*last].ty)).transpose()?.unwrap_or(ir::Type::Unit);
         let mut builder =
             Builder::new(self, node, result, Vec::new(), Vec::new())?;
         builder.main_lines(node, lines, Some(0))?;

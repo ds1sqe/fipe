@@ -467,22 +467,7 @@ impl<'l, 'a> Builder<'l, 'a> {
     /// block head; pushed as a new body or into a reserved index.
     pub(super) fn finish(self, reserved: Option<usize>) -> super::Lowered<usize> {
         Ok({
-        let shape = if self.lowering.admission_error.is_none() {
-            self.lowering
-                .admission_meter
-                .as_ref()
-                .map(|meter| super::admission::BodyShape::capture(&self, meter))
-        } else {
-            None
-        };
-        let mut shape = match shape {
-            Some(Ok(shape)) => Some(shape),
-            Some(Err(bound)) => {
-                self.lowering.admission_error = Some(bound);
-                None
-            }
-            None => None,
-        };
+        let mut shape = self.lowering.admission_meter.as_ref().map(|meter| super::admission::BodyShape::capture(&self, meter)).transpose()?;
         let Self {
             lowering,
             node,
@@ -499,9 +484,12 @@ impl<'l, 'a> Builder<'l, 'a> {
         if let Some(shape) = &mut shape {
             shape.calls = call_parameters;
         }
+        lowering.charge(1, blocks.len(), u64::try_from(blocks.len()).unwrap_or(u64::MAX))?;
         let blocks = blocks
             .into_iter()
-            .map(|open| {
+            .map(|open| -> super::Lowered<mir::Block> {
+                let edges = open.statements.len().checked_add(open.nodes.len()).and_then(|n| n.checked_add(3)).ok_or(crate::admission::RunBound::Edges)?;
+                lowering.charge(1, edges, u64::try_from(edges).unwrap_or(u64::MAX))?;
                 let (terminator, last) =
                     open.terminator.expect("every block is terminated");
                 let mut statements =
@@ -514,13 +502,13 @@ impl<'l, 'a> Builder<'l, 'a> {
                 statements.extend(open.statements);
                 nodes.extend(open.nodes);
                 nodes.push(last);
-                mir::Block {
+                Ok(mir::Block {
                     statements,
                     terminator,
                     nodes,
-                }
+                })
             })
-            .collect();
+            .collect::<super::Lowered<Vec<_>>>()?;
         let body = mir::Body {
             node,
             arity,

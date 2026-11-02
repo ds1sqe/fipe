@@ -249,7 +249,7 @@ impl Builder<'_, '_> {
                 return Ok(self.convert(conversion, *value, dest)?);
             }
         };
-        self.record_actual_call(&callee, &arguments.args, source);
+        self.record_actual_call(&callee, &arguments.args, source)?;
         self.record_contract_call(node, &callee)?;
         let target = self.open(node)?;
         self.terminate(
@@ -378,17 +378,14 @@ impl Builder<'_, '_> {
             // The actual Site, including synthetic operators and applied inner
             // calls, owns the supplied formal types and residual result.
             let (_, result) = self.lowering.signature(ty, site.open.len())?;
-            *signature = crate::value::resource::Forest(alloc::vec![slots
-                .iter()
-                .rev()
-                .fold(result, |result, slot| {
-                    ir::Type::Function {
-                        parameter: alloc::boxed::Box::new(
-                            self.lowering.copied_type(&self.tables().slots[*slot].ty)?,
-                        ),
-                        result: alloc::boxed::Box::new(result),
-                    }
-                })]);
+            let mut callable = crate::value::resource::Forest(alloc::vec![result]);
+            for slot in slots.iter().rev() {
+                self.lowering.charge(1, 2, 1)?;
+                let parameter = self.lowering.copied_type(&self.tables().slots[*slot].ty)?;
+                let result = callable.0.pop().expect("residual callable");
+                callable.0.push(ir::Type::Function { parameter: alloc::boxed::Box::new(parameter), result: alloc::boxed::Box::new(result) });
+            }
+            *signature = callable;
         }
         if let Target::Value(value) = target {
             let private =
@@ -402,8 +399,8 @@ impl Builder<'_, '_> {
         let local = |spot: usize| locals[spot].expect("a filled spot");
         let receiver_spot = site.receiver_spot(&target);
         let argument = argument_spot(slots.len(), receiver_spot).map(|spot| {
-            self.lowering.fixed(&self.tables().slots[slots[spot]].ty)?
-        });
+            self.lowering.fixed(&self.tables().slots[slots[spot]].ty)
+        }).transpose()?;
         // A value callee already owns its raw arity. Supplying a complete
         // prefix must enter those arguments now, even when its result is partial.
         let prefix = slots.len() - open.len();

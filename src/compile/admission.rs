@@ -144,9 +144,6 @@ pub(super) fn finish(
     program: mir::Program,
     lowering: &mut Lowering<'_>,
 ) -> Result<Compiled, RunBound> {
-    if let Some(bound) = lowering.admission_error {
-        return Err(bound);
-    }
     let mut shapes = Vec::new();
     if let Some(recorded) = lowering.admission_shapes.take() {
         let meter = lowering
@@ -227,31 +224,23 @@ impl super::builder::Builder<'_, '_> {
         callee: &mir::Callee,
         args: &[mir::Operand],
         source: Option<usize>,
-    ) {
+    ) -> super::Lowered<()> {
         if !matches!(callee, mir::Callee::Native(_) | mir::Callee::Host(_)) {
-            return;
+            return Ok(());
         }
         let Some(meter) = self.lowering.admission_meter.as_ref().map(Rc::clone)
         else {
-            return;
+            return Ok(());
         };
-        if self.lowering.admission_error.is_some() {
-            return;
-        }
-        if let Err(bound) = meter
-            .work(u64::try_from(self.call_parameters.len()).unwrap_or(u64::MAX))
-        {
-            self.lowering.admission_error = Some(bound);
-            return;
-        }
+        meter.work(u64::try_from(self.call_parameters.len()).unwrap_or(u64::MAX))?;
         if self
             .call_parameters
             .iter()
             .any(|(block, _)| *block == self.current)
         {
-            return;
+            return Ok(());
         }
-        let copied = (|| {
+        let parameters = {
             meter.nodes(1)?;
             meter.edges(args.len().checked_add(1).ok_or(RunBound::Edges)?)?;
             let mut parameters = Forest::default();
@@ -282,14 +271,10 @@ impl super::builder::Builder<'_, '_> {
                     crate::vm::admission::copy_type(ty, Rc::clone(&meter))?;
                 parameters.0.append(&mut copied.0);
             }
-            Ok::<_, RunBound>(parameters)
-        })();
-        match copied {
-            Ok(parameters) => {
-                self.call_parameters.push((self.current, parameters))
-            }
-            Err(bound) => self.lowering.admission_error = Some(bound),
-        }
+            parameters
+        };
+        self.call_parameters.push((self.current, parameters));
+        Ok(())
     }
 }
 

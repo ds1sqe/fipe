@@ -169,7 +169,7 @@ impl Builder<'_, '_> {
         let ty = &tables.nodes[node].ty;
         // Binding supplies only the receiver; the adapter's actual body
         // arity decides whether this is a value or a partial function.
-        let target = || Target::Dispatch {
+        let target = Target::Dispatch {
             member,
             receiver: ir::Receiver::Value(value),
             signature: crate::value::resource::Forest(alloc::vec![
@@ -187,7 +187,7 @@ impl Builder<'_, '_> {
             receiver: Some(receiver),
             argument: None,
         };
-        self.apply(target(), arguments, dest, node)?
+        self.apply(target, arguments, dest, node)?
 
         })
     }
