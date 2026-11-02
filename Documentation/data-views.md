@@ -1,0 +1,71 @@
+# Checked record views and synchronized mutation
+
+The optional lifecycle Host fixture supplies `app.data`; it is not a Core service or
+an RTOS port. Register a provider-issued native `Attachment` with `Host::register_data`.
+Each original `work::Context` imports that module as `data`. Its pending Machine call
+supplies the original Record, Field or Schema witness. Names and metadata grant no access.
+
+```fipe
+data.fetch_add (data.record "shared") 1
+```
+
+`record` selects an active native binding. `field record "counter"` (or `"tag"`) creates
+a strict Field; `read` and `write` use it. `schema` creates an immutable schema resource;
+`read_schema schema "counter"` reads the current row under that still-valid schema.
+`Host::data_schema` returns descriptive metadata, including original source/Site,
+source/binding/schema/data revisions, names, offsets, format and physical feature order.
+
+The provider owns exactly sixteen encoded bytes: two signed little-endian i64 fields.
+The record has shape `[2]`, stride8, Host device and alignment1. A Field has logical
+shape `[1]`, extent8, at offset0 or8. Safe byte conversion supplies values; no aligned
+i64 pointer is exposed. Counter/tag reorder physically moves their bytes and changes
+schema+data revisions atomically. Unsupported shape, stride, width, extent, dtype,
+device, alignment, field or null/conversion form refuses before access.
+
+A successful write, even of the same value, stales every captured Field. Reads leave
+data revision unchanged. A data-only change preserves schema validity for current-row
+`read_schema`; metadata never asserts that an earlier row value is unchanged. Reorder
+stales old Field and Schema resources. Native source replacement changes source+data
+and stales both; the live Record continues resolving the semantic counter. Local binding
+replacement or Context reset invalidates old Record resources too. Reset keeps native
+registrations/grants and cumulative budgets, after all epochs are preflighted.
+
+Schema, read, write and atomic permissions are independent current attachment grants.
+Field creation requires schema and captures available read/write modes. Later rights
+cannot upgrade that Field; current revocation denies use. Regrant permits only an
+originally captured mode with still-current revisions. Schema inspection returns no
+row values and requires schema permission; `read_schema` additionally requires read.
+Retired controls cannot reauthorize replacement bindings.
+
+`get`/`set` serialize individual Mut operations. Separate get/add/set can lose updates.
+Atomic `load`/`store` additionally require atomic permission; `fetch_add` requires read,
+write and atomic, returns the old value and publishes a checked sum in one mutex guard.
+Exact Fipe Integer inputs must fit i64; overflow/underflow leaves bytes, revisions and
+success counters unchanged. No lock-free or hard OS-latency guarantee is made.
+
+A strict Field operation admits one exclusive retained permit before native byte use,
+then releases the local table borrow and mutex before test coordination or reply.
+Competing row access/reorder/replacement returns Busy during that interval. Close and
+revoke deny future admission; one already accepted bounded permit completes. A poisoned
+record returns Failed. Native registrations, Field entries and accepted permits can all
+retain storage until disposal. No callback or channel wait runs under the data lock.
+
+Each provider freezes independent native ceilings: Backings1, BackingBytes16, Views44,
+CopyBytes1024 and cumulative CopiedBytes1024. Other native-job/I/O dimensions are zero.
+Host tables have hard4 bindings/Fields/Schemas and per-provider tightening limits.
+Attachments admit at most11 over the provider lifetime; observation payloads at most4,
+with per-payload ceiling256. Payload charge is actual `size_of::<SchemaPayload>()`,
+shared through final observation owner. It includes inline padding/static-name slots;
+Arc headers, controls, allocator overhead, source text and general Core heap are excluded.
+Scalar replies do not invent eight-byte I/O charges. Cumulative copies never reset.
+Metadata and weak grant controls retain no provider backing or reacquisition authority.
+
+The qualification harness starts exactly ten OS owner threads. Each constructs its own
+Context, Session, Host and checked Program, then makes1000 actual checked fetch-add calls:
+counter10000/tag7. Concurrent physical reorder preserves that result. A separate enforced
+read-all/set-all interleaving of real checked get/set calls ends at1000. No Rc VM values
+cross threads; only native attachments and channel/report values do. Before any spawn,
+an owner guard records each handle; spawn/prepare/provider/panic/missing-read/parent
+failures abort, wake and join every started worker. A timeout requests rescue and never
+stands for physical completion. General Fipe graph transfer, universal facts and actual
+application/RTOS qualification remain separate plan requirements.

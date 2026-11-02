@@ -192,3 +192,17 @@ counters. This is not a whole-process heap or CPU bound. The Linux x86_64 native
 qualification observes the exact worker PID/fd/original buffer address and length
 in the actual blocked syscall before and after acknowledgment, then supplies
 external peer progress and compares original bytes after join.
+
+## Native record workers
+
+The optional [data-view profile](data-views.md) adds `app.data` to the same original
+Context/Running route. Its fixed sixteen-byte record has strict versioned Field views,
+schema-only observations and independent current permissions. Mut get/set operations
+serialize separately; Atomic fetch-add performs one checked read-modify-write and returns
+the old integer. Accepted Field permits retain original storage until bounded use ends.
+
+The ten-worker qualification is distinct from the File-read worker above: each actual
+OS thread constructs its own local checked VM and makes1000 Fipe calls through an issued
+native attachment. Shared Rc Machines/Sessions/Values never cross threads. The synchronized
+result is10000; deterministic checked get/set interleaving yields1000. Failure rescue owns,
+wakes and joins every started thread before native storage can be released.
