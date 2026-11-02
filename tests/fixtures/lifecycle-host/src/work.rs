@@ -329,6 +329,7 @@ impl State {
                 self.endpoints[work.endpoint].provider,
                 Provider::File { .. }
             ) && work.status.physical;
+            work.control.borrow_mut().status.physical = work.status.physical;
             abandoned.push(work.status);
         }
         // Returned WouldBlock holds no kernel access. Dropping its job stops future attempts.
