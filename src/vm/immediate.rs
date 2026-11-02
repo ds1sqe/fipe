@@ -24,106 +24,103 @@ pub(super) const fn is_float(value: &Value) -> bool {
 #[allow(clippy::too_many_lines)]
 pub(super) fn immediate(
     native: Native,
-    mut args: Vec<Value>,
+    args: Vec<Value>,
     ctx: &Ctx<'_>,
 ) -> Result<Step, Reason> {
     let prelude = ctx.prelude;
-    let mut arg =
-        |index: usize| core::mem::replace(&mut args[index], Value::Unit);
+    let mut args = crate::value::resource::Values(args);
     let done = |value: Value| Ok(Step::Done(value));
     match native {
         Native::Add | Native::Sub | Native::Mul | Native::Div | Native::Rem => {
             // `other: Self -> (self: Self)`: the receiver is spot 1.
-            let (other, this) = (arg(0), arg(1));
-            let value = if is_float(&this) {
+            let (other, this) = (&args.0[0], &args.0[1]);
+            arithmetic(native, this, other, ctx)?;
+            let value = if is_float(this) {
                 match native {
-                    Native::Add => float::add(&this, &other)?,
-                    Native::Sub => float::sub(&this, &other)?,
-                    Native::Mul => float::mul(&this, &other)?,
-                    Native::Div => float::div(&this, &other)?,
-                    _ => float::rem(&this, &other)?,
+                    Native::Add => float::add(this, other)?,
+                    Native::Sub => float::sub(this, other)?,
+                    Native::Mul => float::mul(this, other)?,
+                    Native::Div => float::div(this, other)?,
+                    _ => float::rem(this, other)?,
                 }
             } else {
                 match native {
-                    Native::Add => arith::add(&this, &other),
-                    Native::Sub => arith::sub(&this, &other),
-                    Native::Mul => arith::mul(&this, &other),
-                    Native::Div => arith::div(&this, &other)?,
-                    _ => arith::rem(&this, &other)?,
+                    Native::Add => arith::add(this, other),
+                    Native::Sub => arith::sub(this, other),
+                    Native::Mul => arith::mul(this, other),
+                    Native::Div => arith::div(this, other)?,
+                    _ => arith::rem(this, other)?,
                 }
             };
             done(value)
         }
         Native::Eq | Native::Cmp => {
-            let (other, this) = (arg(0), arg(1));
-            if super::step::leaf(&this) && super::step::leaf(&other) {
+            let (other, this) = (&args.0[0], &args.0[1]);
+            if super::step::leaf(this) && super::step::leaf(other) {
+                if ctx.work.is_bounded() {
+                    let (nodes, edges, work) = match (this, other) {
+                        (Value::Text(a), Value::Text(b)) => (2, 1, a.len().min(b.len())),
+                        (Value::Int(_) | Value::Big(_), Value::Int(_) | Value::Big(_)) => {
+                            let limbs = sum(ctx, limbs(this), limbs(other))?;
+                            // Cmp clones both Signed magnitudes; structural Eq owns its pair stack.
+                            (4, sum(ctx, limbs, 1)?, product(ctx, limbs, 3)?)
+                        }
+                        _ => (2, 1, 1),
+                    };
+                    reserve(ctx, nodes, edges, work)?;
+                }
                 return done(if native == Native::Eq {
-                    prelude.bool(structural::eq(&this, &other))
+                    prelude.bool(structural::eq(this, other))
                 } else {
-                    prelude.ordering(structural::cmp(&this, &other))
+                    prelude.ordering(structural::cmp(this, other))
                 });
             }
-            let walk = if native == Native::Eq {
-                Walk::eq(this, other)
-            } else {
-                Walk::cmp(this, other)
-            };
-            Ok(Step::Start(Pending::Walk(
-                walk.with_type(ctx.parameter(1)?),
-            )))
+            let ty = ctx.parameter(1)?;
+            reserve(ctx, 1, 1, 1)?;
+            let (other, this) = (args.take(0), args.take(1));
+            let walk = if native == Native::Eq { Walk::eq(this, other) } else { Walk::cmp(this, other) };
+            Ok(Step::Start(Pending::Walk(walk.with_type(ty))))
         }
         Native::Show => {
-            let value = arg(0);
-            if super::step::leaf(&value) {
+            if super::step::leaf(&args.0[0]) {
                 ctx.work.nodes(1)?;
-                return done(Value::Text(Rc::new(
-                    ctx.work.render(&value, ctx.tables)?,
-                )));
+                return done(Value::Text(Rc::new(ctx.work.render(&args.0[0], ctx.tables)?)));
             }
-            Ok(Step::Start(Pending::Walk(
-                Walk::show(value).with_type(ctx.parameter(0)?),
-            )))
+            let ty = ctx.parameter(0)?;
+            reserve(ctx, 1, 1, 1)?;
+            Ok(Step::Start(Pending::Walk(Walk::show(args.take(0)).with_type(ty))))
         }
         Native::Len => {
-            let value = arg(0);
-            match &value {
-                Value::Text(_) => done(text::len(&value)),
-                Value::Seq(parts) => {
-                    done(Value::Int(i64::try_from(parts.len()).expect("fits")))
+            let value = &args.0[0];
+            match value {
+                Value::Text(text) => {
+                    reserve(ctx, 0, 0, text.len())?;
+                    done(text::len(value))
                 }
-                // Any other value's meaning claims `Len` by a program's
-                // member.
+                Value::Seq(parts) => done(Value::Int(i64::try_from(parts.len()).expect("fits"))),
                 _ => Ok(Pending::started(super::pending::member_call(
-                    ctx,
-                    ctx.natives.members.len,
-                    &value,
-                    Vec::new(),
+                    ctx, ctx.natives.members.len, value, Vec::new(),
                     ctx.shape.and_then(|shape| shape.parameters().first()),
                 ))),
             }
         }
-        Native::Not => done(prelude.bool(!prelude.is_true(&arg(0)))),
+        Native::Not => {
+            reserve(ctx, 1, 0, 1)?;
+            done(prelude.bool(!prelude.is_true(&args.0[0])))
+        }
         Native::Concat => {
-            let (other, this) = (arg(0), arg(1));
-            done(match (&this, &other) {
+            let (other, this) = (&args.0[0], &args.0[1]);
+            done(match (this, other) {
                 (Value::Text(a), Value::Text(b)) => {
-                    let length =
-                        a.len().checked_add(b.len()).ok_or(Reason::Budget)?;
-                    ctx.work.nodes(1)?;
-                    ctx.work.edges(length)?;
-                    ctx.work.proof(
-                        u64::try_from(length).map_err(|_| Reason::Budget)?,
-                    )?;
-                    text::concat(&this, &other)
+                    if ctx.work.is_bounded() {
+                        let length = sum(ctx, a.len(), b.len())?;
+                        reserve(ctx, 1, length, length)?;
+                    }
+                    text::concat(this, other)
                 }
                 (Value::Seq(a), Value::Seq(b)) => {
-                    let length =
-                        a.len().checked_add(b.len()).ok_or(Reason::Budget)?;
-                    ctx.work.nodes(1)?;
-                    ctx.work.edges(length)?;
-                    ctx.work.proof(
-                        u64::try_from(length).map_err(|_| Reason::Budget)?,
-                    )?;
+                    let length = sum(ctx, a.len(), b.len())?;
+                    reserve(ctx, 1, length, length)?;
                     let mut joined = Vec::with_capacity(length);
                     joined.extend(a.iter().cloned());
                     joined.extend(b.iter().cloned());
@@ -133,7 +130,7 @@ pub(super) fn immediate(
             })
         }
         Native::Literal(of) => {
-            let form = arg(0);
+            let form = &args.0[0];
             let value = match of {
                 Of::Integer => arith::literal(&form)?,
                 Of::F32 => float::literal(&form, false)?,
@@ -147,7 +144,7 @@ pub(super) fn immediate(
             done(value)
         }
         Native::Read(of) => {
-            let text = arg(0);
+            let text = &args.0[0];
             // The free `read` reads the meaning its call's result holds:
             // a number by its reader, a program's meaning by its member.
             let target = ctx.result.and_then(read_target);
@@ -177,64 +174,71 @@ pub(super) fn immediate(
             Of::F64 => Value::F64(0.0),
             _ => arith::zero(),
         }),
-        Native::Default(_) => done(Value::seq(Vec::new())),
-        Native::Round => done(float::round(&arg(0))),
-        Native::Trunc => done(float::trunc(&arg(0))),
-        Native::Floor => done(float::floor(&arg(0))),
-        Native::Ceil => done(float::ceil(&arg(0))),
-        Native::Sqrt => done(float::sqrt(&arg(0))?),
-        Native::Sin => done(float::sin(&arg(0))?),
-        Native::Cos => done(float::cos(&arg(0))?),
-        Native::Atan2 => done(float::atan2(&arg(0), &arg(1))?),
-        Native::Hypot => done(float::hypot(&arg(0), &arg(1))?),
+        Native::Default(_) => {
+            reserve(ctx, 1, 0, 0)?;
+            done(Value::seq(Vec::new()))
+        }
+        Native::Round => done(float::round(&args.take(0))),
+        Native::Trunc => done(float::trunc(&args.take(0))),
+        Native::Floor => done(float::floor(&args.take(0))),
+        Native::Ceil => done(float::ceil(&args.take(0))),
+        Native::Sqrt => done(float::sqrt(&args.take(0))?),
+        Native::Sin => done(float::sin(&args.take(0))?),
+        Native::Cos => done(float::cos(&args.take(0))?),
+        Native::Atan2 => done(float::atan2(&args.take(0), &args.take(1))?),
+        Native::Hypot => done(float::hypot(&args.take(0), &args.take(1))?),
         Native::Map => {
-            let (function, over) = (arg(0), arg(1));
+            match &args.0[1] {
+                Value::Seq(parts) => reserve(ctx, 1, parts.len(), 0)?,
+                Value::Record(record) if record.constructor == 0 => reserve(ctx, 2, 2, 1)?,
+                _ => (),
+            }
+            let (function, over) = (args.take(0), args.take(1));
             Ok(Pending::map(function, over))
         }
-        Native::Pure(of) => done(match of {
-            Of::Result => prelude.ok(arg(0)),
-            _ => prelude.just(arg(0)),
-        }),
+        Native::Pure(of) => {
+            reserve(ctx, 1, 1, 1)?;
+            done(match of { Of::Result => prelude.ok(args.take(0)), _ => prelude.just(args.take(0)) })
+        }
         Native::Then => {
-            let (function, over) = (arg(0), arg(1));
-            match &over {
+            match &args.0[1] {
                 Value::Record(record) if record.constructor == 0 => {
+                    reserve(ctx, 0, 1, 1)?;
                     let payload = record.fields[0].clone();
-                    Ok(Step::Start(Pending::Then(Some((function, payload)))))
+                    Ok(Step::Start(Pending::Then(Some((args.take(0), payload)))))
                 }
-                _ => done(over),
+                _ => done(args.take(1)),
             }
         }
-        Native::Empty => done(prelude.nothing()),
+        Native::Empty => {
+            reserve(ctx, 1, 0, 0)?;
+            done(prelude.nothing())
+        }
         Native::Or => {
-            let (other, this) = (arg(0), arg(1));
-            done(match &this {
-                Value::Record(record) if record.constructor == 0 => this,
-                _ => other,
-            })
+            let take = usize::from(matches!(&args.0[1], Value::Record(record) if record.constructor == 0));
+            done(args.take(take))
         }
         Native::Fold => {
-            let (init, function, over) = (arg(0), arg(1), arg(2));
-            Ok(Pending::fold(init, function, &over))
+            reserve(ctx, 0, 1, 1)?;
+            let (init, function) = (args.take(0), args.take(1));
+            Ok(Pending::fold(init, function, &args.0[2]))
         }
         Native::Filter => {
-            let (function, over) = (arg(0), arg(1));
-            Ok(Pending::filter(function, &over))
+            reserve(ctx, 1, seq(&args.0[1]).len(), 1)?;
+            let function = args.take(0);
+            Ok(Pending::filter(function, &args.0[1]))
         }
         Native::Sum => {
-            let over = arg(0);
-            Ok(Pending::sum(&over))
+            reserve(ctx, 0, 1, 1)?;
+            Ok(Pending::sum(&args.0[0]))
         }
         Native::First => {
-            let over = arg(0);
-            done(seq(&over).first().map_or_else(
-                || prelude.nothing(),
-                |first| prelude.just(first.clone()),
-            ))
+            reserve(ctx, 1, 1, 1)?;
+            done(seq(&args.0[0]).first().map_or_else(|| prelude.nothing(), |first| prelude.just(first.clone())))
         }
         Native::Head => {
-            let over = arg(0);
-            seq(&over).first().cloned().map_or_else(
+            if seq(&args.0[0]).is_empty() { reserve(ctx, 1, 25, 25)?; }
+            seq(&args.0[0]).first().cloned().map_or_else(
                 || {
                     Err(Reason::Message(String::from(
                         "head of an empty sequence",
@@ -243,113 +247,209 @@ pub(super) fn immediate(
                 done,
             )
         }
-        Native::Take => {
-            let (count, over) = (arg(0), arg(1));
-            let count = match count {
-                Value::Int(count) => usize::try_from(count).unwrap_or(0),
+        Native::Take | Native::Drop => {
+            let over = &args.0[1];
+            let count = match &args.0[0] {
+                Value::Int(count) => usize::try_from(*count).unwrap_or(0),
                 _ => usize::MAX,
             };
-            done(Value::seq(seq(&over).iter().take(count).cloned().collect()))
+            let parts = seq(over);
+            let count = count.min(parts.len());
+            let parts = if native == Native::Take { &parts[..count] } else { &parts[count..] };
+            reserve(ctx, 1, parts.len(), parts.len())?;
+            done(Value::seq(parts.to_vec()))
         }
         Native::Fault => {
-            let Value::Text(message) = arg(0) else {
-                unreachable!("text")
-            };
-            Err(Reason::Message(String::clone(&message)))
+            let message = string(&args.0[0]);
+            reserve(ctx, 1, message.len(), message.len())?;
+            Err(Reason::Message(String::from(message)))
         }
-        Native::Log | Native::Sequence | Native::To => done(arg(0)),
-        Native::Try => done(prelude.ok(arg(0))),
-        Native::Bytes => done(text::bytes(&arg(0))),
-        Native::Utf8 => done(text::utf8(&arg(0), prelude)),
-        Native::Lines => done(text::lines(&arg(0))),
-        Native::Words => done(text::words(&arg(0))),
-        Native::Split => done(text::split(&arg(0), &arg(1))),
-        Native::Join => done(text::join(&arg(0), &arg(1))),
-        Native::Lower => done(text::lower(&arg(0))),
-        Native::Upper => done(text::upper(&arg(0))),
+        Native::Log | Native::Sequence | Native::To => done(args.take(0)),
+        Native::Try => {
+            reserve(ctx, 1, 1, 1)?;
+            done(prelude.ok(args.take(0)))
+        }
+        Native::Bytes => {
+            let size = string(&args.0[0]).len();
+            reserve(ctx, 1, size, size)?;
+            done(text::bytes(&args.0[0]))
+        }
+        Native::Utf8 => {
+            let size = seq(&args.0[0]).len();
+            // from_utf8 reuses its byte buffer; either result owns at most two records.
+            reserve(ctx, 3, sum(ctx, size, 2)?, size)?;
+            done(text::utf8(&args.0[0], prelude))
+        }
+        Native::Lines | Native::Words | Native::Split => {
+            if ctx.work.is_bounded() {
+                let size = string(&args.0[usize::from(native == Native::Split)]).len();
+                let search = if native == Native::Split {
+                    product(ctx, sum(ctx, size, 1)?, sum(ctx, string(&args.0[0]).len(), 1)?)?
+                } else { size };
+                // Reserve before the discovery traversal as well as before allocation.
+                ctx.work.proof(u64::try_from(search).map_err(|_| ctx.work.overflow())?)?;
+                let count = match native {
+                    Native::Lines => string(&args.0[0]).lines().count(),
+                    Native::Words => string(&args.0[0]).split_whitespace().count(),
+                    _ => string(&args.0[1]).split(string(&args.0[0])).count(),
+                };
+                reserve(ctx, sum(ctx, count, 1)?, sum(ctx, size, count)?, search)?;
+            }
+            done(match native {
+                Native::Lines => text::lines(&args.0[0]),
+                Native::Words => text::words(&args.0[0]),
+                _ => text::split(&args.0[0], &args.0[1]),
+            })
+        }
+        Native::Join => {
+            if ctx.work.is_bounded() {
+                let parts = seq(&args.0[1]);
+                ctx.work.proof(u64::try_from(parts.len()).map_err(|_| ctx.work.overflow())?)?;
+                let mut size = product(ctx, string(&args.0[0]).len(), parts.len().saturating_sub(1))?;
+                for part in parts.iter() { size = sum(ctx, size, string(part).len())?; }
+                // The kernel collects borrowed str references before allocating its String.
+                reserve(ctx, 2, sum(ctx, parts.len(), size)?, sum(ctx, parts.len(), size)?)?;
+            }
+            done(text::join(&args.0[0], &args.0[1]))
+        }
+        Native::Lower | Native::Upper => {
+            if ctx.work.is_bounded() {
+                let size = string(&args.0[0]).len();
+                // Rust's mapping emits at most three four-byte scalars per input scalar.
+                // Lowercase sigma additionally scans both surrounding slices.
+                let output = product(ctx, size, 12)?;
+                let scans = if native == Native::Lower { product(ctx, size, sum(ctx, size, 1)?)? } else { size };
+                reserve(ctx, 1, output, sum(ctx, scans, output)?)?;
+            }
+            done(if native == Native::Lower { text::lower(&args.0[0]) } else { text::upper(&args.0[0]) })
+        }
         Native::Flatten => {
-            let over = arg(0);
-            let joined = seq(&over)
-                .iter()
-                .flat_map(|inner| seq(inner).iter().cloned())
-                .collect();
-            done(Value::seq(joined))
+            let over = seq(&args.0[0]);
+            if ctx.work.is_bounded() {
+                ctx.work.proof(u64::try_from(over.len()).map_err(|_| ctx.work.overflow())?)?;
+                let mut count = 0;
+                for inner in over.iter() { count = sum(ctx, count, seq(inner).len())?; }
+                reserve(ctx, 1, count, sum(ctx, count, over.len())?)?;
+            }
+            done(Value::seq(over.iter().flat_map(|inner| seq(inner).iter().cloned()).collect()))
         }
-        Native::Collect => done(collect(&arg(0), prelude)),
-        Native::Drop => {
-            let (count, over) = (arg(0), arg(1));
-            let count = match count {
-                Value::Int(count) => usize::try_from(count).unwrap_or(0),
-                _ => usize::MAX,
-            };
-            done(Value::seq(seq(&over).iter().skip(count).cloned().collect()))
+        Native::Collect => {
+            let count = seq(&args.0[0]).len();
+            reserve(ctx, 2, sum(ctx, count, 1)?, count)?;
+            done(collect(&args.0[0], prelude))
         }
         Native::Last => {
-            let over = arg(0);
-            done(seq(&over).last().map_or_else(
-                || prelude.nothing(),
-                |last| prelude.just(last.clone()),
-            ))
+            reserve(ctx, 1, 1, 1)?;
+            done(seq(&args.0[0]).last().map_or_else(|| prelude.nothing(), |last| prelude.just(last.clone())))
         }
         Native::Nth => {
-            let (at, over) = (arg(0), arg(1));
-            let at = match at {
-                Value::Int(at) => usize::try_from(at).ok(),
-                _ => None,
-            };
-            done(
-                at.and_then(|at| seq(&over).get(at).cloned()).map_or_else(
-                    || prelude.nothing(),
-                    |item| prelude.just(item),
-                ),
-            )
+            reserve(ctx, 1, 1, 1)?;
+            let at = match &args.0[0] { Value::Int(at) => usize::try_from(*at).ok(), _ => None };
+            done(at.and_then(|at| seq(&args.0[1]).get(at).cloned()).map_or_else(|| prelude.nothing(), |item| prelude.just(item)))
         }
         Native::Reverse => {
-            let over = arg(0);
-            done(Value::seq(seq(&over).iter().rev().cloned().collect()))
+            let parts = seq(&args.0[0]);
+            reserve(ctx, 1, parts.len(), parts.len())?;
+            done(Value::seq(parts.iter().rev().cloned().collect()))
         }
-        Native::Enumerate => {
-            let over = arg(0);
-            let pairs = seq(&over)
-                .iter()
-                .enumerate()
-                .map(|(index, item)| {
-                    let index = i64::try_from(index).expect("a position fits");
-                    Value::Tuple(Rc::new(alloc::vec![
-                        Value::Int(index),
-                        item.clone()
-                    ]))
-                })
-                .collect();
+        Native::Enumerate | Native::Zip => {
+            let left = seq(&args.0[0]);
+            let count = if native == Native::Zip { left.len().min(seq(&args.0[1]).len()) } else { left.len() };
+            if ctx.work.is_bounded() {
+                reserve(ctx, sum(ctx, count, 1)?, product(ctx, count, 3)?, count)?;
+            }
+            let pairs = if native == Native::Enumerate {
+                left.iter().enumerate().map(|(index, item)| {
+                    Value::Tuple(Rc::new(alloc::vec![Value::Int(i64::try_from(index).expect("a position fits")), item.clone()]))
+                }).collect()
+            } else {
+                left.iter().zip(seq(&args.0[1]).iter()).map(|(a,b)| Value::Tuple(Rc::new(alloc::vec![a.clone(),b.clone()]))).collect()
+            };
             done(Value::seq(pairs))
         }
-        Native::Zip => {
-            let (left, right) = (arg(0), arg(1));
-            let pairs = seq(&left)
-                .iter()
-                .zip(seq(&right).iter())
-                .map(|(a, b)| {
-                    Value::Tuple(Rc::new(alloc::vec![a.clone(), b.clone()]))
-                })
-                .collect();
-            done(Value::seq(pairs))
+        Native::Contains | Native::StartsWith | Native::EndsWith => {
+            if ctx.work.is_bounded() {
+                let needle = string(&args.0[0]).len();
+                let size = string(&args.0[1]).len();
+                let scans = if native == Native::Contains { product(ctx, sum(ctx, size,1)?,sum(ctx, needle,1)?)? } else { needle.min(size) };
+                reserve(ctx, 1, 0, scans)?;
+            }
+            done(prelude.bool(match native {
+                Native::Contains => text::contains(&args.0[0], &args.0[1]),
+                Native::StartsWith => text::starts_with(&args.0[0], &args.0[1]),
+                _ => text::ends_with(&args.0[0], &args.0[1]),
+            }))
         }
-        Native::Contains => {
-            done(prelude.bool(text::contains(&arg(0), &arg(1))))
+        Native::Replace => {
+            if ctx.work.is_bounded() {
+                let size = string(&args.0[2]).len();
+                let output = sum(ctx, size, product(ctx, sum(ctx, size,1)?,string(&args.0[1]).len())?)?;
+                let scans = product(ctx, sum(ctx, size,1)?,sum(ctx, string(&args.0[0]).len(),1)?)?;
+                reserve(ctx, 1, output, sum(ctx, scans,output)?)?;
+            }
+            done(text::replace(&args.0[0], &args.0[1], &args.0[2]))
         }
-        Native::StartsWith => {
-            done(prelude.bool(text::starts_with(&arg(0), &arg(1))))
+        Native::Count => {
+            reserve(ctx, 0, 1, 1)?;
+            Ok(Count::start(&args.0[0]))
         }
-        Native::EndsWith => {
-            done(prelude.bool(text::ends_with(&arg(0), &arg(1))))
-        }
-        Native::Replace => done(text::replace(&arg(0), &arg(1), &arg(2))),
-        Native::Count => Ok(Count::start(&arg(0))),
         Native::Sort => {
-            let (by, desc, over) = (arg(0), arg(1), arg(2));
-            Ok(Sort::start(by, prelude.is_true(&desc), &over))
+            if ctx.work.is_bounded() {
+                let count = seq(&args.0[2]).len();
+                reserve(ctx, 3, product(ctx, count, 3)?, product(ctx, count, 2)?)?;
+            }
+            let desc = prelude.is_true(&args.0[1]);
+            let by = args.take(0);
+            Ok(Sort::start(by, desc, &args.0[2]))
         }
     }
+}
+
+fn arithmetic(native: Native, left: &Value, right: &Value, ctx: &Ctx<'_>) -> Result<(), Reason> {
+    if !ctx.work.is_bounded() { return Ok(()); }
+    if is_float(left) { return reserve(ctx, 0, 0, 1); }
+    let a = limbs(left);
+    let b = limbs(right);
+    let inputs = sum(ctx, a, b)?;
+    let (nodes, edges, work) = match native {
+        Native::Add | Native::Sub => {
+            let output = sum(ctx, a.max(b), 1)?;
+            (3, sum(ctx, inputs, output)?, sum(ctx, inputs, product(ctx, output, 5)?)?)
+        }
+        Native::Mul => (3, product(ctx, inputs, 2)?, sum(ctx, product(ctx, a, b)?, product(ctx, inputs, 3)?)?),
+        _ => {
+            // Binary division visits 64 bits per dividend limb. Each bit can clone,
+            // subtract and trim a remainder of at most divisor limbs + one.
+            // Both quotient and remainder are constructed for Div and Rem.
+            let bits = product(ctx, a, 64)?;
+            let extent = product(ctx, bits, sum(ctx, b, 1)?)?;
+            (sum(ctx, bits, 8)?, sum(ctx, extent, product(ctx, inputs, 4)?)?, sum(ctx, product(ctx, extent, 6)?, product(ctx, inputs, 4)?)?)
+        }
+    };
+    reserve(ctx, nodes, edges, work)
+}
+fn limbs(value: &Value) -> usize {
+    match value {
+        Value::Big(big) => big.magnitude.bit_length().div_ceil(64),
+        Value::Int(_) => 1,
+        _ => unreachable!("integer"),
+    }
+}
+fn string(value: &Value) -> &str {
+    let Value::Text(text) = value else { unreachable!("text") };
+    text
+}
+fn sum(ctx: &Ctx<'_>, left: usize, right: usize) -> Result<usize, Reason> {
+    left.checked_add(right).ok_or_else(|| ctx.work.overflow())
+}
+fn product(ctx: &Ctx<'_>, left: usize, right: usize) -> Result<usize, Reason> {
+    left.checked_mul(right).ok_or_else(|| ctx.work.overflow())
+}
+/// Allocation slots and copies contribute work as in Work::nodes/edges.
+fn reserve(ctx: &Ctx<'_>, nodes: usize, edges: usize, work: usize) -> Result<(), Reason> {
+    if !ctx.work.is_bounded() { return Ok(()); }
+    let work = u64::try_from(sum(ctx, sum(ctx, nodes, edges)?, work)?).map_err(|_| ctx.work.overflow())?;
+    ctx.work.reserve(nodes, edges, work)
 }
 
 /// The first `Err` of a sequence of results, else `Ok` of the payloads.

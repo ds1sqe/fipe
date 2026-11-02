@@ -2667,6 +2667,25 @@ mod immediate_allocation_tests {
                 String::from("xs: [Integer; 0] = []\n[3] ++ xs"),
                 Value::seq(alloc::vec![Value::Int(3)]),
             ),
+            (String::from("\"x\\ny\\n\" | lines"), Value::seq(alloc::vec![Value::text("x"), Value::text("y")])),
+            (String::from("\"a b  c\" | words"), Value::seq(alloc::vec![Value::text("a"), Value::text("b"), Value::text("c")])),
+            (String::from("\"a,b\" | split --at \",\""), Value::seq(alloc::vec![Value::text("a"), Value::text("b")])),
+            (String::from("\"é\" | split --at \"\""), Value::seq(alloc::vec![Value::text(""), Value::text("é"), Value::text("")])),
+            (String::from("\"\" | split --at \"\""), Value::seq(alloc::vec![Value::text(""), Value::text("")])),
+            (String::from("[\"é\", \"雪\"] | join --sep \"-\""), Value::text("é-雪")),
+            (String::from("\"ΟΣ\" | lower"), Value::text("ος")),
+            (String::from("\"İ\" | lower"), Value::text("i̇")),
+            (String::from("\"ßﬃ\" | upper"), Value::text("SSFFI")),
+            (String::from("\"ab\" | replace --from \"\" --to \"é\""), Value::text("éaébé")),
+            (String::from("\"hé\" | bytes"), Value::seq(alloc::vec![Value::Int(104), Value::Int(195), Value::Int(169)])),
+            (String::from("x: Vec<Vec<Integer>> = [[1,2],[],[3]]\nx | flatten"), Value::seq(alloc::vec![Value::Int(1), Value::Int(2), Value::Int(3)])),
+            (String::from("[1,2,3] | reverse"), Value::seq(alloc::vec![Value::Int(3), Value::Int(2), Value::Int(1)])),
+            (String::from("[1,2,3] | take 2"), Value::seq(alloc::vec![Value::Int(1), Value::Int(2)])),
+            (String::from("[1,2,3] | drop 2"), Value::seq(alloc::vec![Value::Int(3)])),
+            (String::from("len \"é雪\""), Value::Int(2)),
+            (alloc::format!("({big} + 1) - {big}", big = "9".repeat(80)), Value::Int(1)),
+            (alloc::format!("({big} * 3) / {big}", big = "9".repeat(80)), Value::Int(3)),
+            (alloc::format!("({big} * 3 + 7) % {big}", big = "9".repeat(80)), Value::Int(7)),
         ] {
             let mut session = CheckedSession::new(
                 crate::decl::Declarations::new(),
@@ -2676,11 +2695,11 @@ mod immediate_allocation_tests {
             )
             .unwrap();
             let Outcome::Done(Ok(report)) = session.line(&source) else {
-                panic!("genuine source")
+                panic!("genuine source: {source}")
             };
             assert!(
                 report.diagnostics().is_empty(),
-                "{:?}",
+                "{source}: {:?}",
                 report.diagnostics()
             );
             let code = &report.executable().unwrap().0;
@@ -2691,12 +2710,12 @@ mod immediate_allocation_tests {
             );
             let mut legacy = Machine::new(None);
             assert!(
-                matches!(legacy.run(&code.program), Outcome::Done(Ok(value)) if value == expected)
+                matches!(legacy.run(&code.program), Outcome::Done(Ok(value)) if value == expected), "legacy: {source}"
             );
             let (outcome, fuel, meter) =
                 execute_metered(&session, code, &context, RunLimits::default());
             assert!(
-                matches!(outcome, Outcome::Done(Ok(value)) if value == expected)
+                matches!(outcome, Outcome::Done(Ok(value)) if value == expected), "checked: {source}"
             );
             assert_eq!(fuel, legacy.charged());
             let charges = meter.charges();

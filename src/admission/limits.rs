@@ -104,10 +104,14 @@ impl RunMeter {
                 Ok(())
             }
             Err(bound) => {
-                self.exhausted.set(Some(bound));
-                Err(bound)
+                Err(self.refuse(bound))
             }
         }
+    }
+    pub(crate) fn refuse(&self, bound: RunBound) -> RunBound {
+        let bound = self.exhausted.get().unwrap_or(bound);
+        self.exhausted.set(Some(bound));
+        bound
     }
     pub(crate) fn work(&self, work: u64) -> Result<(), RunBound> {
         self.reserve(Charges {
@@ -191,6 +195,12 @@ mod tests {
                 assert_eq!(RunMeter::new(limits).charges(), Charges::default());
             }
         }
+        let overflow = RunMeter::new(RunLimits { work: u64::MAX, ..RunLimits::default() });
+        let before = overflow.charges();
+        assert_eq!(overflow.refuse(RunBound::Work), RunBound::Work);
+        assert_eq!(overflow.nodes(0), Err(RunBound::Work));
+        assert_eq!(overflow.refuse(RunBound::Nodes), RunBound::Work);
+        assert_eq!(overflow.charges(), before);
         let meter = RunMeter::new(RunLimits {
             nodes: usize::MAX,
             edges: usize::MAX,

@@ -11,6 +11,9 @@ use core::{cell::RefCell, fmt};
 #[derive(Default)]
 pub(crate) struct Values(pub(crate) Vec<Value>);
 impl Values {
+    pub(crate) fn take(&mut self, index: usize) -> Value {
+        core::mem::replace(&mut self.0[index], Value::Unit)
+    }
     fn append(&mut self, mut values: Vec<Value>) {
         if self.0.is_empty() {
             self.0 = values;

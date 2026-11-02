@@ -67,6 +67,18 @@ impl Work {
         }
         Ok(())
     }
+    pub(super) fn overflow(&self) -> Reason {
+        if let Some(meter) = &self.admission {
+            meter.refuse(crate::admission::RunBound::Work);
+        }
+        Reason::Budget
+    }
+    pub(super) fn reserve(&self, nodes: usize, edges: usize, work: u64) -> Result<(), Reason> {
+        if let Some(meter) = &self.admission {
+            meter.reserve(crate::admission::Charges { nodes, edges, work, members: 0 }).map_err(|_| Reason::Budget)?;
+        }
+        Ok(())
+    }
     pub(super) fn nodes(&self, nodes: usize) -> Result<(), Reason> {
         if let Some(meter) = &self.admission {
             meter.nodes(nodes).map_err(|_| Reason::Budget)?;
