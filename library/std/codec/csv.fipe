@@ -20,3 +20,691 @@ pub type EncodeError: Eq {
     pub conversion: Maybe<ConversionError>
 }
 pub type DecodeError: Eq { ParseFailed(error: ParseError), DecodeFailed(error: ConversionError) }
+
+type PState { pos: Natural, work: Natural, rows: Natural, fields: Natural, column: Natural }
+type PFailure { reason: Reason, pos: Natural, row: Natural, field: Natural }
+pfail: Reason -> PState -> PFailure = reason s => PFailure reason s.pos (s.rows + 1) s.column
+pspend: Natural -> PState -> Result<PState, PFailure> = n s => {
+ if n > s.work { Err (pfail WorkLimit s) }
+ else { Ok (PState s.pos (s.work - n) s.rows s.fields s.column) }
+}
+pnext: Natural -> PState -> PState = n s => PState (s.pos + n) s.work s.rows s.fields s.column
+valid_delimiter: U8 -> Bool = b => if b == 9 { True } else if b >= 32 { if b <= 126 { b != 34 } else { False } } else { False }
+parse_location: Vec<U8> -> PFailure -> ParseError = bs error => {
+ go: Natural -> Natural -> Natural -> ParseError = pos line column => {
+  if pos >= error.pos { ParseError error.reason error.pos line column error.row error.field }
+  else {
+   b = nth pos bs | { Just b => b, _ => 0 }
+   if b == 10 { go (pos + 1) (line + 1) 1 }
+   else if b >= 128 { if b < 192 { go (pos + 1) line column } else { go (pos + 1) line (column + 1) } }
+   else { go (pos + 1) line (column + 1) }
+  }
+ }
+ go 0 1 1
+}
+## Parse the complete explicit dialect; every row and cell includes the header in its budget.
+pub parse: Options -> ParseLimits -> String -> Result<Table, ParseError> = options limits text => {
+ early: Reason -> Result<Table, ParseError> = reason => Err (ParseError reason 0 1 1 1 1)
+ expansion = 4 * (len text)
+ if (valid_delimiter options.delimiter) == False { early InvalidDialect }
+ else if (len text) > limits.input_bytes { early InputLimit }
+ else if expansion > limits.work { early WorkLimit }
+ else {
+  bs = bytes text
+  if (len bs) > limits.input_bytes { early InputLimit }
+  else if starts_with "\u{feff}" text { early Syntax }
+  else {
+   at: Natural -> Integer = i => nth i bs | { Just b => b, _ => -1 }
+   append: U8 -> Vec<U8> -> PState -> Result<Vec<U8> * PState, PFailure> = b out s => {
+    if (len out) >= limits.field_bytes { Err (pfail FieldBytesLimit s) }
+    else { Ok s = pspend ((len out) + 1) s
+     Ok (out ++ [b], s) }
+   }
+   quoted: Vec<U8> -> PState -> Result<String * PState, PFailure> = out s => {
+    Ok s = pspend 1 s
+    b = at s.pos
+    if b < 0 { Err (pfail Syntax s) }
+    else if b == 34 {
+     if (at (s.pos + 1)) == 34 {
+      Ok (out, s) = append 34 out s
+      quoted out (pnext 2 s)
+     } else {
+      s = pnext 1 s
+      b = at s.pos
+      if b == -1 { Ok (utf8 out | { Ok t => t, _ => fault "CSV UTF8" }, s) }
+      else if b == options.delimiter { Ok (utf8 out | { Ok t => t, _ => fault "CSV UTF8" }, s) }
+      else if b == 10 { Ok (utf8 out | { Ok t => t, _ => fault "CSV UTF8" }, s) }
+      else if b == 13 { Ok (utf8 out | { Ok t => t, _ => fault "CSV UTF8" }, s) }
+      else { Err (pfail Syntax s) }
+     }
+    } else {
+     Ok (out, s) = append (b | to<U8>) out s
+     quoted out (pnext 1 s)
+    }
+   }
+   plain: Vec<U8> -> PState -> Result<String * PState, PFailure> = out s => {
+    Ok s = pspend 1 s
+    b = at s.pos
+    if b == 34 { Err (pfail Syntax s) }
+    else if b == -1 { Ok (utf8 out | { Ok t => t, _ => fault "CSV UTF8" }, s) }
+    else if b == options.delimiter { Ok (utf8 out | { Ok t => t, _ => fault "CSV UTF8" }, s) }
+    else if b == 10 { Ok (utf8 out | { Ok t => t, _ => fault "CSV UTF8" }, s) }
+    else if b == 13 { Ok (utf8 out | { Ok t => t, _ => fault "CSV UTF8" }, s) }
+    else { Ok (out, s) = append (b | to<U8>) out s
+     plain out (pnext 1 s) }
+   }
+   absent: String -> Vec<String> -> Natural -> PState -> Result<PState, PFailure> = name fields i s => {
+    if i >= (len fields) { Ok s } else {
+     other = nth i fields | { Just x => x, _ => fault "CSV header index" }
+     Ok s = pspend (1 + 4 * ((len name) + (len other))) s
+     if name == other { Err (pfail DuplicateHeader s) } else { absent name fields (i + 1) s }
+    }
+   }
+   row: Bool -> Natural -> Vec<String> -> PState -> Result<Row * PState, PFailure> = header width fields s => {
+    if s.fields >= limits.fields { Err (pfail FieldLimit s) }
+    else if width > 0 { if (len fields) >= width { Err (pfail RaggedRow s) } else { cell header width fields s } }
+    else { cell header width fields s }
+   }
+   cell: Bool -> Natural -> Vec<String> -> PState -> Result<Row * PState, PFailure> = header width fields start => {
+    Ok (text, s) = if (at start.pos) == 34 { quoted [] (pnext 1 start) } else { plain [] start }
+    Ok s = if header {
+     if text == "" { Err (pfail EmptyHeader start) } else {
+      absent text fields 0 (PState start.pos s.work s.rows s.fields s.column)
+      | { Ok checked => Ok (PState s.pos checked.work s.rows s.fields s.column), Err e => Err e }
+     }
+    } else { Ok s }
+    Ok s = pspend ((len fields) + 1 + 4 * (len text)) s
+    fields = fields ++ [text]
+    s = PState s.pos s.work s.rows (s.fields + 1) s.column
+    b = at s.pos
+    if b == options.delimiter { row header width fields (PState (s.pos + 1) s.work s.rows s.fields (s.column + 1)) }
+    else if b == 13 {
+     if (at (s.pos + 1)) != 10 { Err (pfail Syntax s) }
+     else if width > (len fields) { Err (pfail RaggedRow s) }
+     else { Ok (Row fields, pnext 2 s) }
+    }
+    else if width > (len fields) { Err (pfail RaggedRow s) }
+    else { Ok (Row fields, if b == 10 { pnext 1 s } else { s }) }
+   }
+   rows: Maybe<Row> -> Natural -> Vec<Row> -> PState -> Result<Table, PFailure> = header width out s => {
+    if s.pos >= (len bs) { Ok (Table header out) }
+    else if s.rows >= limits.rows { Err (pfail RowLimit s) }
+    else {
+     is_header = options.header == FirstRow && s.rows == 0
+     Ok (r, s) = row is_header width [] s
+     Ok s = pspend ((len out) + 1) s
+     s = PState s.pos s.work (s.rows + 1) s.fields 1
+     if is_header { rows (Just r) (len r.fields) out s }
+     else { rows header (len r.fields) (out ++ [r]) s }
+    }
+   }
+   if (len bs) == 0 && options.header == FirstRow { early MissingHeader }
+   else { rows Nothing 0 [] (PState 0 (limits.work - expansion) 0 0 1)
+    | { Ok table => Ok table, Err error => Err (parse_location bs error) } }
+  }
+ }
+}
+type CState { work: Natural, size: Natural, rows: Natural, fields: Natural }
+cerror: Reason -> Vec<Step> -> EncodeError = reason path => EncodeError reason path Nothing
+cspend: Natural -> Vec<Step> -> CState -> Result<CState, EncodeError> = n path s => {
+ if n > s.work { Err (cerror WorkLimit path) } else { Ok (CState (s.work - n) s.size s.rows s.fields) }
+}
+coutput: Natural -> EncodeLimits -> Vec<Step> -> CState -> Result<CState, EncodeError> = n limits path s => {
+ if n > limits.output_bytes - s.size { Err (cerror OutputLimit path) }
+ else { Ok s = cspend n path s
+  Ok (CState s.work (s.size + n) s.rows s.fields) }
+}
+needs_quote: U8 -> String -> Bool = delimiter text => {
+ if text == "" { True } else {
+  bytes text | fold False (yes b => if b == delimiter { True } else if b == 34 { True } else if b == 13 { True } else if b == 10 { True } else if b >= 128 { True } else { yes })
+ }
+}
+## Validate manual tables and all bounds before emitting, with no terminal record separator.
+pub stringify: Options -> EncodeLimits -> Table -> Result<String, EncodeError> = options limits table => {
+ validate: Result<Natural, EncodeError> = {
+  if (valid_delimiter options.delimiter) == False { Err (cerror InvalidDialect []) }
+  else {
+   Ok (records, s) = table.header | {
+    Nothing => if options.header == FirstRow { Err (cerror MissingHeader []) } else { Ok (table.rows, CState limits.work 0 0 0) },
+    Just header => if options.header == NoHeader { Err (cerror InvalidValue [Field "header"]) } else {
+     Ok s = cspend (1 + (len table.rows)) [] (CState limits.work 0 0 0)
+     Ok ([header] ++ table.rows, s)
+    }
+   }
+   record: Natural -> Natural -> CState -> Result<CState, EncodeError> = i width s => {
+    if i >= (len records) { Ok s } else {
+     header = options.header == FirstRow && i == 0
+     base = if header { [Field "header"] } else { [DataRow (i - (if options.header == FirstRow { 1 } else { 0 }))] }
+     if s.rows >= limits.rows { Err (cerror RowLimit base) } else {
+      r = nth i records | { Just r => r, _ => fault "CSV row index" }
+      if (len r.fields) == 0 { Err (cerror (if header { EmptyHeader } else { RaggedRow }) (base ++ [Column 0])) }
+      else if width != (len r.fields) { Err (cerror RaggedRow (base ++ [Column (if (len r.fields) < width { len r.fields } else { width })])) }
+      else {
+       field: Natural -> CState -> Result<CState, EncodeError> = k s => {
+        if k >= (len r.fields) { Ok s } else {
+         path = base ++ [Column k]
+         if s.fields >= limits.fields { Err (cerror FieldLimit path) } else {
+          text = nth k r.fields | { Just t => t, _ => fault "CSV field index" }
+          expansion = 4 * (len text)
+          Ok s = cspend expansion path s
+          bs = bytes text
+          if (len bs) > limits.field_bytes { Err (cerror FieldBytesLimit path) } else {
+           check: Natural -> CState -> Result<CState, EncodeError> = j s => {
+            if j >= k { Ok s } else {
+             other = nth j r.fields | { Just t => t, _ => fault "CSV header index" }
+             Ok s = cspend (1 + 4 * ((len text) + (len other))) path s
+             if other == text { Err (cerror DuplicateHeader path) } else { check (j + 1) s }
+            }
+           }
+           Ok s = if header { if text == "" { Err (cerror EmptyHeader path) } else { check 0 s } } else { Ok s }
+           quotes = bs | fold 0 (n b => n + (if b == 34 { 1 } else { 0 }))
+           size = (len bs) + quotes + (if needs_quote options.delimiter text { 2 } else { 0 }) + (if k == 0 { 0 } else { 1 })
+           Ok s = cspend (1 + (len bs) + quotes + size * size + size * 4) path s
+           Ok s = coutput size limits path s
+           field (k + 1) (CState s.work s.size s.rows (s.fields + 1))
+          }
+         }
+        }
+       }
+       Ok s = field 0 s
+       Ok s = if i == 0 { Ok s } else { coutput (if options.newline == LF { 1 } else { 2 }) limits base s }
+       Ok s = cspend (s.size + (len records)) base s
+       record (i + 1) width (CState s.work s.size (s.rows + 1) s.fields)
+      }
+     }
+    }
+   }
+   width = nth 0 records | { Just r => len r.fields, _ => 0 }
+   if (len records) == 0 { Ok s.work } else { Ok s = record 0 width s
+    Ok s.work }
+  }
+ }
+ validate | {
+  Err error => Err error,
+  Ok _ => {
+   separator = utf8 [options.delimiter] | { Ok t => t, _ => fault "CSV delimiter" }
+   quoted_field: String -> String = text => if needs_quote options.delimiter text {
+    "\"" ++ (join "\"\"" (split "\"" text)) ++ "\""
+   } else { text }
+   render: Row -> String = r => join separator (r.fields | map quoted_field)
+   rendered = table.rows | map render
+   rendered = table.header | { Nothing => rendered, Just h => [render h] ++ rendered }
+   Ok (join (if options.newline == LF { "\n" } else { "\r\n" }) rendered)
+  }
+ }
+}
+pub decode: (Table -> Result<a, ConversionError>) -> Options -> ParseLimits -> String -> Result<a, DecodeError> = convert options limits text => {
+ parse options limits text | { Err error => Err (ParseFailed error), Ok table => convert table | { Ok value => Ok value, Err error => Err (DecodeFailed error) } }
+}
+pub encode: (a -> Result<Table, ConversionError>) -> Options -> EncodeLimits -> a -> Result<String, EncodeError> = convert options limits input => {
+ convert input | { Err error => Err (EncodeError error.reason error.path (Just error)), Ok table => stringify options limits table }
+}
+type Failure {
+    reason:  Reason,
+    offset: Natural
+}
+type State {
+    pos:       Natural,
+    work:      Natural,
+    nodes:     Natural,
+    max_depth: Natural,
+    max_nodes: Natural
+}
+byte:
+    Natural ->                                 Vec<U8> ->                                 Integer =
+    i                                          bs =>
+    nth i bs
+        | { Just b =>
+            b, _ =>
+            -1 }
+one_byte:
+    U8 ->                                                                                  Vec<U8> =
+    b =>
+    [b]
+move:
+    Natural ->                                   State ->                                   State =
+    n                                            s =>
+    State (s.pos + n) s.work s.nodes s.max_depth s.max_nodes
+spend:
+    Natural ->                           State ->                           Result<State, Failure> =
+    n                                    s => {
+    if n > s.work {
+        Err (Failure WorkLimit s.pos)
+    }
+    else {
+        Ok (State s.pos (s.work - n) s.nodes s.max_depth s.max_nodes)
+    }
+}
+node:
+    State ->                                                                Result<State, Failure> =
+    s => {
+    if s.nodes >= s.max_nodes {
+        Err (Failure NodeLimit s.pos)
+    }
+    else {
+        Ok (State s.pos s.work (s.nodes + 1) s.max_depth s.max_nodes)
+    }
+}
+digit:
+    Integer ->                                                                                Bool =
+    b =>
+    if b >= 48 {
+        b <= 57
+    } else {
+        False
+    }
+nonzero:
+    Integer ->                                                                                Bool =
+    b =>
+    if b >= 49 {
+        b <= 57
+    } else {
+        False
+    }
+white:
+    Integer ->                                                                                Bool =
+    b =>
+    if b == 32 {
+        True
+    } else if b == 9 {
+        True
+    } else if b == 10 {
+        True
+    } else {
+        b == 13
+    }
+hex:
+    Integer ->                                                                             Integer =
+    b => {
+    if digit b {
+        b - 48
+    }
+    else if b >= 65 {
+        if b <= 70 {
+            b - 55
+        } else if b >= 97 {
+            if b <= 102 {
+                b - 87
+            } else {
+                -1
+            }
+        } else {
+            -1
+        }
+    }
+    else {
+        -1
+    }
+}
+scalar_bytes:
+    Integer ->                                                                             Vec<U8> =
+    code => {
+    if code < 128 {
+        [code
+             | to<U8>]
+    }
+    else if code < 2048 {
+        [(192 + code / 64)
+             | to<U8>, (128 + code % 64)
+                              | to<U8>]
+    }
+    else if code < 65536 {
+        [(224 + code / 4096)
+             | to<U8>, (128 + (code / 64) % 64)
+                              | to<U8>, (128 + code % 64)
+                              | to<U8>]
+    }
+    else {
+        [(240 + code / 262144)
+             | to<U8>, (128 + (code / 4096) % 64)
+                              | to<U8>, (128 + (code / 64) % 64)
+                              | to<U8>, (128 + code % 64)
+                              | to<U8>]
+    }
+}
+number_scanner: Vec<U8> -> (State -> Result<State, Failure>) = bs => {
+    byte_at:
+        Natural ->                                                                         Integer =
+        pos =>
+        nth pos bs
+            | { Just b =>
+                b, _ =>
+                -1 }
+    peek:
+        State ->                                                                           Integer =
+        s =>
+        byte_at s.pos
+    digits:
+        State ->                                                            Result<State, Failure> =
+        s => {
+        Ok s = spend 1 s
+        if digit (peek s) {
+            digits (move 1 s)
+        } else {
+            Ok s
+        }
+    }
+    scan_number:
+        State ->                                                            Result<State, Failure> =
+        s => {
+        Ok s = spend 1 s
+        s = if (peek s) == 45 {
+            move 1 s
+        } else {
+            s
+        }
+        Ok s = spend 1 s
+        b = peek s
+        Ok s = if b == 48 {
+            Ok (move 1 s)
+        }
+        else if nonzero b {
+            digits (move 1 s)
+        }
+        else {
+            Err (Failure InvalidNumber s.pos)
+        }
+        Ok s = spend 1 s
+        Ok s = if (peek s) == 46 {
+            s = move 1 s
+            Ok s = spend 1 s
+            if digit (peek s) {
+                digits (move 1 s)
+            } else {
+                Err (Failure InvalidNumber s.pos)
+            }
+        } else {
+            Ok s
+        }
+        Ok s = spend 1 s
+        b = peek s
+        if (if b == 101 {
+                True
+            } else {
+                b == 69
+            }) {
+            s = move 1 s
+            Ok s = spend 1 s
+            b = peek s
+            s = if (if b == 43 {
+                    True
+                } else {
+                    b == 45
+                }) {
+                move 1 s
+            } else {
+                s
+            }
+            Ok s = spend 1 s
+            if digit (peek s) {
+                digits (move 1 s)
+            } else {
+                Err (Failure InvalidNumber s.pos)
+            }
+        } else {
+            Ok s
+        }
+    }
+    scan_number
+}
+number_work:
+    Natural ->                          String ->                          Result<Natural, Reason> =
+    work                                text => {
+    expansion = 4 * (len text)
+    if expansion > work {
+        Err WorkLimit
+    }
+    else {
+        bs = bytes text
+        if (len bs) > work {
+            Err WorkLimit
+        }
+        else {
+            s = State 0 (work - expansion) 0 1 1
+            (number_scanner bs) s
+                | {
+                Ok s if s.pos == (len bs) =>
+                    Ok s.work,
+                Ok _ =>
+                    Err InvalidNumber,
+                Err e =>
+                    Err e.reason,
+            }
+        }
+    }
+}
+conversion_error:
+    Reason ->                                                                      ConversionError =
+    reason => {
+    path: Vec<Step> = []
+    ConversionError reason path
+}
+all_zero:
+    Vec<U8> ->                                                                                Bool =
+    bs =>
+    bs
+        | fold True (zero b =>
+            if b == 48 {
+                zero
+            } else {
+                False
+            })
+zero_text:
+    Natural ->           String ->           Natural ->           Result<String * Natural, Reason> =
+    n                    out                 work => {
+    if n == 0 {
+        Ok (out, work)
+    }
+    else {
+        cost = (len out) + 1
+        if cost > work {
+            Err WorkLimit
+        }
+        else {
+            zero_text (n - 1) (out ++ "0") (work - cost)
+        }
+    }
+}
+integer_text:
+    IntegerLimits ->                  String ->                  Result<Integer, ConversionError> =
+    limits                            text => {
+    result = {
+        Ok work = number_work limits.work text
+        n = len text
+        copy_work = 8 * n
+        if copy_work > work {
+            Err WorkLimit
+        }
+        else {
+            work = work - copy_work
+            parts = split "e" (lower text)
+            mantissa = head parts
+            exponent = nth 1 parts
+                           | { Just text =>
+                    text, _ =>
+                    "0" }
+            negative = starts_with "-" mantissa
+            unsigned = if negative {
+                bytes mantissa
+                    | drop 1
+                    | utf8
+                    | { Ok s =>
+                        s, _ =>
+                        fault "internal JSON mantissa" }
+            } else {
+                mantissa
+            }
+            decimal = split "." unsigned
+            fraction = nth 1 decimal
+                           | { Just text =>
+                    text, _ =>
+                    "" }
+            digits_text = (head decimal) ++ fraction
+            ds = bytes digits_text
+            if all_zero ds {
+                if limits.digits == 0 {
+                    Err DigitLimit
+                } else {
+                    Ok 0
+                }
+            } else {
+                exp_negative = starts_with "-" exponent
+                exp_sign = if exp_negative {
+                    True
+                } else {
+                    starts_with "+" exponent
+                }
+                exp_bytes = bytes exponent
+                start: Natural = if exp_sign {
+                    1
+                } else {
+                    0
+                }
+                maximum = limits.digits + (len ds) + (len fraction) + 1
+                unsigned_exponent:
+                    Natural ->                      Natural ->                      Maybe<Natural> =
+                    i                               value => {
+                    if i >= (len exp_bytes) {
+                        Just value
+                    }
+                    else {
+                        d = (nth i exp_bytes
+                                 | { Just b =>
+                                    b, _ =>
+                                    fault "internal JSON exponent index" }) - 48
+                        next = value * 10 + d
+                        if next > maximum {
+                            Nothing
+                        }
+                        else {
+                            unsigned_exponent (i + 1) (next
+                                                           | to<Natural>)
+                        }
+                    }
+                }
+                exp = unsigned_exponent start 0
+                exp
+                    | {
+                    Nothing =>
+                        Err (if exp_negative {
+                                NonIntegral
+                            } else {
+                                DigitLimit
+                            }),
+                    Just e => {
+                        shift: Integer = (if exp_negative {
+                                0 - e
+                            } else {
+                                e
+                            }) - (len fraction)
+                        leading_zeroes:
+                            Natural ->                                                     Natural =
+                            i => {
+                            if (nth i ds
+                                    | { Just b =>
+                                        b, _ =>
+                                        -1 }) == 48 {
+                                leading_zeroes (i + 1)
+                            } else {
+                                i
+                            }
+                        }
+                        significant = drop (leading_zeroes 0) ds
+                        Ok (body, work) = if shift >= 0 {
+                            size = (len significant) + shift
+                            if size > limits.digits {
+                                Err DigitLimit
+                            }
+                            else {
+                                extra: Natural = shift
+                                                     | to<Natural>
+                                signed = size + (if negative {
+                                        1
+                                    } else {
+                                        0
+                                    })
+                                required = extra * (extra + 1) / 2 + size + signed * signed + signed * 4
+                                if required > work {
+                                    Err WorkLimit
+                                }
+                                else {
+                                    Ok (zeroes, work) = zero_text extra "" (work - size)
+                                    prefix = utf8 significant
+                                                 | { Ok s =>
+                                            s, _ =>
+                                            fault "internal JSON digits" }
+                                    Ok (prefix ++ zeroes, work)
+                                }
+                            }
+                        } else {
+                            remove: Natural = (0 - shift)
+                                                  | to<Natural>
+                            if remove >= (len significant) {
+                                Err NonIntegral
+                            }
+                            else {
+                                kept = (len significant) - remove
+                                if (all_zero (drop kept significant)) == False {
+                                    Err NonIntegral
+                                }
+                                else if kept > limits.digits {
+                                    Err DigitLimit
+                                }
+                                else if ((kept + (if negative {
+                                                1
+                                            } else {
+                                                0
+                                            })) * (kept + (if negative {
+                                                1
+                                            } else {
+                                                0
+                                            })) + (kept + (if negative {
+                                                1
+                                            } else {
+                                                0
+                                            })) * 4) > work {
+                                    Err WorkLimit
+                                }
+                                else {
+                                    body = take kept significant
+                                               | utf8
+                                               | { Ok s =>
+                                            s, _ =>
+                                            fault "internal JSON integral digits" }
+                                    Ok (body, work)
+                                }
+                            }
+                        }
+                        size = (len body) + (if negative {
+                                1
+                            } else {
+                                0
+                            })
+                        read_work = size * size + size * 4
+                        if read_work > work {
+                            Err WorkLimit
+                        }
+                        else {
+                            written = if negative {
+                                "-" ++ body
+                            } else {
+                                body
+                            }
+                            read<Integer> written
+                                | { Ok n =>
+                                    Ok n, Err _ =>
+                                    Err InvalidNumber }
+                        }
+                    },
+                }
+            }
+        }
+    }
+    result
+        | { Ok n =>
+            Ok n, Err reason =>
+            Err (conversion_error reason) }
+}
+
+## Convert an integral numeric cell exactly; empty/whitespace cells are not numbers.
+pub integer: IntegerLimits -> String -> Result<Integer, ConversionError> = limits text => integer_text limits text
