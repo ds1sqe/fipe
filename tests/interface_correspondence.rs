@@ -944,7 +944,8 @@ fn coherent_resource_forms_use_declaration_validation() {
                 expected_site.end - expected_site.start
             );
             *resource = true;
-            let Kind::Type { resource, .. } = &mut namespace.types[0].kind else {
+            let Kind::Type { resource, .. } = &mut namespace.types[0].kind
+            else {
                 panic!()
             };
             *resource = true;
@@ -973,7 +974,10 @@ fn resources_require_host_registration_in_each_source_context() {
     };
     let mut d = Declarations::new();
     let donor = Namespace::parse("host", "pub type R").unwrap();
-    d.prelude.module.entries.push(donor.module.entries[0].clone());
+    d.prelude
+        .module
+        .entries
+        .push(donor.module.entries[0].clone());
     d.prelude.types.push(donor.types[0].clone());
     Interface::check(&d, &[], Limits::default()).unwrap();
     assert!(Namespace::parse("prelude", "pub type resource R")
@@ -1008,4 +1012,82 @@ fn resources_require_host_registration_in_each_source_context() {
         Interface::check(&d, &[("helper".into(), resource)], Limits::default()),
         Err(Error::InvalidContract { module: 2, site: actual }) if actual == site
     ));
+}
+
+#[test]
+fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
+    use fipe::{
+        ast::{Entry, ItemKind, Member, TypeKind},
+        decl::{Kind, Namespace, Reason, Spot},
+    };
+    for (source, replacement) in [
+        ("pub type R {pub x: Integer, pub y: Integer}\npub f: R -> Integer", "x"),
+        ("type Flag: Bool\npub type R {pub first: Flag, pub other: Flag}\npub f: R -> Integer", "further"),
+    ] {
+        let mut d = host(source);
+        Interface::check(&d, &[], Limits::default()).unwrap();
+        let invalid = source.replace(
+            if replacement == "x" { "pub y:" } else { "pub other:" },
+            &format!("pub {replacement}:"),
+        );
+        assert!(Namespace::parse("host", &invalid)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(e.reason, Reason::Spots { .. })));
+        let field = d.modules[0].module.entries.iter_mut().find_map(|entry| {
+            let Entry::Item(item) = entry else { return None };
+            let ItemKind::Type { members: Some(members), .. } = &mut item.kind else { return None };
+            match &mut members[1] {
+                Member::Field(field) => Some(field),
+                _ => None,
+            }
+        }).unwrap();
+        let site = field.name.span;
+        field.name.segments[0] = replacement.into();
+        assert!(matches!(
+            Interface::check(&d, &[], Limits::default()),
+            Err(Error::InvalidContract { module: 1, site: actual }) if actual == site
+        ));
+    }
+    let source = "pub f: (x: Integer) -> (y: Integer) -> Integer";
+    let mut d = host(source);
+    Interface::check(&d, &[], Limits::default()).unwrap();
+    let invalid = source.replace("y:", "x:");
+    assert!(Namespace::parse("host", &invalid)
+        .unwrap_err()
+        .iter()
+        .any(|e| matches!(e.reason, Reason::Spots { .. })));
+    // Build coherent public metadata using only IDs from the actual parsed input.
+    let module = parse(lex(&invalid)).unwrap();
+    let Entry::Item(item) = &module.entries[0] else { panic!() };
+    let ItemKind::Declare { ty, .. } = &item.kind else { panic!() };
+    let mut current = *ty;
+    let mut spots = Vec::new();
+    while let TypeKind::Function { parameter, result } = module.ty(current).unwrap().kind {
+        let node = module.ty(parameter).unwrap();
+        let TypeKind::Labeled { name, ty, default } = &node.kind else { panic!() };
+        spots.push(Spot { name: name.segments.last().cloned(), ty: *ty, default: *default, span: node.span });
+        current = result;
+    }
+    d.modules[0].values[0].kind = Kind::Function { constraints: 0, spots, result: current };
+    d.modules[0].module = module;
+    assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, .. })));
+}
+
+#[test]
+fn bool_alias_spot_validation_has_an_inclusive_work_boundary() {
+    let d = host("type First: Bool\ntype Flag: First\npub f: (first: Flag) -> (other: Flag) -> Integer");
+    let mut low = 0;
+    let mut high = Limits::default().work;
+    Interface::check(&d, &[], Limits::default()).unwrap();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match Interface::check(&d, &[], Limits { work: middle, ..Limits::default() }) {
+            Ok(_) => high = middle,
+            Err(Error::LimitExceeded { bound: Bound::Work }) => low = middle + 1,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert!(Interface::check(&d, &[], Limits { work: low, ..Limits::default() }).is_ok());
+    assert!(matches!(Interface::check(&d, &[], Limits { work: low - 1, ..Limits::default() }), Err(Error::LimitExceeded { bound: Bound::Work })));
 }

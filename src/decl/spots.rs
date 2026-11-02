@@ -1,8 +1,9 @@
-use super::{signature, Error, Kind, Reason};
+use super::{signature_with_work, Error, Kind, Reason};
 use crate::ast::{
     Entry, ExprKind, ImplMember, ItemKind, Module, TypeId, TypeKind,
 };
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use core::convert::Infallible;
 
 /// Declaration-time spot rules, shared with program checking.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,14 +14,24 @@ pub enum Problem {
 }
 
 pub fn check(module: &Module) -> Vec<Error> {
+    check_with_work(module, &mut |_| Ok::<_, Infallible>(()))
+        .unwrap_or_else(|never| match never {})
+}
+
+pub(crate) fn check_with_work<E>(
+    module: &Module,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<Vec<Error>, E> {
     let mut errors = Vec::new();
+    work(module.entries.len() as u64)?;
     for entry in &module.entries {
         let Entry::Item(item) = entry else { continue };
         match &item.kind {
             ItemKind::Declare { ty, .. } => {
-                signature_spots(module, *ty, false, &mut errors);
+                signature_spots(module, *ty, false, &mut errors, work)?;
             }
             ItemKind::Impl { members, .. } => {
+                work(members.len() as u64)?;
                 for member in members {
                     if let ImplMember::Named {
                         annotation: Some(ty),
@@ -33,7 +44,8 @@ pub fn check(module: &Module) -> Vec<Error> {
                             *ty,
                             value.is_none(),
                             &mut errors,
-                        );
+                            work,
+                        )?;
                     }
                 }
             }
@@ -41,75 +53,98 @@ pub fn check(module: &Module) -> Vec<Error> {
                 members: Some(members),
                 ..
             } => {
-                let fields: Vec<_> = members
-                    .iter()
-                    .filter_map(|member| match member {
-                        crate::ast::Member::Field(field) => Some(field),
+                work(members.len() as u64)?;
+                let mut fields = Vec::new();
+                for member in members {
+                    match member {
+                        crate::ast::Member::Field(field) => fields.push(field),
                         crate::ast::Member::Constructor { fields, .. } => {
-                            errors
-                                .extend(validate_fields(module, fields.iter()));
-                            None
+                            let found = validate_fields(module, fields.iter(), work)?;
+                            work(found.len() as u64)?;
+                            errors.extend(found);
                         }
-                    })
-                    .collect();
-                errors.extend(validate_fields(module, fields.into_iter()));
+                    }
+                }
+                let found = validate_fields(module, fields.into_iter(), work)?;
+                work(found.len() as u64)?;
+                errors.extend(found);
             }
             _ => {}
         }
     }
+    work(module.expressions.len() as u64)?;
     for expression in &module.expressions {
         if let ExprKind::Bind {
             annotation: Some(ty),
             ..
         } = expression.kind
         {
-            signature_spots(module, ty, false, &mut errors);
+            signature_spots(module, ty, false, &mut errors, work)?;
         }
     }
-    errors
+    Ok(errors)
 }
 
-fn validate_fields<'a>(
+fn validate_fields<'a, E>(
     module: &Module,
     fields: impl Iterator<Item = &'a crate::ast::Field>,
-) -> Vec<Error> {
-    let spots: Vec<_> = fields
-        .map(|field| {
-            (
-                field.name.segments.last().cloned(),
-                is_bool(module, field.ty, 0),
-                field.name.span,
-            )
-        })
-        .collect();
-    validate(&spots, false)
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<Vec<Error>, E> {
+    let mut spots = Vec::new();
+    for field in fields {
+        work(1)?;
+        work(field.name.segments.last().map_or(0, String::len) as u64)?;
+        spots.push((
+            field.name.segments.last().cloned(),
+            is_bool(module, field.ty, 0, work)?,
+            field.name.span,
+        ));
+    }
+    validate_with_work(&spots, false, work)
 }
 
-fn signature_spots(
+fn signature_spots<E>(
     module: &Module,
     ty: TypeId,
     supplied: bool,
     errors: &mut Vec<Error>,
-) {
-    let Kind::Function { spots, .. } = signature(module, ty) else {
-        return;
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<(), E> {
+    let Kind::Function { spots, .. } = signature_with_work(module, ty, work)? else {
+        return Ok(());
     };
-    let spots: Vec<_> = spots
-        .iter()
-        .map(|spot| (spot.name.clone(), is_bool(module, spot.ty, 0), spot.span))
-        .collect();
-    errors.extend(validate(&spots, supplied));
+    work(spots.len() as u64)?;
+    let mut classified = Vec::new();
+    for spot in spots {
+        work(spot.name.as_ref().map_or(0, String::len) as u64)?;
+        classified.push((spot.name, is_bool(module, spot.ty, 0, work)?, spot.span));
+    }
+    let found = validate_with_work(&classified, supplied, work)?;
+    work(found.len() as u64)?;
+    errors.extend(found);
+    Ok(())
 }
 
 pub fn validate(
     spots: &[(Option<String>, bool, crate::token::Span)],
     supplied: bool,
 ) -> Vec<Error> {
+    validate_with_work(spots, supplied, &mut |_| Ok::<_, Infallible>(()))
+        .unwrap_or_else(|never| match never {})
+}
+
+fn validate_with_work<E>(
+    spots: &[(Option<String>, bool, crate::token::Span)],
+    supplied: bool,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<Vec<Error>, E> {
+    work(spots.len() as u64)?;
     let mut errors = Vec::new();
     let mut names = BTreeMap::new();
     let mut letters = BTreeMap::new();
     for (index, (name, is_bool, span)) in spots.iter().enumerate() {
         let Some(name) = name else { continue };
+        work(name.len() as u64)?;
         let problem = if names.insert(name, index).is_some() {
             Some(Problem::Duplicate(name.clone()))
         } else if supplied && name == "self" && index + 1 != spots.len() {
@@ -130,37 +165,55 @@ pub fn validate(
             });
         }
     }
-    errors
+    Ok(errors)
 }
 
-fn is_bool(module: &Module, ty: TypeId, depth: usize) -> bool {
+fn is_bool<E>(
+    module: &Module,
+    ty: TypeId,
+    depth: usize,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<bool, E> {
+    work(1)?;
     if depth > crate::parse::MAX_NESTING {
-        return false;
+        return Ok(false);
     }
     match &module.types[ty.0].kind {
         TypeKind::Named { name, .. } => {
             if name.segments.len() != 1 {
-                return false;
+                return Ok(false);
             }
-            let own = module.entries.iter().find_map(|entry| match entry {
-                Entry::Item(item) => match &item.kind {
-                    ItemKind::Type {
-                        name: declared,
-                        base,
-                        ..
-                    } if declared.segments == name.segments => Some(*base),
-                    _ => None,
-                },
-                Entry::Line(_) => None,
-            });
-            own.map_or(name.segments[0] == "Bool", |base| {
-                base.is_some_and(|base| is_bool(module, base, depth + 1))
-            })
+            work(module.entries.len() as u64)?;
+            for entry in &module.entries {
+                if let Entry::Item(crate::ast::Item {
+                    kind: ItemKind::Type { name: declared, base, .. },
+                    ..
+                }) = entry
+                {
+                    work(declared.segments.len() as u64)?;
+                    for segment in &declared.segments {
+                        work(segment.len() as u64)?;
+                    }
+                    if declared.segments == name.segments {
+                        return match base {
+                            Some(base) => is_bool(module, *base, depth + 1, work),
+                            None => Ok(false),
+                        };
+                    }
+                }
+            }
+            Ok(name.segments[0] == "Bool")
         }
-        TypeKind::Labeled { ty, .. } => is_bool(module, *ty, depth + 1),
+        TypeKind::Labeled { ty, .. } => is_bool(module, *ty, depth + 1, work),
         TypeKind::Both(parts) => {
-            parts.iter().any(|ty| is_bool(module, *ty, depth + 1))
+            work(parts.len() as u64)?;
+            for ty in parts {
+                if is_bool(module, *ty, depth + 1, work)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         }
-        _ => false,
+        _ => Ok(false),
     }
 }

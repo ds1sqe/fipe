@@ -148,6 +148,14 @@ pub(crate) fn check(
         if let Some(error) = crate::decl::resource_errors(namespace).first() {
             return Err(invalid(index, error.span));
         }
+        if let Some(error) = crate::decl::spots::check_with_work(
+            &namespace.module,
+            &mut |amount| meter.work(amount),
+        )?
+        .first()
+        {
+            return Err(invalid(index, error.span));
+        }
     }
     if declarations.prelude.name != "prelude"
         || declarations

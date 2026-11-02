@@ -666,6 +666,18 @@ fn constructors(name: &Name, members: &[Member]) -> Vec<String> {
 }
 
 fn signature(module: &Module, ty: TypeId) -> Kind {
+    signature_with_work(module, ty, &mut |_| {
+        Ok::<_, core::convert::Infallible>(())
+    })
+    .unwrap_or_else(|never| match never {})
+}
+
+fn signature_with_work<E>(
+    module: &Module,
+    ty: TypeId,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<Kind, E> {
+    work(1)?;
     let mut current = ty;
     let mut constraints = 0;
     if let Some(TypeKind::Qualified {
@@ -677,13 +689,20 @@ fn signature(module: &Module, ty: TypeId) -> Kind {
         current = *ty;
     }
     let mut spots = Vec::new();
-    while let Some(TypeKind::Function { parameter, result }) =
-        module.ty(current).map(|ty| &ty.kind)
-    {
+    loop {
+        work(1)?;
+        let Some(TypeKind::Function { parameter, result }) =
+            module.ty(current).map(|ty| &ty.kind)
+        else {
+            break;
+        };
+        if let TypeKind::Labeled { name, .. } = &module.types[parameter.0].kind {
+            work(name.segments.last().map_or(0, String::len) as u64)?;
+        }
         spots.push(spot(module, *parameter));
         current = *result;
     }
-    if spots.is_empty() && constraints == 0 {
+    Ok(if spots.is_empty() && constraints == 0 {
         Kind::Value { ty: current }
     } else {
         Kind::Function {
@@ -691,7 +710,7 @@ fn signature(module: &Module, ty: TypeId) -> Kind {
             spots,
             result: current,
         }
-    }
+    })
 }
 
 fn spot(module: &Module, id: TypeId) -> Spot {
