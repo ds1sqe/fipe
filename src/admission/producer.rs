@@ -3923,7 +3923,7 @@ mod erased_witness_tests {
         assert_eq!(typed.meaning_arguments[&(span.start,span.end)].as_slice(),arguments.as_slice());
     }
 
-    const WRITTEN_ROW:&str="type Token<T>: Eq { unit: () }\nimpl Token<a>: Eq { eq: Self -> (self: Self) -> Bool = other self => with marker (Token<a> ()) { ignored = inspect ()\nTrue } }\nsame = a b => a == b\nx: Token<Integer> = Token ()\ny: Token<Integer> = Token ()\ns: Token<String> = Token ()\nt: Token<String> = Token ()\n(same x y, same s t)";
+    const WRITTEN_ROW:&str="type Token<T>: Eq { unit: () }\nimpl Token<a>: Eq { eq = other self => with marker (Token<a> ()) { ignored = inspect ()\nTrue } }\nsame = a b => a == b\nx: Token<Integer> = Token ()\ny: Token<Integer> = Token ()\ns: Token<String> = Token ()\nt: Token<String> = Token ()\n(same x y, same s t)";
 
     #[test]
     fn written_generic_row_keeps_original_binders_at_real_callbacks() {
