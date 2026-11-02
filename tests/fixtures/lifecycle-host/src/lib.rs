@@ -274,10 +274,18 @@ impl Owner {
     pub fn begin_read(&self, alias: &Value) -> Result<ReadJob, Refusal> {
         self.begin_read_buffer(alias, None)
     }
-    pub(crate) fn begin_read_into(&self, alias: &Value, lease: buffer::Lease) -> Result<ReadJob, Refusal> {
+    pub(crate) fn begin_read_into(
+        &self,
+        alias: &Value,
+        lease: buffer::Lease,
+    ) -> Result<ReadJob, Refusal> {
         self.begin_read_buffer(alias, Some(lease))
     }
-    fn begin_read_buffer(&self, alias: &Value, lease: Option<buffer::Lease>) -> Result<ReadJob, Refusal> {
+    fn begin_read_buffer(
+        &self,
+        alias: &Value,
+        lease: Option<buffer::Lease>,
+    ) -> Result<ReadJob, Refusal> {
         self.identity(alias)?;
         if self.session != self.issued_session {
             return Err(Refusal::Session);
@@ -294,8 +302,14 @@ impl Owner {
         }
         let file = native.file.take().ok_or(Refusal::Closed)?;
         let buffer = match lease {
-            Some(lease) => ReadBuffer::View { lease, retirement: self.native.clone() },
-            None => ReadBuffer::Legacy(Buffer { bytes: [0; 3], retirement: self.native.clone() }),
+            Some(lease) => ReadBuffer::View {
+                lease,
+                retirement: self.native.clone(),
+            },
+            None => ReadBuffer::Legacy(Buffer {
+                bytes: [0; 3],
+                retirement: self.native.clone(),
+            }),
         };
         native.status.active = true;
         native.status.events.push(Event::Start);
@@ -361,13 +375,22 @@ impl Drop for Owner {
 }
 enum ReadBuffer {
     Legacy(Buffer),
-    View { lease: buffer::Lease, retirement: Retirement },
+    View {
+        lease: buffer::Lease,
+        retirement: Retirement,
+    },
 }
-impl From<Buffer> for ReadBuffer { fn from(buffer: Buffer) -> Self { Self::Legacy(buffer) } }
+impl From<Buffer> for ReadBuffer {
+    fn from(buffer: Buffer) -> Self {
+        Self::Legacy(buffer)
+    }
+}
 impl ReadBuffer {
     fn read(&mut self, file: &mut File) -> io::Result<Vec<u8>> {
         match self {
-            Self::Legacy(buffer) => file.read(&mut buffer.bytes).map(|size| buffer.bytes[..size].to_vec()),
+            Self::Legacy(buffer) => file
+                .read(&mut buffer.bytes)
+                .map(|size| buffer.bytes[..size].to_vec()),
             Self::View { lease, .. } => lease.read(file),
         }
     }
@@ -375,7 +398,13 @@ impl ReadBuffer {
 impl Drop for ReadBuffer {
     fn drop(&mut self) {
         if let Self::View { retirement, .. } = self {
-            retirement.0.lock().unwrap().status.events.push(Event::BufferRetired);
+            retirement
+                .0
+                .lock()
+                .unwrap()
+                .status
+                .events
+                .push(Event::BufferRetired);
         }
     }
 }
