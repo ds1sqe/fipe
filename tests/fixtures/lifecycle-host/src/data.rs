@@ -2981,18 +2981,69 @@ mod metadata_source_tests {
 
     #[test]
     fn delayed_reorder_bytes_and_matching_poison_leave_no_result_entry() {
-        for poison in [false,true] {
-            let record=SharedRecord::new([2,7],DataLimits::default()).unwrap();let mut host=Host::default();
-            host.register_data("r",record.attach(DataGrants{schema:true,read:true,write:true,atomic:true}).unwrap().0).unwrap();
-            let mut c=Context::default();let p=c.prepare("data.request_schema (data.record \"r\")").unwrap();let(mut e,p)=c.execute(&mut host,&p,None).unwrap();let Progress::Metadata(t)=p else{panic!("pending")};let reply=e.take_metadata_reply(&host,&t).unwrap();let history=reply.snapshot().clone();
+        for poison in [false, true] {
+            let record =
+                SharedRecord::new([2, 7], DataLimits::default()).unwrap();
+            let mut host = Host::default();
+            host.register_data(
+                "r",
+                record
+                    .attach(DataGrants {
+                        schema: true,
+                        read: true,
+                        write: true,
+                        atomic: true,
+                    })
+                    .unwrap()
+                    .0,
+            )
+            .unwrap();
+            let mut c = Context::default();
+            let p = c
+                .prepare("data.request_schema (data.record \"r\")")
+                .unwrap();
+            let (mut e, p) = c.execute(&mut host, &p, None).unwrap();
+            let Progress::Metadata(t) = p else {
+                panic!("pending")
+            };
+            let reply = e.take_metadata_reply(&host, &t).unwrap();
+            let history = reply.snapshot().clone();
             if poison {
-                let r=record.clone();assert!(std::thread::spawn(move ||{let _guard=r.0.state.lock().unwrap();panic!("metadata poison");}).join().is_err());
+                let r = record.clone();
+                assert!(std::thread::spawn(move || {
+                    let _guard = r.0.state.lock().unwrap();
+                    panic!("metadata poison");
+                })
+                .join()
+                .is_err());
             } else {
-                record.reorder(FieldOrder::TagCounter).unwrap();let state=record.lock().unwrap();assert_eq!(state.read(0),7);assert_eq!(state.read(8),2);println!("metadata reorder physical bytes {:?}, original offset0 is tag7, counter offset8",state.bytes);
+                record.reorder(FieldOrder::TagCounter).unwrap();
+                let state = record.lock().unwrap();
+                assert_eq!(state.read(0), 7);
+                assert_eq!(state.read(8), 2);
+                println!("metadata reorder physical bytes {:?}, original offset0 is tag7, counter offset8",state.bytes);
             }
-            let Progress::Done(Err(f))=e.publish_metadata(&mut host,reply).ok().unwrap() else{panic!("fault")};assert_eq!(f.reason,fipe::value::Reason::Host(if poison{"Failed"}else{"Stale"}.into()));assert_eq!(f.span,history.site().span);
-            let p=c.prepare("data.schema (data.record \"r\")").unwrap();
-            if !poison {for _ in 0..3 {assert!(matches!(c.execute(&mut host,&p,None).unwrap().1,Progress::Done(Ok(_))));}}
+            let Progress::Done(Err(f)) =
+                e.publish_metadata(&mut host, reply).ok().unwrap()
+            else {
+                panic!("fault")
+            };
+            assert_eq!(
+                f.reason,
+                fipe::value::Reason::Host(
+                    if poison { "Failed" } else { "Stale" }.into()
+                )
+            );
+            assert_eq!(f.span, history.site().span);
+            let p = c.prepare("data.schema (data.record \"r\")").unwrap();
+            if !poison {
+                for _ in 0..3 {
+                    assert!(matches!(
+                        c.execute(&mut host, &p, None).unwrap().1,
+                        Progress::Done(Ok(_))
+                    ));
+                }
+            }
         }
     }
     #[test]
@@ -3076,8 +3127,16 @@ mod metadata_source_tests {
             "{:?}",
             snapshot.diagnostics
         );
-        let namespace = declarations.modules.iter().find(|ns| ns.name == "app.data").unwrap();
-        let sentinel_namespace = declarations.modules.iter().find(|ns| ns.name == "sentinel").unwrap();
+        let namespace = declarations
+            .modules
+            .iter()
+            .find(|ns| ns.name == "app.data")
+            .unwrap();
+        let sentinel_namespace = declarations
+            .modules
+            .iter()
+            .find(|ns| ns.name == "sentinel")
+            .unwrap();
         assert!(matches!(
             namespace.ty("Record").unwrap().kind,
             Kind::Type {
@@ -3107,18 +3166,8 @@ mod metadata_source_tests {
         };
         let default = spots[0].default.unwrap();
         assert_eq!(
-            sentinel[sentinel_namespace
-                .module
-                .expr(default)
-                .unwrap()
-                .span
-                .start
-                ..sentinel_namespace
-                    .module
-                    .expr(default)
-                    .unwrap()
-                    .span
-                    .end],
+            sentinel[sentinel_namespace.module.expr(default).unwrap().span.start
+                ..sentinel_namespace.module.expr(default).unwrap().span.end],
             *"2"
         );
         assert!(snapshot.typed.bindings().next().is_some());

@@ -6,8 +6,6 @@ The optional `lifecycle-host` fixture exposes two explicit delayed calls in
 `Host::data_schema` remain synchronous.
 
 ```fipe
-use app.data
-
 data.read_schema (data.request_schema (data.record "r")) "counter"
 ```
 
