@@ -28,8 +28,9 @@ impl Drop for Values {
                 }
                 Value::Function(closure) => {
                     if let Ok(mut closure) = Rc::try_unwrap(closure) {
-                        self.append(core::mem::take(&mut closure.captures));
+                        drop(Forest(core::mem::take(&mut closure.meanings)));
                         self.append(core::mem::take(&mut closure.filled));
+                        self.append(core::mem::take(&mut closure.captures));
                     }
                 }
                 Value::Packed(packed) => {
@@ -724,6 +725,37 @@ impl Drop for Predicates {
 mod value_owner_tests {
     extern crate std;
     use super::*;
+    #[test]
+    fn original_closure_last_rc_drop_protects_captured_and_filled_aliases() {
+        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
+            for guarded_first in [true, false] {
+                let leaf = Rc::new(alloc::vec![Value::Int(7)]);
+                let weak_leaf = Rc::downgrade(&leaf);
+                let mut value = Value::Seq(leaf);
+                let mut ty = Type::Unit;
+                for _ in 0..20_000 {
+                    value = Value::Tuple(Rc::new(alloc::vec![value]));
+                    ty = Type::Not(alloc::boxed::Box::new(ty));
+                }
+                let closure = Rc::new(super::super::Closure { body: 0, captures: alloc::vec![value.clone()], filled: alloc::vec![value], meanings: alloc::vec![ty], guards: Vec::new() });
+                let weak_closure = Rc::downgrade(&closure);
+                let alias = Value::Function(Rc::clone(&closure));
+                if guarded_first {
+                    drop(Values(alloc::vec![alias]));
+                    assert_eq!(closure.captures.len(), 1);
+                    assert_eq!(closure.filled.len(), 1);
+                    assert!(weak_leaf.upgrade().is_some());
+                    drop(closure); // The original ordinary final Rc owner.
+                } else {
+                    drop(closure);
+                    assert!(weak_closure.upgrade().is_some() && weak_leaf.upgrade().is_some());
+                    drop(Values(alloc::vec![alias]));
+                }
+                assert!(weak_closure.upgrade().is_none() && weak_leaf.upgrade().is_none());
+            }
+        }).unwrap().join().unwrap();
+    }
+
     #[test]
     fn deep_container_owners_preserve_both_shared_alias_orders() {
         std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {

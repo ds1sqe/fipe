@@ -38,6 +38,8 @@ impl Drop for BodyFrame {
         drop(crate::value::resource::Forest(core::mem::take(
             &mut self.meanings,
         )));
+        drop(crate::value::resource::Values(core::mem::take(&mut self.locals)));
+        drop(crate::value::resource::Values(core::mem::take(&mut self.captures)));
     }
 }
 

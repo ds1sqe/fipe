@@ -249,6 +249,8 @@ pub struct Closure {
 impl Drop for Closure {
     fn drop(&mut self) {
         drop(resource::Forest(core::mem::take(&mut self.meanings)));
+        drop(resource::Values(core::mem::take(&mut self.captures)));
+        drop(resource::Values(core::mem::take(&mut self.filled)));
     }
 }
 

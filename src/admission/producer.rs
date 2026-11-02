@@ -2549,8 +2549,8 @@ mod immediate_allocation_tests {
             (String::from(r#""" ++ "é""#), Value::Text(Rc::new(String::from("é")))),
             (String::from(r#""é" ++ """#), Value::Text(Rc::new(String::from("é")))),
             (String::from("[1, 2] ++ [3]"), Value::seq(alloc::vec![Value::Int(1), Value::Int(2), Value::Int(3)])),
-            (String::from("xs: Vec<Integer> = []\nxs ++ [3]"), Value::seq(alloc::vec![Value::Int(3)])),
-            (String::from("xs: Vec<Integer> = []\n[3] ++ xs"), Value::seq(alloc::vec![Value::Int(3)])),
+            (String::from("xs: [Integer; 0] = []\nxs ++ [3]"), Value::seq(alloc::vec![Value::Int(3)])),
+            (String::from("xs: [Integer; 0] = []\n[3] ++ xs"), Value::seq(alloc::vec![Value::Int(3)])),
         ] {
             let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
             let Outcome::Done(Ok(report)) = session.line(&source) else { panic!("genuine source") };

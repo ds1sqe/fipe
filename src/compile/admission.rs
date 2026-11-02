@@ -639,7 +639,7 @@ mod prepared_constant_tests {
     #[test]
     fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
         for (source, packed) in [
-            ("Compile ((7, \"é\"), [[1, 2], []])", false),
+            ("xs: Vec<Vec<Integer>> = [[1, 2], []]\nCompile ((7, \"é\"), xs)", false),
             ("type Key where self.inspect: Integer\ntype A: Key { n: Integer }\nimpl A: Key { inspect = self => self.n }\nf: Key -> Key = x => x\nCompile (f (A 7))", true),
         ] {
             let module = crate::parse::parse(crate::lex::lex(source)).unwrap();
