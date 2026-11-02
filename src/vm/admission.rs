@@ -1484,7 +1484,7 @@ impl References<'_> {
                         Callee::Derived {ty,..}=>type_references(ty,&tables,self.work)?,
                         Callee::Dispatch {member,witness}=>{
                             if tables.dispatch.get(*member).is_none() {return Err(Self::invalid());}
-                            match witness {Witness::Meaning(ty)=>type_references(ty,&tables,self.work)?,Witness::Value(_)=>()},
+                            match witness {Witness::Meaning(ty)=>type_references(ty,&tables,self.work)?,Witness::Value(_)=>()}
                         },
                         Callee::Value(_)=>(),
                     }
