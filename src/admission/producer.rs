@@ -3806,7 +3806,7 @@ mod erased_witness_tests {
         let mut declarations=crate::decl::Declarations::new();
         declarations.commands("pub tick: () -> Integer").unwrap();
         let mut checked=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
-        let Outcome::Done(Ok(report))=checked.line("cached = { tick ()\n x => x }\n(cached, cached, cached 7, cached \"s\")") else {panic!("source")};
+        let Outcome::Done(Ok(report))=checked.line("cached = { ignored = tick ()\n x => x }\n(cached, cached, cached 7, cached \"s\")") else {panic!("source")};
         assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());
         let code=&report.executable().unwrap().0;
         let run=|guarded:bool,budget:Option<u64>| {
@@ -3857,7 +3857,10 @@ mod erased_witness_tests {
                 let (result,charged,ticks)=run(guarded,Some(budget));
                 assert!(matches!(result,Err(crate::vm::Fault {reason:crate::value::Reason::Budget,..})));
                 assert_eq!(charged,budget);
-                assert_eq!(ticks,usize::from(budget>0));
+                let (ordinary,ordinary_charged,ordinary_ticks)=run(false,Some(budget));
+                assert!(matches!(ordinary,Err(crate::vm::Fault {reason:crate::value::Reason::Budget,..})));
+                assert_eq!(charged,ordinary_charged);
+                assert_eq!(ticks,ordinary_ticks);
             }
         }
     }
@@ -3869,8 +3872,8 @@ mod erased_witness_tests {
             ("use_value = x => with marker x { inspect () }\n(map use_value [7,8], map use_value [\"s\",\"t\"])","([42, 42], [42, 42])",4),
             ("make = x => { y => with marker (x, y) { inspect () } }\nmap (make 7) [\"s\",\"t\"]","[42, 42]",2),
             ("make = x => { _ => with marker x { inspect () } }\nfs = map make [7,8]\nmap (f => f ()) fs","[42, 42]",2),
-            ("type Token<T> {}\nuse_value = x => with marker x { inspect () }\n(use_value (Token<Integer> {}), use_value (Token<String> {}))","(42, 42)",2),
-            ("type W<T> {}\nimpl W<a> { probe: () -> Integer = _ => with marker (W<a> {}) { inspect () }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W {}\ny: W<String> = W {}\n(x.call, y.call)","(42, 42)",2),
+            ("type Token<T> { unit: () }\nx: Token<Integer> = Token ()\ny: Token<String> = Token ()\nuse_value = x => with marker x { inspect () }\n(use_value x, use_value y)","(42, 42)",2),
+            ("type W<T> { unit: () }\nimpl W<a> { probe: () -> Integer = _ => { token: W<a> = W ()\nwith marker token { inspect () } }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W ()\ny: W<String> = W ()\n(x.call, y.call)","(42, 42)",2),
         ].into_iter().enumerate() {
             let mut declarations=crate::decl::Declarations::new();
             declarations.commands("pub inspect: () -> Integer").unwrap();
