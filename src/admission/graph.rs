@@ -1173,10 +1173,9 @@ mod tests {
     }
 
     #[test]
-    fn retained_guard_predicates_reach_their_original_host_test_body() {
-        let mut declarations=crate::decl::Declarations::new();
-        declarations.commands("pub positive: Integer -> Bool").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("type Positive: Integer where positive self\noriginal = x => 0\nguarded: Positive -> Integer = original\n(guarded, 7, \"s\")",declarations);
+    fn retained_guard_predicates_reach_their_original_test_body() {
+        let declarations=crate::decl::Declarations::new();
+        let (machine,values,shapes)=stored_callback_fixture("type Positive: Integer where self > 0\noriginal = x => 0\nguarded: Positive -> Integer = original\n(guarded, 7, \"s\")",declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
         let scalar=||ir::Type::Meaning {index:integer,arguments:Vec::new()};
         let expected=ir::Type::Function {parameter:Box::new(scalar()),result:Box::new(scalar())};
@@ -1188,9 +1187,9 @@ mod tests {
         bodies.extend(program.tests.iter().flatten().copied());
         let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let fuel=machine.charged();let trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let predicate=trace.calls.iter().find(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")).expect("retained actual guard reaches original predicate Host code");
-        assert!(matches!(predicate.shape.parameters(),[ir::Type::Meaning {index,..}] if *index==integer));
-        assert!(matches!(predicate.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.bool));
+        let predicate=trace.calls.iter().find(|call|program.tests.iter().flatten().any(|body|*body==call.site.0)&&matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Native(index),..} if program.tables.borrow().declarations[index].label=="cmp")).expect("retained actual guard reaches its original pure Test body and native comparison");
+        assert!(matches!(predicate.shape.parameters(),[ir::Type::Meaning {index:a,..},ir::Type::Meaning {index:b,..}] if *a==integer&&*b==integer));
+        assert!(matches!(predicate.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.ordering));
         assert_eq!(machine.charged(),fuel);
     }
 
