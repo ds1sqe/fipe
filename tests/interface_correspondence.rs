@@ -1346,17 +1346,26 @@ fn public_names_require_components_before_shared_validation() {
         }
     }
     let mut d = Declarations::new();
-    d.module("source", "pub helper: Integer -> Integer").unwrap();
-    d.module("host", "use source.helper as renamed\npub f: Integer").unwrap();
+    d.module("source", "pub helper: Integer -> Integer")
+        .unwrap();
+    d.module("host", "use source.helper as renamed\npub f: Integer")
+        .unwrap();
     Interface::check(&d, &[], Limits::default()).unwrap();
     for empty_component in [false, true] {
         let mut changed = d.clone();
-        let Entry::Item(item) = &mut changed.modules[1].module.entries[0] else { panic!() };
-        let ItemKind::Use {names} = &mut item.kind else { panic!() };
+        let Entry::Item(item) = &mut changed.modules[1].module.entries[0]
+        else {
+            panic!()
+        };
+        let ItemKind::Use { names } = &mut item.kind else {
+            panic!()
+        };
         let name = names[0].alias.as_mut().unwrap();
         let site = name.span;
         name.segments.clear();
-        if empty_component { name.segments.push(String::new()); }
+        if empty_component {
+            name.segments.push(String::new());
+        }
         assert!(matches!(Interface::check(&changed, &[], Limits::default()),
             Err(Error::InvalidContract {module: 2, site: actual}) if actual == site));
     }
