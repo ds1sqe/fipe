@@ -1199,7 +1199,7 @@ mod supplied_shape_tests {
         for operation in ["read", "default"] {
             for order in [["Integer", "String"], ["String", "Integer"]] {
                 let mut declarations = crate::decl::Declarations::new();
-                declarations.module("host", "pub type Token<T> { value: Bool }\nimpl Token<a>: Read { read: String -> Result<Self, ParseError> }\nimpl Token<a>: Default { default: Self }").unwrap();
+                declarations.module("host", "pub type Token<T>: Read & Default { value: Bool }\nimpl Token<a>: Read { read: String -> Result<Self, ParseError> }\nimpl Token<a>: Default { default: Self }").unwrap();
                 let mut checked = CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
                 let mut source = String::from("use host\n");
                 for (index, ty) in order.iter().enumerate() {
