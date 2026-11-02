@@ -13,9 +13,24 @@ fn profiles_preserve_canonical_leaf_aliases() {
         (library::codec::SOURCES, 5, "use std.codec.json\nuse std.codec.yaml\nuse std.codec.json.Value as J\nuse std.codec.yaml.Document as Y\nuse std.codec.csv.Row as C\nx: J = json.Number \"2\"\ny: Y = yaml.Number \"2\"\nz: C = C [\"2\"]\n(x,y,z)"),
     ] {
         let declarations = Declarations::new();
+        let source_bytes = sources.iter().map(|s| s.text.len()).sum();
+        assert_eq!(library::prepare(sources, &["std"], &declarations, Limits { modules: count - 1, source_bytes }), Err(library::Error::ModuleLimit));
+        assert_eq!(library::prepare(sources, &["std"], &declarations, Limits { modules: count, source_bytes: source_bytes - 1 }), Err(library::Error::SourceByteLimit));
         let files = library::prepare(sources, &["std"], &declarations, Limits { modules: count, source_bytes: sources.iter().map(|s| s.text.len()).sum() }).unwrap();
         assert_eq!(files.len(), count);
-        let module = parse(lex(imports)).unwrap();
+        let mut imports = String::from(imports);
+        for (namespace, prefix, members) in [
+            ("csv", "C", &["Row", "Table", "Header", "Newline", "Options", "Reason", "Step", "ParseLimits", "EncodeLimits", "IntegerLimits", "ParseError", "ConversionError", "EncodeError", "DecodeError"][..]),
+            ("yaml", "Y", &["Document", "Reason", "Step", "ParseLimits", "EncodeLimits", "IntegerLimits", "ParseError", "ConversionError", "EncodeError", "DecodeError"][..]),
+            ("json", "J", &["Value", "Reason", "Step", "ParseLimits", "EncodeLimits", "IntegerLimits", "ParseError", "ConversionError", "EncodeError", "DecodeError"][..]),
+        ] {
+            if sources.iter().any(|s| s.name == format!("std.codec.{namespace}")) {
+                for member in members {
+                    imports = format!("use std.codec.{namespace}.{member} as {prefix}{member}\n{imports}");
+                }
+            }
+        }
+        let module = parse(lex(&imports)).unwrap();
         check::check(&module, &declarations, &files, check::Options::default()).unwrap();
     }
 }

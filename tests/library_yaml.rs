@@ -88,12 +88,12 @@ impl Harness {
         );
     }
     fn text_cases(&mut self, body: &str, cases: &[(&str, &str)]) {
-        if !self.text_programs.contains_key(body) {
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.text_programs.entry(body.into()) {
             let source = format!("case: String -> String = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"text fixture refused\" }}\np = yaml.ParseLimits 65536 64 4096 65536 10000000\ne = yaml.EncodeLimits 65536 64 4096 65536 10000000\n{body}\n}}\ncase");
             let Outcome::Done(report) = self.session.query(&source) else { panic!("query requested effects"); };
             assert!(report.diagnostics.is_empty(), "{body}: {:?}", report.diagnostics);
             let program = compile::compile(&report.unit.unwrap());
-            self.text_programs.insert(body.into(), program);
+            entry.insert(program);
         }
         let program = &self.text_programs[body];
         for (input, expected) in cases {
@@ -216,6 +216,32 @@ fn exact_block_chomping_at_eof_and_folding() {
  (">\n  a\n\n  b","a\nb"),
  (">-\n  a\n    b\n  c\n","a\n  b\nc"),
  ("|+\r\n  a\r\n\r\n","a\n\n"),
+ ("|\n  a\n  b\n","a\nb\n"),
+ ("|\n  a\n\n  b","a\n\nb"),
+ ("|\n  a\n    \n  b","a\n\nb"),
+ ("|-\n  a\n  b","a\nb"),
+ ("|-\n  a\n  b\n","a\nb"),
+ ("|-\n  a\n\n  b","a\n\nb"),
+ ("|-\n  a\n    \n  b","a\n\nb"),
+ ("|+\n  a\n  b","a\nb"),
+ ("|+\n  a\n  b\n","a\nb\n"),
+ ("|+\n  a\n\n  b","a\n\nb"),
+ ("|+\n  a\n    \n  b","a\n\nb"),
+ (">\n  a\n  b\n","a b\n"),
+ (">\n  a\n    \n  b","a\nb"),
+ (">-\n  a\n  b","a b"),
+ (">-\n  a\n  b\n","a b"),
+ (">-\n  a\n\n  b","a\nb"),
+ (">-\n  a\n    \n  b","a\nb"),
+ (">+\n  a\n  b","a b"),
+ (">+\n  a\n  b\n","a b\n"),
+ (">+\n  a\n\n  b","a\nb"),
+ (">+\n  a\n    \n  b","a\nb"),
+ (">\n  a\n    b\n  c","a\n  b\nc"),
+ (">\n  a\n    b\n  c\n","a\n  b\nc\n"),
+ (">-\n  a\n    b\n  c","a\n  b\nc"),
+ (">+\n  a\n    b\n  c","a\n  b\nc"),
+ (">+\n  a\n    b\n  c\n","a\n  b\nc\n"),
 ]);
 }
 
@@ -286,4 +312,28 @@ fn manual_control_text_roundtrips_through_quoted_escapes() {
  let mut h = Harness::new();
  h.yes("\u{7f}\u{80}\u{85}\u{9f}\r\0", "doc = yaml.Text input\nout = must (yaml.stringify e doc)\n(yaml.parse p out) == (Ok doc)");
  h.parse_reason("\u{80}", "Syntax");
+}
+
+#[test]
+fn exact_integer_growth_and_work_guards() {
+ let mut h = Harness::new();
+ h.yes("2", "value = yaml.Number input\n(yaml.integer (yaml.IntegerLimits 1 70) value) == (Ok 2) &&\n(yaml.integer (yaml.IntegerLimits 100 69) value) == (Err (yaml.ConversionError yaml.WorkLimit [])) &&\n(yaml.integer (yaml.IntegerLimits 0 1000000) value) == (Err (yaml.ConversionError yaml.DigitLimit []))");
+ h.yes("1e999999999999999999999999999", "(yaml.integer i (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))");
+ h.yes("1e-999999999999999999999999999", "(yaml.integer i (yaml.Number input)) == (Err (yaml.ConversionError yaml.NonIntegral []))");
+ h.yes("0e-999999999999999999999999999", "(yaml.integer i (yaml.Number input)) == (Ok 0)");
+ h.yes("0e999999999999999999999999999", "(yaml.integer i (yaml.Number input)) == (Ok 0)");
+ h.yes("900719925474099312345678901234567890", "(yaml.integer i (yaml.Number input)) == (Ok 900719925474099312345678901234567890)");
+ h.yes("2", "doc = yaml.Number input\n(yaml.stringify (yaml.EncodeLimits 1 1 1 1 29) doc) == (Ok input) && (yaml.stringify (yaml.EncodeLimits 100 100 100 100 28) doc) == (Err (yaml.EncodeError yaml.WorkLimit [] Nothing))");
+}
+
+#[test]
+fn scalar_resolution_manual_validation_and_unicode_coordinates() {
+ let mut h = Harness::new();
+ h.yes("[9007199254740993, +12, 01, 0o10, 0x10, .5, 1., 100e-2]", "(yaml.parse p input) == (Ok (yaml.Sequence [yaml.Number \"9007199254740993\", yaml.Number \"+12\", yaml.Number \"01\", yaml.Number \"0o10\", yaml.Number \"0x10\", yaml.Number \".5\", yaml.Number \"1.\", yaml.Number \"100e-2\"]))");
+ h.yes(".5", "doc = must (yaml.parse p input)\n(yaml.integer i doc) == (Err (yaml.ConversionError yaml.NonIntegral []))");
+ h.yes("é: 1\r\nx: *a", "(yaml.parse p input) == (Err (yaml.ParseError yaml.UnsupportedAlias 10 2 4))");
+ h.yes("a: 1\n\"\\u0061\": 2", "(yaml.parse p input) == (Err (yaml.ParseError yaml.DuplicateKey 5 2 1))");
+ h.yes("", "doc = yaml.Mapping [(\"x\", yaml.Null), (\"x\", yaml.Number \"2\")]\n(yaml.get \"x\" doc) == (Err (yaml.ConversionError yaml.DuplicateKey [yaml.Field \"x\"])) && (yaml.stringify e doc) == (Err (yaml.EncodeError yaml.DuplicateKey [yaml.Field \"x\"] Nothing))");
+ h.yes("é", "doc = yaml.Text input\n(yaml.stringify (yaml.EncodeLimits 4 1 1 2 1000000) doc) == (Ok \"\\\"é\\\"\") && (yaml.stringify (yaml.EncodeLimits 100 100 100 1 1000000) doc) == (Err (yaml.EncodeError yaml.ScalarLimit [] Nothing))");
+ h.yes("", "(yaml.parse (yaml.ParseLimits 0 1 1 0 100000) input) == (Ok yaml.Null)");
 }

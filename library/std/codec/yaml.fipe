@@ -529,8 +529,9 @@ pub parse:
                 s => {
                 Ok s = hspace s
                 if (peek s) == 35 {
-                    Ok s = comment s
-                    flow_space s
+                    if (s.pos > 0 && (white (at (s.pos - 1))) == False) { Err (Failure Syntax s.pos) }
+                    else { Ok s = comment s
+                     flow_space s }
                 }
                 else if (peek s) == 10 {
                     flow_space (move 1 s)
@@ -1024,11 +1025,8 @@ pub parse:
                             } else {
                                 checked
                             }
-                            collect indent (if spaces > leading {
-                                    spaces
-                                } else {
-                                    leading
-                                }) (pieces ++ [Piece "" -more=False -ended=((peek end) != -1)]) next
+                            next_leading = indent | { Just _ => 0, Nothing => if spaces > leading { spaces } else { leading } }
+                            collect indent next_leading (pieces ++ [Piece "" -more=False -ended=((peek end) != -1)]) next
                         }
                         else if spaces <= parent {
                             Ok (pieces, line_start)
