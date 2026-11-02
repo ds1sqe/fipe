@@ -1,308 +1,1256 @@
 //! A fixed encoded record. Checked resource identities never grant native access.
 use crate::buffer::{Accounting, Book, Charge, Dimension, Ledger, Limits};
 use crate::work::{Refusal, Site};
-use fipe::value::{resource::{ResourceDomain, ResourceType}, Value};
-use std::{mem::size_of, rc::Rc, sync::{Arc, Mutex, MutexGuard, Weak, atomic::{AtomicUsize, Ordering}}};
+use fipe::value::{
+    resource::{ResourceDomain, ResourceType},
+    Value,
+};
+use std::{
+    mem::size_of,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, MutexGuard, Weak,
+    },
+};
 
 pub(crate) const API: &str = "pub type resource Record\npub type resource Field\npub type resource Schema\npub record: String -> Record\npub field: Record -> String -> Field\npub read: Field -> Integer\npub write: Field -> Integer -> ()\npub schema: Record -> Schema\npub read_schema: Schema -> String -> Integer\npub get: Record -> Integer\npub set: Record -> Integer -> ()\npub load: Record -> Integer\npub store: Record -> Integer -> ()\npub fetch_add: Record -> Integer -> Integer";
 const HARD: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DataError { Profile, Context, Type, Issuer, Key, Generation, Name, Denied, Closed, Busy, Stale, Bounds, DType, Device, Alignment, Unsupported, Overflow, Exhausted, Budget(Dimension), Failed }
+pub enum DataError {
+    Profile,
+    Context,
+    Type,
+    Issuer,
+    Key,
+    Generation,
+    Name,
+    Denied,
+    Closed,
+    Busy,
+    Stale,
+    Bounds,
+    DType,
+    Device,
+    Alignment,
+    Unsupported,
+    Overflow,
+    Exhausted,
+    Budget(Dimension),
+    Failed,
+}
 type Result<T> = std::result::Result<T, DataError>;
-fn charge(book: &Book, amounts: &[(Dimension,u64)]) -> Result<Charge> {
-    Charge::reserve(book, None, amounts).map_err(|e| match e { Refusal::Budget(d) => DataError::Budget(d), _ => DataError::Exhausted })
+fn charge(book: &Book, amounts: &[(Dimension, u64)]) -> Result<Charge> {
+    Charge::reserve(book, None, amounts).map_err(|e| match e {
+        Refusal::Budget(d) => DataError::Budget(d),
+        _ => DataError::Exhausted,
+    })
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DataGrants { pub schema: bool, pub read: bool, pub write: bool, pub atomic: bool }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FieldOrder { CounterTag, TagCounter }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FieldId { Counter, Tag }
-impl FieldId {
-    fn named(name: &str) -> Result<Self> { match name { "counter" => Ok(Self::Counter), "tag" => Ok(Self::Tag), _ => Err(DataError::Unsupported) } }
-    fn name(self) -> &'static str { match self { Self::Counter => "counter", Self::Tag => "tag" } }
+pub struct DataGrants {
+    pub schema: bool,
+    pub read: bool,
+    pub write: bool,
+    pub atomic: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DType { I64Le, Unsupported(u32) }
+pub enum FieldOrder {
+    CounterTag,
+    TagCounter,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Device { Host, Unsupported(u32) }
+pub enum FieldId {
+    Counter,
+    Tag,
+}
+impl FieldId {
+    fn named(name: &str) -> Result<Self> {
+        match name {
+            "counter" => Ok(Self::Counter),
+            "tag" => Ok(Self::Tag),
+            _ => Err(DataError::Unsupported),
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Counter => "counter",
+            Self::Tag => "tag",
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RecordLayout { pub shape: [usize;1], pub stride: usize, pub dtype: DType, pub device: Device, pub alignment: usize }
-impl Default for RecordLayout { fn default() -> Self { Self { shape:[2], stride:8, dtype:DType::I64Le, device:Device::Host, alignment:1 } } }
+pub enum DType {
+    I64Le,
+    Unsupported(u32),
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FieldSchema { pub id: FieldId, pub name: &'static str, pub offset: usize, pub width: usize, pub dtype: DType, pub nullable: bool }
+pub enum Device {
+    Host,
+    Unsupported(u32),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordLayout {
+    pub shape: [usize; 1],
+    pub stride: usize,
+    pub dtype: DType,
+    pub device: Device,
+    pub alignment: usize,
+}
+impl Default for RecordLayout {
+    fn default() -> Self {
+        Self {
+            shape: [2],
+            stride: 8,
+            dtype: DType::I64Le,
+            device: Device::Host,
+            alignment: 1,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldSchema {
+    pub id: FieldId,
+    pub name: &'static str,
+    pub offset: usize,
+    pub width: usize,
+    pub dtype: DType,
+    pub nullable: bool,
+}
 /// Immutable provider ceilings. Only the five native ledger dimensions apply.
 #[derive(Clone, Debug)]
-pub struct DataLimits { ledger: Limits, attachments: usize, bindings: usize, fields: usize, schemas: usize, observations: usize, observation_bytes: usize }
+pub struct DataLimits {
+    ledger: Limits,
+    attachments: usize,
+    bindings: usize,
+    fields: usize,
+    schemas: usize,
+    observations: usize,
+    observation_bytes: usize,
+}
 impl Default for DataLimits {
     fn default() -> Self {
         let mut ledger = Limits::default();
-        for d in [Dimension::Tasks,Dimension::PhysicalJobs,Dimension::InputBytes,Dimension::OutputBytes,Dimension::HandoffBytes,Dimension::DeliveryBytes,Dimension::InFlightBytes] { ledger = ledger.with(d,0); }
-        ledger = ledger.with(Dimension::Backings,1).with(Dimension::BackingBytes,16).with(Dimension::Views,44).with(Dimension::CopyBytes,1024).with(Dimension::CopiedBytes,1024);
-        Self { ledger, attachments:11, bindings:4, fields:4, schemas:4, observations:4, observation_bytes:256 }
+        for d in [
+            Dimension::Tasks,
+            Dimension::PhysicalJobs,
+            Dimension::InputBytes,
+            Dimension::OutputBytes,
+            Dimension::HandoffBytes,
+            Dimension::DeliveryBytes,
+            Dimension::InFlightBytes,
+        ] {
+            ledger = ledger.with(d, 0);
+        }
+        ledger = ledger
+            .with(Dimension::Backings, 1)
+            .with(Dimension::BackingBytes, 16)
+            .with(Dimension::Views, 44)
+            .with(Dimension::CopyBytes, 1024)
+            .with(Dimension::CopiedBytes, 1024);
+        Self {
+            ledger,
+            attachments: 11,
+            bindings: 4,
+            fields: 4,
+            schemas: 4,
+            observations: 4,
+            observation_bytes: 256,
+        }
     }
 }
 impl DataLimits {
     pub fn with(mut self, dimension: Dimension, ceiling: u64) -> Result<Self> {
-        let max = match dimension { Dimension::Backings => 1, Dimension::BackingBytes => 16, Dimension::Views => 44, Dimension::CopyBytes | Dimension::CopiedBytes => 1024, _ => return Err(DataError::Profile) };
-        if ceiling > max || ceiling > self.ledger.ceiling(dimension) { return Err(DataError::Profile); }
-        self.ledger = self.ledger.with(dimension,ceiling); Ok(self)
+        let max = match dimension {
+            Dimension::Backings => 1,
+            Dimension::BackingBytes => 16,
+            Dimension::Views => 44,
+            Dimension::CopyBytes | Dimension::CopiedBytes => 1024,
+            _ => return Err(DataError::Profile),
+        };
+        if ceiling > max || ceiling > self.ledger.ceiling(dimension) {
+            return Err(DataError::Profile);
+        }
+        self.ledger = self.ledger.with(dimension, ceiling);
+        Ok(self)
     }
-    pub fn attachments(mut self, n: usize) -> Result<Self> { if n > self.attachments { return Err(DataError::Profile); } self.attachments=n; Ok(self) }
-    pub fn bindings(mut self, n: usize) -> Result<Self> { if n > self.bindings { return Err(DataError::Profile); } self.bindings=n; Ok(self) }
-    pub fn fields(mut self, n: usize) -> Result<Self> { if n > self.fields { return Err(DataError::Profile); } self.fields=n; Ok(self) }
-    pub fn schemas(mut self, n: usize) -> Result<Self> { if n > self.schemas { return Err(DataError::Profile); } self.schemas=n; Ok(self) }
-    pub fn observations(mut self, n: usize) -> Result<Self> { if n > self.observations { return Err(DataError::Profile); } self.observations=n; Ok(self) }
-    pub fn observation_bytes(mut self, n: usize) -> Result<Self> { if n > self.observation_bytes { return Err(DataError::Profile); } self.observation_bytes=n; Ok(self) }
+    pub fn attachments(mut self, n: usize) -> Result<Self> {
+        if n > self.attachments {
+            return Err(DataError::Profile);
+        }
+        self.attachments = n;
+        Ok(self)
+    }
+    pub fn bindings(mut self, n: usize) -> Result<Self> {
+        if n > self.bindings {
+            return Err(DataError::Profile);
+        }
+        self.bindings = n;
+        Ok(self)
+    }
+    pub fn fields(mut self, n: usize) -> Result<Self> {
+        if n > self.fields {
+            return Err(DataError::Profile);
+        }
+        self.fields = n;
+        Ok(self)
+    }
+    pub fn schemas(mut self, n: usize) -> Result<Self> {
+        if n > self.schemas {
+            return Err(DataError::Profile);
+        }
+        self.schemas = n;
+        Ok(self)
+    }
+    pub fn observations(mut self, n: usize) -> Result<Self> {
+        if n > self.observations {
+            return Err(DataError::Profile);
+        }
+        self.observations = n;
+        Ok(self)
+    }
+    pub fn observation_bytes(mut self, n: usize) -> Result<Self> {
+        if n > self.observation_bytes {
+            return Err(DataError::Profile);
+        }
+        self.observation_bytes = n;
+        Ok(self)
+    }
 }
-struct Grant { token: Arc<()>, active: bool, rights: DataGrants, epoch: u64 }
+struct Grant {
+    token: Arc<()>,
+    active: bool,
+    rights: DataGrants,
+    epoch: u64,
+}
 struct RecordState {
-    bytes: Box<[u8;16]>, order: FieldOrder, source: u64, schema: u64, data: u64,
-    closed: bool, leased: bool, grants: Vec<Grant>, reads: u64, writes: u64, adds: u64,
+    bytes: Box<[u8; 16]>,
+    order: FieldOrder,
+    source: u64,
+    schema: u64,
+    data: u64,
+    closed: bool,
+    leased: bool,
+    grants: Vec<Grant>,
+    reads: u64,
+    writes: u64,
+    adds: u64,
 }
-struct Provider { state: Mutex<RecordState>, identity: Arc<()>, limits: DataLimits, book: Book, observations: Arc<AtomicUsize>, #[cfg(test)] gate: Mutex<Option<Arc<TestGate>>>, _backing: Charge }
+struct Provider {
+    state: Mutex<RecordState>,
+    identity: Arc<()>,
+    limits: DataLimits,
+    book: Book,
+    observations: Arc<AtomicUsize>,
+    #[cfg(test)]
+    gate: Mutex<Option<Arc<TestGate>>>,
+    _backing: Charge,
+}
 /// Shared native ownership only; no VM values, sessions or resource witnesses.
 #[derive(Clone)]
 pub struct SharedRecord(Arc<Provider>);
-pub struct Attachment { access: Access }
+pub struct Attachment {
+    access: Access,
+}
 #[derive(Clone)]
-pub(crate) struct Access { provider: SharedRecord, token: Arc<()> }
+pub(crate) struct Access {
+    provider: SharedRecord,
+    token: Arc<()>,
+}
 /// A weak control cannot retain the backing or issue another attachment.
 #[derive(Clone)]
-pub struct GrantControl { provider: Weak<Provider>, token: Arc<()> }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DataStatus { source_revision: u64, schema_revision: u64, data_revision: u64, closed: bool, active_field_lease: bool, successful_reads: u64, successful_writes: u64, successful_fetch_adds: u64, lifetime_attachments: usize, accounting: Accounting }
-impl DataStatus {
-    pub fn source_revision(&self) -> u64 { self.source_revision }
-    pub fn schema_revision(&self) -> u64 { self.schema_revision }
-    pub fn data_revision(&self) -> u64 { self.data_revision }
-    pub fn closed(&self) -> bool { self.closed }
-    pub fn active_field_lease(&self) -> bool { self.active_field_lease }
-    pub fn successful_reads(&self) -> u64 { self.successful_reads }
-    pub fn successful_writes(&self) -> u64 { self.successful_writes }
-    pub fn successful_fetch_adds(&self) -> u64 { self.successful_fetch_adds }
-    pub fn lifetime_attachments(&self) -> usize { self.lifetime_attachments }
-    pub fn accounting(&self) -> &Accounting { &self.accounting }
+pub struct GrantControl {
+    provider: Weak<Provider>,
+    token: Arc<()>,
 }
-fn next(n: u64) -> Result<u64> { n.checked_add(1).ok_or(DataError::Exhausted) }
-impl RecordState {
-    fn offset(&self, id: FieldId) -> usize { match (self.order,id) { (FieldOrder::CounterTag,FieldId::Counter) | (FieldOrder::TagCounter,FieldId::Tag) => 0, _ => 8 } }
-    fn read(&self, offset: usize) -> i64 { i64::from_le_bytes(self.bytes[offset..offset+8].try_into().expect("validated extent")) }
-    fn write(&mut self, offset: usize, value: i64) { self.bytes[offset..offset+8].copy_from_slice(&value.to_le_bytes()); }
-    fn fields(&self) -> [FieldSchema;2] {
-        let ids=match self.order { FieldOrder::CounterTag => [FieldId::Counter,FieldId::Tag], FieldOrder::TagCounter => [FieldId::Tag,FieldId::Counter] };
-        ids.map(|id| FieldSchema { id, name:id.name(), offset:self.offset(id), width:8, dtype:DType::I64Le, nullable:false })
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataStatus {
+    source_revision: u64,
+    schema_revision: u64,
+    data_revision: u64,
+    closed: bool,
+    active_field_lease: bool,
+    successful_reads: u64,
+    successful_writes: u64,
+    successful_fetch_adds: u64,
+    lifetime_attachments: usize,
+    accounting: Accounting,
+}
+impl DataStatus {
+    pub fn source_revision(&self) -> u64 {
+        self.source_revision
     }
-    fn available(&self) -> Result<()> { if self.closed { Err(DataError::Closed) } else { Ok(()) } }
-    fn idle(&self) -> Result<()> { if self.leased { Err(DataError::Busy) } else { Ok(()) } }
+    pub fn schema_revision(&self) -> u64 {
+        self.schema_revision
+    }
+    pub fn data_revision(&self) -> u64 {
+        self.data_revision
+    }
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+    pub fn active_field_lease(&self) -> bool {
+        self.active_field_lease
+    }
+    pub fn successful_reads(&self) -> u64 {
+        self.successful_reads
+    }
+    pub fn successful_writes(&self) -> u64 {
+        self.successful_writes
+    }
+    pub fn successful_fetch_adds(&self) -> u64 {
+        self.successful_fetch_adds
+    }
+    pub fn lifetime_attachments(&self) -> usize {
+        self.lifetime_attachments
+    }
+    pub fn accounting(&self) -> &Accounting {
+        &self.accounting
+    }
+}
+fn next(n: u64) -> Result<u64> {
+    n.checked_add(1).ok_or(DataError::Exhausted)
+}
+impl RecordState {
+    fn offset(&self, id: FieldId) -> usize {
+        match (self.order, id) {
+            (FieldOrder::CounterTag, FieldId::Counter)
+            | (FieldOrder::TagCounter, FieldId::Tag) => 0,
+            _ => 8,
+        }
+    }
+    fn read(&self, offset: usize) -> i64 {
+        i64::from_le_bytes(
+            self.bytes[offset..offset + 8]
+                .try_into()
+                .expect("validated extent"),
+        )
+    }
+    fn write(&mut self, offset: usize, value: i64) {
+        self.bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    fn fields(&self) -> [FieldSchema; 2] {
+        let ids = match self.order {
+            FieldOrder::CounterTag => [FieldId::Counter, FieldId::Tag],
+            FieldOrder::TagCounter => [FieldId::Tag, FieldId::Counter],
+        };
+        ids.map(|id| FieldSchema {
+            id,
+            name: id.name(),
+            offset: self.offset(id),
+            width: 8,
+            dtype: DType::I64Le,
+            nullable: false,
+        })
+    }
+    fn available(&self) -> Result<()> {
+        if self.closed {
+            Err(DataError::Closed)
+        } else {
+            Ok(())
+        }
+    }
+    fn idle(&self) -> Result<()> {
+        if self.leased {
+            Err(DataError::Busy)
+        } else {
+            Ok(())
+        }
+    }
 }
 impl SharedRecord {
-    pub fn new(values: [i64;2], limits: DataLimits) -> Result<Self> {
-        let book=Ledger::new(limits.ledger.clone());
-        let backing=charge(&book,&[(Dimension::Backings,1),(Dimension::BackingBytes,16)])?;
-        let mut bytes=Box::new([0;16]); bytes[..8].copy_from_slice(&values[0].to_le_bytes()); bytes[8..].copy_from_slice(&values[1].to_le_bytes());
-        Ok(Self(Arc::new(Provider { state:Mutex::new(RecordState { bytes,order:FieldOrder::CounterTag,source:1,schema:1,data:1,closed:false,leased:false,grants:vec![],reads:0,writes:0,adds:0 }), identity:Arc::new(()),limits,book,observations:Arc::new(AtomicUsize::new(0)),#[cfg(test)] gate:Mutex::new(None),_backing:backing })))
+    pub fn new(values: [i64; 2], limits: DataLimits) -> Result<Self> {
+        let book = Ledger::new(limits.ledger.clone());
+        let backing = charge(
+            &book,
+            &[(Dimension::Backings, 1), (Dimension::BackingBytes, 16)],
+        )?;
+        let mut bytes = Box::new([0; 16]);
+        bytes[..8].copy_from_slice(&values[0].to_le_bytes());
+        bytes[8..].copy_from_slice(&values[1].to_le_bytes());
+        Ok(Self(Arc::new(Provider {
+            state: Mutex::new(RecordState {
+                bytes,
+                order: FieldOrder::CounterTag,
+                source: 1,
+                schema: 1,
+                data: 1,
+                closed: false,
+                leased: false,
+                grants: vec![],
+                reads: 0,
+                writes: 0,
+                adds: 0,
+            }),
+            identity: Arc::new(()),
+            limits,
+            book,
+            observations: Arc::new(AtomicUsize::new(0)),
+            #[cfg(test)]
+            gate: Mutex::new(None),
+            _backing: backing,
+        })))
     }
-    fn lock(&self) -> Result<MutexGuard<'_,RecordState>> { self.0.state.lock().map_err(|_|DataError::Failed) }
-    pub fn attach(&self, grants: DataGrants) -> Result<(Attachment,GrantControl)> {
-        let mut s=self.lock()?; s.available()?;
-        if s.grants.len() >= self.0.limits.attachments { return Err(DataError::Profile); }
-        let token=Arc::new(());
-        s.grants.push(Grant { token:token.clone(), active:true, rights:grants, epoch:1 });
-        Ok((Attachment { access:Access { provider:self.clone(),token:token.clone() } }, GrantControl { provider:Arc::downgrade(&self.0),token }))
+    fn lock(&self) -> Result<MutexGuard<'_, RecordState>> {
+        self.0.state.lock().map_err(|_| DataError::Failed)
     }
-    pub fn validate_layout(layout: RecordLayout, offset: usize, len: usize) -> Result<()> {
-        if layout.dtype != DType::I64Le { return Err(DataError::DType); }
-        if layout.device != Device::Host { return Err(DataError::Device); }
-        if layout.alignment != 1 { return Err(DataError::Alignment); }
-        if layout.shape != [2] || layout.stride != 8 || len != 8 || offset.checked_add(len).is_none_or(|end|end>16) || ![0,8].contains(&offset) { return Err(DataError::Bounds); } Ok(())
+    pub fn attach(
+        &self,
+        grants: DataGrants,
+    ) -> Result<(Attachment, GrantControl)> {
+        let mut s = self.lock()?;
+        s.available()?;
+        if s.grants.len() >= self.0.limits.attachments {
+            return Err(DataError::Profile);
+        }
+        let token = Arc::new(());
+        s.grants.push(Grant {
+            token: token.clone(),
+            active: true,
+            rights: grants,
+            epoch: 1,
+        });
+        Ok((
+            Attachment {
+                access: Access {
+                    provider: self.clone(),
+                    token: token.clone(),
+                },
+            },
+            GrantControl {
+                provider: Arc::downgrade(&self.0),
+                token,
+            },
+        ))
+    }
+    pub fn validate_layout(
+        layout: RecordLayout,
+        offset: usize,
+        len: usize,
+    ) -> Result<()> {
+        if layout.dtype != DType::I64Le {
+            return Err(DataError::DType);
+        }
+        if layout.device != Device::Host {
+            return Err(DataError::Device);
+        }
+        if layout.alignment != 1 {
+            return Err(DataError::Alignment);
+        }
+        if layout.shape != [2]
+            || layout.stride != 8
+            || len != 8
+            || offset.checked_add(len).is_none_or(|end| end > 16)
+            || ![0, 8].contains(&offset)
+        {
+            return Err(DataError::Bounds);
+        }
+        Ok(())
     }
     pub fn reorder(&self, order: FieldOrder) -> Result<()> {
-        let mut s=self.lock()?; s.available()?; s.idle()?;
-        if s.order == order { return Ok(()); }
-        let schema=next(s.schema)?; let data=next(s.data)?;
-        let counter=s.read(s.offset(FieldId::Counter)); let tag=s.read(s.offset(FieldId::Tag));
-        s.order=order; let c=s.offset(FieldId::Counter); let t=s.offset(FieldId::Tag); s.write(c,counter); s.write(t,tag); s.schema=schema; s.data=data; Ok(())
+        let mut s = self.lock()?;
+        s.available()?;
+        s.idle()?;
+        if s.order == order {
+            return Ok(());
+        }
+        let schema = next(s.schema)?;
+        let data = next(s.data)?;
+        let counter = s.read(s.offset(FieldId::Counter));
+        let tag = s.read(s.offset(FieldId::Tag));
+        s.order = order;
+        let c = s.offset(FieldId::Counter);
+        let t = s.offset(FieldId::Tag);
+        s.write(c, counter);
+        s.write(t, tag);
+        s.schema = schema;
+        s.data = data;
+        Ok(())
     }
-    pub fn replace(&self, values: [i64;2]) -> Result<()> {
-        let mut s=self.lock()?; s.available()?; s.idle()?;
-        let source=next(s.source)?; let data=next(s.data)?;
-        let c=s.offset(FieldId::Counter); let t=s.offset(FieldId::Tag); s.write(c,values[0]);s.write(t,values[1]);s.source=source;s.data=data;Ok(())
+    pub fn replace(&self, values: [i64; 2]) -> Result<()> {
+        let mut s = self.lock()?;
+        s.available()?;
+        s.idle()?;
+        let source = next(s.source)?;
+        let data = next(s.data)?;
+        let c = s.offset(FieldId::Counter);
+        let t = s.offset(FieldId::Tag);
+        s.write(c, values[0]);
+        s.write(t, values[1]);
+        s.source = source;
+        s.data = data;
+        Ok(())
     }
-    pub fn close(&self) -> Result<()> { self.lock()?.closed=true; Ok(()) }
+    pub fn close(&self) -> Result<()> {
+        self.lock()?.closed = true;
+        Ok(())
+    }
     pub fn status(&self) -> Result<DataStatus> {
-        let s=self.lock()?;
-        Ok(DataStatus { source_revision:s.source,schema_revision:s.schema,data_revision:s.data,closed:s.closed,active_field_lease:s.leased,successful_reads:s.reads,successful_writes:s.writes,successful_fetch_adds:s.adds,lifetime_attachments:s.grants.len(),accounting:Ledger::accounting(&self.0.book) })
+        let s = self.lock()?;
+        Ok(DataStatus {
+            source_revision: s.source,
+            schema_revision: s.schema,
+            data_revision: s.data,
+            closed: s.closed,
+            active_field_lease: s.leased,
+            successful_reads: s.reads,
+            successful_writes: s.writes,
+            successful_fetch_adds: s.adds,
+            lifetime_attachments: s.grants.len(),
+            accounting: Ledger::accounting(&self.0.book),
+        })
     }
 }
 impl GrantControl {
     pub fn set(&self, grants: DataGrants) -> Result<()> {
-        let provider=self.provider.upgrade().ok_or(DataError::Closed)?;
-        let mut s=provider.state.lock().map_err(|_|DataError::Failed)?;
-        let g=s.grants.iter_mut().find(|g|Arc::ptr_eq(&g.token,&self.token)&&g.active).ok_or(DataError::Closed)?;
-        if g.rights != grants { let epoch=next(g.epoch)?;g.rights=grants;g.epoch=epoch; } Ok(())
+        let provider = self.provider.upgrade().ok_or(DataError::Closed)?;
+        let mut s = provider.state.lock().map_err(|_| DataError::Failed)?;
+        let g = s
+            .grants
+            .iter_mut()
+            .find(|g| Arc::ptr_eq(&g.token, &self.token) && g.active)
+            .ok_or(DataError::Closed)?;
+        if g.rights != grants {
+            let epoch = next(g.epoch)?;
+            g.rights = grants;
+            g.epoch = epoch;
+        }
+        Ok(())
     }
 }
 impl Drop for Attachment {
     fn drop(&mut self) {
         // Retirement is cleanup even after poison; it never makes bytes accessible.
-        let mut s=self.access.provider.0.state.lock().unwrap_or_else(|p|p.into_inner());
-        if let Some(g)=s.grants.iter_mut().find(|g|Arc::ptr_eq(&g.token,&self.access.token)) { g.active=false; }
-    }
-}
-#[derive(Clone,Copy)]
-struct Need { schema:bool,read:bool,write:bool,atomic:bool }
-impl Need {
-    const SCHEMA: Self=Self { schema:true,read:false,write:false,atomic:false };
-    fn row(read:bool,write:bool,atomic:bool)->Self { Self { schema:false,read,write,atomic } }
-}
-impl Access {
-    fn check(&self, s:&RecordState, need:Need) -> Result<DataGrants> {
-        let g=s.grants.iter().find(|g|Arc::ptr_eq(&g.token,&self.token)&&g.active).ok_or(DataError::Closed)?;
-        let r=g.rights;
-        if (need.schema&&!r.schema)||(need.read&&!r.read)||(need.write&&!r.write)||(need.atomic&&!r.atomic) { return Err(DataError::Denied); }
-        s.available()?;Ok(r)
-    }
-}
-struct SchemaPayload { source_revision:u64,binding_revision:u64,schema_revision:u64,observed_data_revision:u64,fields:[FieldSchema;2],layout:RecordLayout }
-struct SchemaPayloadOwner { payload:SchemaPayload,_charge:Charge,count:Arc<AtomicUsize> }
-impl Drop for SchemaPayloadOwner { fn drop(&mut self) { self.count.fetch_sub(1,Ordering::Relaxed); } }
-/// Descriptive ownership only. This contains no provider or backing owner.
-#[derive(Clone)]
-pub struct SchemaObservation { owner:Arc<SchemaPayloadOwner>,provider:Arc<()>,site:Site }
-impl SchemaObservation {
-    pub fn source_revision(&self)->u64 {self.owner.payload.source_revision}
-    pub fn binding_revision(&self)->u64 {self.owner.payload.binding_revision}
-    pub fn schema_revision(&self)->u64 {self.owner.payload.schema_revision}
-    pub fn observed_data_revision(&self)->u64 {self.owner.payload.observed_data_revision}
-    pub fn fields(&self)->&[FieldSchema;2] {&self.owner.payload.fields}
-    pub fn layout(&self)->RecordLayout {self.owner.payload.layout}
-    pub fn site(&self)->&Site {&self.site}
-}
-struct Binding {name:String,attachment:Attachment,revision:u64,record:Option<(u64,ResourceType)>}
-pub(crate) struct FieldEntry { access:Access,binding:usize,binding_revision:u64,source:u64,schema:u64,data:u64,field:FieldSchema,layout:RecordLayout,read:bool,write:bool,_charge:Charge }
-struct FieldSlot {id:u64,witness:ResourceType,entry:Rc<FieldEntry>}
-struct SchemaSlot {id:u64,witness:ResourceType,binding:usize,observation:SchemaObservation}
-/// Owner-thread tables; native registrations and checked descriptors have different lifetimes.
-pub(crate) struct Registry {domain:ResourceDomain,generation:u64,next:u64,bindings:Vec<Binding>,fields:Vec<FieldSlot>,schemas:Vec<SchemaSlot>}
-impl Default for Registry {fn default()->Self {Self {domain:ResourceDomain::new(),generation:1,next:0,bindings:vec![],fields:vec![],schemas:vec![]}}}
-impl Registry {
-    #[cfg(test)]
-    pub(crate) fn exhaust_generation_for_test(&mut self) { self.generation=u64::MAX; }
-    pub(crate) fn preflight_reset(&self)->Result<()> {next(self.generation)?; for b in &self.bindings {next(b.revision)?;} Ok(())}
-    pub(crate) fn reset(&mut self) {self.generation+=1;self.next=0;self.fields.clear();self.schemas.clear();for b in &mut self.bindings {b.revision+=1;b.record=None;}}
-    pub(crate) fn clear(&mut self) {self.fields.clear();self.schemas.clear();self.bindings.clear();}
-    fn same(a:&SharedRecord,b:&SharedRecord)->bool {Arc::ptr_eq(&a.0,&b.0)}
-    pub(crate) fn register(&mut self,name:&str,attachment:Attachment,replace:bool)->Result<()> {
-        let existing=self.bindings.iter().position(|b|b.name==name);
-        if replace != existing.is_some() {return Err(DataError::Name);}
-        let p=&attachment.access.provider;
-        {let s=p.lock()?;attachment.access.check(&s,Need::row(false,false,false))?;}
-        let count=self.bindings.iter().enumerate().filter(|(i,b)|Some(*i)!=existing&&Self::same(&b.attachment.access.provider,p)).count();
-        if (existing.is_none()&&self.bindings.len()>=HARD)||count>=p.0.limits.bindings {return Err(DataError::Profile);}
-        let revision=existing.map_or(Ok(1),|i|next(self.bindings[i].revision))?;
-        let b=Binding {name:name.into(),attachment,revision,record:None};
-        if let Some(i)=existing {self.fields.retain(|f|f.entry.binding!=i);self.schemas.retain(|s|s.binding!=i);self.bindings[i]=b;} else {self.bindings.push(b);} Ok(())
-    }
-    fn key(&self,ty:&ResourceType,id:u64,kind:u8)->Value {let mut key=Vec::with_capacity(17);key.push(kind);key.extend(self.generation.to_le_bytes());key.extend(id.to_le_bytes());self.domain.issue(ty,key.into())}
-    fn decode(&self,value:&Value,kind:u8)->Result<(u64,ResourceType)> {
-        let Value::Resource(r)=value else{return Err(DataError::Type)};
-        if r.domain()!=&self.domain {return Err(DataError::Issuer);}
-        let key=r.key();if key.len()!=17||key[0]!=kind {return Err(DataError::Key);}
-        if u64::from_le_bytes(key[1..9].try_into().unwrap())!=self.generation {return Err(DataError::Generation);}
-        Ok((u64::from_le_bytes(key[9..].try_into().unwrap()),r.resource_type().clone()))
-    }
-    fn record(&self,value:&Value)->Result<usize> {let (id,ty)=self.decode(value,0)?;let i=self.bindings.iter().position(|b|b.record.as_ref().is_some_and(|(n,_)|*n==id)).ok_or(DataError::Key)?;if self.bindings[i].record.as_ref().unwrap().1!=ty {return Err(DataError::Type);}Ok(i)}
-    fn field(&self,value:&Value)->Result<Rc<FieldEntry>> {let (id,ty)=self.decode(value,1)?;let slot=self.fields.iter().find(|f|f.id==id).ok_or(DataError::Key)?;if slot.witness!=ty{return Err(DataError::Type);}Ok(slot.entry.clone())}
-    fn schema(&self,value:&Value)->Result<(Access,SchemaObservation)> {let (id,ty)=self.decode(value,2)?;let slot=self.schemas.iter().find(|f|f.id==id).ok_or(DataError::Key)?;if slot.witness!=ty{return Err(DataError::Type);}let b=&self.bindings[slot.binding];if b.revision!=slot.observation.binding_revision(){return Err(DataError::Stale);}Ok((b.attachment.access.clone(),slot.observation.clone()))}
-    pub(crate) fn status_access(&self,name:&str)->Result<SharedRecord> {Ok(self.bindings.iter().find(|b|b.name==name).ok_or(DataError::Name)?.attachment.access.provider.clone())}
-    pub(crate) fn observation(&self,value:&Value)->Result<Operation> {let (access,obs)=self.schema(value)?;Ok(Operation::Observe(access,obs))}
-    fn issue(&mut self)->Result<u64> {let id=next(self.next)?;self.next=id;Ok(id)}
-    pub(crate) fn prepare(&mut self,label:&str,args:&[Value],witness:Option<ResourceType>,site:Site)->Result<Operation> {
-        let text=|i:usize|match &args[i] {Value::Text(t)=>Ok(t.as_str()),_=>Err(DataError::Type)};
-        match label {
-            "record"=>{let name=text(0)?;let i=self.bindings.iter().position(|b|b.name==name).ok_or(DataError::Name)?;let ty=witness.ok_or(DataError::Type)?;
-                { let b=&self.bindings[i]; let state=b.attachment.access.provider.lock()?; b.attachment.access.check(&state,Need::row(false,false,false))?; }
-                if let Some((id,old))=&self.bindings[i].record {if old!=&ty{return Err(DataError::Type);}return Ok(Operation::Value(self.key(&ty,*id,0)));}
-                let id=self.issue()?;self.bindings[i].record=Some((id,ty.clone()));Ok(Operation::Value(self.key(&ty,id,0)))},
-            "field"=>{let i=self.record(&args[0])?;let b=&self.bindings[i];let access=b.attachment.access.clone();let p=&access.provider;
-                let s=p.lock()?;let rights=access.check(&s,Need::SCHEMA)?;let id=FieldId::named(text(1)?)?;
-                let count=self.fields.iter().filter(|f|Self::same(&f.entry.access.provider,p)).count();
-                if self.fields.len()>=HARD||count>=p.0.limits.fields{return Err(DataError::Budget(Dimension::Views));}
-                let ty=witness.ok_or(DataError::Type)?;let next_id=next(self.next)?;
-                let field=s.fields().into_iter().find(|f|f.id==id).unwrap();let layout=RecordLayout::default();SharedRecord::validate_layout(layout,field.offset,field.width)?;
-                let reserved=charge(&p.0.book,&[(Dimension::Views,1)])?;
-                let entry=Rc::new(FieldEntry {access:access.clone(),binding:i,binding_revision:b.revision,source:s.source,schema:s.schema,data:s.data,field,layout,read:rights.read,write:rights.write,_charge:reserved});drop(s);
-                self.next=next_id;self.fields.push(FieldSlot {id:next_id,witness:ty.clone(),entry});Ok(Operation::Value(self.key(&ty,next_id,1)))},
-            "schema"=>{let i=self.record(&args[0])?;let b=&self.bindings[i];let access=&b.attachment.access;let p=&access.provider;let s=p.lock()?;access.check(&s,Need::SCHEMA)?;
-                let count=self.schemas.iter().filter(|f|Arc::ptr_eq(&f.observation.provider,&p.0.identity)).count();
-                let m=size_of::<SchemaPayload>();
-                if self.schemas.len()>=HARD||count>=p.0.limits.schemas||p.0.observations.load(Ordering::Relaxed)>=p.0.limits.observations||m>p.0.limits.observation_bytes{return Err(DataError::Profile);}
-                let ty=witness.ok_or(DataError::Type)?;let next_id=next(self.next)?;
-                let mut reserved=charge(&p.0.book,&[(Dimension::CopyBytes,m as u64),(Dimension::CopiedBytes,m as u64)])?;
-                let payload=SchemaPayload {source_revision:s.source,binding_revision:b.revision,schema_revision:s.schema,observed_data_revision:s.data,fields:s.fields(),layout:RecordLayout::default()};
-                reserved.commit(Dimension::CopiedBytes,m as u64);p.0.observations.fetch_add(1,Ordering::Relaxed);
-                let observation=SchemaObservation {owner:Arc::new(SchemaPayloadOwner {payload,_charge:reserved,count:p.0.observations.clone()}),provider:p.0.identity.clone(),site};drop(s);
-                self.next=next_id;self.schemas.push(SchemaSlot {id:next_id,witness:ty.clone(),binding:i,observation});Ok(Operation::Value(self.key(&ty,next_id,2)))},
-            "read"|"write"=>{let entry=self.field(&args[0])?;if self.bindings[entry.binding].revision!=entry.binding_revision{return Err(DataError::Stale);}Ok(Operation::Field(entry,if label=="write"{Some(args[1].clone())}else{None}))},
-            "read_schema"=>{let (a,o)=self.schema(&args[0])?;Ok(Operation::SchemaRead(a,o,text(1)?.into()))},
-            "get"|"set"|"load"|"store"|"fetch_add"=>{let i=self.record(&args[0])?;Ok(Operation::Row(self.bindings[i].attachment.access.clone(),match label {"get"=>Row::Get,"set"=>Row::Set,"load"=>Row::Load,"store"=>Row::Store,_=>Row::Add},args.get(1).cloned()))},
-            _=>Err(DataError::Profile)
+        let mut s = self
+            .access
+            .provider
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(g) = s
+            .grants
+            .iter_mut()
+            .find(|g| Arc::ptr_eq(&g.token, &self.access.token))
+        {
+            g.active = false;
         }
     }
 }
-fn integer(value:&Value)->Result<i64> {match value {Value::Int(n)=>Ok(*n),Value::Big(b)=>match Value::integer(b.negative,b.magnitude.clone()){Value::Int(n)=>Ok(n),_=>Err(DataError::Overflow)},_=>Err(DataError::Type)}}
-fn schema_check(a:&Access,s:&RecordState,o:&SchemaObservation)->Result<()> {if !Arc::ptr_eq(&a.provider.0.identity,&o.provider)||s.source!=o.source_revision()||s.schema!=o.schema_revision(){Err(DataError::Stale)}else{Ok(())}}
-#[derive(Clone,Copy)]
-pub(crate) enum Row {Get,Set,Load,Store,Add}
-pub(crate) enum Operation {Value(Value),Field(Rc<FieldEntry>,Option<Value>),Row(Access,Row,Option<Value>),SchemaRead(Access,SchemaObservation,String),Observe(Access,SchemaObservation)}
-impl Operation {
-    pub(crate) fn observe(self)->Result<SchemaObservation> {let Self::Observe(a,o)=self else{return Err(DataError::Type)};{let s=a.provider.lock()?;a.check(&s,Need::SCHEMA)?;schema_check(&a,&s,&o)?;}Ok(o)}
-    pub(crate) fn run(self)->Result<Value> {match self {
-        Self::Value(v)=>Ok(v),
-        Self::Observe(_,_)=>Err(DataError::Profile),
-        Self::Field(entry,value)=>{let lease=entry.lease(value.as_ref())?;
-            #[cfg(test)] lease.gate();
-            if let Some(value)=value {lease.write(integer(&value)?)?;Ok(Value::Unit)}else{Ok(Value::Int(lease.read()?))}},
-        Self::SchemaRead(a,o,name)=>{let mut s=a.provider.lock()?;a.check(&s,Need {schema:true,..Need::row(true,false,false)})?;schema_check(&a,&s,&o)?;s.idle()?;let field=FieldId::named(&name)?;let reads=next(s.reads)?;let n=s.read(s.offset(field));s.reads=reads;Ok(Value::Int(n))},
-        Self::Row(a,op,value)=>{let read=matches!(op,Row::Get|Row::Load|Row::Add);let write=matches!(op,Row::Set|Row::Store|Row::Add);let atomic=matches!(op,Row::Load|Row::Store|Row::Add);
-            let mut s=a.provider.lock()?;a.check(&s,Need::row(read,write,atomic))?;s.idle()?;
-            let numeric=value.as_ref().map(integer).transpose()?;
-            let reads=if read{next(s.reads)?}else{s.reads};let writes=if write{next(s.writes)?}else{s.writes};let adds=if matches!(op,Row::Add){next(s.adds)?}else{s.adds};let data=if write{next(s.data)?}else{s.data};
-            let offset=s.offset(FieldId::Counter);let old=s.read(offset);
-            let n=if matches!(op,Row::Add){old.checked_add(numeric.ok_or(DataError::Type)?).ok_or(DataError::Overflow)?}else{numeric.unwrap_or(old)};
-            if write{s.write(offset,n);}s.reads=reads;s.writes=writes;s.adds=adds;s.data=data;
-            if read{Ok(Value::Int(old))}else{Ok(Value::Unit)}}
-    }}
+#[derive(Clone, Copy)]
+struct Need {
+    schema: bool,
+    read: bool,
+    write: bool,
+    atomic: bool,
 }
-struct FieldLease {provider:SharedRecord,offset:usize,write:bool,next_revision:Option<u64>,next_success:u64,attempted:bool}
+impl Need {
+    const SCHEMA: Self = Self {
+        schema: true,
+        read: false,
+        write: false,
+        atomic: false,
+    };
+    fn row(read: bool, write: bool, atomic: bool) -> Self {
+        Self {
+            schema: false,
+            read,
+            write,
+            atomic,
+        }
+    }
+}
+impl Access {
+    fn check(&self, s: &RecordState, need: Need) -> Result<DataGrants> {
+        let g = s
+            .grants
+            .iter()
+            .find(|g| Arc::ptr_eq(&g.token, &self.token) && g.active)
+            .ok_or(DataError::Closed)?;
+        let r = g.rights;
+        if (need.schema && !r.schema)
+            || (need.read && !r.read)
+            || (need.write && !r.write)
+            || (need.atomic && !r.atomic)
+        {
+            return Err(DataError::Denied);
+        }
+        s.available()?;
+        Ok(r)
+    }
+}
+struct SchemaPayload {
+    source_revision: u64,
+    binding_revision: u64,
+    schema_revision: u64,
+    observed_data_revision: u64,
+    fields: [FieldSchema; 2],
+    layout: RecordLayout,
+}
+struct SchemaPayloadOwner {
+    payload: SchemaPayload,
+    _charge: Charge,
+    count: Arc<AtomicUsize>,
+}
+impl Drop for SchemaPayloadOwner {
+    fn drop(&mut self) {
+        self.count.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+/// Descriptive ownership only. This contains no provider or backing owner.
+#[derive(Clone)]
+pub struct SchemaObservation {
+    owner: Arc<SchemaPayloadOwner>,
+    provider: Arc<()>,
+    site: Site,
+}
+impl SchemaObservation {
+    pub fn source_revision(&self) -> u64 {
+        self.owner.payload.source_revision
+    }
+    pub fn binding_revision(&self) -> u64 {
+        self.owner.payload.binding_revision
+    }
+    pub fn schema_revision(&self) -> u64 {
+        self.owner.payload.schema_revision
+    }
+    pub fn observed_data_revision(&self) -> u64 {
+        self.owner.payload.observed_data_revision
+    }
+    pub fn fields(&self) -> &[FieldSchema; 2] {
+        &self.owner.payload.fields
+    }
+    pub fn layout(&self) -> RecordLayout {
+        self.owner.payload.layout
+    }
+    pub fn site(&self) -> &Site {
+        &self.site
+    }
+}
+struct Binding {
+    name: String,
+    attachment: Attachment,
+    revision: u64,
+    record: Option<(u64, ResourceType)>,
+}
+pub(crate) struct FieldEntry {
+    access: Access,
+    binding: usize,
+    binding_revision: u64,
+    source: u64,
+    schema: u64,
+    data: u64,
+    field: FieldSchema,
+    layout: RecordLayout,
+    read: bool,
+    write: bool,
+    _charge: Charge,
+}
+struct FieldSlot {
+    id: u64,
+    witness: ResourceType,
+    entry: Rc<FieldEntry>,
+}
+struct SchemaSlot {
+    id: u64,
+    witness: ResourceType,
+    binding: usize,
+    observation: SchemaObservation,
+}
+/// Owner-thread tables; native registrations and checked descriptors have different lifetimes.
+pub(crate) struct Registry {
+    domain: ResourceDomain,
+    generation: u64,
+    next: u64,
+    bindings: Vec<Binding>,
+    fields: Vec<FieldSlot>,
+    schemas: Vec<SchemaSlot>,
+}
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            domain: ResourceDomain::new(),
+            generation: 1,
+            next: 0,
+            bindings: vec![],
+            fields: vec![],
+            schemas: vec![],
+        }
+    }
+}
+impl Registry {
+    #[cfg(test)]
+    pub(crate) fn exhaust_generation_for_test(&mut self) {
+        self.generation = u64::MAX;
+    }
+    pub(crate) fn preflight_reset(&self) -> Result<()> {
+        next(self.generation)?;
+        for b in &self.bindings {
+            next(b.revision)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn reset(&mut self) {
+        self.generation += 1;
+        self.next = 0;
+        self.fields.clear();
+        self.schemas.clear();
+        for b in &mut self.bindings {
+            b.revision += 1;
+            b.record = None;
+        }
+    }
+    pub(crate) fn clear(&mut self) {
+        self.fields.clear();
+        self.schemas.clear();
+        self.bindings.clear();
+    }
+    fn same(a: &SharedRecord, b: &SharedRecord) -> bool {
+        Arc::ptr_eq(&a.0, &b.0)
+    }
+    pub(crate) fn register(
+        &mut self,
+        name: &str,
+        attachment: Attachment,
+        replace: bool,
+    ) -> Result<()> {
+        let existing = self.bindings.iter().position(|b| b.name == name);
+        if replace != existing.is_some() {
+            return Err(DataError::Name);
+        }
+        let p = &attachment.access.provider;
+        {
+            let s = p.lock()?;
+            attachment
+                .access
+                .check(&s, Need::row(false, false, false))?;
+        }
+        let count = self
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| {
+                Some(*i) != existing
+                    && Self::same(&b.attachment.access.provider, p)
+            })
+            .count();
+        if (existing.is_none() && self.bindings.len() >= HARD)
+            || count >= p.0.limits.bindings
+        {
+            return Err(DataError::Profile);
+        }
+        let revision =
+            existing.map_or(Ok(1), |i| next(self.bindings[i].revision))?;
+        let b = Binding {
+            name: name.into(),
+            attachment,
+            revision,
+            record: None,
+        };
+        if let Some(i) = existing {
+            self.fields.retain(|f| f.entry.binding != i);
+            self.schemas.retain(|s| s.binding != i);
+            self.bindings[i] = b;
+        } else {
+            self.bindings.push(b);
+        }
+        Ok(())
+    }
+    fn key(&self, ty: &ResourceType, id: u64, kind: u8) -> Value {
+        let mut key = Vec::with_capacity(17);
+        key.push(kind);
+        key.extend(self.generation.to_le_bytes());
+        key.extend(id.to_le_bytes());
+        self.domain.issue(ty, key.into())
+    }
+    fn decode(&self, value: &Value, kind: u8) -> Result<(u64, ResourceType)> {
+        let Value::Resource(r) = value else {
+            return Err(DataError::Type);
+        };
+        if r.domain() != &self.domain {
+            return Err(DataError::Issuer);
+        }
+        let key = r.key();
+        if key.len() != 17 || key[0] != kind {
+            return Err(DataError::Key);
+        }
+        if u64::from_le_bytes(key[1..9].try_into().unwrap()) != self.generation
+        {
+            return Err(DataError::Generation);
+        }
+        Ok((
+            u64::from_le_bytes(key[9..].try_into().unwrap()),
+            r.resource_type().clone(),
+        ))
+    }
+    fn record(&self, value: &Value) -> Result<usize> {
+        let (id, ty) = self.decode(value, 0)?;
+        let i = self
+            .bindings
+            .iter()
+            .position(|b| b.record.as_ref().is_some_and(|(n, _)| *n == id))
+            .ok_or(DataError::Key)?;
+        if self.bindings[i].record.as_ref().unwrap().1 != ty {
+            return Err(DataError::Type);
+        }
+        Ok(i)
+    }
+    fn field(&self, value: &Value) -> Result<Rc<FieldEntry>> {
+        let (id, ty) = self.decode(value, 1)?;
+        let slot = self
+            .fields
+            .iter()
+            .find(|f| f.id == id)
+            .ok_or(DataError::Key)?;
+        if slot.witness != ty {
+            return Err(DataError::Type);
+        }
+        Ok(slot.entry.clone())
+    }
+    fn schema(&self, value: &Value) -> Result<(Access, SchemaObservation)> {
+        let (id, ty) = self.decode(value, 2)?;
+        let slot = self
+            .schemas
+            .iter()
+            .find(|f| f.id == id)
+            .ok_or(DataError::Key)?;
+        if slot.witness != ty {
+            return Err(DataError::Type);
+        }
+        let b = &self.bindings[slot.binding];
+        if b.revision != slot.observation.binding_revision() {
+            return Err(DataError::Stale);
+        }
+        Ok((b.attachment.access.clone(), slot.observation.clone()))
+    }
+    pub(crate) fn status_access(&self, name: &str) -> Result<SharedRecord> {
+        Ok(self
+            .bindings
+            .iter()
+            .find(|b| b.name == name)
+            .ok_or(DataError::Name)?
+            .attachment
+            .access
+            .provider
+            .clone())
+    }
+    pub(crate) fn observation(&self, value: &Value) -> Result<Operation> {
+        let (access, obs) = self.schema(value)?;
+        Ok(Operation::Observe(access, obs))
+    }
+    fn issue(&mut self) -> Result<u64> {
+        let id = next(self.next)?;
+        self.next = id;
+        Ok(id)
+    }
+    pub(crate) fn prepare(
+        &mut self,
+        label: &str,
+        args: &[Value],
+        witness: Option<ResourceType>,
+        site: Site,
+    ) -> Result<Operation> {
+        let text = |i: usize| match &args[i] {
+            Value::Text(t) => Ok(t.as_str()),
+            _ => Err(DataError::Type),
+        };
+        match label {
+            "record" => {
+                let name = text(0)?;
+                let i = self
+                    .bindings
+                    .iter()
+                    .position(|b| b.name == name)
+                    .ok_or(DataError::Name)?;
+                let ty = witness.ok_or(DataError::Type)?;
+                {
+                    let b = &self.bindings[i];
+                    let state = b.attachment.access.provider.lock()?;
+                    b.attachment
+                        .access
+                        .check(&state, Need::row(false, false, false))?;
+                }
+                if let Some((id, old)) = &self.bindings[i].record {
+                    if old != &ty {
+                        return Err(DataError::Type);
+                    }
+                    return Ok(Operation::Value(self.key(&ty, *id, 0)));
+                }
+                let id = self.issue()?;
+                self.bindings[i].record = Some((id, ty.clone()));
+                Ok(Operation::Value(self.key(&ty, id, 0)))
+            }
+            "field" => {
+                let i = self.record(&args[0])?;
+                let b = &self.bindings[i];
+                let access = b.attachment.access.clone();
+                let p = &access.provider;
+                let s = p.lock()?;
+                let rights = access.check(&s, Need::SCHEMA)?;
+                let id = FieldId::named(text(1)?)?;
+                let count = self
+                    .fields
+                    .iter()
+                    .filter(|f| Self::same(&f.entry.access.provider, p))
+                    .count();
+                if self.fields.len() >= HARD || count >= p.0.limits.fields {
+                    return Err(DataError::Budget(Dimension::Views));
+                }
+                let ty = witness.ok_or(DataError::Type)?;
+                let next_id = next(self.next)?;
+                let field =
+                    s.fields().into_iter().find(|f| f.id == id).unwrap();
+                let layout = RecordLayout::default();
+                SharedRecord::validate_layout(
+                    layout,
+                    field.offset,
+                    field.width,
+                )?;
+                let reserved = charge(&p.0.book, &[(Dimension::Views, 1)])?;
+                let entry = Rc::new(FieldEntry {
+                    access: access.clone(),
+                    binding: i,
+                    binding_revision: b.revision,
+                    source: s.source,
+                    schema: s.schema,
+                    data: s.data,
+                    field,
+                    layout,
+                    read: rights.read,
+                    write: rights.write,
+                    _charge: reserved,
+                });
+                drop(s);
+                self.next = next_id;
+                self.fields.push(FieldSlot {
+                    id: next_id,
+                    witness: ty.clone(),
+                    entry,
+                });
+                Ok(Operation::Value(self.key(&ty, next_id, 1)))
+            }
+            "schema" => {
+                let i = self.record(&args[0])?;
+                let b = &self.bindings[i];
+                let access = &b.attachment.access;
+                let p = &access.provider;
+                let s = p.lock()?;
+                access.check(&s, Need::SCHEMA)?;
+                let count = self
+                    .schemas
+                    .iter()
+                    .filter(|f| {
+                        Arc::ptr_eq(&f.observation.provider, &p.0.identity)
+                    })
+                    .count();
+                let m = size_of::<SchemaPayload>();
+                if self.schemas.len() >= HARD
+                    || count >= p.0.limits.schemas
+                    || p.0.observations.load(Ordering::Relaxed)
+                        >= p.0.limits.observations
+                    || m > p.0.limits.observation_bytes
+                {
+                    return Err(DataError::Profile);
+                }
+                let ty = witness.ok_or(DataError::Type)?;
+                let next_id = next(self.next)?;
+                let mut reserved = charge(
+                    &p.0.book,
+                    &[
+                        (Dimension::CopyBytes, m as u64),
+                        (Dimension::CopiedBytes, m as u64),
+                    ],
+                )?;
+                let payload = SchemaPayload {
+                    source_revision: s.source,
+                    binding_revision: b.revision,
+                    schema_revision: s.schema,
+                    observed_data_revision: s.data,
+                    fields: s.fields(),
+                    layout: RecordLayout::default(),
+                };
+                reserved.commit(Dimension::CopiedBytes, m as u64);
+                p.0.observations.fetch_add(1, Ordering::Relaxed);
+                let observation = SchemaObservation {
+                    owner: Arc::new(SchemaPayloadOwner {
+                        payload,
+                        _charge: reserved,
+                        count: p.0.observations.clone(),
+                    }),
+                    provider: p.0.identity.clone(),
+                    site,
+                };
+                drop(s);
+                self.next = next_id;
+                self.schemas.push(SchemaSlot {
+                    id: next_id,
+                    witness: ty.clone(),
+                    binding: i,
+                    observation,
+                });
+                Ok(Operation::Value(self.key(&ty, next_id, 2)))
+            }
+            "read" | "write" => {
+                let entry = self.field(&args[0])?;
+                if self.bindings[entry.binding].revision
+                    != entry.binding_revision
+                {
+                    return Err(DataError::Stale);
+                }
+                Ok(Operation::Field(
+                    entry,
+                    if label == "write" {
+                        Some(args[1].clone())
+                    } else {
+                        None
+                    },
+                ))
+            }
+            "read_schema" => {
+                let (a, o) = self.schema(&args[0])?;
+                Ok(Operation::SchemaRead(a, o, text(1)?.into()))
+            }
+            "get" | "set" | "load" | "store" | "fetch_add" => {
+                let i = self.record(&args[0])?;
+                Ok(Operation::Row(
+                    self.bindings[i].attachment.access.clone(),
+                    match label {
+                        "get" => Row::Get,
+                        "set" => Row::Set,
+                        "load" => Row::Load,
+                        "store" => Row::Store,
+                        _ => Row::Add,
+                    },
+                    args.get(1).cloned(),
+                ))
+            }
+            _ => Err(DataError::Profile),
+        }
+    }
+}
+fn integer(value: &Value) -> Result<i64> {
+    match value {
+        Value::Int(n) => Ok(*n),
+        Value::Big(b) => {
+            match Value::integer(b.negative, b.magnitude.clone()) {
+                Value::Int(n) => Ok(n),
+                _ => Err(DataError::Overflow),
+            }
+        }
+        _ => Err(DataError::Type),
+    }
+}
+fn schema_check(
+    a: &Access,
+    s: &RecordState,
+    o: &SchemaObservation,
+) -> Result<()> {
+    if !Arc::ptr_eq(&a.provider.0.identity, &o.provider)
+        || s.source != o.source_revision()
+        || s.schema != o.schema_revision()
+    {
+        Err(DataError::Stale)
+    } else {
+        Ok(())
+    }
+}
+#[derive(Clone, Copy)]
+pub(crate) enum Row {
+    Get,
+    Set,
+    Load,
+    Store,
+    Add,
+}
+pub(crate) enum Operation {
+    Value(Value),
+    Field(Rc<FieldEntry>, Option<Value>),
+    Row(Access, Row, Option<Value>),
+    SchemaRead(Access, SchemaObservation, String),
+    Observe(Access, SchemaObservation),
+}
+impl Operation {
+    pub(crate) fn observe(self) -> Result<SchemaObservation> {
+        let Self::Observe(a, o) = self else {
+            return Err(DataError::Type);
+        };
+        {
+            let s = a.provider.lock()?;
+            a.check(&s, Need::SCHEMA)?;
+            schema_check(&a, &s, &o)?;
+        }
+        Ok(o)
+    }
+    pub(crate) fn run(self) -> Result<Value> {
+        match self {
+            Self::Value(v) => Ok(v),
+            Self::Observe(_, _) => Err(DataError::Profile),
+            Self::Field(entry, value) => {
+                let lease = entry.lease(value.as_ref())?;
+                #[cfg(test)]
+                lease.gate();
+                if let Some(value) = value {
+                    lease.write(integer(&value)?)?;
+                    Ok(Value::Unit)
+                } else {
+                    Ok(Value::Int(lease.read()?))
+                }
+            }
+            Self::SchemaRead(a, o, name) => {
+                let mut s = a.provider.lock()?;
+                a.check(
+                    &s,
+                    Need {
+                        schema: true,
+                        ..Need::row(true, false, false)
+                    },
+                )?;
+                schema_check(&a, &s, &o)?;
+                s.idle()?;
+                let field = FieldId::named(&name)?;
+                let reads = next(s.reads)?;
+                let n = s.read(s.offset(field));
+                s.reads = reads;
+                Ok(Value::Int(n))
+            }
+            Self::Row(a, op, value) => {
+                let read = matches!(op, Row::Get | Row::Load | Row::Add);
+                let write = matches!(op, Row::Set | Row::Store | Row::Add);
+                let atomic = matches!(op, Row::Load | Row::Store | Row::Add);
+                let mut s = a.provider.lock()?;
+                a.check(&s, Need::row(read, write, atomic))?;
+                s.idle()?;
+                let numeric = value.as_ref().map(integer).transpose()?;
+                let reads = if read { next(s.reads)? } else { s.reads };
+                let writes = if write { next(s.writes)? } else { s.writes };
+                let adds = if matches!(op, Row::Add) {
+                    next(s.adds)?
+                } else {
+                    s.adds
+                };
+                let data = if write { next(s.data)? } else { s.data };
+                let offset = s.offset(FieldId::Counter);
+                let old = if read { s.read(offset) } else { 0 };
+                let n = if matches!(op, Row::Add) {
+                    old.checked_add(numeric.ok_or(DataError::Type)?)
+                        .ok_or(DataError::Overflow)?
+                } else {
+                    numeric.unwrap_or(old)
+                };
+                if write {
+                    s.write(offset, n);
+                }
+                s.reads = reads;
+                s.writes = writes;
+                s.adds = adds;
+                s.data = data;
+                if read {
+                    Ok(Value::Int(old))
+                } else {
+                    Ok(Value::Unit)
+                }
+            }
+        }
+    }
+}
+struct FieldLease {
+    provider: SharedRecord,
+    offset: usize,
+    write: bool,
+    next_revision: Option<u64>,
+    next_success: u64,
+    attempted: bool,
+}
 impl FieldEntry {
-    fn lease(&self,value:Option<&Value>)->Result<FieldLease> {
-        let write=value.is_some();let mut s=self.access.provider.lock()?;
-        if (write&&!self.write)||(!write&&!self.read){return Err(DataError::Denied);}
-        self.access.check(&s,Need::row(!write,write,false))?;
-        if s.source!=self.source||s.schema!=self.schema||s.data!=self.data{return Err(DataError::Stale);}s.idle()?;
-        SharedRecord::validate_layout(self.layout,self.field.offset,self.field.width)?;
-        if let Some(v)=value {integer(v)?;}
-        let revision=if write{Some(next(s.data)?)}else{None};let success=next(if write{s.writes}else{s.reads})?;
-        s.leased=true;Ok(FieldLease {provider:self.access.provider.clone(),offset:self.field.offset,write,next_revision:revision,next_success:success,attempted:false})
+    fn lease(&self, value: Option<&Value>) -> Result<FieldLease> {
+        let write = value.is_some();
+        let mut s = self.access.provider.lock()?;
+        if (write && !self.write) || (!write && !self.read) {
+            return Err(DataError::Denied);
+        }
+        self.access.check(&s, Need::row(!write, write, false))?;
+        if s.source != self.source
+            || s.schema != self.schema
+            || s.data != self.data
+        {
+            return Err(DataError::Stale);
+        }
+        s.idle()?;
+        SharedRecord::validate_layout(
+            self.layout,
+            self.field.offset,
+            self.field.width,
+        )?;
+        if let Some(v) = value {
+            integer(v)?;
+        }
+        let revision = if write { Some(next(s.data)?) } else { None };
+        let success = next(if write { s.writes } else { s.reads })?;
+        s.leased = true;
+        Ok(FieldLease {
+            provider: self.access.provider.clone(),
+            offset: self.field.offset,
+            write,
+            next_revision: revision,
+            next_success: success,
+            attempted: false,
+        })
     }
 }
 impl FieldLease {
-    fn read(mut self)->Result<i64> {if self.write{return Err(DataError::Type);}let mut s=self.provider.lock()?;let n=s.read(self.offset);s.reads=self.next_success;s.leased=false;self.attempted=true;Ok(n)}
-    fn write(mut self,n:i64)->Result<()> {if !self.write{return Err(DataError::Type);}let mut s=self.provider.lock()?;s.write(self.offset,n);s.data=self.next_revision.expect("write permit");s.writes=self.next_success;s.leased=false;self.attempted=true;Ok(())}
+    fn read(mut self) -> Result<i64> {
+        if self.write {
+            return Err(DataError::Type);
+        }
+        let mut s = self.provider.lock()?;
+        let n = s.read(self.offset);
+        s.reads = self.next_success;
+        s.leased = false;
+        self.attempted = true;
+        Ok(n)
+    }
+    fn write(mut self, n: i64) -> Result<()> {
+        if !self.write {
+            return Err(DataError::Type);
+        }
+        let mut s = self.provider.lock()?;
+        s.write(self.offset, n);
+        s.data = self.next_revision.expect("write permit");
+        s.writes = self.next_success;
+        s.leased = false;
+        self.attempted = true;
+        Ok(())
+    }
 }
-impl Drop for FieldLease {fn drop(&mut self){if !self.attempted {let mut s=self.provider.0.state.lock().unwrap_or_else(|p|p.into_inner());s.leased=false;}}}
+impl Drop for FieldLease {
+    fn drop(&mut self) {
+        if !self.attempted {
+            let mut s = self
+                .provider
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            s.leased = false;
+        }
+    }
+}
 
 #[cfg(test)]
-struct TestGate { admitted:std::sync::mpsc::Sender<()>, release:Mutex<std::sync::mpsc::Receiver<()>> }
+struct TestGate {
+    admitted: std::sync::mpsc::Sender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
 #[cfg(test)]
 impl FieldLease {
     fn gate(&self) {
-        let gate=self.provider.0.gate.lock().unwrap().clone();
-        if let Some(g)=gate {
+        let gate = self.provider.0.gate.lock().unwrap().clone();
+        if let Some(g) = gate {
             g.admitted.send(()).expect("parent admission observer");
-            g.release.lock().unwrap().recv_timeout(std::time::Duration::from_secs(30)).expect("parent release/rescue");
+            g.release
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("parent release/rescue");
         }
     }
 }
@@ -310,309 +1258,1313 @@ impl FieldLease {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::work::{Context,Host,Progress};
-    use std::{sync::{mpsc::{self,Sender,Receiver},atomic::AtomicBool},thread::{self,JoinHandle},time::Duration};
-    const WAIT:Duration=Duration::from_secs(30);
-    fn full()->DataGrants {DataGrants {schema:true,read:true,write:true,atomic:true}}
-    fn value(p:Progress)->Value {match p {Progress::Done(Ok(v))=>v,_=>panic!("expected checked value")}}
-    fn run(c:&mut Context,h:&mut Host,source:&str)->Value {let p=c.prepare(source).unwrap();value(c.execute(h,&p,None).unwrap().1)}
-    fn apply(c:&mut Context,h:&mut Host,source:&str,input:Value)->Progress {let p=c.prepare(source).unwrap();c.execute(h,&p,Some(input)).unwrap().1}
-    fn refusal(p:Progress,name:&str) {let Progress::Done(Err(f))=p else{panic!("expected {name}")};assert_eq!(f.reason,fipe::value::Reason::Host(name.into()));}
-    fn setup(limits:DataLimits)->(SharedRecord,GrantControl,Context,Host) {
-        let p=SharedRecord::new([2,7],limits).unwrap();let (a,g)=p.attach(full()).unwrap();let mut h=Host::default();h.register_data("r",a).unwrap();(p,g,Context::default(),h)
+    use crate::work::{Context, Host, Progress};
+    use std::{
+        sync::{
+            atomic::AtomicBool,
+            mpsc::{self, Receiver, Sender},
+        },
+        thread::{self, JoinHandle},
+        time::Duration,
+    };
+    const WAIT: Duration = Duration::from_secs(30);
+    fn full() -> DataGrants {
+        DataGrants {
+            schema: true,
+            read: true,
+            write: true,
+            atomic: true,
+        }
     }
-    fn physical(p:&SharedRecord)->([u8;16],[i64;2]) {let s=p.lock().unwrap();(*s.bytes,[s.read(s.offset(FieldId::Counter)),s.read(s.offset(FieldId::Tag))])}
-    fn native_tid()->String {std::fs::read_link("/proc/thread-self").unwrap().display().to_string()}
+    fn value(p: Progress) -> Value {
+        match p {
+            Progress::Done(Ok(v)) => v,
+            _ => panic!("expected checked value"),
+        }
+    }
+    fn run(c: &mut Context, h: &mut Host, source: &str) -> Value {
+        let p = c.prepare(source).unwrap();
+        value(c.execute(h, &p, None).unwrap().1)
+    }
+    fn apply(
+        c: &mut Context,
+        h: &mut Host,
+        source: &str,
+        input: Value,
+    ) -> Progress {
+        let p = c.prepare(source).unwrap();
+        c.execute(h, &p, Some(input)).unwrap().1
+    }
+    fn refusal(p: Progress, name: &str) {
+        let Progress::Done(Err(f)) = p else {
+            panic!("expected {name}")
+        };
+        assert_eq!(f.reason, fipe::value::Reason::Host(name.into()));
+    }
+    fn setup(
+        limits: DataLimits,
+    ) -> (SharedRecord, GrantControl, Context, Host) {
+        let p = SharedRecord::new([2, 7], limits).unwrap();
+        let (a, g) = p.attach(full()).unwrap();
+        let mut h = Host::default();
+        h.register_data("r", a).unwrap();
+        (p, g, Context::default(), h)
+    }
+    fn physical(p: &SharedRecord) -> ([u8; 16], [i64; 2]) {
+        let s = p.lock().unwrap();
+        (
+            *s.bytes,
+            [
+                s.read(s.offset(FieldId::Counter)),
+                s.read(s.offset(FieldId::Tag)),
+            ],
+        )
+    }
+    fn native_tid() -> String {
+        std::fs::read_link("/proc/thread-self")
+            .unwrap()
+            .display()
+            .to_string()
+    }
 
     #[test]
     fn encoded_bytes_reorder_write_and_numeric_admission_are_real() {
-        let (p,_,mut c,mut h)=setup(DataLimits::default());
-        let initial=physical(&p);assert_eq!(&initial.0[..8],&2i64.to_le_bytes());assert_eq!(&initial.0[8..],&7i64.to_le_bytes());
-        let field=run(&mut c,&mut h,"data.field (data.record \"r\") \"counter\"");
-        assert_eq!(value(apply(&mut c,&mut h,"f => data.write f -5",field.clone())),Value::Unit);
-        let changed=physical(&p);assert_eq!(&changed.0[..8],&(-5i64).to_le_bytes());assert_eq!(&changed.0[8..],&7i64.to_le_bytes());
-        refusal(apply(&mut c,&mut h,"data.read",field),"Stale");p.reorder(FieldOrder::TagCounter).unwrap();
-        let reordered=physical(&p);assert_eq!(reordered.1,[-5,7]);assert_eq!(&reordered.0[..8],&7i64.to_le_bytes());assert_eq!(&reordered.0[8..],&(-5i64).to_le_bytes());
-        use fipe::{value::BigInt,token::Magnitude};
-        for (negative,magnitude,want) in [(false,7u64,7),(true,0,0),(true,1u64<<63,i64::MIN)] {
-            let noncanonical=Value::Big(Rc::new(BigInt {negative,magnitude:Magnitude::from(magnitude)}));
-            assert_eq!(integer(&noncanonical),Ok(want));
-            assert_eq!(value(apply(&mut c,&mut h,"x => data.set (data.record \"r\") x",noncanonical)),Value::Unit);
-            assert_eq!(physical(&p).1[0],want);
+        let (p, _, mut c, mut h) = setup(DataLimits::default());
+        let initial = physical(&p);
+        assert_eq!(&initial.0[..8], &2i64.to_le_bytes());
+        assert_eq!(&initial.0[8..], &7i64.to_le_bytes());
+        let field =
+            run(&mut c, &mut h, "data.field (data.record \"r\") \"counter\"");
+        assert_eq!(
+            value(apply(&mut c, &mut h, "f => data.write f -5", field.clone())),
+            Value::Unit
+        );
+        let changed = physical(&p);
+        assert_eq!(&changed.0[..8], &(-5i64).to_le_bytes());
+        assert_eq!(&changed.0[8..], &7i64.to_le_bytes());
+        refusal(apply(&mut c, &mut h, "data.read", field), "Stale");
+        p.reorder(FieldOrder::TagCounter).unwrap();
+        let reordered = physical(&p);
+        assert_eq!(reordered.1, [-5, 7]);
+        assert_eq!(&reordered.0[..8], &7i64.to_le_bytes());
+        assert_eq!(&reordered.0[8..], &(-5i64).to_le_bytes());
+        use fipe::{token::Magnitude, value::BigInt};
+        for (negative, magnitude, want) in
+            [(false, 7u64, 7), (true, 0, 0), (true, 1u64 << 63, i64::MIN)]
+        {
+            let noncanonical = Value::Big(Rc::new(BigInt {
+                negative,
+                magnitude: Magnitude::from(magnitude),
+            }));
+            assert_eq!(integer(&noncanonical), Ok(want));
+            assert_eq!(
+                value(apply(
+                    &mut c,
+                    &mut h,
+                    "x => data.set (data.record \"r\") x",
+                    noncanonical
+                )),
+                Value::Unit
+            );
+            assert_eq!(physical(&p).1[0], want);
         }
-        assert_eq!(integer(&Value::text("7")),Err(DataError::Type));
-        assert_eq!(integer(&Value::Big(Rc::new(BigInt {negative:false,magnitude:Magnitude::from(u64::MAX)}))),Err(DataError::Overflow));
-        println!("actual encoded16 before={:?} after={:?}; reordered={:?}",initial.0,changed.0,reordered.0);
+        assert_eq!(integer(&Value::text("7")), Err(DataError::Type));
+        assert_eq!(
+            integer(&Value::Big(Rc::new(BigInt {
+                negative: false,
+                magnitude: Magnitude::from(u64::MAX)
+            }))),
+            Err(DataError::Overflow)
+        );
+        println!(
+            "actual encoded16 before={:?} after={:?}; reordered={:?}",
+            initial.0, changed.0, reordered.0
+        );
     }
 
-    struct GateRescue {release:Sender<()>,worker:Option<JoinHandle<(i64,String)>>}
-    impl Drop for GateRescue {fn drop(&mut self){let _=self.release.send(());if let Some(worker)=self.worker.take(){let _=worker.join();}}}
-    fn gated_checked_use(write:bool) {
-        let (p,parent_control,mut c,mut h)=setup(DataLimits::default());
-        let book=p.0.book.clone();let weak=Arc::downgrade(&p.0);let before=physical(&p).0;
-        let schema=run(&mut c,&mut h,"data.schema (data.record \"r\")");let observation=h.data_schema(&schema).unwrap();let alias=observation.clone();
-        let m=size_of::<SchemaPayload>() as u64;assert!(m<=256);assert_eq!(Ledger::accounting(&book).live(Dimension::CopyBytes),m);
-        let (attachment,control)=p.attach(full()).unwrap();
-        let (admitted_tx,admitted)=mpsc::channel();let (release_tx,release)=mpsc::channel();
-        *p.0.gate.lock().unwrap()=Some(Arc::new(TestGate {admitted:admitted_tx,release:Mutex::new(release)}));
-        let weak_worker=weak.clone();
-        let mut rescue=GateRescue {release:release_tx,worker:None};
-        rescue.worker=Some(thread::Builder::new().name("checked-field-owner".into()).spawn(move || {
-            let mut c=Context::default();let mut h=Host::default();h.register_data("r",attachment).unwrap();
-            let f=run(&mut c,&mut h,"data.field (data.record \"r\") \"counter\"");
-            let source=if write{"f => data.write f 9"}else{"data.read"};
-            let result=value(apply(&mut c,&mut h,source,f.clone()));assert_eq!(result,if write{Value::Unit}else{Value::Int(2)});
-            refusal(apply(&mut c,&mut h,"data.read",f),"Denied");
-            let provider=SharedRecord(weak_worker.upgrade().unwrap());let n=physical(&provider).1[0];drop(provider);drop(h);drop(c);
-            (n,native_tid())
-        }).unwrap());
-        admitted.recv_timeout(WAIT).unwrap();assert!(p.status().unwrap().active_field_lease());
-        assert_eq!(p.reorder(FieldOrder::TagCounter),Err(DataError::Busy));assert_eq!(p.replace([99,88]),Err(DataError::Busy));
-        refusal({let checked=c.prepare("data.get (data.record \"r\")").unwrap();c.execute(&mut h,&checked,None).unwrap().1},"Busy");
-        control.set(DataGrants::default()).unwrap();p.close().unwrap();
-        drop(h);drop(c);drop(p);assert_eq!(parent_control.set(full()),Err(DataError::Closed));
-        assert_eq!(Ledger::accounting(&book).live(Dimension::Backings),1);
-        rescue.release.send(()).unwrap();let (n,tid)=rescue.worker.take().unwrap().join().unwrap();assert_eq!(n,if write{9}else{2});
-        assert!(weak.upgrade().is_none());assert_eq!(control.set(full()),Err(DataError::Closed));
-        let accounting=Ledger::accounting(&book);assert_eq!(accounting.live(Dimension::Backings),0);assert_eq!(accounting.live(Dimension::BackingBytes),0);assert_eq!(accounting.live(Dimension::Views),0);assert_eq!(accounting.live(Dimension::CopyBytes),m);assert_eq!(accounting.committed(Dimension::CopiedBytes),m);
-        drop(observation);assert_eq!(Ledger::accounting(&book).live(Dimension::CopyBytes),m);drop(alias);assert_eq!(Ledger::accounting(&book).live(Dimension::CopyBytes),0);assert_eq!(Ledger::accounting(&book).committed(Dimension::CopiedBytes),m);
+    struct GateRescue {
+        release: Sender<()>,
+        worker: Option<JoinHandle<(i64, String)>>,
+    }
+    impl Drop for GateRescue {
+        fn drop(&mut self) {
+            let _ = self.release.send(());
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+    fn gated_checked_use(write: bool) {
+        let (p, parent_control, mut c, mut h) = setup(DataLimits::default());
+        let book = p.0.book.clone();
+        let weak = Arc::downgrade(&p.0);
+        let before = physical(&p).0;
+        let schema = run(&mut c, &mut h, "data.schema (data.record \"r\")");
+        let observation = h.data_schema(&schema).unwrap();
+        let alias = observation.clone();
+        let m = size_of::<SchemaPayload>() as u64;
+        assert!(m <= 256);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::CopyBytes), m);
+        let (attachment, control) = p.attach(full()).unwrap();
+        let (admitted_tx, admitted) = mpsc::channel();
+        let (release_tx, release) = mpsc::channel();
+        *p.0.gate.lock().unwrap() = Some(Arc::new(TestGate {
+            admitted: admitted_tx,
+            release: Mutex::new(release),
+        }));
+        let weak_worker = weak.clone();
+        let mut rescue = GateRescue {
+            release: release_tx,
+            worker: None,
+        };
+        rescue.worker = Some(
+            thread::Builder::new()
+                .name("checked-field-owner".into())
+                .spawn(move || {
+                    let mut c = Context::default();
+                    let mut h = Host::default();
+                    h.register_data("r", attachment).unwrap();
+                    let f = run(
+                        &mut c,
+                        &mut h,
+                        "data.field (data.record \"r\") \"counter\"",
+                    );
+                    let source = if write {
+                        "f => data.write f 9"
+                    } else {
+                        "data.read"
+                    };
+                    let result =
+                        value(apply(&mut c, &mut h, source, f.clone()));
+                    assert_eq!(
+                        result,
+                        if write { Value::Unit } else { Value::Int(2) }
+                    );
+                    refusal(apply(&mut c, &mut h, "data.read", f), "Denied");
+                    let provider = SharedRecord(weak_worker.upgrade().unwrap());
+                    let n = physical(&provider).1[0];
+                    drop(provider);
+                    drop(h);
+                    drop(c);
+                    (n, native_tid())
+                })
+                .unwrap(),
+        );
+        admitted.recv_timeout(WAIT).unwrap();
+        assert!(p.status().unwrap().active_field_lease());
+        assert_eq!(p.reorder(FieldOrder::TagCounter), Err(DataError::Busy));
+        assert_eq!(p.replace([99, 88]), Err(DataError::Busy));
+        refusal(
+            {
+                let checked =
+                    c.prepare("data.get (data.record \"r\")").unwrap();
+                c.execute(&mut h, &checked, None).unwrap().1
+            },
+            "Busy",
+        );
+        control.set(DataGrants::default()).unwrap();
+        p.close().unwrap();
+        drop(h);
+        drop(c);
+        drop(p);
+        assert_eq!(parent_control.set(full()), Err(DataError::Closed));
+        assert_eq!(Ledger::accounting(&book).live(Dimension::Backings), 1);
+        rescue.release.send(()).unwrap();
+        let (n, tid) = rescue.worker.take().unwrap().join().unwrap();
+        assert_eq!(n, if write { 9 } else { 2 });
+        assert!(weak.upgrade().is_none());
+        assert_eq!(control.set(full()), Err(DataError::Closed));
+        let accounting = Ledger::accounting(&book);
+        assert_eq!(accounting.live(Dimension::Backings), 0);
+        assert_eq!(accounting.live(Dimension::BackingBytes), 0);
+        assert_eq!(accounting.live(Dimension::Views), 0);
+        assert_eq!(accounting.live(Dimension::CopyBytes), m);
+        assert_eq!(accounting.committed(Dimension::CopiedBytes), m);
+        drop(observation);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::CopyBytes), m);
+        drop(alias);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::CopyBytes), 0);
+        assert_eq!(
+            Ledger::accounting(&book).committed(Dimension::CopiedBytes),
+            m
+        );
         println!("checked gated {} pid={} worker={tid} original16={before:?} accepted completion={n}; joined/backing0/views0, descriptive payload={m} until final alias",if write{"write"}else{"read"},std::process::id());
     }
-    #[test] fn checked_read_lease_retains_original_storage_through_revoke_close_and_join(){gated_checked_use(false)}
-    #[test] fn checked_write_lease_retains_original_storage_through_revoke_close_and_join(){gated_checked_use(true)}
+    #[test]
+    fn checked_read_lease_retains_original_storage_through_revoke_close_and_join(
+    ) {
+        gated_checked_use(false)
+    }
+    #[test]
+    fn checked_write_lease_retains_original_storage_through_revoke_close_and_join(
+    ) {
+        gated_checked_use(true)
+    }
 
     #[test]
     fn unattempted_lease_and_poison_refuse_without_leaking_unrelated_charges() {
-        let (p,_,mut c,mut h)=setup(DataLimits::default());let f=run(&mut c,&mut h,"data.field (data.record \"r\") \"counter\"");
-        let (a,_)=p.attach(full()).unwrap();
-        let entry=FieldEntry {access:a.access.clone(),binding:0,binding_revision:1,source:1,schema:1,data:1,field:p.lock().unwrap().fields()[0],layout:RecordLayout::default(),read:true,write:true,_charge:charge(&p.0.book,&[(Dimension::Views,1)]).unwrap()};
-        let before=physical(&p);let old=p.status().unwrap();
-        let lease=entry.lease(Some(&Value::Int(4))).unwrap();assert!(p.status().unwrap().active_field_lease());drop(lease);
-        assert_eq!(physical(&p),before);assert_eq!(p.status().unwrap(),old);drop(entry);drop(a);
-        let book=p.0.book.clone();let provider=p.clone();let failed=thread::spawn(move ||{let _guard=provider.0.state.lock().unwrap();panic!("test-only record poison")}).join();assert!(failed.is_err());
-        refusal(apply(&mut c,&mut h,"data.read",f),"Failed");assert_eq!(p.status().err(),Some(DataError::Failed));
-        assert_eq!(Ledger::accounting(&book).live(Dimension::Backings),1);drop(h);drop(p);assert_eq!(Ledger::accounting(&book).live(Dimension::Backings),0);assert_eq!(Ledger::accounting(&book).live(Dimension::Views),0);
+        let (p, _, mut c, mut h) = setup(DataLimits::default());
+        let f =
+            run(&mut c, &mut h, "data.field (data.record \"r\") \"counter\"");
+        let (a, _) = p.attach(full()).unwrap();
+        let entry = FieldEntry {
+            access: a.access.clone(),
+            binding: 0,
+            binding_revision: 1,
+            source: 1,
+            schema: 1,
+            data: 1,
+            field: p.lock().unwrap().fields()[0],
+            layout: RecordLayout::default(),
+            read: true,
+            write: true,
+            _charge: charge(&p.0.book, &[(Dimension::Views, 1)]).unwrap(),
+        };
+        let before = physical(&p);
+        let old = p.status().unwrap();
+        let lease = entry.lease(Some(&Value::Int(4))).unwrap();
+        assert!(p.status().unwrap().active_field_lease());
+        drop(lease);
+        assert_eq!(physical(&p), before);
+        assert_eq!(p.status().unwrap(), old);
+        drop(entry);
+        drop(a);
+        let book = p.0.book.clone();
+        let provider = p.clone();
+        let failed = thread::spawn(move || {
+            let _guard = provider.0.state.lock().unwrap();
+            panic!("test-only record poison")
+        })
+        .join();
+        assert!(failed.is_err());
+        refusal(apply(&mut c, &mut h, "data.read", f), "Failed");
+        assert_eq!(p.status().err(), Some(DataError::Failed));
+        assert_eq!(Ledger::accounting(&book).live(Dimension::Backings), 1);
+        drop(h);
+        drop(p);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::Backings), 0);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::Views), 0);
     }
-    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-    enum Injection {None,Spawn,Prepare,Provider,Panic,MissingRead,Parent}
-    enum Command {Go,Read,Store(i64),Abort}
-    enum Report {Ready,Read(i64),Stored,Done {calls:usize,sum:i128},Failed(String)}
-    #[derive(Default,Debug)]
-    struct Census {started:usize,exited:usize,joined:usize,failures:usize,tids:Vec<String>,contexts:Vec<usize>,sources:Vec<String>}
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Injection {
+        None,
+        Spawn,
+        Prepare,
+        Provider,
+        Panic,
+        MissingRead,
+        Parent,
+        ParentPanic,
+    }
+    enum Command {
+        Go,
+        Read,
+        Store(i64),
+        Abort,
+    }
+    enum Report {
+        Ready,
+        Read(i64),
+        Stored,
+        Done { calls: usize, sum: i128 },
+        Failed(String),
+    }
+    #[derive(Default, Debug)]
+    struct Census {
+        started: usize,
+        exited: usize,
+        joined: usize,
+        failures: usize,
+        tids: Vec<String>,
+        contexts: Vec<usize>,
+        sources: Vec<String>,
+    }
     struct Exit(Arc<Mutex<Census>>);
-    impl Drop for Exit {fn drop(&mut self){self.0.lock().unwrap_or_else(|p|p.into_inner()).exited+=1;}}
-    struct Worker {command:Option<Sender<Command>>,report:Receiver<Report>,join:Option<JoinHandle<std::result::Result<(),String>>>}
-    struct Rescue {workers:Vec<Worker>,abort:Arc<AtomicBool>,census:Arc<Mutex<Census>>}
+    impl Drop for Exit {
+        fn drop(&mut self) {
+            self.0.lock().unwrap_or_else(|p| p.into_inner()).exited += 1;
+        }
+    }
+    struct Worker {
+        command: Option<Sender<Command>>,
+        report: Receiver<Report>,
+        join: Option<JoinHandle<std::result::Result<(), String>>>,
+    }
+    struct Rescue {
+        workers: Vec<Worker>,
+        abort: Arc<AtomicBool>,
+        census: Arc<Mutex<Census>>,
+    }
     impl Rescue {
-        fn new(census:Arc<Mutex<Census>>)->Self {Self {workers:vec![],abort:Arc::new(AtomicBool::new(false)),census}}
-        fn finish(&mut self)->std::result::Result<(),String> {
-            self.abort.store(true,Ordering::Release);
-            for w in &mut self.workers {if let Some(tx)=w.command.take(){let _=tx.send(Command::Abort);}}
-            let mut failure=None;
-            for w in &mut self.workers {if let Some(join)=w.join.take() {
-                let result=join.join();let mut census=self.census.lock().unwrap_or_else(|p|p.into_inner());census.joined+=1;
-                match result {Ok(Ok(()))=>{},Ok(Err(e))=>{census.failures+=1;failure.get_or_insert(e);},Err(_)=>{census.failures+=1;failure.get_or_insert("worker panic".into());}}
-            }}
-            failure.map_or(Ok(()),Err)
-        }
-        fn send(&self,index:usize,command:Command)->std::result::Result<(),String> {self.workers[index].command.as_ref().ok_or("retired sender")?.send(command).map_err(|_|"worker command disconnected".into())}
-        fn recv(&self,index:usize,wait:Duration)->std::result::Result<Report,String> {
-            match self.workers[index].report.recv_timeout(wait) {Ok(Report::Failed(e))=>Err(e),Ok(r)=>Ok(r),Err(e)=>Err(format!("worker{index} report {e}"))}
-        }
-    }
-    impl Drop for Rescue {fn drop(&mut self){let _=self.finish();}}
-    fn expected(n:usize)->std::result::Result<i64,String> {if n==0{return Err("zero rounds".into())} n.checked_mul(10).and_then(|n|i64::try_from(n).ok()).ok_or("10*N overflow before spawn".into())}
-    fn checked_value(c:&mut Context,h:&mut Host,p:&crate::work::Checked,input:Option<Value>)->std::result::Result<Value,String> {
-        match c.execute(h,p,input).map_err(|e|format!("execute {e:?}"))?.1 {Progress::Done(Ok(v))=>Ok(v),Progress::Done(Err(f))=>Err(format!("provider {:?} source={:?}",f.reason,&c.source()[f.span.start..f.span.end])),Progress::Pending(_)=>Err("unexpected asynchronous data".into())}
-    }
-    fn worker_body(index:usize,n:usize,negative:bool,injection:Injection,attachment:Attachment,commands:Receiver<Command>,reports:&Sender<Report>,abort:&AtomicBool,census:Arc<Mutex<Census>>)->std::result::Result<(),String> {
-        let _exit=Exit(census.clone());let mut c=Context::default();let mut h=Host::default();h.register_data("shared",attachment).map_err(|e|format!("registration {e:?}"))?;
-        let source=if negative{"data.get (data.record \"shared\")"}else{"data.fetch_add (data.record \"shared\") 1"};
-        let p=c.prepare(if injection==Injection::Prepare&&index==3{"data.not_a_member"}else{source}).map_err(|e|format!("prepare {e:?}"))?;
-        let setter=if negative {Some(c.prepare("x => data.set (data.record \"shared\") x").map_err(|e|format!("prepare setter {e:?}"))?)}else{None};
-        {let mut v=census.lock().unwrap();v.tids.push(native_tid());v.contexts.push(&c as *const Context as usize);v.sources.push(source.into());}
-        reports.send(Report::Ready).map_err(|_|"parent disconnected")?;
-        let command=commands.recv_timeout(WAIT).map_err(|e|format!("wait Go {e}"))?;
-        if abort.load(Ordering::Acquire)||matches!(command,Command::Abort){return Ok(())}
-        if !matches!(command,Command::Go){return Err("expected Go".into())}
-        let mut sum=0i128;
-        for round in 0..n {
-            if abort.load(Ordering::Acquire){return Ok(())}
-            if negative {
-                match commands.recv_timeout(WAIT).map_err(|e|format!("wait read {e}"))? {Command::Read=>{},Command::Abort=>return Ok(()),_=>return Err("expected read command".into())}
-                if abort.load(Ordering::Acquire){return Ok(())}
-                if index==3&&round==0&&injection==Injection::Panic {panic!("injected worker panic before checked read")}
-                let Value::Int(observed)=checked_value(&mut c,&mut h,&p,None)? else{return Err("noninteger read".into())};
-                if !(index==3&&round==0&&injection==Injection::MissingRead) {reports.send(Report::Read(observed)).map_err(|_|"parent disconnected")?;}
-                match commands.recv_timeout(WAIT).map_err(|e|format!("wait store {e}"))? {
-                    Command::Store(n)=>{if abort.load(Ordering::Acquire){return Ok(())}if n!=observed.checked_add(1).ok_or("negative control overflow")?{return Err("parent changed checked observation".into())}assert_eq!(checked_value(&mut c,&mut h,setter.as_ref().unwrap(),Some(Value::Int(n)))?,Value::Unit);},
-                    Command::Abort=>return Ok(()),_=>return Err("expected store command".into())
-                }
-                reports.send(Report::Stored).map_err(|_|"parent disconnected")?;
-            } else {
-                let Value::Int(old)=checked_value(&mut c,&mut h,&p,None)? else{return Err("noninteger atomic result".into())};sum+=i128::from(old);
+        fn new(census: Arc<Mutex<Census>>) -> Self {
+            Self {
+                workers: vec![],
+                abort: Arc::new(AtomicBool::new(false)),
+                census,
             }
         }
-        reports.send(Report::Done {calls:n,sum}).map_err(|_|"parent disconnected")?;Ok(())
-    }
-    fn cohort(p:&SharedRecord,n:usize,negative:bool,reorder:bool,injection:Injection,census:Arc<Mutex<Census>>)->std::result::Result<(i128,usize),String> {
-        let total=expected(n)?;
-        // Installed before the first fallible attachment/spawn; all returns rescue every started worker.
-        let mut rescue=Rescue::new(census);let mut controls=vec![];
-        for index in 0..10 {
-            if index==3&&injection==Injection::Spawn{return Err("injected partial-spawn refusal".into())}
-            let (attachment,control)=p.attach(DataGrants::default()).map_err(|e|format!("attach {e:?}"))?;controls.push(control);
-            let (tx,commands)=mpsc::channel();let (reports,rx)=mpsc::channel();let abort=rescue.abort.clone();let count=rescue.census.clone();
-            let join=thread::Builder::new().name(format!("checked-data-{index}")).spawn(move ||{
-                let result=worker_body(index,n,negative,injection,attachment,commands,&reports,&abort,count);
-                if let Err(e)=&result {let _=reports.send(Report::Failed(e.clone()));}result
-            }).map_err(|e|format!("spawn {e}"))?;
-            rescue.workers.push(Worker {command:Some(tx),report:rx,join:Some(join)});rescue.census.lock().unwrap().started+=1;
+        fn finish(&mut self) -> std::result::Result<(), String> {
+            self.abort.store(true, Ordering::Release);
+            for w in &mut self.workers {
+                if let Some(tx) = w.command.take() {
+                    let _ = tx.send(Command::Abort);
+                }
+            }
+            let mut failure = None;
+            for w in &mut self.workers {
+                if let Some(join) = w.join.take() {
+                    let result = join.join();
+                    let mut census =
+                        self.census.lock().unwrap_or_else(|p| p.into_inner());
+                    census.joined += 1;
+                    match result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
+                            census.failures += 1;
+                            failure.get_or_insert(e);
+                        }
+                        Err(_) => {
+                            census.failures += 1;
+                            failure.get_or_insert("worker panic".into());
+                        }
+                    }
+                }
+            }
+            failure.map_or(Ok(()), Err)
         }
-        for i in 0..10 {if !matches!(rescue.recv(i,WAIT)?,Report::Ready){return Err("expected readiness".into())}}
-        for (i,control) in controls.iter().enumerate() {control.set(if injection==Injection::Provider&&i==3{DataGrants {read:true,write:true,schema:true,atomic:false}}else{full()}).map_err(|e|format!("enable {e:?}"))?;}
-        for i in 0..10 {rescue.send(i,Command::Go)?;}
+        fn send(
+            &self,
+            index: usize,
+            command: Command,
+        ) -> std::result::Result<(), String> {
+            self.workers[index]
+                .command
+                .as_ref()
+                .ok_or("retired sender")?
+                .send(command)
+                .map_err(|_| "worker command disconnected".into())
+        }
+        fn recv(
+            &self,
+            index: usize,
+            wait: Duration,
+        ) -> std::result::Result<Report, String> {
+            match self.workers[index].report.recv_timeout(wait) {
+                Ok(Report::Failed(e)) => Err(e),
+                Ok(r) => Ok(r),
+                Err(e) => Err(format!("worker{index} report {e}")),
+            }
+        }
+    }
+    impl Drop for Rescue {
+        fn drop(&mut self) {
+            let _ = self.finish();
+        }
+    }
+    fn expected(n: usize) -> std::result::Result<i64, String> {
+        if n == 0 {
+            return Err("zero rounds".into());
+        }
+        n.checked_mul(10)
+            .and_then(|n| i64::try_from(n).ok())
+            .ok_or("10*N overflow before spawn".into())
+    }
+    fn checked_value(
+        c: &mut Context,
+        h: &mut Host,
+        p: &crate::work::Checked,
+        input: Option<Value>,
+    ) -> std::result::Result<Value, String> {
+        match c
+            .execute(h, p, input)
+            .map_err(|e| format!("execute {e:?}"))?
+            .1
+        {
+            Progress::Done(Ok(v)) => Ok(v),
+            Progress::Done(Err(f)) => Err(format!(
+                "provider {:?} source={:?}",
+                f.reason,
+                &c.source()[f.span.start..f.span.end]
+            )),
+            Progress::Pending(_) => Err("unexpected asynchronous data".into()),
+        }
+    }
+    fn worker_body(
+        settings: (usize, usize, bool, Injection),
+        attachment: Attachment,
+        commands: Receiver<Command>,
+        reports: &Sender<Report>,
+        abort: &AtomicBool,
+        census: Arc<Mutex<Census>>,
+    ) -> std::result::Result<(), String> {
+        let (index,n,negative,injection)=settings;
+        let _exit = Exit(census.clone());
+        let mut c = Context::default();
+        let mut h = Host::default();
+        h.register_data("shared", attachment)
+            .map_err(|e| format!("registration {e:?}"))?;
+        let source = if negative {
+            "data.get (data.record \"shared\")"
+        } else {
+            "data.fetch_add (data.record \"shared\") 1"
+        };
+        {
+            let mut v = census.lock().unwrap();
+            v.tids.push(native_tid());
+            v.contexts.push(&c as *const Context as usize);
+            v.sources.push(source.into());
+        }
+        let p = c
+            .prepare(if injection == Injection::Prepare && index == 3 {
+                "data.not_a_member"
+            } else {
+                source
+            })
+            .map_err(|e| format!("prepare {e:?}"))?;
+        let setter = if negative {
+            Some(
+                c.prepare("x => data.set (data.record \"shared\") x")
+                    .map_err(|e| format!("prepare setter {e:?}"))?,
+            )
+        } else {
+            None
+        };
+        reports
+            .send(Report::Ready)
+            .map_err(|_| "parent disconnected")?;
+        let command = commands
+            .recv_timeout(WAIT)
+            .map_err(|e| format!("wait Go {e}"))?;
+        if abort.load(Ordering::Acquire) || matches!(command, Command::Abort) {
+            return Ok(());
+        }
+        if !matches!(command, Command::Go) {
+            return Err("expected Go".into());
+        }
+        let mut sum = 0i128;
+        for round in 0..n {
+            if abort.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            if negative {
+                match commands
+                    .recv_timeout(WAIT)
+                    .map_err(|e| format!("wait read {e}"))?
+                {
+                    Command::Read => {}
+                    Command::Abort => return Ok(()),
+                    _ => return Err("expected read command".into()),
+                }
+                if abort.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                if index == 3 && round == 0 && injection == Injection::Panic {
+                    panic!("injected worker panic before checked read")
+                }
+                let Value::Int(observed) =
+                    checked_value(&mut c, &mut h, &p, None)?
+                else {
+                    return Err("noninteger read".into());
+                };
+                if !(index == 3
+                    && round == 0
+                    && injection == Injection::MissingRead)
+                {
+                    reports
+                        .send(Report::Read(observed))
+                        .map_err(|_| "parent disconnected")?;
+                }
+                match commands
+                    .recv_timeout(WAIT)
+                    .map_err(|e| format!("wait store {e}"))?
+                {
+                    Command::Store(n) => {
+                        if abort.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
+                        if n != observed
+                            .checked_add(1)
+                            .ok_or("negative control overflow")?
+                        {
+                            return Err(
+                                "parent changed checked observation".into()
+                            );
+                        }
+                        assert_eq!(
+                            checked_value(
+                                &mut c,
+                                &mut h,
+                                setter.as_ref().unwrap(),
+                                Some(Value::Int(n))
+                            )?,
+                            Value::Unit
+                        );
+                    }
+                    Command::Abort => return Ok(()),
+                    _ => return Err("expected store command".into()),
+                }
+                reports
+                    .send(Report::Stored)
+                    .map_err(|_| "parent disconnected")?;
+            } else {
+                let Value::Int(old) = checked_value(&mut c, &mut h, &p, None)?
+                else {
+                    return Err("noninteger atomic result".into());
+                };
+                sum += i128::from(old);
+            }
+        }
+        reports
+            .send(Report::Done { calls: n, sum })
+            .map_err(|_| "parent disconnected")?;
+        Ok(())
+    }
+    fn cohort(
+        p: &SharedRecord,
+        n: usize,
+        negative: bool,
+        reorder: bool,
+        injection: Injection,
+        census: Arc<Mutex<Census>>,
+    ) -> std::result::Result<(i128, usize), String> {
+        let total = expected(n)?;
+        // Installed before the first fallible attachment/spawn; all returns rescue every started worker.
+        let mut rescue = Rescue::new(census);
+        let mut controls = vec![];
+        for index in 0..10 {
+            if index == 3 && injection == Injection::Spawn {
+                return Err("injected partial-spawn refusal".into());
+            }
+            let (attachment, control) = p
+                .attach(DataGrants::default())
+                .map_err(|e| format!("attach {e:?}"))?;
+            controls.push(control);
+            let (tx, commands) = mpsc::channel();
+            let (reports, rx) = mpsc::channel();
+            let abort = rescue.abort.clone();
+            let count = rescue.census.clone();
+            let join = thread::Builder::new()
+                .name(format!("checked-data-{index}"))
+                .spawn(move || {
+                    let result = worker_body(
+                        (index,n,negative,injection), attachment, commands,
+                        &reports, &abort, count,
+                    );
+                    if let Err(e) = &result {
+                        let _ = reports.send(Report::Failed(e.clone()));
+                    }
+                    result
+                })
+                .map_err(|e| format!("spawn {e}"))?;
+            rescue.workers.push(Worker {
+                command: Some(tx),
+                report: rx,
+                join: Some(join),
+            });
+            rescue.census.lock().unwrap().started += 1;
+        }
+        for i in 0..10 {
+            if !matches!(rescue.recv(i, WAIT)?, Report::Ready) {
+                return Err("expected readiness".into());
+            }
+        }
+        for (i, control) in controls.iter().enumerate() {
+            control
+                .set(if injection == Injection::Provider && i == 3 {
+                    DataGrants {
+                        read: true,
+                        write: true,
+                        schema: true,
+                        atomic: false,
+                    }
+                } else {
+                    full()
+                })
+                .map_err(|e| format!("enable {e:?}"))?;
+        }
+        for i in 0..10 {
+            rescue.send(i, Command::Go)?;
+        }
         if negative {
             for round in 0..n {
-                for i in 0..10 {rescue.send(i,Command::Read)?;}
-                let mut observed=[0;10];
-                for (i,slot) in observed.iter_mut().enumerate() {
-                    let wait=if injection==Injection::MissingRead {Duration::from_millis(200)}else{WAIT};
-                    let Report::Read(value)=rescue.recv(i,wait)? else{return Err("expected checked read".into())};
-                    if value!=round as i64{return Err(format!("round{round} worker{i} read{value}"))}*slot=value;
+                for i in 0..10 {
+                    rescue.send(i, Command::Read)?;
                 }
-                if injection==Injection::Parent{return Err("injected parent failure before store release".into())}
-                for (i,value) in observed.iter().enumerate(){rescue.send(i,Command::Store(value.checked_add(1).ok_or("parent add overflow")?))?;}
-                for i in 0..10 {if !matches!(rescue.recv(i,WAIT)?,Report::Stored){return Err("expected checked store".into())}}
+                let mut observed = [0; 10];
+                for (i, slot) in observed.iter_mut().enumerate() {
+                    let wait = if injection == Injection::MissingRead {
+                        Duration::from_millis(200)
+                    } else {
+                        WAIT
+                    };
+                    let Report::Read(value) = rescue.recv(i, wait)? else {
+                        return Err("expected checked read".into());
+                    };
+                    if value != round as i64 {
+                        return Err(format!(
+                            "round{round} worker{i} read{value}"
+                        ));
+                    }
+                    *slot = value;
+                }
+                if injection == Injection::ParentPanic { panic!("injected parent panic before store release"); }
+                if injection == Injection::Parent {
+                    return Err(
+                        "injected parent failure before store release".into()
+                    );
+                }
+                for (i, value) in observed.iter().enumerate() {
+                    rescue.send(
+                        i,
+                        Command::Store(
+                            value
+                                .checked_add(1)
+                                .ok_or("parent add overflow")?,
+                        ),
+                    )?;
+                }
+                for i in 0..10 {
+                    if !matches!(rescue.recv(i, WAIT)?, Report::Stored) {
+                        return Err("expected checked store".into());
+                    }
+                }
             }
         }
-        let mut done=[false;10];let mut sum=0i128;let mut middle_reorders=0;let start=std::time::Instant::now();let mut order=false;
-        while done.iter().any(|x|!x) {
-            if start.elapsed()>WAIT{return Err("completion timeout requests rescue".into())}
-            if reorder {let adds=p.status().map_err(|e|format!("status {e:?}"))?.successful_fetch_adds();order=!order;p.reorder(if order{FieldOrder::TagCounter}else{FieldOrder::CounterTag}).map_err(|e|format!("reorder {e:?}"))?;if adds>0&&adds<total as u64{middle_reorders+=1;}}
-            for (i,finished) in done.iter_mut().enumerate() {if !*finished {match rescue.workers[i].report.try_recv(){
-                Ok(Report::Done {calls,sum:checksum})=>{if calls!=n{return Err("wrong invocation count".into())}sum+=checksum;*finished=true;},
-                Ok(Report::Failed(e))=>return Err(e),Ok(_)=>return Err("unexpected completion report".into()),Err(mpsc::TryRecvError::Disconnected)=>return Err(format!("worker{i} disconnected")),Err(mpsc::TryRecvError::Empty)=>{}
-            }}}
+        let mut done = [false; 10];
+        let mut sum = 0i128;
+        let mut middle_reorders = 0;
+        let start = std::time::Instant::now();
+        let mut order = false;
+        while done.iter().any(|x| !x) {
+            if start.elapsed() > WAIT {
+                return Err("completion timeout requests rescue".into());
+            }
+            if reorder {
+                let adds = p
+                    .status()
+                    .map_err(|e| format!("status {e:?}"))?
+                    .successful_fetch_adds();
+                order = !order;
+                p.reorder(if order {
+                    FieldOrder::TagCounter
+                } else {
+                    FieldOrder::CounterTag
+                })
+                .map_err(|e| format!("reorder {e:?}"))?;
+                if adds > 0 && adds < total as u64 {
+                    middle_reorders += 1;
+                }
+            }
+            for (i, finished) in done.iter_mut().enumerate() {
+                if !*finished {
+                    match rescue.workers[i].report.try_recv() {
+                        Ok(Report::Done {
+                            calls,
+                            sum: checksum,
+                        }) => {
+                            if calls != n {
+                                return Err("wrong invocation count".into());
+                            }
+                            sum += checksum;
+                            *finished = true;
+                        }
+                        Ok(Report::Failed(e)) => return Err(e),
+                        Ok(_) => {
+                            return Err("unexpected completion report".into())
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            return Err(format!("worker{i} disconnected"))
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {}
+                    }
+                }
+            }
             thread::yield_now();
         }
-        rescue.finish()?;Ok((sum,middle_reorders))
+        rescue.finish()?;
+        Ok((sum, middle_reorders))
     }
-    fn successful_cohort(n:usize,negative:bool,reorder:bool) {
-        let p=SharedRecord::new([0,7],DataLimits::default()).unwrap();let book=p.0.book.clone();
-        let (a,_)=p.attach(full()).unwrap();let mut c=Context::default();let mut h=Host::default();h.register_data("r",a).unwrap();
-        let old_field=run(&mut c,&mut h,"data.field (data.record \"r\") \"counter\"");let old_schema=run(&mut c,&mut h,"data.schema (data.record \"r\")");
-        let census=Arc::new(Mutex::new(Census::default()));let (checksum,middle)=cohort(&p,n,negative,reorder,Injection::None,census.clone()).unwrap();
-        let want=if negative{n as i64}else{expected(n).unwrap()};let physical=physical(&p);assert_eq!(physical.1,[want,7]);
-        let status=p.status().unwrap();assert_eq!(status.successful_reads(),(10*n) as u64);assert_eq!(status.successful_writes(),(10*n) as u64);assert_eq!(status.successful_fetch_adds(),if negative{0}else{(10*n) as u64});assert_eq!(status.lifetime_attachments(),11);
-        if !negative {let total=i128::from(want);assert_eq!(checksum,total*(total-1)/2);}if reorder{assert!(middle>0);}
-        refusal(apply(&mut c,&mut h,"data.read",old_field),"Stale");if reorder{assert_eq!(h.data_schema(&old_schema).err(),Some(DataError::Stale));}
-        let count=census.lock().unwrap();assert_eq!((count.started,count.exited,count.joined,count.failures),(10,10,10,0));let tids:std::collections::BTreeSet<_>=count.tids.iter().collect();assert_eq!(tids.len(),10);let contexts:std::collections::BTreeSet<_>=count.contexts.iter().collect();assert_eq!(contexts.len(),10);assert_eq!(count.sources.len(),10);
+    fn successful_cohort(n: usize, negative: bool, reorder: bool) {
+        let p = SharedRecord::new([0, 7], DataLimits::default()).unwrap();
+        let book = p.0.book.clone();
+        let (a, _) = p.attach(full()).unwrap();
+        let mut c = Context::default();
+        let mut h = Host::default();
+        h.register_data("r", a).unwrap();
+        let old_field =
+            run(&mut c, &mut h, "data.field (data.record \"r\") \"counter\"");
+        let old_schema = run(&mut c, &mut h, "data.schema (data.record \"r\")");
+        let census = Arc::new(Mutex::new(Census::default()));
+        let (checksum, middle) =
+            cohort(&p, n, negative, reorder, Injection::None, census.clone())
+                .unwrap();
+        let want = if negative {
+            n as i64
+        } else {
+            expected(n).unwrap()
+        };
+        let physical = physical(&p);
+        assert_eq!(physical.1, [want, 7]);
+        let status = p.status().unwrap();
+        assert_eq!(status.successful_reads(), (10 * n) as u64);
+        assert_eq!(status.successful_writes(), (10 * n) as u64);
+        assert_eq!(
+            status.successful_fetch_adds(),
+            if negative { 0 } else { (10 * n) as u64 }
+        );
+        assert_eq!(status.lifetime_attachments(), 11);
+        if !negative {
+            let total = i128::from(want);
+            assert_eq!(checksum, total * (total - 1) / 2);
+        }
+        if reorder {
+            assert!(middle > 0);
+        }
+        refusal(apply(&mut c, &mut h, "data.read", old_field), "Stale");
+        if reorder {
+            assert_eq!(
+                h.data_schema(&old_schema).err(),
+                Some(DataError::Stale)
+            );
+        }
+        let count = census.lock().unwrap();
+        assert_eq!(
+            (count.started, count.exited, count.joined, count.failures),
+            (10, 10, 10, 0)
+        );
+        let tids: std::collections::BTreeSet<_> = count.tids.iter().collect();
+        assert_eq!(tids.len(), 10);
+        let contexts: std::collections::BTreeSet<_> =
+            count.contexts.iter().collect();
+        assert_eq!(contexts.len(), 10);
+        assert_eq!(count.sources.len(), 10);
         println!("ten actual owner-thread VMs pid={} n={n} negative={negative} counter={want} tag7 checksum={checksum} interleaved_reorders={middle} bytes={:?} native={count:?}",std::process::id(),physical.0);
-        drop(count);drop(h);drop(c);drop(p);assert_eq!(Ledger::accounting(&book).live(Dimension::Backings),0);assert_eq!(Ledger::accounting(&book).live(Dimension::Views),0);assert_eq!(Ledger::accounting(&book).live(Dimension::CopyBytes),0);
-    }
-    #[test] fn ten_checked_atomic_owner_threads_reach_10000(){successful_cohort(1000,false,false)}
-    #[test] fn ten_checked_get_set_owner_threads_deterministically_reach_1000(){successful_cohort(1000,true,false)}
-    #[test] fn ten_checked_atomic_threads_with_physical_schema_reorder_reach_10000(){successful_cohort(1000,false,true)}
-    #[test] fn one_round_and_overflow_configuration_are_checked_before_spawn(){successful_cohort(1,false,false);assert!(expected(usize::MAX).is_err());assert!(expected(0).is_err());}
-    #[test]
-    fn every_injected_coordination_failure_aborts_wakes_and_joins_all_started_workers() {
-        for injection in [Injection::Spawn,Injection::Prepare,Injection::Provider,Injection::Panic,Injection::MissingRead,Injection::Parent] {
-            let p=SharedRecord::new([0,7],DataLimits::default()).unwrap();let book=p.0.book.clone();let census=Arc::new(Mutex::new(Census::default()));
-            let result=cohort(&p,3,matches!(injection,Injection::Panic|Injection::MissingRead|Injection::Parent),false,injection,census.clone());assert!(result.is_err(),"{injection:?}");
-            let count=census.lock().unwrap();assert_eq!(count.started,if injection==Injection::Spawn{3}else{10});assert_eq!(count.started,count.exited);assert_eq!(count.started,count.joined);
-            println!("rescue {injection:?} result={result:?} native={count:?}");drop(count);drop(p);assert_eq!(Ledger::accounting(&book).live(Dimension::Backings),0);
-        }
+        drop(count);
+        drop(h);
+        drop(c);
+        drop(p);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::Backings), 0);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::Views), 0);
+        assert_eq!(Ledger::accounting(&book).live(Dimension::CopyBytes), 0);
     }
     #[test]
-    fn every_provider_dimension_and_ancillary_ceiling_has_exact_and_refused_admission() {
-        for (dimension,max) in [(Dimension::Backings,1),(Dimension::BackingBytes,16),(Dimension::Views,44),(Dimension::CopyBytes,1024),(Dimension::CopiedBytes,1024)] {
-            assert!(DataLimits::default().with(dimension,max).is_ok());assert!(DataLimits::default().with(dimension,0).is_ok());assert_eq!(DataLimits::default().with(dimension,max+1).err().map(|_|DataError::Profile),Some(DataError::Profile));assert!(DataLimits::default().with(dimension,0).unwrap().with(dimension,1).is_err());
+    fn ten_checked_atomic_owner_threads_reach_10000() {
+        successful_cohort(1000, false, false)
+    }
+    #[test]
+    fn ten_checked_get_set_owner_threads_deterministically_reach_1000() {
+        successful_cohort(1000, true, false)
+    }
+    #[test]
+    fn ten_checked_atomic_threads_with_physical_schema_reorder_reach_10000() {
+        successful_cohort(1000, false, true)
+    }
+    #[test]
+    fn one_round_and_overflow_configuration_are_checked_before_spawn() {
+        successful_cohort(1, false, false);
+        let p=SharedRecord::new([0,7],DataLimits::default()).unwrap();
+        let census=Arc::new(Mutex::new(Census::default()));
+        assert!(cohort(&p,usize::MAX,false,false,Injection::None,census.clone()).is_err());
+        assert!(cohort(&p,0,false,false,Injection::None,census.clone()).is_err());
+        assert_eq!(census.lock().unwrap().started,0);assert_eq!(p.status().unwrap().lifetime_attachments(),0);assert_eq!(physical(&p).1,[0,7]);
+    }
+    #[test]
+    fn every_injected_coordination_failure_aborts_wakes_and_joins_all_started_workers(
+    ) {
+        for injection in [
+            Injection::Spawn,
+            Injection::Prepare,
+            Injection::Provider,
+            Injection::Panic,
+            Injection::MissingRead,
+            Injection::Parent,
+        ] {
+            let p = SharedRecord::new([0, 7], DataLimits::default()).unwrap();
+            let book = p.0.book.clone();
+            let census = Arc::new(Mutex::new(Census::default()));
+            let result = cohort(
+                &p,
+                3,
+                matches!(
+                    injection,
+                    Injection::Panic
+                        | Injection::MissingRead
+                        | Injection::Parent
+                ),
+                false,
+                injection,
+                census.clone(),
+            );
+            assert!(result.is_err(), "{injection:?}");
+            let count = census.lock().unwrap();
+            assert_eq!(
+                count.started,
+                if injection == Injection::Spawn { 3 } else { 10 }
+            );
+            assert_eq!(count.started, count.exited);
+            assert_eq!(count.started, count.joined);
+            println!("rescue {injection:?} result={result:?} native={count:?}");
+            drop(count);
+            drop(p);
+            assert_eq!(Ledger::accounting(&book).live(Dimension::Backings), 0);
         }
-        for dimension in [Dimension::Tasks,Dimension::PhysicalJobs,Dimension::InputBytes,Dimension::OutputBytes,Dimension::HandoffBytes,Dimension::DeliveryBytes,Dimension::InFlightBytes] {assert!(DataLimits::default().with(dimension,0).is_err());}
-        assert!(DataLimits::default().attachments(12).is_err());assert!(DataLimits::default().bindings(5).is_err());assert!(DataLimits::default().fields(5).is_err());assert!(DataLimits::default().schemas(5).is_err());assert!(DataLimits::default().observations(5).is_err());assert!(DataLimits::default().observation_bytes(257).is_err());
-        for (dimension,cap) in [(Dimension::Backings,0),(Dimension::BackingBytes,0),(Dimension::BackingBytes,15)] {assert_eq!(SharedRecord::new([0,7],DataLimits::default().with(dimension,cap).unwrap()).err(),Some(DataError::Budget(dimension)));}
-        for max in [0,1,10,11] {
-            let p=SharedRecord::new([0,7],DataLimits::default().attachments(max).unwrap()).unwrap();
-            for _ in 0..max {drop(p.attach(DataGrants::default()).unwrap());}
-            assert_eq!(p.attach(full()).err().map(|_|DataError::Profile),Some(DataError::Profile));assert_eq!(p.status().unwrap().lifetime_attachments(),max);
+    }
+    #[test]
+    fn every_provider_dimension_and_ancillary_ceiling_has_exact_and_refused_admission(
+    ) {
+        for (dimension, max) in [
+            (Dimension::Backings, 1),
+            (Dimension::BackingBytes, 16),
+            (Dimension::Views, 44),
+            (Dimension::CopyBytes, 1024),
+            (Dimension::CopiedBytes, 1024),
+        ] {
+            assert!(DataLimits::default().with(dimension, max).is_ok());
+            assert!(DataLimits::default().with(dimension, 0).is_ok());
+            assert_eq!(
+                DataLimits::default()
+                    .with(dimension, max + 1)
+                    .err()
+                    .map(|_| DataError::Profile),
+                Some(DataError::Profile)
+            );
+            assert!(DataLimits::default()
+                .with(dimension, 0)
+                .unwrap()
+                .with(dimension, 1)
+                .is_err());
         }
-        for limits in [DataLimits::default().fields(0).unwrap(),DataLimits::default().with(Dimension::Views,0).unwrap()] {
-            let (p,_,mut c,mut h)=setup(limits);let before=p.status().unwrap();refusal({let q=c.prepare("data.field (data.record \"r\") \"counter\"").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Budget(Views)");assert_eq!(p.status().unwrap(),before);
+        for dimension in [
+            Dimension::Tasks,
+            Dimension::PhysicalJobs,
+            Dimension::InputBytes,
+            Dimension::OutputBytes,
+            Dimension::HandoffBytes,
+            Dimension::DeliveryBytes,
+            Dimension::InFlightBytes,
+        ] {
+            assert!(DataLimits::default().with(dimension, 0).is_err());
         }
-        for cap in [1,3,4] {
-            let (p,_,mut c,mut h)=setup(DataLimits::default().fields(cap).unwrap());
-            for _ in 0..cap {run(&mut c,&mut h,"data.field (data.record \"r\") \"counter\"");}
-            let before=p.status().unwrap();refusal({let q=c.prepare("data.field (data.record \"r\") \"counter\"").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Budget(Views)");assert_eq!(p.status().unwrap(),before);
-            c.reset(&mut h).unwrap();assert_eq!(p.status().unwrap().accounting().live(Dimension::Views),0);run(&mut c,&mut h,"data.field (data.record \"r\") \"counter\"");
+        assert!(DataLimits::default().attachments(12).is_err());
+        assert!(DataLimits::default().bindings(5).is_err());
+        assert!(DataLimits::default().fields(5).is_err());
+        assert!(DataLimits::default().schemas(5).is_err());
+        assert!(DataLimits::default().observations(5).is_err());
+        assert!(DataLimits::default().observation_bytes(257).is_err());
+        for (dimension, cap) in [
+            (Dimension::Backings, 0),
+            (Dimension::BackingBytes, 0),
+            (Dimension::BackingBytes, 15),
+        ] {
+            assert_eq!(
+                SharedRecord::new(
+                    [0, 7],
+                    DataLimits::default().with(dimension, cap).unwrap()
+                )
+                .err(),
+                Some(DataError::Budget(dimension))
+            );
         }
-        let p=SharedRecord::new([0,7],DataLimits::default().bindings(0).unwrap()).unwrap();let (a,_)=p.attach(full()).unwrap();let mut h=Host::default();assert_eq!(h.register_data("r",a),Err(DataError::Profile));assert_eq!(p.status().unwrap().lifetime_attachments(),1);
+        for max in [0, 1, 10, 11] {
+            let p = SharedRecord::new(
+                [0, 7],
+                DataLimits::default().attachments(max).unwrap(),
+            )
+            .unwrap();
+            for _ in 0..max {
+                drop(p.attach(DataGrants::default()).unwrap());
+            }
+            assert_eq!(
+                p.attach(full()).err().map(|_| DataError::Profile),
+                Some(DataError::Profile)
+            );
+            assert_eq!(p.status().unwrap().lifetime_attachments(), max);
+        }
+        for limits in [
+            DataLimits::default().fields(0).unwrap(),
+            DataLimits::default().with(Dimension::Views, 0).unwrap(),
+        ] {
+            let (p, _, mut c, mut h) = setup(limits);
+            let before = p.status().unwrap();
+            refusal(
+                {
+                    let q = c
+                        .prepare("data.field (data.record \"r\") \"counter\"")
+                        .unwrap();
+                    c.execute(&mut h, &q, None).unwrap().1
+                },
+                "Budget(Views)",
+            );
+            assert_eq!(p.status().unwrap(), before);
+        }
+        for cap in [1, 3, 4] {
+            let (p, _, mut c, mut h) =
+                setup(DataLimits::default().fields(cap).unwrap());
+            for _ in 0..cap {
+                run(
+                    &mut c,
+                    &mut h,
+                    "data.field (data.record \"r\") \"counter\"",
+                );
+            }
+            let before = p.status().unwrap();
+            refusal(
+                {
+                    let q = c
+                        .prepare("data.field (data.record \"r\") \"counter\"")
+                        .unwrap();
+                    c.execute(&mut h, &q, None).unwrap().1
+                },
+                "Budget(Views)",
+            );
+            assert_eq!(p.status().unwrap(), before);
+            c.reset(&mut h).unwrap();
+            assert_eq!(
+                p.status().unwrap().accounting().live(Dimension::Views),
+                0
+            );
+            run(&mut c, &mut h, "data.field (data.record \"r\") \"counter\"");
+        }
+        let p = SharedRecord::new(
+            [0, 7],
+            DataLimits::default().bindings(0).unwrap(),
+        )
+        .unwrap();
+        let (a, _) = p.attach(full()).unwrap();
+        let mut h = Host::default();
+        assert_eq!(h.register_data("r", a), Err(DataError::Profile));
+        assert_eq!(p.status().unwrap().lifetime_attachments(), 1);
         println!("native applicable dimensions exact/zero/one-less; immutable ancillary maxima; lifetime attachments never refunded");
     }
     #[test]
-    fn host_hard_tables_and_per_provider_tightenings_do_not_restrict_other_providers() {
-        let a=SharedRecord::new([2,7],DataLimits::default().bindings(1).unwrap().fields(1).unwrap().schemas(1).unwrap()).unwrap();let b=SharedRecord::new([5,9],DataLimits::default()).unwrap();let mut h=Host::default();let mut c=Context::default();
-        h.register_data("a",a.attach(full()).unwrap().0).unwrap();assert_eq!(h.register_data("a2",a.attach(full()).unwrap().0),Err(DataError::Profile));
-        for name in ["b","b2","b3"] {h.register_data(name,b.attach(full()).unwrap().0).unwrap();}
-        assert_eq!(h.register_data("b4",b.attach(full()).unwrap().0),Err(DataError::Profile));
-        run(&mut c,&mut h,"data.field (data.record \"a\") \"counter\"");
-        refusal({let q=c.prepare("data.field (data.record \"a\") \"tag\"").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Budget(Views)");
-        for _ in 0..3 {run(&mut c,&mut h,"data.field (data.record \"b\") \"counter\"");}
-        refusal({let q=c.prepare("data.field (data.record \"b\") \"tag\"").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Budget(Views)");
-        run(&mut c,&mut h,"data.schema (data.record \"a\")");refusal({let q=c.prepare("data.schema (data.record \"a\")").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Profile");
-        for _ in 0..3 {run(&mut c,&mut h,"data.schema (data.record \"b\")");}
-        refusal({let q=c.prepare("data.schema (data.record \"b\")").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Profile");
-        assert_eq!(a.status().unwrap().accounting().live(Dimension::Views),1);assert_eq!(b.status().unwrap().accounting().live(Dimension::Views),3);
-        let (replacement,_)=b.attach(full()).unwrap();assert_eq!(h.replace_data("a",replacement),Ok(()));
-        assert_eq!(a.status().unwrap().accounting().live(Dimension::Views),0);assert_eq!(b.status().unwrap().accounting().live(Dimension::Views),3);
-        c.reset(&mut h).unwrap();assert_eq!(b.status().unwrap().accounting().live(Dimension::Views),0);
+    fn host_hard_tables_and_per_provider_tightenings_do_not_restrict_other_providers(
+    ) {
+        let a = SharedRecord::new(
+            [2, 7],
+            DataLimits::default()
+                .bindings(1)
+                .unwrap()
+                .fields(1)
+                .unwrap()
+                .schemas(1)
+                .unwrap(),
+        )
+        .unwrap();
+        let b = SharedRecord::new([5, 9], DataLimits::default()).unwrap();
+        let mut h = Host::default();
+        let mut c = Context::default();
+        h.register_data("a", a.attach(full()).unwrap().0).unwrap();
+        assert_eq!(
+            h.register_data("a2", a.attach(full()).unwrap().0),
+            Err(DataError::Profile)
+        );
+        for name in ["b", "b2", "b3"] {
+            h.register_data(name, b.attach(full()).unwrap().0).unwrap();
+        }
+        assert_eq!(
+            h.register_data("b4", b.attach(full()).unwrap().0),
+            Err(DataError::Profile)
+        );
+        run(&mut c, &mut h, "data.field (data.record \"a\") \"counter\"");
+        refusal(
+            {
+                let q = c
+                    .prepare("data.field (data.record \"a\") \"tag\"")
+                    .unwrap();
+                c.execute(&mut h, &q, None).unwrap().1
+            },
+            "Budget(Views)",
+        );
+        for _ in 0..3 {
+            run(&mut c, &mut h, "data.field (data.record \"b\") \"counter\"");
+        }
+        refusal(
+            {
+                let q = c
+                    .prepare("data.field (data.record \"b\") \"tag\"")
+                    .unwrap();
+                c.execute(&mut h, &q, None).unwrap().1
+            },
+            "Budget(Views)",
+        );
+        run(&mut c, &mut h, "data.schema (data.record \"a\")");
+        refusal(
+            {
+                let q = c.prepare("data.schema (data.record \"a\")").unwrap();
+                c.execute(&mut h, &q, None).unwrap().1
+            },
+            "Profile",
+        );
+        for _ in 0..3 {
+            run(&mut c, &mut h, "data.schema (data.record \"b\")");
+        }
+        refusal(
+            {
+                let q = c.prepare("data.schema (data.record \"b\")").unwrap();
+                c.execute(&mut h, &q, None).unwrap().1
+            },
+            "Profile",
+        );
+        assert_eq!(a.status().unwrap().accounting().live(Dimension::Views), 1);
+        assert_eq!(b.status().unwrap().accounting().live(Dimension::Views), 3);
+        let (replacement, _) = b.attach(full()).unwrap();
+        assert_eq!(h.replace_data("a", replacement), Ok(()));
+        assert_eq!(a.status().unwrap().accounting().live(Dimension::Views), 0);
+        assert_eq!(b.status().unwrap().accounting().live(Dimension::Views), 3);
+        c.reset(&mut h).unwrap();
+        assert_eq!(b.status().unwrap().accounting().live(Dimension::Views), 0);
     }
     #[test]
     fn aggregate_views44_is_real_across_eleven_hosts_not_a_fifth_local_slot() {
-        for cap in [43,44] {
-            let p=SharedRecord::new([0,7],DataLimits::default().with(Dimension::Views,cap).unwrap()).unwrap();let mut hosts=vec![];
+        for cap in [43, 44] {
+            let p = SharedRecord::new(
+                [0, 7],
+                DataLimits::default().with(Dimension::Views, cap).unwrap(),
+            )
+            .unwrap();
+            let mut hosts = vec![];
             for i in 0..11 {
-                let mut c=Context::default();let mut h=Host::default();h.register_data("r",p.attach(full()).unwrap().0).unwrap();
-                for j in 0..4 {let checked=c.prepare("data.field (data.record \"r\") \"counter\"").unwrap();let progress=c.execute(&mut h,&checked,None).unwrap().1;
-                    if i==10&&j==3&&cap==43 {refusal(progress,"Budget(Views)");}else{value(progress);}
+                let mut c = Context::default();
+                let mut h = Host::default();
+                h.register_data("r", p.attach(full()).unwrap().0).unwrap();
+                for j in 0..4 {
+                    let checked = c
+                        .prepare("data.field (data.record \"r\") \"counter\"")
+                        .unwrap();
+                    let progress = c.execute(&mut h, &checked, None).unwrap().1;
+                    if i == 10 && j == 3 && cap == 43 {
+                        refusal(progress, "Budget(Views)");
+                    } else {
+                        value(progress);
+                    }
                 }
-                hosts.push((c,h));
+                hosts.push((c, h));
             }
-            assert_eq!(p.status().unwrap().accounting().live(Dimension::Views),cap);drop(hosts);assert_eq!(p.status().unwrap().accounting().live(Dimension::Views),0);
+            assert_eq!(
+                p.status().unwrap().accounting().live(Dimension::Views),
+                cap
+            );
+            drop(hosts);
+            assert_eq!(
+                p.status().unwrap().accounting().live(Dimension::Views),
+                0
+            );
         }
     }
     #[test]
     fn schema_payload_exact_live_cumulative_count_and_clone_admission() {
-        let m=size_of::<SchemaPayload>();assert!(m<=256);
-        for limits in [DataLimits::default().schemas(0).unwrap(),DataLimits::default().observations(0).unwrap(),DataLimits::default().observation_bytes(0).unwrap(),DataLimits::default().observation_bytes(m-1).unwrap()] {
-            let (p,_,mut c,mut h)=setup(limits);let before=p.status().unwrap();refusal({let q=c.prepare("data.schema (data.record \"r\")").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Profile");assert_eq!(p.status().unwrap(),before);
+        let m = size_of::<SchemaPayload>();
+        assert!(m <= 256);
+        for limits in [
+            DataLimits::default().schemas(0).unwrap(),
+            DataLimits::default().observations(0).unwrap(),
+            DataLimits::default().observation_bytes(0).unwrap(),
+            DataLimits::default().observation_bytes(m - 1).unwrap(),
+        ] {
+            let (p, _, mut c, mut h) = setup(limits);
+            let before = p.status().unwrap();
+            refusal(
+                {
+                    let q =
+                        c.prepare("data.schema (data.record \"r\")").unwrap();
+                    c.execute(&mut h, &q, None).unwrap().1
+                },
+                "Profile",
+            );
+            assert_eq!(p.status().unwrap(), before);
         }
-        for dimension in [Dimension::CopyBytes,Dimension::CopiedBytes] {for cap in [0,m-1] {
-            let (p,_,mut c,mut h)=setup(DataLimits::default().with(dimension,cap as u64).unwrap());let before=p.status().unwrap();refusal({let q=c.prepare("data.schema (data.record \"r\")").unwrap();c.execute(&mut h,&q,None).unwrap().1},&format!("Budget({dimension:?})"));assert_eq!(p.status().unwrap(),before);assert_eq!(p.0.observations.load(Ordering::Relaxed),0);
-        }}
-        let (p,_,mut c,mut h)=setup(DataLimits::default().observation_bytes(m).unwrap().observations(1).unwrap().with(Dimension::CopyBytes,m as u64).unwrap());
-        let schema=run(&mut c,&mut h,"data.schema (data.record \"r\")");let observation=h.data_schema(&schema).unwrap();let clone=observation.clone();let before=p.status().unwrap();assert!(h.data_schema(&schema).is_ok());assert_eq!(p.status().unwrap(),before);
-        c.reset(&mut h).unwrap();refusal({let q=c.prepare("data.schema (data.record \"r\")").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Profile");drop(observation);assert_eq!(p.status().unwrap().accounting().live(Dimension::CopyBytes),m as u64);drop(clone);
-        let _=run(&mut c,&mut h,"data.schema (data.record \"r\")");assert_eq!(p.status().unwrap().accounting().committed(Dimension::CopiedBytes),2*m as u64);
-        let (p,_,mut c,mut h)=setup(DataLimits::default().with(Dimension::CopiedBytes,m as u64).unwrap());
-        run(&mut c,&mut h,"data.schema (data.record \"r\")");c.reset(&mut h).unwrap();assert_eq!(p.status().unwrap().accounting().live(Dimension::CopyBytes),0);let before=p.status().unwrap();refusal({let q=c.prepare("data.schema (data.record \"r\")").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Budget(CopiedBytes)");assert_eq!(p.status().unwrap(),before);
-        let (p,_,mut c,mut h)=setup(DataLimits::default().with(Dimension::CopyBytes,m as u64).unwrap());let schema=run(&mut c,&mut h,"data.schema (data.record \"r\")");let observation=h.data_schema(&schema).unwrap();c.reset(&mut h).unwrap();let before=p.status().unwrap();refusal({let q=c.prepare("data.schema (data.record \"r\")").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Budget(CopyBytes)");assert_eq!(p.status().unwrap(),before);drop(observation);
-        let (p,_,mut c,mut h)=setup(DataLimits::default());let mut observations=vec![];
-        for _ in 0..4 {let schema=run(&mut c,&mut h,"data.schema (data.record \"r\")");observations.push(h.data_schema(&schema).unwrap());c.reset(&mut h).unwrap();}
-        assert_eq!(p.status().unwrap().accounting().live(Dimension::CopyBytes),4*m as u64);refusal({let q=c.prepare("data.schema (data.record \"r\")").unwrap();c.execute(&mut h,&q,None).unwrap().1},"Profile");drop(observations);assert_eq!(p.status().unwrap().accounting().live(Dimension::CopyBytes),0);assert_eq!(p.status().unwrap().accounting().committed(Dimension::CopiedBytes),4*m as u64);
+        for dimension in [Dimension::CopyBytes, Dimension::CopiedBytes] {
+            for cap in [0, m - 1] {
+                let (p, _, mut c, mut h) = setup(
+                    DataLimits::default().with(dimension, cap as u64).unwrap(),
+                );
+                let before = p.status().unwrap();
+                refusal(
+                    {
+                        let q = c
+                            .prepare("data.schema (data.record \"r\")")
+                            .unwrap();
+                        c.execute(&mut h, &q, None).unwrap().1
+                    },
+                    &format!("Budget({dimension:?})"),
+                );
+                assert_eq!(p.status().unwrap(), before);
+                assert_eq!(p.0.observations.load(Ordering::Relaxed), 0);
+            }
+        }
+        let (p, _, mut c, mut h) = setup(
+            DataLimits::default()
+                .observation_bytes(m)
+                .unwrap()
+                .observations(1)
+                .unwrap()
+                .with(Dimension::CopyBytes, m as u64)
+                .unwrap(),
+        );
+        let schema = run(&mut c, &mut h, "data.schema (data.record \"r\")");
+        let observation = h.data_schema(&schema).unwrap();
+        let clone = observation.clone();
+        let before = p.status().unwrap();
+        assert!(h.data_schema(&schema).is_ok());
+        assert_eq!(p.status().unwrap(), before);
+        c.reset(&mut h).unwrap();
+        refusal(
+            {
+                let q = c.prepare("data.schema (data.record \"r\")").unwrap();
+                c.execute(&mut h, &q, None).unwrap().1
+            },
+            "Profile",
+        );
+        drop(observation);
+        assert_eq!(
+            p.status().unwrap().accounting().live(Dimension::CopyBytes),
+            m as u64
+        );
+        drop(clone);
+        let _ = run(&mut c, &mut h, "data.schema (data.record \"r\")");
+        assert_eq!(
+            p.status()
+                .unwrap()
+                .accounting()
+                .committed(Dimension::CopiedBytes),
+            2 * m as u64
+        );
+        let (p, _, mut c, mut h) = setup(
+            DataLimits::default()
+                .with(Dimension::CopiedBytes, m as u64)
+                .unwrap(),
+        );
+        run(&mut c, &mut h, "data.schema (data.record \"r\")");
+        c.reset(&mut h).unwrap();
+        assert_eq!(
+            p.status().unwrap().accounting().live(Dimension::CopyBytes),
+            0
+        );
+        let before = p.status().unwrap();
+        refusal(
+            {
+                let q = c.prepare("data.schema (data.record \"r\")").unwrap();
+                c.execute(&mut h, &q, None).unwrap().1
+            },
+            "Budget(CopiedBytes)",
+        );
+        assert_eq!(p.status().unwrap(), before);
+        let (p, _, mut c, mut h) = setup(
+            DataLimits::default()
+                .with(Dimension::CopyBytes, m as u64)
+                .unwrap(),
+        );
+        let schema = run(&mut c, &mut h, "data.schema (data.record \"r\")");
+        let observation = h.data_schema(&schema).unwrap();
+        c.reset(&mut h).unwrap();
+        let before = p.status().unwrap();
+        refusal(
+            {
+                let q = c.prepare("data.schema (data.record \"r\")").unwrap();
+                c.execute(&mut h, &q, None).unwrap().1
+            },
+            "Budget(CopyBytes)",
+        );
+        assert_eq!(p.status().unwrap(), before);
+        drop(observation);
+        let (p, _, mut c, mut h) = setup(DataLimits::default());
+        let mut observations = vec![];
+        for _ in 0..4 {
+            let schema = run(&mut c, &mut h, "data.schema (data.record \"r\")");
+            observations.push(h.data_schema(&schema).unwrap());
+            c.reset(&mut h).unwrap();
+        }
+        assert_eq!(
+            p.status().unwrap().accounting().live(Dimension::CopyBytes),
+            4 * m as u64
+        );
+        refusal(
+            {
+                let q = c.prepare("data.schema (data.record \"r\")").unwrap();
+                c.execute(&mut h, &q, None).unwrap().1
+            },
+            "Profile",
+        );
+        drop(observations);
+        assert_eq!(
+            p.status().unwrap().accounting().live(Dimension::CopyBytes),
+            0
+        );
+        assert_eq!(
+            p.status()
+                .unwrap()
+                .accounting()
+                .committed(Dimension::CopiedBytes),
+            4 * m as u64
+        );
         println!("actual schema payload M={m}, exact/one-less/zero, four actual owners; clones/reset do not recopy/refund cumulative bytes");
     }
     #[test]
-    fn every_native_revision_success_counter_and_grant_epoch_refuses_exhaustion_before_effect() {
+    fn every_native_revision_success_counter_and_grant_epoch_refuses_exhaustion_before_effect(
+    ) {
         for kind in 0..6 {
-            let (p,_,mut c,mut h)=setup(DataLimits::default());
-            {let mut s=p.lock().unwrap();match kind {0=>s.source=u64::MAX,1=>s.schema=u64::MAX,2=>s.data=u64::MAX,3=>s.reads=u64::MAX,4=>s.writes=u64::MAX,_=>s.adds=u64::MAX}}
-            let bytes=physical(&p);let before=p.status().unwrap();
-            match kind {0=>assert_eq!(p.replace([9,8]),Err(DataError::Exhausted)),1=>assert_eq!(p.reorder(FieldOrder::TagCounter),Err(DataError::Exhausted)),_=>{let source=match kind {2|4=>"data.set (data.record \"r\") 9",3=>"data.get (data.record \"r\")",_=>"data.fetch_add (data.record \"r\") 1"};let checked=c.prepare(source).unwrap();refusal(c.execute(&mut h,&checked,None).unwrap().1,"Exhausted");}}
-            assert_eq!(physical(&p),bytes);assert_eq!(p.status().unwrap(),before);
+            let (p, _, mut c, mut h) = setup(DataLimits::default());
+            {
+                let mut s = p.lock().unwrap();
+                match kind {
+                    0 => s.source = u64::MAX,
+                    1 => s.schema = u64::MAX,
+                    2 => s.data = u64::MAX,
+                    3 => s.reads = u64::MAX,
+                    4 => s.writes = u64::MAX,
+                    _ => s.adds = u64::MAX,
+                }
+            }
+            let bytes = physical(&p);
+            let before = p.status().unwrap();
+            match kind {
+                0 => assert_eq!(p.replace([9, 8]), Err(DataError::Exhausted)),
+                1 => assert_eq!(
+                    p.reorder(FieldOrder::TagCounter),
+                    Err(DataError::Exhausted)
+                ),
+                _ => {
+                    let source = match kind {
+                        2 | 4 => "data.set (data.record \"r\") 9",
+                        3 => "data.get (data.record \"r\")",
+                        _ => "data.fetch_add (data.record \"r\") 1",
+                    };
+                    let checked = c.prepare(source).unwrap();
+                    refusal(
+                        c.execute(&mut h, &checked, None).unwrap().1,
+                        "Exhausted",
+                    );
+                }
+            }
+            assert_eq!(physical(&p), bytes);
+            assert_eq!(p.status().unwrap(), before);
         }
-        let (p,control,_c,_h)=setup(DataLimits::default());p.lock().unwrap().grants[0].epoch=u64::MAX;assert_eq!(control.set(full()),Ok(()));assert_eq!(control.set(DataGrants::default()),Err(DataError::Exhausted));assert_eq!(p.lock().unwrap().grants[0].rights,full());
-        let mut registry=Registry::default();registry.generation=u64::MAX;assert_eq!(registry.preflight_reset(),Err(DataError::Exhausted));assert_eq!(registry.generation,u64::MAX);
-        let p=SharedRecord::new([0,7],DataLimits::default()).unwrap();let mut registry=Registry::default();registry.register("r",p.attach(full()).unwrap().0,false).unwrap();registry.bindings[0].revision=u64::MAX;assert_eq!(registry.preflight_reset(),Err(DataError::Exhausted));assert_eq!(registry.bindings[0].revision,u64::MAX);
+        let (p, control, _c, _h) = setup(DataLimits::default());
+        p.lock().unwrap().grants[0].epoch = u64::MAX;
+        assert_eq!(control.set(full()), Ok(()));
+        assert_eq!(
+            control.set(DataGrants::default()),
+            Err(DataError::Exhausted)
+        );
+        assert_eq!(p.lock().unwrap().grants[0].rights, full());
+        let mut registry = Registry::default();
+        registry.generation = u64::MAX;
+        assert_eq!(registry.preflight_reset(), Err(DataError::Exhausted));
+        assert_eq!(registry.generation, u64::MAX);
+        let p = SharedRecord::new([0, 7], DataLimits::default()).unwrap();
+        let mut registry = Registry::default();
+        registry
+            .register("r", p.attach(full()).unwrap().0, false)
+            .unwrap();
+        registry.bindings[0].revision = u64::MAX;
+        assert_eq!(registry.preflight_reset(), Err(DataError::Exhausted));
+        assert_eq!(registry.bindings[0].revision, u64::MAX);
+    }
+
+    #[test]
+    fn parent_panic_before_store_unwinds_guard_and_joins_every_worker() {
+        let p=SharedRecord::new([0,7],DataLimits::default()).unwrap();let book=p.0.book.clone();let census=Arc::new(Mutex::new(Census::default()));
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||cohort(&p,3,true,false,Injection::ParentPanic,census.clone())));
+        assert!(result.is_err());let count=census.lock().unwrap();assert_eq!((count.started,count.exited,count.joined),(10,10,10));println!("parent panic rescued all native={count:?}");drop(count);drop(p);assert_eq!(Ledger::accounting(&book).live(Dimension::Backings),0);
     }
 }

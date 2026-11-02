@@ -943,24 +943,38 @@ impl Default for Host {
     }
 }
 impl Host {
-    pub fn register_data(&mut self, name: &str, attachment: crate::data::Attachment) -> Result<(), crate::data::DataError> {
-        let registry=self.state.borrow().data.clone();
-        let result=registry.borrow_mut().register(name,attachment,false);
+    pub fn register_data(
+        &mut self,
+        name: &str,
+        attachment: crate::data::Attachment,
+    ) -> Result<(), crate::data::DataError> {
+        let registry = self.state.borrow().data.clone();
+        let result = registry.borrow_mut().register(name, attachment, false);
         result
     }
-    pub fn replace_data(&mut self, name: &str, attachment: crate::data::Attachment) -> Result<(), crate::data::DataError> {
-        let registry=self.state.borrow().data.clone();
-        let result=registry.borrow_mut().register(name,attachment,true);
+    pub fn replace_data(
+        &mut self,
+        name: &str,
+        attachment: crate::data::Attachment,
+    ) -> Result<(), crate::data::DataError> {
+        let registry = self.state.borrow().data.clone();
+        let result = registry.borrow_mut().register(name, attachment, true);
         result
     }
-    pub fn data_schema(&self, value: &Value) -> Result<crate::data::SchemaObservation, crate::data::DataError> {
-        let registry=self.state.borrow().data.clone();
-        let operation=registry.borrow().observation(value)?;
+    pub fn data_schema(
+        &self,
+        value: &Value,
+    ) -> Result<crate::data::SchemaObservation, crate::data::DataError> {
+        let registry = self.state.borrow().data.clone();
+        let operation = registry.borrow().observation(value)?;
         operation.observe()
     }
-    pub fn data_status(&self, name: &str) -> Result<crate::data::DataStatus, crate::data::DataError> {
-        let registry=self.state.borrow().data.clone();
-        let provider=registry.borrow().status_access(name)?;
+    pub fn data_status(
+        &self,
+        name: &str,
+    ) -> Result<crate::data::DataStatus, crate::data::DataError> {
+        let registry = self.state.borrow().data.clone();
+        let provider = registry.borrow().status_access(name)?;
         provider.status()
     }
     pub fn with_limits(global: Limits) -> Result<Self, Refusal> {
@@ -1272,7 +1286,8 @@ impl Default for Context {
         declarations.module("app.work", API).unwrap();
         declarations.module("app.data", crate::data::API).unwrap();
         let mut session = Session::new(declarations);
-        let Outcome::Done(report) = session.line("use app.work\nuse app.data") else {
+        let Outcome::Done(report) = session.line("use app.work\nuse app.data")
+        else {
             unreachable!()
         };
         assert!(report.diagnostics.is_empty());
@@ -1420,7 +1435,12 @@ impl Context {
                 return Err(Refusal::Context);
             }
         }
-        host.state.borrow().data.borrow().preflight_reset().map_err(|_| Refusal::Exhausted)?;
+        host.state
+            .borrow()
+            .data
+            .borrow()
+            .preflight_reset()
+            .map_err(|_| Refusal::Exhausted)?;
         let fresh = Self::default();
         for execution in &self.shared.borrow().executions {
             if let Some(execution) = execution.upgrade() {
@@ -1539,9 +1559,18 @@ impl Running {
                 };
                 self.request = request;
                 if route.0 == "app.data" {
-                    let registry=host.state.borrow().data.clone();
-                    let operation=registry.borrow_mut().prepare(&route.1,&arguments,self.machine.pending_resource_type().ok(),self.site());
-                    return Route::Encoded(operation.and_then(crate::data::Operation::run).map_err(|e|format!("{e:?}")));
+                    let registry = host.state.borrow().data.clone();
+                    let operation = registry.borrow_mut().prepare(
+                        &route.1,
+                        &arguments,
+                        self.machine.pending_resource_type().ok(),
+                        self.site(),
+                    );
+                    return Route::Encoded(
+                        operation
+                            .and_then(crate::data::Operation::run)
+                            .map_err(|e| format!("{e:?}")),
+                    );
                 }
                 if route.0 != "app.work" {
                     Err(Refusal::Profile)
@@ -1978,16 +2007,37 @@ mod tests {
     }
 
     #[test]
-    fn data_epoch_reset_refusal_preserves_live_work_observer_machine_and_context() {
+    fn data_epoch_reset_refusal_preserves_live_work_observer_machine_and_context(
+    ) {
         use std::io::Write;
-        let (mut c,mut h,mut peer,w)=started();
-        let checked=c.prepare("work.wait").unwrap();
-        let (mut execution,progress)=c.execute(&mut h,&checked,Some(w.clone())).unwrap();
-        let Progress::Pending(observer)=progress else {panic!("pending original observer")};
-        let status=h.status(&w).unwrap();let source=c.source().to_owned();let serial=c.serial;let generation=h.state.borrow().generation;
-        h.state.borrow().data.borrow_mut().exhaust_generation_for_test();
-        assert_eq!(c.reset(&mut h).err(),Some(Refusal::Exhausted));
-        assert_eq!(h.status(&w).unwrap(),status);assert_eq!(c.source(),source);assert_eq!(c.serial,serial);assert_eq!(h.state.borrow().generation,generation);assert!(execution.0.borrow().valid);assert!(execution.0.borrow().pending.is_some());
-        peer.write_all(b"abc").unwrap();h.drive();assert_eq!(done(execution.observe(&mut h,&observer).unwrap()),Value::text("abc"));
+        let (mut c, mut h, mut peer, w) = started();
+        let checked = c.prepare("work.wait").unwrap();
+        let (mut execution, progress) =
+            c.execute(&mut h, &checked, Some(w.clone())).unwrap();
+        let Progress::Pending(observer) = progress else {
+            panic!("pending original observer")
+        };
+        let status = h.status(&w).unwrap();
+        let source = c.source().to_owned();
+        let serial = c.serial;
+        let generation = h.state.borrow().generation;
+        h.state
+            .borrow()
+            .data
+            .borrow_mut()
+            .exhaust_generation_for_test();
+        assert_eq!(c.reset(&mut h).err(), Some(Refusal::Exhausted));
+        assert_eq!(h.status(&w).unwrap(), status);
+        assert_eq!(c.source(), source);
+        assert_eq!(c.serial, serial);
+        assert_eq!(h.state.borrow().generation, generation);
+        assert!(execution.0.borrow().valid);
+        assert!(execution.0.borrow().pending.is_some());
+        peer.write_all(b"abc").unwrap();
+        h.drive();
+        assert_eq!(
+            done(execution.observe(&mut h, &observer).unwrap()),
+            Value::text("abc")
+        );
     }
 }
