@@ -3761,7 +3761,7 @@ mod environment_provenance_tests {
                 let named=|ty:&ir::Type,label:&str| matches!(ty,ir::Type::Meaning {index,arguments} if arguments.is_empty() && tables.meanings[*index].label==label);
                 match visited {
                     0=>assert!(named(&ty.0[0],"String")),
-                    1=>assert!(named(&ty.0[0],scalar)),
+                    1=>assert!(named(&ty.0[0],scalar),"expected {scalar}, projected {:?}; frames {:?}",ty.0,machine.frames().iter().filter_map(|frame|if let Frame::Body(frame)=frame {Some((frame.body,program.bodies[frame.body].hidden.as_slice(),frame.meanings.as_slice()))}else{None}).collect::<Vec<_>>()),
                     2=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && named(&parts[0],scalar) && named(&parts[1],"String"))),
                     _=>panic!("one root per original With"),
                 }
