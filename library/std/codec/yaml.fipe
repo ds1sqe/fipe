@@ -767,6 +767,11 @@ pub parse:
                              && sep (at (s.pos + 1))) {
                     Err (Failure UnsupportedKey s.pos)
                 }
+                else if (key
+                             && (b == 91
+                                || b == 123)) {
+                    Err (Failure NonStringKey s.pos)
+                }
                 else if (b == 34
                              || b == 39) {
                     Ok (t, s) = quoted b [] (move 1 s)

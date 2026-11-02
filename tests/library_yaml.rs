@@ -308,6 +308,9 @@ fn plain_block_keys_keep_embedded_punctuation_as_text() {
     h.text_cases(
         "doc = must (yaml.parse p input)\nmust (yaml.stringify e doc)",
         &[
+            ("[a]", "- \"a\""),
+            ("key: [a]", "\"key\":\n  - \"a\""),
+            ("{key: [a]}", "\"key\":\n  - \"a\""),
             ("it's: ok", "\"it's\": \"ok\""),
             ("a\"b: ok", "\"a\\\"b\": \"ok\""),
             ("- it's: ok", "-\n  \"it's\": \"ok\""),
@@ -329,6 +332,12 @@ fn plain_block_keys_keep_embedded_punctuation_as_text() {
         ],
     );
     h.checks(&[
+        ("[a]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("{a: b}: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("- [a]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 2 1 3))"),
+        ("{[a]: value}", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 1 1 2))"),
+        ("x: ok\n[a]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 6 2 1))"),
+        ("x:\n  [a]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 5 2 3))"),
         ("it's: ok", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"it's\", yaml.Text \"ok\")]))"),
         ("- a\"b: ok", "(yaml.parse p input) == (Ok (yaml.Sequence [yaml.Mapping [(\"a\\\"b\", yaml.Text \"ok\")]]))"),
     ]);
