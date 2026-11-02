@@ -17,10 +17,17 @@ use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};
 
 impl Callee {
     pub(super) fn host_use(&self) -> Option<ContractUse> {
+        let source = self.source_contract.as_ref()?;
+        // Supplied declarations have signature binders but no body witnesses.
+        let meanings = if self.parameters.len() == source.scheme.variables.len() {
+            &self.parameters
+        } else {
+            &self.meanings
+        };
         Some(ContractUse {
-            source: Rc::clone(self.source_contract.as_ref()?),
+            source: Rc::clone(source),
             callable: self.whole(),
-            meanings: self.meanings.clone(),
+            meanings: meanings.clone(),
             receiver: self
                 .supplied
                 .as_ref()
