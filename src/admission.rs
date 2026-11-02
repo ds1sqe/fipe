@@ -1,6 +1,9 @@
 //! Immutable source Host-contract capture. This is metadata, not admission proof.
 
 mod interface;
+mod limits;
+pub use limits::{Charges, ProducerLimits, ProfileLimits, RunBound, RunLimits};
+pub(crate) use limits::RunMeter;
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits};
 

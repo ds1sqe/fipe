@@ -21,9 +21,9 @@ pub(super) struct Open {
 /// A body under construction.
 pub(super) struct Builder<'l, 'a> {
     pub(super) lowering: &'l mut Lowering<'a>,
-    node: usize,
+    pub(super) node: usize,
     host_uses: Vec<crate::admission::BodyRecord>,
-    arity: usize,
+    pub(super) arity: usize,
     pub(super) binding: Option<mir::OpenBinding>,
     /// The hidden meaning parameters this body's frame carries.
     pub(super) hidden: Vec<usize>,
@@ -32,6 +32,8 @@ pub(super) struct Builder<'l, 'a> {
     /// How many captures a closure of this body supplies; a thunk's are
     /// values, not slots, so it sets the count itself.
     pub(super) captures: usize,
+    /// Value thunks have creation-site types rather than captured IR slots.
+    pub(super) capture_sources: Vec<super::admission::CaptureSource>,
     /// IR slot to local.
     pub(super) slots: BTreeMap<usize, usize>,
     /// Nodes read as another operand while a marked stage is lowered:
@@ -59,6 +61,7 @@ impl<'l, 'a> Builder<'l, 'a> {
             binding: None,
             hidden,
             captures: captured.len(),
+            capture_sources: Vec::new(),
             captured,
             slots: BTreeMap::new(),
             substituted: BTreeMap::new(),
@@ -405,6 +408,16 @@ impl<'l, 'a> Builder<'l, 'a> {
     /// Close the body: `Return` on the current block, charges at each
     /// block head; pushed as a new body or into a reserved index.
     pub(super) fn finish(self, reserved: Option<usize>) -> usize {
+        let shape = if self.lowering.admission_error.is_none() {
+            self.lowering.admission_meter.as_ref().map(|meter| {
+                super::admission::BodyShape::capture(&self, meter)
+            })
+        } else { None };
+        let shape = match shape {
+            Some(Ok(shape)) => Some(shape),
+            Some(Err(bound)) => { self.lowering.admission_error = Some(bound); None }
+            None => None,
+        };
         let Self {
             lowering,
             node,
@@ -459,6 +472,10 @@ impl<'l, 'a> Builder<'l, 'a> {
             .host_bodies
             .resize(lowering.bodies.len(), Vec::new());
         lowering.host_bodies[index] = host_uses;
+        if let Some(shapes) = &mut lowering.admission_shapes {
+            shapes.resize_with(lowering.bodies.len(), || None);
+            shapes[index] = shape;
+        }
         index
     }
 }

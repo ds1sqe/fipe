@@ -1778,6 +1778,7 @@ impl<'a> Infer<'a> {
         let subst = core::mem::take(&mut self.state.subst);
         let mut inner = Infer {
             capture_contracts: self.capture_contracts,
+            capture_intrinsics: self.capture_intrinsics,
             source_contracts: self.source_contracts.clone(),
             contract_modules: self.contract_modules.clone(),
             module,

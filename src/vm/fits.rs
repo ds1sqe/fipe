@@ -61,7 +61,7 @@ fn fit(
     use super::resource::Work;
     use crate::value::resource::Forest;
     let ordinary = Work::new(None);
-    let paid = if tables.has_resources && !matches!(mode, Mode::Ordinary) {
+    let paid = if meter.is_bounded() || (tables.has_resources && !matches!(mode, Mode::Ordinary)) {
         meter
     } else {
         &ordinary
@@ -85,10 +85,12 @@ fn fit(
         syntax,
         mode,
     };
+    paid.edges(1)?;
     let mut pending =
         vec![(value, materialize(ty, &[], &[], syntax, paid, &mut Ok)?)];
     let mut seen: Vec<((u8, usize), Forest)> = Vec::new();
     while let Some((value, owned)) = pending.pop() {
+        paid.nodes(1)?;
         paid.pay(1)?;
         let ty = &owned.0[0];
         if let Some(identity) = super::resource::allocation(value) {
@@ -105,6 +107,8 @@ fn fit(
             if known {
                 continue;
             }
+            paid.nodes(1)?;
+            paid.edges(1)?;
             seen.push((
                 identity,
                 materialize(ty, &[], &[], syntax, paid, &mut Ok)?,
@@ -147,6 +151,7 @@ impl Fit<'_> {
         let Self { paid, syntax, .. } = *self;
         let mut queue =
             |value, part: &ir::Type| -> Result<(), crate::value::Reason> {
+                paid.edges(1)?;
                 pending.push((
                     value,
                     materialize(part, &[], &[], syntax, paid, &mut Ok)?,
@@ -230,6 +235,7 @@ impl Fit<'_> {
         let index = &index;
         let mut queue =
             |value, part: &ir::Type| -> Result<(), crate::value::Reason> {
+                paid.edges(1)?;
                 pending.push((
                     value,
                     materialize(part, &[], &[], syntax, paid, &mut Ok)?,
@@ -281,7 +287,8 @@ impl Fit<'_> {
                     for (field, value) in
                         constructor.fields.iter().zip(&record.fields)
                     {
-                        pending.push((
+                        paid.edges(1)?;
+                pending.push((
                             value,
                             materialize(
                                 &field.ty,

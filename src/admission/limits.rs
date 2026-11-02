@@ -1,0 +1,129 @@
+//! Inclusive logical accounting shared by independent preparation/event meters.
+use core::cell::Cell;
+
+/// Logical quotas; these do not impose allocator or wall-clock limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunLimits {
+    pub nodes: usize,
+    pub edges: usize,
+    pub members: usize,
+    pub work: u64,
+}
+impl Default for RunLimits {
+    fn default() -> Self {
+        Self { nodes: 1_000_000, edges: 4_000_000, members: 65_536, work: 100_000_000 }
+    }
+}
+/// Preparation uses its own meter, independent of a machine's event and fuel.
+pub type ProducerLimits = RunLimits;
+/// Profile construction uses its own meter.
+pub type ProfileLimits = RunLimits;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunBound { Nodes, Edges, Members, Work }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Charges {
+    pub nodes: usize,
+    pub edges: usize,
+    pub members: usize,
+    pub work: u64,
+}
+
+pub(crate) struct RunMeter {
+    limits: RunLimits,
+    charges: Cell<Charges>,
+    exhausted: Cell<Option<RunBound>>,
+}
+impl RunMeter {
+    pub(crate) const fn new(limits: RunLimits) -> Self {
+        Self { limits, charges: Cell::new(Charges { nodes: 0, edges: 0, members: 0, work: 0 }), exhausted: Cell::new(None) }
+    }
+    /// Reserve every counter atomically, before the operation or allocation.
+    pub(crate) fn reserve(&self, amount: Charges) -> Result<(), RunBound> {
+        if let Some(bound) = self.exhausted.get() { return Err(bound); }
+        let current = self.charges.get();
+        let add = |current: usize, amount: usize, maximum: usize, bound| {
+            current.checked_add(amount).filter(|n| *n <= maximum).ok_or(bound)
+        };
+        let proposed = (|| Ok(Charges {
+            nodes: add(current.nodes, amount.nodes, self.limits.nodes, RunBound::Nodes)?,
+            edges: add(current.edges, amount.edges, self.limits.edges, RunBound::Edges)?,
+            members: add(current.members, amount.members, self.limits.members, RunBound::Members)?,
+            work: current.work.checked_add(amount.work).filter(|n| *n <= self.limits.work).ok_or(RunBound::Work)?,
+        }))();
+        match proposed {
+            Ok(charges) => { self.charges.set(charges); Ok(()) }
+            Err(bound) => { self.exhausted.set(Some(bound)); Err(bound) }
+        }
+    }
+    pub(crate) fn work(&self, work: u64) -> Result<(), RunBound> {
+        self.reserve(Charges { work, ..Charges::default() })
+    }
+    pub(crate) fn nodes(&self, nodes: usize) -> Result<(), RunBound> {
+        self.reserve(Charges { nodes, work: u64::try_from(nodes).unwrap_or(u64::MAX), ..Charges::default() })
+    }
+    pub(crate) fn edges(&self, edges: usize) -> Result<(), RunBound> {
+        self.reserve(Charges { edges, work: u64::try_from(edges).unwrap_or(u64::MAX), ..Charges::default() })
+    }
+    pub(crate) fn members(&self, members: usize) -> Result<(), RunBound> {
+        self.reserve(Charges { members, work: u64::try_from(members).unwrap_or(u64::MAX), ..Charges::default() })
+    }
+    pub(crate) const fn charges(&self) -> Charges { self.charges.get() }
+    pub(crate) const fn exhausted(&self) -> Option<RunBound> { self.exhausted.get() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inclusive_independent_atomic_limits() {
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Members, RunBound::Work] {
+            for maximum in [0, 1, 2] {
+                let mut limits = RunLimits { nodes: usize::MAX, edges: usize::MAX, members: usize::MAX, work: u64::MAX };
+                let mut amount = Charges::default();
+                match bound {
+                    RunBound::Nodes => { limits.nodes = maximum; amount.nodes = 1; }
+                    RunBound::Edges => { limits.edges = maximum; amount.edges = 1; }
+                    RunBound::Members => { limits.members = maximum; amount.members = 1; }
+                    RunBound::Work => { limits.work = maximum as u64; amount.work = 1; }
+                }
+                let meter = RunMeter::new(limits);
+                for _ in 0..maximum { assert_eq!(meter.reserve(amount), Ok(())); }
+                let accepted = meter.charges();
+                assert_eq!(meter.reserve(amount), Err(bound));
+                assert_eq!(meter.charges(), accepted);
+                assert_eq!(RunMeter::new(limits).charges(), Charges::default());
+            }
+        }
+        let meter = RunMeter::new(RunLimits { nodes: usize::MAX, edges: usize::MAX, members: usize::MAX, work: u64::MAX });
+        meter.reserve(Charges { nodes: usize::MAX, ..Charges::default() }).unwrap();
+        assert_eq!(meter.nodes(1), Err(RunBound::Nodes));
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use alloc::rc::Rc;
+    use crate::value::resource::ResourceCache;
+
+    #[test]
+    fn preserve_original_first_after_freeze_and_retired_generations() {
+        let original = ResourceCache::default();
+        let first = original.preserving_copy(3, &RunMeter::new(RunLimits::default())).unwrap();
+        // Original pending projections may first request this stamp after freeze.
+        let pending = original.stamp(2);
+        assert!(Rc::ptr_eq(&pending, &first.stamp(2)));
+        let next = original.preserving_copy(4, &RunMeter::new(RunLimits::default())).unwrap();
+        assert!(Rc::ptr_eq(&pending, &next.stamp(2)));
+        original.truncate(2);
+        let replacement = original.preserving_copy(3, &RunMeter::new(RunLimits::default())).unwrap();
+        assert!(!Rc::ptr_eq(&pending, &replacement.stamp(2)));
+        assert!(Rc::ptr_eq(&pending, &first.stamp(2)));
+        assert!(!Rc::ptr_eq(&pending, &original.clone().stamp(2)));
+        let untouched = ResourceCache::default();
+        assert!(untouched.preserving_copy(1, &RunMeter::new(RunLimits { nodes: 0, ..RunLimits::default() })).is_err());
+        assert_eq!(untouched.len(), 0);
+    }
+}

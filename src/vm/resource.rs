@@ -14,15 +14,36 @@ use core::cell::Cell;
 pub(super) struct Work {
     left: Cell<Option<u64>>,
     spent: Cell<u64>,
+    admission: Option<Rc<crate::admission::RunMeter>>,
 }
 impl Work {
     pub(super) const fn new(left: Option<u64>) -> Self {
         Self {
             left: Cell::new(left),
             spent: Cell::new(0),
+            admission: None,
         }
     }
+    pub(super) fn bounded(meter: Rc<crate::admission::RunMeter>) -> Self {
+        Self { left: Cell::new(None), spent: Cell::new(0), admission: Some(meter) }
+    }
+    pub(super) fn is_bounded(&self) -> bool { self.admission.is_some() }
+    pub(super) fn nodes(&self, nodes: usize) -> Result<(), Reason> {
+        if let Some(meter) = &self.admission {
+            meter.nodes(nodes).map_err(|_| Reason::Budget)?;
+        }
+        Ok(())
+    }
+    pub(super) fn edges(&self, edges: usize) -> Result<(), Reason> {
+        if let Some(meter) = &self.admission {
+            meter.edges(edges).map_err(|_| Reason::Budget)?;
+        }
+        Ok(())
+    }
     pub(super) fn pay(&self, units: u64) -> Result<(), Reason> {
+        if let Some(meter) = &self.admission {
+            meter.work(units).map_err(|_| Reason::Budget)?;
+        }
         if let Some(left) = self.left.get() {
             if left < units {
                 self.spent.set(self.spent.get().saturating_add(left));
@@ -77,12 +98,14 @@ fn materialize_bound<'a>(
     sessions: bool,
     map: &mut impl FnMut(usize) -> Result<usize, Reason>,
 ) -> Result<Forest, Reason> {
+    work.edges(1)?;
     let mut jobs = vec![Copy::Read(ty, true)];
     let mut done = Forest::default();
     while let Some(job) = jobs.pop() {
         work.pay(1)?;
         match job {
             Copy::Read(ty, substitute) => {
+                work.nodes(1)?;
                 read_type(
                     ty,
                     substitute,
@@ -296,6 +319,7 @@ fn read_type<'a>(
             if let Some((_, arg)) =
                 bindings.iter().find(|(known, _)| known == parameter)
             {
+                work.edges(1)?;
                 jobs.push(Copy::Read(arg, false));
                 return Ok(());
             }
@@ -310,6 +334,7 @@ fn read_type<'a>(
         if matches!(next, Type::Session(_)) {
             done.0.push(Type::Session(*slot));
         } else {
+            work.edges(1)?;
             jobs.push(Copy::Read(next, substitute));
         }
         return Ok(());
@@ -325,6 +350,7 @@ fn read_type<'a>(
         _ => 0,
     };
     work.pay(u64::try_from(arity).unwrap_or(u64::MAX))?;
+    work.edges(arity.checked_add(1).ok_or(Reason::Budget)?)?;
     let (shape, parts): (_, Vec<&Type>) = match ty {
         Type::Unit => {
             done.0.push(Type::Unit);
@@ -578,7 +604,7 @@ impl Frozen {
         prelude: Rc<Prelude>,
         work: &Work,
     ) -> Result<Self, Reason> {
-        if !tables.has_resources {
+        if !tables.has_resources && !work.is_bounded() {
             return Ok(Self {
                 root: materialize(
                     ty,
@@ -1580,7 +1606,9 @@ pub(super) fn select(
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
     let mut found = None;
-    for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
+    let rows = tables.dispatch.get(member).ok_or_else(|| Reason::Host("invalid dispatch reference".into()))?;
+    for (index, row) in rows.rows.iter().enumerate() {
+        work.nodes(1)?;
         work.pay(1)?;
         let mut bindings = Vec::new();
         if !matches(&row.receiver, receiver, &mut bindings, work)? {
@@ -1641,7 +1669,7 @@ pub(super) fn substitute_bindings(
     work: &Work,
 ) -> Result<Type, Reason> {
     let ordinary = Work::new(None);
-    let work = if tables.has_resources {
+    let work = if tables.has_resources || work.is_bounded() {
         work
     } else {
         &ordinary
@@ -1686,7 +1714,7 @@ fn copy_closure_mode(
     let mut meanings = Forest::default();
     for (position, ty) in closure.meanings.iter().enumerate() {
         let charged =
-            guarded || tables.has_resources || callable == Some(position);
+            guarded || tables.has_resources || work.is_bounded() || callable == Some(position);
         let mut copied = materialize(
             ty,
             &[],

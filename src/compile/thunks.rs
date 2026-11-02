@@ -100,8 +100,13 @@ impl Builder<'_, '_> {
             .iter()
             .map(|spot| Operand::Local(locals[*spot].expect("a supplied spot")))
             .collect();
+        let mut capture_sources: Vec<_> = supplied
+            .iter()
+            .map(|spot| super::admission::CaptureSource::Slot(slots[*spot]))
+            .collect();
         let (target, callee_capture) = match target {
             Target::Value(operand) => {
+                capture_sources.push(super::admission::CaptureSource::Node(site.callee));
                 captures.push(operand);
                 (None, Some(captures.len() - 1))
             }
@@ -113,6 +118,7 @@ impl Builder<'_, '_> {
         let mut builder =
             Builder::new(self.lowering, node, result, hidden, Vec::new());
         builder.captures = captures.len();
+        builder.capture_sources = capture_sources;
         builder.binding =
             callee_capture.map(|callee_capture| crate::mir::OpenBinding {
                 callee_capture,

@@ -5,6 +5,7 @@
 //! from the unit's main is lowered once; a definition's body is shared
 //! by every reference and every row that targets it.
 mod adapters;
+pub(crate) mod admission;
 mod bodies;
 mod builder;
 mod calls;
@@ -197,6 +198,9 @@ struct Lowering<'a> {
     prelude: Option<usize>,
     bodies: Vec<mir::Body>,
     host_bodies: Vec<Vec<crate::admission::BodyRecord>>,
+    admission_shapes: Option<Vec<Option<admission::BodyShape>>>,
+    admission_meter: Option<Rc<crate::admission::RunMeter>>,
+    admission_error: Option<crate::admission::RunBound>,
     constants: Vec<Value>,
     receiver_adapters: Vec<mir::ReceiverAdapter>,
     receiver_contexts: Vec<Option<mir::ReceiverContext>>,
@@ -225,6 +229,9 @@ impl<'a> Lowering<'a> {
             tables,
             bodies: Vec::new(),
             host_bodies: Vec::new(),
+            admission_shapes: None,
+            admission_meter: None,
+            admission_error: None,
             constants: Vec::new(),
             receiver_adapters: Vec::new(),
             receiver_contexts: Vec::new(),

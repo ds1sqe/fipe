@@ -146,6 +146,42 @@ impl fmt::Debug for ResourceCache {
     }
 }
 impl ResourceCache {
+    /// Seed the original context before publishing a private immutable snapshot.
+    /// The complete reservation precedes even the temporary index and cache writes.
+    pub(crate) fn preserving_copy(
+        &self,
+        meanings: usize,
+        meter: &crate::admission::RunMeter,
+    ) -> Result<Self, crate::admission::RunBound> {
+        use crate::admission::{Charges, RunBound};
+        let entries = self.0.borrow();
+        let work = meanings.checked_mul(4).and_then(|n| n.checked_add(entries.len()))
+            .and_then(|n| u64::try_from(n).ok()).ok_or(RunBound::Work)?;
+        let nodes = meanings.checked_mul(3).ok_or(RunBound::Nodes)?;
+        let edges = meanings.checked_mul(2).ok_or(RunBound::Edges)?;
+        meter.reserve(Charges { nodes, edges, members: 0, work })?;
+        let mut ordered = alloc::vec![None; meanings];
+        for (index, stamp) in entries.iter() {
+            // Original journal truncation removes retired slots. A snapshot must
+            // never carry an identity outside its actual materialized meanings.
+            if let Some(slot) = ordered.get_mut(*index) {
+                *slot = Some(Rc::clone(stamp));
+            }
+        }
+        drop(entries);
+        let mut original = self.0.borrow_mut();
+        for (index, slot) in ordered.iter_mut().enumerate() {
+            if slot.is_none() {
+                let stamp = Rc::new(());
+                original.push((index, Rc::clone(&stamp)));
+                *slot = Some(stamp);
+            }
+        }
+        let copied = ordered.into_iter().enumerate().map(|(index, stamp)| {
+            (index, stamp.expect("every original meaning was seeded"))
+        }).collect();
+        Ok(Self(RefCell::new(copied)))
+    }
     pub(crate) fn len(&self) -> usize {
         self.0.borrow().len()
     }

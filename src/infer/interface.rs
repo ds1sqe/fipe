@@ -112,6 +112,25 @@ pub(crate) fn check(
     files: &[(String, ast::Module)],
     limits: Limits,
 ) -> Result<Interface, Error> {
+    check_mode(declarations, files, limits, false)
+}
+
+/// The same checked projector, with original Prelude entries retained privately.
+/// This catalog is never returned by the public provider Interface constructor.
+pub(crate) fn check_context(
+    declarations: &Declarations,
+    files: &[(String, ast::Module)],
+    limits: Limits,
+) -> Result<Interface, Error> {
+    check_mode(declarations, files, limits, true)
+}
+
+fn check_mode(
+    declarations: &Declarations,
+    files: &[(String, ast::Module)],
+    limits: Limits,
+    capture_intrinsics: bool,
+) -> Result<Interface, Error> {
     let mut meter = Meter::new(limits);
     meter.modules(
         declarations.modules.len()
@@ -283,10 +302,9 @@ pub(crate) fn check(
     let cache = FileCache::new();
     let mut sources = Vec::new();
     let mut checked = Vec::new();
-    for (module_index, (home, namespace)) in declarations
-        .commands
-        .iter()
-        .map(|n| (Origin::Commands, n))
+    for (module_index, (home, namespace)) in core::iter::once((Origin::Prelude, &declarations.prelude))
+        .filter(|_| capture_intrinsics)
+        .chain(declarations.commands.iter().map(|n| (Origin::Commands, n)))
         .chain(
             declarations
                 .modules
@@ -332,6 +350,7 @@ pub(crate) fn check(
             &[],
             &cache,
         );
+        query.capture_intrinsics = capture_intrinsics;
         query.declared_home = Some(home.clone());
         query.declare();
         query.declare_source_bindings();
@@ -4024,5 +4043,20 @@ mod name_preflight_tests {
                     Err(Error::InvalidContract {module: 1, site: actual}) if actual == site));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod intrinsic_catalog_tests {
+    use super::*;
+
+    #[test]
+    fn private_context_includes_original_prelude_public_interface_excludes_it() {
+        let declarations = Declarations::new();
+        let public = check(&declarations, &[], Limits::default()).unwrap();
+        assert!(public.members().iter().all(|source| source.member.origin != Origin::Prelude));
+        let context = check_context(&declarations, &[], Limits::default()).unwrap();
+        assert!(context.members().iter().any(|source| source.member.origin == Origin::Prelude && source.member.name == "map"));
+        assert!(context.members().iter().any(|source| source.member.origin == Origin::Prelude && source.member.owner.is_some()));
     }
 }

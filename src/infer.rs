@@ -768,6 +768,7 @@ impl Infer<'_> {
         self.state.lexical_frames.push(Rc::clone(&previous));
         let mut inner = Infer {
             capture_contracts: self.capture_contracts,
+            capture_intrinsics: self.capture_intrinsics,
             source_contracts: self.source_contracts.clone(),
             contract_modules: self.contract_modules.clone(),
             module: self.module,
@@ -1115,6 +1116,8 @@ impl Expected {
 
 struct Infer<'a> {
     capture_contracts: bool,
+    /// Only the private original-context projector captures Prelude contracts.
+    capture_intrinsics: bool,
     source_contracts:
         BTreeMap<(Origin, Span), Rc<crate::admission::SourceContract>>,
     contract_modules: BTreeMap<Origin, Rc<Module>>,
@@ -2120,6 +2123,7 @@ impl<'a> Infer<'a> {
             visiting: visiting.to_vec(),
             file_cache: cache,
             capture_contracts: true,
+            capture_intrinsics: false,
             source_contracts: BTreeMap::new(),
             contract_modules: BTreeMap::new(),
             indexes,

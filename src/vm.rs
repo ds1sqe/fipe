@@ -9,6 +9,7 @@
 //! driven by the same loop. One machine serves a session: its globals
 //! are the accepted lines' values and each line's program indexes the
 //! shared tables.
+pub(crate) mod admission;
 mod assign;
 mod budget;
 mod calls;

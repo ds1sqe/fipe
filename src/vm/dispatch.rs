@@ -110,7 +110,7 @@ pub(super) fn select_for(
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
     let ordinary = Work::new(None);
-    let work = if tables.has_resources {
+    let work = if tables.has_resources || work.is_bounded() {
         work
     } else {
         &ordinary
@@ -222,7 +222,7 @@ pub(super) fn unpack(
 ) -> Result<bool, Reason> {
     let (eq, cmp) = comparison;
     let ordinary = Work::new(None);
-    let work = if tables.has_resources {
+    let work = if tables.has_resources || work.is_bounded() {
         work
     } else {
         &ordinary
@@ -396,7 +396,7 @@ pub(super) fn resource_pair(
     work: &Work,
 ) -> Result<Option<bool>, Reason> {
     let ordinary = Work::new(None);
-    let work = if tables.has_resources {
+    let work = if tables.has_resources || work.is_bounded() {
         work
     } else {
         &ordinary

@@ -93,6 +93,7 @@ impl<'a> Infer<'a> {
         query.source_contracts.clone_from(&self.source_contracts);
         query.contract_modules.clone_from(&self.contract_modules);
         query.capture_contracts = false;
+        query.capture_intrinsics = self.capture_intrinsics;
         query.state.host_uses.clear();
         query
     }
@@ -197,7 +198,7 @@ impl<'a> Infer<'a> {
         vars: &Vars,
     ) -> Option<Rc<SourceContract>> {
         let origin = &member.origin;
-        if !self.capture_contracts || *origin == Origin::Prelude {
+        if !self.capture_contracts || (*origin == Origin::Prelude && !self.capture_intrinsics) {
             return None;
         }
         let key = (origin.clone(), member.declaration);
@@ -240,7 +241,7 @@ impl<'a> Infer<'a> {
         scheme: &Scheme,
         owner: Option<Type>,
     ) -> Option<Rc<SourceContract>> {
-        if !self.capture_contracts || *origin == Origin::Prelude {
+        if !self.capture_contracts || (*origin == Origin::Prelude && !self.capture_intrinsics) {
             return None;
         }
         self.query_original_written(origin, name, site, value, scheme, owner)
@@ -434,7 +435,7 @@ impl<'a> Infer<'a> {
         annotation: ast::TypeId,
         member: &ast::Name,
     ) -> Option<Rc<SourceContract>> {
-        if !self.capture_contracts || *origin == Origin::Prelude {
+        if !self.capture_contracts || (*origin == Origin::Prelude && !self.capture_intrinsics) {
             return None;
         }
         let key = (origin.clone(), member.span);
