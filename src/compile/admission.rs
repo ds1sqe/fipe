@@ -352,6 +352,41 @@ mod lowering_quota_tests {
     use super::*;
     use crate::{admission::RunLimits, embed::Outcome, vm::Machine};
     #[test]
+    fn guarded_fallbacks_and_overlapping_bindings_keep_original_order() {
+        for (source, expected) in [
+            ("f: Integer -> Integer = { x if x == 1 => x + 10, x if x == 2 => x + 20, x => x + 30 }\n(f 1, f 2, f 3)", "(11, 22, 33)"),
+            ("f: (Maybe<Integer> * Maybe<Integer>) -> Integer = { (Just x, Just y) if x == y => x, (Just x, _) => x + 10, (_, Just y) => y + 20, _ => 0 }\n(f (Just 2, Just 2), f (Just 3, Nothing), f (Nothing, Just 4), f (Nothing, Nothing))", "(2, 13, 24, 0)"),
+        ] {
+            let module = crate::parse::parse(crate::lex::lex(source)).unwrap();
+            let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
+            let ordinary = crate::compile::compile(&unit);
+            let checked = compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let mut fuel = None;
+            for program in [&ordinary, &checked.program] {
+                let mut machine = Machine::new(None);
+                let Outcome::Done(Ok(value)) = machine.run(program) else { panic!("original guarded/fallback source") };
+                assert_eq!(crate::value::structural::show(&value, &program.tables.borrow()), expected);
+                if let Some(fuel) = fuel { assert_eq!(machine.charged(), fuel); }
+                fuel = Some(machine.charged());
+            }
+        }
+    }
+    #[test]
+    fn long_original_arm_list_uses_bounded_decision_work_instead_of_rust_recursion() {
+        let mut source = alloc::string::String::from("f: Integer -> Integer = { ");
+        for n in 0..512 { source.push_str(&alloc::format!("{n} => {n}, ")); }
+        source.push_str("_ => 999 }\nf 511");
+        let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
+        let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
+        let compiled = compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine = Machine::new(None);
+        let Outcome::Done(Ok(crate::value::Value::Int(511))) = machine.run(&compiled.program) else { panic!("last original arm must execute") };
+        let limited = Rc::new(RunMeter::new(RunLimits { work: 50_000, ..RunLimits::default() }));
+        assert!(matches!(compile(&unit, Rc::clone(&limited)), Err(RunBound::Work)));
+        assert_eq!(limited.exhausted(), Some(RunBound::Work));
+    }
+
+    #[test]
     fn deep_mir_cleanup_drains_one_subtree_without_recursive_drop() {
         let module = crate::parse::parse(crate::lex::lex("1")).unwrap();
         let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
@@ -420,7 +455,9 @@ pub(crate) fn drain_bodies(bodies: &mut [mir::Body]) {
 pub(super) fn drain_type(ty: &mut ir::Type) { drop(Forest(alloc::vec![core::mem::replace(ty, ir::Type::Unit)])); }
 fn drain_predicate(predicate: &mut ir::Predicate) { drop(crate::value::resource::Predicates(alloc::vec![core::mem::replace(predicate, ir::Predicate::All(Vec::new()))])); }
 pub(super) fn drain_statement(statement: &mut mir::Statement) {
-    if let mir::Statement::Assign(_, value) = statement {
+    if let mir::Statement::Assign(_, value) = statement { drain_rvalue(value); }
+}
+pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
         match value {
             mir::Rvalue::Closure { meanings, .. } => drop(Forest(core::mem::take(meanings))),
             mir::Rvalue::Cast { from, to, .. } => { drain_type(from); drain_type(to); }
@@ -428,7 +465,6 @@ pub(super) fn drain_statement(statement: &mut mir::Statement) {
             mir::Rvalue::Convert { predicate, .. } => drain_predicate(predicate),
             mir::Rvalue::Use(_) | mir::Rvalue::Admit { .. } | mir::Rvalue::Construct { .. } | mir::Rvalue::Tuple(_) | mir::Rvalue::Array(_) | mir::Rvalue::Repeat { .. } | mir::Rvalue::Field(_, _) | mir::Rvalue::Length(_) | mir::Rvalue::Wrap { .. } | mir::Rvalue::Native { .. } => {}
         }
-    }
 }
 pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
     match terminator {

@@ -176,7 +176,7 @@ impl Builder<'_, '_> {
             ir::Derived::Show => "show",
             ir::Derived::Default => "default",
         };
-        self.lowering.reach_members(&[member])?;
+        if let Err(bound) = self.lowering.reach_members(&[member]) { drop(crate::value::resource::Forest(alloc::vec![ty])); return Err(bound); }
         Callee::Derived { kind, ty }
 
         })

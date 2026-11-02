@@ -60,7 +60,7 @@ impl Builder<'_, '_> {
         })
     }
 
-    fn literal_form(&self, form: &ir::Form) -> super::Lowered<()> {
+    pub(super) fn literal_form(&self, form: &ir::Form) -> super::Lowered<()> {
         if self.lowering.admission_meter.is_none() { return Ok(()); }
         let mut nodes = 8_usize;
         let mut edges = 8_usize;

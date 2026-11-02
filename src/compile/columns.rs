@@ -3,7 +3,7 @@
 use super::{
     builder::Builder,
     calls::Arguments,
-    patterns::{replace, result_meaning, Match, Row},
+    patterns::{replace, Match, Row},
 };
 use crate::{
     ir::{self, Pattern, PatternKind, Type},
@@ -23,7 +23,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> super::Lowered<()> {
         Ok({
         let node = arms.node;
-        let first = Self::at(&rows[0], place).expect("the column's pattern");
+        let first = self.at(&rows[0], place)?.expect("the column's pattern");
         let PatternKind::Literal {
             value,
             equality,
@@ -54,7 +54,7 @@ impl<'a> Builder<'_, 'a> {
         let result = &tables.nodes[*equality].ty;
         let bool = self.local(
             Type::Meaning {
-                index: result_meaning(result),
+                index: self.lowering.result_meaning(result)?,
                 arguments: Vec::new(),
             },
             None,
@@ -69,31 +69,31 @@ impl<'a> Builder<'_, 'a> {
         let fail = self.open(node)?;
         self.switch_bool(
             Operand::Local(bool),
-            result_meaning(result),
+            self.lowering.result_meaning(result)?,
             pass,
             fail,
             node,
         )?;
-        let same = |row: &Row<'a>| {
-            Self::at(row, place).is_some_and(|pattern| form(pattern) == written)
-        };
-        let passing: Vec<Row<'a>> = rows
-            .iter()
-            .filter(|row| same(row) || Self::passes(row, place))
-            .map(|row| {
-                let mut row = row.clone();
-                if same(&row) {
-                    replace(&mut row.tests, place, Vec::new());
-                }
-                row
-            })
-            .collect();
-        let failing: Vec<Row<'a>> =
-            rows.iter().filter(|row| !same(row)).cloned().collect();
-        self.switch_to(pass);
-        self.decide(passing, miss, arms)?;
+        self.lowering.charge(0, rows.len().checked_mul(2).ok_or(crate::admission::RunBound::Edges)?, u64::try_from(rows.len()).unwrap_or(u64::MAX))?;
+        let mut passing = Vec::new();
+        let mut failing = Vec::new();
+        for row in rows {
+            let original = self.at(row, place)?;
+            let actual = original.and_then(form);
+            if let Some(form) = actual { self.literal_form(form)?; }
+            if let Some(form) = written { self.literal_form(form)?; }
+            let same = original.is_some() && actual == written;
+            if same || self.passes(row, place)? {
+                let mut copied = row.copied(self.lowering)?;
+                if same { replace(&mut copied.tests, place, Vec::new(), self.lowering)?; }
+                passing.push(copied);
+            }
+            if !same { failing.push(row.copied(self.lowering)?); }
+        }
         self.switch_to(fail);
-        self.decide(failing, miss, arms)?;
+        self.schedule(failing, miss, arms)?;
+        self.switch_to(pass);
+        self.schedule(passing, miss, arms)?;
 
         })
     }
@@ -109,7 +109,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> super::Lowered<()> {
         Ok({
         let node = arms.node;
-        let first = Self::at(&rows[0], place).expect("the column's pattern");
+        let first = self.at(&rows[0], place)?.expect("the column's pattern");
         let PatternKind::Gate { predicate, .. } = &first.kind else {
             unreachable!("a gate column")
         };
@@ -125,37 +125,29 @@ impl<'a> Builder<'_, 'a> {
             },
             node,
         )?;
-        let same = |row: &Row<'a>| {
-            matches!(
-                Self::at(row, place).map(|pattern| &pattern.kind),
-                Some(PatternKind::Gate { predicate: written, .. }) if written == predicate
-            )
-        };
-        let passing: Vec<Row<'a>> = rows
-            .iter()
-            .filter(|row| same(row) || Self::passes(row, place))
-            .map(|row| {
-                let mut row = row.clone();
-                if let Some(PatternKind::Gate { payload, .. }) =
-                    Self::at(&row, place).map(|pattern| &pattern.kind)
-                {
-                    let payload: &'a Pattern = payload;
-                    let with = if matches!(payload.kind, PatternKind::Any) {
-                        Vec::new()
-                    } else {
-                        alloc::vec![(place, payload)]
-                    };
-                    replace(&mut row.tests, place, with);
+        self.lowering.charge(0, rows.len().checked_mul(2).ok_or(crate::admission::RunBound::Edges)?, u64::try_from(rows.len()).unwrap_or(u64::MAX))?;
+        let mut passing = Vec::new();
+        let mut failing = Vec::new();
+        for row in rows {
+            let original = self.at(row, place)?;
+            let same = match original.map(|pattern| &pattern.kind) {
+                Some(PatternKind::Gate { predicate: written, .. }) => self.lowering.predicates_equal(written, predicate)?,
+                _ => false,
+            };
+            if same || self.passes(row, place)? {
+                let mut copied = row.copied(self.lowering)?;
+                if let Some(PatternKind::Gate { payload, .. }) = original.map(|pattern| &pattern.kind) {
+                    let with = if matches!(payload.kind, PatternKind::Any) { Vec::new() } else { self.lowering.charge(0, 1, 1)?; alloc::vec![(place, &**payload)] };
+                    replace(&mut copied.tests, place, with, self.lowering)?;
                 }
-                row
-            })
-            .collect();
-        let failing: Vec<Row<'a>> =
-            rows.iter().filter(|row| !same(row)).cloned().collect();
-        self.switch_to(pass);
-        self.decide(passing, miss, arms)?;
+                passing.push(copied);
+            }
+            if !same { failing.push(row.copied(self.lowering)?); }
+        }
         self.switch_to(fail);
-        self.decide(failing, miss, arms)?;
+        self.schedule(failing, miss, arms)?;
+        self.switch_to(pass);
+        self.schedule(passing, miss, arms)?;
 
         })
     }

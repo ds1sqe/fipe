@@ -439,6 +439,13 @@ impl Lowering<'_> {
         self.projected_type(ty, parameters, arguments)
     }
 
+    fn predicates_equal(&self, a: &ir::Predicate, b: &ir::Predicate) -> Lowered<bool> {
+        match &self.admission_meter {
+            Some(meter) => crate::vm::admission::predicates_equal(a, b, Rc::clone(meter)),
+            None => Ok(a == b),
+        }
+    }
+
     fn copied_predicate(&self, predicate: &ir::Predicate) -> Lowered<ir::Predicate> {
         match &self.admission_meter {
             Some(meter) => Ok(crate::vm::admission::copy_predicate(predicate, Rc::clone(meter))?.0.pop().expect("one copied predicate")),

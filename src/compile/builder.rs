@@ -401,9 +401,9 @@ impl<'l, 'a> Builder<'l, 'a> {
         })
     }
 
-    pub(super) fn emit(&mut self, statement: Statement, node: usize) -> super::Lowered<()> {
+    pub(super) fn emit(&mut self, mut statement: Statement, node: usize) -> super::Lowered<()> {
         Ok({
-        self.lowering.charge(1, 2, 1)?;
+        if let Err(bound) = self.lowering.charge(1, 2, 1) { super::admission::drain_statement(&mut statement); return Err(bound); }
         let block = &mut self.blocks[self.current];
         block.statements.push(statement);
         block.nodes.push(node);
@@ -438,8 +438,9 @@ impl<'l, 'a> Builder<'l, 'a> {
         self.current = block;
     }
 
-    pub(super) fn terminate(&mut self, terminator: Terminator, node: usize) -> super::Lowered<()> {
+    pub(super) fn terminate(&mut self, mut terminator: Terminator, node: usize) -> super::Lowered<()> {
         Ok({
+        if let Err(bound) = self.lowering.charge(1, 1, 1) { super::admission::drain_terminator(&mut terminator); return Err(bound); }
         let block = &mut self.blocks[self.current];
         assert!(block.terminator.is_none(), "block terminated twice");
         block.terminator = Some((terminator, node));
@@ -450,13 +451,16 @@ impl<'l, 'a> Builder<'l, 'a> {
     /// Place an rvalue in `dest` or a fresh temporary.
     pub(super) fn materialize(
         &mut self,
-        rvalue: Rvalue,
+        mut rvalue: Rvalue,
         dest: Option<usize>,
         ty: &ir::Type,
         node: usize,
     ) -> super::Lowered<Operand> {
         Ok({
-        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
+        let dest = match dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok) {
+            Ok(dest) => dest,
+            Err(bound) => { super::admission::drain_rvalue(&mut rvalue); return Err(bound); }
+        };
         self.assign(dest, rvalue, node)?;
         Operand::Local(dest)
 

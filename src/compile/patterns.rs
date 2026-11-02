@@ -17,11 +17,25 @@ pub(super) struct Row<'a> {
     pub(super) arm: usize,
 }
 
+impl Row<'_> {
+    pub(super) fn copied(&self, lowering: &Lowering<'_>) -> super::Lowered<Self> {
+        lowering.charge(1, self.tests.len(), u64::try_from(self.tests.len()).unwrap_or(u64::MAX))?;
+        Ok(self.clone())
+    }
+}
+
 /// The arm list under lowering and each arm's body block, built once.
 pub(super) struct Match<'a> {
     pub(super) node: usize,
     pub(super) arms: &'a [ir::Arm],
     pub(super) bodies: Vec<Option<usize>>,
+    pending: Vec<Decision<'a>>,
+}
+
+pub(super) enum Decision<'a> {
+    Rows { block: usize, rows: Vec<Row<'a>>, miss: Option<usize> },
+    Arm { block: usize, arm: usize },
+    Branches(super::cases::Branches<'a>),
 }
 
 /// A switch under construction: what it reads, the place its cases
@@ -29,7 +43,7 @@ pub(super) struct Match<'a> {
 pub(super) struct Cases {
     pub(super) value: Operand,
     pub(super) place: Operand,
-    pub(super) ty: Type,
+    pub(super) ty: crate::value::resource::Forest,
     pub(super) keys: Vec<usize>,
     pub(super) covered: bool,
 }
@@ -54,12 +68,16 @@ pub(super) fn true_false(
     (constructor("True"), constructor("False"))
 }
 
-/// The meaning a type names, through a function's results.
-pub(super) fn result_meaning(ty: &Type) -> usize {
-    match ty {
-        Type::Function { result, .. } => result_meaning(result),
-        Type::Meaning { index, .. } => *index,
-        other => unreachable!("a meaning, found {other:?}"),
+impl Lowering<'_> {
+    pub(super) fn result_meaning(&self, mut ty: &Type) -> super::Lowered<usize> {
+        loop {
+            self.charge(1, 0, 1)?;
+            match ty {
+                Type::Function { result, .. } => ty = result,
+                Type::Meaning { index, .. } => return Ok(*index),
+                other => unreachable!("a meaning, found {other:?}"),
+            }
+        }
     }
 }
 
@@ -72,7 +90,10 @@ pub(super) fn replace<'a>(
     tests: &mut Vec<(Operand, &'a Pattern)>,
     place: Operand,
     with: Vec<(Operand, &'a Pattern)>,
-) {
+    lowering: &Lowering<'_>,
+) -> super::Lowered<()> {
+    let shifts = tests.len().checked_mul(with.len().checked_add(1).ok_or(crate::admission::RunBound::Work)?).and_then(|n| n.checked_add(tests.len())).ok_or(crate::admission::RunBound::Work)?;
+    lowering.charge(0, with.len(), u64::try_from(shifts).unwrap_or(u64::MAX))?;
     let index = tests
         .iter()
         .position(|(at, _)| *at == place)
@@ -81,6 +102,7 @@ pub(super) fn replace<'a>(
     for (offset, test) in with.into_iter().enumerate() {
         tests.insert(index + offset, test);
     }
+    Ok(())
 }
 
 /// Build a function body from its arms; into `reserved` for a definition.
@@ -95,6 +117,8 @@ pub(super) fn build_function<'a>(
 ) -> super::Lowered<usize> {
         Ok({
     let arity = arms.first().map_or(0, |arm| arm.patterns.len());
+    let row_edges = arity.checked_add(1).and_then(|n| n.checked_mul(arms.len())).and_then(|n| n.checked_add(arity)).ok_or(crate::admission::RunBound::Edges)?;
+    lowering.charge(arms.len(), row_edges, u64::try_from(row_edges).unwrap_or(u64::MAX))?;
     let (spots, result) = lowering.signature(&lowering.tables.nodes[node].ty, arity)?;
     let mut builder = Builder::new(
         lowering,
@@ -138,6 +162,7 @@ pub(super) fn build_function<'a>(
         node,
         arms,
         bodies: alloc::vec![None; arms.len()],
+        pending: Vec::new(),
     };
     builder.decide(rows, None, &mut context)?;
     builder.finish(reserved)?
@@ -251,7 +276,32 @@ impl<'a> Builder<'_, 'a> {
 
     /// The tree for the rows still possible, in the current block; a
     /// row that fails every test goes to `miss`.
-    pub(super) fn decide(
+    pub(super) fn enqueue(&mut self, decision: Decision<'a>, arms: &mut Match<'a>) -> super::Lowered<()> {
+        self.lowering.charge(1, 1, 1)?;
+        arms.pending.push(decision);
+        Ok(())
+    }
+    pub(super) fn schedule(&mut self, rows: Vec<Row<'a>>, miss: Option<usize>, arms: &mut Match<'a>) -> super::Lowered<()> {
+        self.enqueue(Decision::Rows { block: self.current, rows, miss }, arms)
+    }
+    pub(super) fn decide(&mut self, rows: Vec<Row<'a>>, miss: Option<usize>, arms: &mut Match<'a>) -> super::Lowered<()> {
+        self.schedule(rows, miss, arms)?;
+        while !arms.pending.is_empty() {
+            self.lowering.charge(1, 0, 1)?;
+            match arms.pending.pop().expect("pending decision") {
+                Decision::Rows { block, rows, miss } => { self.switch_to(block); self.decide_one(rows, miss, arms)?; }
+                Decision::Arm { block, arm } => {
+                    self.switch_to(block);
+                    let body = self.arm_body(arms, arm)?;
+                    self.terminate(Terminator::Goto(body), arms.node)?;
+                }
+                Decision::Branches(branches) => self.resume_branches(branches, arms)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn decide_one(
         &mut self,
         mut rows: Vec<Row<'a>>,
         miss: Option<usize>,
@@ -266,6 +316,7 @@ impl<'a> Builder<'_, 'a> {
             }
             return Ok(());
         };
+        self.lowering.charge(0, 0, u64::try_from(first.tests.len()).unwrap_or(u64::MAX))?;
         let Some(column) = first
             .tests
             .iter()
@@ -275,13 +326,14 @@ impl<'a> Builder<'_, 'a> {
             self.binds(&row.tests, node)?;
             if let Some(guard) = arms.arms[row.arm].guard {
                 let value = self.lower(guard)?;
-                let meaning = result_meaning(&self.tables().nodes[guard].ty);
+                let meaning = self.lowering.result_meaning(&self.tables().nodes[guard].ty)?;
                 let pass = self.open(node)?;
                 let fail = self.open(node)?;
                 self.switch_bool(value, meaning, pass, fail, node)?;
+                self.enqueue(Decision::Arm { block: pass, arm: row.arm }, arms)?;
                 self.switch_to(fail);
-                self.decide(rows, miss, arms)?;
-                self.switch_to(pass);
+                self.schedule(rows, miss, arms)?;
+                return Ok(());
             }
             let body = self.arm_body(arms, row.arm)?;
             self.terminate(Terminator::Goto(body), node)?;
@@ -298,7 +350,7 @@ impl<'a> Builder<'_, 'a> {
                 self.expand_column(rows, place, Shape::Array, miss, arms)?;
             }
             PatternKind::List(_) => {
-                self.length_column(&rows, place, miss, arms)?;
+                self.length_column(rows, place, miss, arms)?;
             }
             PatternKind::Constructor {
                 meaning,
@@ -320,7 +372,7 @@ impl<'a> Builder<'_, 'a> {
             | PatternKind::Record { .. }
             | PatternKind::Side { .. }
             | PatternKind::Tag { .. } => {
-                self.switch_column(&rows, place, miss, arms)?;
+                self.switch_column(rows, place, miss, arms)?;
             }
             PatternKind::Literal { .. } => {
                 self.literal_column(&rows, place, miss, arms)?;
@@ -335,15 +387,12 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// The pattern a row tests at `place`, if any.
-    pub(super) fn at(row: &Row<'a>, place: Operand) -> Option<&'a Pattern> {
-        row.tests
-            .iter()
-            .find(|(at, _)| *at == place)
-            .map(|(_, pattern)| *pattern)
+    pub(super) fn at(&self, row: &Row<'a>, place: Operand) -> super::Lowered<Option<&'a Pattern>> {
+        self.lowering.charge(0, 0, u64::try_from(row.tests.len()).unwrap_or(u64::MAX))?;
+        Ok(row.tests.iter().find(|(at, _)| *at == place).map(|(_, pattern)| *pattern))
+    }
+    pub(super) fn passes(&self, row: &Row<'a>, place: Operand) -> super::Lowered<bool> {
+        Ok(self.at(row, place)?.is_none_or(irrefutable))
     }
 
-    /// Whether a row passes `place` whatever its value.
-    pub(super) fn passes(row: &Row<'a>, place: Operand) -> bool {
-        Self::at(row, place).is_none_or(irrefutable)
-    }
 }
