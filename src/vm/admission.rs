@@ -6,6 +6,28 @@ use crate::{
 };
 use alloc::rc::Rc;
 
+/// The original domain matcher transfers owned, projected expectations. This
+/// collects evidence only: the caller must discard it if any later part fails.
+pub(crate) fn visit_typed<'a>(
+    value: &'a crate::value::Value,
+    ty: &Type,
+    tables: &ir::Tables,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+    mut visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
+) -> Result<bool, crate::admission::RunError> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    super::fits::admitted(value,ty,tables,prelude,&work,|value,ty| {
+        visit(value,ty).map_err(|bound| {
+            meter.refuse(bound);
+            crate::value::Reason::Budget
+        })
+    }).map_err(|_| meter.exhausted().map_or(
+        crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},
+        crate::admission::RunError::from,
+    ))
+}
+
 /// Stream the original With value's type, instantiated in its still-live owner.
 /// This is provenance projection, not graph, membership or transport admission.
 pub(crate) fn visit_environment<'a>(

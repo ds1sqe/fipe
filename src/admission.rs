@@ -1,5 +1,6 @@
 //! Immutable source Host-contract capture. This is metadata, not admission proof.
 
+mod graph;
 mod interface;
 mod limits;
 pub(crate) mod producer;

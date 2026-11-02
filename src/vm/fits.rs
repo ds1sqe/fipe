@@ -58,6 +58,31 @@ fn fit(
     meter: &super::resource::Work,
     mode: Mode,
 ) -> Result<bool, crate::value::Reason> {
+    visit(value, ty, tables, prelude, meter, mode, |_, _| Ok(()))
+}
+
+/// Transfer each admitted expected type to the visitor after its children have
+/// been scheduled. A later mismatch invalidates all previously visited roots.
+pub(super) fn admitted<'a>(
+    value: &'a Value,
+    ty: &ir::Type,
+    tables: &ir::Tables,
+    prelude: &Prelude,
+    meter: &super::resource::Work,
+    visit: impl FnMut(&'a Value, crate::value::resource::Forest) -> Result<(), crate::value::Reason>,
+) -> Result<bool, crate::value::Reason> {
+    self::visit(value, ty, tables, prelude, meter, Mode::Source, visit)
+}
+
+fn visit<'a>(
+    value: &'a Value,
+    ty: &ir::Type,
+    tables: &ir::Tables,
+    prelude: &Prelude,
+    meter: &super::resource::Work,
+    mode: Mode,
+    mut visit: impl FnMut(&'a Value, crate::value::resource::Forest) -> Result<(), crate::value::Reason>,
+) -> Result<bool, crate::value::Reason> {
     use crate::value::resource::Forest;
     let ordinary = meter.independent();
     let paid = if tables.has_resources && !matches!(mode, Mode::Ordinary) {
@@ -117,6 +142,7 @@ fn fit(
         if !valid {
             return Ok(false);
         }
+        visit(value, owned)?;
     }
     Ok(true)
 }
