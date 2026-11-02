@@ -369,7 +369,7 @@ impl super::builder::Builder<'_, '_> {
                                 }
                             }
                         }
-                        mir::Operand::Global(_) | mir::Operand::Const(_) | mir::Operand::Hidden(_) => unreachable!("an untyped synthetic operand needs its original callable"),
+                        mir::Operand::Global(_) | mir::Operand::Const(_) | mir::Operand::Hidden(_) => unreachable!("an untyped synthetic operand needs its original callable: body_node={} span={:?} block={} operand={:?} callee={:?}",self.node,self.tables().nodes[self.node].span,self.current,operand,core::mem::discriminant(_callee)),
                     }
                 };
                 let mut copied =

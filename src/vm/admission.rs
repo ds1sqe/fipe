@@ -1766,7 +1766,7 @@ mod instantiation_scope_tests {
 
     #[test]
     fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel() {
-        let module=crate::parse::parse(crate::lex::lex("type W<A,B> { unit: () }\nimpl W<a,b> { probe: () -> Integer = _ => { x: W<a,b> = W ()\ny: W<c,c> = W ()\n0 } }\nx: W<Integer,String> = W ()\nx.probe ()")).unwrap();
+        let module=crate::parse::parse(crate::lex::lex("type W<A,B> { unit: () }\nimpl W<a,b> { probe: () -> Integer = _ => { x: W<a,b> = W ()\ny: W<c,c> = W ()\n0 }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer,String> = W ()\nx.call")).unwrap();
         let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
         let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let tables=compiled.program.tables.borrow();

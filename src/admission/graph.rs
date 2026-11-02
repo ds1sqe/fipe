@@ -527,4 +527,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn original_generic_value_thunks_and_written_receiver_adapters_enter_static_contexts() {
+        for (source,adapter) in [
+            ("echoer = x => echo x\nalias = echoer\nouter = x => alias x\n(outer, 7, \"s\")",false),
+            ("type Token<T>: Eq { unit: () }\nimpl Token<a>: Eq { eq = other self => { ignored = tick ()\nTrue } }\nx: Token<Integer> = Token ()\n(x.eq, 7, \"s\")",true),
+        ] {
+            let mut declarations=crate::decl::Declarations::new();
+            declarations.commands("pub echo: a -> a\npub tick: () -> Integer").unwrap();
+            let module=crate::parse::parse(crate::lex::lex(source)).unwrap();
+            let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+            let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let mut machine=Machine::new(None);let mut shapes=Vec::new();
+            let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+                shapes.resize_with(program.bodies.len(),||None);
+                for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
+                Ok::<_,crate::admission::PrepareError>(())
+            }).unwrap();
+            let Outcome::Done(Ok(Value::Tuple(result)))=outcome else {panic!("original stored callable")};
+            let Value::Function(function)=&result[0] else {panic!("actual function")};
+            let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);
+            let integer=prelude.integer.unwrap();
+            let parameter=if adapter {
+                let token=tables.meanings.iter().position(|meaning|meaning.label=="Token").unwrap();
+                ir::Type::Meaning {index:token,arguments:vec![ir::Type::Meaning {index:integer,arguments:Vec::new()}]}
+            } else {ir::Type::Meaning {index:integer,arguments:Vec::new()}};
+            let result_type=if adapter {prelude.bool.unwrap()} else {integer};
+            let expected=ir::Type::Function {parameter:Box::new(parameter),result:Box::new(ir::Type::Meaning {index:result_type,arguments:Vec::new()})};
+            let mut roots=InputRoots::collect(&result[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+            roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let references=crate::vm::admission::program_references(program,&shapes,&[function.body],Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let fuel=machine.charged();
+            let trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let static_calls=trace.calls.iter().filter(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(_),..})).collect::<Vec<_>>();
+            assert!(!static_calls.is_empty(),"fixture must reach original static producer");
+            if adapter {
+                assert!(static_calls.iter().any(|call|shapes[call.site.0].as_ref().unwrap().calls.iter().any(|original|original.block==call.site.1&&original.instantiation.is_none())),"written adapter has authentic absent direct-use evidence");
+                assert!(trace.calls.iter().any(|call|matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[*index].label=="tick") && matches!(call.shape.parameters(),[ir::Type::Unit]) && matches!(call.shape.result(),ir::Type::Meaning {index,..} if *index==integer)));
+            } else {
+                assert!(static_calls.iter().any(|call|matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(target),args,..} if args.is_empty()&&program.bodies[*target].arity==0)),"generic alias uses the original zero-argument value thunk");
+            }
+            assert_eq!(machine.charged(),fuel);
+        }
+    }
+
 }
