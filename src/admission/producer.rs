@@ -3873,10 +3873,10 @@ mod erased_witness_tests {
             (2,"make = x => { y => with marker (x, y) { inspect () } }\nmap (make 7) [\"s\",\"t\"]","[42, 42]",2),
             (3,"make = x => { _ => with marker x { inspect () } }\nfs = map make [7,8]\nmap (f => f ()) fs","[42, 42]",2),
             (4,"type Token<T> { unit: () }\nx: Token<Integer> = Token ()\ny: Token<String> = Token ()\nuse_value = x => with marker x { inspect () }\n(use_value x, use_value y)","(42, 42)",2),
-            (6,"then (x => with marker x { n = inspect ()\nJust n }) (Just 7)","Just 42",1),
+            (6,"(Just 7).then (x => with marker x { n = inspect ()\nJust n })","Just 42",1),
             (7,"fold 0 (acc x => with marker (acc, x) { inspect () }) [1,2]","42",2),
             (8,"filter (x => with marker x { n = inspect ()\nn == 42 }) [7,8]","[7, 8]",2),
-            (9,"sort (x => with marker x { inspect () }) False [7,8]","[7, 8]",2),
+            (9,"[7,8] | sort --by (x => with marker x { inspect () })","[7, 8]",2),
         ] {callback_source(case,source,expected,roots);}
     }
 
