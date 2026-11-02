@@ -15,6 +15,7 @@ pub struct TaskReport {
     pub end: TaskEnd,
     pub publications: u64,
     pub timing: Timing,
+    pub fuel_used: u64,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum FailureClassification {
@@ -174,13 +175,15 @@ impl Scope {
         {
             return Err(Refusal::Context);
         }
-        if let Some(input) = &input { state.scoped_input(input)?; }
+        if let Some(input) = &input {
+            state.scoped_input(input)?;
+        }
         let admitted = Instant::now();
         let deadline = match options {
             OperationOptions::None => None,
-            OperationOptions::After(duration) => Some(
-                admitted.checked_add(duration).ok_or(Refusal::Clock)?,
-            ),
+            OperationOptions::After(duration) => {
+                Some(admitted.checked_add(duration).ok_or(Refusal::Clock)?)
+            }
             OperationOptions::At(deadline) => {
                 if deadline.domain != state.clock {
                     return Err(Refusal::Clock);
@@ -246,7 +249,11 @@ impl Scope {
             site,
             schema,
             deadline,
-            timing: Timing { admitted, deadline, checkpoint: None },
+            timing: Timing {
+                admitted,
+                deadline,
+                checkpoint: None,
+            },
             requested: None,
             owed: None,
             _charge: charge,
@@ -266,6 +273,7 @@ impl Scope {
                 end: end.clone(),
                 publications: 1,
                 timing: entry.timing.clone(),
+                fuel_used: entry.running.borrow().machine.charged(),
             }),
             None if entry.running.borrow().pending.is_some() => {
                 ScopedProgress::Waiting
@@ -393,7 +401,9 @@ impl Scope {
             let mut state = host.state.borrow_mut();
             state.pass_attempts = Some(self.limits.attempts);
             state.pass_started = [false; LIMIT];
-            for i in 0..state.works.len() { state.checkpoint(i); }
+            for i in 0..state.works.len() {
+                state.checkpoint(i);
+            }
         }
         let count = self.entries.len();
         let mut stops = 0;
@@ -465,19 +475,35 @@ impl Scope {
                 }
                 Stop::Request(request) => {
                     let route = match &request {
-                        Request::Call { declaration, .. } => running.program.tables.borrow().declarations[*declaration].label.clone(),
+                        Request::Call { declaration, .. } => {
+                            running.program.tables.borrow().declarations
+                                [*declaration]
+                                .label
+                                .clone()
+                        }
                         _ => String::new(),
                     };
-                    if (route.starts_with("start_") && host.state.borrow().pass_attempts == Some(0)) || (route == "wait" && deliveries >= self.limits.deliveries) {
+                    if (route.starts_with("start_")
+                        && host.state.borrow().pass_attempts == Some(0))
+                        || (route == "wait"
+                            && deliveries >= self.limits.deliveries)
+                    {
                         self.entries[i].owed = Some(request);
                     } else {
                         match running.route(host, request) {
-                            Route::Pending(_) => {},
-                            Route::Reply(result) => running.machine.answer(Reply::Value(result.map_err(|e| format!("{e:?}")))),
-                            Route::Encoded(result) => { running.machine.answer(Reply::Value(result)); deliveries += 1; },
+                            Route::Pending(_) => {}
+                            Route::Reply(result) => {
+                                running.machine.answer(Reply::Value(
+                                    result.map_err(|e| format!("{e:?}")),
+                                ))
+                            }
+                            Route::Encoded(result) => {
+                                running.machine.answer(Reply::Value(result));
+                                deliveries += 1;
+                            }
                         }
                     }
-                },
+                }
                 Stop::Done(result) => {
                     end = Some(match result {
                         Ok(value) => TaskEnd::Computed {

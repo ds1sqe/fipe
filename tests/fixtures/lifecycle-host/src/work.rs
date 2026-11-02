@@ -92,11 +92,33 @@ pub struct Retired {
 }
 /// Semantic UTF-8 text, retaining its controlled copy occupancy across report clones.
 #[derive(Clone)]
-pub struct Text { value: Rc<str>, _charge: Option<Rc<Charge>> }
-impl Text { pub fn as_str(&self) -> &str { &self.value } }
-impl From<&str> for Text { fn from(value: &str) -> Self { Self { value: Rc::from(value), _charge: None } } }
-impl std::fmt::Debug for Text { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { self.value.fmt(f) } }
-impl PartialEq for Text { fn eq(&self, other: &Self) -> bool { self.value == other.value } }
+pub struct Text {
+    value: Rc<str>,
+    _charge: Option<Rc<Charge>>,
+}
+impl Text {
+    pub fn as_str(&self) -> &str {
+        &self.value
+    }
+}
+impl From<&str> for Text {
+    fn from(value: &str) -> Self {
+        Self {
+            value: Rc::from(value),
+            _charge: None,
+        }
+    }
+}
+impl std::fmt::Debug for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.value.fmt(f)
+    }
+}
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
 impl Eq for Text {}
 /// The first logical publication is immutable, even when native retirement is later.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,8 +168,14 @@ pub struct CancelStatus {
     pub physical: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Timing { pub admitted: Instant, pub deadline: Option<Instant>, pub checkpoint: Option<Instant> }
-fn reached(now: Instant, at: Instant) -> bool { now >= at }
+pub struct Timing {
+    pub admitted: Instant,
+    pub deadline: Option<Instant>,
+    pub checkpoint: Option<Instant>,
+}
+fn reached(now: Instant, at: Instant) -> bool {
+    now >= at
+}
 struct Control {
     status: CancelStatus,
     timing: Timing,
@@ -323,10 +351,17 @@ impl State {
             let i = (self.cursor + offset) % count;
             self.checkpoint(i);
             if matches!(self.works[i].job, Some(Job::Stream { .. })) {
-                if self.pass_attempts.is_some() && self.pass_started[i] { continue; }
+                if self.pass_attempts.is_some() && self.pass_started[i] {
+                    continue;
+                }
                 let scope = self.works[i].scope;
-                let used = scope_attempts.iter().find(|s| s.0 == scope).map_or(0, |s| s.1);
-                if used >= self.works[i].attempt_quantum { continue; }
+                let used = scope_attempts
+                    .iter()
+                    .find(|s| s.0 == scope)
+                    .map_or(0, |s| s.1);
+                if used >= self.works[i].attempt_quantum {
+                    continue;
+                }
                 if attempts >= quantum || self.pass_attempts == Some(0) {
                     continue;
                 }
@@ -335,7 +370,9 @@ impl State {
                     Some(s) => s.1 += 1,
                     None => scope_attempts.push((scope, 1)),
                 }
-                if let Some(left) = self.pass_attempts.as_mut() { *left -= 1; }
+                if let Some(left) = self.pass_attempts.as_mut() {
+                    *left -= 1;
+                }
             }
             let Some(job) = self.works[i].job.take() else {
                 continue;
@@ -400,11 +437,21 @@ impl State {
                 let mut debt = self.debt.remove(i);
                 debt.status.physical = false;
                 let result = debt.job.finish().result;
-                let returned = if self.budget.is_some() { None } else { Some(result.clone()) };
-                Self::physical_result(&debt.control, debt.charge.take(), result, false);
+                let returned = if self.budget.is_some() {
+                    None
+                } else {
+                    Some(result.clone())
+                };
+                Self::physical_result(
+                    &debt.control,
+                    debt.charge.take(),
+                    result,
+                    false,
+                );
                 report.old.push(Retired {
                     status: debt.status,
-                    result: returned.unwrap_or(Err(io::ErrorKind::PermissionDenied)),
+                    result: returned
+                        .unwrap_or(Err(io::ErrorKind::PermissionDenied)),
                     native: debt.retirement,
                 });
                 report.retired += 1;
@@ -425,7 +472,8 @@ impl State {
         let due = self.works[i]
             .control
             .borrow()
-            .timing.deadline
+            .timing
+            .deadline
             .is_some_and(|at| reached(Instant::now(), at));
         if due {
             self.request_stop(i, Cause::Deadline);
@@ -484,7 +532,11 @@ impl State {
             charge.commit(Dimension::CopiedBytes, n * if text { 2 } else { 1 });
             charge.retain(Dimension::CopyBytes, n * if text { 2 } else { 1 });
         }
-        let text_charge = if text { charge.as_mut().map(|c| c.split(Dimension::CopyBytes, n)) } else { None };
+        let text_charge = if text {
+            charge.as_mut().map(|c| c.split(Dimension::CopyBytes, n))
+        } else {
+            None
+        };
         let read = match result {
             Ok(bytes) => NativeRead::Bytes(Snapshot::owned(bytes, charge)),
             Err(error) => NativeRead::Error(error),
@@ -521,8 +573,17 @@ impl State {
             control.timing.checkpoint = Some(Instant::now());
             work.status.publications += 1;
         }
-        let charge = Self::physical_result(&work.control, work.charge.take(), result, text);
-        if let Some(WorkOutcome::Read(ReadOutcome::Text(text))) = &mut work.control.borrow_mut().outcome { text._charge = charge.map(Rc::new); }
+        let charge = Self::physical_result(
+            &work.control,
+            work.charge.take(),
+            result,
+            text,
+        );
+        if let Some(WorkOutcome::Read(ReadOutcome::Text(text))) =
+            &mut work.control.borrow_mut().outcome
+        {
+            text._charge = charge.map(Rc::new);
+        }
         work.status.physical = false;
         self.endpoints[work.endpoint].busy = false;
     }
@@ -584,13 +645,30 @@ impl State {
     fn scoped_input(&self, value: &Value) -> Result<(), Refusal> {
         let check = |value: &Value| {
             let (id, ty) = self.identity(value)?;
-            if self.works.iter().any(|w| w.status.id == id && w.witness == ty) { return Ok(()); }
+            if self
+                .works
+                .iter()
+                .any(|w| w.status.id == id && w.witness == ty)
+            {
+                return Ok(());
+            }
             let i = usize::try_from(id).map_err(|_| Refusal::Key)?;
-            match self.views.get(i) { Some(v) if v.witness.as_ref() == Some(&ty) => Ok(()), _ => Err(Refusal::Type) }
+            match self.views.get(i) {
+                Some(v) if v.witness.as_ref() == Some(&ty) => Ok(()),
+                _ => Err(Refusal::Type),
+            }
         };
         match value {
             Value::Resource(_) => check(value),
-            Value::Tuple(values) if values.len() == 2 && values.iter().all(|v| matches!(v, Value::Resource(_))) => { check(&values[0])?; check(&values[1]) },
+            Value::Tuple(values)
+                if values.len() == 2
+                    && values
+                        .iter()
+                        .all(|v| matches!(v, Value::Resource(_))) =>
+            {
+                check(&values[0])?;
+                check(&values[1])
+            }
             _ => Err(Refusal::Input),
         }
     }
@@ -733,7 +811,11 @@ impl State {
                 acknowledged: false,
                 physical: false,
             },
-            timing: Timing { admitted: Instant::now(), deadline, checkpoint: None },
+            timing: Timing {
+                admitted: Instant::now(),
+                deadline,
+                checkpoint: None,
+            },
             outcome: None,
             physical: None,
         }));
@@ -754,7 +836,10 @@ impl State {
             control,
             scope: self.active_scope.as_ref().map(|s| s.0),
             charge: None,
-            attempt_quantum: self.active_scope.as_ref().map_or(LIMIT, |s| s.1.lock().unwrap().limits.attempts),
+            attempt_quantum: self
+                .active_scope
+                .as_ref()
+                .map_or(LIMIT, |s| s.1.lock().unwrap().limits.attempts),
         });
         if self.fail_setup {
             self.fail_setup = false;
@@ -788,10 +873,14 @@ impl State {
         }
         self.works.last_mut().unwrap().charge = charge;
         self.next = id;
-        if let Some(left) = self.pass_attempts.as_mut() { *left -= 1; }
+        if let Some(left) = self.pass_attempts.as_mut() {
+            *left -= 1;
+        }
         endpoint.busy = true;
         let index = self.works.len() - 1;
-        if self.pass_attempts.is_some() { self.pass_started[index] = true; }
+        if self.pass_attempts.is_some() {
+            self.pass_started[index] = true;
+        }
         match job {
             Job::Stream {
                 mut stream,
@@ -940,7 +1029,9 @@ impl Host {
     pub fn cancel_handle(&self, value: &Value) -> Result<Cancel, Refusal> {
         let state = self.state.borrow();
         let i = state.work(value)?;
-        if state.budget.is_none() { return Err(Refusal::Profile); }
+        if state.budget.is_none() {
+            return Err(Refusal::Profile);
+        }
         Ok(Cancel {
             state: self.state.clone(),
             control: state.works[i].control.clone(),
@@ -1112,7 +1203,12 @@ impl Retirement {
         self.0.borrow_mut().drive()
     }
     pub fn accounting(&self) -> Result<Accounting, Refusal> {
-        self.0.borrow().budget.as_ref().map(Ledger::accounting).ok_or(Refusal::Profile)
+        self.0
+            .borrow()
+            .budget
+            .as_ref()
+            .map(Ledger::accounting)
+            .ok_or(Refusal::Profile)
     }
     pub fn physical(&self) -> usize {
         self.0.borrow().physical()
@@ -1791,27 +1887,53 @@ mod tests {
     #[test]
     fn original_nonprelude_err_schema_and_scope_counter_overflow_refuse() {
         let mut context = Context::default();
-        let Outcome::Done(report) = context.session.line("type Pretend { Err(e: String) }") else { panic!("type definition") };
+        let Outcome::Done(report) =
+            context.session.line("type Pretend { Err(e: String) }")
+        else {
+            panic!("type definition")
+        };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
         let checked = context.prepare("Err \"fake\"").unwrap();
         let mut host = Host::with_limits(Limits::default()).unwrap();
         let mut scope = host.scope(Limits::default()).unwrap();
-        let (task, _) = scope.execute(&mut context, &mut host, &checked, None, OperationOptions::None).unwrap();
+        let (task, _) = scope
+            .execute(
+                &mut context,
+                &mut host,
+                &checked,
+                None,
+                OperationOptions::None,
+            )
+            .unwrap();
         let mut completed = false;
         for _ in 0..100 {
-            if let ScopedProgress::Done(report) = scope.observe(&mut host, &task).unwrap() {
-                assert!(matches!(report.end, TaskEnd::Computed { value: Value::Record(_), .. }));
+            if let ScopedProgress::Done(report) =
+                scope.observe(&mut host, &task).unwrap()
+            {
+                assert!(matches!(
+                    report.end,
+                    TaskEnd::Computed {
+                        value: Value::Record(_),
+                        ..
+                    }
+                ));
                 completed = true;
                 break;
             }
         }
         assert!(completed);
-        assert_eq!(scope.report_err(&mut host, &task).err(), Some(Refusal::Type));
+        assert_eq!(
+            scope.report_err(&mut host, &task).err(),
+            Some(Refusal::Type)
+        );
         assert!(scope.status().failures.is_empty());
         assert!(!scope.status().closed);
         let before = host.accounting().unwrap();
         host.state.borrow_mut().next_scope = u64::MAX;
-        assert_eq!(host.scope(Limits::default()).err(), Some(Refusal::Exhausted));
+        assert_eq!(
+            host.scope(Limits::default()).err(),
+            Some(Refusal::Exhausted)
+        );
         assert_eq!(host.accounting().unwrap(), before);
     }
 
@@ -1822,5 +1944,4 @@ mod tests {
         assert!(!reached(at - Duration::from_nanos(1), at));
         assert!(reached(at + Duration::from_nanos(1), at));
     }
-
 }

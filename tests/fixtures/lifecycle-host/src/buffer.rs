@@ -74,12 +74,33 @@ pub struct Accounting {
 }
 impl Accounting {
     /// Occupancy, or committed plus pending reservations for cumulative dimensions.
-    pub fn used(&self, dimension: Dimension) -> u64 { self.amounts[dimension as usize] }
-    pub fn reserved(&self, dimension: Dimension) -> u64 { self.reserved[dimension as usize] }
-    pub fn committed(&self, dimension: Dimension) -> u64 { self.committed[dimension as usize] }
-    pub fn live(&self, dimension: Dimension) -> u64 { if cumulative(dimension) { 0 } else { self.used(dimension) } }
+    pub fn used(&self, dimension: Dimension) -> u64 {
+        self.amounts[dimension as usize]
+    }
+    pub fn reserved(&self, dimension: Dimension) -> u64 {
+        self.reserved[dimension as usize]
+    }
+    pub fn committed(&self, dimension: Dimension) -> u64 {
+        self.committed[dimension as usize]
+    }
+    pub fn live(&self, dimension: Dimension) -> u64 {
+        if cumulative(dimension) {
+            0
+        } else {
+            self.used(dimension)
+        }
+    }
 }
-fn cumulative(dimension: Dimension) -> bool { matches!(dimension, Dimension::InputBytes | Dimension::OutputBytes | Dimension::HandoffBytes | Dimension::DeliveryBytes | Dimension::CopiedBytes) }
+fn cumulative(dimension: Dimension) -> bool {
+    matches!(
+        dimension,
+        Dimension::InputBytes
+            | Dimension::OutputBytes
+            | Dimension::HandoffBytes
+            | Dimension::DeliveryBytes
+            | Dimension::CopiedBytes
+    )
+}
 pub(crate) struct Ledger {
     pub limits: Limits,
     used: Accounting,
@@ -128,10 +149,14 @@ impl Charge {
         }
         for (i, &amount) in requested.iter().enumerate() {
             g.used.amounts[i] += amount;
-            if cumulative(DIMENSIONS[i]) { g.used.reserved[i] += amount; }
+            if cumulative(DIMENSIONS[i]) {
+                g.used.reserved[i] += amount;
+            }
             if let Some(l) = l.as_mut() {
                 l.used.amounts[i] += amount;
-                if cumulative(DIMENSIONS[i]) { l.used.reserved[i] += amount; }
+                if cumulative(DIMENSIONS[i]) {
+                    l.used.reserved[i] += amount;
+                }
             }
         }
         Ok(Self {
@@ -159,7 +184,11 @@ impl Charge {
         self.amounts[i] -= amount;
         let mut amounts = [0; N];
         amounts[i] = amount;
-        Self { global: self.global.clone(), local: self.local.clone(), amounts }
+        Self {
+            global: self.global.clone(),
+            local: self.local.clone(),
+            amounts,
+        }
     }
     pub fn retain(&mut self, dimension: Dimension, actual: u64) {
         let i = dimension as usize;
@@ -177,13 +206,17 @@ impl Drop for Charge {
         let mut g = self.global.lock().unwrap();
         for (i, &n) in self.amounts.iter().enumerate() {
             g.used.amounts[i] -= n;
-            if cumulative(DIMENSIONS[i]) { g.used.reserved[i] -= n; }
+            if cumulative(DIMENSIONS[i]) {
+                g.used.reserved[i] -= n;
+            }
         }
         if let Some(local) = &self.local {
             let mut l = local.lock().unwrap();
             for (i, &n) in self.amounts.iter().enumerate() {
                 l.used.amounts[i] -= n;
-                if cumulative(DIMENSIONS[i]) { l.used.reserved[i] -= n; }
+                if cumulative(DIMENSIONS[i]) {
+                    l.used.reserved[i] -= n;
+                }
             }
         }
     }
@@ -303,18 +336,41 @@ impl Buffer {
         })?
     }
 }
-struct Payload { bytes: Vec<u8>, _charge: Option<Charge> }
+struct Payload {
+    bytes: Vec<u8>,
+    _charge: Option<Charge>,
+}
 /// Shared controlled copy: every clone retains the payload's charge until its last owner drops.
 #[derive(Clone)]
 pub struct Snapshot(Rc<Payload>);
 impl Snapshot {
-    pub(crate) fn owned(bytes: Vec<u8>, charge: Option<Charge>) -> Self { Self(Rc::new(Payload { bytes, _charge: charge })) }
-    pub fn as_slice(&self) -> &[u8] { &self.0.bytes }
+    pub(crate) fn owned(bytes: Vec<u8>, charge: Option<Charge>) -> Self {
+        Self(Rc::new(Payload {
+            bytes,
+            _charge: charge,
+        }))
+    }
+    pub fn as_slice(&self) -> &[u8] {
+        &self.0.bytes
+    }
 }
-impl std::fmt::Debug for Snapshot { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { self.0.bytes.fmt(f) } }
-impl PartialEq for Snapshot { fn eq(&self, other: &Self) -> bool { self.as_slice() == other.as_slice() } }
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.bytes.fmt(f)
+    }
+}
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
 impl Eq for Snapshot {}
-impl std::ops::Deref for Snapshot { type Target = [u8]; fn deref(&self) -> &[u8] { self.as_slice() } }
+impl std::ops::Deref for Snapshot {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
 pub(crate) struct View {
     pub buffer: Buffer,
     pub offset: usize,
@@ -376,7 +432,8 @@ impl Drop for Lease {
 mod tests {
     use super::*;
     #[test]
-    fn revision_overflow_and_failed_admission_leave_original_storage_unleased() {
+    fn revision_overflow_and_failed_admission_leave_original_storage_unleased()
+    {
         let book = Ledger::new(Limits::default());
         let buffer = Buffer::new(&book, None, b"abc").unwrap();
         buffer.storage.bytes.lock().unwrap().revision = u64::MAX;
@@ -385,7 +442,18 @@ mod tests {
         assert_eq!(buffer.revision(), Ok(u64::MAX));
         assert_eq!(&*buffer.snapshot().unwrap(), b"abc");
         let before = Ledger::accounting(&book);
-        assert_eq!(Charge::reserve(&book, None, &[(Dimension::InputBytes, u64::MAX), (Dimension::InputBytes, 1)]).err(), Some(Refusal::Exhausted));
+        assert_eq!(
+            Charge::reserve(
+                &book,
+                None,
+                &[
+                    (Dimension::InputBytes, u64::MAX),
+                    (Dimension::InputBytes, 1)
+                ]
+            )
+            .err(),
+            Some(Refusal::Exhausted)
+        );
         assert_eq!(Ledger::accounting(&book), before);
     }
 }

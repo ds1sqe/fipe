@@ -57,6 +57,10 @@ fn request_ack_stops_stream_attempts_without_replacing_computed_task_or_republis
         h.outcome(&work).unwrap().outcome,
         Some(WorkOutcome::Cancelled)
     );
+    let wait = c.prepare("work.wait").unwrap();
+    let Progress::Done(Err(legacy)) = c.execute(&mut h, &wait, Some(work.clone())).unwrap().1 else { panic!("legacy cancellation fault") };
+    assert_eq!(legacy.reason, fipe::value::Reason::Host("Cancelled".into()));
+    assert_eq!(&c.source()[legacy.span.start..legacy.span.end], "work.wait");
     peer.write_all(b"abc").unwrap();
     h.drive();
     assert_eq!(h.status(&work).unwrap().publications, 1);
@@ -778,6 +782,10 @@ mod native {
         );
         assert_eq!(h.status(&work).unwrap().publications, 1);
         assert_eq!(finish(&mut scope, &mut h, &task), original);
+        let wait = c.prepare("work.wait").unwrap();
+        let Progress::Done(Err(legacy)) = c.execute(&mut h, &wait, Some(work.clone())).unwrap().1 else { panic!("legacy timeout fault") };
+        assert_eq!(legacy.reason, fipe::value::Reason::Host("TimedOut".into()));
+        assert_eq!(&c.source()[legacy.span.start..legacy.span.end], "work.wait");
         c.reset(&mut h).unwrap();
         assert!(matches!(scope.join(&mut h).unwrap(), Join::Done(_)));
     }
@@ -962,16 +970,17 @@ fn err_policy_rejects_ok_spoofed_nominal_schema_and_foreign_task_without_cancell
 
 #[test]
 fn bounded_round_robin_progress_and_pending_attempts_do_not_spin_or_step_owed_calls() {
+    fn run(global: bool) {
     let mut c = Context::default();
     let mut limits = Limits::default();
     limits.stops = 1; limits.attempts = 1; limits.observations = 1; limits.deliveries = 1;
-    let mut h = Host::with_limits(limits.clone()).unwrap();
+    let mut h = Host::with_limits(if global { limits.clone() } else { Limits::default() }).unwrap();
     h.grant_observe(true); h.grant_cancel(true);
     let (a, mut peer_a) = UnixStream::pair().unwrap();
     let (b, mut peer_b) = UnixStream::pair().unwrap();
     h.register_stream("a", a).unwrap(); h.register_stream("b", b).unwrap();
     h.grant_start("a", true).unwrap(); h.grant_start("b", true).unwrap();
-    let mut s = h.scope(limits).unwrap();
+    let mut s = h.scope(if global { Limits::default() } else { limits }).unwrap();
     let a = c.prepare("work.start_stream_read (work.stream \"a\")").unwrap();
     let b = c.prepare("work.start_stream_read (work.stream \"b\")").unwrap();
     let (a, pa) = s.execute(&mut c, &mut h, &a, None, OperationOptions::None).unwrap();
@@ -1005,6 +1014,9 @@ fn bounded_round_robin_progress_and_pending_attempts_do_not_spin_or_step_owed_ca
     assert!(matches!(finish(&mut s, &mut h, &waiting_a).end, TaskEnd::Cancelled { .. }));
     assert!(matches!(finish(&mut s, &mut h, &waiting_b).end, TaskEnd::Cancelled { .. }));
     assert_eq!(h.physical(), 0);
+    }
+    run(true);
+    run(false);
 }
 
 #[cfg(target_os = "linux")]
@@ -1029,4 +1041,25 @@ fn real_native_directory_error_remains_distinct_and_conservatively_consumes_view
     assert_eq!(h.accounting().unwrap().committed(Dimension::InputBytes), 0);
     assert_eq!(h.accounting().unwrap().reserved(Dimension::InputBytes), 0);
     assert_eq!(h.accounting().unwrap().live(Dimension::PhysicalJobs), 0);
+}
+
+#[test]
+fn exact_total_vm_fuel_succeeds_and_one_less_preserves_original_budget_fault() {
+    let mut c = Context::default();
+    let mut h = Host::with_limits(Limits::default()).unwrap();
+    let p = c.prepare("41 + 1").unwrap();
+    let mut measuring = h.scope(Limits::default()).unwrap();
+    let (task, _) = measuring.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+    let measured = finish(&mut measuring, &mut h, &task);
+    let full = measured.fuel_used;
+    assert!(full > 0);
+    assert_eq!(value(measured), Value::Int(42));
+    for allowance in [full, full - 1] {
+        let mut limits = Limits::default(); limits.fuel = allowance;
+        let mut scope = h.scope(limits).unwrap();
+        let (task, _) = scope.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+        let report = finish(&mut scope, &mut h, &task);
+        if allowance == full { assert_eq!(value(report), Value::Int(42)); }
+        else { assert!(matches!(report.end, TaskEnd::Fault { fault: Fault { reason: fipe::value::Reason::Budget, .. }, .. })); }
+    }
 }
