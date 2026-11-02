@@ -295,7 +295,12 @@ mod tests {
         for call in &calls {
             let crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(declaration),..}=&program.bodies[call.site.0].blocks[call.site.1].terminator else {panic!("actual original Host call")};
             assert_eq!(program.tables.borrow().declarations[*declaration].label,"echo");
-            let [ir::Type::Meaning {index,arguments}]=call.shape.parameters() else {panic!("one concrete parameter")};
+            let [ir::Type::Meaning {index,arguments}]=call.shape.parameters() else {
+                let body=&program.bodies[call.site.0];
+                let descriptor=shapes[call.site.0].as_ref().unwrap();
+                let root=roots.callables.iter().find(|root|matches!(root.value,Value::Function(value) if value.body==call.site.0)).unwrap();
+                panic!("one concrete parameter: actual={:?}, hidden={:?}, suffix={:?}, owner={:?}, context={:?}, callable={:?}",call.shape.parameters(),body.hidden,descriptor.parameters,descriptor.owner,root.meanings.as_ref().unwrap().0,descriptor.callable.0);
+            };
             assert!(arguments.is_empty());
             assert!(matches!(call.shape.result(),ir::Type::Meaning {index:result,arguments} if result==index && arguments.is_empty()));
             assert!(matches!(call.shape.witnesses(),[ir::Type::Meaning {index:witness,arguments}] if witness==index && arguments.is_empty()));
@@ -329,7 +334,10 @@ mod tests {
             let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|machine,program,mapping| {
                 shapes.resize_with(program.bodies.len(),||None);
                 for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
-                if checked {crate::vm::admission::install_shapes(machine,program,mapping,&compiled.shapes,&RunMeter::new(RunLimits::default()))?;}
+                if checked {
+                    crate::vm::admission::install_shapes(machine,program,mapping,&compiled.shapes,&RunMeter::new(RunLimits::default()))?;
+                    crate::vm::admission::install_meter(machine,Rc::new(RunMeter::new(RunLimits::default())));
+                }
                 Ok::<_,crate::admission::PrepareError>(())
             }).unwrap();
             let Outcome::Request(Request::Call {declaration,arguments,..})=outcome else {panic!("stored partial save request")};

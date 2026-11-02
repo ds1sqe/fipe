@@ -1638,7 +1638,9 @@ mod call_context_tests {
         let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let mut machine=super::super::Machine::new(None);
         let outcome=evaluate_prepared(&mut machine,&compiled.program,|machine,program,mapping| {
-            install_shapes(machine,program,mapping,&compiled.shapes,&RunMeter::new(RunLimits::default()))
+            install_shapes(machine,program,mapping,&compiled.shapes,&RunMeter::new(RunLimits::default()))?;
+            install_meter(machine,Rc::new(RunMeter::new(RunLimits::default())));
+            Ok::<_,crate::admission::PrepareError>(())
         }).unwrap();
         let Outcome::Request(Request::Call {arguments,..})=outcome else {panic!("real nested echo")};
         assert!(matches!(arguments.as_slice(),[Value::Tuple(parts)] if matches!(parts.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s")));
@@ -1659,12 +1661,11 @@ mod call_context_tests {
         // Mechanical alias stress uses the genuine body's two original IDs;
         // it does not alter the live frame or manufacture a source inference.
         let body=&program.bodies[frame.body];
-        assert!(body.hidden.is_empty());
         let Type::Parameter(a)=shape.captures.0[0] else {panic!("original capture binder")};
         let Type::Parameter(b)=body.locals[1].ty else {panic!("original argument binder")};
-        assert_ne!(a,b);assert_eq!(shape.parameters.len(),2);
+        assert_ne!(a,b);assert_eq!(body.hidden.len()+shape.parameters.len(),2);
         let mut aliases=Forest::default();
-        for parameter in &shape.parameters {
+        for parameter in body.hidden.iter().chain(&shape.parameters) {
             aliases.0.push(if *parameter==a {Type::Parameter(b)} else {assert_eq!(*parameter,b);Type::Meaning {index:integer,arguments:Vec::new()}});
         }
         let alias=call_context(&program,&machine.admission_shapes,site,&aliases.0,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
