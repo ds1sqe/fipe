@@ -1700,7 +1700,8 @@ mod tests {
         let (index, n, negative, injection) = settings;
         let _exit = Exit(census.clone());
         let mut c = Context::default();
-        let mut h = Host::with_limits(Limits::default()).map_err(|e|format!("bounded Host {e:?}"))?;
+        let mut h = Host::with_limits(Limits::default())
+            .map_err(|e| format!("bounded Host {e:?}"))?;
         h.register_data("shared", attachment)
             .map_err(|e| format!("registration {e:?}"))?;
         let source = if negative {
@@ -1814,8 +1815,27 @@ mod tests {
                 sum += i128::from(old);
             }
         }
-        let work=h.accounting().ok_or("missing bounded Work domain")?;
-        for dimension in [Dimension::Tasks,Dimension::PhysicalJobs,Dimension::Backings,Dimension::BackingBytes,Dimension::Views,Dimension::CopyBytes,Dimension::InputBytes,Dimension::OutputBytes,Dimension::HandoffBytes,Dimension::DeliveryBytes,Dimension::CopiedBytes,Dimension::InFlightBytes] {if work.used(dimension)!=0 {return Err(format!("data operation charged unrelated Work {dimension:?}"));}}
+        let work = h.accounting().ok_or("missing bounded Work domain")?;
+        for dimension in [
+            Dimension::Tasks,
+            Dimension::PhysicalJobs,
+            Dimension::Backings,
+            Dimension::BackingBytes,
+            Dimension::Views,
+            Dimension::CopyBytes,
+            Dimension::InputBytes,
+            Dimension::OutputBytes,
+            Dimension::HandoffBytes,
+            Dimension::DeliveryBytes,
+            Dimension::CopiedBytes,
+            Dimension::InFlightBytes,
+        ] {
+            if work.used(dimension) != 0 {
+                return Err(format!(
+                    "data operation charged unrelated Work {dimension:?}"
+                ));
+            }
+        }
         reports
             .send(Report::Done { calls: n, sum })
             .map_err(|_| "parent disconnected")?;
@@ -2610,16 +2630,58 @@ mod tests {
 
     #[test]
     fn ancillary_tables_and_payload_counts_admit_exact_zero_and_one_less() {
-        for cap in [0,3,4] {
-            let p=SharedRecord::new([0,7],DataLimits::default().bindings(cap).unwrap()).unwrap();let mut h=Host::default();
-            for index in 0..cap {h.register_data(&format!("r{index}"),p.attach(full()).unwrap().0).unwrap();}
-            assert_eq!(h.register_data("extra",p.attach(full()).unwrap().0),Err(DataError::Profile));
-            for observations in [false,true] {
-                let limits=if observations{DataLimits::default().observations(cap).unwrap()}else{DataLimits::default().schemas(cap).unwrap()};
-                let (p,_,mut c,mut h)=setup(limits);let mut held=vec![];
-                for _ in 0..cap {let schema=run(&mut c,&mut h,"data.schema (data.record \"r\")");held.push(h.data_schema(&schema).unwrap());if observations {c.reset(&mut h).unwrap();}}
-                let before=p.status().unwrap();let checked=c.prepare("data.schema (data.record \"r\")").unwrap();refusal(c.execute(&mut h,&checked,None).unwrap().1,"Profile");assert_eq!(p.status().unwrap(),before);assert_eq!(p.status().unwrap().accounting().live(Dimension::CopyBytes),(cap*size_of::<SchemaPayload>()) as u64);
-                c.reset(&mut h).unwrap();drop(held);assert_eq!(p.status().unwrap().accounting().live(Dimension::CopyBytes),0);
+        for cap in [0, 3, 4] {
+            let p = SharedRecord::new(
+                [0, 7],
+                DataLimits::default().bindings(cap).unwrap(),
+            )
+            .unwrap();
+            let mut h = Host::default();
+            for index in 0..cap {
+                h.register_data(
+                    &format!("r{index}"),
+                    p.attach(full()).unwrap().0,
+                )
+                .unwrap();
+            }
+            assert_eq!(
+                h.register_data("extra", p.attach(full()).unwrap().0),
+                Err(DataError::Profile)
+            );
+            for observations in [false, true] {
+                let limits = if observations {
+                    DataLimits::default().observations(cap).unwrap()
+                } else {
+                    DataLimits::default().schemas(cap).unwrap()
+                };
+                let (p, _, mut c, mut h) = setup(limits);
+                let mut held = vec![];
+                for _ in 0..cap {
+                    let schema =
+                        run(&mut c, &mut h, "data.schema (data.record \"r\")");
+                    held.push(h.data_schema(&schema).unwrap());
+                    if observations {
+                        c.reset(&mut h).unwrap();
+                    }
+                }
+                let before = p.status().unwrap();
+                let checked =
+                    c.prepare("data.schema (data.record \"r\")").unwrap();
+                refusal(
+                    c.execute(&mut h, &checked, None).unwrap().1,
+                    "Profile",
+                );
+                assert_eq!(p.status().unwrap(), before);
+                assert_eq!(
+                    p.status().unwrap().accounting().live(Dimension::CopyBytes),
+                    (cap * size_of::<SchemaPayload>()) as u64
+                );
+                c.reset(&mut h).unwrap();
+                drop(held);
+                assert_eq!(
+                    p.status().unwrap().accounting().live(Dimension::CopyBytes),
+                    0
+                );
             }
         }
     }
