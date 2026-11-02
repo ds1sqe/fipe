@@ -950,7 +950,7 @@ impl super::Machine {
         let Some(invocation)=invocation else {return Ok(())};
         let tables=program.tables.borrow();
         let actual=invocation.callable(&work,&tables)?;
-        specialize_meanings(body,shape,meanings,&actual.0[0],filled,&tables,&work)?;
+        specialize_meanings(body,shape,meanings,&actual.0[0],filled,&tables,body.hidden.len(),&work)?;
         Ok(())
     }
 }
@@ -962,6 +962,7 @@ fn specialize_meanings(
     actual:&Type,
     filled:usize,
     tables:&ir::Tables,
+    from:usize,
     work:&super::resource::Work,
 )->Result<(),crate::value::Reason> {
     use crate::value::Reason;
@@ -977,12 +978,14 @@ fn specialize_meanings(
         return Err(Reason::Host("checked callable shape mismatch".into()));
     }
     let mut projected=Forest::default();
-    work.edges(meanings.0.len())?;
-    for ty in &meanings.0 {
+    let parts=meanings.0.get(from..).ok_or_else(||Reason::Host("invalid witness specialization range".into()))?;
+    work.edges(parts.len())?;
+    for ty in parts {
         let mut copied=super::resource::materialize_borrowed(ty,&bindings,tables,work)?;
         projected.0.append(&mut copied.0);
     }
-    core::mem::swap(meanings,&mut projected);
+    while meanings.0.len()>from {drop(Forest(alloc::vec![meanings.0.pop().expect("specialized witness")]));}
+    meanings.0.append(&mut projected.0);
     Ok(())
 }
 
@@ -1051,7 +1054,7 @@ fn closure_meanings(
         meanings.0[result.meaning]=projected.0.pop().expect("protocol result");
     }
     if let Some(expected)=expected {
-        specialize_meanings(body,shape,&mut meanings,expected,closure.filled.len(),&tables,work)?;
+        specialize_meanings(body,shape,&mut meanings,expected,closure.filled.len(),&tables,0,work)?;
     }
     Ok(meanings)
  }
