@@ -52,7 +52,7 @@ pub parse: Options -> ParseLimits -> String -> Result<Table, ParseError> = optio
  else {
   bs = bytes text
   if (len bs) > limits.input_bytes { early InputLimit }
-  else if starts_with "\u{feff}" text { early Syntax }
+  else if starts_with "﻿" text { early Syntax }
   else {
    at: Natural -> Integer = i => nth i bs | { Just b => b, _ => -1 }
    append: U8 -> Vec<U8> -> PState -> Result<Vec<U8> * PState, PFailure> = b out s => {

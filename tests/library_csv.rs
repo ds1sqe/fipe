@@ -2,7 +2,7 @@ use fipe::{
     compile,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
-    library::{self, csv::SOURCES, Limits},
+    library::csv::SOURCES,
     session::Session,
     value::Value,
     vm::Machine,
