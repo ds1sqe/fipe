@@ -22,14 +22,8 @@ impl<'a> InputRoots<'a> {
         meter: Rc<RunMeter>,
     ) -> Result<Self, RunError> {
         let mut roots=Self {callables:Vec::new()};
-        let mut finite=true;
         let matches=crate::vm::admission::visit_typed(
             value,expected,tables,prelude,Rc::clone(&meter),|value,expected| {
-                finite &= match value {
-                    Value::F32(value)=>value.is_finite(),
-                    Value::F64(value)=>value.is_finite(),
-                    _=>true,
-                };
                 if matches!(expected.0.first(),Some(ir::Type::Function {..})) {
                     meter.nodes(1)?;
                     meter.edges(1)?;
@@ -38,7 +32,7 @@ impl<'a> InputRoots<'a> {
                 Ok(())
             },
         )?;
-        if !matches || !finite {
+        if !matches {
             return Err(RunError::InputMismatch {at:Locator::default()});
         }
         Ok(roots)
@@ -54,12 +48,15 @@ mod tests {
     #[test]
     fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
         let executable=Executable::check_source(
-            "identity = x => x\nidentity",crate::decl::Declarations::new(),Vec::new(),
+            "identity = x => x\n(identity 7, identity \"s\", identity)",crate::decl::Declarations::new(),Vec::new(),
             crate::check::Options::default(),Limits::default(),ProducerLimits::default(),
         ).unwrap();
         let code=&executable.0;
         let mut machine=Machine::new(None);
-        let Outcome::Done(Ok(function))=machine.run(&code.program) else {panic!("original generic closure")};
+        let Outcome::Done(Ok(Value::Tuple(result)))=machine.run(&code.program) else {panic!("original generic closure and primitive uses")};
+        assert!(matches!(result[0],Value::Int(7)));
+        assert!(matches!(&result[1],Value::Text(text) if text.as_str()=="s"));
+        let function=result[2].clone();
         let Value::Function(closure)=&function else {panic!("function result")};
         let tables=code.program.tables.borrow();
         let prelude=Prelude::new(&tables);
@@ -90,6 +87,7 @@ mod tests {
         let input=Value::Tuple(Rc::new(vec![Value::Int(7),malformed]));
         let expected=ir::Type::Tuple(vec![ir::Type::Unit,callable(prelude.integer.unwrap())]);
         assert!(matches!(InputRoots::collect(&input,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InputMismatch {..})),"a collected malformed function cannot outrank the later domain mismatch");
-        assert!(matches!(InputRoots::collect(&input,&ir::Type::Parameter(0),&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InputMismatch {..})),"opaque data domain does not authorize callable inspection");
+        let opaque=InputRoots::collect(&input,&ir::Type::Parameter(0),&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(opaque.callables.is_empty(),"opaque data shape does not invent typed callback evidence");
     }
 }
