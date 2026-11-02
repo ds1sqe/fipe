@@ -6,6 +6,39 @@ use crate::{
 };
 use alloc::rc::Rc;
 
+/// Stream the original With value's type, instantiated in its still-live owner.
+/// This is provenance projection, not graph, membership or transport admission.
+pub(crate) fn visit_environment<'a>(
+    machine: &'a super::Machine,
+    program: &crate::mir::Program,
+    meter: Rc<RunMeter>,
+    mut visit: impl FnMut(usize,&'a crate::value::Value,Forest)->Result<(),crate::admission::RunError>,
+) -> Result<(),crate::admission::RunError> {
+    use crate::admission::{Locator,RunError};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    for entry in &machine.environment {
+        meter.nodes(1)?;
+        let (frame_index,body_index,node_index)=entry.origin.ok_or(RunError::InvalidReference {at:Locator::default()})?;
+        let at=Locator {body:Some(body_index),node:Some(node_index),..Locator::default()};
+        let invalid=||RunError::InvalidReference {at};
+        let Some(super::Frame::Body(frame))=machine.frames.get(frame_index) else {return Err(invalid())};
+        if frame.body!=body_index {return Err(invalid());}
+        let body=program.bodies.get(body_index).ok_or_else(invalid)?;
+        if body.hidden.len()!=frame.meanings.len() {return Err(invalid());}
+        let tables=program.tables.borrow();
+        let node=tables.nodes.get(node_index).ok_or_else(invalid)?;
+        let crate::ir::Kind::With {key,value,..}=&node.kind else {return Err(invalid())};
+        if *key!=entry.key || tables.keys.get(*key).is_none() {return Err(invalid());}
+        let original=&tables.nodes.get(*value).ok_or_else(invalid)?.ty;
+        let projected=super::resource::materialize(original,&body.hidden,&frame.meanings,&tables,&work,&mut Ok)
+            .map_err(|_|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))?;
+        drop(tables);
+        meter.edges(1)?;
+        visit(entry.key,&entry.value,projected)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn types_equal(a: &Type, b: &Type, meter: &Rc<RunMeter>) -> Result<bool, RunBound> {
     super::resource::equal_current(a, b, &super::resource::Work::bounded(Rc::clone(meter)))
         .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))

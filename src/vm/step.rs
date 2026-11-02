@@ -143,11 +143,20 @@ impl Machine {
             }
             Statement::Push { key, value } => {
                 let value = self.operand(program, *value)?;
-                self.environment.push((*key, value));
+                let work=self.resource_work().independent();
+                let checked=work.is_bounded();
+                if let Err(reason)=work.allocation(1,if checked {5} else {1},if checked {4} else {1}) {
+                    crate::value::resource::Values::drain(value);
+                    return Err(reason);
+                }
+                let origin=if checked {
+                    Some((self.frames.len()-1,self.top().body,node))
+                } else {None};
+                self.environment.push(super::EnvironmentEntry {key:*key,value,origin});
             }
             Statement::Pop => {
-                if let Some((_, value)) = self.environment.pop() {
-                    crate::value::resource::Values::drain(value);
+                if let Some(entry) = self.environment.pop() {
+                    crate::value::resource::Values::drain(entry.value);
                 }
             }
             Statement::Line(value) => {

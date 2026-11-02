@@ -157,6 +157,14 @@ enum Stage {
     Main,
 }
 
+#[derive(Debug)]
+struct EnvironmentEntry {
+    key: usize,
+    value: Value,
+    /// Original live frame index, body and With node; absent in legacy mode.
+    origin: Option<(usize,usize,usize)>,
+}
+
 /// The machine of one session.
 #[derive(Debug)]
 pub struct Machine {
@@ -179,7 +187,7 @@ pub struct Machine {
     /// The host call an owed reply answers.
     waiting: Option<Owed>,
     /// The `with` keys and values open, outermost first.
-    environment: Vec<(usize, Value)>,
+    environment: Vec<EnvironmentEntry>,
     /// Every program run so far, joined: the bodies frames and function
     /// values index.
     program: Option<Rc<mir::Program>>,
@@ -283,8 +291,8 @@ impl Machine {
         self.globals[definition] = Some(value);
     }
     fn clear_environment(&mut self) {
-        for (_, value) in self.environment.drain(..) {
-            crate::value::resource::Values::drain(value);
+        for entry in self.environment.drain(..) {
+            crate::value::resource::Values::drain(entry.value);
         }
     }
     fn clear_lines(&mut self) {
@@ -764,7 +772,7 @@ impl Machine {
         Ok(Flow::Request(Request::Call {
             declaration,
             arguments:core::mem::take(&mut arguments.0),
-            environment: self.environment.clone(),
+            environment: self.environment.iter().map(|entry|(entry.key,entry.value.clone())).collect(),
         }))
     }
 
@@ -946,7 +954,7 @@ mod machine_owner_tests {
                 match owner {
                     0 => { machine.globals.push(Some(value)); machine.store_global(0, Value::Unit); }
                     1 => { machine.globals.push(Some(value)); machine.truncate_globals(0); }
-                    2 => { machine.environment.push((0,value)); machine.clear_environment(); }
+                    2 => { machine.environment.push(EnvironmentEntry {key:0,value,origin:None}); machine.clear_environment(); }
                     3 => { machine.stops.push_back(Stop::After(0,value)); machine.clear_stops(); }
                     4 => {
                         machine.stops.push_back(Stop::Request(Request::Call { declaration:0, arguments:alloc::vec![value.clone()], environment:alloc::vec![(0,value)] }));
@@ -956,7 +964,7 @@ mod machine_owner_tests {
                     6 => { machine.input = Some(Input::Owed {value,line:0}); machine.clear_input(); }
                     7 => {
                         machine.globals.push(Some(value.clone()));
-                        machine.environment.push((0,value.clone()));
+                        machine.environment.push(EnvironmentEntry {key:0,value:value.clone(),origin:None});
                         machine.stops.push_back(Stop::Done(Ok(value.clone())));
                         machine.lines.push((0,value.clone()));
                         machine.input = Some(Input::Owed {value,line:0});

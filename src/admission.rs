@@ -9,7 +9,7 @@ pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits};
 pub(crate) use limits::RunMeter;
 pub use limits::{Charges, ProducerLimits, ProfileLimits, RunBound, RunLimits};
-pub(crate) use runtime::PrepareError;
+pub(crate) use runtime::{PrepareError,RunError,Locator};
 
 use crate::{
     ast, ir,
