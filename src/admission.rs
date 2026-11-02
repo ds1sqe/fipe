@@ -2,10 +2,10 @@
 
 mod interface;
 mod limits;
-pub use limits::{Charges, ProducerLimits, ProfileLimits, RunBound, RunLimits};
-pub(crate) use limits::RunMeter;
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits};
+pub(crate) use limits::RunMeter;
+pub use limits::{Charges, ProducerLimits, ProfileLimits, RunBound, RunLimits};
 
 use crate::{
     ast, ir,

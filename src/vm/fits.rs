@@ -134,9 +134,7 @@ struct Fit<'a> {
 impl Fit<'_> {
     fn data_only(&self, value: &Value) -> Result<bool, crate::value::Reason> {
         if matches!(self.mode, Mode::Ordinary) {
-            crate::value::resource::logical_data_only(value, &mut |units| {
-                self.scan.pay(units)
-            })
+            super::resource::logical_data_only(value, self.scan)
         } else {
             super::resource::data_only(value, self.scan)
         }

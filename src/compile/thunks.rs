@@ -106,7 +106,8 @@ impl Builder<'_, '_> {
             .collect();
         let (target, callee_capture) = match target {
             Target::Value(operand) => {
-                capture_sources.push(super::admission::CaptureSource::Node(site.callee));
+                capture_sources
+                    .push(super::admission::CaptureSource::Node(site.callee));
                 captures.push(operand);
                 (None, Some(captures.len() - 1))
             }

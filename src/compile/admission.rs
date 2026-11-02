@@ -1,8 +1,8 @@
 //! Private creation-site metadata, produced alongside the original compiler MIR.
 use super::{builder::Builder, Lowering};
+use crate::admission::{RunBound, RunMeter};
 use crate::{ir, mir, value::resource::Forest};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
-use crate::admission::{RunBound, RunMeter};
 
 pub(super) enum CaptureSource {
     Slot(usize),
@@ -28,7 +28,10 @@ pub(crate) struct BodyShape {
 }
 
 impl BodyShape {
-    pub(super) fn capture(builder: &Builder<'_, '_>, meter: &Rc<RunMeter>) -> Result<Self, RunBound> {
+    pub(super) fn capture(
+        builder: &Builder<'_, '_>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Self, RunBound> {
         meter.nodes(1)?;
         meter.edges(builder.captures)?;
         meter.edges(builder.hidden.len())?;
@@ -36,29 +39,43 @@ impl BodyShape {
         if builder.capture_sources.is_empty() {
             for slot in &builder.captured {
                 let mut copied = crate::vm::admission::copy_type(
-                    &builder.tables().slots[*slot].ty, Rc::clone(meter),
+                    &builder.tables().slots[*slot].ty,
+                    Rc::clone(meter),
                 )?;
                 captures.0.append(&mut copied.0);
             }
         } else {
             for source in &builder.capture_sources {
                 let ty = match source {
-                    CaptureSource::Slot(slot) => &builder.tables().slots[*slot].ty,
-                    CaptureSource::Node(node) => &builder.tables().nodes[*node].ty,
+                    CaptureSource::Slot(slot) => {
+                        &builder.tables().slots[*slot].ty
+                    }
+                    CaptureSource::Node(node) => {
+                        &builder.tables().nodes[*node].ty
+                    }
                 };
-                let mut copied = crate::vm::admission::copy_type(ty, Rc::clone(meter))?;
+                let mut copied =
+                    crate::vm::admission::copy_type(ty, Rc::clone(meter))?;
                 captures.0.append(&mut copied.0);
             }
         }
         assert_eq!(builder.captures, captures.0.len());
-        let mut callable = crate::vm::admission::copy_type(&builder.locals[0].ty, Rc::clone(meter))?;
+        let mut callable = crate::vm::admission::copy_type(
+            &builder.locals[0].ty,
+            Rc::clone(meter),
+        )?;
         for parameter in builder.locals[1..=builder.arity].iter().rev() {
             meter.nodes(1)?;
             meter.edges(2)?;
-            let mut copied = crate::vm::admission::copy_type(&parameter.ty, Rc::clone(meter))?;
+            let mut copied = crate::vm::admission::copy_type(
+                &parameter.ty,
+                Rc::clone(meter),
+            )?;
             let result = callable.0.pop().expect("one callable result");
             callable.0.push(ir::Type::Function {
-                parameter: Box::new(copied.0.pop().expect("one callable parameter")),
+                parameter: Box::new(
+                    copied.0.pop().expect("one callable parameter"),
+                ),
                 result: Box::new(result),
             });
         }
@@ -70,12 +87,21 @@ impl BodyShape {
         })
     }
 
-    fn complete(&mut self, body: &mir::Body, context: Option<&mir::ReceiverContext>) {
+    fn complete(
+        &mut self,
+        body: &mir::Body,
+        context: Option<&mir::ReceiverContext>,
+    ) {
         for block in &body.blocks {
             for statement in &block.statements {
-                if let mir::Statement::Assign(_, mir::Rvalue::Repeat {
-                    length: mir::Length::Hidden(position), ..
-                }) = statement {
+                if let mir::Statement::Assign(
+                    _,
+                    mir::Rvalue::Repeat {
+                        length: mir::Length::Hidden(position),
+                        ..
+                    },
+                ) = statement
+                {
                     self.roles[*position].length = true;
                 }
             }
@@ -95,7 +121,10 @@ pub(crate) struct Compiled {
 }
 
 /// Called only inside the source-owning admission producer, before Unit escapes.
-pub(crate) fn compile(unit: &ir::Unit, meter: Rc<RunMeter>) -> Result<Compiled, RunBound> {
+pub(crate) fn compile(
+    unit: &ir::Unit,
+    meter: Rc<RunMeter>,
+) -> Result<Compiled, RunBound> {
     let tables = unit.tables();
     let mut lowering = Lowering::new(&tables, super::stored(&tables));
     lowering.admission_shapes = Some(Vec::new());
@@ -105,13 +134,21 @@ pub(crate) fn compile(unit: &ir::Unit, meter: Rc<RunMeter>) -> Result<Compiled, 
         .map(|module| (module, lowering.lines(&tables.modules[module].lines)))
         .collect();
     let program = lowering.program(unit, inits, main);
-    if let Some(bound) = lowering.admission_error { return Err(bound); }
-    let mut shapes: Vec<_> = lowering.admission_shapes.take()
+    if let Some(bound) = lowering.admission_error {
+        return Err(bound);
+    }
+    let mut shapes: Vec<_> = lowering
+        .admission_shapes
+        .take()
         .expect("checked lowering records shapes")
-        .into_iter().map(|shape| shape.expect("every reserved body completed"))
+        .into_iter()
+        .map(|shape| shape.expect("every reserved body completed"))
         .collect();
     for (index, shape) in shapes.iter_mut().enumerate() {
-        shape.complete(&program.bodies[index], program.receiver_contexts[index].as_ref());
+        shape.complete(
+            &program.bodies[index],
+            program.receiver_contexts[index].as_ref(),
+        );
     }
     Ok(Compiled { program, shapes })
 }

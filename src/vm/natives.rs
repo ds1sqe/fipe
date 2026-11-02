@@ -140,7 +140,43 @@ pub struct Natives {
     pub(super) members: Members,
 }
 
+#[derive(Debug)]
+pub(super) enum CheckedNativeError {
+    InvalidReference(usize),
+    Unknown(usize),
+    Work(Reason),
+}
+
 impl Natives {
+    /// Construct only the reached intrinsic subset after source correspondence.
+    /// Unused declarations are deliberately left uninstalled; runtime uses this
+    /// exact table rather than subsequently invoking the legacy eager constructor.
+    pub(super) fn checked(
+        tables: &ir::Tables,
+        used: &[usize],
+        work: &super::resource::Work,
+    ) -> Result<Self, CheckedNativeError> {
+        work.nodes(tables.declarations.len()).map_err(CheckedNativeError::Work)?;
+        work.edges(tables.declarations.len()).map_err(CheckedNativeError::Work)?;
+        let mut table = alloc::vec![None; tables.declarations.len()];
+        for &index in used {
+            work.pay(1).map_err(CheckedNativeError::Work)?;
+            let declaration = tables.declarations.get(index)
+                .filter(|declaration| Some(declaration.namespace) == tables.prelude_namespace)
+                .ok_or(CheckedNativeError::InvalidReference(index))?;
+            let mut ty = &declaration.ty;
+            while let ir::Type::Function { result, .. } = ty {
+                work.nodes(1).map_err(CheckedNativeError::Work)?;
+                ty = result;
+            }
+            let kind = checked_of_type(ty, tables).ok_or(CheckedNativeError::InvalidReference(index))?;
+            work.pay(u64::try_from(declaration.label.len()).unwrap_or(u64::MAX)).map_err(CheckedNativeError::Work)?;
+            table[index] = Some(by_label(&declaration.label, kind).ok_or(CheckedNativeError::Unknown(index))?);
+        }
+        work.pay(u64::try_from(tables.dispatch.len()).unwrap_or(u64::MAX).saturating_mul(8)).map_err(CheckedNativeError::Work)?;
+        Ok(Self { table, members: members(tables) })
+    }
+
     /// The natives for every declaration of the prelude's namespace.
     ///
     /// # Panics
@@ -156,25 +192,7 @@ impl Natives {
                     .then(|| choose(declaration, tables))
             })
             .collect();
-        let member = |label: &str| {
-            tables
-                .dispatch
-                .iter()
-                .position(|member| member.label == label)
-        };
-        Self {
-            table,
-            members: Members {
-                eq: member("eq"),
-                cmp: member("cmp"),
-                show: member("show"),
-                default: member("default"),
-                add: member("add"),
-                zero: member("zero"),
-                len: member("len"),
-                read: member("read"),
-            },
-        }
+        Self { table, members: members(tables) }
     }
 
     /// Whether every prelude declaration has a native.
@@ -211,6 +229,15 @@ impl Natives {
     }
 }
 
+fn members(tables: &ir::Tables) -> Members {
+    let member = |label: &str| tables.dispatch.iter().position(|member| member.label == label);
+    Members {
+        eq: member("eq"), cmp: member("cmp"), show: member("show"),
+        default: member("default"), add: member("add"), zero: member("zero"),
+        len: member("len"), read: member("read"),
+    }
+}
+
 /// The meaning of the last result of a declared type, by label.
 fn result_of(ty: &ir::Type, tables: &ir::Tables) -> Of {
     let mut ty = ty;
@@ -221,25 +248,27 @@ fn result_of(ty: &ir::Type, tables: &ir::Tables) -> Of {
 }
 
 pub(super) fn of_type(ty: &ir::Type, tables: &ir::Tables) -> Of {
+    checked_of_type(ty, tables).expect("a checked native result type")
+}
+fn checked_of_type(ty: &ir::Type, tables: &ir::Tables) -> Option<Of> {
     let ir::Type::Meaning { index, arguments } = ty else {
-        return Of::Other;
+        return Some(Of::Other);
     };
-    match tables.meanings[*index].label.as_str() {
+    let label = tables.meanings.get(*index)?.label.as_str();
+    Some(match label {
         "Integer" => Of::Integer,
         "F32" => Of::F32,
         "F64" => Of::F64,
         "String" => Of::Text,
         "Maybe" => Of::Maybe,
         "Result" => Of::Result,
-        "Vec" | "Deque"
-            if matches!(arguments.as_slice(), [ir::Type::Meaning { index, .. }]
-                if tables.meanings[*index].label == "U8") =>
-        {
-            Of::Bytes
+        "Vec" | "Deque" => {
+            if let [ir::Type::Meaning { index, .. }] = arguments.as_slice() {
+                if tables.meanings.get(*index)?.label == "U8" { Of::Bytes } else { Of::Seq }
+            } else { Of::Seq }
         }
-        "Vec" | "Deque" => Of::Seq,
         _ => Of::Other,
-    }
+    })
 }
 
 /// The native of a prelude declaration.
@@ -326,4 +355,28 @@ fn by_label(label: &str, of: Of) -> Option<Native> {
         "replace" => Native::Replace,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod checked_table_tests {
+    use super::*;
+    use crate::admission::{RunLimits, RunMeter};
+    use alloc::rc::Rc;
+
+    #[test]
+    fn checked_table_uses_actual_selected_subset_and_refuses_unknown() {
+        let source = "pub type Integer\npub add: Integer -> Integer -> Integer\npub unknown: () -> Integer\n";
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.prelude = crate::decl::Namespace::parse("prelude", source).unwrap();
+        let module = crate::parse::parse(crate::lex::lex("(add 1 2, unknown ())")).unwrap();
+        let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
+        let tables = unit.tables();
+        let add = tables.declarations.iter().position(|declaration| declaration.label == "add").unwrap();
+        let unknown = tables.declarations.iter().position(|declaration| declaration.label == "unknown").unwrap();
+        let work = super::super::resource::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));
+        let natives = Natives::checked(&tables, &[add], &work).ok().unwrap();
+        assert_eq!(natives.get(add), Some(Native::Add));
+        assert_eq!(natives.get(unknown), None);
+        assert!(matches!(Natives::checked(&tables, &[unknown], &work), Err(CheckedNativeError::Unknown(index)) if index == unknown));
+    }
 }

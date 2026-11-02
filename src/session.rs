@@ -352,6 +352,18 @@ impl Session {
             .collect()
     }
 
+    /// Private access for the source-owning checked boundary. A public Report or
+    /// checked diagnostic view must never expose this session's indexed alias.
+    pub(crate) fn admission_tables(&self) -> Option<core::cell::Ref<'_, crate::ir::Tables>> {
+        self.index.as_ref().map(crate::check::lower::Index::tables)
+    }
+
+    pub(crate) fn admission_files(&self) -> &[(String, Module)] { &self.files }
+
+    pub(crate) fn admission_waiting(&self) -> bool {
+        self.pending.as_ref().is_some_and(|pending| pending.waiting.is_some())
+    }
+
     /// The accepted lines, each followed by a blank line: the text
     /// before a new line's [`Report::offset`].
     #[must_use]

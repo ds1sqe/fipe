@@ -524,19 +524,23 @@ fn children<'a>(
         | Type::All(arguments)
         | Type::Sum(arguments) => {
             work.pay(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
+            work.edges(arguments.len())?;
             nodes.extend(arguments);
         }
         Type::Array { element, length } => {
+            work.edges(2)?;
             work.pay(2)?;
             nodes.push(element);
             nodes.push(length);
         }
         Type::Function { parameter, result } => {
+            work.edges(2)?;
             work.pay(2)?;
             nodes.push(parameter);
             nodes.push(result);
         }
         Type::Not(inner) => {
+            work.edges(1)?;
             work.pay(1)?;
             nodes.push(inner);
         }
@@ -1101,7 +1105,29 @@ fn nominals(
 /// Hidden references are forbidden in data-only admission. Shared immutable DAG
 /// allocations are visited once, including captures and partial applications.
 pub(super) fn data_only(value: &Value, work: &Work) -> Result<bool, Reason> {
-    crate::value::resource::data_only(value, &mut |units| work.pay(units))
+    scan_data_only(value, work, false)
+}
+pub(super) fn logical_data_only(value: &Value, work: &Work) -> Result<bool, Reason> {
+    scan_data_only(value, work, true)
+}
+fn scan_data_only(value: &Value, work: &Work, logical: bool) -> Result<bool, Reason> {
+    if work.is_bounded() {
+        return crate::value::resource::bounded_data_only(value, &mut |kind, amount| {
+            use crate::value::resource::DataCharge;
+            let count = usize::try_from(amount).map_err(|_| Reason::Budget)?;
+            match kind {
+                DataCharge::Visit | DataCharge::Allocation => work.nodes(count)?,
+                DataCharge::Edges | DataCharge::PackedEdge => work.edges(count)?,
+                DataCharge::Search => {},
+            }
+            work.pay(amount)
+        }, logical);
+    }
+    if logical {
+        crate::value::resource::logical_data_only(value, &mut |units| work.pay(units))
+    } else {
+        crate::value::resource::data_only(value, &mut |units| work.pay(units))
+    }
 }
 
 pub(super) fn allocation(value: &Value) -> Option<(u8, usize)> {
@@ -1120,8 +1146,10 @@ fn equal(
     work: &Work,
     nominal: &mut impl FnMut(usize, usize) -> bool,
 ) -> Result<bool, Reason> {
+    work.edges(1)?;
     let mut nodes = vec![(a, b)];
     while let Some((a, b)) = nodes.pop() {
+        work.nodes(1)?;
         work.pay(1)?;
         match (a, b) {
             (
@@ -1138,6 +1166,7 @@ fn equal(
                     return Ok(false);
                 }
                 work.pay(u64::try_from(a.len()).unwrap_or(u64::MAX))?;
+                work.edges(a.len())?;
                 nodes.extend(a.iter().zip(b));
             }
             (Type::Tuple(a), Type::Tuple(b))
@@ -1148,6 +1177,7 @@ fn equal(
                     return Ok(false);
                 }
                 work.pay(u64::try_from(a.len()).unwrap_or(u64::MAX))?;
+                work.edges(a.len())?;
                 nodes.extend(a.iter().zip(b));
             }
             (
@@ -1170,10 +1200,11 @@ fn equal(
                     result: m,
                 },
             ) => {
+                work.edges(2)?;
                 nodes.push((a, b));
                 nodes.push((n, m));
             }
-            (Type::Not(a), Type::Not(b)) => nodes.push((a, b)),
+            (Type::Not(a), Type::Not(b)) => { work.edges(1)?; nodes.push((a, b)); },
             (Type::Unit, Type::Unit) => {}
             (Type::Parameter(a), Type::Parameter(b))
             | (Type::Session(a), Type::Session(b))
@@ -1508,8 +1539,10 @@ fn matches<'a>(
     bindings: &mut Vec<(usize, &'a Type)>,
     work: &Work,
 ) -> Result<bool, Reason> {
+    work.edges(1)?;
     let mut nodes = vec![(pattern, actual)];
     while let Some((pattern, actual)) = nodes.pop() {
+        work.nodes(1)?;
         work.pay(1)?;
         match (pattern, actual) {
             (Type::Parameter(parameter), actual) => {
@@ -1527,6 +1560,8 @@ fn matches<'a>(
                     }
                 } else {
                     work.pay(1)?;
+                    work.nodes(1)?;
+                    work.edges(1)?;
                     bindings.push((*parameter, actual));
                 }
             }
@@ -1544,6 +1579,7 @@ fn matches<'a>(
                     return Ok(false);
                 }
                 work.pay(u64::try_from(x.len()).unwrap_or(u64::MAX))?;
+                work.edges(x.len())?;
                 nodes.extend(x.iter().zip(y));
             }
             (Type::Tuple(x), Type::Tuple(y))
@@ -1554,6 +1590,7 @@ fn matches<'a>(
                     return Ok(false);
                 }
                 work.pay(u64::try_from(x.len()).unwrap_or(u64::MAX))?;
+                work.edges(x.len())?;
                 nodes.extend(x.iter().zip(y));
             }
             (
@@ -1576,10 +1613,11 @@ fn matches<'a>(
                     result: m,
                 },
             ) => {
+                work.edges(2)?;
                 nodes.push((a, b));
                 nodes.push((n, m));
             }
-            (Type::Not(a), Type::Not(b)) => nodes.push((a, b)),
+            (Type::Not(a), Type::Not(b)) => { work.edges(1)?; nodes.push((a, b)); },
             (Type::Unit, Type::Unit) => {}
             (Type::Number(a), Type::Number(b)) => {
                 work.pay(
@@ -1605,6 +1643,7 @@ pub(super) fn select(
     argument: Option<&Type>,
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
+    if let Some(meter) = &work.admission { meter.members(1).map_err(|_| Reason::Budget)?; }
     let mut found = None;
     let rows = tables.dispatch.get(member).ok_or_else(|| Reason::Host("invalid dispatch reference".into()))?;
     for (index, row) in rows.rows.iter().enumerate() {
@@ -1625,6 +1664,7 @@ pub(super) fn select(
         });
         for (parameter, ty) in bindings {
             let mut copied = materialize(ty, &[], &[], tables, work, &mut Ok)?;
+            work.edges(1)?;
             selected
                 .0
                 .bindings
@@ -3132,6 +3172,7 @@ pub(super) fn copy_predicate(
 ) -> Result<crate::value::resource::Predicates, Reason> {
     use crate::value::resource::Predicates;
     work.pay(1)?;
+    work.edges(1)?;
     let mut jobs = vec![PredicateCopy::Read(predicate)];
     let mut first = true;
     let mut done = Predicates::default();
@@ -3141,7 +3182,9 @@ pub(super) fn copy_predicate(
         }
         first = false;
         match job {
-            PredicateCopy::Read(predicate) => match predicate {
+            PredicateCopy::Read(predicate) => {
+                work.nodes(1)?;
+                match predicate {
                 ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
                     work.pay(u64::try_from(parts.len()).unwrap_or(u64::MAX))?;
                     let shape = if matches!(predicate, ir::Predicate::All(_)) {
@@ -3149,10 +3192,12 @@ pub(super) fn copy_predicate(
                     } else {
                         PredicateShape::Any
                     };
+                    work.edges(parts.len().checked_add(1).ok_or(Reason::Budget)?)?;
                     jobs.push(PredicateCopy::Finish(shape, parts.len()));
                     jobs.extend(parts.iter().rev().map(PredicateCopy::Read));
                 }
                 ir::Predicate::Function { parameter, result } => {
+                    work.edges(3)?;
                     work.pay(2)?;
                     jobs.push(PredicateCopy::Finish(
                         PredicateShape::Function,
@@ -3163,6 +3208,7 @@ pub(super) fn copy_predicate(
                 }
                 ir::Predicate::Not(inner) => {
                     work.pay(1)?;
+                    work.edges(2)?;
                     jobs.push(PredicateCopy::Finish(PredicateShape::Not, 1));
                     jobs.push(PredicateCopy::Read(inner));
                 }
@@ -3193,6 +3239,7 @@ pub(super) fn copy_predicate(
                         index: *index,
                         meanings: core::mem::take(&mut copied.0),
                     });
+                }
                 }
             },
             PredicateCopy::Finish(shape, count) => {

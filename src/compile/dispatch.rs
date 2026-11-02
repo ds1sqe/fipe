@@ -128,8 +128,21 @@ pub fn select_by_head(
     member: usize,
     meaning: usize,
 ) -> Option<Selected> {
+    select_by_head_with_work(tables, member, meaning, &mut || {
+        Ok::<_, core::convert::Infallible>(())
+    }).unwrap_or_else(|never| match never {})
+}
+
+/// The same tag selector with a reservation before each candidate inspection.
+pub(crate) fn select_by_head_with_work<E>(
+    tables: &ir::Tables,
+    member: usize,
+    meaning: usize,
+    work: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Option<Selected>, E> {
     let mut found = None;
     for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
+        work()?;
         let head = match &row.receiver {
             Type::Meaning { index, .. } => *index,
             _ => continue,
@@ -142,11 +155,11 @@ pub fn select_by_head(
             bindings: Vec::new(),
         };
         if matches!(row.target, ir::Implementation::Field(_)) {
-            return Some(selected);
+            return Ok(Some(selected));
         }
         found.get_or_insert(selected);
     }
-    found
+    Ok(found)
 }
 
 /// Whether a type names no parameter and no unfixed session meaning,

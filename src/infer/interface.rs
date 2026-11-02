@@ -414,10 +414,13 @@ fn check_mode(
                 ..
             }) = entry
             {
-                let owner =
-                    super::lower::named(module, *target).ok_or_else(|| {
-                        invalid(module_index, module.types[target.0].span)
-                    })?;
+                let owner = match super::lower::named(module, *target) {
+                    Some(owner) => owner,
+                    // Original array implementations have no nominal owner word;
+                    // original_supplied obtains their actual target from the impl.
+                    None if capture_intrinsics && home == Origin::Prelude => String::new(),
+                    None => return Err(invalid(module_index, module.types[target.0].span)),
+                };
                 for member in members {
                     let ast::ImplMember::Named {
                         name,

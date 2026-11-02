@@ -409,13 +409,19 @@ impl<'l, 'a> Builder<'l, 'a> {
     /// block head; pushed as a new body or into a reserved index.
     pub(super) fn finish(self, reserved: Option<usize>) -> usize {
         let shape = if self.lowering.admission_error.is_none() {
-            self.lowering.admission_meter.as_ref().map(|meter| {
-                super::admission::BodyShape::capture(&self, meter)
-            })
-        } else { None };
+            self.lowering
+                .admission_meter
+                .as_ref()
+                .map(|meter| super::admission::BodyShape::capture(&self, meter))
+        } else {
+            None
+        };
         let shape = match shape {
             Some(Ok(shape)) => Some(shape),
-            Some(Err(bound)) => { self.lowering.admission_error = Some(bound); None }
+            Some(Err(bound)) => {
+                self.lowering.admission_error = Some(bound);
+                None
+            }
             None => None,
         };
         let Self {

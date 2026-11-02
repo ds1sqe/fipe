@@ -443,15 +443,48 @@ pub(crate) fn logical_data_only<E>(
     scan_data(value, pay, true)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DataCharge {
+    Visit,
+    Allocation,
+    Edges,
+    Search,
+    PackedEdge,
+}
+
 fn scan_data<E>(
     value: &Value,
     pay: &mut impl FnMut(u64) -> Result<(), E>,
     logical: bool,
 ) -> Result<bool, E> {
+    scan_data_mode(value, &mut |kind, amount| match kind {
+        DataCharge::Visit | DataCharge::Edges => pay(amount),
+        DataCharge::Allocation | DataCharge::Search | DataCharge::PackedEdge => Ok(()),
+    }, logical, false)
+}
+
+/// The same structural scan with explicit accounting before visited/queue growth.
+/// Bounded visits use scalar allocation keys and paid comparisons, never Value Eq.
+pub(crate) fn bounded_data_only<E>(
+    value: &Value,
+    charge: &mut impl FnMut(DataCharge, u64) -> Result<(), E>,
+    logical: bool,
+) -> Result<bool, E> {
+    scan_data_mode(value, charge, logical, true)
+}
+
+fn scan_data_mode<E>(
+    value: &Value,
+    charge: &mut impl FnMut(DataCharge, u64) -> Result<(), E>,
+    logical: bool,
+    bounded: bool,
+) -> Result<bool, E> {
+    if bounded { charge(DataCharge::Edges, 1)?; }
     let mut pending = alloc::vec![value];
     let mut seen = alloc::collections::BTreeSet::new();
+    let mut bounded_seen = Vec::new();
     while let Some(value) = pending.pop() {
-        pay(1)?;
+        charge(DataCharge::Visit, 1)?;
         if matches!(value, Value::Resource(_)) {
             return Ok(false);
         }
@@ -463,24 +496,33 @@ fn scan_data<E>(
             Value::Function(x) => Some((4, Rc::as_ptr(x) as usize)),
             _ => None,
         };
-        if identity.is_some_and(|key| !seen.insert(key)) {
-            continue;
+        if let Some(identity) = identity {
+            if bounded {
+                let mut known = false;
+                for prior in &bounded_seen {
+                    charge(DataCharge::Search, 1)?;
+                    if *prior == identity { known = true; break; }
+                }
+                if known { continue; }
+                charge(DataCharge::Allocation, 1)?;
+                bounded_seen.push(identity);
+            } else if !seen.insert(identity) { continue; }
         }
         match value {
             Value::Seq(x) | Value::Tuple(x) => {
-                pay(u64::try_from(x.len()).unwrap_or(u64::MAX))?;
+                charge(DataCharge::Edges, u64::try_from(x.len()).unwrap_or(u64::MAX))?;
                 pending.extend(x.iter());
             }
             Value::Record(x) => {
-                pay(u64::try_from(x.fields.len()).unwrap_or(u64::MAX))?;
+                charge(DataCharge::Edges, u64::try_from(x.fields.len()).unwrap_or(u64::MAX))?;
                 pending.extend(&x.fields);
             }
             Value::Packed(x) if logical || x.association().is_some() => {
+                charge(DataCharge::PackedEdge, 1)?;
                 pending.push(x.value());
             }
             Value::Function(x) => {
-                pay(u64::try_from(x.captures.len() + x.filled.len())
-                    .unwrap_or(u64::MAX))?;
+                charge(DataCharge::Edges, u64::try_from(x.captures.len().saturating_add(x.filled.len())).unwrap_or(u64::MAX))?;
                 pending.extend(&x.captures);
                 pending.extend(&x.filled);
             }
