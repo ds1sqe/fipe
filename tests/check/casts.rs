@@ -1169,7 +1169,8 @@ fn host_written_binding_annotations_preserve_qualified_constraints_and_lazy_erro
 }
 
 #[test]
-fn host_written_default_owners_accept_callable_recursion_and_member_backedges() {
+fn host_written_default_owners_accept_callable_recursion_and_member_backedges()
+{
     for body in ["helper n", "n", "A.f n"] {
         let header = format!("pub type A {{ pub n: Integer }}\nimpl A {{ f: Integer -> Integer = n => helper n }}\npub helper: Integer -> Integer = n => {body}");
         let mut declarations = fipe::decl::Declarations::new();
@@ -1202,7 +1203,10 @@ fn host_written_default_owners_reject_non_callable_binding_cycles() {
     declarations
         .module("probe", "pub type A { pub n: Integer }\nimpl A { f: Integer -> Integer = n => bad }\npub bad: Integer = bad")
         .expect("non-callable cycle header");
-    for source in ["use probe\nprobe.bad", "use probe\nprobe.A.f 7"] {
+    for (source, owner) in [
+        ("use probe\nprobe.bad", "bad"),
+        ("use probe\nprobe.A.f 7", "A"),
+    ] {
         let module = fipe::parse::parse(fipe::lex::lex(source)).expect("main");
         let errors = fipe::check::check(
             &module,
@@ -1211,7 +1215,7 @@ fn host_written_default_owners_reject_non_callable_binding_cycles() {
             fipe::check::Options::default(),
         )
         .expect_err("eager non-callable binding cycle remains refused");
-        assert!(errors.iter().any(|error| matches!(error, fipe::check::Error::Type(error) if matches!(&error.reason, fipe::infer::Reason::DeclarationValue { name, .. } if name == "bad"))), "{source}: {errors:?}");
+        assert!(errors.iter().any(|error| matches!(error, fipe::check::Error::Type(error) if matches!(&error.reason, fipe::infer::Reason::DeclarationValue { name, .. } if name == owner))), "{source}: {errors:?}");
     }
 }
 
