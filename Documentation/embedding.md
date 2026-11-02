@@ -472,3 +472,20 @@ bytes, package contents and final linked-image contents are separate properties:
 the package contains all shipped assets even when a consumer selects path only.
 Hosted release-image measurements and bare-target compilation do not establish
 an allocator ceiling, hardware execution or production throughput.
+
+### Portable CSV, YAML and combined codec profiles
+
+`library::csv::SOURCES` and `library::yaml::SOURCES` are independent
+three-module profiles; `library::codec::SOURCES` provides one five-module
+facade for JSON, YAML and CSV, preserving the canonical JSON type identity.
+The default path-and-JSON profile remains unchanged. Prepare a selected root
+with the same `library::prepare` API; do not concatenate profile facades.
+
+These are ordinary source parsers over supplied UTF8 memory. YAML has its own
+Document AST and CSV its own Row/Table, explicit delimiter/header/newline
+options, typed errors and inclusive limits. Checked conversions are explicit
+source callbacks and do not provide reflection or implicitly discard extras.
+The [codec contract](codecs.md) records the accepted grammar, unsupported
+refusals, coordinate/path conventions, manual encoding checks and resource
+scope. The YAML profile is Data Grammar v1, not full YAML conformance; whole
+document/bulk processing is not resumable streaming.

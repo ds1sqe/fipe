@@ -298,7 +298,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     pos - (back pos)
    }
    marker: Integer -> State -> Bool = b s => {
-    column s.pos == 0 && (at s.pos) == b && (at (s.pos + 1)) == b && (at (s.pos + 2)) == b && sep (at (s.pos + 3))
+    (column s.pos) == 0 && (at s.pos) == b && (at (s.pos + 1)) == b && (at (s.pos + 2)) == b && sep (at (s.pos + 3))
    }
    flow_space: State -> Result<State, Failure> = s => {
     Ok s = hspace s
@@ -592,8 +592,8 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     }
    }
    block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
-    if ((peek s) == -1 || column s.pos < indent || marker 45 s || marker 46 s) { Ok (Mapping entries, s) }
-    else if column s.pos > indent { Err (Failure Indentation s.pos) }
+    if ((peek s) == -1 || (column s.pos) < indent || marker 45 s || marker 46 s) { Ok (Mapping entries, s) }
+    else if (column s.pos) > indent { Err (Failure Indentation s.pos) }
     else if depth >= limits.depth { Err (Failure DepthLimit s.pos) }
     else {
      start = s
@@ -612,8 +612,8 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     }
    }
    block_seq: Natural -> Natural -> Vec<Document> -> State -> Result<Document * State, Failure> = depth indent items s => {
-    if ((peek s) == -1 || column s.pos < indent || marker 45 s || marker 46 s) { Ok (Sequence items, s) }
-    else if column s.pos > indent { Err (Failure Indentation s.pos) }
+    if ((peek s) == -1 || (column s.pos) < indent || marker 45 s || marker 46 s) { Ok (Sequence items, s) }
+    else if (column s.pos) > indent { Err (Failure Indentation s.pos) }
     else if ((peek s) != 45 || (sep (at (s.pos + 1))) == False) { Err (Failure Syntax s.pos) }
     else {
      Ok after = hspace (move 1 s)
@@ -831,7 +831,8 @@ encode_unique: String -> Vec<String * Document> -> Natural -> EncodeLimits -> Ve
             encode_unique key entries (i + 1) limits path s
         }
     }
-}hex_digits = bytes "0123456789abcdef"
+}
+hex_digits = bytes "0123456789abcdef"
 escape_byte:
     U8 ->                                                                                  Vec<U8> =
     b => {
