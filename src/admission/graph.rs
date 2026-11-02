@@ -275,6 +275,8 @@ mod tests {
         }).unwrap();
         let Outcome::Done(Ok(Value::Tuple(result)))=outcome else {panic!("uninvoked stored generic callback")};
         let Value::Function(function)=&result[0] else {panic!("source function")};
+        let [ir::Type::Parameter(original_witness)]=function.meanings.as_slice() else {panic!("actual original hidden fresh witness")};
+        let original_witness=*original_witness;
         let program=machine.program().unwrap();
         let tables=program.tables.borrow();
         let prelude=Prelude::new(&tables);
@@ -316,7 +318,7 @@ mod tests {
             assert!(matches!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
         }
         assert_eq!(machine.charged(),fuel);
-        assert!(function.meanings.is_empty(),"the stored polymorphic Rc retains its original layout");
+        assert!(matches!(function.meanings.as_slice(),[ir::Type::Parameter(actual)] if *actual==original_witness),"the stored polymorphic Rc retains its original existing prefix");
     }
 
     #[test]

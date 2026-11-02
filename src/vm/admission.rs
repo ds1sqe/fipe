@@ -749,6 +749,7 @@ fn invocation_context(
                 let mut copied = project(ty)?;
                 types.0.append(&mut copied.0);
             }
+            let mut shape=InvocationShape {types,arity,instantiation};
             if witnesses.is_empty() {
                 if let Some(requirements) = &program.host_contracts {
                     let operations =
@@ -766,12 +767,16 @@ fn invocation_context(
                                 crate::admission::Operation::Source { .. } | crate::admission::Operation::Call { .. } | crate::admission::Operation::SelectedRow { .. } | crate::admission::Operation::DynamicRow { .. } | crate::admission::Operation::WalkedRow { .. } | crate::admission::Operation::ReceiverAdapter { .. } => None,
                             };
                             if let Some(bindings) = bindings {
-                                selected = Some((operation.usage, bindings));
+                                let adapter=match operation.operation {
+                                    crate::admission::Operation::ReceiverAdapter {dispatch,row}=>Some((dispatch,row)),
+                                    _=>None,
+                                };
+                                selected = Some((operation.usage, bindings,adapter));
                                 break 'source;
                             }
                         }
                     }
-                    if let Some((selected, bindings)) = selected {
+                    if let Some((selected, bindings,adapter)) = selected {
                         let usage = requirements
                             .uses()
                             .get(selected)
@@ -780,6 +785,18 @@ fn invocation_context(
                                     "invalid invocation source use".into(),
                                 )
                             })?;
+                        let pattern=if let Some((dispatch,row))=adapter {
+                            let row=tables.dispatch.get(dispatch).and_then(|member|member.rows.get(row)).ok_or_else(invalid)?;
+                            if let crate::ir::Implementation::Declared(declaration)=row.target {
+                                if !matches!(&body.blocks[site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(actual)|crate::mir::Callee::Native(actual),..} if *actual==declaration) {return Err(invalid());}
+                                Some(project(&row.ty)?)
+                            } else {None}
+                        } else {None};
+                        let actual=pattern.as_ref().map(|_|shape.callable(work,&tables)).transpose()?;
+                        let mut inferred=alloc::vec::Vec::new();
+                        if let (Some(pattern),Some(actual))=(&pattern,&actual) {
+                            if !super::resource::matches(&pattern.0[0],&actual.0[0],&mut inferred,work)? {return Err(invalid());}
+                        }
                         work.edges(usage.lowered_meanings.len())?;
                         for ty in &usage.lowered_meanings {
                             let bound = Forest(alloc::vec![
@@ -788,12 +805,15 @@ fn invocation_context(
                                 )?
                             ]);
                             let mut copied = project(&bound.0[0])?;
-                            types.0.append(&mut copied.0);
+                            if !inferred.is_empty() {
+                                copied=super::resource::materialize_borrowed(&copied.0[0],&inferred,&tables,work)?;
+                            }
+                            shape.types.0.append(&mut copied.0);
                         }
                     }
                 }
             }
-            Ok(InvocationShape { types, arity, instantiation })
+            Ok(shape)
 }
 
 /// Project the original call terminator with the same machinery as the VM's
