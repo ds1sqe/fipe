@@ -115,9 +115,20 @@ pub(crate) fn value_references(
     tables:&ir::Tables,
     meter:Rc<RunMeter>,
 )->Result<(),crate::admission::RunError> {
-    use crate::{admission::{Locator,RunError},value::{Reason,Value}};
+    use crate::{admission::{Locator,RunError},value::Reason};
     let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
+    let result=value_reference(value,tables,&work);
+    result.map_err(|_:Reason|meter.exhausted().map_or(
+        RunError::InvalidInputReference {at:Locator::default()},RunError::from,
+    ))
+}
+
+fn value_reference(
+    value:&crate::value::Value,
+    tables:&ir::Tables,
+    work:&super::resource::Work,
+)->Result<(),crate::value::Reason> {
+    use crate::value::{Reason,Value};
         let invalid=||Reason::Host("invalid value reference".into());
         match value {
             Value::Record(record)=>{
@@ -125,28 +136,24 @@ pub(crate) fn value_references(
                 let constructor=meaning.constructors.get(record.constructor).ok_or_else(invalid)?;
                 if constructor.fields.len()!=record.fields.len() {return Err(invalid());}
             },
-            Value::Meaning(meaning)=>type_references(meaning.as_type(),tables,&work)?,
-            Value::Resource(reference)=>{drop(super::resource::current(reference.resource_type(),tables,&work)?);},
+            Value::Meaning(meaning)=>type_references(meaning.as_type(),tables,work)?,
+            Value::Resource(reference)=>{drop(super::resource::current(reference.resource_type(),tables,work)?);},
             Value::Packed(packed)=>{
                 if packed.association().is_some() {
-                    drop(super::resource::packed_type(packed,false,tables,&work)?);
-                    drop(super::resource::packed_type(packed,true,tables,&work)?);
+                    drop(super::resource::packed_type(packed,false,tables,work)?);
+                    drop(super::resource::packed_type(packed,true,tables,work)?);
                 } else {
-                    type_references(packed.source_type(),tables,&work)?;
-                    type_references(packed.target_type(),tables,&work)?;
+                    type_references(packed.source_type(),tables,work)?;
+                    type_references(packed.target_type(),tables,work)?;
                 }
                 if let Value::Packed(inner)=packed.value() {
-                    if !super::resource::packed_link(packed,inner,&work)? {return Err(invalid());}
+                    if !super::resource::packed_link(packed,inner,work)? {return Err(invalid());}
                 }
             },
             _=>(),
         }
         Ok(())
-    })();
-    result.map_err(|_:Reason|meter.exhausted().map_or(
-        RunError::InvalidInputReference {at:Locator::default()},RunError::from,
-    ))
-}
+ }
 
 /// Stream the original With value's type, instantiated in its still-live owner.
 /// This is provenance projection, not graph, membership or transport admission.
@@ -968,49 +975,58 @@ pub(crate) fn closure_context(
     let at=Locator {body:Some(closure.body),..Locator::default()};
     let invalid=||RunError::InvalidInputReference {at};
     let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        work.nodes(1)?;
-        let bad=||Reason::Host("invalid input closure context".into());
-        let body=program.bodies.get(closure.body).ok_or_else(bad)?;
-        let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(bad)?;
-        let prefix=body.hidden.len();
-        let total=work.sum(prefix,shape.parameters.len())?;
-        if shape.source_node!=body.node || closure.captures.len()!=body.captures
-            || shape.captures.0.len()!=body.captures || closure.filled.len()>body.arity
-            || (closure.meanings.len()!=prefix && closure.meanings.len()!=total) {
-            return Err(bad());
-        }
-        let tables=program.tables.borrow();
-        for guard in &closure.guards {
-            work.nodes(1)?;
-            work.proof(1)?;
-            if tables.entries.get(guard.entry).is_none() {return Err(bad());}
-            predicate_references(&guard.predicate,&tables,&work)?;
-            for (_,meaning) in guard.witnesses.iter() {
-                work.proof(1)?;
-                type_references(meaning.as_type(),&tables,&work)?;
-            }
-        }
-        let mut meanings=Forest::default();
-        work.edges(total)?;
-        for ty in &closure.meanings {
-            type_references(ty,&tables,&work)?;
-            let mut copied=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;
-            meanings.0.append(&mut copied.0);
-        }
-        if meanings.0.len()==prefix {
-            for parameter in &shape.parameters {
-                work.nodes(1)?;
-                meanings.0.push(Type::Parameter(*parameter));
-            }
-        }
-        if let Some(expected)=expected {
-            specialize_meanings(body,shape,&mut meanings,expected,closure.filled.len(),&tables,&work)?;
-        }
-        Ok(meanings)
-    })();
+    let result=closure_meanings(program,shapes,closure,expected,&work);
     result.map_err(|_:Reason|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))
 }
+
+fn closure_meanings(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    closure:&crate::value::Closure,
+    expected:Option<&Type>,
+    work:&super::resource::Work,
+)->Result<Forest,crate::value::Reason> {
+    use crate::value::Reason;
+    work.nodes(1)?;
+    let bad=||Reason::Host("invalid closure context".into());
+    let body=program.bodies.get(closure.body).ok_or_else(bad)?;
+    let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(bad)?;
+    let prefix=body.hidden.len();
+    let total=work.sum(prefix,shape.parameters.len())?;
+    if shape.source_node!=body.node || closure.captures.len()!=body.captures
+        || shape.captures.0.len()!=body.captures || closure.filled.len()>body.arity
+        || (closure.meanings.len()!=prefix && closure.meanings.len()!=total) {
+        return Err(bad());
+    }
+    let tables=program.tables.borrow();
+    for guard in &closure.guards {
+        work.nodes(1)?;
+        work.proof(1)?;
+        if tables.entries.get(guard.entry).is_none() {return Err(bad());}
+        predicate_references(&guard.predicate,&tables,work)?;
+        for (_,meaning) in guard.witnesses.iter() {
+            work.proof(1)?;
+            type_references(meaning.as_type(),&tables,work)?;
+        }
+    }
+    let mut meanings=Forest::default();
+    work.edges(total)?;
+    for ty in &closure.meanings {
+        type_references(ty,&tables,work)?;
+        let mut copied=super::resource::materialize(ty,&[],&[],&tables,work,&mut Ok)?;
+        meanings.0.append(&mut copied.0);
+    }
+    if meanings.0.len()==prefix {
+        for parameter in &shape.parameters {
+            work.nodes(1)?;
+            meanings.0.push(Type::Parameter(*parameter));
+        }
+    }
+    if let Some(expected)=expected {
+        specialize_meanings(body,shape,&mut meanings,expected,closure.filled.len(),&tables,work)?;
+    }
+    Ok(meanings)
+ }
 
 /// Stream actual closure-owned values with their original projected place types.
 pub(crate) fn visit_closure_parts<'a>(
@@ -1273,4 +1289,295 @@ mod closure_context_tests {
             }
         }
     }
+}
+
+/// Trusted-code reference inventory, before input shape or installed membership.
+/// The returned sites belong only to this borrowed prospective physical program.
+pub(crate) fn program_references(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    roots:&[usize],
+    meter:Rc<RunMeter>,
+)->Result<alloc::vec::Vec<(usize,usize)>,crate::admission::RunError> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let mut scan=References {program,shapes,work:&work,at:crate::admission::Locator::default(),pending:alloc::vec::Vec::new(),seen:alloc::vec::Vec::new(),constants:alloc::vec::Vec::new()};
+    let result=(|| {
+        work.edges(roots.len())?;
+        work.proof(u64::try_from(roots.len()).map_err(|_|work.overflow())?)?;
+        scan.pending.extend(roots.iter().map(|body|(*body,0)));
+        scan.run()
+    })();
+    result.map_err(|_:crate::value::Reason|meter.exhausted().map_or(
+        crate::admission::RunError::InvalidReference {at:scan.at},
+        |bound|crate::admission::RunError::LimitExceeded {bound,at:scan.at},
+    ))?;
+    Ok(scan.seen)
+}
+
+struct References<'a> {
+    program:&'a crate::mir::Program,
+    shapes:&'a [Option<Rc<crate::compile::admission::BodyShape>>],
+    work:&'a super::resource::Work,
+    at:crate::admission::Locator,
+    pending:alloc::vec::Vec<(usize,usize)>,
+    seen:alloc::vec::Vec<(usize,usize)>,
+    constants:alloc::vec::Vec<usize>,
+}
+impl References<'_> {
+    fn invalid()->crate::value::Reason {crate::value::Reason::Host("invalid code reference".into())}
+    fn queue(&mut self,body:usize,block:usize)->Result<(),crate::value::Reason> {
+        if self.program.bodies.get(body).and_then(|body|body.blocks.get(block)).is_none() {return Err(Self::invalid());}
+        self.work.edges(1)?;
+        self.pending.push((body,block));
+        Ok(())
+    }
+    fn operand(&mut self,body:usize,operand:&crate::mir::Operand)->Result<Option<usize>,crate::value::Reason> {
+        use crate::mir::Operand;
+        self.work.proof(1)?;
+        let current=&self.program.bodies[body];
+        match operand {
+            Operand::Local(index) if *index<current.locals.len()=>(),
+            Operand::Capture(index) if *index<current.captures=>(),
+            Operand::Hidden(index) if *index<current.hidden.len()=>(),
+            Operand::Const(index)=>{
+                let program=self.program;
+                let value=program.constants.get(*index).ok_or_else(Self::invalid)?;
+                self.work.proof(u64::try_from(self.constants.len()).map_err(|_|self.work.overflow())?)?;
+                if !self.constants.contains(index) {
+                    self.work.edges(1)?;
+                    self.constants.push(*index);
+                    let work=self.work;
+                    let shapes=self.shapes;
+                    crate::value::resource::bounded_values(value,&mut |kind,amount|super::resource::data_charge(kind,amount,work),&mut |value| {
+                        value_reference(value,&program.tables.borrow(),work)?;
+                        if let crate::value::Value::Function(closure)=value {
+                            drop(closure_meanings(program,shapes,closure,None,work)?);
+                            self.queue(closure.body,0)?;
+                        }
+                        Ok(())
+                    })?;
+                }
+            },
+            Operand::Global(index)=>{
+                if self.program.tables.borrow().definitions.get(*index).is_none() {return Err(Self::invalid());}
+                if let Some(Some(body))=self.program.globals.get(*index) {self.queue(*body,0)?;}
+            },
+            _=>return Err(Self::invalid()),
+        }
+        Ok(None)
+    }
+    fn body(&self,index:usize)->Result<(),crate::value::Reason> {
+        let body=&self.program.bodies[index];
+        let shape=self.shapes.get(index).and_then(Option::as_ref).ok_or_else(Self::invalid)?;
+        if shape.source_node!=body.node || shape.captures.0.len()!=body.captures || shape.roles.len()!=body.hidden.len()
+            || body.locals.len()<self.work.sum(body.arity,1)? || shape.callable.0.len()!=1 {return Err(Self::invalid());}
+        let tables=self.program.tables.borrow();
+        if tables.nodes.get(body.node).is_none() {return Err(Self::invalid());}
+        if let Some(binding)=&body.binding {
+            if binding.callee_capture>=body.captures || binding.open.len()!=body.arity {return Err(Self::invalid());}
+        }
+        if let Some(Some(context))=self.program.receiver_contexts.get(index) {
+            if context.receiver_meaning>=body.hidden.len() || context.protocol_result.as_ref().is_some_and(|result|result.meaning>=body.hidden.len())
+                || context.input_contract.is_some_and(|entry|tables.entries.get(entry).is_none()) {return Err(Self::invalid());}
+        }
+        for local in &body.locals {
+            self.work.nodes(1)?;
+            if local.slot.is_some_and(|slot|tables.slots.get(slot).is_none()) {return Err(Self::invalid());}
+            type_references(&local.ty,&tables,self.work)?;
+        }
+        for ty in shape.captures.0.iter().chain(&shape.callable.0) {type_references(ty,&tables,self.work)?;}
+        Ok(())
+    }
+    fn rvalue(&mut self,current:usize,value:&crate::mir::Rvalue)->Result<(),crate::value::Reason> {
+        use crate::mir::{Rvalue,Length};
+        let program=self.program;
+        let tables=program.tables.borrow();
+        match value {
+            Rvalue::Construct {meaning,constructor,fields}=>{
+                let fields_count=tables.meanings.get(*meaning).and_then(|meaning|meaning.constructors.get(*constructor)).ok_or_else(Self::invalid)?.fields.len();
+                if fields_count!=fields.len() {return Err(Self::invalid());}
+            },
+            Rvalue::Wrap {meaning,constructor,..}=>{
+                if tables.meanings.get(*meaning).and_then(|meaning|meaning.constructors.get(*constructor)).is_none_or(|constructor|constructor.fields.len()!=1) {return Err(Self::invalid());}
+            },
+            Rvalue::Closure {body,captures,meanings}=>{
+                let target=program.bodies.get(*body).ok_or_else(Self::invalid)?;
+                if captures.len()!=target.captures || meanings.len()!=target.hidden.len() {return Err(Self::invalid());}
+                for ty in meanings {type_references(ty,&tables,self.work)?;}
+                self.queue(*body,0)?;
+            },
+            Rvalue::Repeat {length:Length::Hidden(position),..}=>{
+                if *position>=program.bodies[current].hidden.len() {return Err(Self::invalid());}
+                if !self.shapes[current].as_ref().ok_or_else(Self::invalid)?.roles[*position].length {return Err(Self::invalid());}
+            },
+            Rvalue::Cast {from,to,..}=>{
+                type_references(from,&tables,self.work)?;
+                type_references(to,&tables,self.work)?;
+            },
+            Rvalue::Convert {predicate,..}=>predicate_references(predicate,&tables,self.work)?,
+            Rvalue::Pack {tag,..}=>type_references(tag,&tables,self.work)?,
+            Rvalue::Native {op,..}=>{if tables.declarations.get(*op).is_none() {return Err(Self::invalid());}},
+            Rvalue::Use(_)|Rvalue::Admit {..}|Rvalue::Tuple(_)|Rvalue::Array(_)|Rvalue::Repeat {length:Length::Fixed(_),..}|Rvalue::Field(_,_)|Rvalue::Length(_)=>(),
+        }
+        Ok(())
+    }
+    fn run(&mut self)->Result<(),crate::value::Reason> {
+        use crate::mir::{Statement,Terminator,Callee,Witness};
+        while let Some((body_index,block_index))=self.pending.pop() {
+            self.at=crate::admission::Locator {body:Some(body_index),block:Some(block_index),..crate::admission::Locator::default()};
+            self.work.nodes(1)?;
+            let mut known_body=false;
+            let mut known=false;
+            for prior in &self.seen {
+                self.work.proof(1)?;
+                known_body|=prior.0==body_index;
+                if *prior==(body_index,block_index) {known=true;break;}
+            }
+            if known {continue;}
+            let program=self.program;
+            let body=program.bodies.get(body_index).ok_or_else(Self::invalid)?;
+            let block=body.blocks.get(block_index).ok_or_else(Self::invalid)?;
+            if !known_body {self.body(body_index)?;}
+            if block.nodes.len()!=self.work.sum(block.statements.len(),1)? {return Err(Self::invalid());}
+            self.work.edges(1)?;
+            self.seen.push((body_index,block_index));
+            for (index,node) in block.nodes.iter().enumerate() {
+                self.work.nodes(1)?;
+                let tables=program.tables.borrow();
+                let original=tables.nodes.get(*node).ok_or_else(Self::invalid)?;
+                self.at.node=Some(*node);self.at.span=original.span;
+                let Some(statement)=block.statements.get(index) else {break;};
+                super::globals::in_statement(statement,&mut |operand|self.operand(body_index,operand))?;
+                match statement {
+                    Statement::Assign(dest,value)=>{
+                        if *dest>=body.locals.len() {return Err(Self::invalid());}
+                        self.rvalue(body_index,value)?;
+                    },
+                    Statement::Charge(nodes)=>{
+                        self.work.proof(u64::try_from(nodes.len()).map_err(|_|self.work.overflow())?)?;
+                        for node in nodes {if tables.nodes.get(*node).is_none() {return Err(Self::invalid());}}
+                    },
+                    Statement::Store {definition,..}=>{if tables.definitions.get(*definition).is_none() {return Err(Self::invalid());}},
+                    Statement::Enter {entry,..}=>{let entry=tables.entries.get(*entry).ok_or_else(Self::invalid)?;predicate_references(&entry.predicate,&tables,self.work)?;},
+                    Statement::Push {key,..}=>{if tables.keys.get(*key).is_none() {return Err(Self::invalid());}},
+                    Statement::Pop|Statement::Line(_)=>(),
+                }
+            }
+            super::globals::in_terminator(&block.terminator,&mut |operand|self.operand(body_index,operand))?;
+            match &block.terminator {
+                Terminator::Goto(target)=>self.queue(body_index,*target)?,
+                Terminator::Switch {cases,otherwise,..}=>{
+                    for (_,target) in cases {self.work.proof(1)?;self.queue(body_index,*target)?;}
+                    if let Some(target)=otherwise {self.queue(body_index,*target)?;}
+                },
+                Terminator::Test {predicate,pass,fail,..}=>{
+                    predicate_references(predicate,&program.tables.borrow(),self.work)?;
+                    self.queue(body_index,*pass)?;self.queue(body_index,*fail)?;
+                },
+                Terminator::Call {callee,meanings,dest,target,..}=>{
+                    let tables=program.tables.borrow();
+                    if *dest>=body.locals.len() {return Err(Self::invalid());}
+                    for ty in meanings {type_references(ty,&tables,self.work)?;}
+                    match callee {
+                        Callee::Body(body)=>self.queue(*body,0)?,
+                        Callee::Host(index)|Callee::Native(index)=>{if tables.declarations.get(*index).is_none() {return Err(Self::invalid());}},
+                        Callee::Derived {ty,..}=>type_references(ty,&tables,self.work)?,
+                        Callee::Dispatch {member,witness}=>{
+                            if tables.dispatch.get(*member).is_none() {return Err(Self::invalid());}
+                            match witness {Witness::Meaning(ty)=>type_references(ty,&tables,self.work)?,Witness::Value(_)=>()},
+                        },
+                        Callee::Value(_)=>(),
+                    }
+                    self.queue(body_index,*target)?;
+                },
+                Terminator::Return|Terminator::Unreachable=>(),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod code_reference_tests {
+    use super::*;
+    use crate::{admission::{RunLimits,RunError},mir::{Operand,Rvalue,Statement,Terminator}};
+    use alloc::{vec,vec::Vec};
+
+    #[test]
+    fn genuine_reachable_cfg_references_are_bounded_and_never_execute() {
+        let module=crate::parse::parse(crate::lex::lex("type Pair<T> { left: T, right: T }\nidentity = x => x\nmake = x => { y => (x,y) }\nf: Integer -> Integer = { 0 => 7, x => x + 1 }\nr = Pair 1 2\na = [r.left, f 0]\n((make 7) \"s\", identity a)")).unwrap();
+        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let shapes=compiled.shapes.iter().map(|shape|Some(Rc::clone(shape))).collect::<Vec<_>>();
+        let roots=[compiled.program.main];
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));
+        let sites=program_references(&compiled.program,&shapes,&roots,Rc::clone(&meter)).unwrap();
+        assert!(sites.contains(&(compiled.program.main,0)));
+        assert!(sites.iter().any(|(body,_)|*body!=compiled.program.main),"actual emitted closure/direct-call bodies contribute references");
+        assert!(sites.iter().any(|(_,block)|*block!=0),"original pattern CFG successors contribute references");
+        let used=meter.charges();
+        let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+        assert_eq!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(exact))).unwrap(),sites);
+        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+            for zero in [false,true] {
+                let mut limits=exact;
+                match bound {RunBound::Nodes=>limits.nodes=if zero {0}else{limits.nodes-1},RunBound::Edges=>limits.edges=if zero {0}else{limits.edges-1},RunBound::Work=>limits.work=if zero {0}else{limits.work-1},_=>unreachable!()}
+                assert!(matches!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            }
+        }
+        // Mechanical metadata corruptions are distinct from the genuine source
+        // above and cannot construct an Executable or an admission permit.
+        for case in 0..4 {
+            let mut program=compiled.program.clone();
+            let main=program.main;
+            match case {
+                0=>program.bodies[main].blocks[0].terminator=Terminator::Goto(usize::MAX),
+                1=>{
+                    program.bodies[main].blocks[0].statements.insert(0,Statement::Assign(usize::MAX,Rvalue::Use(Operand::Const(0))));
+                    let node=program.bodies[main].node;
+                    program.bodies[main].blocks[0].nodes.insert(0,node);
+                },
+                2=>{
+                    program.bodies[main].blocks[0].statements.insert(0,Statement::Line(Operand::Hidden(usize::MAX)));
+                    let node=program.bodies[main].node;
+                    program.bodies[main].blocks[0].nodes.insert(0,node);
+                },
+                3=>program.bodies[main].blocks[0].nodes[0]=usize::MAX,
+                _=>unreachable!(),
+            }
+            assert!(matches!(program_references(&program,&shapes,&[main],Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidReference {..})));
+            crate::compile::admission::drain_program(&mut program);
+        }
+        assert_eq!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(RunLimits::default()))).unwrap(),sites,"refused scratch scans leave authentic source intact");
+    }
+    #[test]
+    fn actual_function_constant_adds_its_physical_body_to_reference_work() {
+        let module=crate::parse::parse(crate::lex::lex("make = x => { y => (x,y) }\nmake 7")).unwrap();
+        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine=super::super::Machine::new(None);
+        let mut shapes=Vec::new();
+        let outcome=evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+            shapes.resize_with(program.bodies.len(),||None);
+            for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
+            Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let crate::embed::Outcome::Done(Ok(function))=outcome else {panic!("genuine closure value")};
+        let crate::value::Value::Function(closure)=&function else {panic!("returned closure")};
+        assert!(matches!(closure.captures.as_slice(),[crate::value::Value::Int(7)]));
+        let mut program=machine.program().unwrap().clone();
+        let main=program.main;
+        let body=closure.body;
+        let constant=program.constants.len();
+        program.constants.push(function.clone());
+        // Mechanical constant installation isolates the edge; the original
+        // compiler does not emit Function constants. This is not a producer.
+        let node=program.bodies[main].node;
+        program.bodies[main].blocks[0]=crate::mir::Block {statements:vec![Statement::Line(Operand::Const(constant))],terminator:Terminator::Return,nodes:vec![node,node]};
+        let visited=program_references(&program,&shapes,&[main],Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(visited.contains(&(body,0)));
+        assert!(matches!(closure.captures.as_slice(),[crate::value::Value::Int(7)]));
+        crate::compile::admission::drain_program(&mut program);
+    }
+
 }
