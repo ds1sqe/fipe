@@ -133,10 +133,6 @@ pub(crate) fn check(
         .chain(declarations.modules.iter())
         .enumerate()
     {
-        charge_metadata(namespace, &mut meter)?;
-        if !namespace.metadata_matches_source() {
-            return Err(invalid(index, namespace.module.span));
-        }
         // Charge the scan and its maximum error collection before validation.
         meter.work(
             (namespace.module.entries.len() as u64)
@@ -168,11 +164,11 @@ pub(crate) fn check(
     let mut homes = BTreeSet::new();
     for (offset, namespace) in declarations.modules.iter().enumerate() {
         meter.work(namespace.name.len() as u64)?;
-        meter.work(
-            (namespace.name.len() as u64).checked_mul(4).ok_or(
-                Error::LimitExceeded { bound: crate::admission::Bound::Work },
-            )?,
-        )?;
+        meter.work((namespace.name.len() as u64).checked_mul(4).ok_or(
+            Error::LimitExceeded {
+                bound: crate::admission::Bound::Work,
+            },
+        )?)?;
         if !crate::decl::valid_module_name(&namespace.name)
             || !homes.insert(namespace.name.as_str())
         {
@@ -183,11 +179,14 @@ pub(crate) fn check(
         }
     }
     for (offset, namespace) in declarations.modules.iter().enumerate() {
-        if declarations.module_conflict_with_work(
-            &namespace.name,
-            namespace,
-            &mut |amount| meter.work(amount),
-        )?.is_some() {
+        if declarations
+            .module_conflict_with_work(
+                &namespace.name,
+                namespace,
+                &mut |amount| meter.work(amount),
+            )?
+            .is_some()
+        {
             return Err(invalid(
                 1 + usize::from(declarations.commands.is_some()) + offset,
                 namespace.module.span,
@@ -220,6 +219,17 @@ pub(crate) fn check(
         )?;
         if let Some(error) = errors.first() {
             return Err(invalid(index, error.span));
+        }
+    }
+    // Semantic validators inspect only the structurally checked source ASTs.
+    for (index, namespace) in core::iter::once(&declarations.prelude)
+        .chain(declarations.commands.iter())
+        .chain(declarations.modules.iter())
+        .enumerate()
+    {
+        charge_metadata(namespace, &mut meter)?;
+        if !namespace.metadata_matches_source() {
+            return Err(invalid(index, namespace.module.span));
         }
     }
     let mut stems = BTreeSet::new();

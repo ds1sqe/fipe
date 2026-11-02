@@ -1152,7 +1152,10 @@ fn bool_alias_spot_validation_has_an_inclusive_work_boundary() {
 
 #[test]
 fn coherent_claim_blocks_use_shared_declaration_rules() {
-    use fipe::{ast::{Entry, ItemKind}, decl::Reason};
+    use fipe::{
+        ast::{Entry, ItemKind},
+        decl::Reason,
+    };
     let source = "type V\nimpl V: Zero { zero: Self }\npub f: V -> V";
     for (mode, invalid) in [
         (0, "type V\nimpl V: Zero {}\npub f: V -> V"),
@@ -1181,7 +1184,8 @@ fn coherent_claim_blocks_use_shared_declaration_rules() {
         assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, .. })));
     }
     let mut d = Declarations::new();
-    d.module("limits", "pub type Probe<T> where self.inspect: T").unwrap();
+    d.module("limits", "pub type Probe<T> where self.inspect: T")
+        .unwrap();
     d.module("nested.host", "pub type R<T>\nimpl R<T>: limits.Probe<T> {inspect: (self: Self) -> T}\npub f: R<a> -> a").unwrap();
     d.commands("pub type C\nimpl C: limits.Probe<Integer> {inspect: (self: Self) -> Integer}").unwrap();
     Interface::check(&d, &[], Limits::default()).unwrap();
@@ -1193,25 +1197,43 @@ fn coherent_namespace_names_use_registration_rules() {
     let source = "pub f: Integer -> Integer";
     for name in ["Upper", "prelude", "commands", "bad..path", "parent.child"] {
         let mut d = host(source);
-        if name == "parent.child" { d.module("parent", "pub child: Integer").unwrap(); }
+        if name == "parent.child" {
+            d.module("parent", "pub child: Integer").unwrap();
+        }
         Interface::check(&d, &[], Limits::default()).unwrap();
         let mut actual = d.clone();
-        assert!(actual.module(name, source).unwrap_err().iter().any(|e| matches!(e.reason, Reason::ModuleName { .. } | Reason::ModuleConflict { .. })));
+        assert!(actual.module(name, source).unwrap_err().iter().any(
+            |e| matches!(
+                e.reason,
+                Reason::ModuleName { .. } | Reason::ModuleConflict { .. }
+            )
+        ));
         d.modules[0].name = name.into();
-        assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, .. })));
+        assert!(matches!(
+            Interface::check(&d, &[], Limits::default()),
+            Err(Error::InvalidContract { module: 1, .. })
+        ));
     }
     let mut d = Declarations::new();
     d.module("parent.child", source).unwrap();
-    d.module("parent.sibling", "pub g: Integer -> String").unwrap();
+    d.module("parent.sibling", "pub g: Integer -> String")
+        .unwrap();
     d.module("parent", "pub extra: Integer").unwrap();
     Interface::check(&d, &[], Limits::default()).unwrap();
     let original = d.clone();
-    assert!(d.module("parent", "pub child: Integer").unwrap_err().iter().any(|e| matches!(e.reason, Reason::ModuleConflict { .. })));
+    assert!(d
+        .module("parent", "pub child: Integer")
+        .unwrap_err()
+        .iter()
+        .any(|e| matches!(e.reason, Reason::ModuleConflict { .. })));
     assert_eq!(d, original);
     let donor = host("pub child: Integer");
     let parent = d.modules.iter_mut().find(|n| n.name == "parent").unwrap();
     parent.module = donor.modules[0].module.clone();
     parent.types = donor.modules[0].types.clone();
     parent.values = donor.modules[0].values.clone();
-    assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { .. })));
+    assert!(matches!(
+        Interface::check(&d, &[], Limits::default()),
+        Err(Error::InvalidContract { .. })
+    ));
 }

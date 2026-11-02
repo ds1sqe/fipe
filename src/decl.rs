@@ -137,7 +137,9 @@ impl Declarations {
                 work(module.name.len() as u64)?;
                 work(prefix.len() as u64)?;
             }
-            let Some(parent) = self.get_module(prefix) else { continue };
+            let Some(parent) = self.get_module(prefix) else {
+                continue;
+            };
             let child = name[at + 1..].split('.').next().unwrap();
             work(parent.values.len() as u64)?;
             for value in &parent.values {
@@ -155,8 +157,12 @@ impl Declarations {
         for child in &self.modules {
             work(child.name.len() as u64)?;
             work(name.len() as u64)?;
-            let Some((parent, member)) = child.name.rsplit_once('.') else { continue };
-            if parent != name { continue; }
+            let Some((parent, member)) = child.name.rsplit_once('.') else {
+                continue;
+            };
+            if parent != name {
+                continue;
+            }
             work(namespace.values.len() as u64)?;
             for value in &namespace.values {
                 work(value.name.len() as u64)?;
@@ -768,7 +774,7 @@ fn spot(module: &Module, id: TypeId) -> Spot {
 /// The registration grammar, shared with fallible source-interface preflight.
 pub(crate) fn valid_module_name(name: &str) -> bool {
     let named = lex(name);
-     named.errors.is_empty()
+    named.errors.is_empty()
         && matches!(named.tokens.as_slice(), [token, end]
             if matches!(end.kind, crate::token::Kind::Eof)
                 && token.span == (Span { start: 0, end: name.len() })
