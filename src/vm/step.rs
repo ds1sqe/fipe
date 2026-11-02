@@ -41,18 +41,28 @@ impl Machine {
         // runs again with the value in place.
         let node = block.nodes[index];
         let work = self.resource_work().independent();
-        work.proof(1).map_err(|reason| Self::fault(program, node, reason))?;
+        work.proof(1)
+            .map_err(|reason| Self::fault(program, node, reason))?;
         let mut visit = |operand: &Operand| {
             work.proof(1)?;
             Ok(match operand {
-                Operand::Global(definition) if self.globals[*definition].is_none() => Some(*definition),
+                Operand::Global(definition)
+                    if self.globals[*definition].is_none() =>
+                {
+                    Some(*definition)
+                }
                 _ => None,
             })
         };
         let definition = match block.statements.get(index) {
-            Some(statement) => super::globals::in_statement(statement, &mut visit),
-            None => super::globals::in_terminator(&block.terminator, &mut visit),
-        }.map_err(|reason| Self::fault(program, node, reason))?;
+            Some(statement) => {
+                super::globals::in_statement(statement, &mut visit)
+            }
+            None => {
+                super::globals::in_terminator(&block.terminator, &mut visit)
+            }
+        }
+        .map_err(|reason| Self::fault(program, node, reason))?;
         if let Some(definition) = definition {
             // A global only its own line stores: a session withdraws a
             // line whose run ended before storing it.
@@ -299,10 +309,13 @@ impl Machine {
                 let Some(Frame::Body(mut frame)) = self.frames.pop() else {
                     unreachable!()
                 };
-                let value = core::mem::take(&mut frame.locals)
-                    .into_iter()
-                    .next()
-                    .expect("_0");
+                let value = core::mem::replace(
+                    frame.locals.first_mut().expect("_0"),
+                    Value::Unit,
+                );
+                drop(crate::value::resource::Values(core::mem::take(
+                    &mut frame.locals,
+                )));
                 self.deliver(program, value, frame.back)
             }
             Terminator::Unreachable => {
@@ -420,8 +433,12 @@ impl Machine {
             let Some(Frame::Body(frame)) = self.frames.last() else {
                 unreachable!()
             };
-            returns(&program.bodies[frame.body], target, &self.resource_work().independent())
-                .map_err(|reason| Self::fault(program, node, reason))?
+            returns(
+                &program.bodies[frame.body],
+                target,
+                &self.resource_work().independent(),
+            )
+            .map_err(|reason| Self::fault(program, node, reason))?
         };
         let depth = self.frames.len();
         let flow = self.call(
@@ -461,7 +478,11 @@ impl Machine {
 
 /// Whether a call's result in `_0` is all that is left: from `block`,
 /// empty blocks reach `Return`.
-fn returns(body: &mir::Body, mut block: usize, work: &super::resource::Work) -> Result<bool, Reason> {
+fn returns(
+    body: &mir::Body,
+    mut block: usize,
+    work: &super::resource::Work,
+) -> Result<bool, Reason> {
     for _ in 0..body.blocks.len() {
         work.proof(1)?;
         let next = &body.blocks[block];
