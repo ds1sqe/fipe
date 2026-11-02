@@ -1006,7 +1006,7 @@ fn constant_with_meter(
 #[cfg(test)]
 mod bounded_tests {
     use super::*;
-    use crate::admission::{producer::Constants, RunLimits, RunMeter};
+    use crate::admission::{producer::Constants, RunBound, RunLimits, RunMeter};
     use alloc::rc::Rc;
 
     #[test]
