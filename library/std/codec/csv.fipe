@@ -101,10 +101,6 @@ pub parse: Options -> ParseLimits -> String -> Result<Table, ParseError> = optio
     }
    }
    row: Bool -> Natural -> Vec<String> -> PState -> Result<Row * PState, PFailure> = header width fields s => {
-    if s.fields >= limits.fields { Err (pfail FieldLimit s) }
-    else if width > 0 { if (len fields) >= width { Err (pfail RaggedRow s) } else { cell header width fields s } }
-    else { cell header width fields s }
-   }
    cell: Bool -> Natural -> Vec<String> -> PState -> Result<Row * PState, PFailure> = header width fields start => {
     Ok (text, s) = if (at start.pos) == 34 { quoted [] (pnext 1 start) } else { plain [] start }
     Ok s = if header {
@@ -120,11 +116,16 @@ pub parse: Options -> ParseLimits -> String -> Result<Table, ParseError> = optio
     if b == options.delimiter { row header width fields (PState (s.pos + 1) s.work s.rows s.fields (s.column + 1)) }
     else if b == 13 {
      if (at (s.pos + 1)) != 10 { Err (pfail Syntax s) }
-     else if width > (len fields) { Err (pfail RaggedRow s) }
+     else if width > (len fields) { Err (pfail RaggedRow (PState s.pos s.work s.rows s.fields ((len fields) + 1))) }
      else { Ok (Row fields, pnext 2 s) }
     }
-    else if width > (len fields) { Err (pfail RaggedRow s) }
+    else if width > (len fields) { Err (pfail RaggedRow (PState s.pos s.work s.rows s.fields ((len fields) + 1))) }
     else { Ok (Row fields, if b == 10 { pnext 1 s } else { s }) }
+   }
+
+    if s.fields >= limits.fields { Err (pfail FieldLimit s) }
+    else if width > 0 { if (len fields) >= width { Err (pfail RaggedRow s) } else { cell header width fields s } }
+    else { cell header width fields s }
    }
    rows: Maybe<Row> -> Natural -> Vec<Row> -> PState -> Result<Table, PFailure> = header width out s => {
     if s.pos >= (len bs) { Ok (Table header out) }
@@ -168,13 +169,14 @@ pub stringify: Options -> EncodeLimits -> Table -> Result<String, EncodeError> =
     Nothing => if options.header == FirstRow { Err (cerror MissingHeader []) } else { Ok (table.rows, CState limits.work 0 0 0) },
     Just header => if options.header == NoHeader { Err (cerror InvalidValue [Field "header"]) } else {
      Ok s = cspend (1 + (len table.rows)) [] (CState limits.work 0 0 0)
-     Ok ([header] ++ table.rows, s)
+     prefix: Vec<Row> = [header]
+     Ok (prefix ++ table.rows, s)
     }
    }
    record: Natural -> Natural -> CState -> Result<CState, EncodeError> = i width s => {
     if i >= (len records) { Ok s } else {
      header = options.header == FirstRow && i == 0
-     base = if header { [Field "header"] } else { [DataRow (i - (if options.header == FirstRow { 1 } else { 0 }))] }
+     base: Vec<Step> = if header { [Field "header"] } else { [DataRow (i - (if options.header == FirstRow { 1 } else { 0 }))] }
      if s.rows >= limits.rows { Err (cerror RowLimit base) } else {
       r = nth i records | { Just r => r, _ => fault "CSV row index" }
       if (len r.fields) == 0 { Err (cerror (if header { EmptyHeader } else { RaggedRow }) (base ++ [Column 0])) }
@@ -228,7 +230,8 @@ pub stringify: Options -> EncodeLimits -> Table -> Result<String, EncodeError> =
    } else { text }
    render: Row -> String = r => join separator (r.fields | map quoted_field)
    rendered = table.rows | map render
-   rendered = table.header | { Nothing => rendered, Just h => [render h] ++ rendered }
+   rendered = table.header | { Nothing => rendered, Just h => { prefix: Vec<String> = [render h]
+    prefix ++ rendered } }
    Ok (join (if options.newline == LF { "\n" } else { "\r\n" }) rendered)
   }
  }
@@ -273,16 +276,6 @@ spend:
     }
     else {
         Ok (State s.pos (s.work - n) s.nodes s.max_depth s.max_nodes)
-    }
-}
-node:
-    State ->                                                                Result<State, Failure> =
-    s => {
-    if s.nodes >= s.max_nodes {
-        Err (Failure NodeLimit s.pos)
-    }
-    else {
-        Ok (State s.pos s.work (s.nodes + 1) s.max_depth s.max_nodes)
     }
 }
 digit:

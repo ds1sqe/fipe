@@ -407,15 +407,6 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
    }
    # Flow collections own their separators; quoted keys permit JSON-style adjacency.
    flow_node: Natural -> State -> Result<Document * State, Failure> = depth s => {
-    if depth > limits.depth { Err (Failure DepthLimit s.pos) }
-    else {
-     Ok s = node s
-     b = peek s
-     if b == 91 { flow_seq depth [] (move 1 s) }
-     else if b == 123 { flow_map depth [] (move 1 s) }
-     else { token True False s }
-    }
-   }
    flow_seq: Natural -> Vec<Document> -> State -> Result<Document * State, Failure> = depth items s => {
     Ok s = flow_space s
     if (peek s) == 93 { Ok (Sequence items, move 1 s) }
@@ -466,6 +457,16 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
        }
       }
      }
+    }
+   }
+
+    if depth > limits.depth { Err (Failure DepthLimit s.pos) }
+    else {
+     Ok s = node s
+     b = peek s
+     if b == 91 { flow_seq depth [] (move 1 s) }
+     else if b == 123 { flow_map depth [] (move 1 s) }
+     else { token True False s }
     }
    }
    # A mapping indicator is recognized only outside scalar quotes and flow collections.
@@ -522,6 +523,12 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      }
      Ok (pieces, s) = collect Nothing 0 [] s
      build: Natural -> String -> State -> Result<String * State, Failure> = i out s => {
+     grow: Natural -> String -> String -> State -> Result<String * State, Failure> = i out addition s => {
+      Ok s = spend (4 * ((len out) + (len addition))) s
+      if (len (bytes out)) + (len (bytes addition)) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
+      else { build (i + 1) (out ++ addition) s }
+     }
+
       if i >= (len pieces) { Ok (out, s) } else {
        piece = nth i pieces | { Just p => p, _ => fault "YAML block index" }
        next = nth (i + 1) pieces
@@ -540,11 +547,6 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
         else { grow i out addition s }
        } else { grow i out addition s }
       }
-     }
-     grow: Natural -> String -> String -> State -> Result<String * State, Failure> = i out addition s => {
-      Ok s = spend (4 * ((len out) + (len addition))) s
-      if (len (bytes out)) + (len (bytes addition)) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
-      else { build (i + 1) (out ++ addition) s }
      }
      Ok (raw, s) = build 0 "" s
      # Chomping must retain available breaks, never invent one at EOF.
@@ -568,6 +570,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     }
    }
    # Values are either inline or a genuinely indented child; no prefix document is accepted.
+   block: Natural -> Natural -> State -> Result<Document * State, Failure> = depth indent s => {
    value_after: Natural -> Natural -> State -> Result<Document * State, Failure> = depth parent s => {
     Ok s = hspace s
     if (ended (peek s) || (peek s) == 35) {
@@ -588,23 +591,23 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
       Ok (doc, s) }
     }
    }
-   block: Natural -> Natural -> State -> Result<Document * State, Failure> = depth indent s => {
-    if depth > limits.depth { Err (Failure DepthLimit s.pos) }
-    else if (marker 45 s || marker 46 s) { Err (Failure MultipleDocuments s.pos) }
-    else if ((peek s) == 45 && sep (at (s.pos + 1))) { Ok s = node s
-     block_seq depth indent [] s }
+   block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
+    if ((peek s) == -1 || column s.pos < indent || marker 45 s || marker 46 s) { Ok (Mapping entries, s) }
+    else if column s.pos > indent { Err (Failure Indentation s.pos) }
+    else if depth >= limits.depth { Err (Failure DepthLimit s.pos) }
     else {
-     Ok (colon, s) = mapping_colon s.pos 0 0 s
-     colon | {
-      Just _ => { Ok s = node s
-       block_map depth indent [] s },
-      Nothing => { block_text = (peek s) == 124 || (peek s) == 62
-       Ok (doc, s) = inline depth indent s
-       if block_text { Ok (_, s) = next_line s
-        Ok (doc, s) } else { Ok s = line_tail s
-        Ok (_, s) = next_line s
-        Ok (doc, s) }
-      },
+     start = s
+     Ok s = node s
+     Ok (key, s) = token False True s
+     Ok key = key_text key start
+     Ok s = hspace s
+     if (peek s) != 58 { Err (Failure Syntax s.pos) }
+     else {
+      Ok checked = absent key entries 0 (State start.pos s.work s.nodes s.max_depth s.max_nodes)
+      s = State (s.pos + 1) checked.work checked.nodes checked.max_depth checked.max_nodes
+      Ok (value, s) = value_after (depth + 1) indent s
+      Ok s = spend ((len entries) + 1) s
+      block_map depth indent (entries ++ [(key, value)]) s
      }
     }
    }
@@ -627,23 +630,23 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      block_seq depth indent (items ++ [value]) s
     }
    }
-   block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
-    if ((peek s) == -1 || column s.pos < indent || marker 45 s || marker 46 s) { Ok (Mapping entries, s) }
-    else if column s.pos > indent { Err (Failure Indentation s.pos) }
-    else if depth >= limits.depth { Err (Failure DepthLimit s.pos) }
+
+    if depth > limits.depth { Err (Failure DepthLimit s.pos) }
+    else if (marker 45 s || marker 46 s) { Err (Failure MultipleDocuments s.pos) }
+    else if ((peek s) == 45 && sep (at (s.pos + 1))) { Ok s = node s
+     block_seq depth indent [] s }
     else {
-     start = s
-     Ok s = node s
-     Ok (key, s) = token False True s
-     Ok key = key_text key start
-     Ok s = hspace s
-     if (peek s) != 58 { Err (Failure Syntax s.pos) }
-     else {
-      Ok checked = absent key entries 0 (State start.pos s.work s.nodes s.max_depth s.max_nodes)
-      s = State (s.pos + 1) checked.work checked.nodes checked.max_depth checked.max_nodes
-      Ok (value, s) = value_after (depth + 1) indent s
-      Ok s = spend ((len entries) + 1) s
-      block_map depth indent (entries ++ [(key, value)]) s
+     Ok (colon, s) = mapping_colon s.pos 0 0 s
+     colon | {
+      Just _ => { Ok s = node s
+       block_map depth indent [] s },
+      Nothing => { block_text = (peek s) == 124 || (peek s) == 62
+       Ok (doc, s) = inline depth indent s
+       if block_text { Ok (_, s) = next_line s
+        Ok (doc, s) } else { Ok s = line_tail s
+        Ok (_, s) = next_line s
+        Ok (doc, s) }
+      },
      }
     }
    }

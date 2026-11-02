@@ -195,3 +195,42 @@ fn exact_block_chomping_at_eof_and_folding() {
  h.yes(">-\n  a\n    b\n  c\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n  b\\nc\"))");
  h.yes("|+\r\n  a\r\n\r\n", "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\\n\"))");
 }
+
+#[test]
+fn yaml_flow_keys_scalars_and_located_unsupported_features() {
+ let mut h = Harness::new();
+ h.encoded("\"<<\": 2", "\"<<\": 2");
+ h.encoded("'<<': 2", "\"<<\": 2");
+ h.encoded("{a: [1,2]}", "\"a\":\n  - 1\n  - 2");
+ h.encoded("{'a':1}", "\"a\": 1");
+ h.encoded("[http://x]", "- \"http://x\"");
+ h.encoded("a#b", "\"a#b\"");
+ h.encoded("yes", "\"yes\"");
+ h.encoded("on", "\"on\"");
+ h.encoded("\"null\"", "\"null\"");
+ h.encoded("null", "null");
+ h.encoded("TRUE", "true");
+ h.encoded("---\na: 1\n...\n", "\"a\": 1");
+ h.encoded("\"\\r\"", "\"\\u000d\"");
+ h.yes("<<: {a: 1}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedMerge 0 1 1), _ => False }");
+ h.yes("{<<: {a: 1}}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedMerge 1 1 2), _ => False }");
+ h.yes("\"<<\": 1\n'<<': 2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.DuplicateKey 8 2 1), _ => False }");
+ h.yes("{a:[1,2]}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 3 1 4), _ => False }");
+ h.yes("{a:1}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }");
+ h.yes("{a}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }");
+ h.yes("[a: 1]", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }");
+ h.yes("true: value", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.NonStringKey 0 1 1), _ => False }");
+ h.yes("a: 1\na: 2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.DuplicateKey 5 2 1), _ => False }");
+ h.yes("a: *x", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedAlias 3 1 4), _ => False }");
+ h.yes("a: !x v", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedTag 3 1 4), _ => False }");
+ h.yes("%YAML 1.2\na: 1", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedDirective 0 1 1), _ => False }");
+ h.yes("a: [2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 5 1 6), _ => False }");
+ h.yes("a\rb", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 1 1 2), _ => False }");
+ h.yes("a:\n\tbad", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Indentation 3 2 1), _ => False }");
+ h.yes("|2\n  a", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedBlockIndent 1 1 2), _ => False }");
+ h.yes("", "doc = yaml.Mapping [(\"<<\", yaml.Number \"2\")]\n(yaml.stringify e doc) == (Ok \"\\\"<<\\\": 2\")");
+ h.parse_reason(".nan", "NonFinite");
+ h.parse_reason("a:\n- x", "UnsupportedIndentlessSequence");
+ h.parse_reason("|\n    \n  a", "Indentation");
+ h.parse_reason("a: \"x\ny\"", "UnsupportedMultilineScalar");
+}

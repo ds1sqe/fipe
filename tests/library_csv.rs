@@ -159,3 +159,32 @@ fn typed_counter_reordered_header_and_checked_cells() {
  h.yes("label,count,extra\na,2,x", &[COUNTER, "csv.decode convert options p input | { Err (csv.DecodeFailed error) => error == (csv.ConversionError csv.UnknownField [csv.Field \"extra\"]), _ => False }"].join("\n"));
  h.yes("label\na", &[COUNTER, "csv.decode convert options p input | { Err (csv.DecodeFailed error) => error == (csv.ConversionError csv.MissingField [csv.Field \"count\"]), _ => False }"].join("\n"));
 }
+
+#[test]
+fn csv_preserves_empty_control_unicode_and_header_cells() {
+ let mut h = Harness::new();
+ h.encoded("", "");
+ h.encoded("\n", "\"\"");
+ h.encoded("\n\n", "\"\"\n\"\"");
+ h.encoded("a,", "a,\"\"");
+ h.encoded("\"a\rb\",é", "\"a\rb\",\"é\"");
+ h.encoded("a\tb,x", "a\tb,x");
+ h.yes("\0,x", "doc = must (csv.parse o p input)\n(csv.stringify o e doc) == (Ok input)");
+ h.yes("\u{feff}x", "table = csv.Table Nothing [csv.Row [input]]\nout = must (csv.stringify o e table)\n(csv.parse o p out) == (Ok table)");
+ h.yes("label,count,note,empty\r\n\"a,b\",2,\"line1\nline2\",\r\n", "o = csv.Options 44 csv.FirstRow csv.CRLF\ndoc = must (csv.parse o p input)\ndoc == (csv.Table (Just (csv.Row [\"label\", \"count\", \"note\", \"empty\"])) [csv.Row [\"a,b\", \"2\", \"line1\\nline2\", \"\"]])");
+}
+#[test]
+fn csv_located_refusals_and_manual_boundaries() {
+ let mut h = Harness::new();
+ h.yes("a,a\n1,2", "o = csv.Options 44 csv.FirstRow csv.LF\ncsv.parse o p input | { Err error => error == (csv.ParseError csv.DuplicateHeader 2 1 3 1 2), _ => False }");
+ h.yes("a,\nx,y", "o = csv.Options 44 csv.FirstRow csv.LF\ncsv.parse o p input | { Err error => error == (csv.ParseError csv.EmptyHeader 2 1 3 1 2), _ => False }");
+ h.yes("count\n\"two", "o = csv.Options 44 csv.FirstRow csv.LF\ncsv.parse o p input | { Err error => error == (csv.ParseError csv.Syntax 10 2 5 2 1), _ => False }");
+ h.yes("é,\"x\"z", "o = csv.Options 44 csv.NoHeader csv.LF\ncsv.parse o p input | { Err error => error == (csv.ParseError csv.Syntax 6 1 6 1 2), _ => False }");
+ h.yes("\"é\r\nx\"z", "o = csv.Options 44 csv.NoHeader csv.LF\ncsv.parse o p input | { Err error => error == (csv.ParseError csv.Syntax 7 2 3 1 1), _ => False }");
+ h.yes("a,b\n1", "o = csv.Options 44 csv.NoHeader csv.LF\ncsv.parse o p input | { Err error => error == (csv.ParseError csv.RaggedRow 5 2 2 2 2), _ => False }");
+ h.parse_reason("\u{feff}x", "Syntax");
+ h.parse_reason("\"a\" ", "Syntax");
+ h.parse_reason("a\"b", "Syntax");
+ h.yes("", "(csv.stringify o e (csv.Table Nothing [csv.Row []])) == (Err (csv.EncodeError csv.RaggedRow [csv.DataRow 0, csv.Column 0] Nothing))");
+ h.yes("", "o = csv.Options 44 csv.FirstRow csv.LF\n(csv.stringify o e (csv.Table (Just (csv.Row [])) [])) == (Err (csv.EncodeError csv.EmptyHeader [csv.Field \"header\", csv.Column 0] Nothing))");
+}
