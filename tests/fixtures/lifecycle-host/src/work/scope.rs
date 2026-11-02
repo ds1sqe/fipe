@@ -265,35 +265,69 @@ impl Scope {
         self.checkpoint(self.entries.len() - 1);
         Ok((task.clone(), self.progress(self.index(&task)?)))
     }
-    pub fn metadata_ticket(&self, host: &Host, task: &Task) -> Result<MetadataTicket, MetadataError> {
+    pub fn metadata_ticket(
+        &self,
+        host: &Host,
+        task: &Task,
+    ) -> Result<MetadataTicket, MetadataError> {
         self.host(host).map_err(|_| MetadataError::Association)?;
         let i = self.index(task).map_err(|_| MetadataError::Association)?;
-        if self.entries[i].end.is_some() { return Err(MetadataError::Association); }
+        if self.entries[i].end.is_some() {
+            return Err(MetadataError::Association);
+        }
         let running = self.entries[i].running.borrow();
-        let Some(Pending::Metadata(pending)) = &running.pending else { return Err(MetadataError::Association); };
+        let Some(Pending::Metadata(pending)) = &running.pending else {
+            return Err(MetadataError::Association);
+        };
         let association = pending.0.borrow().association.clone();
         running.metadata_cell(host, &association)?;
         Ok(MetadataTicket(association))
     }
-    pub fn take_metadata_reply(&mut self, host: &Host, task: &Task, ticket: &MetadataTicket) -> Result<MetadataReply, MetadataError> {
+    pub fn take_metadata_reply(
+        &mut self,
+        host: &Host,
+        task: &Task,
+        ticket: &MetadataTicket,
+    ) -> Result<MetadataReply, MetadataError> {
         self.host(host).map_err(|_| MetadataError::Association)?;
         let i = self.index(task).map_err(|_| MetadataError::Association)?;
         self.checkpoint(i);
-        if self.entries[i].end.is_some() { return Err(MetadataError::Association); }
-        self.entries[i].running.borrow_mut().take_metadata_reply(host, ticket)
+        if self.entries[i].end.is_some() {
+            return Err(MetadataError::Association);
+        }
+        self.entries[i]
+            .running
+            .borrow_mut()
+            .take_metadata_reply(host, ticket)
     }
-    pub fn publish_metadata(&mut self, host: &mut Host, task: &Task, reply: MetadataReply) -> Result<ScopedProgress, MetadataPublishError> {
+    pub fn publish_metadata(
+        &mut self,
+        host: &mut Host,
+        task: &Task,
+        reply: MetadataReply,
+    ) -> Result<ScopedProgress, MetadataPublishError> {
         let result = (|| -> Result<(), MetadataError> {
             self.host(host).map_err(|_| MetadataError::Association)?;
             let i = self.index(task).map_err(|_| MetadataError::Association)?;
             self.checkpoint(i);
-            if self.entries[i].end.is_some() { return Err(MetadataError::Association); }
-            self.entries[i].running.borrow().validate_submission(host, &reply)?;
+            if self.entries[i].end.is_some() {
+                return Err(MetadataError::Association);
+            }
+            self.entries[i]
+                .running
+                .borrow()
+                .validate_submission(host, &reply)?;
             Ok(())
         })();
-        if let Err(error) = result { return Err(MetadataPublishError { error, reply }); }
+        if let Err(error) = result {
+            return Err(MetadataPublishError { error, reply });
+        }
         let i = self.index(task).expect("validated task");
-        let cell = self.entries[i].running.borrow().validate_submission(host, &reply).expect("validated submission");
+        let cell = self.entries[i]
+            .running
+            .borrow()
+            .validate_submission(host, &reply)
+            .expect("validated submission");
         cell.borrow_mut().queued = Some(reply);
         Ok(ScopedProgress::Waiting)
     }
@@ -453,10 +487,11 @@ impl Scope {
                 Some((self.id, self.local.clone(), deadline));
             let handle = self.entries[i].running.clone();
             let mut running = handle.borrow_mut();
-            if let Some(observer) = running
-                .pending
-                .as_ref()
-                .and_then(|p| match p { Pending::Work(p) => Some(Observer(p.association.clone())), Pending::Metadata(_) => None })
+            if let Some(observer) =
+                running.pending.as_ref().and_then(|p| match p {
+                    Pending::Work(p) => Some(Observer(p.association.clone())),
+                    Pending::Metadata(_) => None,
+                })
             {
                 if observations >= self.limits.observations
                     || deliveries >= self.limits.deliveries
@@ -488,11 +523,15 @@ impl Scope {
                 _ => None,
             };
             if let Some(cell) = metadata {
-                if observations >= self.limits.observations || deliveries >= self.limits.deliveries || cell.borrow().queued.is_none() {
+                if observations >= self.limits.observations
+                    || deliveries >= self.limits.deliveries
+                    || cell.borrow().queued.is_none()
+                {
                     host.state.borrow_mut().active_scope = None;
                     continue;
                 }
-                let reply = cell.borrow_mut().queued.take().expect("queued reply");
+                let reply =
+                    cell.borrow_mut().queued.take().expect("queued reply");
                 observations += 1;
                 let result = running.finish_metadata(host, reply);
                 running.machine.answer(Reply::Value(result));
@@ -534,7 +573,9 @@ impl Scope {
                     let data_request = match &request {
                         Request::Call { declaration, .. } => {
                             let tables = running.program.tables.borrow();
-                            tables.namespaces[tables.declarations[*declaration].namespace] == "app.data"
+                            tables.namespaces
+                                [tables.declarations[*declaration].namespace]
+                                == "app.data"
                         }
                         _ => false,
                     };
@@ -660,43 +701,121 @@ mod metadata_tests {
     fn setup() -> (SharedRecord, Context, Host, Scope, Task) {
         let r = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
         let mut h = Host::with_limits(Limits::default()).unwrap();
-        h.register_data("r", r.attach(DataGrants { schema:true, read:true, write:true, atomic:true }).unwrap().0).unwrap();
-        let mut c = Context::default();let mut scope = h.scope(Limits::default()).unwrap();
+        h.register_data(
+            "r",
+            r.attach(DataGrants {
+                schema: true,
+                read: true,
+                write: true,
+                atomic: true,
+            })
+            .unwrap()
+            .0,
+        )
+        .unwrap();
+        let mut c = Context::default();
+        let mut scope = h.scope(Limits::default()).unwrap();
         let checked = c.prepare("data.read_schema (data.request_schema (data.record \"r\")) \"counter\"").unwrap();
-        let (task, _) = scope.execute(&mut c, &mut h, &checked, None, OperationOptions::None).unwrap();
-        for _ in 0..100 { if scope.metadata_ticket(&h, &task).is_ok() { return (r,c,h,scope,task); } scope.drive(&mut h).unwrap(); }
+        let (task, _) = scope
+            .execute(&mut c, &mut h, &checked, None, OperationOptions::None)
+            .unwrap();
+        for _ in 0..100 {
+            if scope.metadata_ticket(&h, &task).is_ok() {
+                return (r, c, h, scope, task);
+            }
+            scope.drive(&mut h).unwrap();
+        }
         panic!("metadata stop")
     }
     #[test]
     fn queued_metadata_requires_both_budgets_and_cancellation_wins() {
-        for cause in [Cause::Requested,Cause::Deadline,Cause::SiblingFailed,Cause::ScopeExit] {
-            let (r,_c,mut h,mut scope,task)=setup();let ticket=scope.metadata_ticket(&h,&task).unwrap();let reply=scope.take_metadata_reply(&h,&task,&ticket).unwrap();
-            assert!(scope.publish_metadata(&mut h,&task,reply).is_ok());
-            for (observations,deliveries) in [(0,1),(1,0)] {
-                scope.limits.observations=observations;scope.limits.deliveries=deliveries;
-                scope.drive(&mut h).unwrap();assert_eq!(r.status().unwrap().successful_reads(),0);
-                assert!(scope.entries[0].running.borrow().pending.is_some());assert!(h.state.borrow().active_scope.is_none());
+        for cause in [
+            Cause::Requested,
+            Cause::Deadline,
+            Cause::SiblingFailed,
+            Cause::ScopeExit,
+        ] {
+            let (r, _c, mut h, mut scope, task) = setup();
+            let ticket = scope.metadata_ticket(&h, &task).unwrap();
+            let reply = scope.take_metadata_reply(&h, &task, &ticket).unwrap();
+            assert!(scope.publish_metadata(&mut h, &task, reply).is_ok());
+            for (observations, deliveries) in [(0, 1), (1, 0)] {
+                scope.limits.observations = observations;
+                scope.limits.deliveries = deliveries;
+                scope.drive(&mut h).unwrap();
+                assert_eq!(r.status().unwrap().successful_reads(), 0);
+                assert!(scope.entries[0].running.borrow().pending.is_some());
+                assert!(h.state.borrow().active_scope.is_none());
             }
-            scope.limits.observations=1;scope.limits.deliveries=1;
-            if cause==Cause::Deadline {scope.entries[0].deadline=Some(Instant::now());} else {scope.entries[0].requested=Some(cause);}
-            scope.drive(&mut h).unwrap();assert!(scope.entries[0].running.borrow().pending.is_none());assert_eq!(r.status().unwrap().accounting().live(Dimension::CopyBytes),0);assert_eq!(r.status().unwrap().successful_reads(),0);
-            assert!(scope.metadata_ticket(&h,&task).is_err());
+            scope.limits.observations = 1;
+            scope.limits.deliveries = 1;
+            if cause == Cause::Deadline {
+                scope.entries[0].deadline = Some(Instant::now());
+            } else {
+                scope.entries[0].requested = Some(cause);
+            }
+            scope.drive(&mut h).unwrap();
+            assert!(scope.entries[0].running.borrow().pending.is_none());
+            assert_eq!(
+                r.status().unwrap().accounting().live(Dimension::CopyBytes),
+                0
+            );
+            assert_eq!(r.status().unwrap().successful_reads(), 0);
+            assert!(scope.metadata_ticket(&h, &task).is_err());
         }
     }
     #[test]
     fn scope_drop_and_missing_reply_have_no_implicit_publication() {
-        let (r,_c,mut h,mut scope,task)=setup();let before=r.status().unwrap();
-        for _ in 0..3 {scope.drive(&mut h).unwrap();}assert_eq!(r.status().unwrap(),before);
-        let ticket=scope.metadata_ticket(&h,&task).unwrap();let reply=scope.take_metadata_reply(&h,&task,&ticket).unwrap();let history=reply.snapshot().clone();assert!(scope.publish_metadata(&mut h,&task,reply).is_ok());
-        drop(scope);assert_eq!(r.status().unwrap().successful_reads(),0);assert!(r.status().unwrap().accounting().live(Dimension::CopyBytes)>0);drop(history);assert_eq!(r.status().unwrap().accounting().live(Dimension::CopyBytes),0);
+        let (r, _c, mut h, mut scope, task) = setup();
+        let before = r.status().unwrap();
+        for _ in 0..3 {
+            scope.drive(&mut h).unwrap();
+        }
+        assert_eq!(r.status().unwrap(), before);
+        let ticket = scope.metadata_ticket(&h, &task).unwrap();
+        let reply = scope.take_metadata_reply(&h, &task, &ticket).unwrap();
+        let history = reply.snapshot().clone();
+        assert!(scope.publish_metadata(&mut h, &task, reply).is_ok());
+        drop(scope);
+        assert_eq!(r.status().unwrap().successful_reads(), 0);
+        assert!(
+            r.status().unwrap().accounting().live(Dimension::CopyBytes) > 0
+        );
+        drop(history);
+        assert_eq!(
+            r.status().unwrap().accounting().live(Dimension::CopyBytes),
+            0
+        );
     }
     #[test]
     fn metadata_task_pairing_preserves_rejected_reply() {
-        let (_r,mut c,mut h,mut scope,task)=setup();let ticket=scope.metadata_ticket(&h,&task).unwrap();let reply=scope.take_metadata_reply(&h,&task,&ticket).unwrap();
-        let checked=c.prepare("3").unwrap();let(other,_)=scope.execute(&mut c,&mut h,&checked,None,OperationOptions::None).unwrap();
-        let error=match scope.publish_metadata(&mut h,&other,reply){Err(e)=>e,Ok(_)=>panic!("wrong task")};assert_eq!(error.error(),&MetadataError::Association);
-        assert!(scope.publish_metadata(&mut h,&task,error.into_reply()).is_ok());
-        for _ in 0..100 {scope.drive(&mut h).unwrap();if scope.entries[0].end.is_some(){break;}}
-        assert!(matches!(scope.entries[0].end,Some(TaskEnd::Computed {value:Value::Int(2),..})));
+        let (_r, mut c, mut h, mut scope, task) = setup();
+        let ticket = scope.metadata_ticket(&h, &task).unwrap();
+        let reply = scope.take_metadata_reply(&h, &task, &ticket).unwrap();
+        let checked = c.prepare("3").unwrap();
+        let (other, _) = scope
+            .execute(&mut c, &mut h, &checked, None, OperationOptions::None)
+            .unwrap();
+        let error = match scope.publish_metadata(&mut h, &other, reply) {
+            Err(e) => e,
+            Ok(_) => panic!("wrong task"),
+        };
+        assert_eq!(error.error(), &MetadataError::Association);
+        assert!(scope
+            .publish_metadata(&mut h, &task, error.into_reply())
+            .is_ok());
+        for _ in 0..100 {
+            scope.drive(&mut h).unwrap();
+            if scope.entries[0].end.is_some() {
+                break;
+            }
+        }
+        assert!(matches!(
+            scope.entries[0].end,
+            Some(TaskEnd::Computed {
+                value: Value::Int(2),
+                ..
+            })
+        ));
     }
 }

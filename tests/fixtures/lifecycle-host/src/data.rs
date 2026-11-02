@@ -43,31 +43,59 @@ pub enum DataError {
 /// Native protocol refusals are distinct from checked provider failures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataError {
-    Association, AlreadyTaken, Unknown, Unavailable, Cancelled, Data(DataError),
+    Association,
+    AlreadyTaken,
+    Unknown,
+    Unavailable,
+    Cancelled,
+    Data(DataError),
 }
 impl From<DataError> for MetadataError {
-    fn from(error: DataError) -> Self { Self::Data(error) }
+    fn from(error: DataError) -> Self {
+        Self::Data(error)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MetadataKind { Schema, Field }
+pub enum MetadataKind {
+    Schema,
+    Field,
+}
 #[derive(Clone, Copy)]
-pub struct MetadataLimits { pub(crate) pending: usize }
+pub struct MetadataLimits {
+    pub(crate) pending: usize,
+}
 impl Default for MetadataLimits {
-    fn default() -> Self { Self { pending: HARD } }
+    fn default() -> Self {
+        Self { pending: HARD }
+    }
 }
 impl MetadataLimits {
     pub fn pending(self, n: usize) -> std::result::Result<Self, MetadataError> {
-        if n > self.pending { Err(DataError::Profile.into()) } else { Ok(Self { pending: n }) }
+        if n > self.pending {
+            Err(DataError::Profile.into())
+        } else {
+            Ok(Self { pending: n })
+        }
     }
 }
 /// Opaque source declarations do not establish a runtime length.
-pub fn declared_length(namespace: &fipe::decl::Namespace, name: &str)
-    -> std::result::Result<usize, MetadataError>
-{
+pub fn declared_length(
+    namespace: &fipe::decl::Namespace,
+    name: &str,
+) -> std::result::Result<usize, MetadataError> {
     match namespace.ty(name) {
-        Some(decl) if matches!(decl.kind, fipe::decl::Kind::Type { opaque: true, .. }) => Err(MetadataError::Unknown),
+        Some(decl)
+            if matches!(
+                decl.kind,
+                fipe::decl::Kind::Type { opaque: true, .. }
+            ) =>
+        {
+            Err(MetadataError::Unknown)
+        }
         Some(_) => Err(DataError::Unsupported.into()),
-        None if namespace.value(name).is_some() => Err(DataError::Unsupported.into()),
+        None if namespace.value(name).is_some() => {
+            Err(DataError::Unsupported.into())
+        }
         None => Err(DataError::Name.into()),
     }
 }
@@ -699,7 +727,9 @@ pub(crate) struct MetadataSubject {
     reserved: Cell<bool>,
 }
 impl MetadataSubject {
-    pub(crate) fn release(&self) { self.reserved.set(false); }
+    pub(crate) fn release(&self) {
+        self.reserved.set(false);
+    }
 }
 /// Owner-thread tables; native registrations and checked descriptors have different lifetimes.
 pub(crate) struct Registry {
@@ -726,63 +756,188 @@ impl Default for Registry {
 }
 impl Registry {
     fn reserved(&self, provider: Option<&Arc<()>>) -> usize {
-        self.reservations.iter().filter(|r| r.reserved.get() && provider.is_none_or(|p| Arc::ptr_eq(p, &r.provider))).count()
+        self.reservations
+            .iter()
+            .filter(|r| {
+                r.reserved.get()
+                    && provider.is_none_or(|p| Arc::ptr_eq(p, &r.provider))
+            })
+            .count()
     }
-    pub(crate) fn capture_metadata(&mut self, kind: MetadataKind, value: &Value,
-        witness: ResourceType, site: Site) -> Result<(Rc<MetadataSubject>, SchemaObservation, Option<FieldId>)>
-    {
+    pub(crate) fn capture_metadata(
+        &mut self,
+        kind: MetadataKind,
+        value: &Value,
+        witness: ResourceType,
+        site: Site,
+    ) -> Result<(Rc<MetadataSubject>, SchemaObservation, Option<FieldId>)> {
         self.reservations.retain(|r| r.reserved.get());
         let field = if kind == MetadataKind::Field {
             let (id, ty) = self.decode(value, 1)?;
-            if ty != witness { return Err(DataError::Type); }
+            if ty != witness {
+                return Err(DataError::Type);
+            }
             Some((id, self.field(value)?))
-        } else { None };
-        let i = match &field { Some((_, f)) => f.binding, None => self.record(value)? };
+        } else {
+            None
+        };
+        let i = match &field {
+            Some((_, f)) => f.binding,
+            None => self.record(value)?,
+        };
         let b = &self.bindings[i];
         let access = &b.attachment.access;
         let p = &access.provider;
         let s = p.lock()?;
         access.check(&s, Need::SCHEMA)?;
         if let Some((_, f)) = &field {
-            if b.revision != f.binding_revision || s.source != f.source || s.schema != f.schema || s.data != f.data {
+            if b.revision != f.binding_revision
+                || s.source != f.source
+                || s.schema != f.schema
+                || s.data != f.data
+            {
                 return Err(DataError::Stale);
             }
-            SharedRecord::validate_layout(f.layout, f.field.offset, f.field.width)?;
-            if s.fields().into_iter().find(|v| v.id == f.field.id) != Some(f.field) { return Err(DataError::Stale); }
+            SharedRecord::validate_layout(
+                f.layout,
+                f.field.offset,
+                f.field.width,
+            )?;
+            if s.fields().into_iter().find(|v| v.id == f.field.id)
+                != Some(f.field)
+            {
+                return Err(DataError::Stale);
+            }
         }
         let schema = kind == MetadataKind::Schema;
-        if schema && (self.schemas.len() + self.reserved(None) >= HARD || self.schemas.iter().filter(|v| Arc::ptr_eq(&v.observation.provider, &p.0.identity)).count() + self.reserved(Some(&p.0.identity)) >= p.0.limits.schemas) { return Err(DataError::Profile); }
+        if schema
+            && (self.schemas.len() + self.reserved(None) >= HARD
+                || self
+                    .schemas
+                    .iter()
+                    .filter(|v| {
+                        Arc::ptr_eq(&v.observation.provider, &p.0.identity)
+                    })
+                    .count()
+                    + self.reserved(Some(&p.0.identity))
+                    >= p.0.limits.schemas)
+        {
+            return Err(DataError::Profile);
+        }
         let m = size_of::<SchemaPayload>();
-        if m > p.0.limits.observation_bytes || p.0.observations.load(Ordering::Relaxed) >= p.0.limits.observations { return Err(DataError::Profile); }
-        let id = if schema { next(self.next)? } else { field.as_ref().unwrap().0 };
-        let mut charge = charge(&p.0.book, &[(Dimension::CopyBytes, m as u64), (Dimension::CopiedBytes, m as u64)])?;
-        let payload = SchemaPayload { source_revision: s.source, binding_revision: b.revision, schema_revision: s.schema, observed_data_revision: s.data, fields: s.fields(), layout: RecordLayout::default() };
-        let subject = Rc::new(MetadataSubject { generation: self.generation, binding: i, revision: b.revision, provider: p.0.identity.clone(), witness, field: field.as_ref().map(|(id, f)| (*id, f.read, f.write)), id, reserved: Cell::new(schema) });
+        if m > p.0.limits.observation_bytes
+            || p.0.observations.load(Ordering::Relaxed)
+                >= p.0.limits.observations
+        {
+            return Err(DataError::Profile);
+        }
+        let id = if schema {
+            next(self.next)?
+        } else {
+            field.as_ref().unwrap().0
+        };
+        let mut charge = charge(
+            &p.0.book,
+            &[
+                (Dimension::CopyBytes, m as u64),
+                (Dimension::CopiedBytes, m as u64),
+            ],
+        )?;
+        let payload = SchemaPayload {
+            source_revision: s.source,
+            binding_revision: b.revision,
+            schema_revision: s.schema,
+            observed_data_revision: s.data,
+            fields: s.fields(),
+            layout: RecordLayout::default(),
+        };
+        let subject = Rc::new(MetadataSubject {
+            generation: self.generation,
+            binding: i,
+            revision: b.revision,
+            provider: p.0.identity.clone(),
+            witness,
+            field: field.as_ref().map(|(id, f)| (*id, f.read, f.write)),
+            id,
+            reserved: Cell::new(schema),
+        });
         charge.commit(Dimension::CopiedBytes, m as u64);
         p.0.observations.fetch_add(1, Ordering::Relaxed);
-        let observation = SchemaObservation { owner: Arc::new(SchemaPayloadOwner { payload, _charge: charge, count: p.0.observations.clone() }), provider: p.0.identity.clone(), site };
+        let observation = SchemaObservation {
+            owner: Arc::new(SchemaPayloadOwner {
+                payload,
+                _charge: charge,
+                count: p.0.observations.clone(),
+            }),
+            provider: p.0.identity.clone(),
+            site,
+        };
         drop(s);
-        if schema { self.next = id; self.reservations.push(subject.clone()); }
+        if schema {
+            self.next = id;
+            self.reservations.push(subject.clone());
+        }
         Ok((subject, observation, field.map(|(_, f)| f.field.id)))
     }
-    pub(crate) fn publish_metadata(&mut self, subject: &MetadataSubject, observation: &SchemaObservation) -> Result<Value> {
-        if subject.generation != self.generation { return Err(DataError::Generation); }
-        let b = self.bindings.get(subject.binding).filter(|b| b.revision == subject.revision).ok_or(DataError::Stale)?;
+    pub(crate) fn publish_metadata(
+        &mut self,
+        subject: &MetadataSubject,
+        observation: &SchemaObservation,
+    ) -> Result<Value> {
+        if subject.generation != self.generation {
+            return Err(DataError::Generation);
+        }
+        let b = self
+            .bindings
+            .get(subject.binding)
+            .filter(|b| b.revision == subject.revision)
+            .ok_or(DataError::Stale)?;
         let access = &b.attachment.access;
         let p = &access.provider;
         let s = p.lock()?;
         access.check(&s, Need::SCHEMA)?;
-        if !Arc::ptr_eq(&p.0.identity, &subject.provider) || s.source != observation.source_revision() || s.schema != observation.schema_revision() { return Err(DataError::Stale); }
+        if !Arc::ptr_eq(&p.0.identity, &subject.provider)
+            || s.source != observation.source_revision()
+            || s.schema != observation.schema_revision()
+        {
+            return Err(DataError::Stale);
+        }
         if let Some((id, read, write)) = subject.field {
-            let slot = self.fields.iter().find(|f| f.id == id).ok_or(DataError::Stale)?;
-            if slot.witness != subject.witness { return Err(DataError::Type); }
+            let slot = self
+                .fields
+                .iter()
+                .find(|f| f.id == id)
+                .ok_or(DataError::Stale)?;
+            if slot.witness != subject.witness {
+                return Err(DataError::Type);
+            }
             let f = &slot.entry;
-            if f.binding_revision != b.revision || f.read != read || f.write != write || s.data != f.data || s.data != observation.observed_data_revision() || s.fields().into_iter().find(|v| v.id == f.field.id) != Some(f.field) { return Err(DataError::Stale); }
-            SharedRecord::validate_layout(f.layout, f.field.offset, f.field.width)?;
+            if f.binding_revision != b.revision
+                || f.read != read
+                || f.write != write
+                || s.data != f.data
+                || s.data != observation.observed_data_revision()
+                || s.fields().into_iter().find(|v| v.id == f.field.id)
+                    != Some(f.field)
+            {
+                return Err(DataError::Stale);
+            }
+            SharedRecord::validate_layout(
+                f.layout,
+                f.field.offset,
+                f.field.width,
+            )?;
             Ok(self.key(&subject.witness, id, 1))
         } else {
-            if !subject.reserved.get() { return Err(DataError::Stale); }
-            self.schemas.push(SchemaSlot { id: subject.id, witness: subject.witness.clone(), binding: subject.binding, observation: observation.clone() });
+            if !subject.reserved.get() {
+                return Err(DataError::Stale);
+            }
+            self.schemas.push(SchemaSlot {
+                id: subject.id,
+                witness: subject.witness.clone(),
+                binding: subject.binding,
+                observation: observation.clone(),
+            });
             subject.release();
             Ok(self.key(&subject.witness, subject.id, 2))
         }
@@ -801,7 +956,9 @@ impl Registry {
     pub(crate) fn reset(&mut self) {
         self.generation += 1;
         self.next = 0;
-        for reservation in self.reservations.drain(..) { reservation.reserved.set(false); }
+        for reservation in self.reservations.drain(..) {
+            reservation.reserved.set(false);
+        }
         self.fields.clear();
         self.schemas.clear();
         for b in &mut self.bindings {
@@ -810,7 +967,9 @@ impl Registry {
         }
     }
     pub(crate) fn clear(&mut self) {
-        for reservation in self.reservations.drain(..) { reservation.reserved.set(false); }
+        for reservation in self.reservations.drain(..) {
+            reservation.reserved.set(false);
+        }
         self.fields.clear();
         self.schemas.clear();
         self.bindings.clear();
@@ -858,7 +1017,11 @@ impl Registry {
             record: None,
         };
         if let Some(i) = existing {
-            for r in &self.reservations { if r.binding == i { r.reserved.set(false); } }
+            for r in &self.reservations {
+                if r.binding == i {
+                    r.reserved.set(false);
+                }
+            }
             self.reservations.retain(|r| r.reserved.get());
             self.fields.retain(|f| f.entry.binding != i);
             self.schemas.retain(|s| s.binding != i);
@@ -1057,7 +1220,8 @@ impl Registry {
                     .count();
                 let m = size_of::<SchemaPayload>();
                 if self.schemas.len() + self.reserved(None) >= HARD
-                    || count + self.reserved(Some(&p.0.identity)) >= p.0.limits.schemas
+                    || count + self.reserved(Some(&p.0.identity))
+                        >= p.0.limits.schemas
                     || p.0.observations.load(Ordering::Relaxed)
                         >= p.0.limits.observations
                     || m > p.0.limits.observation_bytes
@@ -2805,50 +2969,197 @@ mod tests {
 mod metadata_source_tests {
     use super::*;
     use crate::work::{Context, Host, Progress};
-    use fipe::{analysis, decl::{Declarations, Kind}, embed::{Outcome, Reply, Request}, lex::lex, parse::parse_partial, resolve::Origin, session::Session};
+    use fipe::{
+        analysis,
+        decl::{Declarations, Kind},
+        embed::{Outcome, Reply, Request},
+        lex::lex,
+        parse::parse_partial,
+        resolve::Origin,
+        session::Session,
+    };
 
     #[test]
-    fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
-        let record = SharedRecord::new([2,7], DataLimits::default()).unwrap();
-        let mut host = Host::default();
-        host.register_data("r",record.attach(DataGrants {schema:true,read:true,write:true,atomic:true}).unwrap().0).unwrap();
-        let sentinel = "pub getter: () -> Integer\npub default_value: () -> Integer\npub predicate: () -> Integer\npub formatter: () -> Integer\npub defaulted: (value: Integer = 2) -> Integer";
-        let mut declarations = Declarations::new();declarations.module("app.data",API).unwrap();declarations.module("sentinel",sentinel).unwrap();
-        let mut counters=[0usize;4];
-        let mut session=Session::new(declarations.clone());
-        assert!(matches!(session.line("use sentinel"),Outcome::Done(_)));
-        for (index,label) in ["getter","default_value","predicate","formatter"].iter().enumerate() {
-            let Outcome::Done(report)=session.line(&format!("sentinel.{label} ()")) else {panic!("checked source")};
-            assert!(report.diagnostics.is_empty());
-            let program=fipe::compile::compile(report.unit.as_ref().unwrap());
-            let mut machine=fipe::vm::Machine::new(Some(1000));
-            let Outcome::Request(Request::Call { declaration, arguments, .. })=machine.run(&program) else {panic!("real external request")};
-            assert_eq!(program.tables.borrow().declarations[declaration].label,*label);
-            assert_eq!(arguments,[Value::Unit]);counters[index]+=1;
-            assert!(matches!(machine.reply(&program,Reply::Value(Ok(Value::Int(2)))),Outcome::Done(Ok(Value::Int(2)))));
+    fn delayed_reorder_bytes_and_matching_poison_leave_no_result_entry() {
+        for poison in [false,true] {
+            let record=SharedRecord::new([2,7],DataLimits::default()).unwrap();let mut host=Host::default();
+            host.register_data("r",record.attach(DataGrants{schema:true,read:true,write:true,atomic:true}).unwrap().0).unwrap();
+            let mut c=Context::default();let p=c.prepare("data.request_schema (data.record \"r\")").unwrap();let(mut e,p)=c.execute(&mut host,&p,None).unwrap();let Progress::Metadata(t)=p else{panic!("pending")};let reply=e.take_metadata_reply(&host,&t).unwrap();let history=reply.snapshot().clone();
+            if poison {
+                let r=record.clone();assert!(std::thread::spawn(move ||{let _guard=r.0.state.lock().unwrap();panic!("metadata poison");}).join().is_err());
+            } else {
+                record.reorder(FieldOrder::TagCounter).unwrap();let state=record.lock().unwrap();assert_eq!(state.read(0),7);assert_eq!(state.read(8),2);println!("metadata reorder physical bytes {:?}, original offset0 is tag7, counter offset8",state.bytes);
+            }
+            let Progress::Done(Err(f))=e.publish_metadata(&mut host,reply).ok().unwrap() else{panic!("fault")};assert_eq!(f.reason,fipe::value::Reason::Host(if poison{"Failed"}else{"Stale"}.into()));assert_eq!(f.span,history.site().span);
+            let p=c.prepare("data.schema (data.record \"r\")").unwrap();
+            if !poison {for _ in 0..3 {assert!(matches!(c.execute(&mut host,&p,None).unwrap().1,Progress::Done(Ok(_))));}}
         }
-        assert_eq!(counters,[1;4]);let old=counters;
-        let before=record.status().unwrap();
+    }
+    #[test]
+    fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
+        let record = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
+        let mut host = Host::default();
+        host.register_data(
+            "r",
+            record
+                .attach(DataGrants {
+                    schema: true,
+                    read: true,
+                    write: true,
+                    atomic: true,
+                })
+                .unwrap()
+                .0,
+        )
+        .unwrap();
+        let sentinel = "pub getter: () -> Integer\npub default_value: () -> Integer\npub predicate: () -> Integer\npub formatter: () -> Integer\npub defaulted: (value: Integer = 2) -> Integer";
+        let mut declarations = Declarations::new();
+        declarations.module("app.data", API).unwrap();
+        declarations.module("sentinel", sentinel).unwrap();
+        let mut counters = [0usize; 4];
+        let mut session = Session::new(declarations.clone());
+        assert!(matches!(session.line("use sentinel"), Outcome::Done(_)));
+        for (index, label) in
+            ["getter", "default_value", "predicate", "formatter"]
+                .iter()
+                .enumerate()
+        {
+            let Outcome::Done(report) =
+                session.line(&format!("sentinel.{label} ()"))
+            else {
+                panic!("checked source")
+            };
+            assert!(report.diagnostics.is_empty());
+            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let mut machine = fipe::vm::Machine::new(Some(1000));
+            let Outcome::Request(Request::Call {
+                declaration,
+                arguments,
+                ..
+            }) = machine.run(&program)
+            else {
+                panic!("real external request")
+            };
+            assert_eq!(
+                program.tables.borrow().declarations[declaration].label,
+                *label
+            );
+            assert_eq!(arguments, [Value::Unit]);
+            counters[index] += 1;
+            assert!(matches!(
+                machine.reply(&program, Reply::Value(Ok(Value::Int(2)))),
+                Outcome::Done(Ok(Value::Int(2)))
+            ));
+        }
+        assert_eq!(counters, [1; 4]);
+        let old = counters;
+        let before = record.status().unwrap();
         let text="use app.data\nuse sentinel\ntype Point { pub counter: Integer, pub tag: Integer = 7 }\np = Point 2\np.counter";
-        let snapshot=analysis::analyze(&parse_partial(lex(text)),&declarations,&[],analysis::Sources {texts:&[text,API,sentinel],current:0,origins:&[(Origin::Host("app.data".into()),1),(Origin::Host("sentinel".into()),2)],current_file:None},analysis::Options::default()).unwrap();
-        assert!(snapshot.diagnostics.is_empty(),"{:?}",snapshot.diagnostics);
-        let namespace=&declarations.modules[0];
-        assert!(matches!(namespace.ty("Record").unwrap().kind,Kind::Type {resource:true,opaque:true,..}));
-        assert!(namespace.value("request_schema").is_some());assert!(namespace.signature("request_schema").is_some());
-        assert_eq!(declared_length(namespace,"Record"),Err(MetadataError::Unknown));
-        assert_eq!(declared_length(namespace,"absent"),Err(DataError::Name.into()));
-        assert_eq!(declared_length(namespace,"record"),Err(DataError::Unsupported.into()));
-        let Kind::Function {spots,..}=declarations.modules[1].signature("defaulted").unwrap() else {panic!("signature")};
-        let default=spots[0].default.unwrap();assert_eq!(sentinel[declarations.modules[1].module.expr(default).unwrap().span.start..declarations.modules[1].module.expr(default).unwrap().span.end],*"2");
+        let snapshot = analysis::analyze(
+            &parse_partial(lex(text)),
+            &declarations,
+            &[],
+            analysis::Sources {
+                texts: &[text, API, sentinel],
+                current: 0,
+                origins: &[
+                    (Origin::Host("app.data".into()), 1),
+                    (Origin::Host("sentinel".into()), 2),
+                ],
+                current_file: None,
+            },
+            analysis::Options::default(),
+        )
+        .unwrap();
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{:?}",
+            snapshot.diagnostics
+        );
+        let namespace = declarations.modules.iter().find(|ns| ns.name == "app.data").unwrap();
+        let sentinel_namespace = declarations.modules.iter().find(|ns| ns.name == "sentinel").unwrap();
+        assert!(matches!(
+            namespace.ty("Record").unwrap().kind,
+            Kind::Type {
+                resource: true,
+                opaque: true,
+                ..
+            }
+        ));
+        assert!(namespace.value("request_schema").is_some());
+        assert!(namespace.signature("request_schema").is_some());
+        assert_eq!(
+            declared_length(namespace, "Record"),
+            Err(MetadataError::Unknown)
+        );
+        assert_eq!(
+            declared_length(namespace, "absent"),
+            Err(DataError::Name.into())
+        );
+        assert_eq!(
+            declared_length(namespace, "record"),
+            Err(DataError::Unsupported.into())
+        );
+        let Kind::Function { spots, .. } =
+            sentinel_namespace.signature("defaulted").unwrap()
+        else {
+            panic!("signature")
+        };
+        let default = spots[0].default.unwrap();
+        assert_eq!(
+            sentinel[sentinel_namespace
+                .module
+                .expr(default)
+                .unwrap()
+                .span
+                .start
+                ..sentinel_namespace
+                    .module
+                    .expr(default)
+                    .unwrap()
+                    .span
+                    .end],
+            *"2"
+        );
         assert!(snapshot.typed.bindings().next().is_some());
-        let shape=snapshot.typed.shapes.iter().find(|s|s.constructors.iter().any(|c|c.name=="Point")).unwrap();
-        assert_eq!(shape.constructors[0].fields[0].name,"counter");assert!(shape.constructors[0].fields[1].default.is_some());
-        assert_eq!(counters,old);assert_eq!(record.status().unwrap(),before);
-        let mut context=Context::default();let checked=context.prepare("data.request_schema (data.record \"r\")").unwrap();let(mut e,p)=context.execute(&mut host,&checked,None).unwrap();let Progress::Metadata(ticket)=p else {panic!("metadata")};
-        let reply=e.take_metadata_reply(&host,&ticket).unwrap();let copied=record.status().unwrap();assert_eq!(copied.successful_reads(),0);
-        assert_eq!(copied.accounting().committed(Dimension::CopiedBytes),size_of::<SchemaPayload>() as u64);
-        assert_eq!(reply.universal_positive(),Err(MetadataError::Unknown));assert_eq!(record.status().unwrap(),copied);
-        let Progress::Done(Ok(schema))=e.publish_metadata(&mut host,reply).ok().unwrap() else {panic!("schema")};
-        let checked=context.prepare("s => data.read_schema s \"counter\"").unwrap();let(_,p)=context.execute(&mut host,&checked,Some(schema)).unwrap();assert!(matches!(p,Progress::Done(Ok(Value::Int(2)))));assert_eq!(record.status().unwrap().successful_reads(),1);
+        let shape = snapshot
+            .typed
+            .shapes
+            .iter()
+            .find(|s| s.constructors.iter().any(|c| c.name == "Point"))
+            .unwrap();
+        assert_eq!(shape.constructors[0].fields[0].name, "counter");
+        assert!(shape.constructors[0].fields[1].default.is_some());
+        assert_eq!(counters, old);
+        assert_eq!(record.status().unwrap(), before);
+        let mut context = Context::default();
+        let checked = context
+            .prepare("data.request_schema (data.record \"r\")")
+            .unwrap();
+        let (mut e, p) = context.execute(&mut host, &checked, None).unwrap();
+        let Progress::Metadata(ticket) = p else {
+            panic!("metadata")
+        };
+        let reply = e.take_metadata_reply(&host, &ticket).unwrap();
+        let copied = record.status().unwrap();
+        assert_eq!(copied.successful_reads(), 0);
+        assert_eq!(
+            copied.accounting().committed(Dimension::CopiedBytes),
+            size_of::<SchemaPayload>() as u64
+        );
+        assert_eq!(reply.universal_positive(), Err(MetadataError::Unknown));
+        assert_eq!(record.status().unwrap(), copied);
+        let Progress::Done(Ok(schema)) =
+            e.publish_metadata(&mut host, reply).ok().unwrap()
+        else {
+            panic!("schema")
+        };
+        let checked = context
+            .prepare("s => data.read_schema s \"counter\"")
+            .unwrap();
+        let (_, p) =
+            context.execute(&mut host, &checked, Some(schema)).unwrap();
+        assert!(matches!(p, Progress::Done(Ok(Value::Int(2)))));
+        assert_eq!(record.status().unwrap().successful_reads(), 1);
     }
 }
