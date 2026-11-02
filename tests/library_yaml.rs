@@ -442,11 +442,35 @@ fn block_scalar_caps_apply_after_chomping_without_raw_output_growth() {
 
 #[test]
 fn based_integers_refuse_before_crossing_the_decimal_digit_cap() {
- let mut h = Harness::new();
- h.checks(&[
+    let mut h = Harness::new();
+    h.checks(&[
   ("0xF", "(yaml.integer (yaml.IntegerLimits 2 1000000) (yaml.Number input)) == (Ok 15) && (yaml.integer (yaml.IntegerLimits 1 1000000) (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))"),
   ("0xFF", "(yaml.integer (yaml.IntegerLimits 3 1000000) (yaml.Number input)) == (Ok 255) && (yaml.integer (yaml.IntegerLimits 2 1000000) (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))"),
   ("0o10", "(yaml.integer (yaml.IntegerLimits 1 1000000) (yaml.Number input)) == (Ok 8) && (yaml.integer (yaml.IntegerLimits 0 1000000) (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))"),
   ("0x0000", "(yaml.integer (yaml.IntegerLimits 1 1000000) (yaml.Number input)) == (Ok 0)"),
+ ]);
+}
+
+#[test]
+fn quote_escapes_comments_and_unsupported_indicators_are_contextual() {
+ let mut h = Harness::new();
+ h.encoded("'a''b'", "\"a'b\"");
+ h.encoded("\"\\x41\\u00e9\\U0001f600\"", "\"Aé😀\"");
+ h.encoded("yes # comment", "\"yes\"");
+ h.encoded("text: \"<<\"", "\"text\": \"<<\"");
+ h.encoded("{a: [1,2,],}", "\"a\":\n  - 1\n  - 2");
+ h.encoded("items:\n  - [a, {b: true}]", "\"items\":\n  -\n    - \"a\"\n    -\n      \"b\": true");
+ h.text_cases("yaml.parse p input | { Ok (yaml.Text text) => text, _ => fault \"expected quoted indicator data\" }", &[("|-\n  &x *x !tag %YAML <<", "&x *x !tag %YAML <<")]);
+ h.checks(&[
+  ("? [a]\n: b", "(yaml.parse p input) == (Err (yaml.ParseError yaml.UnsupportedKey 0 1 1))"),
+  (".Inf", "yaml.parse p input | { Err e => e.reason == yaml.NonFinite, _ => False }"),
+  ("-.INF", "yaml.parse p input | { Err e => e.reason == yaml.NonFinite, _ => False }"),
+  ("+.inf", "yaml.parse p input | { Err e => e.reason == yaml.NonFinite, _ => False }"),
+  ("\"\\q\"", "yaml.parse p input | { Err e => e.reason == yaml.InvalidEscape, _ => False }"),
+  ("\"\\uD800\"", "yaml.parse p input | { Err e => e.reason == yaml.InvalidSurrogate, _ => False }"),
+  ("\"\\U00110000\"", "yaml.parse p input | { Err e => e.reason == yaml.InvalidSurrogate, _ => False }"),
+  ("\0", "(yaml.parse p input) == (Err (yaml.ParseError yaml.Syntax 0 1 1))"),
+  ("\u{feff}a: 1", "(yaml.parse p input) == (Err (yaml.ParseError yaml.Syntax 0 1 1))"),
+  ("[]", "(yaml.parse (yaml.ParseLimits 2 1 1 0 1000000) input) == (Ok (yaml.Sequence []))"),
  ]);
 }

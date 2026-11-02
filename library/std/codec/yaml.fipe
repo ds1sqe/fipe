@@ -2140,29 +2140,64 @@ integer_text:
                     } else {
                         16
                     }
-                    maximum: Natural -> Integer -> Natural -> Result<Integer * Natural, Reason> = digits value work => {
-                        if digits == limits.digits { Ok (value, work) }
+                    maximum:
+                        Natural ->   Integer ->   Natural ->   Result<Integer * Natural, Reason> =
+                        digits       value        work => {
+                        if digits == limits.digits {
+                            Ok (value, work)
+                        }
                         else {
                             cost = 8 * (digits + 2) * (digits + 2)
-                            if cost > work { Err WorkLimit }
-                            else { maximum (digits + 1) (value * 10 + 9) (work - cost) }
+                            if cost > work {
+                                Err WorkLimit
+                            }
+                            else {
+                                maximum (digits + 1) (value * 10 + 9) (work - cost)
+                            }
                         }
                     }
                     # A conservative two decimal digits per source digit avoids a huge cap expansion.
-                    Ok (bound, work) = if limits.digits >= 2 * ((len bs) - 2) { Ok (Nothing, work - cost) }
-                        else { Ok (value, work) = maximum 0 0 (work - cost)
-                            Ok (Just value, work) }
-                    loop: Natural -> Integer -> Natural -> Result<Integer, Reason> = i value work => {
-                        if i >= (len bs) { Ok value }
+                    Ok (bound, work) = if limits.digits >= 2 * ((len bs) - 2) {
+                        Ok (Nothing, work - cost)
+                    }
+                    else {
+                        Ok (value, work) = maximum 0 0 (work - cost)
+                        Ok (Just value, work)
+                    }
+                    loop:
+                        Natural ->       Integer ->       Natural ->       Result<Integer, Reason> =
+                        i                value            work => {
+                        if i >= (len bs) {
+                            Ok value
+                        }
                         else {
-                            size = bound | { Just _ => limits.digits, Nothing => 2 * (i - 2) + 1 }
+                            size = bound
+                                       | { Just _ =>
+                                    limits.digits, Nothing =>
+                                    2 * (i - 2) + 1 }
                             cost = 8 * (size + 2) * (size + 2)
-                            if cost > work { Err WorkLimit }
+                            if cost > work {
+                                Err WorkLimit
+                            }
                             else {
-                                h = hex (nth i bs | { Just b => b, _ => 0 })
-                                allowed = bound | { Nothing => True, Just cap => if h > cap { False } else { value <= (cap - h) / base } }
-                                if allowed { loop (i + 1) (value * base + h) (work - cost) }
-                                else { Err DigitLimit }
+                                h = hex (nth i bs
+                                             | { Just b =>
+                                            b, _ =>
+                                            0 })
+                                allowed = bound
+                                              | { Nothing =>
+                                        True, Just cap =>
+                                        if h > cap {
+                                            False
+                                        } else {
+                                            value <= (cap - h) / base
+                                        } }
+                                if allowed {
+                                    loop (i + 1) (value * base + h) (work - cost)
+                                }
+                                else {
+                                    Err DigitLimit
+                                }
                             }
                         }
                     }
