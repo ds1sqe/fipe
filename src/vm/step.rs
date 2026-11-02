@@ -114,7 +114,7 @@ impl Machine {
             }
             Statement::Store { definition, value } => {
                 let value = self.operand(program, *value)?;
-                self.globals[*definition] = Some(value);
+                self.store_global(*definition, value);
             }
             Statement::Enter {
                 entry,
@@ -134,7 +134,8 @@ impl Machine {
                             })
                     };
                     if let Some(guarded) = guarded {
-                        self.top().locals[*local] = guarded?;
+                        let guarded = guarded?;
+                        self.top().set_local(*local, guarded);
                         return Ok(Flow::Continue);
                     }
                 }
@@ -145,7 +146,9 @@ impl Machine {
                 self.environment.push((*key, value));
             }
             Statement::Pop => {
-                self.environment.pop();
+                if let Some((_, value)) = self.environment.pop() {
+                    crate::value::resource::Values::drain(value);
+                }
             }
             Statement::Line(value) => {
                 let value = self.operand(program, *value)?;

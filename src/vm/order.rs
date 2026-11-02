@@ -61,7 +61,7 @@ pub(super) struct Sort {
 impl Drop for Sort {
     fn drop(&mut self) {
         crate::value::resource::Values::shared(&mut self.items);
-        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.by, Value::Unit)]));
+        crate::value::resource::Values::drain(core::mem::replace(&mut self.by, Value::Unit));
         drop(crate::value::resource::Values(core::mem::take(&mut self.keys)));
     }
 }
@@ -199,8 +199,8 @@ pub(super) struct Count {
 impl Drop for Count {
     fn drop(&mut self) {
         crate::value::resource::Values::shared(&mut self.items);
-        for (value, _) in self.distinct.drain(..) { drop(crate::value::resource::Values(alloc::vec![value])); }
-        if let Some(value) = self.current.take() { drop(crate::value::resource::Values(alloc::vec![value])); }
+        for (value, _) in self.distinct.drain(..) { crate::value::resource::Values::drain(value); }
+        if let Some(value) = self.current.take() { crate::value::resource::Values::drain(value); }
     }
 }
 

@@ -102,7 +102,7 @@ impl Machine {
                 self.native_rvalue(program, dest, *op, args)?
             }
         };
-        self.top().locals[dest] = value;
+        self.top().set_local(dest, value);
         Ok(Flow::Continue)
     }
 
@@ -160,7 +160,7 @@ impl Machine {
         let (tuple, guards) =
             self.admitted_binding(program, callee, spot, argument, node)?;
         if guards.is_empty() {
-            self.top().locals[dest] = tuple;
+            self.top().set_local(dest, tuple);
             Ok(Flow::Continue)
         } else {
             let frame = self.top();
@@ -414,7 +414,7 @@ impl Machine {
                     .map_err(|fault| fault.reason);
             }
         };
-        self.top().locals[dest] = value;
+        self.top().set_local(dest, value);
         Ok(Flow::Continue)
     }
 }

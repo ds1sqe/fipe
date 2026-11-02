@@ -194,6 +194,31 @@ pub struct Machine {
     input: Option<Input>,
 }
 
+impl Drop for Machine {
+    fn drop(&mut self) {
+        self.truncate_globals(0);
+        self.admission_meter = None;
+        self.admission_shapes.clear();
+        self.frames.clear();
+        self.natives = None;
+        self.prelude = None;
+        self.waiting = None;
+        self.clear_environment();
+        release_program(&mut self.program);
+        self.clear_stops();
+        self.clear_lines();
+        self.clear_input();
+    }
+}
+
+fn release_program(program: &mut Option<Rc<mir::Program>>) {
+    if let Some(mut program) = program.take() {
+        if Rc::strong_count(&program) == 1 {
+            crate::compile::admission::drain_program(Rc::make_mut(&mut program));
+        }
+    }
+}
+
 /// What a frame's caller does with the returned value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Return {
@@ -245,6 +270,46 @@ pub(crate) enum Flow {
 }
 
 impl Machine {
+    fn truncate_globals(&mut self, from: usize) {
+        let from = from.min(self.globals.len());
+        for value in self.globals.drain(from..).flatten() {
+            crate::value::resource::Values::drain(value);
+        }
+    }
+    fn store_global(&mut self, definition: usize, value: Value) {
+        if let Some(old) = self.globals[definition].take() {
+            crate::value::resource::Values::drain(old);
+        }
+        self.globals[definition] = Some(value);
+    }
+    fn clear_environment(&mut self) {
+        for (_, value) in self.environment.drain(..) {
+            crate::value::resource::Values::drain(value);
+        }
+    }
+    fn clear_lines(&mut self) {
+        for (_, value) in self.lines.drain(..) {
+            crate::value::resource::Values::drain(value);
+        }
+    }
+    fn clear_input(&mut self) {
+        if let Some(Input::Owed { value, .. }) = self.input.take() {
+            crate::value::resource::Values::drain(value);
+        }
+    }
+    fn clear_stops(&mut self) {
+        while let Some(stop) = self.stops.pop_front() {
+            match stop {
+                Stop::After(_, value) | Stop::Done(Ok(value)) => crate::value::resource::Values::drain(value),
+                Stop::Request(Request::Call { arguments, environment, .. }) => {
+                    drop(crate::value::resource::Values(arguments));
+                    for (_, value) in environment { crate::value::resource::Values::drain(value); }
+                }
+                Stop::Before(_) | Stop::Done(Err(_)) | Stop::Request(Request::File {..}) => (),
+            }
+        }
+    }
+
     /// A machine with a budget of charge units for each run it makes,
     /// or none for unbounded runs; a run that cannot pay Faults
     /// `Budget` at the first unpaid node.
@@ -303,7 +368,7 @@ impl Machine {
             return false;
         }
         self.end();
-        self.stops.clear();
+        self.clear_stops();
         self.stepping = false;
         true
     }
@@ -312,7 +377,7 @@ impl Machine {
     /// added: its values and the module inits it ran, so that giving
     /// the line again runs them again.
     pub fn withdraw(&mut self, withdrawn: &Withdrawn) {
-        self.globals.truncate(withdrawn.definitions);
+        self.truncate_globals(withdrawn.definitions);
         self.initialized.truncate(withdrawn.modules);
         if let Some(program) = self.program.as_mut() {
             merge::forget(
@@ -388,6 +453,7 @@ impl Machine {
             self.end();
             return Ok(Outcome::Done(Err(Self::fault(&program, line, reason))));
         }
+        self.clear_input();
         self.input = Some(Input::Owed { value: input, line });
         Ok(self.advance(&program))
     }
@@ -435,7 +501,7 @@ impl Machine {
         let (fresh, mapping) =
             merge::merge_with_map(&mut self.program, program);
         if fresh {
-            self.globals.clear();
+            self.truncate_globals(0);
             self.initialized.clear();
             self.natives = None;
             self.prelude = None;
@@ -445,13 +511,13 @@ impl Machine {
         self.prepare(&program);
         self.charged = 0;
         self.frames.clear();
-        self.environment.clear();
+        self.clear_environment();
         self.waiting = None;
         self.stage = Some(Stage::Init(0));
         self.stepping = false;
-        self.stops.clear();
-        self.lines.clear();
-        self.input = None;
+        self.clear_stops();
+        self.clear_lines();
+        self.clear_input();
         Ok(program)
     }
 
@@ -618,10 +684,10 @@ impl Machine {
 
     fn end(&mut self) {
         self.frames.clear();
-        self.environment.clear();
+        self.clear_environment();
         self.waiting = None;
         self.stage = None;
-        self.input = None;
+        self.clear_input();
     }
 
     /// Call the main's function value with the host input; its result
@@ -633,6 +699,7 @@ impl Machine {
         input: Value,
         line: usize,
     ) -> Option<Outcome<Result<Value, Fault>>> {
+        self.clear_input();
         self.input = Some(Input::Applied { line });
         let flow = self.call_value(
             program,
@@ -850,5 +917,90 @@ impl Machine {
             self.pay(work.spent())?;
         }
         Ok(copied?.0.pop().expect("copied type"))
+    }
+}
+
+#[cfg(test)]
+mod machine_owner_tests {
+    extern crate std;
+    use super::*;
+    use crate::value::resource::Values;
+
+    #[test]
+    fn original_machine_release_sites_drain_deep_values_after_exhaustion() {
+        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
+            for owner in 0..9 {
+                let leaf = Rc::new(alloc::vec![Value::Int(7)]);
+                let weak = Rc::downgrade(&leaf);
+                let mut value = Value::Seq(leaf);
+                for _ in 0..20_000 { value = Value::Tuple(Rc::new(alloc::vec![value])); }
+                let meter = Rc::new(crate::admission::RunMeter::new(crate::admission::RunLimits {work: 0, ..crate::admission::RunLimits::default()}));
+                assert!(meter.work(1).is_err());
+                let charges = meter.charges();
+                let mut machine = Machine::new(None);
+                machine.admission_meter = Some(Rc::clone(&meter));
+                // Mechanical owner stress only: no synthetic state is admitted or run.
+                match owner {
+                    0 => { machine.globals.push(Some(value)); machine.store_global(0, Value::Unit); }
+                    1 => { machine.globals.push(Some(value)); machine.truncate_globals(0); }
+                    2 => { machine.environment.push((0,value)); machine.clear_environment(); }
+                    3 => { machine.stops.push_back(Stop::After(0,value)); machine.clear_stops(); }
+                    4 => {
+                        machine.stops.push_back(Stop::Request(Request::Call { declaration:0, arguments:alloc::vec![value.clone()], environment:alloc::vec![(0,value)] }));
+                        machine.clear_stops();
+                    }
+                    5 => { machine.lines.push((0,value)); machine.clear_lines(); }
+                    6 => { machine.input = Some(Input::Owed {value,line:0}); machine.clear_input(); }
+                    7 => {
+                        machine.globals.push(Some(value.clone()));
+                        machine.environment.push((0,value.clone()));
+                        machine.stops.push_back(Stop::Done(Ok(value.clone())));
+                        machine.lines.push((0,value.clone()));
+                        machine.input = Some(Input::Owed {value,line:0});
+                    }
+                    _ => {
+                        let program = Rc::new(mir::Program {
+                            tables:Rc::new(core::cell::RefCell::new(ir::Tables::default())),
+                            host_contracts:None,bodies:Vec::new(),receiver_adapters:Vec::new(),receiver_contexts:Vec::new(),constants:alloc::vec![value],definitions:Vec::new(),tests:Vec::new(),inits:Vec::new(),globals:Vec::new(),main:0,
+                        });
+                        let weak_program = Rc::downgrade(&program);
+                        machine.program = Some(program);
+                        release_program(&mut machine.program);
+                        assert!(weak_program.upgrade().is_none());
+                    }
+                }
+                drop(machine);
+                assert!(weak.upgrade().is_none());
+                assert_eq!(meter.charges(), charges);
+                assert_eq!(meter.exhausted(), Some(crate::admission::RunBound::Work));
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn dropping_machine_preserves_deep_external_alias_until_its_owner_releases() {
+        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
+            for machine_first in [false,true] {
+                let leaf = Rc::new(alloc::vec![Value::Int(42)]);
+                let weak = Rc::downgrade(&leaf);
+                let mut value = Value::Seq(leaf);
+                for _ in 0..20_000 { value = Value::Tuple(Rc::new(alloc::vec![value])); }
+                let mut machine = Machine::new(None);
+                machine.globals.push(Some(value.clone()));
+                machine.lines.push((0,value.clone()));
+                if machine_first {
+                    drop(machine);
+                    let mut held = &value;
+                    for _ in 0..20_000 { let Value::Tuple(parts) = held else { panic!("tuple") }; held=&parts[0]; }
+                    assert!(matches!(held,Value::Seq(parts) if parts.as_slice()==[Value::Int(42)]));
+                    Values::drain(value);
+                } else {
+                    Values::drain(value);
+                    assert!(weak.upgrade().is_some());
+                    drop(machine);
+                }
+                assert!(weak.upgrade().is_none());
+            }
+        }).unwrap().join().unwrap();
     }
 }

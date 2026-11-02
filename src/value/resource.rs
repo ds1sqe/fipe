@@ -14,6 +14,9 @@ impl Values {
     pub(crate) fn take(&mut self, index: usize) -> Value {
         core::mem::replace(&mut self.0[index], Value::Unit)
     }
+    pub(crate) fn drain(value: Value) {
+        drop(Self(alloc::vec![value]));
+    }
     /// Drain a final container field without cloning any strong alias.
     pub(crate) fn shared(values: &mut Rc<Vec<Value>>) {
         if Rc::strong_count(values) == 1 {

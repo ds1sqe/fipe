@@ -58,7 +58,7 @@ impl Machine {
                     self.landed(program, block, statement, &value);
                 }
                 let frame = self.top();
-                frame.locals[dest] = value;
+                frame.set_local(dest, value);
                 frame.block = block;
                 frame.statement = statement;
                 Ok(Flow::Continue)
@@ -76,11 +76,12 @@ impl Machine {
                 let Value::Tuple(values) = value else {
                     return Err(invalid());
                 };
-                let values =
-                    alloc::rc::Rc::try_unwrap(values).map_err(|_| invalid())?;
+                let mut values = crate::value::resource::Values(
+                    alloc::rc::Rc::try_unwrap(values).map_err(|_| invalid())?
+                );
                 let end = arity.checked_add(1).ok_or_else(invalid)?;
                 let shape = program.bodies.get(body).ok_or_else(invalid)?;
-                if shape.arity != arity || values.len() != arity {
+                if shape.arity != arity || values.0.len() != arity {
                     return Err(invalid());
                 }
                 let Some(Frame::Body(frame)) = self.frames.last_mut() else {
@@ -89,8 +90,8 @@ impl Machine {
                 if frame.body != body || end > frame.locals.len() {
                     return Err(invalid());
                 }
-                for (spot, value) in values.into_iter().enumerate() {
-                    frame.locals[spot + 1] = value;
+                for (spot, value) in core::mem::take(&mut values.0).into_iter().enumerate() {
+                    frame.set_local(spot + 1, value);
                 }
                 Ok(Flow::Continue)
             }
@@ -102,9 +103,12 @@ impl Machine {
                 Ok(Flow::Continue)
             }
             Return::Resume => self.resume(program, Some(value)),
-            Return::Continue => Ok(Flow::Continue),
+            Return::Continue => {
+                crate::value::resource::Values::drain(value);
+                Ok(Flow::Continue)
+            }
             Return::Store(definition) => {
-                self.globals[definition] = Some(value);
+                self.store_global(definition, value);
                 Ok(Flow::Continue)
             }
         }

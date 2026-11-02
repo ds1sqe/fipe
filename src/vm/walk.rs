@@ -85,7 +85,7 @@ impl Drop for Walk {
                 if let Order::Pair(a,b,ty) = item { drop(crate::value::resource::Values(alloc::vec![b,a])); drop(ty); }
             },
             Self::Show {work,..} => for piece in work.drain(..) {
-                if let Piece::Value(value,_,ty) = piece { drop(crate::value::resource::Values(alloc::vec![value])); drop(ty); }
+                if let Piece::Value(value,_,ty) = piece { crate::value::resource::Values::drain(value); drop(ty); }
             },
             Self::Default {..} => (),
         }

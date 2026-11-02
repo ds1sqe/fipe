@@ -61,6 +61,11 @@ pub struct NativeFrame {
 }
 
 impl BodyFrame {
+    pub(super) fn set_local(&mut self, index: usize, value: Value) {
+        crate::value::resource::Values::drain(core::mem::replace(&mut self.locals[index], Value::Unit));
+        self.locals[index] = value;
+    }
+
     /// Reserve the frame vector slot and local initialization before caller mutation.
     pub(super) fn reserve(
         program: &mir::Program,

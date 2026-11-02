@@ -270,37 +270,37 @@ pub(super) struct Sum {
 
 impl Drop for Map {
     fn drop(&mut self) {
-        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.function, Value::Unit)]));
+        crate::value::resource::Values::drain(core::mem::replace(&mut self.function, Value::Unit));
         crate::value::resource::Values::shared(&mut self.items);
         drop(crate::value::resource::Values(core::mem::take(&mut self.out)));
     }
 }
 impl Drop for Fold {
     fn drop(&mut self) {
-        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.function, Value::Unit)]));
+        crate::value::resource::Values::drain(core::mem::replace(&mut self.function, Value::Unit));
         crate::value::resource::Values::shared(&mut self.items);
-        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.acc, Value::Unit)]));
+        crate::value::resource::Values::drain(core::mem::replace(&mut self.acc, Value::Unit));
     }
 }
 impl Drop for Filter {
     fn drop(&mut self) {
-        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.function, Value::Unit)]));
+        crate::value::resource::Values::drain(core::mem::replace(&mut self.function, Value::Unit));
         crate::value::resource::Values::shared(&mut self.items);
-        if let Some(value) = self.current.take() { drop(crate::value::resource::Values(alloc::vec![value])); }
+        if let Some(value) = self.current.take() { crate::value::resource::Values::drain(value); }
         drop(crate::value::resource::Values(core::mem::take(&mut self.out)));
     }
 }
 impl Drop for Sum {
     fn drop(&mut self) {
         crate::value::resource::Values::shared(&mut self.items);
-        if let Some(value) = self.acc.take() { drop(crate::value::resource::Values(alloc::vec![value])); }
+        if let Some(value) = self.acc.take() { crate::value::resource::Values::drain(value); }
     }
 }
 impl Drop for Arguments {
     fn drop(&mut self) {
         drop(crate::value::resource::Values(core::mem::take(&mut self.values)));
         drop(self.guards.owner.take());
-        if let Some(value) = self.completed.take() { drop(crate::value::resource::Values(alloc::vec![value])); }
+        if let Some(value) = self.completed.take() { crate::value::resource::Values::drain(value); }
     }
 }
 impl Drop for Pending {
@@ -319,7 +319,7 @@ impl Drop for Pending {
                 while let Some(invoke) = call.take() {
                     match invoke {
                         Invoke::Function(function, args) => {
-                            drop(crate::value::resource::Values(alloc::vec![function]));
+                            crate::value::resource::Values::drain(function);
                             drop(crate::value::resource::Values(args));
                         }
                         Invoke::Body {args, meanings, ..} => {
@@ -327,7 +327,7 @@ impl Drop for Pending {
                             drop(crate::value::resource::Forest(meanings));
                         }
                         Invoke::Declared {args, ..} => drop(crate::value::resource::Values(args)),
-                        Invoke::Value(value) => drop(crate::value::resource::Values(alloc::vec![value])),
+                        Invoke::Value(value) => crate::value::resource::Values::drain(value),
                         Invoke::Native(mut pending) => {
                             if let Self::Once(next) = &mut *pending { call = next.take(); }
                             drop(pending);

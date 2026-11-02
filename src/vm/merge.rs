@@ -30,6 +30,7 @@ pub(super) fn merge_with_map(
         .as_ref()
         .is_none_or(|kept| !Rc::ptr_eq(&kept.tables, &program.tables));
     if fresh {
+        super::release_program(merged);
         *merged = Some(Rc::new(Program {
             tables: Rc::clone(&program.tables),
             host_contracts: Some(crate::admission::Requirements::empty()),
