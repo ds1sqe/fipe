@@ -3,6 +3,15 @@ use super::{RunBound, RunMeter};
 use crate::{ir, value::resource::{Forest, Predicates}};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 
+pub(crate) struct WithdrawalPreview {
+    pub(crate) tables: TableCopy,
+    pub(crate) files: Vec<(String, crate::ast::Module)>,
+    pub(crate) source: String,
+}
+pub(crate) fn prepare_error(error: super::Error, meter: &RunMeter) -> super::PrepareError {
+    meter.exhausted().map_or(super::PrepareError::InvalidDeclarations(error), |bound| super::PrepareError::LimitExceeded { bound })
+}
+
 pub(crate) struct Copier {
     pub(crate) meter: Rc<RunMeter>,
 }
@@ -335,6 +344,37 @@ mod copy_tests {
 }
 
 impl Copier {
+    pub(crate) fn meaning(&self, meaning: &ir::Meaning) -> Result<ir::Meaning, RunBound> {
+        self.meter.nodes(1)?;
+        let mut owner = TableCopy(ir::Tables::default());
+        owner.0.meanings.push(ir::Meaning { resource: meaning.resource, label: self.text(&meaning.label)?, namespace: meaning.namespace, parameters: self.scalars(&meaning.parameters)?, constructors: Vec::new() });
+        let copied = owner.0.meanings.last_mut().expect("one meaning");
+        self.meter.edges(meaning.constructors.len())?;
+        for constructor in &meaning.constructors {
+            self.meter.nodes(1)?;
+            copied.constructors.push(ir::Constructor { label: self.text(&constructor.label)?, fields: Vec::new() });
+            let fields = &mut copied.constructors.last_mut().expect("constructor").fields;
+            self.meter.edges(constructor.fields.len())?;
+            for field in &constructor.fields {
+                self.meter.nodes(1)?;
+                let label = self.text(&field.label)?;
+                fields.push(ir::Field { label, ty: self.ty(&field.ty)? });
+            }
+        }
+        Ok(owner.0.meanings.pop().expect("one meaning"))
+    }
+    pub(crate) fn slot(&self, slot: &ir::Slot) -> Result<ir::Slot, RunBound> {
+        self.meter.nodes(1)?;
+        let parameters = self.scalars(&slot.parameters)?;
+        let hidden = self.scalars(&slot.hidden)?;
+        Ok(ir::Slot { ty: self.ty(&slot.ty)?, parameters, hidden, definition: slot.definition, name: slot.name })
+    }
+    pub(crate) fn node(&self, node: &ir::Node) -> Result<ir::Node, RunBound> {
+        self.meter.nodes(1)?;
+        let mut ty = crate::vm::admission::copy_type(&node.ty, Rc::clone(&self.meter))?;
+        let kind = self.kind(&node.kind)?;
+        Ok(ir::Node { namespace: node.namespace, span: node.span, ty: ty.0.pop().expect("node type"), kind })
+    }
     fn contract_use(&self, usage: &super::ContractUse) -> Result<super::ContractUse, RunBound> {
         self.meter.nodes(1)?;
         self.meter.edges(1)?;
@@ -359,24 +399,7 @@ impl Copier {
             snapshot.0.namespaces.push(self.text(namespace)?);
         }
         for key in &original.keys { self.meter.nodes(1)?; snapshot.0.keys.push(self.text(key)?); }
-        for meaning in &original.meanings {
-            self.meter.nodes(1)?;
-            let copied = ir::Meaning { resource: meaning.resource, label: self.text(&meaning.label)?, namespace: meaning.namespace, parameters: self.scalars(&meaning.parameters)?, constructors: Vec::new() };
-            snapshot.0.meanings.push(copied);
-            let copied = snapshot.0.meanings.last_mut().expect("copied meaning");
-            self.meter.edges(meaning.constructors.len())?;
-            for constructor in &meaning.constructors {
-                self.meter.nodes(1)?;
-                copied.constructors.push(ir::Constructor { label: self.text(&constructor.label)?, fields: Vec::new() });
-                let fields = &mut copied.constructors.last_mut().expect("copied constructor").fields;
-                self.meter.edges(constructor.fields.len())?;
-                for field in &constructor.fields {
-                    self.meter.nodes(1)?;
-                    let label = self.text(&field.label)?;
-                    fields.push(ir::Field { label, ty: self.ty(&field.ty)? });
-                }
-            }
-        }
+        for meaning in &original.meanings { snapshot.0.meanings.push(self.meaning(meaning)?); }
         for dispatch in &original.dispatch {
             self.meter.nodes(1)?;
             snapshot.0.dispatch.push(ir::Dispatch { label: self.text(&dispatch.label)?, rows: Vec::new() });
@@ -410,18 +433,8 @@ impl Copier {
             let label = self.text(&entry.label)?;
             snapshot.0.entries.push(ir::Entry { path, span: entry.span, namespace: entry.namespace, label, predicate: self.predicate(&entry.predicate)?, phase: entry.phase, frequency: entry.frequency, reason: entry.reason });
         }
-        for node in &original.nodes {
-            self.meter.nodes(1)?;
-            let mut ty = crate::vm::admission::copy_type(&node.ty, Rc::clone(&self.meter))?;
-            let kind = self.kind(&node.kind)?;
-            snapshot.0.nodes.push(ir::Node { namespace: node.namespace, span: node.span, ty: ty.0.pop().expect("node type"), kind });
-        }
-        for slot in &original.slots {
-            self.meter.nodes(1)?;
-            let parameters = self.scalars(&slot.parameters)?;
-            let hidden = self.scalars(&slot.hidden)?;
-            snapshot.0.slots.push(ir::Slot { ty: self.ty(&slot.ty)?, parameters, hidden, definition: slot.definition, name: slot.name });
-        }
+        for node in &original.nodes { snapshot.0.nodes.push(self.node(node)?); }
+        for slot in &original.slots { snapshot.0.slots.push(self.slot(slot)?); }
         for ty in &original.session_meanings {
             self.meter.nodes(1)?;
             snapshot.0.session_meanings.push(ty.as_ref().map(|ty| self.ty(ty)).transpose()?);
@@ -527,7 +540,7 @@ impl Copier {
 
 /// Own partially built tables until every fallible reservation succeeds.
 /// Any failed deep copy destroys its accumulated recursive syntax iteratively.
-struct TableCopy(ir::Tables);
+pub(crate) struct TableCopy(pub(crate) ir::Tables);
 impl Drop for TableCopy {
     fn drop(&mut self) {
         let tables = &mut self.0;
@@ -604,7 +617,7 @@ mod table_tests {
     #[test]
     fn full_original_tables_copy_seeds_same_nominal_context_after_all_reservations() {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub type resource Handle<T>\npub take: () -> (Handle<Integer>, Vec<Handle<String>>)\n").unwrap();
+        declarations.module("host", "pub type resource Handle<T>\npub take: () -> (Handle<Integer> * Vec<Handle<String>>)\n").unwrap();
         let module = crate::parse::parse(crate::lex::lex("use host\nhost.take ()")).unwrap();
         let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
         let original = unit.tables();
@@ -620,5 +633,398 @@ mod table_tests {
         }
         assert!(!Rc::ptr_eq(&original.resource_cache.stamp(0), &copied.clone().resource_cache.stamp(0)));
         drop(TableCopy(copied));
+    }
+}
+
+use crate::{check, embed::{Outcome, Reply, Request}, session::{self, Session}};
+use core::cell::RefCell;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Space { Namespace, Key, Meaning, Dispatch, Definition, Declaration, Module, Test, Entry, Node, Slot, Session }
+impl Space { const COUNT: usize = 12; }
+
+/// Creation generations are independent of reusable numeric table positions.
+pub(crate) struct Generations {
+    spaces: Vec<Vec<u64>>,
+    rows: Vec<Vec<u64>>,
+}
+impl Generations {
+    fn extend(original: &ir::Tables, before: Option<&Self>, next: &mut u64, meter: &RunMeter) -> Result<Self, RunBound> {
+        let lengths = [original.namespaces.len(), original.keys.len(), original.meanings.len(), original.dispatch.len(), original.definitions.len(), original.declarations.len(), original.modules.len(), original.tests.len(), original.entries.len(), original.nodes.len(), original.slots.len(), original.session_meanings.len()];
+        meter.nodes(1)?;
+        meter.edges(Space::COUNT)?;
+        let mut spaces = Vec::new();
+        let mut copy = |length: usize, previous: &[u64]| -> Result<Vec<u64>, RunBound> {
+            meter.nodes(length)?;
+            meter.edges(length)?;
+            let mut generations = Vec::with_capacity(length);
+            generations.extend(previous.iter().take(length).copied());
+            while generations.len() < length {
+                let generation = *next;
+                *next = next.checked_add(1).ok_or(RunBound::Nodes)?;
+                generations.push(generation);
+            }
+            Ok(generations)
+        };
+        for (index, length) in lengths.into_iter().enumerate() {
+            spaces.push(copy(length, before.and_then(|before| before.spaces.get(index)).map_or(&[], Vec::as_slice))?);
+        }
+        meter.edges(original.dispatch.len())?;
+        let mut rows = Vec::new();
+        for (index, dispatch) in original.dispatch.iter().enumerate() {
+            rows.push(copy(dispatch.rows.len(), before.and_then(|before| before.rows.get(index)).map_or(&[], Vec::as_slice))?);
+        }
+        Ok(Self { spaces, rows })
+    }
+    pub(crate) fn get(&self, space: Space, index: usize) -> Option<u64> { self.spaces.get(space as usize)?.get(index).copied() }
+    pub(crate) fn row(&self, dispatch: usize, row: usize) -> Option<u64> { self.rows.get(dispatch)?.get(row).copied() }
+}
+
+/// The only owner that can release a private executable table allocation.
+/// Every checked program retains this owner alongside its private raw Rc.
+pub(crate) struct Catalog {
+    pub(crate) tables: Rc<RefCell<ir::Tables>>,
+    pub(crate) interface: Rc<super::Interface>,
+    pub(crate) generations: Generations,
+    pub(crate) revision: u64,
+    source: String,
+}
+impl Drop for Catalog {
+    fn drop(&mut self) { drop(TableCopy(core::mem::take(&mut *self.tables.borrow_mut()))); }
+}
+struct Published {
+    latest: Option<Rc<Catalog>>,
+    next_revision: u64,
+    next_generation: u64,
+}
+pub(crate) struct Producer {
+    published: RefCell<Published>,
+    pub(crate) intrinsics: Rc<super::Interface>,
+}
+pub(crate) struct Code {
+    // The program drops before its catalog owner.
+    pub(crate) program: crate::mir::Program,
+    pub(crate) shapes: Vec<crate::compile::admission::BodyShape>,
+    pub(crate) catalog: Rc<Catalog>,
+    pub(crate) owner: Rc<Producer>,
+    pub(crate) charges: super::Charges,
+}
+/// Original compiler code, with no conversion from public Unit or Program.
+#[derive(Clone)]
+pub struct Executable(pub(crate) Rc<Code>);
+impl Executable {
+    #[must_use] pub fn source(&self) -> &str { &self.0.catalog.source }
+    #[must_use] pub fn preparation_charges(&self) -> super::Charges { self.0.charges }
+    pub fn check_source(
+        source: &str,
+        declarations: crate::decl::Declarations,
+        mut files_text: Vec<(String, String)>,
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<Self, super::PrepareError> {
+        let mut session = CheckedSession::new(declarations, options, interface_limits, limits)?;
+        let mut outcome = session.line(source);
+        loop {
+            outcome = match outcome {
+                Outcome::Request(Request::File { stem }) => {
+                    let text = files_text.iter().position(|(name, _)| *name == stem).map(|index| files_text.swap_remove(index).1);
+                    session.reply(Reply::File(text))?
+                }
+                Outcome::Request(Request::Call { .. }) => return Err(super::PrepareError::InvalidState),
+                Outcome::Done(report) => {
+                    let report = report?;
+                    return report.executable.ok_or(super::PrepareError::InvalidSource { site: report.diagnostics.first().map_or(crate::token::Span::default(), diagnostic_span) });
+                }
+            };
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct CheckedAccepted { owner: Rc<Producer>, revision: u64, original: session::Accepted }
+#[derive(Clone)]
+pub struct CheckedWithdrawal {
+    pub(crate) owner: Rc<Producer>,
+    pub(crate) removed_revision: u64,
+    pub(crate) catalog: Rc<Catalog>,
+    pub(crate) original: session::Withdrawn,
+}
+struct LastPublished { revision: u64, original: session::Accepted }
+
+/// Selected source results. Neither Unit nor the private table allocation escapes.
+pub struct CheckedReport {
+    source: String,
+    offset: usize,
+    warnings: Vec<crate::typed::Warning>,
+    diagnostics: Vec<session::Diagnostic>,
+    executable: Option<Executable>,
+    accepted: Option<CheckedAccepted>,
+}
+impl CheckedReport {
+    #[must_use] pub fn source(&self) -> &str { &self.source }
+    #[must_use] pub const fn offset(&self) -> usize { self.offset }
+    #[must_use] pub fn warnings(&self) -> &[crate::typed::Warning] { &self.warnings }
+    #[must_use] pub fn diagnostics(&self) -> &[session::Diagnostic] { &self.diagnostics }
+    #[must_use] pub const fn executable(&self) -> Option<&Executable> { self.executable.as_ref() }
+    #[must_use] pub const fn accepted(&self) -> Option<&CheckedAccepted> { self.accepted.as_ref() }
+    #[must_use] pub fn into_executable(self) -> Option<Executable> { self.executable }
+}
+
+/// Own the original checking session before any checked unit can be exposed.
+pub struct CheckedSession {
+    source: Session,
+    owner: Rc<Producer>,
+    interface_limits: super::Limits,
+    limits: super::ProducerLimits,
+    pending_source: Option<String>,
+    previous_last: Option<session::Last>,
+    last: Option<LastPublished>,
+}
+impl CheckedSession {
+    pub fn new(declarations: crate::decl::Declarations, options: check::Options, interface_limits: super::Limits, limits: super::ProducerLimits) -> Result<Self, super::PrepareError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        crate::infer::interface::preflight_declarations(&declarations, interface_limits, Rc::clone(&meter)).map_err(|error| prepare_error(error, &meter))?;
+        let intrinsics = crate::infer::interface::check_context_bounded(&crate::decl::Declarations::new(), &[], interface_limits, Rc::clone(&meter)).map_err(|error| prepare_error(error, &meter))?;
+        let mut source = Session::new(declarations);
+        source.strict(options.strict);
+        source.compile_budget(options.compile_budget);
+        Ok(Self { source, owner: Rc::new(Producer { published: RefCell::new(Published { latest: None, next_revision: 1, next_generation: 1 }), intrinsics: Rc::new(intrinsics) }), interface_limits, limits, pending_source: None, previous_last: None, last: None })
+    }
+    pub fn line(&mut self, text: &str) -> Outcome<Result<CheckedReport, super::PrepareError>> {
+        let meter = Rc::new(RunMeter::new(self.limits));
+        let charge = u64::try_from(text.len()).ok().and_then(|n| n.checked_mul(4)).ok_or(RunBound::Work).and_then(|n| meter.work(n));
+        if let Err(bound) = charge { return Outcome::Done(Err(super::PrepareError::LimitExceeded { bound })); }
+        if self.pending_source.is_none() { self.previous_last = self.source.admission_take_last(); }
+        self.pending_source = Some(String::from(text));
+        let outcome = self.source.line(text);
+        self.finish(outcome, meter)
+    }
+    pub fn reply(&mut self, reply: Reply) -> Result<Outcome<Result<CheckedReport, super::PrepareError>>, super::PrepareError> {
+        if !self.source.admission_waiting() || !matches!(reply, Reply::File(_)) { return Err(super::PrepareError::InvalidState); }
+        let meter = Rc::new(RunMeter::new(self.limits));
+        if let Reply::File(Some(text)) = &reply {
+            meter.work(u64::try_from(text.len()).map_err(|_| super::PrepareError::LimitExceeded { bound: RunBound::Work })?).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        }
+        let outcome = self.source.reply(reply);
+        Ok(self.finish(outcome, meter))
+    }
+    fn finish(&mut self, outcome: Outcome<session::Report>, meter: Rc<RunMeter>) -> Outcome<Result<CheckedReport, super::PrepareError>> {
+        let mut report = match outcome {
+            Outcome::Request(request) => return Outcome::Request(request),
+            Outcome::Done(report) => report,
+        };
+        let source = self.pending_source.take().unwrap_or_default();
+        let Some(original) = report.accepted.take() else {
+            self.source.admission_restore_last(self.previous_last.take());
+            return Outcome::Done(Ok(CheckedReport { source, offset: report.offset, warnings: report.warnings, diagnostics: report.diagnostics, executable: None, accepted: None }));
+        };
+        if !report.diagnostics.is_empty() {
+            self.source.withdraw(original);
+            self.source.admission_restore_last(self.previous_last.take());
+            return Outcome::Done(Ok(CheckedReport { source, offset: report.offset, warnings: report.warnings, diagnostics: report.diagnostics, executable: None, accepted: None }));
+        }
+        let prepared = self.prepare(report.unit.as_ref(), Rc::clone(&meter));
+        let (catalog, compiled, next_generation) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                // Use the actual accepted journal; its attempt serial stays monotonic.
+                self.source.withdraw(original);
+                self.source.admission_restore_last(self.previous_last.take());
+                return Outcome::Done(Err(error));
+            }
+        };
+        let revision = catalog.revision;
+        let executable = compiled.map(|mut compiled| {
+            compiled.program.tables = Rc::clone(&catalog.tables);
+            Executable(Rc::new(Code { program: compiled.program, shapes: compiled.shapes, catalog: Rc::clone(&catalog), owner: Rc::clone(&self.owner), charges: meter.charges() }))
+        });
+        {
+            let mut published = self.owner.published.borrow_mut();
+            published.next_revision = revision + 1;
+            published.next_generation = next_generation;
+            published.latest = Some(catalog);
+        }
+        self.previous_last = None;
+        self.last = Some(LastPublished { revision, original });
+        Outcome::Done(Ok(CheckedReport { source, offset: report.offset, warnings: report.warnings, diagnostics: report.diagnostics, executable, accepted: Some(CheckedAccepted { owner: Rc::clone(&self.owner), revision, original }) }))
+    }
+    fn prepare(&self, unit: Option<&ir::Unit>, meter: Rc<RunMeter>) -> Result<(Rc<Catalog>, Option<crate::compile::admission::Compiled>, u64), super::PrepareError> {
+        let interface = crate::infer::interface::check_context_bounded(self.source.admission_declarations(), self.source.admission_files(), self.interface_limits, Rc::clone(&meter)).map_err(|error| prepare_error(error, &meter))?;
+        let compiled = unit.map(|unit| crate::compile::admission::compile(unit, Rc::clone(&meter))).transpose().map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let copied = match self.source.admission_tables() {
+            Some(tables) => Copier { meter: Rc::clone(&meter) }.tables(&tables),
+            None => Copier { meter: Rc::clone(&meter) }.tables(&ir::Tables::default()),
+        }.map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let mut copied = TableCopy(copied);
+        let state = self.owner.published.borrow();
+        let revision = state.next_revision;
+        revision.checked_add(1).ok_or(super::PrepareError::RevisionExhausted)?;
+        let mut next = state.next_generation;
+        let generations = Generations::extend(&copied.0, state.latest.as_ref().map(|catalog| &catalog.generations), &mut next, &meter).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        meter.work(u64::try_from(self.source.source().len()).unwrap_or(u64::MAX)).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let catalog = Rc::new(Catalog { tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))), interface: Rc::new(interface), generations, revision, source: String::from(self.source.source()) });
+        Ok((catalog, compiled, next))
+    }
+    pub fn withdraw(&mut self, accepted: &CheckedAccepted) -> Result<Option<CheckedWithdrawal>, super::PrepareError> {
+        if !Rc::ptr_eq(&self.owner, &accepted.owner) || self.last.as_ref().is_none_or(|last| last.revision != accepted.revision || last.original != accepted.original) { return Err(super::PrepareError::InvalidTicket); }
+        let meter = Rc::new(RunMeter::new(self.limits));
+        let Some(mut preview) = self.source.admission_withdraw_preview(accepted.original, self.previous_last.as_ref(), self.interface_limits, Rc::clone(&meter))? else { return Err(super::PrepareError::InvalidTicket); };
+        let interface = crate::infer::interface::check_context_bounded(self.source.admission_declarations(), &preview.files, self.interface_limits, Rc::clone(&meter)).map_err(|error| prepare_error(error, &meter))?;
+        let mut state = self.owner.published.borrow_mut();
+        let revision = state.next_revision;
+        let next_revision = revision.checked_add(1).ok_or(super::PrepareError::RevisionExhausted)?;
+        let mut next = state.next_generation;
+        let generations = Generations::extend(&preview.tables.0, state.latest.as_ref().map(|catalog| &catalog.generations), &mut next, &meter).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let catalog = Rc::new(Catalog { tables: Rc::new(RefCell::new(core::mem::take(&mut preview.tables.0))), interface: Rc::new(interface), generations, revision, source: preview.source });
+        if self.pending_source.is_some() { self.source.admission_restore_last(self.previous_last.take()); }
+        let Some(original) = self.source.withdraw(accepted.original) else { return Err(super::PrepareError::InvalidTicket); };
+        state.latest = Some(Rc::clone(&catalog));
+        state.next_revision = next_revision;
+        state.next_generation = next;
+        self.last = None;
+        self.pending_source = None;
+        Ok(Some(CheckedWithdrawal { owner: Rc::clone(&self.owner), removed_revision: accepted.revision, catalog, original }))
+    }
+}
+fn diagnostic_span(diagnostic: &session::Diagnostic) -> crate::token::Span {
+    match diagnostic {
+        check::Error::Syntax(error) | check::Error::File { error, .. } => error.span,
+        check::Error::Resolve(error) | check::Error::FileResolve { error, .. } => error.span,
+        check::Error::Type(error) | check::Error::FileType { error, .. } => error.span,
+        check::Error::Compile { span, .. } => *span,
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use crate::admission::{ProducerLimits, Limits, PrepareError};
+
+    fn new() -> CheckedSession {
+        CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap()
+    }
+    fn done(outcome: Outcome<Result<CheckedReport, PrepareError>>) -> Result<CheckedReport, PrepareError> {
+        let Outcome::Done(report) = outcome else { panic!("source unexpectedly requested a file") };
+        report
+    }
+    #[test]
+    fn source_owner_freezes_original_code_and_rejects_forged_metadata() {
+        let mut session = new();
+        let report = done(session.line("x = 1\nx + 2")).unwrap();
+        assert!(report.diagnostics().is_empty());
+        let executable = report.executable().unwrap();
+        let original = session.source.admission_tables().unwrap();
+        let snapshot = executable.0.catalog.tables.borrow();
+        assert!(!core::ptr::eq(&*original, &*snapshot));
+        assert!(executable.preparation_charges().nodes > 0);
+        assert_eq!(executable.0.shapes.len(), executable.0.program.bodies.len());
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.prelude.values[0].name.push_str("forged");
+        assert!(matches!(CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()), Err(PrepareError::InvalidDeclarations(_))));
+    }
+    #[test]
+    fn genuine_file_reply_and_typed_wrong_state() {
+        let mut session = new();
+        assert!(matches!(session.reply(Reply::File(None)), Err(PrepareError::InvalidState)));
+        let Outcome::Request(Request::File { stem }) = session.line("use definitions\ndefinitions.answer") else { panic!("genuine file request") };
+        assert_eq!(stem, "definitions");
+        assert!(matches!(session.reply(Reply::Value(Ok(crate::value::Value::Unit))), Err(PrepareError::InvalidState)));
+        assert!(session.source.admission_waiting());
+        let report = done(session.reply(Reply::File(Some("pub answer = 7".into()))).unwrap()).unwrap();
+        assert!(report.diagnostics().is_empty());
+        assert!(report.executable().is_some());
+        assert!(report.accepted().is_some());
+        assert!(!session.source.admission_waiting());
+        assert!(matches!(session.reply(Reply::File(None)), Err(PrepareError::InvalidState)));
+    }
+    #[test]
+    fn absent_and_malformed_source_files_do_not_publish_code() {
+        for text in [None, Some("pub answer = (".into())] {
+            let mut session = new();
+            assert!(matches!(session.line("use definitions\ndefinitions.answer"), Outcome::Request(Request::File { .. })));
+            let report = done(session.reply(Reply::File(text)).unwrap()).unwrap();
+            assert!(!report.diagnostics().is_empty());
+            assert!(report.executable().is_none());
+            assert!(report.accepted().is_none());
+            assert!(session.owner.published.borrow().latest.is_none());
+        }
+    }
+    #[test]
+    fn late_semantic_catalog_failure_rolls_back_the_actual_accepted_journal() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub bad: Missing").unwrap();
+        let mut session = CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        assert!(matches!(done(session.line("1")), Err(PrepareError::InvalidDeclarations(_))));
+        assert_eq!(session.source.source(), "");
+        assert!(session.owner.published.borrow().latest.is_none());
+        assert!(session.last.is_none());
+        assert!(!session.source.admission_waiting());
+    }
+    #[test]
+    fn unaccepted_preparation_keeps_loaded_file_and_old_withdrawal_ticket() {
+        let mut session = new();
+        let report = done(session.line("x = 1")).unwrap();
+        let accepted = report.accepted().unwrap().clone();
+        assert!(matches!(session.line("use definitions\nmissing_name"), Outcome::Request(Request::File { .. })));
+        let report = done(session.reply(Reply::File(Some("pub answer = 7".into()))).unwrap()).unwrap();
+        assert!(!report.diagnostics().is_empty());
+        assert!(report.accepted().is_none());
+        assert!(session.source.admission_files().iter().any(|(stem, _)| stem == "definitions"));
+        let cut = session.withdraw(&accepted).unwrap().unwrap();
+        assert_eq!(cut.removed_revision, accepted.revision);
+        assert_eq!(session.source.source(), "");
+        assert!(session.source.admission_files().iter().any(|(stem, _)| stem == "definitions"));
+        assert!(matches!(session.withdraw(&accepted), Err(PrepareError::InvalidTicket)));
+        let report = done(session.line("use definitions\ndefinitions.answer")).unwrap();
+        assert!(report.executable().is_some());
+    }
+    #[test]
+    fn pending_file_withdrawal_abandons_that_request_after_the_pure_plan() {
+        let mut session = new();
+        let report = done(session.line("x = 1")).unwrap();
+        let accepted = report.accepted().unwrap().clone();
+        assert!(matches!(session.line("use definitions\ndefinitions.answer"), Outcome::Request(Request::File { .. })));
+        assert!(session.withdraw(&accepted).unwrap().is_some());
+        assert!(!session.source.admission_waiting());
+        assert!(matches!(session.reply(Reply::File(Some("pub answer = 7".into()))), Err(PrepareError::InvalidState)));
+        assert_eq!(session.source.source(), "");
+    }
+    #[test]
+    fn foreign_tickets_do_not_withdraw_an_equal_original_serial() {
+        let mut first = new();
+        let first_report = done(first.line("x = 1")).unwrap();
+        let ticket = first_report.accepted().unwrap();
+        let mut second = new();
+        let second_report = done(second.line("x = 1")).unwrap();
+        assert!(matches!(second.withdraw(ticket), Err(PrepareError::InvalidTicket)));
+        assert_eq!(second.source.source(), "x = 1\n\n");
+        assert!(second.withdraw(second_report.accepted().unwrap()).unwrap().is_some());
+    }
+    #[test]
+    fn late_snapshot_limit_preserves_prefix_catalog_cache_and_old_ticket() {
+        let mut measured = new();
+        let report = done(measured.line("x = 1")).unwrap();
+        let baseline = report.executable().unwrap().preparation_charges();
+        // New does this same default context plus its file-independent prefix;
+        // that prefix is already part of the measured context, so twice its
+        // node count covers construction without raising any default quota.
+        let cap = baseline.nodes.saturating_mul(2).min(ProducerLimits::default().nodes);
+        let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits { nodes: cap, ..ProducerLimits::default() }).unwrap();
+        let report = done(session.line("x = 1")).unwrap();
+        let accepted = report.accepted().unwrap().clone();
+        let catalog = Rc::clone(session.owner.published.borrow().latest.as_ref().unwrap());
+        let mut source = String::from("values = [");
+        for index in 0..(cap / 2 + 32) { if index != 0 { source.push(','); } source.push('0'); }
+        source.push(']');
+        assert!(matches!(done(session.line(&source)), Err(PrepareError::LimitExceeded { bound: RunBound::Nodes })));
+        assert_eq!(session.source.source(), "x = 1\n\n");
+        assert!(Rc::ptr_eq(session.owner.published.borrow().latest.as_ref().unwrap(), &catalog));
+        let original = session.source.admission_tables().unwrap();
+        let snapshot = catalog.tables.borrow();
+        assert_eq!(*original, *snapshot);
+        for index in 0..original.meanings.len() { assert!(Rc::ptr_eq(&original.resource_cache.stamp(index), &snapshot.resource_cache.stamp(index))); }
+        drop(original); drop(snapshot);
+        assert!(session.withdraw(&accepted).unwrap().is_some());
     }
 }

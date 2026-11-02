@@ -2,9 +2,10 @@
 
 mod interface;
 mod limits;
-mod producer;
+pub(crate) mod producer;
 mod profile;
 mod runtime;
+pub(crate) use runtime::PrepareError;
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits};
 pub(crate) use limits::RunMeter;

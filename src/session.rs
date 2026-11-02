@@ -82,7 +82,7 @@ pub struct Withdrawn {
 
 /// The last accepted line's undo.
 #[derive(Clone, Debug)]
-struct Last {
+pub(crate) struct Last {
     serial: u64,
     frame: crate::frame::Undo,
     /// The index's journal; `None` when the line had no unit.
@@ -360,8 +360,38 @@ impl Session {
 
     pub(crate) fn admission_files(&self) -> &[(String, Module)] { &self.files }
 
+    pub(crate) const fn admission_declarations(&self) -> &Declarations { &self.declarations }
+
     pub(crate) fn admission_waiting(&self) -> bool {
         self.pending.as_ref().is_some_and(|pending| pending.waiting.is_some())
+    }
+
+    pub(crate) fn admission_take_last(&mut self) -> Option<Last> { self.last.take() }
+    pub(crate) fn admission_restore_last(&mut self, last: Option<Last>) { self.last = last; }
+
+    /// Build the exact immutable post-Journal catalog without consuming Last.
+    /// The caller has already checked its private producer-bound accepted ticket.
+    pub(crate) fn admission_withdraw_preview(
+        &self,
+        line: Accepted,
+        checkpoint: Option<&Last>,
+        limits: crate::admission::Limits,
+        meter: alloc::rc::Rc<crate::admission::RunMeter>,
+    ) -> Result<Option<crate::admission::producer::WithdrawalPreview>, crate::admission::PrepareError> {
+        use crate::admission::{producer::{Copier, TableCopy, WithdrawalPreview, prepare_error}, PrepareError};
+        let Some(last) = checkpoint.or(self.last.as_ref()).filter(|last| last.serial == line.serial) else { return Ok(None); };
+        let copier = Copier { meter: alloc::rc::Rc::clone(&meter) };
+        let tables = match (self.index.as_ref(), last.journal.as_ref()) {
+            (Some(index), Some(journal)) => index.admission_preview(journal, &copier),
+            (Some(index), None) => copier.tables(&index.tables()).map(TableCopy),
+            (None, _) => copier.tables(&crate::ir::Tables::default()).map(TableCopy),
+        }.map_err(|bound| PrepareError::LimitExceeded { bound })?;
+        let files = crate::infer::interface::copy_files_without(&self.files, &last.loaded, limits, alloc::rc::Rc::clone(&meter))
+            .map_err(|error| prepare_error(error, &meter))?;
+        let end = self.lines.last().map_or(self.source.len(), |(_, start)| *start);
+        let source = &self.source[..end];
+        meter.work(u64::try_from(source.len()).unwrap_or(u64::MAX)).map_err(|bound| PrepareError::LimitExceeded { bound })?;
+        Ok(Some(WithdrawalPreview { tables, files, source: String::from(source) }))
     }
 
     /// The accepted lines, each followed by a blank line: the text

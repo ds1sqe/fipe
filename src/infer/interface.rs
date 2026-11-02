@@ -112,17 +112,18 @@ pub(crate) fn check(
     files: &[(String, ast::Module)],
     limits: Limits,
 ) -> Result<Interface, Error> {
-    check_mode(declarations, files, limits, false)
+    check_mode(declarations, files, limits, false, None)
 }
 
-/// The same checked projector, with original Prelude entries retained privately.
-/// This catalog is never returned by the public provider Interface constructor.
-pub(crate) fn check_context(
+/// The same checked projector retains original Prelude entries only inside
+/// the source-owned boundary, under its independent preparation meter.
+pub(crate) fn check_context_bounded(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
     limits: Limits,
+    run: Rc<crate::admission::RunMeter>,
 ) -> Result<Interface, Error> {
-    check_mode(declarations, files, limits, true)
+    check_mode(declarations, files, limits, true, Some(run))
 }
 
 fn check_mode(
@@ -130,169 +131,10 @@ fn check_mode(
     files: &[(String, ast::Module)],
     limits: Limits,
     capture_intrinsics: bool,
+    run: Option<Rc<crate::admission::RunMeter>>,
 ) -> Result<Interface, Error> {
-    let mut meter = Meter::new(limits);
-    meter.modules(
-        declarations.modules.len()
-            + usize::from(declarations.commands.is_some())
-            + files.len(),
-    )?;
-    // Preflight public source containers before invoking the checker, whose arena
-    // indexing assumes parser-produced references.
-    for (index, module) in core::iter::once(&declarations.prelude.module)
-        .chain(declarations.commands.iter().map(|n| &n.module))
-        .chain(declarations.modules.iter().map(|n| &n.module))
-        .chain(files.iter().map(|(_, m)| m))
-        .enumerate()
-    {
-        validate(module, index, &mut meter)?;
-    }
-    for (index, namespace) in core::iter::once(&declarations.prelude)
-        .chain(declarations.commands.iter())
-        .chain(declarations.modules.iter())
-        .enumerate()
-    {
-        // Charge the scan and its maximum error collection before validation.
-        meter.work(
-            (namespace.module.entries.len() as u64)
-                .checked_mul(2)
-                .ok_or(Error::LimitExceeded {
-                    bound: crate::admission::Bound::Work,
-                })?,
-        )?;
-        if let Some(error) = crate::decl::resource_errors(namespace).first() {
-            return Err(invalid(index, error.span));
-        }
-        if let Some(error) = crate::decl::spots::check_with_work(
-            &namespace.module,
-            &mut |amount| meter.work(amount),
-        )?
-        .first()
-        {
-            return Err(invalid(index, error.span));
-        }
-    }
-    if declarations.prelude.name != "prelude"
-        || declarations
-            .commands
-            .as_ref()
-            .is_some_and(|n| n.name != "commands")
-    {
-        return Err(invalid(0, declarations.prelude.module.span));
-    }
-    let mut homes = BTreeSet::new();
-    for (offset, namespace) in declarations.modules.iter().enumerate() {
-        meter.work(namespace.name.len() as u64)?;
-        meter.work((namespace.name.len() as u64).checked_mul(4).ok_or(
-            Error::LimitExceeded {
-                bound: crate::admission::Bound::Work,
-            },
-        )?)?;
-        if !crate::decl::valid_module_name(&namespace.name)
-            || !homes.insert(namespace.name.as_str())
-        {
-            return Err(invalid(
-                1 + usize::from(declarations.commands.is_some()) + offset,
-                namespace.module.span,
-            ));
-        }
-    }
-    for (offset, namespace) in declarations.modules.iter().enumerate() {
-        if declarations
-            .module_conflict_with_work(
-                &namespace.name,
-                namespace,
-                &mut |amount| meter.work(amount),
-            )?
-            .is_some()
-        {
-            return Err(invalid(
-                1 + usize::from(declarations.commands.is_some()) + offset,
-                namespace.module.span,
-            ));
-        }
-    }
-    let mut declared_contexts = Vec::new();
-    for (index, namespace) in core::iter::once(&declarations.prelude)
-        .chain(declarations.commands.iter())
-        .chain(declarations.modules.iter())
-        .enumerate()
-    {
-        let mut others = Vec::new();
-        if index != 0 {
-            meter.work(1)?;
-            others.push(("prelude", &declarations.prelude.module));
-            meter.work(declarations.modules.len() as u64)?;
-            for other in &declarations.modules {
-                if other.name != namespace.name {
-                    meter.work(1)?;
-                    others.push((other.name.as_str(), &other.module));
-                }
-            }
-        }
-        let mut errors = Vec::new();
-        crate::decl::claims::check_with_work(
-            &namespace.module,
-            &others,
-            &mut errors,
-            &mut |amount| meter.work(amount),
-        )?;
-        if let Some(error) = errors.first() {
-            return Err(invalid(index, error.span));
-        }
-        let context = namespace.declared_context_with_work(
-            &others,
-            &mut |name, module| {
-                meter.work(1)?;
-                meter.work(declarations.modules.len() as u64)?;
-                let source = core::iter::once(&declarations.prelude)
-                    .chain(declarations.commands.iter())
-                    .chain(declarations.modules.iter())
-                    .find(|namespace| namespace.name == name)
-                    .ok_or_else(|| invalid(index, module.span))?;
-                charge_module(module, &mut meter)?;
-                charge_metadata(source, &mut meter)
-            },
-        )?;
-        meter.work(2)?;
-        declared_contexts.push((index, context));
-    }
-    // Preparation above reads ASTs and table names/sizes, never table locators.
-    for (index, namespace) in core::iter::once(&declarations.prelude)
-        .chain(declarations.commands.iter())
-        .chain(declarations.modules.iter())
-        .enumerate()
-    {
-        charge_metadata(namespace, &mut meter)?;
-        if !namespace.metadata_matches_source() {
-            return Err(invalid(index, namespace.module.span));
-        }
-    }
-    let mut stems = BTreeSet::new();
-    for (stem, module) in files {
-        meter.work(stem.len() as u64)?;
-        if stem.is_empty() || !stems.insert(stem.as_str()) {
-            return Err(invalid(0, module.span));
-        }
-    }
-    for (offset, (_, module)) in files.iter().enumerate() {
-        let index = 1
-            + usize::from(declarations.commands.is_some())
-            + declarations.modules.len()
-            + offset;
-        meter.work(module.entries.len() as u64)?;
-        if module.resource_declarations() {
-            return Err(invalid(index, module.span));
-        }
-        if let Some(error) =
-            crate::decl::spots::check_with_work(module, &mut |amount| {
-                meter.work(amount)
-            })?
-            .first()
-        {
-            return Err(invalid(index, error.span));
-        }
-    }
+    let mut meter = run.map_or_else(|| Meter::new(limits), |run| Meter::with_run(limits, run));
+    let declared_contexts = preflight_context(declarations, files, &mut meter)?;
     for (index, (context, origin)) in declared_contexts {
         if let Some(error) = super::check_declarations(&context, origin).first()
         {
@@ -527,6 +369,212 @@ fn check_mode(
         members: sources,
         projections,
     })
+}
+
+/// File-independent safety preconditions before the private Session can index
+/// caller-supplied Namespace metadata. Full semantic context waits for real files.
+pub(crate) fn preflight_declarations(
+    declarations: &Declarations,
+    limits: Limits,
+    run: Rc<crate::admission::RunMeter>,
+) -> Result<(), Error> {
+    preflight_context(declarations, &[], &mut Meter::with_run(limits, run)).map(|_| ())
+}
+
+/// Copy the exact file set the original Last.loaded withdrawal will retain.
+/// The AST arenas and every copied byte use the existing source preflight.
+pub(crate) fn copy_files_without(
+    files: &[(String, ast::Module)],
+    without: &[String],
+    limits: Limits,
+    run: Rc<crate::admission::RunMeter>,
+) -> Result<Vec<(String, ast::Module)>, Error> {
+    let mut meter = Meter::with_run(limits, run);
+    let mut copied = Vec::new();
+    for (index, (stem, module)) in files.iter().enumerate() {
+        let mut removed = false;
+        for name in without {
+            meter.work((name.len() as u64).checked_add(stem.len() as u64).ok_or(Error::LimitExceeded { bound: crate::admission::Bound::Work })?)?;
+            if name == stem { removed = true; break; }
+        }
+        if removed { continue; }
+        meter.modules(1)?;
+        validate(module, index, &mut meter)?;
+        charge_module(module, &mut meter)?;
+        meter.work(stem.len() as u64)?;
+        copied.push((stem.clone(), module.clone()));
+    }
+    Ok(copied)
+}
+
+type DeclaredContext = (usize, (Declarations, Origin));
+fn preflight_context(
+    declarations: &Declarations,
+    files: &[(String, ast::Module)],
+    meter: &mut Meter,
+) -> Result<Vec<DeclaredContext>, Error> {
+    meter.modules(
+        declarations.modules.len()
+            + usize::from(declarations.commands.is_some())
+            + files.len(),
+    )?;
+    // Preflight public source containers before invoking the checker, whose arena
+    // indexing assumes parser-produced references.
+    for (index, module) in core::iter::once(&declarations.prelude.module)
+        .chain(declarations.commands.iter().map(|n| &n.module))
+        .chain(declarations.modules.iter().map(|n| &n.module))
+        .chain(files.iter().map(|(_, m)| m))
+        .enumerate()
+    {
+        validate(module, index, meter)?;
+    }
+    for (index, namespace) in core::iter::once(&declarations.prelude)
+        .chain(declarations.commands.iter())
+        .chain(declarations.modules.iter())
+        .enumerate()
+    {
+        // Charge the scan and its maximum error collection before validation.
+        meter.work(
+            (namespace.module.entries.len() as u64)
+                .checked_mul(2)
+                .ok_or(Error::LimitExceeded {
+                    bound: crate::admission::Bound::Work,
+                })?,
+        )?;
+        if let Some(error) = crate::decl::resource_errors(namespace).first() {
+            return Err(invalid(index, error.span));
+        }
+        if let Some(error) = crate::decl::spots::check_with_work(
+            &namespace.module,
+            &mut |amount| meter.work(amount),
+        )?
+        .first()
+        {
+            return Err(invalid(index, error.span));
+        }
+    }
+    if declarations.prelude.name != "prelude"
+        || declarations
+            .commands
+            .as_ref()
+            .is_some_and(|n| n.name != "commands")
+    {
+        return Err(invalid(0, declarations.prelude.module.span));
+    }
+    let mut homes = BTreeSet::new();
+    for (offset, namespace) in declarations.modules.iter().enumerate() {
+        meter.work(namespace.name.len() as u64)?;
+        meter.work((namespace.name.len() as u64).checked_mul(4).ok_or(
+            Error::LimitExceeded {
+                bound: crate::admission::Bound::Work,
+            },
+        )?)?;
+        if !crate::decl::valid_module_name(&namespace.name)
+            || !homes.insert(namespace.name.as_str())
+        {
+            return Err(invalid(
+                1 + usize::from(declarations.commands.is_some()) + offset,
+                namespace.module.span,
+            ));
+        }
+    }
+    for (offset, namespace) in declarations.modules.iter().enumerate() {
+        if declarations
+            .module_conflict_with_work(
+                &namespace.name,
+                namespace,
+                &mut |amount| meter.work(amount),
+            )?
+            .is_some()
+        {
+            return Err(invalid(
+                1 + usize::from(declarations.commands.is_some()) + offset,
+                namespace.module.span,
+            ));
+        }
+    }
+    let mut declared_contexts = Vec::new();
+    for (index, namespace) in core::iter::once(&declarations.prelude)
+        .chain(declarations.commands.iter())
+        .chain(declarations.modules.iter())
+        .enumerate()
+    {
+        let mut others = Vec::new();
+        if index != 0 {
+            meter.work(1)?;
+            others.push(("prelude", &declarations.prelude.module));
+            meter.work(declarations.modules.len() as u64)?;
+            for other in &declarations.modules {
+                if other.name != namespace.name {
+                    meter.work(1)?;
+                    others.push((other.name.as_str(), &other.module));
+                }
+            }
+        }
+        let mut errors = Vec::new();
+        crate::decl::claims::check_with_work(
+            &namespace.module,
+            &others,
+            &mut errors,
+            &mut |amount| meter.work(amount),
+        )?;
+        if let Some(error) = errors.first() {
+            return Err(invalid(index, error.span));
+        }
+        let context = namespace.declared_context_with_work(
+            &others,
+            &mut |name, module| {
+                meter.work(1)?;
+                meter.work(declarations.modules.len() as u64)?;
+                let source = core::iter::once(&declarations.prelude)
+                    .chain(declarations.commands.iter())
+                    .chain(declarations.modules.iter())
+                    .find(|namespace| namespace.name == name)
+                    .ok_or_else(|| invalid(index, module.span))?;
+                charge_module(module, meter)?;
+                charge_metadata(source, meter)
+            },
+        )?;
+        meter.work(2)?;
+        declared_contexts.push((index, context));
+    }
+    // Preparation above reads ASTs and table names/sizes, never table locators.
+    for (index, namespace) in core::iter::once(&declarations.prelude)
+        .chain(declarations.commands.iter())
+        .chain(declarations.modules.iter())
+        .enumerate()
+    {
+        charge_metadata(namespace, meter)?;
+        if !namespace.metadata_matches_source() {
+            return Err(invalid(index, namespace.module.span));
+        }
+    }
+    let mut stems = BTreeSet::new();
+    for (stem, module) in files {
+        meter.work(stem.len() as u64)?;
+        if stem.is_empty() || !stems.insert(stem.as_str()) {
+            return Err(invalid(0, module.span));
+        }
+    }
+    for (offset, (_, module)) in files.iter().enumerate() {
+        let index = 1
+            + usize::from(declarations.commands.is_some())
+            + declarations.modules.len()
+            + offset;
+        meter.work(module.entries.len() as u64)?;
+        if module.resource_declarations() {
+            return Err(invalid(index, module.span));
+        }
+        if let Some(error) =
+            crate::decl::spots::check_with_work(module, &mut |amount| {
+                meter.work(amount)
+            })?
+            .first()
+        {
+            return Err(invalid(index, error.span));
+        }
+    }
+    Ok(declared_contexts)
 }
 
 pub(crate) fn compatible(
@@ -4060,7 +4108,7 @@ mod intrinsic_catalog_tests {
         let declarations = Declarations::new();
         let public = check(&declarations, &[], Limits::default()).unwrap();
         assert!(public.members().iter().all(|source| source.member.origin != Origin::Prelude));
-        let context = check_context(&declarations, &[], Limits::default()).unwrap();
+        let context = check_context_bounded(&declarations, &[], Limits::default(), Rc::new(crate::admission::RunMeter::new(crate::admission::RunLimits::default()))).unwrap();
         assert!(context.members().iter().any(|source| source.member.origin == Origin::Prelude && source.member.name == "map"));
         assert!(context.members().iter().any(|source| source.member.origin == Origin::Prelude && source.member.owner.is_some()));
     }
