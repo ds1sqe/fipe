@@ -231,3 +231,8 @@ impl super::Machine {
         shape
     }
 }
+
+pub(crate) fn pending_shape(machine: &super::Machine) -> Option<(&[Type], &Type, &[Type])> {
+    let shape = machine.waiting.as_ref()?.shape.as_ref()?;
+    Some((shape.parameters(), shape.result(), shape.witnesses()))
+}

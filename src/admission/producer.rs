@@ -1188,3 +1188,64 @@ mod compile_policy_tests {
         assert!(checked.owner.published.borrow().latest.is_none());
     }
 }
+
+#[cfg(test)]
+mod supplied_shape_tests {
+    use super::*;
+    use crate::{admission::{Limits, ProducerLimits}, value::{Prelude, Record, Value}, vm::Machine};
+
+    #[test]
+    fn actual_generic_read_and_default_keep_arguments_results_and_witnesses() {
+        for operation in ["read", "default"] {
+            for order in [["Integer", "String"], ["String", "Integer"]] {
+                let mut declarations = crate::decl::Declarations::new();
+                declarations.module("host", "pub type Token<T> { value: Bool }\nimpl Token<a>: Read { read: String -> Result<Self, ParseError> }\nimpl Token<a>: Default { default: Self }").unwrap();
+                let mut checked = CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+                let mut source = String::from("use host\n");
+                for (index, ty) in order.iter().enumerate() {
+                    if operation == "read" {
+                        source.push_str(&alloc::format!("v{index}: Result<host.Token<{ty}>, ParseError> = read \"{ty}\"\n"));
+                    } else {
+                        source.push_str(&alloc::format!("v{index}: host.Token<{ty}> = host.Token\n"));
+                    }
+                }
+                source.push_str("(v0, v1)");
+                let Outcome::Done(Ok(report)) = checked.line(&source) else { panic!("genuine checked source") };
+                assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+                let code = &report.executable().unwrap().0;
+                let context = CompileContext::new(Rc::clone(&checked.owner), Rc::new(RunMeter::new(ProducerLimits::default())), Limits::default());
+                let mut machine = Machine::new(None);
+                let mut outcome = crate::vm::admission::evaluate_prepared(&mut machine, &code.program, |machine, program| context.install(machine, program, checked.source.admission_declarations(), checked.source.admission_files())).unwrap();
+                let mut actual_calls = 0;
+                for expected in order {
+                    let Outcome::Request(Request::Call { declaration, arguments, .. }) = outcome else { panic!("actual supplied {operation} request: {outcome:?}") };
+                    let tables = code.program.tables.borrow();
+                    assert_eq!(tables.declarations[declaration].label, operation);
+                    let (parameters, result, witnesses) = crate::vm::admission::pending_shape(&machine).expect("actual selected invocation");
+                    if operation == "read" {
+                        assert_eq!(parameters.len(), 1);
+                        assert!(matches!(&parameters[0], ir::Type::Meaning { index, .. } if tables.meanings[*index].label == "String"));
+                        assert!(matches!(arguments.as_slice(), [Value::Text(text)] if text.as_str() == expected));
+                    } else { assert!(parameters.is_empty()); assert!(arguments.is_empty()); }
+                    let token = if operation == "read" {
+                        let ir::Type::Meaning { arguments, .. } = result else { panic!("actual Result") };
+                        &arguments[0]
+                    } else { result };
+                    let ir::Type::Meaning { index: token_index, arguments: types } = token else { panic!("actual Token") };
+                    assert_eq!(tables.meanings[*token_index].label, "Token");
+                    assert!(matches!(types.as_slice(), [ir::Type::Meaning { index, .. }] if tables.meanings[*index].label == expected));
+                    assert!(witnesses.iter().any(|ty| matches!(ty, ir::Type::Meaning { index, .. } if tables.meanings[*index].label == expected)));
+                    // This handler mutates real state and returns the actual row's type.
+                    actual_calls += 1;
+                    let prelude = Prelude::new(&tables);
+                    let value = Value::Record(Rc::new(Record { meaning: *token_index, constructor: 0, fields: alloc::vec![prelude.bool(actual_calls % 2 == 0)] }));
+                    let reply = if operation == "read" { prelude.ok(value) } else { value };
+                    drop(tables);
+                    outcome = machine.reply(&code.program, Reply::Value(Ok(reply)));
+                }
+                assert_eq!(actual_calls, 2);
+                assert!(matches!(outcome, Outcome::Done(Ok(Value::Tuple(_)))));
+            }
+        }
+    }
+}
