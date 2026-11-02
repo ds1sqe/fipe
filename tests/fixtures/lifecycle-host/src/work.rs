@@ -90,10 +90,18 @@ pub struct Retired {
     pub result: Result<Vec<u8>, io::ErrorKind>,
     pub native: crate::Retirement,
 }
+/// Semantic UTF-8 text, retaining its controlled copy occupancy across report clones.
+#[derive(Clone)]
+pub struct Text { value: Rc<str>, _charge: Option<Rc<Charge>> }
+impl Text { pub fn as_str(&self) -> &str { &self.value } }
+impl From<&str> for Text { fn from(value: &str) -> Self { Self { value: Rc::from(value), _charge: None } } }
+impl std::fmt::Debug for Text { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { self.value.fmt(f) } }
+impl PartialEq for Text { fn eq(&self, other: &Self) -> bool { self.value == other.value } }
+impl Eq for Text {}
 /// The first logical publication is immutable, even when native retirement is later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadOutcome {
-    Text(Rc<str>),
+    Text(Text),
     NativeError(io::ErrorKind),
     InvalidUtf8,
 }
@@ -105,12 +113,11 @@ pub enum WorkOutcome {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeRead {
-    Bytes(Rc<Vec<u8>>),
+    Bytes(Snapshot),
     Error(io::ErrorKind),
 }
 struct PhysicalRead {
     read: NativeRead,
-    _charge: Option<Charge>,
 }
 #[derive(Clone)]
 pub struct WorkReport {
@@ -458,7 +465,7 @@ impl State {
         mut charge: Option<Charge>,
         result: Result<Vec<u8>, io::ErrorKind>,
         text: bool,
-    ) {
+    ) -> Option<Charge> {
         let n = result.as_ref().map_or(0, |b| b.len() as u64);
         if let Some(charge) = &mut charge {
             charge.retain(Dimension::PhysicalJobs, 0);
@@ -469,16 +476,15 @@ impl State {
             charge.commit(Dimension::CopiedBytes, n * if text { 2 } else { 1 });
             charge.retain(Dimension::CopyBytes, n * if text { 2 } else { 1 });
         }
+        let text_charge = if text { charge.as_mut().map(|c| c.split(Dimension::CopyBytes, n)) } else { None };
         let read = match result {
-            Ok(bytes) => NativeRead::Bytes(Rc::new(bytes)),
+            Ok(bytes) => NativeRead::Bytes(Snapshot::owned(bytes, charge)),
             Err(error) => NativeRead::Error(error),
         };
         let mut c = control.borrow_mut();
         c.status.physical = false;
-        c.physical = Some(Rc::new(PhysicalRead {
-            read,
-            _charge: charge,
-        }));
+        c.physical = Some(Rc::new(PhysicalRead { read }));
+        text_charge
     }
     fn publish(&mut self, i: usize, result: Result<Vec<u8>, io::ErrorKind>) {
         self.checkpoint(i);
@@ -489,14 +495,14 @@ impl State {
                 Ok(bytes) => match std::str::from_utf8(bytes) {
                     Ok(value) => {
                         text = true;
-                        ReadOutcome::Text(Rc::from(value))
+                        ReadOutcome::Text(Text::from(value))
                     }
                     Err(_) => ReadOutcome::InvalidUtf8,
                 },
                 Err(error) => ReadOutcome::NativeError(*error),
             };
             work.status.terminal = Some(match &read {
-                ReadOutcome::Text(text) => Terminal::Text(text.clone()),
+                ReadOutcome::Text(text) => Terminal::Text(text.value.clone()),
                 ReadOutcome::NativeError(e) => Terminal::Error(*e),
                 ReadOutcome::InvalidUtf8 => {
                     Terminal::Error(io::ErrorKind::InvalidData)
@@ -505,7 +511,8 @@ impl State {
             work.control.borrow_mut().outcome = Some(WorkOutcome::Read(read));
             work.status.publications += 1;
         }
-        Self::physical_result(&work.control, work.charge.take(), result, text);
+        let charge = Self::physical_result(&work.control, work.charge.take(), result, text);
+        if let Some(WorkOutcome::Read(ReadOutcome::Text(text))) = &mut work.control.borrow_mut().outcome { text._charge = charge.map(Rc::new); }
         work.status.physical = false;
         self.endpoints[work.endpoint].busy = false;
     }

@@ -109,6 +109,7 @@ fn fault_keeps_original_span_and_stops_siblings_while_err_is_ordinary_data() {
     ));
     assert!(!s.status().closed);
     let fault = c.prepare("{ n => 1 / n }").unwrap();
+    let Progress::Done(Err(expected)) = c.execute(&mut h, &fault, Some(Value::Int(0))).unwrap().1 else { panic!("legacy fault") };
     let (t, _) = s
         .execute(&mut c, &mut h, &fault, Some(Value::Int(0)), OperationOptions::None)
         .unwrap();
@@ -120,7 +121,8 @@ fn fault_keeps_original_span_and_stops_siblings_while_err_is_ordinary_data() {
     else {
         panic!("Fault")
     };
-    assert_eq!(&source[span.start..span.end], "1 / n");
+    assert_eq!(span, &expected.span);
+    assert_eq!(&source[span.start..span.end], "n");
     assert_eq!(s.status().failures.len(), 1);
     assert_eq!(finish(&mut s, &mut h, &t), report);
 }
@@ -650,4 +652,78 @@ mod native {
         c.reset(&mut h).unwrap();
         assert!(matches!(scope.join(&mut h).unwrap(), Join::Done(_)));
     }
+}
+
+#[test]
+fn typed_payload_clones_keep_independent_copy_occupancy_after_reset() {
+    let mut c = Context::default();
+    let mut h = Host::with_limits(Limits::default()).unwrap();
+    let (mut scope, _, work, mut peer) = start(&mut c, &mut h);
+    peer.write_all(b"abc").unwrap();
+    h.drive();
+    let report = h.outcome(&work).unwrap();
+    let native = report.physical_read().unwrap().clone();
+    let text = report.outcome.clone().unwrap();
+    assert_eq!(h.accounting().unwrap().used(Dimension::CopyBytes), 6);
+    scope.close(&mut h).unwrap();
+    c.reset(&mut h).unwrap();
+    drop(scope);
+    drop(report);
+    assert_eq!(h.accounting().unwrap().used(Dimension::CopyBytes), 6);
+    drop(native);
+    assert_eq!(h.accounting().unwrap().used(Dimension::CopyBytes), 3);
+    drop(text);
+    assert_eq!(h.accounting().unwrap().used(Dimension::CopyBytes), 0);
+    assert_eq!(h.accounting().unwrap().used(Dimension::CopiedBytes), 6);
+}
+#[test]
+fn local_and_global_tasks_and_delivery_budgets_are_independent() {
+    for local in [false, true] {
+        let restricted = Limits::default().with(Dimension::Tasks, 1);
+        let mut h = Host::with_limits(if local { Limits::default() } else { restricted.clone() }).unwrap();
+        let mut c = Context::default();
+        let mut scope = h.scope(if local { restricted } else { Limits::default() }).unwrap();
+        let p = c.prepare("7").unwrap();
+        let (task, _) = scope.execute(&mut c, &mut h, &p, None, OperationOptions::None).unwrap();
+        assert_eq!(scope.execute(&mut c, &mut h, &p, None, OperationOptions::None).err(), Some(Refusal::Budget(Dimension::Tasks)));
+        assert_eq!(value(finish(&mut scope, &mut h, &task)), Value::Int(7));
+    }
+    for ceiling in [3, 2] {
+        let mut c = Context::default();
+        let mut h = Host::with_limits(Limits::default().with(Dimension::DeliveryBytes, ceiling)).unwrap();
+        let (_scope, _, work, mut peer) = start(&mut c, &mut h);
+        peer.write_all(b"abc").unwrap();
+        h.drive();
+        let p = c.prepare("work.wait").unwrap();
+        let result = c.execute(&mut h, &p, Some(work.clone())).unwrap().1;
+        if ceiling == 3 {
+            assert!(matches!(result, Progress::Done(Ok(v)) if v == Value::text("abc")));
+            assert_eq!(h.status(&work).unwrap().deliveries, 1);
+        } else {
+            assert!(matches!(result, Progress::Done(Err(Fault { reason: fipe::value::Reason::Host(message), .. })) if message == "Budget(DeliveryBytes)"));
+            assert_eq!(h.status(&work).unwrap().deliveries, 0);
+        }
+        assert!(matches!(h.outcome(&work).unwrap().outcome, Some(WorkOutcome::Read(_))));
+    }
+}
+#[test]
+fn malformed_views_cannot_gain_authority_and_range_and_cross_host_refusals_do_not_retain() {
+    let mut h = Host::with_limits(Limits::default()).unwrap();
+    let other = Host::with_limits(Limits::default()).unwrap();
+    let b = h.buffer(b"!abc?").unwrap();
+    assert_eq!(h.register_view("zero", &b, 0, 0), Err(Refusal::Range));
+    assert_eq!(h.register_view("four", &b, 0, 4), Err(Refusal::Range));
+    assert_eq!(h.register_view("overflow", &b, usize::MAX, 3), Err(Refusal::Range));
+    assert_eq!(h.register_view("foreign", &other.buffer(b"abc").unwrap(), 0, 3), Err(Refusal::Issuer));
+    assert_eq!(h.accounting().unwrap().used(Dimension::Views), 0);
+    h.register_view("valid", &b, 1, 3).unwrap();
+    let mut c = Context::default();
+    let p = c.prepare("work.view \"valid\"").unwrap();
+    assert!(matches!(c.execute(&mut h, &p, None).unwrap().1, Progress::Done(Err(Fault { reason: fipe::value::Reason::Host(message), .. })) if message == "Grant"));
+    h.grant_view("valid", true).unwrap();
+    let Progress::Done(Ok(original)) = c.execute(&mut h, &p, None).unwrap().1 else { panic!("checked View") };
+    let mut fresh = Context::default();
+    let p = fresh.prepare("{ v => work.start_read_into (work.file \"a\") v }").unwrap();
+    assert_eq!(fresh.execute(&mut h, &p, Some(original)).err(), Some(Refusal::Context));
+    assert_eq!(h.physical(), 0);
 }

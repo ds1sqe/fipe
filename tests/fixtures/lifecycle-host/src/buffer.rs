@@ -1,5 +1,6 @@
 //! Controlled native byte storage and its retained accounting ownership.
 use crate::work::Refusal;
+use std::rc::Rc;
 use std::{
     io::{self, Read},
     sync::{Arc, Mutex, TryLockError},
@@ -141,6 +142,14 @@ impl Charge {
         }
         self.amounts[i] = 0;
     }
+    pub fn split(&mut self, dimension: Dimension, amount: u64) -> Self {
+        let i = dimension as usize;
+        assert!(amount <= self.amounts[i]);
+        self.amounts[i] -= amount;
+        let mut amounts = [0; N];
+        amounts[i] = amount;
+        Self { global: self.global.clone(), local: self.local.clone(), amounts }
+    }
     pub fn retain(&mut self, dimension: Dimension, actual: u64) {
         let i = dimension as usize;
         assert!(actual <= self.amounts[i]);
@@ -238,10 +247,7 @@ impl Buffer {
             )?;
             let mut charge = charge;
             charge.commit(Dimension::CopiedBytes, b.data.len() as u64);
-            Ok(Snapshot {
-                bytes: b.data.to_vec(),
-                _charge: charge,
-            })
+            Ok(Snapshot::owned(b.data.to_vec(), Some(charge)))
         })?
     }
     fn access<T>(&self, f: impl FnOnce(&Bytes) -> T) -> Result<T, Refusal> {
@@ -283,16 +289,18 @@ impl Buffer {
         })?
     }
 }
-pub struct Snapshot {
-    bytes: Vec<u8>,
-    _charge: Charge,
+struct Payload { bytes: Vec<u8>, _charge: Option<Charge> }
+/// Shared controlled copy: every clone retains the payload's charge until its last owner drops.
+#[derive(Clone)]
+pub struct Snapshot(Rc<Payload>);
+impl Snapshot {
+    pub(crate) fn owned(bytes: Vec<u8>, charge: Option<Charge>) -> Self { Self(Rc::new(Payload { bytes, _charge: charge })) }
+    pub fn as_slice(&self) -> &[u8] { &self.0.bytes }
 }
-impl std::ops::Deref for Snapshot {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        &self.bytes
-    }
-}
+impl std::fmt::Debug for Snapshot { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { self.0.bytes.fmt(f) } }
+impl PartialEq for Snapshot { fn eq(&self, other: &Self) -> bool { self.as_slice() == other.as_slice() } }
+impl Eq for Snapshot {}
+impl std::ops::Deref for Snapshot { type Target = [u8]; fn deref(&self) -> &[u8] { self.as_slice() } }
 pub(crate) struct View {
     pub buffer: Buffer,
     pub offset: usize,
