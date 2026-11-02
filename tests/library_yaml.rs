@@ -40,8 +40,21 @@ impl Harness {
         }
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
+        self.run_input(Value::text(input), "String", body)
+    }
+    fn checks(&mut self, cases: &[(&str, &str)]) {
+        let mut body = String::from("inputs = input\nchecks: Vec<Bool> = [\n");
+        for (index, (_, check)) in cases.iter().enumerate() {
+            body.push_str(&format!("{{ input = nth {index} inputs | {{ Just text => text, _ => fault \"missing fixture input\" }}\n{check}\n}},\n"));
+        }
+        body.push_str("]\nchecks | fold True (passed check => if check { passed } else { False })");
+        let inputs = Value::seq(cases.iter().map(|(input, _)| Value::text(input)).collect());
+        let (value, _) = self.run_input(inputs, "Vec<String>", &body);
+        assert!(matches!(value, Value::Record(record) if record.constructor == 0), "batched codec oracle mismatch: {cases:?}");
+    }
+    fn run_input(&mut self, input: Value, input_type: &str, body: &str) -> (Value, u64) {
         let body = body.replace("type Counter: Eq { label: String, count: Integer }", "");
-        let source = format!("type Counter: Eq {{ label: String, count: Integer }}\ntype OperationError: Eq {{ Decoding(error: yaml.DecodeError), Encoding(error: yaml.EncodeError) }}\ncase: String -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad YAML fixture\" }}\np = yaml.ParseLimits 65536 64 4096 65536 10000000\ne = yaml.EncodeLimits 65536 64 4096 65536 10000000\ni = yaml.IntegerLimits 512 10000000\n{body}\n}}\ncase");
+        let source = format!("type Counter: Eq {{ label: String, count: Integer }}\ntype OperationError: Eq {{ Decoding(error: yaml.DecodeError), Encoding(error: yaml.EncodeError) }}\ncase: {input_type} -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad YAML fixture\" }}\np = yaml.ParseLimits 65536 64 4096 65536 10000000\ne = yaml.EncodeLimits 65536 64 4096 65536 10000000\ni = yaml.IntegerLimits 512 10000000\n{body}\n}}\ncase");
         let Outcome::Done(report) = self.session.query(&source) else {
             panic!("query requested effects");
         };
@@ -53,7 +66,7 @@ impl Harness {
         let program = compile::compile(&report.unit.unwrap());
         let mut machine = Machine::new(Some(100_000_000));
         let result = machine
-            .run_with_input(&program, Value::text(input))
+            .run_with_input(&program, input.clone())
             .unwrap();
         let Outcome::Done(Ok(value)) = result else {
             panic!("{body}, input {input:?}: no Host request/Fault expected: {result:?}");
@@ -129,7 +142,7 @@ impl Harness {
 fn yaml_block_flow_and_core_numbers() {
     let mut h = Harness::new();
     h.encoded("label: a,b\ncount: 2\n", "\"label\": \"a,b\"\n\"count\": 2");
-    h.yes("items:\n  - label: a,b\n    count: 2\n  - label: 'x'\n    count: 4\n", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"items\", yaml.Sequence [yaml.Mapping [(\"label\", yaml.Text \"a,b\"), (\"count\", yaml.Number \"2\")], yaml.Mapping [(\"label\", yaml.Text \"x\"), (\"count\", yaml.Number \"4\")]])]))");
+    
     for (text, n) in [
         ("+12", 12),
         ("01", 1),
@@ -146,10 +159,7 @@ fn yaml_block_flow_and_core_numbers() {
     h.parse_reason("a: &x [*x]", "UnsupportedAnchor");
     h.parse_reason("a: 1\n---\nb: 2", "MultipleDocuments");
     h.parse_reason("{a:1}", "UnsupportedFlowEntry");
-    h.yes(
-        "{\"a\":1}",
-        "(yaml.parse p input) == (Ok (yaml.Mapping [(\"a\", yaml.Number \"1\")]))",
-    );
+    
 }
 
 const COUNTER: &str = r##"
@@ -173,6 +183,11 @@ convert: yaml.Document -> Result<Counter, yaml.ConversionError> = doc => {
         },
         _ => Err (yaml.ConversionError yaml.WrongType []),
     }
+
+    h.checks(&[
+        ("items:\n  - label: a,b\n    count: 2\n  - label: 'x'\n    count: 4\n", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"items\", yaml.Sequence [yaml.Mapping [(\"label\", yaml.Text \"a,b\"), (\"count\", yaml.Number \"2\")], yaml.Mapping [(\"label\", yaml.Text \"x\"), (\"count\", yaml.Number \"4\")]])]))"),
+        ("{\"a\":1}", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"a\", yaml.Number \"1\")]))"),
+    ]);
 }
 emit: Counter -> Result<yaml.Document, yaml.ConversionError> = c => Ok (yaml.Mapping [("label", yaml.Text c.label), ("count", yaml.Number (show c.count))])
 "##;
@@ -281,43 +296,77 @@ fn yaml_flow_keys_scalars_and_located_unsupported_features() {
     h.encoded("TRUE", "true");
     h.encoded("---\na: 1\n...\n", "\"a\": 1");
     h.encoded("\"\\r\"", "\"\\u000d\"");
-    h.yes("<<: {a: 1}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedMerge 0 1 1), _ => False }");
-    h.yes("{<<: {a: 1}}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedMerge 1 1 2), _ => False }");
-    h.yes("\"<<\": 1\n'<<': 2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.DuplicateKey 8 2 1), _ => False }");
-    h.yes("{a:[1,2]}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 3 1 4), _ => False }");
-    h.yes("{a:1}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }");
-    h.yes("{a}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }");
-    h.yes("[a: 1]", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }");
-    h.yes("true: value", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.NonStringKey 0 1 1), _ => False }");
-    h.yes("a: 1\na: 2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.DuplicateKey 5 2 1), _ => False }");
-    h.yes("a: *x", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedAlias 3 1 4), _ => False }");
-    h.yes("a: !x v", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedTag 3 1 4), _ => False }");
-    h.yes("%YAML 1.2\na: 1", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedDirective 0 1 1), _ => False }");
-    h.yes("a: [2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 5 1 6), _ => False }");
-    h.yes("a\rb", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 1 1 2), _ => False }");
-    h.yes("a:\n\tbad", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Indentation 3 2 1), _ => False }");
-    h.yes("|2\n  a", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedBlockIndent 1 1 2), _ => False }");
-    h.yes("", "doc = yaml.Mapping [(\"<<\", yaml.Number \"2\")]\n(yaml.stringify e doc) == (Ok \"\\\"<<\\\": 2\")");
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     h.parse_reason(".nan", "NonFinite");
     h.parse_reason("a:\n- x", "UnsupportedIndentlessSequence");
     h.parse_reason("|\n    \n  a", "Indentation");
     h.parse_reason("a: \"x\ny\"", "UnsupportedMultilineScalar");
+
+    h.checks(&[
+        ("<<: {a: 1}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedMerge 0 1 1), _ => False }"),
+        ("{<<: {a: 1}}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedMerge 1 1 2), _ => False }"),
+        ("\"<<\": 1\n'<<': 2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.DuplicateKey 8 2 1), _ => False }"),
+        ("{a:[1,2]}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 3 1 4), _ => False }"),
+        ("{a:1}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }"),
+        ("{a}", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }"),
+        ("[a: 1]", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedFlowEntry 1 1 2), _ => False }"),
+        ("true: value", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.NonStringKey 0 1 1), _ => False }"),
+        ("a: 1\na: 2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.DuplicateKey 5 2 1), _ => False }"),
+        ("a: *x", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedAlias 3 1 4), _ => False }"),
+        ("a: !x v", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedTag 3 1 4), _ => False }"),
+        ("%YAML 1.2\na: 1", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedDirective 0 1 1), _ => False }"),
+        ("a: [2", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 5 1 6), _ => False }"),
+        ("a\rb", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Syntax 1 1 2), _ => False }"),
+        ("a:\n\tbad", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.Indentation 3 2 1), _ => False }"),
+        ("|2\n  a", "yaml.parse p input | { Err error => error == (yaml.ParseError yaml.UnsupportedBlockIndent 1 1 2), _ => False }"),
+        ("", "doc = yaml.Mapping [(\"<<\", yaml.Number \"2\")]\n(yaml.stringify e doc) == (Ok \"\\\"<<\\\": 2\")"),
+    ]);
 }
 
 #[test]
 fn independent_inclusive_limits_and_callback_envelopes() {
     let mut h = Harness::new();
-    h.yes("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 0 100 100 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.InputLimit, _ => False })");
-    h.yes("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 0 100 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.DepthLimit, _ => False })");
-    h.yes("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 100 0 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.NodeLimit, _ => False })");
-    h.yes("é", "good = yaml.ParseLimits 2 1 1 2 10000\nbad = yaml.ParseLimits 100 100 100 1 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.ScalarLimit, _ => False })");
-    h.yes("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 100 100 100 26\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.WorkLimit, _ => False })");
-    h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 0 100 100 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.OutputLimit, _ => False })");
-    h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 0 100 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.DepthLimit, _ => False })");
-    h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 100 0 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.NodeLimit, _ => False })");
-    h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 100 100 0 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.ScalarLimit, _ => False })");
-    h.yes("x", "original = yaml.ConversionError yaml.UnknownField [yaml.Field \"x\"]\nconvert: String -> Result<yaml.Document, yaml.ConversionError> = _ => Err original\n(yaml.encode convert e input) == (Err (yaml.EncodeError yaml.UnknownField original.path (Just original)))");
-    h.yes("", "(yaml.stringify e (yaml.Mapping [(\"x\", yaml.Number \"bad\")])) == (Err (yaml.EncodeError yaml.InvalidNumber [yaml.Field \"x\"] Nothing))");
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+
+    h.checks(&[
+        ("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 0 100 100 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.InputLimit, _ => False })"),
+        ("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 0 100 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.DepthLimit, _ => False })"),
+        ("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 100 0 100 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.NodeLimit, _ => False })"),
+        ("é", "good = yaml.ParseLimits 2 1 1 2 10000\nbad = yaml.ParseLimits 100 100 100 1 10000\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.ScalarLimit, _ => False })"),
+        ("2", "good = yaml.ParseLimits 1 1 1 1 27\nbad = yaml.ParseLimits 100 100 100 100 26\n(yaml.parse good input | { Ok _ => True, _ => False }) && (yaml.parse bad input | { Err e => e.reason == yaml.WorkLimit, _ => False })"),
+        ("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 0 100 100 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.OutputLimit, _ => False })"),
+        ("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 0 100 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.DepthLimit, _ => False })"),
+        ("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 100 0 100 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.NodeLimit, _ => False })"),
+        ("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 100 100 0 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.ScalarLimit, _ => False })"),
+        ("x", "original = yaml.ConversionError yaml.UnknownField [yaml.Field \"x\"]\nconvert: String -> Result<yaml.Document, yaml.ConversionError> = _ => Err original\n(yaml.encode convert e input) == (Err (yaml.EncodeError yaml.UnknownField original.path (Just original)))"),
+        ("", "(yaml.stringify e (yaml.Mapping [(\"x\", yaml.Number \"bad\")])) == (Err (yaml.EncodeError yaml.InvalidNumber [yaml.Field \"x\"] Nothing))"),
+    ]);
 }
 
 #[test]
@@ -340,49 +389,45 @@ fn manual_control_text_roundtrips_through_quoted_escapes() {
 #[test]
 fn exact_integer_growth_and_work_guards() {
     let mut h = Harness::new();
-    h.yes("2", "value = yaml.Number input\n(yaml.integer (yaml.IntegerLimits 1 70) value) == (Ok 2) &&\n(yaml.integer (yaml.IntegerLimits 100 69) value) == (Err (yaml.ConversionError yaml.WorkLimit [])) &&\n(yaml.integer (yaml.IntegerLimits 0 1000000) value) == (Err (yaml.ConversionError yaml.DigitLimit []))");
-    h.yes(
-        "1e999999999999999999999999999",
-        "(yaml.integer i (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))",
-    );
-    h.yes(
-        "1e-999999999999999999999999999",
-        "(yaml.integer i (yaml.Number input)) == (Err (yaml.ConversionError yaml.NonIntegral []))",
-    );
-    h.yes(
-        "0e-999999999999999999999999999",
-        "(yaml.integer i (yaml.Number input)) == (Ok 0)",
-    );
-    h.yes(
-        "0e999999999999999999999999999",
-        "(yaml.integer i (yaml.Number input)) == (Ok 0)",
-    );
-    h.yes(
-        "900719925474099312345678901234567890",
-        "(yaml.integer i (yaml.Number input)) == (Ok 900719925474099312345678901234567890)",
-    );
-    h.yes("2", "doc = yaml.Number input\n(yaml.stringify (yaml.EncodeLimits 1 1 1 1 29) doc) == (Ok input) && (yaml.stringify (yaml.EncodeLimits 100 100 100 100 28) doc) == (Err (yaml.EncodeError yaml.WorkLimit [] Nothing))");
+    
+    
+    
+    
+    
+    
+    
+
+    h.checks(&[
+        ("2", "value = yaml.Number input\n(yaml.integer (yaml.IntegerLimits 1 70) value) == (Ok 2) &&\n(yaml.integer (yaml.IntegerLimits 100 69) value) == (Err (yaml.ConversionError yaml.WorkLimit [])) &&\n(yaml.integer (yaml.IntegerLimits 0 1000000) value) == (Err (yaml.ConversionError yaml.DigitLimit []))"),
+        ("1e999999999999999999999999999", "(yaml.integer i (yaml.Number input)) == (Err (yaml.ConversionError yaml.DigitLimit []))"),
+        ("1e-999999999999999999999999999", "(yaml.integer i (yaml.Number input)) == (Err (yaml.ConversionError yaml.NonIntegral []))"),
+        ("0e-999999999999999999999999999", "(yaml.integer i (yaml.Number input)) == (Ok 0)"),
+        ("0e999999999999999999999999999", "(yaml.integer i (yaml.Number input)) == (Ok 0)"),
+        ("900719925474099312345678901234567890", "(yaml.integer i (yaml.Number input)) == (Ok 900719925474099312345678901234567890)"),
+        ("2", "doc = yaml.Number input\n(yaml.stringify (yaml.EncodeLimits 1 1 1 1 29) doc) == (Ok input) && (yaml.stringify (yaml.EncodeLimits 100 100 100 100 28) doc) == (Err (yaml.EncodeError yaml.WorkLimit [] Nothing))"),
+    ]);
 }
 
 #[test]
 fn scalar_resolution_manual_validation_and_unicode_coordinates() {
     let mut h = Harness::new();
-    h.yes("[9007199254740993, +12, 01, 0o10, 0x10, .5, 1., 100e-2]", "(yaml.parse p input) == (Ok (yaml.Sequence [yaml.Number \"9007199254740993\", yaml.Number \"+12\", yaml.Number \"01\", yaml.Number \"0o10\", yaml.Number \"0x10\", yaml.Number \".5\", yaml.Number \"1.\", yaml.Number \"100e-2\"]))");
-    h.yes(".5", "doc = must (yaml.parse p input)\n(yaml.integer i doc) == (Err (yaml.ConversionError yaml.NonIntegral []))");
-    h.yes(
-        "é: 1\r\nx: *a",
-        "(yaml.parse p input) == (Err (yaml.ParseError yaml.UnsupportedAlias 10 2 4))",
-    );
-    h.yes(
-        "a: 1\n\"\\u0061\": 2",
-        "(yaml.parse p input) == (Err (yaml.ParseError yaml.DuplicateKey 5 2 1))",
-    );
-    h.yes("", "doc = yaml.Mapping [(\"x\", yaml.Null), (\"x\", yaml.Number \"2\")]\n(yaml.get \"x\" doc) == (Err (yaml.ConversionError yaml.DuplicateKey [yaml.Field \"x\"])) && (yaml.stringify e doc) == (Err (yaml.EncodeError yaml.DuplicateKey [yaml.Field \"x\"] Nothing))");
-    h.yes("é", "doc = yaml.Text input\n(yaml.stringify (yaml.EncodeLimits 4 1 1 2 1000000) doc) == (Ok \"\\\"é\\\"\") && (yaml.stringify (yaml.EncodeLimits 100 100 100 1 1000000) doc) == (Err (yaml.EncodeError yaml.ScalarLimit [] Nothing))");
-    h.yes(
-        "",
-        "(yaml.parse (yaml.ParseLimits 0 1 1 0 100000) input) == (Ok yaml.Null)",
-    );
+    
+    
+    
+    
+    
+    
+    
+
+    h.checks(&[
+        ("[9007199254740993, +12, 01, 0o10, 0x10, .5, 1., 100e-2]", "(yaml.parse p input) == (Ok (yaml.Sequence [yaml.Number \"9007199254740993\", yaml.Number \"+12\", yaml.Number \"01\", yaml.Number \"0o10\", yaml.Number \"0x10\", yaml.Number \".5\", yaml.Number \"1.\", yaml.Number \"100e-2\"]))"),
+        (".5", "doc = must (yaml.parse p input)\n(yaml.integer i doc) == (Err (yaml.ConversionError yaml.NonIntegral []))"),
+        ("é: 1\r\nx: *a", "(yaml.parse p input) == (Err (yaml.ParseError yaml.UnsupportedAlias 10 2 4))"),
+        ("a: 1\n\"\\u0061\": 2", "(yaml.parse p input) == (Err (yaml.ParseError yaml.DuplicateKey 5 2 1))"),
+        ("", "doc = yaml.Mapping [(\"x\", yaml.Null), (\"x\", yaml.Number \"2\")]\n(yaml.get \"x\" doc) == (Err (yaml.ConversionError yaml.DuplicateKey [yaml.Field \"x\"])) && (yaml.stringify e doc) == (Err (yaml.EncodeError yaml.DuplicateKey [yaml.Field \"x\"] Nothing))"),
+        ("é", "doc = yaml.Text input\n(yaml.stringify (yaml.EncodeLimits 4 1 1 2 1000000) doc) == (Ok \"\\\"é\\\"\") && (yaml.stringify (yaml.EncodeLimits 100 100 100 1 1000000) doc) == (Err (yaml.EncodeError yaml.ScalarLimit [] Nothing))"),
+        ("", "(yaml.parse (yaml.ParseLimits 0 1 1 0 100000) input) == (Ok yaml.Null)"),
+    ]);
 }
 
 #[test]
@@ -394,7 +439,12 @@ fn mapping_keys_count_as_nodes_and_child_depth() {
 #[test]
 fn empty_explicit_document_and_plain_continuation_policies() {
  let mut h = Harness::new();
- h.yes("---\n...\n", "(yaml.parse p input) == (Ok yaml.Null)");
- h.yes("...\n", "(yaml.parse p input) == (Ok yaml.Null)");
+ 
+ 
  h.parse_reason("a: one\n  continued", "UnsupportedMultilineScalar");
+
+    h.checks(&[
+        ("---\n...\n", "(yaml.parse p input) == (Ok yaml.Null)"),
+        ("...\n", "(yaml.parse p input) == (Ok yaml.Null)"),
+    ]);
 }
