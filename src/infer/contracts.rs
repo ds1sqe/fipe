@@ -18,6 +18,12 @@ use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};
 impl Callee {
     pub(super) fn host_use(&self) -> Option<ContractUse> {
         let source = self.source_contract.as_ref()?;
+        #[cfg(test)] {
+            extern crate std;
+            if source.member.name == "default" && matches!(source.member.origin, Origin::Host(_)) {
+                std::eprintln!("CAPTURE actual default parameters={:?} body_meanings={:?} source_variables={:?}", self.parameters, self.meanings, source.scheme.variables);
+            }
+        }
         // Supplied declarations have signature binders but no body witnesses.
         let meanings = if self.parameters.len() == source.scheme.variables.len() {
             &self.parameters
