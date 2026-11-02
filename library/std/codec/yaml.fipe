@@ -375,7 +375,7 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
     stop = if ended b { True }
      else if (flow && (b == 44 || b == 93 || b == 125 || b == 91 || b == 123)) { True }
      else if (b == 35 && (s.pos == start || horizontal (at (s.pos - 1)))) { True }
-     else if (b == 58 && (sep (at (s.pos + 1)) || (flow && ((at (s.pos + 1)) == 91 || (at (s.pos + 1)) == 123)))) { True }
+     else if (b == 58 && (sep (at (s.pos + 1)) || (flow && ((at (s.pos + 1)) == 91 || (at (s.pos + 1)) == 123 || (at (s.pos + 1)) == 93 || (at (s.pos + 1)) == 125 || (at (s.pos + 1)) == 44)))) { True }
      else { False }
     if stop { slice start (last - start) s }
     else { plain -flow=flow start (if horizontal b { last } else { s.pos + 1 }) (move 1 s) }

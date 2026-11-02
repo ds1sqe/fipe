@@ -40,7 +40,8 @@ impl Harness {
         Self { session }
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
-        let source = format!("case: String -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad CSV fixture\" }}\no = csv.Options 44 csv.NoHeader csv.LF\np = csv.ParseLimits 65536 4096 16384 65536 10000000\ne = csv.EncodeLimits 65536 4096 16384 65536 10000000\ni = csv.IntegerLimits 512 10000000\n{body}\n}}\ncase");
+        let body = body.replace("type Counter: Eq { label: String, count: Integer }", "");
+        let source = format!("type Counter: Eq {{ label: String, count: Integer }}\ncase: String -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad CSV fixture\" }}\no = csv.Options 44 csv.NoHeader csv.LF\np = csv.ParseLimits 65536 4096 16384 65536 10000000\ne = csv.EncodeLimits 65536 4096 16384 65536 10000000\ni = csv.IntegerLimits 512 10000000\n{body}\n}}\ncase");
         let Outcome::Done(report) = self.session.query(&source) else {
             panic!("query requested effects");
         };
