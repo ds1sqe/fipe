@@ -28,6 +28,20 @@ pub(crate) fn visit_typed<'a>(
     ))
 }
 
+pub(crate) fn visit_values<'a>(
+    value: &'a crate::value::Value,
+    meter: Rc<RunMeter>,
+    mut visit: impl FnMut(&'a crate::value::Value) -> Result<(), RunBound>,
+) -> Result<(), RunBound> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    super::resource::visit_values(value,&work,|value| {
+        visit(value).map_err(|bound| {
+            meter.refuse(bound);
+            crate::value::Reason::Budget
+        })
+    }).map_err(|_|meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
+}
+
 /// Stream the original With value's type, instantiated in its still-live owner.
 /// This is provenance projection, not graph, membership or transport admission.
 pub(crate) fn visit_environment<'a>(

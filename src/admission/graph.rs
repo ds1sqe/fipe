@@ -5,7 +5,7 @@ use alloc::{rc::Rc, vec::Vec};
 
 pub(super) struct CallableRoot<'a> {
     pub(super) value: &'a Value,
-    pub(super) expected: Forest,
+    pub(super) expected: Option<Forest>,
 }
 
 /// Owned expectations outlive the matcher's work item; values remain borrowed
@@ -27,7 +27,7 @@ impl<'a> InputRoots<'a> {
                 if matches!(expected.0.first(),Some(ir::Type::Function {..})) {
                     meter.nodes(1)?;
                     meter.edges(1)?;
-                    roots.callables.push(CallableRoot {value,expected});
+                    roots.callables.push(CallableRoot {value,expected:Some(expected)});
                 }
                 Ok(())
             },
@@ -35,6 +35,19 @@ impl<'a> InputRoots<'a> {
         if !matches {
             return Err(RunError::InputMismatch {at:Locator::default()});
         }
+        crate::vm::admission::visit_values(value,Rc::clone(&meter),|value| {
+            let Value::Function(function)=value else {return Ok(())};
+            for root in &roots.callables {
+                meter.work(1)?;
+                if matches!(root.value,Value::Function(prior) if Rc::ptr_eq(prior,function)) {
+                    return Ok(());
+                }
+            }
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            roots.callables.push(CallableRoot {value,expected:None});
+            Ok(())
+        })?;
         Ok(roots)
     }
 }
@@ -73,8 +86,8 @@ mod tests {
             let Value::Function(actual)=root.value else {panic!("typed callable root")};
             assert!(Rc::ptr_eq(actual,closure),"collection preserves original closure identity");
         }
-        assert!(matches!(&roots.callables[0].expected.0[0],ir::Type::Function {parameter,..} if matches!(parameter.as_ref(),ir::Type::Meaning {index,..} if Some(*index)==prelude.string)));
-        assert!(matches!(&roots.callables[1].expected.0[0],ir::Type::Function {parameter,..} if matches!(parameter.as_ref(),ir::Type::Meaning {index,..} if Some(*index)==prelude.integer)));
+        assert!(matches!(&roots.callables[0].expected.as_ref().unwrap().0[0],ir::Type::Function {parameter,..} if matches!(parameter.as_ref(),ir::Type::Meaning {index,..} if Some(*index)==prelude.string)));
+        assert!(matches!(&roots.callables[1].expected.as_ref().unwrap().0[0],ir::Type::Function {parameter,..} if matches!(parameter.as_ref(),ir::Type::Meaning {index,..} if Some(*index)==prelude.integer)));
         let used=meter.charges();
         let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
         InputRoots::collect(&input,&expected,&tables,&prelude,Rc::new(RunMeter::new(exact))).unwrap();
@@ -88,6 +101,13 @@ mod tests {
         let expected=ir::Type::Tuple(vec![ir::Type::Unit,callable(prelude.integer.unwrap())]);
         assert!(matches!(InputRoots::collect(&input,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InputMismatch {..})),"a collected malformed function cannot outrank the later domain mismatch");
         let opaque=InputRoots::collect(&input,&ir::Type::Parameter(0),&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        assert!(opaque.callables.is_empty(),"opaque data shape does not invent typed callback evidence");
+        assert_eq!(opaque.callables.len(),1,"transparent Core function is still an actual reference root");
+        assert!(opaque.callables[0].expected.is_none(),"opaque data shape does not invent typed callback evidence");
+        let nested=Value::Function(Rc::new(Closure {body:usize::MAX,captures:vec![function.clone()],meanings:Vec::new(),filled:vec![function.clone()],guards:Vec::new()}));
+        let opaque=Value::Tuple(Rc::new(vec![Value::F64(f64::NAN),nested]));
+        let opaque=InputRoots::collect(&opaque,&ir::Type::Parameter(0),&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert_eq!(opaque.callables.len(),2,"captures and filled aliases share the actual-value traversal");
+        assert!(opaque.callables.iter().all(|root|root.expected.is_none()));
+
     }
 }

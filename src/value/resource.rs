@@ -573,6 +573,31 @@ fn scan_data_mode<E>(
     logical: bool,
     bounded: bool,
 ) -> Result<bool, E> {
+    scan_values(value, charge, logical, bounded, &mut |value| {
+        Ok(!matches!(value, Value::Resource(_)))
+    })
+}
+
+/// Visit transparent Core values, including Packed payloads and closure fields.
+/// Native resource payloads remain opaque. This shares the data-domain worklist.
+pub(crate) fn bounded_values<'a, E>(
+    value: &'a Value,
+    charge: &mut impl FnMut(DataCharge, u64) -> Result<(), E>,
+    visit: &mut impl FnMut(&'a Value) -> Result<(), E>,
+) -> Result<(), E> {
+    scan_values(value, charge, true, true, &mut |value| {
+        visit(value)?;
+        Ok(true)
+    }).map(|_| ())
+}
+
+fn scan_values<'a, E>(
+    value: &'a Value,
+    charge: &mut impl FnMut(DataCharge, u64) -> Result<(), E>,
+    logical: bool,
+    bounded: bool,
+    visit: &mut impl FnMut(&'a Value) -> Result<bool, E>,
+) -> Result<bool, E> {
     if bounded {
         charge(DataCharge::Edges, 1)?;
     }
@@ -581,9 +606,6 @@ fn scan_data_mode<E>(
     let mut bounded_seen = Vec::new();
     while let Some(value) = pending.pop() {
         charge(DataCharge::Visit, 1)?;
-        if matches!(value, Value::Resource(_)) {
-            return Ok(false);
-        }
         let identity = match value {
             Value::Seq(x) => Some((0, Rc::as_ptr(x) as usize)),
             Value::Tuple(x) => Some((1, Rc::as_ptr(x) as usize)),
@@ -610,6 +632,9 @@ fn scan_data_mode<E>(
             } else if !seen.insert(identity) {
                 continue;
             }
+        }
+        if !visit(value)? {
+            return Ok(false);
         }
         match value {
             Value::Seq(x) | Value::Tuple(x) => {

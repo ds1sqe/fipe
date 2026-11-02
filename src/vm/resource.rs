@@ -1180,30 +1180,7 @@ fn scan_data_only(
     if work.is_bounded() {
         return crate::value::resource::bounded_data_only(
             value,
-            &mut |kind, amount| {
-                use crate::value::resource::DataCharge;
-                let count =
-                    usize::try_from(amount).map_err(|_| Reason::Budget)?;
-                match kind {
-                    DataCharge::Visit => {
-                        work.nodes(count)?;
-                        work.pay(amount)
-                    }
-                    DataCharge::Edges => {
-                        work.edges(count)?;
-                        work.pay(amount)
-                    }
-                    DataCharge::Allocation => {
-                        work.nodes(count)?;
-                        work.proof(amount)
-                    }
-                    DataCharge::PackedEdge => {
-                        work.edges(count)?;
-                        work.proof(amount)
-                    }
-                    DataCharge::Search => work.proof(amount),
-                }
-            },
+            &mut |kind, amount| data_charge(kind, amount, work),
             logical,
         );
     }
@@ -1213,6 +1190,34 @@ fn scan_data_only(
         })
     } else {
         crate::value::resource::data_only(value, &mut |units| work.pay(units))
+    }
+}
+
+pub(super) fn visit_values<'a>(
+    value: &'a Value,
+    work: &Work,
+    mut visit: impl FnMut(&'a Value) -> Result<(), Reason>,
+) -> Result<(), Reason> {
+    crate::value::resource::bounded_values(
+        value,
+        &mut |kind, amount| data_charge(kind, amount, work),
+        &mut visit,
+    )
+}
+
+fn data_charge(
+    kind: crate::value::resource::DataCharge,
+    amount: u64,
+    work: &Work,
+) -> Result<(), Reason> {
+    use crate::value::resource::DataCharge;
+    let count=usize::try_from(amount).map_err(|_| work.overflow())?;
+    match kind {
+        DataCharge::Visit=>{work.nodes(count)?;work.pay(amount)},
+        DataCharge::Edges=>{work.edges(count)?;work.pay(amount)},
+        DataCharge::Allocation=>{work.nodes(count)?;work.proof(amount)},
+        DataCharge::PackedEdge=>{work.edges(count)?;work.proof(amount)},
+        DataCharge::Search=>work.proof(amount),
     }
 }
 
