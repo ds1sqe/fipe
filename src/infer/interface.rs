@@ -180,14 +180,20 @@ pub(crate) fn check(
         }
     }
     for (offset, (_, module)) in files.iter().enumerate() {
+        let index = 1 + usize::from(declarations.commands.is_some())
+            + declarations.modules.len()
+            + offset;
         meter.work(module.entries.len() as u64)?;
         if module.resource_declarations() {
-            return Err(invalid(
-                1 + usize::from(declarations.commands.is_some())
-                    + declarations.modules.len()
-                    + offset,
-                module.span,
-            ));
+            return Err(invalid(index, module.span));
+        }
+        if let Some(error) = crate::decl::spots::check_with_work(
+            module,
+            &mut |amount| meter.work(amount),
+        )?
+        .first()
+        {
+            return Err(invalid(index, error.span));
         }
     }
     let cache = FileCache::new();

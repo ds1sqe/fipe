@@ -1057,21 +1057,56 @@ fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
         .unwrap_err()
         .iter()
         .any(|e| matches!(e.reason, Reason::Spots { .. })));
-    // Build coherent public metadata using only IDs from the actual parsed input.
+    let valid_file = parse(lex(source)).unwrap();
+    Interface::check(
+        &d,
+        &[("helper".into(), valid_file)],
+        Limits::default(),
+    )
+    .unwrap();
     let module = parse(lex(&invalid)).unwrap();
-    let Entry::Item(item) = &module.entries[0] else { panic!() };
-    let ItemKind::Declare { ty, .. } = &item.kind else { panic!() };
+    assert!(matches!(
+        Interface::check(
+            &d,
+            &[("helper".into(), module.clone())],
+            Limits::default()
+        ),
+        Err(Error::InvalidContract { module: 2, .. })
+    ));
+    // Build coherent public metadata using only IDs from the actual parsed input.
+    let Entry::Item(item) = &module.entries[0] else {
+        panic!()
+    };
+    let ItemKind::Declare { ty, .. } = &item.kind else {
+        panic!()
+    };
     let mut current = *ty;
     let mut spots = Vec::new();
-    while let TypeKind::Function { parameter, result } = module.ty(current).unwrap().kind {
+    while let TypeKind::Function { parameter, result } =
+        module.ty(current).unwrap().kind
+    {
         let node = module.ty(parameter).unwrap();
-        let TypeKind::Labeled { name, ty, default } = &node.kind else { panic!() };
-        spots.push(Spot { name: name.segments.last().cloned(), ty: *ty, default: *default, span: node.span });
+        let TypeKind::Labeled { name, ty, default } = &node.kind else {
+            panic!()
+        };
+        spots.push(Spot {
+            name: name.segments.last().cloned(),
+            ty: *ty,
+            default: *default,
+            span: node.span,
+        });
         current = result;
     }
-    d.modules[0].values[0].kind = Kind::Function { constraints: 0, spots, result: current };
+    d.modules[0].values[0].kind = Kind::Function {
+        constraints: 0,
+        spots,
+        result: current,
+    };
     d.modules[0].module = module;
-    assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, .. })));
+    assert!(matches!(
+        Interface::check(&d, &[], Limits::default()),
+        Err(Error::InvalidContract { module: 1, .. })
+    ));
 }
 
 #[test]
@@ -1082,12 +1117,39 @@ fn bool_alias_spot_validation_has_an_inclusive_work_boundary() {
     Interface::check(&d, &[], Limits::default()).unwrap();
     while low < high {
         let middle = low + (high - low) / 2;
-        match Interface::check(&d, &[], Limits { work: middle, ..Limits::default() }) {
+        match Interface::check(
+            &d,
+            &[],
+            Limits {
+                work: middle,
+                ..Limits::default()
+            },
+        ) {
             Ok(_) => high = middle,
-            Err(Error::LimitExceeded { bound: Bound::Work }) => low = middle + 1,
+            Err(Error::LimitExceeded { bound: Bound::Work }) => {
+                low = middle + 1
+            }
             other => panic!("unexpected {other:?}"),
         }
     }
-    assert!(Interface::check(&d, &[], Limits { work: low, ..Limits::default() }).is_ok());
-    assert!(matches!(Interface::check(&d, &[], Limits { work: low - 1, ..Limits::default() }), Err(Error::LimitExceeded { bound: Bound::Work })));
+    assert!(Interface::check(
+        &d,
+        &[],
+        Limits {
+            work: low,
+            ..Limits::default()
+        }
+    )
+    .is_ok());
+    assert!(matches!(
+        Interface::check(
+            &d,
+            &[],
+            Limits {
+                work: low - 1,
+                ..Limits::default()
+            }
+        ),
+        Err(Error::LimitExceeded { bound: Bound::Work })
+    ));
 }

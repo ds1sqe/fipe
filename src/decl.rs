@@ -696,7 +696,8 @@ fn signature_with_work<E>(
         else {
             break;
         };
-        if let TypeKind::Labeled { name, .. } = &module.types[parameter.0].kind {
+        if let TypeKind::Labeled { name, .. } = &module.types[parameter.0].kind
+        {
             work(name.segments.last().map_or(0, String::len) as u64)?;
         }
         spots.push(spot(module, *parameter));

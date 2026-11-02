@@ -59,7 +59,8 @@ pub(crate) fn check_with_work<E>(
                     match member {
                         crate::ast::Member::Field(field) => fields.push(field),
                         crate::ast::Member::Constructor { fields, .. } => {
-                            let found = validate_fields(module, fields.iter(), work)?;
+                            let found =
+                                validate_fields(module, fields.iter(), work)?;
                             work(found.len() as u64)?;
                             errors.extend(found);
                         }
@@ -110,14 +111,19 @@ fn signature_spots<E>(
     errors: &mut Vec<Error>,
     work: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<(), E> {
-    let Kind::Function { spots, .. } = signature_with_work(module, ty, work)? else {
+    let Kind::Function { spots, .. } = signature_with_work(module, ty, work)?
+    else {
         return Ok(());
     };
     work(spots.len() as u64)?;
     let mut classified = Vec::new();
     for spot in spots {
         work(spot.name.as_ref().map_or(0, String::len) as u64)?;
-        classified.push((spot.name, is_bool(module, spot.ty, 0, work)?, spot.span));
+        classified.push((
+            spot.name,
+            is_bool(module, spot.ty, 0, work)?,
+            spot.span,
+        ));
     }
     let found = validate_with_work(&classified, supplied, work)?;
     work(found.len() as u64)?;
@@ -186,7 +192,12 @@ fn is_bool<E>(
             work(module.entries.len() as u64)?;
             for entry in &module.entries {
                 if let Entry::Item(crate::ast::Item {
-                    kind: ItemKind::Type { name: declared, base, .. },
+                    kind:
+                        ItemKind::Type {
+                            name: declared,
+                            base,
+                            ..
+                        },
                     ..
                 }) = entry
                 {
@@ -196,7 +207,9 @@ fn is_bool<E>(
                     }
                     if declared.segments == name.segments {
                         return match base {
-                            Some(base) => is_bool(module, *base, depth + 1, work),
+                            Some(base) => {
+                                is_bool(module, *base, depth + 1, work)
+                            }
                             None => Ok(false),
                         };
                     }
