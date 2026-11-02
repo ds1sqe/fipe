@@ -40,6 +40,7 @@ pub struct Charges {
     pub work: u64,
 }
 
+#[derive(Debug)]
 pub(crate) struct RunMeter {
     limits: RunLimits,
     charges: Cell<Charges>,
