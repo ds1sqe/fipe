@@ -14,7 +14,7 @@ use crate::{
 };
 use alloc::{string::String, vec::Vec};
 
-mod claims;
+pub(crate) mod claims;
 mod docs;
 pub(crate) mod spots;
 pub use spots::Problem as SpotProblem;
@@ -76,14 +76,7 @@ impl Declarations {
     /// lines that declare nothing, duplicate names, and
     /// forms the checker does not check yet.
     pub fn module(&mut self, name: &str, text: &str) -> Result<(), Vec<Error>> {
-        let named = lex(name);
-        let valid = named.errors.is_empty()
-            && matches!(named.tokens.as_slice(), [token, end]
-                if matches!(end.kind, crate::token::Kind::Eof)
-                    && token.span == (Span { start: 0, end: name.len() })
-                    && matches!(&token.kind, crate::token::Kind::Name(parts)
-                        if parts.iter().all(|part| part.starts_with(char::is_lowercase))))
-            && !matches!(name.split('.').next(), Some("prelude" | "commands"));
+        let valid = valid_module_name(name);
         if !valid {
             return Err(alloc::vec![Error {
                 span: Span::default(),
@@ -102,21 +95,11 @@ impl Declarations {
                 )
                 .collect();
         let namespace = Namespace::parse_in(name, text, &others)?;
-        let conflict = name
-            .match_indices('.')
-            .find_map(|(at, _)| {
-                let parent = self.get_module(&name[..at])?;
-                let child = name[at + 1..].split('.').next()?;
-                parent
-                    .value(child)
-                    .map(|_| String::from(&name[..at + 1 + child.len()]))
+        let conflict = self
+            .module_conflict_with_work(name, &namespace, &mut |_| {
+                Ok::<_, core::convert::Infallible>(())
             })
-            .or_else(|| {
-                self.submodules(name).find_map(|child| {
-                    let member = child.name.rsplit('.').next()?;
-                    namespace.value(member).map(|_| child.name.clone())
-                })
-            });
+            .unwrap_or_else(|never| match never {});
         if let Some(name) = conflict {
             return Err(alloc::vec![Error {
                 span: Span::default(),
@@ -137,6 +120,55 @@ impl Declarations {
         self.modules.retain(|module| module.name != name);
         self.modules.push(namespace);
         Ok(())
+    }
+
+    pub(crate) fn module_conflict_with_work<E>(
+        &self,
+        name: &str,
+        namespace: &Namespace,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<String>, E> {
+        work(name.len() as u64)?;
+        for (at, _) in name.match_indices('.') {
+            work(name.len() as u64)?;
+            let prefix = &name[..at];
+            work(self.modules.len() as u64)?;
+            for module in &self.modules {
+                work(module.name.len() as u64)?;
+                work(prefix.len() as u64)?;
+            }
+            let Some(parent) = self.get_module(prefix) else { continue };
+            let child = name[at + 1..].split('.').next().unwrap();
+            work(parent.values.len() as u64)?;
+            for value in &parent.values {
+                work(value.name.len() as u64)?;
+                work(child.len() as u64)?;
+            }
+            if parent.value(child).is_some() {
+                let conflict = &name[..at + 1 + child.len()];
+                work(1)?;
+                work(conflict.len() as u64)?;
+                return Ok(Some(String::from(conflict)));
+            }
+        }
+        work(self.modules.len() as u64)?;
+        for child in &self.modules {
+            work(child.name.len() as u64)?;
+            work(name.len() as u64)?;
+            let Some((parent, member)) = child.name.rsplit_once('.') else { continue };
+            if parent != name { continue; }
+            work(namespace.values.len() as u64)?;
+            for value in &namespace.values {
+                work(value.name.len() as u64)?;
+                work(member.len() as u64)?;
+            }
+            if namespace.value(member).is_some() {
+                work(1)?;
+                work(child.name.len() as u64)?;
+                return Ok(Some(child.name.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Complete classification, independent of which meanings a unit reaches.
@@ -731,4 +763,16 @@ fn spot(module: &Module, id: TypeId) -> Spot {
             span: node.span,
         },
     }
+}
+
+/// The registration grammar, shared with fallible source-interface preflight.
+pub(crate) fn valid_module_name(name: &str) -> bool {
+    let named = lex(name);
+     named.errors.is_empty()
+        && matches!(named.tokens.as_slice(), [token, end]
+            if matches!(end.kind, crate::token::Kind::Eof)
+                && token.span == (Span { start: 0, end: name.len() })
+                && matches!(&token.kind, crate::token::Kind::Name(parts)
+                    if parts.iter().all(|part| part.starts_with(char::is_lowercase))))
+        && !matches!(name.split('.').next(), Some("prelude" | "commands"))
 }

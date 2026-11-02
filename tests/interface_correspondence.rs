@@ -1149,3 +1149,69 @@ fn bool_alias_spot_validation_has_an_inclusive_work_boundary() {
         Err(Error::LimitExceeded { bound: Bound::Work })
     ));
 }
+
+#[test]
+fn coherent_claim_blocks_use_shared_declaration_rules() {
+    use fipe::{ast::{Entry, ItemKind}, decl::Reason};
+    let source = "type V\nimpl V: Zero { zero: Self }\npub f: V -> V";
+    for (mode, invalid) in [
+        (0, "type V\nimpl V: Zero {}\npub f: V -> V"),
+        (1, "type V\nimpl V: Zero {zero: Self, zero: Self}\npub f: V -> V"),
+        (2, "type V\nimpl V: Zero {other: Self}\npub f: V -> V"),
+        (3, "type V\nimpl V: Zero {zero: Self}\nimpl V: Zero {zero: Self}\npub f: V -> V"),
+    ] {
+        let mut d = host(source);
+        Interface::check(&d, &[], Limits::default()).unwrap();
+        let mut parsed = d.clone();
+        assert!(parsed.module("host", invalid).unwrap_err().iter().any(|e| matches!(e.reason, Reason::ClaimBlock { .. })));
+        let Entry::Item(item) = &mut d.modules[0].module.entries[1] else { panic!() };
+        let ItemKind::Impl { members, .. } = &mut item.kind else { panic!() };
+        match mode {
+            0 => members.clear(),
+            1 => members.push(members[0].clone()),
+            2 => {
+                let fipe::ast::ImplMember::Named { name, .. } = &mut members[0] else { panic!() };
+                name.segments[0] = "other".into();
+            }
+            _ => {
+                let block = d.modules[0].module.entries[1].clone();
+                d.modules[0].module.entries.push(block);
+            }
+        }
+        assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, .. })));
+    }
+    let mut d = Declarations::new();
+    d.module("limits", "pub type Probe<T> where self.inspect: T").unwrap();
+    d.module("nested.host", "pub type R<T>\nimpl R<T>: limits.Probe<T> {inspect: (self: Self) -> T}\npub f: R<a> -> a").unwrap();
+    d.commands("pub type C\nimpl C: limits.Probe<Integer> {inspect: (self: Self) -> Integer}").unwrap();
+    Interface::check(&d, &[], Limits::default()).unwrap();
+}
+
+#[test]
+fn coherent_namespace_names_use_registration_rules() {
+    use fipe::decl::Reason;
+    let source = "pub f: Integer -> Integer";
+    for name in ["Upper", "prelude", "commands", "bad..path", "parent.child"] {
+        let mut d = host(source);
+        if name == "parent.child" { d.module("parent", "pub child: Integer").unwrap(); }
+        Interface::check(&d, &[], Limits::default()).unwrap();
+        let mut actual = d.clone();
+        assert!(actual.module(name, source).unwrap_err().iter().any(|e| matches!(e.reason, Reason::ModuleName { .. } | Reason::ModuleConflict { .. })));
+        d.modules[0].name = name.into();
+        assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, .. })));
+    }
+    let mut d = Declarations::new();
+    d.module("parent.child", source).unwrap();
+    d.module("parent.sibling", "pub g: Integer -> String").unwrap();
+    d.module("parent", "pub extra: Integer").unwrap();
+    Interface::check(&d, &[], Limits::default()).unwrap();
+    let original = d.clone();
+    assert!(d.module("parent", "pub child: Integer").unwrap_err().iter().any(|e| matches!(e.reason, Reason::ModuleConflict { .. })));
+    assert_eq!(d, original);
+    let donor = host("pub child: Integer");
+    let parent = d.modules.iter_mut().find(|n| n.name == "parent").unwrap();
+    parent.module = donor.modules[0].module.clone();
+    parent.types = donor.modules[0].types.clone();
+    parent.values = donor.modules[0].values.clone();
+    assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { .. })));
+}

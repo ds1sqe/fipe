@@ -166,10 +166,60 @@ pub(crate) fn check(
         return Err(invalid(0, declarations.prelude.module.span));
     }
     let mut homes = BTreeSet::new();
-    for namespace in &declarations.modules {
+    for (offset, namespace) in declarations.modules.iter().enumerate() {
         meter.work(namespace.name.len() as u64)?;
-        if namespace.name.is_empty() || !homes.insert(namespace.name.as_str()) {
-            return Err(invalid(0, namespace.module.span));
+        meter.work(
+            (namespace.name.len() as u64).checked_mul(4).ok_or(
+                Error::LimitExceeded { bound: crate::admission::Bound::Work },
+            )?,
+        )?;
+        if !crate::decl::valid_module_name(&namespace.name)
+            || !homes.insert(namespace.name.as_str())
+        {
+            return Err(invalid(
+                1 + usize::from(declarations.commands.is_some()) + offset,
+                namespace.module.span,
+            ));
+        }
+    }
+    for (offset, namespace) in declarations.modules.iter().enumerate() {
+        if declarations.module_conflict_with_work(
+            &namespace.name,
+            namespace,
+            &mut |amount| meter.work(amount),
+        )?.is_some() {
+            return Err(invalid(
+                1 + usize::from(declarations.commands.is_some()) + offset,
+                namespace.module.span,
+            ));
+        }
+    }
+    for (index, namespace) in core::iter::once(&declarations.prelude)
+        .chain(declarations.commands.iter())
+        .chain(declarations.modules.iter())
+        .enumerate()
+    {
+        let mut others = Vec::new();
+        if index != 0 {
+            meter.work(1)?;
+            others.push(("prelude", &declarations.prelude.module));
+            meter.work(declarations.modules.len() as u64)?;
+            for other in &declarations.modules {
+                if other.name != namespace.name {
+                    meter.work(1)?;
+                    others.push((other.name.as_str(), &other.module));
+                }
+            }
+        }
+        let mut errors = Vec::new();
+        crate::decl::claims::check_with_work(
+            &namespace.module,
+            &others,
+            &mut errors,
+            &mut |amount| meter.work(amount),
+        )?;
+        if let Some(error) = errors.first() {
+            return Err(invalid(index, error.span));
         }
     }
     let mut stems = BTreeSet::new();
