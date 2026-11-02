@@ -116,7 +116,13 @@ Cancelled/TimedOut and prohibit further attempts, replies or delivery on that
 operation's behalf. A previously accepted File read still owns its single read
 permit and original buffer until it physically returns. A returned WouldBlock
 stream retires without another read. Repeated requests cannot replace a published
-result. Control handles retain exact operation ownership across reset/wrapper
+result. If an explicit request is queued and its deadline is also overdue at the
+same owner checkpoint, acknowledging/publishing the queued cancellation wins that
+tie. The deadline sees that first terminal publication and cannot replace it.
+Request intent alone is still not publication: no provider attempt, delivery or
+VM step may intervene before checkpoint arbitration and deadline enforcement.
+Already published success or Err stays unchanged; physical worker return alone
+never wins logical arbitration. Control handles retain exact operation ownership across reset/wrapper
 loss and permit retirement without restoring start/observation/view grants.
 `Cancel::retire` returns only cancellation/physical status. On bounded Hosts,
 legacy old-debt records redact raw payload as PermissionDenied; current permitted
