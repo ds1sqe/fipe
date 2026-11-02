@@ -22,20 +22,7 @@ impl<'a> InputRoots<'a> {
         prelude: &Prelude,
         meter: Rc<RunMeter>,
     ) -> Result<Self, RunError> {
-        let mut roots=Self {callables:Vec::new()};
-        let matches=crate::vm::admission::visit_typed(
-            value,expected,tables,prelude,Rc::clone(&meter),|value,expected| {
-                if matches!(expected.0.first(),Some(ir::Type::Function {..})) {
-                    meter.nodes(1)?;
-                    meter.edges(1)?;
-                    roots.callables.push(CallableRoot {value,expected:Some(expected),meanings:None});
-                }
-                Ok(())
-            },
-        )?;
-        if !matches {
-            return Err(RunError::InputMismatch {at:Locator::default()});
-        }
+        let mut roots=Self::typed(value,expected,tables,prelude,Rc::clone(&meter))?;
         crate::vm::admission::visit_values(value,Rc::clone(&meter),|value| {
             crate::vm::admission::value_references(value,tables,Rc::clone(&meter))?;
             let Value::Function(function)=value else {return Ok(())};
@@ -50,6 +37,29 @@ impl<'a> InputRoots<'a> {
             roots.callables.push(CallableRoot {value,expected:None,meanings:None});
             Ok(())
         })?;
+        Ok(roots)
+    }
+    fn typed(
+        value: &'a Value,
+        expected: &ir::Type,
+        tables: &ir::Tables,
+        prelude: &Prelude,
+        meter: Rc<RunMeter>,
+    ) -> Result<Self, RunError> {
+        let mut roots=Self {callables:Vec::new()};
+        let matches=crate::vm::admission::visit_typed(
+            value,expected,tables,prelude,Rc::clone(&meter),|value,expected| {
+                if matches!(expected.0.first(),Some(ir::Type::Function {..})) {
+                    meter.nodes(1)?;
+                    meter.edges(1)?;
+                    roots.callables.push(CallableRoot {value,expected:Some(expected),meanings:None});
+                }
+                Ok(())
+            },
+        )?;
+        if !matches {
+            return Err(RunError::InputMismatch {at:Locator::default()});
+        }
         Ok(roots)
     }
     /// Validate actual captured and supplied values before any code requirement
@@ -69,7 +79,9 @@ impl<'a> InputRoots<'a> {
             let expected=self.callables[index].expected.as_ref().map(|forest|&forest.0[0]);
             let meanings=crate::vm::admission::closure_context(program,shapes,closure,expected,Rc::clone(&meter))?;
             crate::vm::admission::visit_closure_parts(program,shapes,closure,&meanings.0,Rc::clone(&meter),|value,ty| {
-                let mut parts=Self::collect(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter)).map_err(|error| {
+                // collect already scanned every actual descendant; only its new
+                // projected expectation needs another domain traversal here.
+                let mut parts=Self::typed(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter)).map_err(|error| {
                     if matches!(error,RunError::InputMismatch {..}) {RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}}} else {error}
                 })?;
                 for root in parts.callables.drain(..) {
