@@ -69,3 +69,9 @@ an owner guard records each handle; spawn/prepare/provider/panic/missing-read/pa
 failures abort, wake and join every started worker. A timeout requests rescue and never
 stands for physical completion. General Fipe graph transfer, universal facts and actual
 application/RTOS qualification remain separate plan requirements.
+
+Delayed `request_schema` and `request_field` calls suspend as
+`work::Progress::Metadata`. Their copied descriptions and eventual protected
+publication are specified in [metadata-facts.md](metadata-facts.md). Existing
+synchronous calls retain their original behavior; a metadata reply is historical,
+and a returned descriptor still validates at physical use.

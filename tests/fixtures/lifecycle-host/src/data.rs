@@ -2800,3 +2800,50 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod metadata_source_tests {
+    use super::*;
+    use crate::work::{Context, Host, Progress};
+    use fipe::{analysis, decl::{Declarations, Kind}, embed::{Outcome, Reply, Request}, lex::lex, parse::parse_partial, resolve::Origin, session::Session};
+
+    #[test]
+    fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
+        let record = SharedRecord::new([2,7], DataLimits::default()).unwrap();
+        let mut host = Host::default();
+        host.register_data("r",record.attach(DataGrants {schema:true,read:true,write:true,atomic:true}).unwrap().0).unwrap();
+        let sentinel = "pub getter: () -> Integer\npub default_value: () -> Integer\npub predicate: () -> Integer\npub formatter: () -> Integer\npub defaulted: (value: Integer = 2) -> Integer";
+        let mut declarations = Declarations::new();declarations.module("app.data",API).unwrap();declarations.module("sentinel",sentinel).unwrap();
+        let mut counters=[0usize;4];
+        let mut session=Session::new(declarations.clone());
+        assert!(matches!(session.line("use sentinel"),Outcome::Done(_)));
+        for (index,label) in ["getter","default_value","predicate","formatter"].iter().enumerate() {
+            let Outcome::Request(Request::Call { arguments, .. })=session.line(&format!("sentinel.{label} ()")) else {panic!("real external request")};
+            assert_eq!(arguments,[Value::Unit]);counters[index]+=1;
+            assert!(matches!(session.reply(Reply::Value(Ok(Value::Int(2)))),Outcome::Done(_)));
+        }
+        assert_eq!(counters,[1;4]);let old=counters;
+        let before=record.status().unwrap();
+        let text="use app.data\nuse sentinel\ntype Point { pub counter: Integer, pub tag: Integer = 7 }\np = Point 2\np.counter";
+        let snapshot=analysis::analyze(&parse_partial(lex(text)),&declarations,&[],analysis::Sources {texts:&[text,API,sentinel],current:0,origins:&[(Origin::Host("app.data".into()),1),(Origin::Host("sentinel".into()),2)],current_file:None},analysis::Options::default()).unwrap();
+        assert!(snapshot.diagnostics.is_empty(),"{:?}",snapshot.diagnostics);
+        let namespace=&declarations.modules[0];
+        assert!(matches!(namespace.ty("Record").unwrap().kind,Kind::Type {resource:true,opaque:true,..}));
+        assert!(namespace.value("request_schema").is_some());assert!(namespace.signature("request_schema").is_some());
+        assert_eq!(declared_length(namespace,"Record"),Err(MetadataError::Unknown));
+        assert_eq!(declared_length(namespace,"absent"),Err(DataError::Name.into()));
+        assert_eq!(declared_length(namespace,"record"),Err(DataError::Unsupported.into()));
+        let Kind::Function {spots,..}=declarations.modules[1].signature("defaulted").unwrap() else {panic!("signature")};
+        let default=spots[0].default.unwrap();assert_eq!(sentinel[declarations.modules[1].module.expr(default).unwrap().span.start..declarations.modules[1].module.expr(default).unwrap().span.end],*"2");
+        assert!(snapshot.typed.bindings().next().is_some());
+        let shape=snapshot.typed.shapes.iter().find(|s|s.constructors.iter().any(|c|c.name=="Point")).unwrap();
+        assert_eq!(shape.constructors[0].fields[0].name,"counter");assert!(shape.constructors[0].fields[1].default.is_some());
+        assert_eq!(counters,old);assert_eq!(record.status().unwrap(),before);
+        let mut context=Context::default();let checked=context.prepare("data.request_schema (data.record \"r\")").unwrap();let(mut e,p)=context.execute(&mut host,&checked,None).unwrap();let Progress::Metadata(ticket)=p else {panic!("metadata")};
+        let reply=e.take_metadata_reply(&host,&ticket).unwrap();let copied=record.status().unwrap();assert_eq!(copied.successful_reads(),0);
+        assert_eq!(copied.accounting().committed(Dimension::CopiedBytes),size_of::<SchemaPayload>() as u64);
+        assert_eq!(reply.universal_positive(),Err(MetadataError::Unknown));assert_eq!(record.status().unwrap(),copied);
+        let Progress::Done(Ok(schema))=e.publish_metadata(&mut host,reply).ok().unwrap() else {panic!("schema")};
+        let checked=context.prepare("s => data.read_schema s \"counter\"").unwrap();let(_,p)=context.execute(&mut host,&checked,Some(schema)).unwrap();assert!(matches!(p,Progress::Done(Ok(Value::Int(2)))));assert_eq!(record.status().unwrap().successful_reads(),1);
+    }
+}

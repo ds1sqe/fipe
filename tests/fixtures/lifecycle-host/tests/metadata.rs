@@ -139,3 +139,44 @@ fn scope_publish_only_queues_and_drive_revalidates_actual_reorder() {
     loop {match scope.observe(&mut h,&task).unwrap(){ScopedProgress::Done(report)=>{let TaskEnd::Fault{fault,..}=report.end else{panic!("stale")};assert_eq!(fault.reason,Reason::Host("Stale".into()));break;},_=>{}}}
     assert_eq!(r.status().unwrap().successful_reads(),0);
 }
+#[test]
+fn capture_limits_roll_back_without_copy_and_zero_pending_is_a_checked_refusal() {
+    for limits in [DataLimits::default().schemas(0).unwrap(),DataLimits::default().observations(0).unwrap(),DataLimits::default().observation_bytes(0).unwrap(),DataLimits::default().with(Dimension::CopyBytes,0).unwrap(),DataLimits::default().with(Dimension::CopiedBytes,0).unwrap()] {
+        let (r,_,mut c,mut h)=setup(limits);let before=r.status().unwrap();
+        assert!(matches!(start(&mut c,&mut h,"data.request_schema (data.record \"r\")",None).1,Progress::Done(Err(_))));
+        assert_eq!(r.status().unwrap(),before);
+    }
+    let r=SharedRecord::new([2,7],DataLimits::default()).unwrap();
+    let mut h=Host::with_metadata_limits(Limits::default(),MetadataLimits::default().pending(0).unwrap()).unwrap();h.register_data("r",r.attach(grants()).unwrap().0).unwrap();let mut c=Context::default();
+    fault(start(&mut c,&mut h,"data.request_schema (data.record \"r\")",None).1,"Profile");assert_eq!(r.status().unwrap().accounting().committed(Dimension::CopiedBytes),0);
+}
+#[test]
+fn provider_change_before_take_and_after_publish_is_checked_at_each_boundary() {
+    for after_publish in [false,true] {for field in [false,true] {
+        let (r,_,mut c,mut h)=setup(DataLimits::default());let v=run(&mut c,&mut h,"data.field (data.record \"r\") \"counter\"");
+        let(mut e,t)=if field {pending(&mut c,&mut h,"data.request_field",Some(v))}else{pending(&mut c,&mut h,"data.request_schema (data.record \"r\")",None)};
+        if !after_publish {r.reorder(FieldOrder::TagCounter).unwrap();}
+        let reply=e.take_metadata_reply(&h,&t).unwrap();
+        if after_publish {
+            let descriptor=done(publish(&mut e,&mut h,reply));r.reorder(FieldOrder::TagCounter).unwrap();
+            fault(start(&mut c,&mut h,if field {"data.read"}else{"s => data.read_schema s \"counter\""},Some(descriptor)).1,"Stale");
+        }else{fault(publish(&mut e,&mut h,reply),"Stale");}
+        assert_eq!(r.status().unwrap().successful_reads(),0);
+    }}
+}
+#[test]
+fn schema_only_and_row_only_rights_do_not_upgrade_field_modes() {
+    let (r,control,mut c,mut h)=setup(DataLimits::default());control.set(DataGrants{schema:true,..DataGrants::default()}).unwrap();
+    let v=run(&mut c,&mut h,"data.field (data.record \"r\") \"counter\"");
+    let(mut e,t)=pending(&mut c,&mut h,"data.request_field",Some(v));let reply=e.take_metadata_reply(&h,&t).unwrap();control.set(grants()).unwrap();let v=done(publish(&mut e,&mut h,reply));fault(start(&mut c,&mut h,"data.read",Some(v)).1,"Denied");
+    let(mut e,t)=pending(&mut c,&mut h,"data.request_schema (data.record \"r\")",None);let reply=e.take_metadata_reply(&h,&t).unwrap();control.set(DataGrants{schema:true,..DataGrants::default()}).unwrap();let schema=done(publish(&mut e,&mut h,reply));fault(start(&mut c,&mut h,"s => data.read_schema s \"counter\"",Some(schema)).1,"Denied");
+    control.set(DataGrants{read:true,..DataGrants::default()}).unwrap();fault(start(&mut c,&mut h,"data.request_schema (data.record \"r\")",None).1,"Denied");assert_eq!(r.status().unwrap().successful_reads(),0);
+}
+#[test]
+fn host_drop_clears_unexported_history_despite_retirement_and_scope_handles() {
+    let (r,_,mut c,mut h)=setup(DataLimits::default());let(mut e,t)=request(&mut c,&mut h);let retirement=h.retirement();
+    let other=SharedRecord::new([3,4],DataLimits::default()).unwrap();let mut unrelated=Host::default();unrelated.register_data("r",other.attach(grants()).unwrap().0).unwrap();
+    drop(h);assert_eq!(r.status().unwrap().accounting().live(Dimension::CopyBytes),0);
+    assert_eq!(e.take_metadata_reply(&unrelated,&t).err(),Some(MetadataError::Association));
+    assert_eq!(run(&mut Context::default(),&mut unrelated,"data.get (data.record \"r\")"),Value::Int(3));drop(retirement);
+}

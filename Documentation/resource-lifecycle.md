@@ -111,3 +111,9 @@ that syscall, frees its original byte range, or closes its File prematurely.
 Current grant revocation prevents new access while retained control/Retirement
 ownership continues physical retirement. The original public Owner/ReadJob,
 private three-byte buffer and legacy event ordering remain available unchanged.
+
+The optional Work/data Context has a separate delayed metadata state. Its copied
+history retains neither provider backing nor a physical-use lease. Pending cells
+own descriptor reservations until publication, cancellation, reset, or disposal;
+exported history only keeps its charged payload. The original File Driver's
+Progress enum is unchanged. See [metadata-facts.md](metadata-facts.md).

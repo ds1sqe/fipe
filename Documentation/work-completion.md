@@ -206,3 +206,10 @@ OS thread constructs its own local checked VM and makes1000 Fipe calls through a
 native attachment. Shared Rc Machines/Sessions/Values never cross threads. The synchronized
 result is10000; deterministic checked get/set interleaving yields1000. Failure rescue owns,
 wakes and joins every started thread before native storage can be released.
+
+The data adapter also has a distinct `Progress::Metadata(ticket)` state for its
+explicit delayed metadata requests. Work-only consumers must reject this variant
+explicitly. It is not a Work observer or native worker. Scope publication queues a
+reply for budgeted drive and preserves cancellation priority. See
+[metadata-facts.md](metadata-facts.md) for take, recoverable publication errors,
+reservations, and the immutable-history lifetime.
