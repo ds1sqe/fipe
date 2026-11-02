@@ -1082,6 +1082,17 @@ pub(crate) fn closure_context(
     result.map_err(|_:Reason|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))
 }
 
+/// Materialize the actual callable expectation for borrowed Value-edge matching.
+pub(crate) fn invocation_callable(
+    invocation:&InvocationShape,
+    tables:&ir::Tables,
+    meter:Rc<RunMeter>,
+)->Result<Forest,crate::admission::RunError> {
+    use crate::{admission::{Locator,RunError},value::Reason};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    invocation.callable(&work,tables).map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at:Locator::default()},|bound|RunError::LimitExceeded {bound,at:Locator::default()}))
+}
+
 fn closure_meanings(
     program:&crate::mir::Program,
     shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],

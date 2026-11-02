@@ -119,7 +119,7 @@ impl<'a> InputRoots<'a> {
 
     pub(super) fn calls(
         &self,
-        program:&crate::mir::Program,
+        program:&'a crate::mir::Program,
         shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
         references:&[(usize,usize)],
         meter:Rc<RunMeter>,
@@ -138,6 +138,7 @@ impl<'a> InputRoots<'a> {
             let context=&trace.contexts[cursor];
             let body=context.body;
             let meanings=Rc::clone(&context.meanings);
+            let origin=context.origin;
             let mut present=false;
             for &(current,block) in references {
                 meter.work(1)?;
@@ -151,6 +152,29 @@ impl<'a> InputRoots<'a> {
                     let (target,meanings)=crate::vm::admission::static_body_context(program,shapes,(body,block),&meanings.0,&shape,Rc::clone(&meter))?;
                     meter.nodes(1)?;
                     trace.insert(target,Rc::new(meanings),None,&meter)?;
+                } else if let crate::mir::Callee::Value(operand)=callee {
+                    // Only actual borrowed value provenance supplies these edges;
+                    // unknown local/call-result paths are resolved separately.
+                    let value=match (operand,origin) {
+                        (crate::mir::Operand::Capture(index),Some(Value::Function(closure)))=>closure.captures.get(*index),
+                        (crate::mir::Operand::Const(index),_)=>program.constants.get(*index),
+                        _=>None,
+                    };
+                    if let Some(value)=value {
+                        let Value::Function(closure)=value else {return Err(RunError::InvalidInputReference {at:Locator {body:Some(body),block:Some(block),..Locator::default()}})};
+                        let expected=crate::vm::admission::invocation_callable(&shape,&program.tables.borrow(),Rc::clone(&meter))?;
+                        let prelude=Prelude::new(&program.tables.borrow());
+                        let mut admitted=InputRoots::typed(value,&expected.0[0],&program.tables.borrow(),&prelude,Rc::clone(&meter)).map_err(|error|if matches!(error,RunError::InputMismatch {..}) {RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}}} else {error})?;
+                        // The existing typed-root queue checks actual parts and
+                        // preserves newly exposed nested callback expectations.
+                        admitted.closure_parts(program,shapes,&prelude,Rc::clone(&meter))?;
+                        for root in admitted.callables {
+                            meter.work(1)?;
+                            let Value::Function(closure)=root.value else {unreachable!("typed callable")};
+                            let origin=(!closure.captures.is_empty()||!closure.filled.is_empty()||!closure.guards.is_empty()).then_some(root.value);
+                            trace.insert(closure.body,root.meanings.expect("validated closure context"),origin,&meter)?;
+                        }
+                    }
                 }
                 trace.calls.push(Call {site:(body,block),context:cursor,shape});
             }
@@ -568,6 +592,52 @@ mod tests {
                 assert!(static_calls.iter().any(|call|matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(target),args,..} if args.is_empty()&&program.bodies[*target].arity==0)),"generic alias uses the original zero-argument value thunk");
             }
             assert_eq!(machine.charged(),fuel);
+        }
+    }
+
+    #[test]
+    fn original_open_wrapper_capture_enters_the_actual_callback_context() {
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+        let module=crate::parse::parse(crate::lex::lex("make = _ => { pair = a b => echo (a,b)\npair --b 2 }\n(make (), 7, \"s\")")).unwrap();
+        let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine=Machine::new(None);let mut shapes=Vec::new();
+        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+            shapes.resize_with(program.bodies.len(),||None);
+            for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
+            Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let Outcome::Done(Ok(Value::Tuple(result)))=outcome else {panic!("source open callback")};
+        let Value::Function(wrapper)=&result[0] else {panic!("open wrapper")};
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);
+        let integer=prelude.integer.unwrap();let string=prelude.string.unwrap();
+        let scalar=|index|ir::Type::Meaning {index,arguments:Vec::new()};
+        let original=wrapper.meanings.clone();let strong=Rc::strong_count(wrapper);let fuel=machine.charged();
+        for expected_first in [integer,string] {
+            let expected=ir::Type::Function {parameter:Box::new(scalar(expected_first)),result:Box::new(ir::Type::Tuple(vec![scalar(expected_first),scalar(integer)]))};
+            let mut roots=InputRoots::collect(&result[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
+            assert!(bodies.iter().any(|body|*body!=wrapper.body),"actual captured callback is structurally validated");
+            let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            // Start semantic execution at the requested outer callback only.
+            // Its previously validated captured functions must be reached by edges.
+            roots.callables.truncate(1);
+            let meter=Rc::new(RunMeter::new(RunLimits::default()));
+            let trace=roots.calls(program,&shapes,&references,Rc::clone(&meter)).unwrap();
+            assert!(trace.calls.iter().any(|call|call.site.0==wrapper.body&&matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Value(crate::mir::Operand::Capture(_)),..})),"actual original wrapper captures its value callee");
+            let host=trace.calls.iter().find(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(_),..})).expect("Value edge reaches inner Host code");
+            assert_ne!(host.site.0,wrapper.body);
+            let pair=|ty:&ir::Type|assert!(matches!(ty,ir::Type::Tuple(parts) if matches!(parts.as_slice(),[ir::Type::Meaning {index:first,..},ir::Type::Meaning {index:second,..}] if *first==expected_first&&*second==integer)));
+            assert_eq!(host.shape.parameters().len(),1);pair(&host.shape.parameters()[0]);pair(host.shape.result());
+            assert_eq!(host.shape.witnesses().len(),1);pair(&host.shape.witnesses()[0]);
+            let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+            roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(exact))).unwrap();
+            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+                let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
+                assert!(matches!(roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            }
+            assert_eq!(wrapper.meanings,original);assert_eq!(Rc::strong_count(wrapper),strong);assert_eq!(machine.charged(),fuel);
         }
     }
 
