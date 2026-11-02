@@ -550,11 +550,12 @@ fn apply_step(
     };
     match (rest.take(), returned) {
         (Some(rest), Some(function)) => {
+            let mut rest=crate::value::resource::Values(rest);
             let shape=if ctx.work.is_bounded() {
                 let Some(shape)=ctx.shape else {return Step::Fault(Reason::Host("missing overapplication shape".into()))};
                 match shape.remainder(0,ctx.tables,&ctx.work.independent()) {Ok(shape)=>Some(shape),Err(reason)=>return Step::Fault(reason)}
             } else {None};
-            Step::Call(Invoke::Function(function,rest,shape))
+            Step::Call(Invoke::Function(function,core::mem::take(&mut rest.0),shape))
         }
         (None, Some(value)) => Step::Done(value),
         (_, None) => unreachable!("an apply waits on the body"),

@@ -32,6 +32,8 @@ pub(crate) struct BodyShape {
     pub(crate) source_node: usize,
     /// Checked evidence only; these never select stored versus generic evaluation.
     pub(crate) parameters: Vec<usize>,
+    /// Leading suffix binders come from captured places, before own open binders.
+    pub(crate) creator: usize,
     pub(crate) captures: Forest,
     pub(crate) callable: Forest,
     pub(crate) roles: Vec<HiddenRole>,
@@ -91,7 +93,9 @@ impl BodyShape {
             });
         }
         let mut parameters = Vec::new();
-        for ty in captures.0.iter().chain(&callable.0).chain(builder.locals.iter().map(|local| &local.ty)) {
+        let mut creator=0;
+        for (position,ty) in captures.0.iter().chain(&callable.0).chain(builder.locals.iter().map(|local| &local.ty)).enumerate() {
+            if position==captures.0.len() {creator=parameters.len();}
             for parameter in super::thunks::type_parameters(ty, Some(meter))? {
                 meter.work(u64::try_from(builder.hidden.len()).unwrap_or(u64::MAX))?;
                 meter.work(u64::try_from(parameters.len()).unwrap_or(u64::MAX))?;
@@ -104,6 +108,7 @@ impl BodyShape {
         Ok(Self {
             source_node: builder.node,
             parameters,
+            creator,
             calls: Vec::new(),
             captures,
             callable,

@@ -357,14 +357,12 @@ impl Machine {
             return self.deliver(program, self.prelude().bool(false), back);
         }
         match &row.target {
-            ir::Implementation::Field(index) => self.field_call(
-                program,
-                *index,
-                args,
-                receiver_spot.unwrap_or(0),
-                back,
-                node,
-            ),
+            ir::Implementation::Field(index) => {
+                let mut args=crate::value::resource::Values(args);
+                let shape=super::admission::InvocationShape::row(row,&selected.bindings,args.0.len(),Some(&result.0[0]),&program.tables.borrow(),&self.resource_work().independent())
+                    .map_err(|reason|Self::fault(program,node,reason))?;
+                self.field_call(program,*index,core::mem::take(&mut args.0),receiver_spot.unwrap_or(0),shape,back,node)
+            },
             ir::Implementation::Declared(declaration) => {
                 if self.admission_meter.is_some() {
                     let work = self.resource_work().independent();
@@ -487,18 +485,26 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         index: usize,
-        mut args: Vec<Value>,
+        args: Vec<Value>,
         receiver_spot: usize,
+        shape: Option<super::admission::InvocationShape>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let receiver = args.remove(receiver_spot);
-        let value = super::step::field(&receiver, index);
-        if args.is_empty() {
-            self.deliver(program, value, back)
-        } else {
-            self.call_value(program, &value, args, back, node)
-        }
+        let mut args=crate::value::resource::Values(args);
+        let shape=shape.map(|shape|shape.without_parameter(receiver_spot,&self.resource_work().independent())).transpose()
+            .map_err(|reason|Self::fault(program,node,reason))?;
+        let receiver=args.0.remove(receiver_spot);
+        let result=(|| {
+            let value=super::step::field(&receiver,index);
+            if args.0.is_empty() {
+                self.deliver(program,value,back)
+            } else {
+                self.call_value_shaped(program,&value,core::mem::take(&mut args.0),shape.as_ref(),back,node)
+            }
+        })();
+        crate::value::resource::Values::drain(receiver);
+        result
     }
 
     fn bound_types(

@@ -3795,3 +3795,145 @@ mod environment_provenance_tests {
         crate::vm::admission::visit_environment(&machine,machine.program().unwrap(),Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|panic!("Pop retired every entry")).unwrap();
     }
 }
+
+#[cfg(test)]
+mod erased_witness_tests {
+    use super::*;
+    use crate::{admission::{Limits,ProducerLimits,RunLimits},value::{Value,resource::Values},vm::Machine};
+
+    #[test]
+    fn stored_closure_identity_initializer_and_original_fuel_survive_checked_witnesses() {
+        let mut declarations=crate::decl::Declarations::new();
+        declarations.commands("pub tick: () -> Integer").unwrap();
+        let mut checked=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
+        let Outcome::Done(Ok(report))=checked.line("cached = { tick ()\n x => x }\n(cached, cached, cached 7, cached \"s\")") else {panic!("source")};
+        assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());
+        let code=&report.executable().unwrap().0;
+        let run=|guarded:bool,budget:Option<u64>| {
+            let mut machine=Machine::new(budget);
+            let mut outcome=if guarded {
+                let context=CompileContext::new(Rc::clone(&checked.owner),Rc::new(RunMeter::new(ProducerLimits::default())),Limits::default());
+                crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
+                    crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,context.meter())?;
+                    context.install(machine,program,checked.source.admission_declarations(),checked.source.admission_files())?;
+                    crate::vm::admission::install_meter(machine,Rc::new(RunMeter::new(RunLimits::default())));
+                    Ok::<_,crate::admission::PrepareError>(())
+                }).unwrap()
+            } else {machine.run(&code.program)};
+            let mut ticks=0;
+            loop {
+                match outcome {
+                    Outcome::Request(Request::Call {arguments,environment,..})=>{
+                        assert_eq!(arguments,[Value::Unit]);
+                        assert!(environment.is_empty());
+                        ticks+=1;
+                        drop(Values(arguments));
+                        outcome=machine.reply(&code.program,Reply::Value(Ok(Value::Int(0))));
+                    }
+                    Outcome::Done(result)=>return (result,machine.charged(),ticks),
+                    _=>panic!("only genuine tick"),
+                }
+            }
+        };
+        let (ordinary,fuel,ticks)=run(false,None);
+        assert_eq!(ticks,1,"stored initializer runs once");
+        let validate=|value:Value| {
+            let Value::Tuple(parts)=&value else {panic!("known result")};
+            let (Value::Function(first),Value::Function(second))=(&parts[0],&parts[1]) else {panic!("shared closure")};
+            assert!(Rc::ptr_eq(first,second),"metadata must not recreate the stored function");
+            assert_eq!(parts[2],Value::Int(7));
+            assert_eq!(parts[3],Value::text("s"));
+            Values::drain(value);
+        };
+        validate(ordinary.unwrap());
+        for guarded in [false,true] {
+            for budget in [None,Some(fuel)] {
+                let (result,charged,ticks)=run(guarded,budget);
+                validate(result.unwrap());
+                assert_eq!(charged,fuel);
+                assert_eq!(ticks,1);
+            }
+            for budget in [0,fuel-1] {
+                let (result,charged,ticks)=run(guarded,Some(budget));
+                assert!(matches!(result,Err(crate::vm::Fault {reason:crate::value::Reason::Budget,..})));
+                assert_eq!(charged,budget);
+                assert_eq!(ticks,usize::from(budget>0));
+            }
+        }
+    }
+
+    #[test]
+    fn actual_captured_partial_returned_and_native_callback_with_types_survive_erasure() {
+        for (case,(source,expected,roots)) in [
+            ("make = x => { y z => with marker (x, y, z) { inspect () } }\nf = make 7\np = f \"s\"\n(p True, (make 8) \"t\" False)","(42, 42)",2),
+            ("use_value = x => with marker x { inspect () }\n(map use_value [7,8], map use_value [\"s\",\"t\"])","([42, 42], [42, 42])",4),
+            ("make = x => { y => with marker (x, y) { inspect () } }\nmap (make 7) [\"s\",\"t\"]","[42, 42]",2),
+            ("make = x => { _ => with marker x { inspect () } }\nfs = map make [7,8]\nmap (f => f ()) fs","[42, 42]",2),
+            ("type Token<T> {}\nuse_value = x => with marker x { inspect () }\n(use_value (Token<Integer> {}), use_value (Token<String> {}))","(42, 42)",2),
+            ("type W<T> {}\nimpl W<a> { probe: () -> Integer = _ => with marker (W<a> {}) { inspect () }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W {}\ny: W<String> = W {}\n(x.call, y.call)","(42, 42)",2),
+        ].into_iter().enumerate() {
+            let mut declarations=crate::decl::Declarations::new();
+            declarations.commands("pub inspect: () -> Integer").unwrap();
+            let mut checked=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
+            let Outcome::Done(Ok(report))=checked.line(source) else {panic!("source")};
+            assert!(report.diagnostics().is_empty(),"{source}: {:?}",report.diagnostics());
+            let code=&report.executable().unwrap().0;
+            let mut original_fuel=None;
+            for guarded in [false,true] {
+                let mut machine=Machine::new(None);
+                let mut outcome=if guarded {
+                    let context=CompileContext::new(Rc::clone(&checked.owner),Rc::new(RunMeter::new(ProducerLimits::default())),Limits::default());
+                    crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
+                        crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,context.meter())?;
+                        context.install(machine,program,checked.source.admission_declarations(),checked.source.admission_files())?;
+                        crate::vm::admission::install_meter(machine,Rc::new(RunMeter::new(RunLimits::default())));
+                        Ok::<_,crate::admission::PrepareError>(())
+                    }).unwrap()
+                } else {machine.run(&code.program)};
+                let mut calls=0;
+                loop {
+                    match outcome {
+                        Outcome::Request(Request::Call {arguments,environment,..})=>{
+                            assert_eq!(arguments,[Value::Unit]);
+                            assert_eq!(environment.len(),1);
+                            if guarded {
+                                let mut visited=0;
+                                crate::vm::admission::visit_environment(&machine,machine.program().unwrap(),Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
+                                    assert_eq!(value,&environment[0].1);
+                                    let program=machine.program().unwrap();
+                                    let tables=program.tables.borrow();
+                                    let named=|ty:&ir::Type,label:&str|matches!(ty,ir::Type::Meaning {index,arguments} if arguments.is_empty() && tables.meanings[*index].label==label);
+                                    match case {
+                                        0=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==3 && named(&parts[0],"Integer") && named(&parts[1],"String") && named(&parts[2],"Bool"))),
+                                        1=>assert!(named(&ty.0[0],if calls<2 {"Integer"} else {"String"})),
+                                        2=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && named(&parts[0],"Integer") && named(&parts[1],"String"))),
+                                        3=>assert!(named(&ty.0[0],"Integer")),
+                                        4|5=>assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label==if case==4 {"Token"} else {"W"} && arguments.len()==1 && named(&arguments[0],if calls==0 {"Integer"} else {"String"})),"actual phantom argument: {:?}",ty.0),
+                                        _=>unreachable!(),
+                                    }
+                                    visited+=1;
+                                    Ok(())
+                                }).unwrap();
+                                assert_eq!(visited,1);
+                            }
+                            calls+=1;
+                            drop(Values(arguments));
+                            for (_,value) in environment {Values::drain(value);}
+                            outcome=machine.reply(&code.program,Reply::Value(Ok(Value::Int(42))));
+                        }
+                        Outcome::Done(Ok(value))=>{
+                            assert_eq!(crate::value::structural::show(&value,&machine.program().unwrap().tables.borrow()),expected);
+                            Values::drain(value);
+                            break;
+                        }
+                        Outcome::Done(Err(fault))=>panic!("{source}: {fault:?}"),
+                        _=>panic!("only inspect calls"),
+                    }
+                }
+                assert_eq!(calls,roots);
+                if let Some(fuel)=original_fuel {assert_eq!(machine.charged(),fuel,"original callback fuel");}
+                original_fuel=Some(machine.charged());
+            }
+        }
+    }
+}

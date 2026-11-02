@@ -718,8 +718,9 @@ impl super::Machine {
         let total=work.sum(prefix,shape.parameters.len())?;
         if meanings.0.len()==prefix {
             work.edges(shape.parameters.len())?;
-            for parameter in &shape.parameters {
-                let mut projected=if let Some(super::Frame::Body(frame))=self.frames.last() {
+            for (position,parameter) in shape.parameters.iter().enumerate() {
+                let creator=if position<shape.creator {self.frames.last()} else {None};
+                let mut projected=if let Some(super::Frame::Body(frame))=creator {
                     project_frame(self,frame,program,&Type::Parameter(*parameter),&work)?
                 } else {
                     work.nodes(1)?;
@@ -798,15 +799,14 @@ impl InvocationShape {
 
     pub(super) fn remainder(&self,applied:usize,tables:&ir::Tables,work:&super::resource::Work)->Result<Self,crate::value::Reason> {
         if applied>self.arity {return Err(crate::value::Reason::Host("invalid checked applied arity".into()));}
-        let callable=self.callable(work,tables)?;
-        let mut root=&callable.0[0];
-        for _ in 0..applied {
-            work.proof(1)?;
-            let Type::Function {result,..}=root else {unreachable!("constructed callable")};
-            root=result;
+        let arity=self.arity-applied;
+        work.allocation(1,work.sum(arity,1)?,arity)?;
+        let mut types=Forest::default();
+        for ty in self.parameters()[applied..].iter().chain(core::iter::once(self.result())) {
+            let mut copied=super::resource::materialize(ty,&[],&[],tables,work,&mut Ok)?;
+            types.0.append(&mut copied.0);
         }
-        let remainder=Self::from_callable(root,self.arity-applied,tables,work)?;
-        Ok(remainder)
+        Ok(Self {types,arity})
     }
 }
 
@@ -831,5 +831,16 @@ impl InvocationShape {
             super::resource::materialize(result,&[],&[],tables,&work,&mut Ok)?
         } else {Forest(alloc::vec![super::resource::substitute_bindings(selected,bindings,tables,&work)?])};
         Self::selected(row,bindings,arity,result.0.pop().expect("selected result"),tables,&work).map(Some)
+    }
+}
+
+impl InvocationShape {
+    pub(super) fn without_parameter(mut self,index:usize,work:&super::resource::Work)->Result<Self,crate::value::Reason> {
+        if index>=self.arity {return Err(crate::value::Reason::Host("invalid checked receiver position".into()));}
+        work.proof(u64::try_from(self.types.0.len()).map_err(|_|work.overflow())?)?;
+        let removed=self.types.0.remove(index);
+        drop(Forest(alloc::vec![removed]));
+        self.arity-=1;
+        Ok(self)
     }
 }
