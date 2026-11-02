@@ -414,7 +414,10 @@ pub parse:
                                  && b != 10) {
                         Err (Failure Syntax i)
                     }
-                    else if (b == 127 || (b == 194 && (at (i + 1)) >= 128 && (at (i + 1)) <= 159)) {
+                    else if (b == 127
+                                 || (b == 194
+                                    && (at (i + 1)) >= 128
+                                    && (at (i + 1)) <= 159)) {
                         Err (Failure Syntax i)
                     }
                     else {
@@ -529,9 +532,14 @@ pub parse:
                 s => {
                 Ok s = hspace s
                 if (peek s) == 35 {
-                    if (s.pos > 0 && (white (at (s.pos - 1))) == False) { Err (Failure Syntax s.pos) }
-                    else { Ok s = comment s
-                     flow_space s }
+                    if (s.pos > 0
+                            && (white (at (s.pos - 1))) == False) {
+                        Err (Failure Syntax s.pos)
+                    }
+                    else {
+                        Ok s = comment s
+                        flow_space s
+                    }
                 }
                 else if (peek s) == 10 {
                     flow_space (move 1 s)
@@ -1025,7 +1033,14 @@ pub parse:
                             } else {
                                 checked
                             }
-                            next_leading = indent | { Just _ => 0, Nothing => if spaces > leading { spaces } else { leading } }
+                            next_leading = indent
+                                               | { Just _ =>
+                                    0, Nothing =>
+                                    if spaces > leading {
+                                        spaces
+                                    } else {
+                                        leading
+                                    } }
                             collect indent next_leading (pieces ++ [Piece "" -more=False -ended=((peek end) != -1)]) next
                         }
                         else if spaces <= parent {
@@ -1522,9 +1537,16 @@ quoted_measure:
                                 | { Just b =>
                                 b, _ =>
                                 fault "internal YAML quote index" }
-                        c1 = b == 194 && ((nth (i + 1) bs) | { Just next => next >= 128 && next <= 159, _ => False })
-                        n: Natural = if c1 { 6 } else if (b < 32
-                                             || b == 127) {
+                        c1 = b == 194
+                                 && ((nth (i + 1) bs)
+                                    | { Just next =>
+                                    next >= 128
+                                        && next <= 159, _ =>
+                                    False })
+                        n: Natural = if c1 {
+                            6
+                        } else if (b < 32
+                                       || b == 127) {
                             6
                         } else if b == 34 {
                             2
@@ -1534,7 +1556,11 @@ quoted_measure:
                             1
                         }
                         Ok s = output n limits path s
-                        quoted_bytes (i + (if c1 { 2 } else { 1 })) s
+                        quoted_bytes (i + (if c1 {
+                                    2
+                                } else {
+                                    1
+                                })) s
                     }
                 }
                 quoted_bytes 0 s
@@ -1584,19 +1610,51 @@ escape_byte:
         [b]
     }
 }
-quote: String -> String = text => {
- mark: Vec<U8> = [34]
- bs = bytes text
- control: Integer -> Bool = b => b >= 128 && b <= 159
- at: Natural -> Integer = i => nth i bs | { Just b => b, _ => -1 }
- escaped = bs | enumerate | map ((i, b) => {
-  if (b == 194 && control (at (i + 1))) { empty: Vec<U8> = []
-   empty }
-  else if (i > 0 && (at (i - 1)) == 194 && control b) {
-   [92, 117, 48, 48, (nth (b / 16) hex_digits | { Just h => h, _ => 48 }), (nth (b % 16) hex_digits | { Just h => h, _ => 48 })] | to<Vec<U8>>
-  } else { escape_byte b }
- }) | flatten
- utf8 (mark ++ escaped ++ mark) | { Ok out => out, Err _ => fault "internal YAML UTF8 encoding" }
+quote:
+    String ->                                                                               String =
+    text => {
+    mark: Vec<U8> = [34]
+    bs = bytes text
+    control:
+        Integer ->                                                                            Bool =
+        b =>
+        b >= 128
+            && b <= 159
+    at:
+        Natural ->                                                                         Integer =
+        i =>
+        nth i bs
+            | { Just b =>
+                b, _ =>
+                -1 }
+    escaped = bs
+                  | enumerate
+                  | map ((i, b) => {
+            if (b == 194
+                    && control (at (i + 1))) {
+                empty: Vec<U8> = []
+                empty
+            }
+            else if (i > 0
+                         && (at (i - 1)) == 194
+                         && control b) {
+                [92, 117, 48, 48, (nth (b / 16) hex_digits
+                                       | { Just h =>
+                                h, _ =>
+                                48 }), (nth (b % 16) hex_digits
+                                            | { Just h =>
+                                h, _ =>
+                                48 })]
+                    | to<Vec<U8>>
+            } else {
+                escape_byte b
+            }
+        })
+                  | flatten
+    utf8 (mark ++ escaped ++ mark)
+        | { Ok out =>
+            out, Err _ =>
+            fault "internal YAML UTF8 encoding" }
 }
 
 indentation:

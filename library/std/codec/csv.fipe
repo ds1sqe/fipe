@@ -654,11 +654,23 @@ type Failure {
     reason:  Reason,
     offset: Natural
 }
-type State { pos: Natural, work: Natural }
-move: Natural -> State -> State = n s => State (s.pos + n) s.work
-spend: Natural -> State -> Result<State, Failure> = n s => {
- if n > s.work { Err (Failure WorkLimit s.pos) }
- else { Ok (State s.pos (s.work - n)) }
+type State {
+    pos:  Natural,
+    work: Natural
+}
+move:
+    Natural ->                                   State ->                                   State =
+    n                                            s =>
+    State (s.pos + n) s.work
+spend:
+    Natural ->                           State ->                           Result<State, Failure> =
+    n                                    s => {
+    if n > s.work {
+        Err (Failure WorkLimit s.pos)
+    }
+    else {
+        Ok (State s.pos (s.work - n))
+    }
 }
 
 digit:

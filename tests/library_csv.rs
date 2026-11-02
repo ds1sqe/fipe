@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use fipe::{
     compile,
     decl::Declarations,
@@ -8,6 +7,7 @@ use fipe::{
     value::Value,
     vm::Machine,
 };
+use std::collections::BTreeMap;
 
 struct Harness {
     session: Session,
@@ -34,7 +34,10 @@ impl Harness {
                 other => panic!("checking must not call a Host: {other:?}"),
             }
         }
-        Self { session, text_programs: BTreeMap::new() }
+        Self {
+            session,
+            text_programs: BTreeMap::new(),
+        }
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
         let body = body.replace("type Counter: Eq { label: String, count: Integer }", "");
@@ -88,10 +91,18 @@ impl Harness {
         );
     }
     fn text_cases(&mut self, body: &str, cases: &[(&str, &str)]) {
-        if let std::collections::btree_map::Entry::Vacant(entry) = self.text_programs.entry(body.into()) {
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            self.text_programs.entry(body.into())
+        {
             let source = format!("case: String -> String = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"text fixture refused\" }}\no = csv.Options 44 csv.NoHeader csv.LF\np = csv.ParseLimits 65536 4096 16384 65536 10000000\ne = csv.EncodeLimits 65536 4096 16384 65536 10000000\n{body}\n}}\ncase");
-            let Outcome::Done(report) = self.session.query(&source) else { panic!("query requested effects"); };
-            assert!(report.diagnostics.is_empty(), "{body}: {:?}", report.diagnostics);
+            let Outcome::Done(report) = self.session.query(&source) else {
+                panic!("query requested effects");
+            };
+            assert!(
+                report.diagnostics.is_empty(),
+                "{body}: {:?}",
+                report.diagnostics
+            );
             let program = compile::compile(&report.unit.unwrap());
             entry.insert(program);
         }
@@ -99,13 +110,18 @@ impl Harness {
         for (input, expected) in cases {
             let mut machine = Machine::new(Some(100_000_000));
             match machine.run_with_input(program, Value::text(input)).unwrap() {
-                Outcome::Done(Ok(Value::Text(text))) => assert_eq!(text.as_str(), *expected, "input {input:?}"),
+                Outcome::Done(Ok(Value::Text(text))) => {
+                    assert_eq!(text.as_str(), *expected, "input {input:?}")
+                }
                 other => panic!("input {input:?}: expected pure text result, got {other:?}"),
             }
         }
     }
     fn encoded(&mut self, input: &str, expected: &str) {
-        self.text_cases("doc = must (csv.parse o p input)\nmust (csv.stringify o e doc)", &[(input, expected)]);
+        self.text_cases(
+            "doc = must (csv.parse o p input)\nmust (csv.stringify o e doc)",
+            &[(input, expected)],
+        );
     }
 }
 
@@ -228,33 +244,78 @@ fn independent_inclusive_limits_and_callback_envelopes() {
 
 #[test]
 fn typed_four_column_note_record_preserves_all_data() {
- let mut h = Harness::new();
- h.yes("label,count,note,empty\r\n\"a,b\",2,\"line1\nline2\",\r\n", "o = csv.Options 44 csv.FirstRow csv.CRLF\nconvert: csv.Table -> Result<Note, csv.ConversionError> = table => {\n if table.header != (Just (csv.Row [\"label\", \"count\", \"note\", \"empty\"])) { Err (csv.ConversionError csv.UnknownField [csv.Field \"header\"]) }\n else { table.rows | { [row] => row.fields | {\n  [label, count, note, empty] => { Ok n = csv.integer i count\n   Ok (Note label (n + 1) note empty) },\n  _ => Err (csv.ConversionError csv.MissingField [csv.DataRow 0]),\n }, _ => Err (csv.ConversionError csv.InvalidValue []) } }\n}\nemit: Note -> Result<csv.Table, csv.ConversionError> = n => Ok (csv.Table (Just (csv.Row [\"label\", \"count\", \"note\", \"empty\"])) [csv.Row [n.label, show n.count, n.note, n.empty]])\nresult = { Ok n = csv.decode convert o p input | { Ok value => Ok value, Err error => Err (Decoding error) }\n csv.encode emit o e n | { Ok value => Ok value, Err error => Err (Encoding error) } }\nresult == (Ok \"label,count,note,empty\\r\\n\\\"a,b\\\",3,\\\"line1\\nline2\\\",\\\"\\\"\")");
+    let mut h = Harness::new();
+    h.yes("label,count,note,empty\r\n\"a,b\",2,\"line1\nline2\",\r\n", "o = csv.Options 44 csv.FirstRow csv.CRLF\nconvert: csv.Table -> Result<Note, csv.ConversionError> = table => {\n if table.header != (Just (csv.Row [\"label\", \"count\", \"note\", \"empty\"])) { Err (csv.ConversionError csv.UnknownField [csv.Field \"header\"]) }\n else { table.rows | { [row] => row.fields | {\n  [label, count, note, empty] => { Ok n = csv.integer i count\n   Ok (Note label (n + 1) note empty) },\n  _ => Err (csv.ConversionError csv.MissingField [csv.DataRow 0]),\n }, _ => Err (csv.ConversionError csv.InvalidValue []) } }\n}\nemit: Note -> Result<csv.Table, csv.ConversionError> = n => Ok (csv.Table (Just (csv.Row [\"label\", \"count\", \"note\", \"empty\"])) [csv.Row [n.label, show n.count, n.note, n.empty]])\nresult = { Ok n = csv.decode convert o p input | { Ok value => Ok value, Err error => Err (Decoding error) }\n csv.encode emit o e n | { Ok value => Ok value, Err error => Err (Encoding error) } }\nresult == (Ok \"label,count,note,empty\\r\\n\\\"a,b\\\",3,\\\"line1\\nline2\\\",\\\"\\\"\")");
 }
 
 #[test]
 fn exact_integer_growth_and_work_guards() {
- let mut h = Harness::new();
- h.yes("2", "value = input\n(csv.integer (csv.IntegerLimits 1 23) value) == (Ok 2) &&\n(csv.integer (csv.IntegerLimits 100 22) value) == (Err (csv.ConversionError csv.WorkLimit [])) &&\n(csv.integer (csv.IntegerLimits 0 1000000) value) == (Err (csv.ConversionError csv.DigitLimit []))");
- h.yes("1e999999999999999999999999999", "(csv.integer i (input)) == (Err (csv.ConversionError csv.DigitLimit []))");
- h.yes("1e-999999999999999999999999999", "(csv.integer i (input)) == (Err (csv.ConversionError csv.NonIntegral []))");
- h.yes("0e-999999999999999999999999999", "(csv.integer i (input)) == (Ok 0)");
- h.yes("0e999999999999999999999999999", "(csv.integer i (input)) == (Ok 0)");
- h.yes("900719925474099312345678901234567890", "(csv.integer i (input)) == (Ok 900719925474099312345678901234567890)");
- h.yes("+1", "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))");
- h.yes("01", "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))");
- h.yes(".5", "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))");
- h.yes("1.", "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))");
- h.yes("", "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))");
- h.yes(" 1", "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))");
- h.yes("1_0", "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))");
- h.yes("NaN", "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))");
+    let mut h = Harness::new();
+    h.yes("2", "value = input\n(csv.integer (csv.IntegerLimits 1 23) value) == (Ok 2) &&\n(csv.integer (csv.IntegerLimits 100 22) value) == (Err (csv.ConversionError csv.WorkLimit [])) &&\n(csv.integer (csv.IntegerLimits 0 1000000) value) == (Err (csv.ConversionError csv.DigitLimit []))");
+    h.yes(
+        "1e999999999999999999999999999",
+        "(csv.integer i (input)) == (Err (csv.ConversionError csv.DigitLimit []))",
+    );
+    h.yes(
+        "1e-999999999999999999999999999",
+        "(csv.integer i (input)) == (Err (csv.ConversionError csv.NonIntegral []))",
+    );
+    h.yes(
+        "0e-999999999999999999999999999",
+        "(csv.integer i (input)) == (Ok 0)",
+    );
+    h.yes(
+        "0e999999999999999999999999999",
+        "(csv.integer i (input)) == (Ok 0)",
+    );
+    h.yes(
+        "900719925474099312345678901234567890",
+        "(csv.integer i (input)) == (Ok 900719925474099312345678901234567890)",
+    );
+    h.yes(
+        "+1",
+        "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))",
+    );
+    h.yes(
+        "01",
+        "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))",
+    );
+    h.yes(
+        ".5",
+        "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))",
+    );
+    h.yes(
+        "1.",
+        "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))",
+    );
+    h.yes(
+        "",
+        "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))",
+    );
+    h.yes(
+        " 1",
+        "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))",
+    );
+    h.yes(
+        "1_0",
+        "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))",
+    );
+    h.yes(
+        "NaN",
+        "(csv.integer i input) == (Err (csv.ConversionError csv.InvalidNumber []))",
+    );
 }
 
 #[test]
 fn dialect_header_and_empty_table_policies() {
+    let mut h = Harness::new();
+    h.yes("", "o = csv.Options 44 csv.FirstRow csv.LF\n(csv.parse o p input) == (Err (csv.ParseError csv.MissingHeader 0 1 1 1 1))");
+    h.yes("x", "o = csv.Options 0 csv.NoHeader csv.LF\n(csv.parse o p input) == (Err (csv.ParseError csv.InvalidDialect 0 1 1 1 1)) && (csv.stringify o e (csv.Table Nothing [])) == (Err (csv.EncodeError csv.InvalidDialect [] Nothing))");
+    h.yes("", "o = csv.Options 44 csv.FirstRow csv.LF\n(csv.stringify o e (csv.Table (Just (csv.Row [\"x\", \"x\"])) [])) == (Err (csv.EncodeError csv.DuplicateHeader [csv.Field \"header\", csv.Column 1] Nothing))");
+}
+
+#[test]
+fn headers_consume_row_and_field_budgets() {
  let mut h = Harness::new();
- h.yes("", "o = csv.Options 44 csv.FirstRow csv.LF\n(csv.parse o p input) == (Err (csv.ParseError csv.MissingHeader 0 1 1 1 1))");
- h.yes("x", "o = csv.Options 0 csv.NoHeader csv.LF\n(csv.parse o p input) == (Err (csv.ParseError csv.InvalidDialect 0 1 1 1 1)) && (csv.stringify o e (csv.Table Nothing [])) == (Err (csv.EncodeError csv.InvalidDialect [] Nothing))");
- h.yes("", "o = csv.Options 44 csv.FirstRow csv.LF\n(csv.stringify o e (csv.Table (Just (csv.Row [\"x\", \"x\"])) [])) == (Err (csv.EncodeError csv.DuplicateHeader [csv.Field \"header\", csv.Column 1] Nothing))");
+ h.yes("a,b\n1,2", "o = csv.Options 44 csv.FirstRow csv.LF\ndoc = csv.Table (Just (csv.Row [\"a\", \"b\"])) [csv.Row [\"1\", \"2\"]]\n(csv.parse o (csv.ParseLimits 7 2 4 1 1000000) input) == (Ok doc) &&\n(csv.parse o (csv.ParseLimits 100 1 100 100 1000000) input | { Err e => e.reason == csv.RowLimit && e.row == 2, _ => False }) &&\n(csv.parse o (csv.ParseLimits 100 100 3 100 1000000) input | { Err e => e.reason == csv.FieldLimit && e.row == 2 && e.field == 2, _ => False }) &&\n(csv.stringify o (csv.EncodeLimits 7 2 4 1 1000000) doc) == (Ok input) &&\n(csv.stringify o (csv.EncodeLimits 100 100 3 100 1000000) doc) == (Err (csv.EncodeError csv.FieldLimit [csv.DataRow 0, csv.Column 1] Nothing))");
 }
