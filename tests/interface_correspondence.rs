@@ -897,3 +897,115 @@ fn public_nested_edges_are_charged_before_traversal() {
         Err(Error::LimitExceeded { bound: Bound::Work })
     ));
 }
+
+#[test]
+fn coherent_resource_forms_use_declaration_validation() {
+    use fipe::{
+        ast::{Entry, ItemKind},
+        decl::{Kind, Namespace, Reason},
+    };
+    for ordinary in [
+        "pub type R {pub x: Integer}",
+        "pub type R {}",
+        "pub type R { Make(value: Integer) }",
+        "pub type R: Integer",
+        "pub type R: Integer where self < 10",
+    ] {
+        let ordinary = format!("{ordinary}\npub f: R -> Integer");
+        let invalid_source = ordinary.replacen("type R", "type resource R", 1);
+        for name in ["host", "commands"] {
+            let mut d = Declarations::new();
+            if name == "commands" {
+                d.commands(&ordinary).unwrap();
+            } else {
+                d.module(name, &ordinary).unwrap();
+            }
+            Interface::check(&d, &[], Limits::default()).unwrap();
+            let errors = Namespace::parse(name, &invalid_source).unwrap_err();
+            let expected_site = errors
+                .iter()
+                .find(|e| matches!(e.reason, Reason::ResourceForm))
+                .unwrap()
+                .span;
+            let namespace = if name == "commands" {
+                d.commands.as_mut().unwrap()
+            } else {
+                &mut d.modules[0]
+            };
+            let Entry::Item(item) = &mut namespace.module.entries[0] else {
+                panic!()
+            };
+            let ItemKind::Type { resource, name, .. } = &mut item.kind else {
+                panic!()
+            };
+            let site = name.span;
+            assert_eq!(
+                site.end - site.start,
+                expected_site.end - expected_site.start
+            );
+            *resource = true;
+            let Kind::Type { resource, .. } = &mut namespace.types[0].kind else {
+                panic!()
+            };
+            *resource = true;
+            assert!(matches!(
+                Interface::check(&d, &[], Limits::default()),
+                Err(Error::InvalidContract { module: 1, site: actual }) if actual == site
+            ));
+        }
+    }
+    matches(
+        "pub type resource R<T>\npub f: R<a> -> a",
+        "pub type resource R<U>\npub f: R<b> -> b",
+        "f",
+    );
+    let mut d = Declarations::new();
+    d.commands("pub type resource R<T>\npub f: R<a> -> a")
+        .unwrap();
+    Interface::check(&d, &[], Limits::default()).unwrap();
+}
+
+#[test]
+fn resources_require_host_registration_in_each_source_context() {
+    use fipe::{
+        ast::{Entry, ItemKind},
+        decl::{Kind, Namespace, Reason},
+    };
+    let mut d = Declarations::new();
+    let donor = Namespace::parse("host", "pub type R").unwrap();
+    d.prelude.module.entries.push(donor.module.entries[0].clone());
+    d.prelude.types.push(donor.types[0].clone());
+    Interface::check(&d, &[], Limits::default()).unwrap();
+    assert!(Namespace::parse("prelude", "pub type resource R")
+        .unwrap_err()
+        .iter()
+        .any(|e| matches!(e.reason, Reason::ResourceForm)));
+    let Entry::Item(item) = d.prelude.module.entries.last_mut().unwrap() else {
+        panic!()
+    };
+    let ItemKind::Type { resource, name, .. } = &mut item.kind else {
+        panic!()
+    };
+    let site = name.span;
+    *resource = true;
+    let Kind::Type { resource, .. } =
+        &mut d.prelude.types.last_mut().unwrap().kind
+    else {
+        panic!()
+    };
+    *resource = true;
+    assert!(matches!(
+        Interface::check(&d, &[], Limits::default()),
+        Err(Error::InvalidContract { module: 0, site: actual }) if actual == site
+    ));
+    let d = host("pub f: Integer -> Integer");
+    let ordinary = parse(lex("pub type R")).unwrap();
+    Interface::check(&d, &[("helper".into(), ordinary)], Limits::default())
+        .unwrap();
+    let resource = parse(lex("pub type resource R")).unwrap();
+    let site = resource.span;
+    assert!(matches!(
+        Interface::check(&d, &[("helper".into(), resource)], Limits::default()),
+        Err(Error::InvalidContract { module: 2, site: actual }) if actual == site
+    ));
+}

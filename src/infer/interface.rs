@@ -137,6 +137,17 @@ pub(crate) fn check(
         if !namespace.metadata_matches_source() {
             return Err(invalid(index, namespace.module.span));
         }
+        // Charge the scan and its maximum error collection before validation.
+        meter.work(
+            (namespace.module.entries.len() as u64)
+                .checked_mul(2)
+                .ok_or(Error::LimitExceeded {
+                    bound: crate::admission::Bound::Work,
+                })?,
+        )?;
+        if let Some(error) = crate::decl::resource_errors(namespace).first() {
+            return Err(invalid(index, error.span));
+        }
     }
     if declarations.prelude.name != "prelude"
         || declarations
@@ -158,6 +169,17 @@ pub(crate) fn check(
         meter.work(stem.len() as u64)?;
         if stem.is_empty() || !stems.insert(stem.as_str()) {
             return Err(invalid(0, module.span));
+        }
+    }
+    for (offset, (_, module)) in files.iter().enumerate() {
+        meter.work(module.entries.len() as u64)?;
+        if module.resource_declarations() {
+            return Err(invalid(
+                1 + usize::from(declarations.commands.is_some())
+                    + declarations.modules.len()
+                    + offset,
+                module.span,
+            ));
         }
     }
     let cache = FileCache::new();

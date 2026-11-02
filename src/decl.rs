@@ -484,7 +484,7 @@ pub enum Reason {
 }
 
 /// Resource headers stay opaque and belong only to Host registration.
-fn resource_errors(namespace: &Namespace) -> Vec<Error> {
+pub(crate) fn resource_errors(namespace: &Namespace) -> Vec<Error> {
     let mut errors = Vec::new();
     for entry in &namespace.module.entries {
         if let Entry::Item(Item {
