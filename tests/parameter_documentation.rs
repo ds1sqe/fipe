@@ -1,5 +1,3 @@
-/home/ds1sqe/fipe-builds/host-format-doc-expectation-20261102/a690b8a3a0a8c87bb74347dd26e1f74311720b2f/source/tests/parameter_documentation.rs:
-
 use std::fmt::Write as _;
 
 use fipe::{
