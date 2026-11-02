@@ -37,7 +37,7 @@ pub fn compile(unit: &ir::Unit) -> mir::Program {
     (|| -> Lowered<mir::Program> {
 
     let tables = unit.tables();
-    let mut lowering = Lowering::new(&tables, stored(&tables));
+    let mut lowering = Lowering::new(&tables, stored(&tables, false, None)?, None)?;
     let main = lowering.main(&unit.main)?;
     let inits = (0..tables.modules.len())
         .map(|module| lowering.lines(&tables.modules[module].lines).map(|body| (module, body)))
@@ -99,20 +99,17 @@ fn lower_evaluation(
     meter: Option<Rc<crate::admission::RunMeter>>,
 ) -> Result<admission::Compiled, admission::EvaluationError> {
     let tables = unit.tables();
-    let mut lowering = Lowering::new(&tables, destructured(&tables));
+    let mut lowering = Lowering::new(&tables, stored(&tables, true, meter.as_deref())?, meter)?;
     lowering.evaluating = true;
-    if let Some(meter) = meter {
-        lowering.admission_shapes = Some(Vec::new());
-        lowering.admission_meter = Some(meter);
-    }
     let main = if contexts.is_empty() {
         lowering.lines(&[node])?
     } else {
-        let result = outcomes::context_type(&tables, node, contexts);
+        let result = outcomes::context_type(&lowering, node, contexts)?;
+        let result_copy = lowering.copied_type(&result)?;
         let mut builder = Builder::new(
             &mut lowering,
             node,
-            result.clone(),
+            result_copy,
             Vec::new(),
             Vec::new(),
         )?;
@@ -127,22 +124,6 @@ fn lower_evaluation(
     }
     admission::finish(program, &mut lowering)
         .map_err(admission::EvaluationError::Limit)
-}
-
-/// The definitions a destructuring line stores: a part of its value,
-/// which no body of theirs computes alone.
-fn destructured(tables: &ir::Tables) -> Vec<bool> {
-    let mut stored = alloc::vec![false; tables.definitions.len()];
-    for node in &tables.nodes {
-        if let ir::Kind::Bind { pattern, .. } | ir::Kind::Lift { pattern, .. } =
-            &node.kind
-        {
-            if !matches!(pattern.kind, ir::PatternKind::Slot(_)) {
-                mark_stored(tables, pattern, &mut stored);
-            }
-        }
-    }
-    stored
 }
 
 /// The runtime value of a prepared constant.
@@ -186,52 +167,45 @@ pub(crate) fn constant_value(constant: &ir::Constant) -> Value {
     }
 }
 
-/// Which definitions a line stores: those bound by a slot pattern.
-fn stored(tables: &ir::Tables) -> Vec<bool> {
+/// Which definitions a line stores, optionally only destructured bindings.
+fn stored(tables: &ir::Tables, destructured: bool, meter: Option<&crate::admission::RunMeter>) -> Lowered<Vec<bool>> {
+    if let Some(meter) = meter {
+        meter.edges(tables.definitions.len())?;
+        meter.work(u64::try_from(tables.nodes.len()).ok().and_then(|n| n.checked_add(u64::try_from(tables.definitions.len()).ok()?)).ok_or(crate::admission::RunBound::Work)?)?;
+    }
     let mut stored = alloc::vec![false; tables.definitions.len()];
     for node in &tables.nodes {
-        if let ir::Kind::Bind { pattern, .. } | ir::Kind::Lift { pattern, .. } =
-            &node.kind
-        {
-            mark_stored(tables, pattern, &mut stored);
+        if let ir::Kind::Bind { pattern, .. } | ir::Kind::Lift { pattern, .. } = &node.kind {
+            if !destructured || !matches!(pattern.kind, ir::PatternKind::Slot(_)) {
+                mark_stored(tables, pattern, &mut stored, meter)?;
+            }
         }
     }
-    stored
+    Ok(stored)
 }
-
-/// The definitions a binding pattern's slots hold: a line's names.
-fn mark_stored(
-    tables: &ir::Tables,
-    pattern: &ir::Pattern,
-    stored: &mut [bool],
-) {
+fn mark_stored(tables: &ir::Tables, pattern: &ir::Pattern, stored: &mut [bool], meter: Option<&crate::admission::RunMeter>) -> Lowered<()> {
     use ir::PatternKind as P;
-    match &pattern.kind {
-        P::Slot(slot) => {
-            if let Some(definition) = tables.slots[*slot].definition {
-                stored[definition] = true;
-            }
-        }
-        P::Any | P::Literal { .. } => (),
-        P::Constructor { parts, .. } | P::List(parts) | P::Tuple(parts) => {
-            for part in parts {
-                mark_stored(tables, part, stored);
-            }
-        }
-        P::Record { fields, .. } => {
-            for (_, part) in fields {
-                mark_stored(tables, part, stored);
-            }
-        }
-        P::Side { payload, .. } => {
-            if let Some(payload) = payload {
-                mark_stored(tables, payload, stored);
-            }
-        }
-        P::Gate { payload, .. } | P::Tag { payload, .. } => {
-            mark_stored(tables, payload, stored);
+    if let Some(meter) = meter { meter.edges(1)?; }
+    let mut pending = alloc::vec![pattern];
+    while let Some(pattern) = pending.pop() {
+        if let Some(meter) = meter { meter.nodes(1)?; meter.work(1)?; }
+        let count = match &pattern.kind {
+            P::Slot(slot) => { if let Some(definition) = tables.slots[*slot].definition { stored[definition] = true; } 0 },
+            P::Any | P::Literal { .. } => 0,
+            P::Constructor { parts, .. } | P::List(parts) | P::Tuple(parts) => parts.len(),
+            P::Record { fields, .. } => fields.len(),
+            P::Side { payload, .. } => usize::from(payload.is_some()),
+            P::Gate { .. } | P::Tag { .. } => 1,
+        };
+        if let Some(meter) = meter { meter.edges(count)?; meter.work(u64::try_from(count).unwrap_or(u64::MAX))?; }
+        match &pattern.kind {
+            P::Constructor { parts, .. } | P::List(parts) | P::Tuple(parts) => pending.extend(parts.iter().rev()),
+            P::Record { fields, .. } => pending.extend(fields.iter().rev().map(|(_, part)| part)),
+            P::Side { payload: Some(payload), .. } | P::Gate { payload, .. } | P::Tag { payload, .. } => pending.push(payload),
+            _ => {}
         }
     }
+    Ok(())
 }
 
 /// A body reserved but not yet lowered.
@@ -272,14 +246,18 @@ struct Lowering<'a> {
 }
 
 impl<'a> Lowering<'a> {
-    fn new(tables: &'a Ref<'a, ir::Tables>, stored: Vec<bool>) -> Self {
-        Self {
+    fn new(tables: &'a Ref<'a, ir::Tables>, stored: Vec<bool>, meter: Option<Rc<crate::admission::RunMeter>>) -> Lowered<Self> {
+        if let Some(meter) = &meter {
+            let edges = tables.definitions.len().checked_mul(2).and_then(|n| n.checked_add(tables.tests.len())).ok_or(crate::admission::RunBound::Edges)?;
+            meter.reserve(crate::admission::Charges { nodes: 1, edges, work: u64::try_from(edges).unwrap_or(u64::MAX), members: 0 })?;
+        }
+        Ok(Self {
             prelude: tables.prelude_namespace,
             tables,
             bodies: Vec::new(),
             host_bodies: Vec::new(),
-            admission_shapes: None,
-            admission_meter: None,
+            admission_shapes: meter.as_ref().map(|_| Vec::new()),
+            admission_meter: meter,
             constants: Vec::new(),
             receiver_adapters: Vec::new(),
             receiver_contexts: Vec::new(),
@@ -291,7 +269,7 @@ impl<'a> Lowering<'a> {
             pending: Vec::new(),
             evaluating: false,
             unavailable: Cell::new(None),
-        }
+        })
     }
 
     /// Lower the pending bodies and assemble the program.
@@ -429,6 +407,28 @@ impl Lowering<'_> {
             None => Ok(ty.clone()),
         }
     }
+    fn projected_type(&self, ty: &ir::Type, parameters: &[usize], arguments: &[ir::Type]) -> Lowered<ir::Type> {
+        match &self.admission_meter {
+            Some(meter) => Ok(crate::vm::admission::project_type(ty, parameters, arguments, &ir::Tables::default(), Rc::clone(meter))?.0.pop().expect("one projected type")),
+            None => Ok(ty.substituted(parameters, arguments)),
+        }
+    }
+    fn bound_type(&self, ty: &ir::Type, bindings: &[(usize, ir::Type)]) -> Lowered<ir::Type> {
+        match &self.admission_meter {
+            Some(meter) => crate::vm::admission::bound_type(ty, bindings, Rc::clone(meter)),
+            None => Ok(dispatch::substitute(ty, bindings)),
+        }
+    }
+    fn field_type(&self, ty: &ir::Type, meaning: usize, constructor: usize, field: usize) -> Lowered<ir::Type> {
+        let declared = &self.tables.meanings[meaning];
+        let arguments = match ty { ir::Type::Meaning { index, arguments } if *index == meaning => arguments.as_slice(), _ => &[] };
+        self.projected_type(&declared.constructors[constructor].fields[field].ty, &declared.parameters, arguments)
+    }
+    fn instantiate(&self, ty: &ir::Type, parameters: &[usize], outcome: &ir::Type) -> Lowered<ir::Type> {
+        let ir::Type::Meaning { arguments, .. } = outcome else { unreachable!("an original outcome is nominal") };
+        self.projected_type(ty, parameters, arguments)
+    }
+
     fn copied_predicate(&self, predicate: &ir::Predicate) -> Lowered<ir::Predicate> {
         match &self.admission_meter {
             Some(meter) => Ok(crate::vm::admission::copy_predicate(predicate, Rc::clone(meter))?.0.pop().expect("one copied predicate")),

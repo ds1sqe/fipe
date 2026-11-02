@@ -1,7 +1,7 @@
 //! Outcomes, fallbacks and orderings: switches on a side or a `Bool`.
 use super::{
     builder::Builder,
-    meanings::{bool_cases, instantiate, meaning_of, sides},
+    meanings::{bool_cases, meaning_of, sides},
 };
 use crate::{
     ir,
@@ -117,11 +117,11 @@ impl<'a> Builder<'_, 'a> {
         else {
             return Ok(self.lower(stage)?);
         };
-        let payload_ty = instantiate(
+        let payload_ty = self.lowering.instantiate(
             &field.ty,
             &tables.meanings[meaning].parameters,
             outcome,
-        );
+        )?;
         let payload = self.local(payload_ty, None)?;
         self.assign(payload, Rvalue::Field(value, 0), stage)?;
         let supplied = supplied_stage(tables, stage, left);
@@ -291,11 +291,11 @@ impl<'a> Builder<'_, 'a> {
                 let meaning = meaning_of(tables, outcome_ty);
                 let field = &tables.meanings[meaning].constructors[constructor]
                     .fields[0];
-                let payload_ty = instantiate(
+                let payload_ty = self.lowering.instantiate(
                     &field.ty,
                     &tables.meanings[meaning].parameters,
                     outcome_ty,
-                );
+                )?;
                 let local = self.local(payload_ty, None)?;
                 self.assign(local, Rvalue::Field(outcome, 0), node)?;
                 self.bind_pattern(payload, Operand::Local(local), node)?;
@@ -557,53 +557,23 @@ pub(super) fn supplied_target(
     }
 }
 
-pub(super) fn context_type(
-    tables: &ir::Tables,
-    node: usize,
-    contexts: &[usize],
-) -> ir::Type {
-    let mut target = tables.nodes[node].ty.clone();
+pub(super) fn context_type(lowering: &super::Lowering<'_>, node: usize, contexts: &[usize]) -> super::Lowered<ir::Type> {
+    lowering.charge(3, 5, u64::try_from(contexts.len()).unwrap_or(u64::MAX))?;
+    let mut target = crate::value::resource::Forest(alloc::vec![lowering.copied_type(&lowering.tables.nodes[node].ty)?]);
     for context in contexts.iter().rev() {
-        let ir::Kind::Marked { left, good, .. } = tables.nodes[*context].kind
-        else {
-            unreachable!("marked context")
-        };
-        if left != node {
-            continue;
-        }
-        if let Some(ty) = context_payload(tables, left, good) {
-            target = ty;
-        }
+        let ir::Kind::Marked { left, good, .. } = lowering.tables.nodes[*context].kind else { unreachable!("marked context") };
+        if left != node { continue; }
+        if let Some(ty) = context_payload(lowering, left, good)? { drop(crate::value::resource::Forest(alloc::vec![core::mem::replace(&mut target.0[0], ty)])); }
         break;
     }
-    ir::Type::Sum(vec![
-        ir::Type::Tuple(Vec::new()),
-        ir::Type::Tuple(vec![target]),
-    ])
+    Ok(ir::Type::Sum(vec![ir::Type::Tuple(Vec::new()), ir::Type::Tuple(vec![target.0.pop().expect("context target")])]))
 }
-
-fn context_payload(
-    tables: &ir::Tables,
-    left: usize,
-    good: bool,
-) -> Option<ir::Type> {
-    let mut outcome = &tables.nodes[left].ty;
-    while let ir::Type::Session(slot) = outcome {
-        outcome = tables.session_meanings[*slot]
-            .as_ref()
-            .expect("fixed outcome");
-    }
-    let meaning = meaning_of(tables, outcome);
-    let (yes, no) = sides(tables, outcome);
-    let field = tables.meanings[meaning].constructors
-        [if good { yes } else { no }]
-    .fields
-    .first()?;
-    Some(instantiate(
-        &field.ty,
-        &tables.meanings[meaning].parameters,
-        outcome,
-    ))
+fn context_payload(lowering: &super::Lowering<'_>, left: usize, good: bool) -> super::Lowered<Option<ir::Type>> {
+    let outcome = crate::value::resource::Forest(alloc::vec![lowering.fixed(&lowering.tables.nodes[left].ty)?]);
+    let meaning = meaning_of(lowering.tables, &outcome.0[0]);
+    let (yes, no) = sides(lowering.tables, &outcome.0[0]);
+    let Some(field) = lowering.tables.meanings[meaning].constructors[if good { yes } else { no }].fields.first() else { return Ok(None); };
+    lowering.instantiate(&field.ty, &lowering.tables.meanings[meaning].parameters, &outcome.0[0]).map(Some)
 }
 
 impl Builder<'_, '_> {
@@ -646,7 +616,7 @@ impl Builder<'_, '_> {
         self.switch_to(active);
         let mut substituted = false;
         let previous =
-            match context_payload(self.tables(), left, good) { None => None, Some(ty) => {
+            match context_payload(self.lowering, left, good)? { None => None, Some(ty) => {
                 let payload = self.local(ty, None)?;
                 self.assign(payload, Rvalue::Field(value, 0), context)?;
                 substituted = true;

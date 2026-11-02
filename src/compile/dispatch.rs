@@ -306,10 +306,10 @@ impl Builder<'_, '_> {
         let row = &self.tables().dispatch[member].rows[selected.row];
         let Some(body) = self.lowering.receiver_adapter(member, selected.row, node)? else { return Ok(None); };
         let mut witnesses =
-            alloc::vec![substitute(&row.receiver, &selected.bindings)];
+            alloc::vec![self.lowering.bound_type(&row.receiver, &selected.bindings)?];
         if let ir::Implementation::Definition { meanings, .. } = &row.target {
             witnesses.extend(
-                meanings.iter().map(|ty| substitute(ty, &selected.bindings)),
+                meanings.iter().map(|ty| self.lowering.bound_type(ty, &selected.bindings)).collect::<super::Lowered<Vec<_>>>()?,
             );
         } else {
             let mut hidden = super::thunks::type_parameters(&row.ty);
@@ -323,11 +323,11 @@ impl Builder<'_, '_> {
                 }
             }
             witnesses.extend(hidden.into_iter().map(|id| {
-                substitute(&Type::Parameter(id), &selected.bindings)
-            }));
+                self.lowering.bound_type(&Type::Parameter(id), &selected.bindings)
+            }).collect::<super::Lowered<Vec<_>>>()?);
         }
         let function_type =
-            callable.0.first().expect("checked caller callable").clone();
+            self.lowering.copied_type(callable.0.first().expect("checked caller callable"))?;
         if matches!(row.target, ir::Implementation::Declared(_)) {
             witnesses.push(
                 callable
@@ -374,7 +374,7 @@ impl Builder<'_, '_> {
                     unreachable!("a field dispatch receiver is a record")
                 };
                 let ty =
-                    field_type(self.tables(), witness, *meaning, 0, *index);
+                    self.lowering.field_type(witness, *meaning, 0, *index)?;
                 let local = self.local(ty, None)?;
                 self.assign(local, Rvalue::Field(value, *index), node)?;
                 (Callee::Value(Operand::Local(local)), Vec::new())
@@ -382,8 +382,8 @@ impl Builder<'_, '_> {
             ir::Implementation::Definition { index, meanings } => {
                 let meanings = meanings
                     .iter()
-                    .map(|ty| substitute(ty, bindings))
-                    .collect();
+                    .map(|ty| self.lowering.bound_type(ty, bindings))
+                    .collect::<super::Lowered<Vec<_>>>()?;
                 self.lowering.function_body(*index)?.map_or_else(
                     || (Callee::Value(Operand::Global(*index)), Vec::new()),
                     |body| (Callee::Body(body), meanings),
@@ -393,7 +393,7 @@ impl Builder<'_, '_> {
                 (self.declared(*index)?, Vec::new())
             }
             ir::Implementation::Derived { kind, ty } => {
-                let ty = substitute(ty, bindings);
+                let ty = self.lowering.bound_type(ty, bindings)?;
                 (self.derived(*kind, ty)?, Vec::new())
             }
         })

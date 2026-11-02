@@ -129,9 +129,7 @@ pub(crate) fn compile(
     meter: Rc<RunMeter>,
 ) -> Result<Compiled, RunBound> {
     let tables = unit.tables();
-    let mut lowering = Lowering::new(&tables, super::stored(&tables));
-    lowering.admission_shapes = Some(Vec::new());
-    lowering.admission_meter = Some(meter);
+    let mut lowering = Lowering::new(&tables, super::stored(&tables, false, Some(&meter))?, Some(meter))?;
     let main = lowering.main(&unit.main)?;
     let inits = (0..tables.modules.len())
         .map(|module| lowering.lines(&tables.modules[module].lines).map(|body| (module, body)))
@@ -340,5 +338,50 @@ mod invocation_tests {
             })
             .collect();
         assert_eq!(arguments, ["Integer", "String"]);
+    }
+}
+
+#[cfg(test)]
+mod lowering_quota_tests {
+    use super::*;
+    use crate::{admission::RunLimits, embed::Outcome, vm::Machine};
+    #[test]
+    fn original_patterns_outcomes_and_literals_keep_output_fuel_and_exact_quotas() {
+        let mut sources = alloc::vec![
+            alloc::string::String::from("f: (Integer * String) -> Integer = { (n, _) => n }\nf (7, \"x\")"),
+            alloc::string::String::from("type Point { x: Integer, y: Integer }\nf: Point -> Integer = { Point { x, .. } => x }\nf (Point 1 2)"),
+            alloc::string::String::from("f: Vec<Integer> -> Integer = { [x, y] => x + y, [] => 0, _ => 1 }\n(f [1, 2], f [], f [1, 2, 3])"),
+            alloc::string::String::from("type Even: Integer where self % 2 == 0\nf: Integer -> Integer = { Even n => n, _ => 0 }\n(f 4, f 3)"),
+            alloc::string::String::from("r: Result<Integer,String> = Ok 7\nr |: (n => n + 1) |: (n => n * 2)"),
+            alloc::format!("\"{}\"", "text".repeat(512)),
+            alloc::format!("b\"{}\"", "bytes".repeat(256)),
+            "9".repeat(512),
+            alloc::string::String::from("123456789.123456789e-7"),
+        ];
+        let declarations = crate::decl::Declarations::new();
+        for source in sources.drain(..) {
+            let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
+            let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
+            let legacy = crate::compile::compile(&unit);
+            let meter = Rc::new(RunMeter::new(RunLimits::default()));
+            let compiled = compile(&unit, Rc::clone(&meter)).unwrap();
+            let mut ordinary = Machine::new(None);
+            let Outcome::Done(Ok(expected)) = ordinary.run(&legacy) else { panic!("original pure source must finish") };
+            let mut checked = Machine::new(None);
+            let Outcome::Done(Ok(actual)) = checked.run(&compiled.program) else { panic!("same compiled pure source must finish") };
+            assert_eq!(crate::value::structural::show(&actual, &compiled.program.tables.borrow()), crate::value::structural::show(&expected, &legacy.tables.borrow()));
+            assert_eq!(ordinary.charged(), checked.charged());
+            let exact = meter.charges();
+            let limits = RunLimits { nodes: exact.nodes, edges: exact.edges, members: exact.members, work: exact.work };
+            assert!(compile(&unit, Rc::new(RunMeter::new(limits))).is_ok());
+            for (limits, bound) in [
+                (RunLimits { nodes: 0, ..RunLimits::default() }, RunBound::Nodes),
+                (RunLimits { nodes: exact.nodes - 1, ..RunLimits::default() }, RunBound::Nodes),
+                (RunLimits { edges: exact.edges - 1, ..RunLimits::default() }, RunBound::Edges),
+                (RunLimits { work: exact.work - 1, ..RunLimits::default() }, RunBound::Work),
+            ] {
+                assert!(matches!(compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound));
+            }
+        }
     }
 }

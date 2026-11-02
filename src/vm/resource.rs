@@ -1792,6 +1792,7 @@ pub(super) fn substitute_bindings(
         &ordinary
     };
     work.pay(u64::try_from(bindings.len()).unwrap_or(u64::MAX))?;
+    work.edges(bindings.len())?;
     let borrowed: Vec<_> = bindings
         .iter()
         .map(|(parameter, ty)| (*parameter, ty))

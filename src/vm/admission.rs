@@ -33,6 +33,11 @@ pub(crate) fn project_type(
         .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
+pub(crate) fn bound_type(ty: &Type, bindings: &[(usize, Type)], meter: Rc<RunMeter>) -> Result<Type, RunBound> {
+    super::resource::substitute_bindings(ty, bindings, &ir::Tables::default(), &super::resource::Work::bounded(Rc::clone(&meter)))
+        .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
+}
+
 pub(crate) fn copy_predicate(
     predicate: &ir::Predicate,
     meter: Rc<RunMeter>,

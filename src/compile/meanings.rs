@@ -44,24 +44,3 @@ pub(super) fn sides(tables: &ir::Tables, ty: &ir::Type) -> (usize, usize) {
         position(["Nothing", "Err", "Left"]),
     )
 }
-
-/// A field's type with the meaning's parameters replaced by the
-/// outcome's arguments.
-pub(super) fn instantiate(
-    ty: &ir::Type,
-    parameters: &[usize],
-    outcome: &ir::Type,
-) -> ir::Type {
-    let ir::Type::Meaning { arguments, .. } = outcome else {
-        unreachable!("an outcome is a meaning")
-    };
-    replace(ty, parameters, arguments)
-}
-
-pub(super) fn replace(
-    ty: &ir::Type,
-    parameters: &[usize],
-    arguments: &[ir::Type],
-) -> ir::Type {
-    ty.substituted(parameters, arguments)
-}

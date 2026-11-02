@@ -1,7 +1,7 @@
 //! The parts of a composite value: how a place splits by its shape,
 //! each part read once per branch, and an irrefutable pattern bound
 //! part by part.
-use super::{builder::Builder, dispatch};
+use super::builder::Builder;
 use crate::{
     ir::{Pattern, PatternKind, Type},
     mir::{Operand, Rvalue},
@@ -34,10 +34,10 @@ impl<'a> Builder<'_, 'a> {
     fn part_type(&self, ty: &Type, shape: Shape, index: usize) -> super::Lowered<Type> {
         Ok({
         match (shape, ty) {
-            (Shape::Tuple, Type::Tuple(parts)) => parts[index].clone(),
-            (Shape::Array, Type::Array { element, .. }) => (**element).clone(),
+            (Shape::Tuple, Type::Tuple(parts)) => self.lowering.copied_type(&parts[index])?,
+            (Shape::Array, Type::Array { element, .. }) => self.lowering.copied_type(element)?,
             (Shape::Elements, Type::Meaning { arguments, .. }) => {
-                arguments[0].clone()
+                self.lowering.copied_type(&arguments[0])?
             }
             (
                 Shape::Record {
@@ -45,19 +45,18 @@ impl<'a> Builder<'_, 'a> {
                     constructor,
                 },
                 _,
-            ) => dispatch::field_type(
-                self.tables(),
+            ) => self.lowering.field_type(
                 ty,
                 meaning,
                 constructor,
                 index,
-            ),
+            )?,
             (Shape::Tag(meaning), Type::Packed(members)) => members
                 .iter()
                 .find(|member| {
                     matches!(member, Type::Meaning { index, .. } if *index == meaning)
                 })
-                .cloned()
+                .map(|ty| self.lowering.copied_type(ty)).transpose()?
                 .unwrap_or(Type::Meaning {
                     index: meaning,
                     arguments: Vec::new(),
