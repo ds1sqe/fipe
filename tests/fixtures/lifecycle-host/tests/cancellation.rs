@@ -1030,6 +1030,15 @@ fn real_native_directory_error_remains_distinct_and_conservatively_consumes_view
     let buffer = h.buffer(b"!old?").unwrap();
     h.register_view("bytes", &buffer, 1, 3).unwrap(); h.grant_view("bytes", true).unwrap();
     let p = c.prepare("work.start_read_into (work.file \"directory\") (work.view \"bytes\")").unwrap();
+    h.inject_setup_failure();
+    let Progress::Done(Err(setup)) = c.execute(&mut h, &p, None).unwrap().1 else { panic!("controlled setup refusal") };
+    assert_eq!(setup.reason, fipe::value::Reason::Host("Setup".into()));
+    assert_eq!(&*buffer.snapshot().unwrap(), b"!old?");
+    assert_eq!(buffer.revision(), Ok(0));
+    assert_eq!(h.accounting().unwrap().live(Dimension::PhysicalJobs), 0);
+    assert_eq!(h.accounting().unwrap().reserved(Dimension::InputBytes), 0);
+    assert_eq!(h.accounting().unwrap().committed(Dimension::HandoffBytes), 0);
+    assert!(!h.native_retirement("directory").unwrap().status().events.contains(&fipe_lifecycle_host_proof::Event::Start));
     let Progress::Done(Ok(work)) = c.execute(&mut h, &p, None).unwrap().1 else { panic!("accepted native read") };
     while h.physical() != 0 { h.drive(); std::thread::yield_now(); }
     let report = h.outcome(&work).unwrap();
