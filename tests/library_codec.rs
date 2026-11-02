@@ -32,5 +32,11 @@ fn profiles_preserve_canonical_leaf_aliases() {
         }
         let module = parse(lex(&imports)).unwrap();
         check::check(&module, &declarations, &files, check::Options::default()).unwrap();
+        if count == 5 {
+            let wrong = parse(lex("use std.codec.json\nuse std.codec.yaml\nvalue: json.Value = yaml.Null")).unwrap();
+            let errors = check::check(&wrong, &declarations, &files, check::Options::default()).unwrap_err();
+            assert!(errors.iter().any(|error| matches!(error, check::Error::Type(error) if matches!(error.reason, fipe::infer::Reason::Mismatch { .. }))));
+        }
+
     }
 }

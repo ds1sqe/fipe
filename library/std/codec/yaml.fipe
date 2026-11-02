@@ -1005,11 +1005,20 @@ pub parse:
                 }
                 else {
                     Ok s = line_tail s
-                    content_spaces: Natural -> State -> Result<Natural * State, Failure> = n s => {
+                    content_spaces:
+                        Natural ->            State ->            Result<Natural * State, Failure> =
+                        n                     s => {
                         Ok s = spend 1 s
-                        if (peek s) == 32 { content_spaces (n + 1) (move 1 s) }
-                        else if ((peek s) == 9 && n <= parent) { Err (Failure Indentation s.pos) }
-                        else { Ok (n, s) }
+                        if (peek s) == 32 {
+                            content_spaces (n + 1) (move 1 s)
+                        }
+                        else if ((peek s) == 9
+                                     && n <= parent) {
+                            Err (Failure Indentation s.pos)
+                        }
+                        else {
+                            Ok (n, s)
+                        }
                     }
                     # Leading empty indentation is remembered until the first content line.
                     collect: Maybe<Natural> -> Natural -> Vec<Piece> -> State -> Result<Vec<Piece> * State, Failure> = indent leading pieces s => {
@@ -1073,55 +1082,124 @@ pub parse:
                                 } else {
                                     end
                                 }
-                                collect (Just actual) 0 (pieces ++ [Piece part -more=(spaces > actual || (peek content) == 9) -ended=((peek end) != -1)]) next
+                                collect (Just actual) 0 (pieces ++ [Piece part -more=(spaces > actual
+                                                                                          || (peek content) == 9) -ended=((peek end) != -1)]) next
                             }
                         }
                     }
                     Ok (pieces, s) = collect Nothing 0 [] s
                     # Keep trailing line breaks as a count until chomping decides which are data.
-                    write_text: String -> Natural -> String -> State -> Result<String * State, Failure> = out pending part s => {
-                        lines: Natural -> String -> State -> Result<String * State, Failure> = n out s => {
-                            if n == 0 { Ok (out, s) }
-                            else { Ok s = spend (4 * ((len out) + 1)) s
-                                lines (n - 1) (out ++ "\n") s }
+                    write_text:
+                        String -> Natural -> String -> State -> Result<String * State, Failure> =
+                        out       pending    part      s => {
+                        lines:
+                            Natural ->    String ->    State ->    Result<String * State, Failure> =
+                            n             out          s => {
+                            if n == 0 {
+                                Ok (out, s)
+                            }
+                            else {
+                                Ok s = spend (4 * ((len out) + 1)) s
+                                lines (n - 1) (out ++ "\n") s
+                            }
                         }
-                        if (pending == 0 && part == "") { Ok (out, s) }
-                        else if ((len out) + pending + (len part)) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
+                        if (pending == 0
+                                && part == "") {
+                            Ok (out, s)
+                        }
+                        else if ((len out) + pending + (len part)) > limits.scalar_bytes {
+                            Err (Failure ScalarLimit start.pos)
+                        }
                         else {
                             Ok s = spend (4 * ((len out) + (len part))) s
-                            if ((len (bytes out)) + pending + (len (bytes part))) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
+                            if ((len (bytes out)) + pending + (len (bytes part))) > limits.scalar_bytes {
+                                Err (Failure ScalarLimit start.pos)
+                            }
                             else {
                                 Ok (out, s) = lines pending out s
-                                if part == "" { Ok (out, s) }
-                                else { Ok s = spend (4 * ((len out) + (len part))) s
-                                    Ok (out ++ part, s) }
+                                if part == "" {
+                                    Ok (out, s)
+                                }
+                                else {
+                                    Ok s = spend (4 * ((len out) + (len part))) s
+                                    Ok (out ++ part, s)
+                                }
                             }
                         }
                     }
                     build: Natural -> String -> Natural -> State -> Result<String * Natural * State, Failure> = i out pending s => {
-                        if i >= (len pieces) { Ok (out, pending, s) }
+                        if i >= (len pieces) {
+                            Ok (out, pending, s)
+                        }
                         else {
                             Ok s = spend 1 s
-                            piece = nth i pieces | { Just p => p, _ => fault "YAML block index" }
+                            piece = nth i pieces
+                                        | { Just p =>
+                                    p, _ =>
+                                    fault "YAML block index" }
                             next = nth (i + 1) pieces
-                            separator = if piece.ended == False { "" }
-                                else if (folded == False || piece.more) { "\n" }
-                                else { next | {
-                                    Nothing => "\n",
-                                    Just next => if next.more { "\n" } else if next.text == "" { "\n" }
-                                        else if piece.text == "" { if i == 0 { "\n" } else { "" } } else { " " },
-                                } }
-                            Ok (out, s) = if piece.text == "" { Ok (out, s) } else { write_text out pending piece.text s }
-                            pending = if piece.text == "" { pending } else { 0 }
-                            if separator == "\n" { build (i + 1) out (pending + 1) s }
-                            else if separator == " " { Ok (out, s) = write_text out pending " " s
-                                build (i + 1) out 0 s }
-                            else { build (i + 1) out pending s }
+                            separator = if piece.ended == False {
+                                ""
+                            }
+                            else if (folded == False
+                                         || piece.more) {
+                                "\n"
+                            }
+                            else {
+                                next
+                                    | {
+                                    Nothing =>
+                                        "\n",
+                                    Just next =>
+                                        if next.more {
+                                            "\n"
+                                        } else if next.text == "" {
+                                            "\n"
+                                        }
+                                        else if piece.text == "" {
+                                            if i == 0 {
+                                                "\n"
+                                            } else {
+                                                ""
+                                            }
+                                        } else {
+                                            " "
+                                        },
+                                }
+                            }
+                            Ok (out, s) = if piece.text == "" {
+                                Ok (out, s)
+                            } else {
+                                write_text out pending piece.text s
+                            }
+                            pending = if piece.text == "" {
+                                pending
+                            } else {
+                                0
+                            }
+                            if separator == "\n" {
+                                build (i + 1) out (pending + 1) s
+                            }
+                            else if separator == " " {
+                                Ok (out, s) = write_text out pending " " s
+                                build (i + 1) out 0 s
+                            }
+                            else {
+                                build (i + 1) out pending s
+                            }
                         }
                     }
                     Ok (out, pending, s) = build 0 "" 0 s
-                    tail: Natural = if chomp == 43 { pending }
-                        else if (chomp == 45 || out == "" || pending == 0) { 0 } else { 1 }
+                    tail: Natural = if chomp == 43 {
+                        pending
+                    }
+                    else if (chomp == 45
+                                 || out == ""
+                                 || pending == 0) {
+                        0
+                    } else {
+                        1
+                    }
                     Ok (out, s) = write_text out tail "" s
                     Ok (Text out, s)
                 }
@@ -1187,11 +1265,24 @@ pub parse:
                             line_tail s
                         }
                         Ok (next_indent, s) = next_line s
-                        if block_text { Ok (doc, s) }
-                        else { doc | {
-                            Sequence _ => Ok (doc, s), Mapping _ => Ok (doc, s),
-                            _ => if (next_indent > parent && (peek s) != -1) { Err (Failure UnsupportedMultilineScalar s.pos) } else { Ok (doc, s) },
-                        } }
+                        if block_text {
+                            Ok (doc, s)
+                        }
+                        else {
+                            doc
+                                | {
+                                Sequence _ =>
+                                    Ok (doc, s), Mapping _ =>
+                                    Ok (doc, s),
+                                _ =>
+                                    if (next_indent > parent
+                                            && (peek s) != -1) {
+                                        Err (Failure UnsupportedMultilineScalar s.pos)
+                                    } else {
+                                        Ok (doc, s)
+                                    },
+                            }
+                        }
                     }
                 }
                 block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
@@ -1316,7 +1407,8 @@ pub parse:
                     } else {
                         Ok (indent, s)
                     }
-                    Ok (doc, s) = if ((peek s) == -1 || marker 46 s) {
+                    Ok (doc, s) = if ((peek s) == -1
+                                          || marker 46 s) {
                         if limits.depth == 0 {
                             Err (Failure DepthLimit s.pos)
                         } else {

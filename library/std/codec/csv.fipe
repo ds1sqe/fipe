@@ -455,7 +455,11 @@ pub stringify:
                     if options.header == NoHeader {
                         Err (cerror InvalidValue [Field "header"])
                     } else if ((len table.rows) + 1) > limits.rows {
-                        path: Vec<Step> = if limits.rows == 0 { [Field "header"] } else { [DataRow (limits.rows - 1)] }
+                        path: Vec<Step> = if limits.rows == 0 {
+                            [Field "header"]
+                        } else {
+                            [DataRow (limits.rows - 1)]
+                        }
                         Err (cerror RowLimit path)
                     } else {
                         Ok s = cspend (1 + (len table.rows)) [] (CState limits.work 0 0 0)
