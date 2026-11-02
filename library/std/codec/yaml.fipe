@@ -543,9 +543,8 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      }
      grow: Natural -> String -> String -> State -> Result<String * State, Failure> = i out addition s => {
       Ok s = spend (4 * ((len out) + (len addition))) s
-      value = out ++ addition
-      if (len (bytes value)) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
-      else { build (i + 1) value s }
+      if (len (bytes out)) + (len (bytes addition)) > limits.scalar_bytes { Err (Failure ScalarLimit start.pos) }
+      else { build (i + 1) (out ++ addition) s }
      }
      Ok (raw, s) = build 0 "" s
      # Chomping must retain available breaks, never invent one at EOF.
@@ -584,7 +583,8 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
      block_text = (peek s) == 124 || (peek s) == 62
      Ok (doc, s) = inline depth parent s
      Ok s = if block_text { Ok s } else { line_tail s }
-     if block_text { Ok (doc, s) } else { Ok (_, s) = next_line s
+     if block_text { Ok (_, s) = next_line s
+      Ok (doc, s) } else { Ok (_, s) = next_line s
       Ok (doc, s) }
     }
    }
@@ -600,7 +600,8 @@ pub parse: ParseLimits -> String -> Result<Document, ParseError> = limits text =
        block_map depth indent [] s },
       Nothing => { block_text = (peek s) == 124 || (peek s) == 62
        Ok (doc, s) = inline depth indent s
-       if block_text { Ok (doc, s) } else { Ok s = line_tail s
+       if block_text { Ok (_, s) = next_line s
+        Ok (doc, s) } else { Ok s = line_tail s
         Ok (_, s) = next_line s
         Ok (doc, s) }
       },
