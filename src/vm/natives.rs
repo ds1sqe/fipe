@@ -138,10 +138,11 @@ pub(super) struct Members {
 pub struct Natives {
     table: Vec<Option<Native>>,
     pub(super) members: Members,
+    checked: bool,
 }
 
 #[derive(Debug)]
-pub(super) enum CheckedNativeError {
+pub(crate) enum CheckedNativeError {
     InvalidReference(usize),
     Unknown(usize),
     Work(Reason),
@@ -174,7 +175,7 @@ impl Natives {
             table[index] = Some(by_label(&declaration.label, kind).ok_or(CheckedNativeError::Unknown(index))?);
         }
         work.pay(u64::try_from(tables.dispatch.len()).unwrap_or(u64::MAX).saturating_mul(8)).map_err(CheckedNativeError::Work)?;
-        Ok(Self { table, members: members(tables) })
+        Ok(Self { table, members: members(tables), checked: true })
     }
 
     /// The natives for every declaration of the prelude's namespace.
@@ -192,7 +193,7 @@ impl Natives {
                     .then(|| choose(declaration, tables))
             })
             .collect();
-        Self { table, members: members(tables) }
+        Self { table, members: members(tables), checked: false }
     }
 
     /// Whether every prelude declaration has a native.
@@ -213,6 +214,21 @@ impl Natives {
 
     pub(super) fn of(&self, op: usize) -> Native {
         self.table[op].expect("a prelude declaration")
+    }
+
+    pub(super) fn routed(&self, op: usize, tables: &ir::Tables) -> Result<Option<Native>, Reason> {
+        if let Some(native) = self.get(op) { return Ok(Some(native)); }
+        if self.checked {
+            let declaration = tables.declarations.get(op).ok_or_else(|| Reason::Host("invalid checked intrinsic reference".into()))?;
+            if Some(declaration.namespace) == tables.prelude_namespace {
+                return Err(Reason::Host("unavailable checked intrinsic".into()));
+            }
+        }
+        Ok(None)
+    }
+    pub(super) fn required(&self, op: usize, tables: &ir::Tables) -> Result<Native, Reason> {
+        if !self.checked { return Ok(self.of(op)); }
+        self.routed(op, tables)?.ok_or_else(|| Reason::Host("expected a checked intrinsic".into()))
     }
 
     /// Run a native: its value at once, or the frame it starts as.

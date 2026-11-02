@@ -182,7 +182,7 @@ impl Machine {
             crate::value::resource::Forest(result.into_iter().collect());
         let natives = self.natives();
         // A declared row of a host's namespace is a host call.
-        let Some(native) = natives.get(op) else {
+        let Some(native) = natives.routed(op, &program.tables.borrow()).map_err(|reason| Self::fault(program, node, reason))? else {
             let ty = result.0.pop().expect("a host call has a result type");
             return self.host(program, op, args, ty, back, node);
         };

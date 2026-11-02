@@ -25,7 +25,18 @@ impl Work {
         }
     }
     pub(super) fn bounded(meter: Rc<crate::admission::RunMeter>) -> Self {
-        Self { left: Cell::new(None), spent: Cell::new(0), admission: Some(meter) }
+        Self::bounded_with_left(meter, None)
+    }
+    pub(super) fn bounded_with_left(meter: Rc<crate::admission::RunMeter>, left: Option<u64>) -> Self {
+        Self { left: Cell::new(left), spent: Cell::new(0), admission: Some(meter) }
+    }
+    pub(super) fn render(&self, value: &crate::value::Value, tables: &ir::Tables) -> Result<alloc::string::String, Reason> {
+        if !self.is_bounded() { return Ok(crate::value::structural::show(value, tables)); }
+        crate::value::structural::show_with(value, tables, &mut |amount| {
+            self.nodes(amount.nodes)?;
+            self.edges(amount.edges)?;
+            self.pay(amount.work)
+        })
     }
     pub(super) fn is_bounded(&self) -> bool { self.admission.is_some() }
     pub(super) fn nodes(&self, nodes: usize) -> Result<(), Reason> {

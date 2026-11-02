@@ -631,28 +631,8 @@ fn declaration(
     origin: &Origin,
     site: crate::token::Span,
 ) -> (usize, String) {
-    use crate::ast::{Entry, ImplMember, ItemKind};
     let module = owner(source.declarations, source.files, origin);
-    let mut names = Vec::new();
-    for entry in &module.entries {
-        let Entry::Item(item) = entry else { continue };
-        match &item.kind {
-            ItemKind::Declare { name, .. } => names.push(name),
-            ItemKind::Impl { members, .. } => {
-                for member in members {
-                    if let ImplMember::Named {
-                        name, value: None, ..
-                    } = member
-                    {
-                        names.push(name);
-                    }
-                }
-            }
-            _ => (),
-        }
-    }
-    let (index, name) = names
-        .iter()
+    let (index, name) = super::declaration_names(module)
         .enumerate()
         .find(|(_, name)| name.span == site)
         .expect("primitive declaration");

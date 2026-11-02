@@ -167,6 +167,7 @@ pub struct Machine {
     /// The units each run may spend; `None` is unbounded.
     budget: Option<u64>,
     charged: u64,
+    admission_meter: Option<Rc<crate::admission::RunMeter>>,
     frames: Vec<Frame>,
     /// The natives, chosen once per tables; rebuilt when the tables grew.
     natives: Option<(usize, Rc<Natives>)>,
@@ -252,6 +253,7 @@ impl Machine {
             initialized: Vec::new(),
             budget,
             charged: 0,
+            admission_meter: None,
             frames: Vec::new(),
             natives: None,
             prelude: None,
@@ -647,9 +649,11 @@ impl Machine {
     }
 
     fn resource_work(&self) -> resource::Work {
-        resource::Work::new(
-            self.budget.map(|limit| limit.saturating_sub(self.charged)),
-        )
+        let left = self.budget.map(|limit| limit.saturating_sub(self.charged));
+        match &self.admission_meter {
+            Some(meter) => resource::Work::bounded_with_left(Rc::clone(meter), left),
+            None => resource::Work::new(left),
+        }
     }
 
     /// The exact frozen direct resource result of the currently pending Host call.

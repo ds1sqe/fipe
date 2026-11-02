@@ -368,6 +368,7 @@ fn check_mode(
     Ok(Interface {
         members: sources,
         projections,
+        checked,
     })
 }
 
@@ -599,9 +600,20 @@ pub(crate) fn compatible(
                 modules.insert(origin);
             }
         }
-        let mut matched = 0;
-        let mut has_identity = false;
-        for candidate in &target.projections {
+        matching_projection(target, required, index, &mut meter)?;
+    }
+    Ok(())
+}
+fn matching_projection(
+    target: &Interface,
+    required: &Projection,
+    index: usize,
+    meter: &mut Meter,
+) -> Result<usize, Error> {
+    let mut matched = None;
+    let mut ambiguous = false;
+    let mut has_identity = false;
+        for (candidate_index, candidate) in target.projections.iter().enumerate() {
             meter.work(
                 identity_cost(&candidate.identity)
                     + identity_cost(&required.identity),
@@ -617,20 +629,68 @@ pub(crate) fn compatible(
             if required.available && !candidate.available {
                 continue;
             }
-            if equivalent(&candidate.atoms, &required.atoms, &mut meter)? {
-                matched += 1;
+            if equivalent(&candidate.atoms, &required.atoms, meter)? {
+                ambiguous |= matched.replace(candidate_index).is_some();
             }
         }
-        if matched != 1 {
+        if matched.is_none() || ambiguous {
             return Err(if has_identity {
                 Error::IncompatibleInterface { required: index }
             } else {
                 Error::MissingMember { required: index }
             });
         }
-    }
-    Ok(())
+    Ok(matched.expect("exactly one source correspondence"))
 }
+
+/// Resolve the actual target selector with the same complete source comparison.
+pub(crate) fn corresponding(
+    target: &Interface,
+    required: &Interface,
+    index: usize,
+    limits: Limits,
+    run: Rc<crate::admission::RunMeter>,
+) -> Result<usize, Error> {
+    let mut meter = Meter::with_run(limits, run);
+    meter.work(1)?;
+    let required = required.projections.get(index).ok_or(Error::InvalidMember { required: index })?;
+    meter.members(required.members)?;
+    for origin in &required.modules { meter.work(origin_cost(origin))?; meter.modules(1)?; }
+    matching_projection(target, required, index, &mut meter)
+}
+
+fn project_builtin_type(
+    declarations: &Declarations,
+    files: &[(String, ast::Module)],
+    interface: &Interface,
+    label: &str,
+    meter: &mut Meter,
+) -> Result<Vec<Atom>, Error> {
+    meter.work(interface.checked.len() as u64)?;
+    let mut projector = Projector::new(declarations, files, &interface.members, &interface.checked, meter);
+    projector.code_types(&Type::named(Origin::Prelude, label, Vec::new()), &Origin::Prelude)?;
+    projector.drain()?;
+    Ok(projector.atoms)
+}
+
+pub(crate) fn compatible_builtin_type(
+    declarations: &Declarations,
+    files: &[(String, ast::Module)],
+    required: &Interface,
+    canonical_declarations: &Declarations,
+    canonical: &Interface,
+    label: &str,
+    limits: Limits,
+    run: Rc<crate::admission::RunMeter>,
+) -> Result<(), Error> {
+    let mut meter = Meter::with_run(limits, run);
+    meter.members(1)?;
+    let original = project_builtin_type(declarations, files, required, label, &mut meter)?;
+    let builtin = project_builtin_type(canonical_declarations, &[], canonical, label, &mut meter)?;
+    if equivalent(&builtin, &original, &mut meter)? { Ok(()) }
+    else { Err(invalid(0, Span::default())) }
+}
+
 fn equivalent(
     a: &[Atom],
     b: &[Atom],

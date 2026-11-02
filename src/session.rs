@@ -409,7 +409,7 @@ impl Session {
     /// Check a line and accept it when it has no diagnostic. A line still
     /// awaiting a reply is abandoned.
     pub fn line(&mut self, text: &str) -> Outcome<Report> {
-        self.start(text, true)
+        self.start(text, true, None)
     }
 
     /// Take back the line accepted last, after its run Faulted: the
@@ -463,7 +463,7 @@ impl Session {
     /// generalized, not defaulted: its scheme is the line's
     /// [`Typed::binding`].
     pub fn query(&mut self, text: &str) -> Outcome<Report> {
-        self.start(text, false)
+        self.start(text, false, None)
     }
 
     /// Answer the last request and resume the line that made it.
@@ -471,6 +471,16 @@ impl Session {
     /// # Panics
     /// If no line awaits a reply.
     pub fn reply(&mut self, reply: Reply) -> Outcome<Report> {
+        self.reply_with_context(reply, None)
+    }
+
+    pub(crate) fn admission_line(&mut self, text: &str, context: &crate::admission::producer::CompileContext) -> Outcome<Report> {
+        self.start(text, true, Some(context))
+    }
+    pub(crate) fn admission_reply(&mut self, reply: Reply, context: &crate::admission::producer::CompileContext) -> Outcome<Report> {
+        self.reply_with_context(reply, Some(context))
+    }
+    fn reply_with_context(&mut self, reply: Reply, context: Option<&crate::admission::producer::CompileContext>) -> Outcome<Report> {
         let mut pending = self.pending.take().expect("no line awaits a reply");
         let stem = pending.waiting.take().expect("no request is pending");
         match reply {
@@ -498,10 +508,10 @@ impl Session {
                 self.absent.push(stem.clone());
             }
         }
-        self.step(pending)
+        self.step(pending, context)
     }
 
-    fn start(&mut self, text: &str, accept: bool) -> Outcome<Report> {
+    fn start(&mut self, text: &str, accept: bool, context: Option<&crate::admission::producer::CompileContext>) -> Outcome<Report> {
         self.pending = None;
         self.step(Pending {
             text: String::from(text),
@@ -511,10 +521,10 @@ impl Session {
             errors: Vec::new(),
             loaded: Vec::new(),
             absent_before: self.absent.clone(),
-        })
+        }, context)
     }
 
-    fn step(&mut self, mut pending: Pending) -> Outcome<Report> {
+    fn step(&mut self, mut pending: Pending, context: Option<&crate::admission::producer::CompileContext>) -> Outcome<Report> {
         let offset = self.source.len();
         let module =
             match parse::parse_line(shifted(lex(&pending.text), offset)) {
@@ -572,6 +582,7 @@ impl Session {
                     typed,
                     offset,
                     pending.accept,
+                    context,
                 ) {
                     Ok(Some((unit, proved, kept))) => {
                         settled = proved;
@@ -625,6 +636,7 @@ impl Session {
         typed: &mut Typed,
         offset: usize,
         accept: bool,
+        context: Option<&crate::admission::producer::CompileContext>,
     ) -> Result<Option<Lowered>, Vec<Diagnostic>> {
         // An accepted line is emitted into the session's index, journaled
         // so a refusal by the compile phase undoes it; a query owns a copy.
@@ -670,6 +682,7 @@ impl Session {
             (module, resolved),
             typed,
             (offset, &origins),
+            context,
         );
         let mut journal = None;
         if accept {
@@ -692,15 +705,13 @@ impl Session {
         (module, resolved): (&Module, &Resolved),
         typed: &mut Typed,
         (offset, origins): (usize, &[resolve::Origin]),
+        context: Option<&crate::admission::producer::CompileContext>,
     ) -> Result<Vec<crate::check::Settled>, Vec<Diagnostic>> {
         let demands = crate::check::demands(module, typed);
-        let phase = crate::check::evaluate::run(
-            unit,
-            first,
-            self.compile_budget,
-            &demands,
-            origins,
-        )
+        let phase = match context {
+            Some(context) => crate::check::evaluate::run_checked(unit, first, self.compile_budget, &demands, origins, &self.declarations, &self.files, context),
+            None => crate::check::evaluate::run(unit, first, self.compile_budget, &demands, origins),
+        }
         .map_err(|errors| {
             errors
                 .into_iter()

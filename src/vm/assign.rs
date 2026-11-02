@@ -306,7 +306,8 @@ impl Machine {
             self.local_type(program, dest)?
         ]);
         let natives = self.natives();
-        self.pay_native(natives.of(op), &args)?;
+        let native = natives.required(op, &program.tables.borrow())?;
+        self.pay_native(native, &args)?;
         let prelude = self.prelude();
         let tables = program.tables.borrow();
         let work = self.resource_work();

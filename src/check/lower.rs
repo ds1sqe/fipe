@@ -18,6 +18,25 @@ use crate::{
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use core::cell::RefCell;
 
+/// Original source order used by every backend declaration ordinal.
+pub(crate) fn declaration_names(module: &crate::ast::Module) -> impl Iterator<Item = &crate::ast::Name> {
+    use crate::ast::{Entry, ImplMember, ItemKind};
+    module.entries.iter().flat_map(|entry| {
+        let (single, members): (_, &[ImplMember]) = match entry {
+            Entry::Item(item) => match &item.kind {
+                ItemKind::Declare { name, .. } => (Some(name), &[]),
+                ItemKind::Impl { members, .. } => (None, members),
+                _ => (None, &[]),
+            },
+            Entry::Line(_) => (None, &[]),
+        };
+        single.into_iter().chain(members.iter().filter_map(|member| match member {
+            ImplMember::Named { name, value: None, .. } => Some(name),
+            ImplMember::Named { value: Some(_), .. } | ImplMember::Constructor { .. } => None,
+        }))
+    })
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Index {
     pub(super) fragment_start: Option<usize>,
@@ -1046,5 +1065,16 @@ mod shape_completion_tests {
         assert_eq!(index.store.shapes()[&key].0, Origin::Line(2));
         let meaning = index.meanings[&key];
         assert_eq!(index.tables().meanings[meaning].parameters.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod declaration_order_tests {
+    use super::*;
+    #[test]
+    fn source_ordinals_interleave_supplied_impls_and_top_declarations() {
+        let module = crate::parse::parse(crate::lex::lex("pub type X\npub before: () -> ()\nimpl X { one: () -> (), written: () -> () = x => x, two: () -> () }\npub after: () -> ()")).unwrap();
+        let names: Vec<_> = declaration_names(&module).map(|name| name.segments.join(".")).collect();
+        assert_eq!(names, ["before", "one", "two", "after"]);
     }
 }

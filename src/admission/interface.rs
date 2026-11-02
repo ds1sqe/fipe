@@ -47,6 +47,7 @@ pub enum Error {
 pub struct Interface {
     pub(crate) members: Vec<Rc<SourceContract>>,
     pub(crate) projections: Vec<crate::infer::interface::Projection>,
+    pub(crate) checked: Vec<crate::typed::DeclaredExpression>,
 }
 impl Interface {
     /// Check original source signatures without invoking any Fipe or Host code.

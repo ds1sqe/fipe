@@ -69,7 +69,7 @@ fn copy_parts<'a>(
     let mut copied = crate::value::resource::Forest::default();
     for ty in parts {
         let ordinary = super::resource::Work::new(None);
-        let paid = if ctx.tables.has_resources {
+        let paid = if ctx.tables.has_resources || ctx.work.is_bounded() {
             ctx.work
         } else {
             &ordinary
@@ -171,7 +171,7 @@ pub(super) fn default_step(
             continue;
         }
         let ordinary = super::resource::Work::new(None);
-        let paid = if ctx.tables.has_resources {
+        let paid = if ctx.tables.has_resources || ctx.work.is_bounded() {
             ctx.work
         } else {
             &ordinary

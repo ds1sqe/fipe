@@ -391,6 +391,7 @@ impl Copier {
     /// Every actual indexed table is copied; no public Tables clone or borrowed
     /// mutable producer context can become executable snapshot authority.
     pub(crate) fn tables(&self, original: &ir::Tables) -> Result<ir::Tables, RunBound> {
+        self.meter.nodes(1)?;
         let mut snapshot = TableCopy(ir::Tables::default());
         snapshot.0.has_resources = original.has_resources;
         snapshot.0.prelude_namespace = original.prelude_namespace;
@@ -477,7 +478,7 @@ impl Copier {
 }
 
 #[derive(Default)]
-struct Constants(Vec<ir::Constant>);
+pub(crate) struct Constants(pub(crate) Vec<ir::Constant>);
 impl Drop for Constants {
     fn drop(&mut self) {
         while let Some(constant) = self.0.pop() {
@@ -637,7 +638,7 @@ mod table_tests {
 }
 
 use crate::{check, embed::{Outcome, Reply, Request}, session::{self, Session}};
-use core::cell::RefCell;
+use core::cell::{OnceCell, RefCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Space { Namespace, Key, Meaning, Dispatch, Definition, Declaration, Module, Test, Entry, Node, Slot, Session }
@@ -700,6 +701,7 @@ struct Published {
 pub(crate) struct Producer {
     published: RefCell<Published>,
     pub(crate) intrinsics: Rc<super::Interface>,
+    canonical: crate::decl::Declarations,
 }
 pub(crate) struct Code {
     // The program drops before its catalog owner.
@@ -785,11 +787,12 @@ impl CheckedSession {
     pub fn new(declarations: crate::decl::Declarations, options: check::Options, interface_limits: super::Limits, limits: super::ProducerLimits) -> Result<Self, super::PrepareError> {
         let meter = Rc::new(RunMeter::new(limits));
         crate::infer::interface::preflight_declarations(&declarations, interface_limits, Rc::clone(&meter)).map_err(|error| prepare_error(error, &meter))?;
-        let intrinsics = crate::infer::interface::check_context_bounded(&crate::decl::Declarations::new(), &[], interface_limits, Rc::clone(&meter)).map_err(|error| prepare_error(error, &meter))?;
+        let canonical = crate::decl::Declarations::new();
+        let intrinsics = crate::infer::interface::check_context_bounded(&canonical, &[], interface_limits, Rc::clone(&meter)).map_err(|error| prepare_error(error, &meter))?;
         let mut source = Session::new(declarations);
         source.strict(options.strict);
         source.compile_budget(options.compile_budget);
-        Ok(Self { source, owner: Rc::new(Producer { published: RefCell::new(Published { latest: None, next_revision: 1, next_generation: 1 }), intrinsics: Rc::new(intrinsics) }), interface_limits, limits, pending_source: None, previous_last: None, last: None })
+        Ok(Self { source, owner: Rc::new(Producer { published: RefCell::new(Published { latest: None, next_revision: 1, next_generation: 1 }), intrinsics: Rc::new(intrinsics), canonical }), interface_limits, limits, pending_source: None, previous_last: None, last: None })
     }
     pub fn line(&mut self, text: &str) -> Outcome<Result<CheckedReport, super::PrepareError>> {
         let meter = Rc::new(RunMeter::new(self.limits));
@@ -797,8 +800,9 @@ impl CheckedSession {
         if let Err(bound) = charge { return Outcome::Done(Err(super::PrepareError::LimitExceeded { bound })); }
         if self.pending_source.is_none() { self.previous_last = self.source.admission_take_last(); }
         self.pending_source = Some(String::from(text));
-        let outcome = self.source.line(text);
-        self.finish(outcome, meter)
+        let context = CompileContext::new(Rc::clone(&self.owner), meter, self.interface_limits);
+        let outcome = self.source.admission_line(text, &context);
+        self.finish(outcome, context)
     }
     pub fn reply(&mut self, reply: Reply) -> Result<Outcome<Result<CheckedReport, super::PrepareError>>, super::PrepareError> {
         if !self.source.admission_waiting() || !matches!(reply, Reply::File(_)) { return Err(super::PrepareError::InvalidState); }
@@ -806,15 +810,22 @@ impl CheckedSession {
         if let Reply::File(Some(text)) = &reply {
             meter.work(u64::try_from(text.len()).map_err(|_| super::PrepareError::LimitExceeded { bound: RunBound::Work })?).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         }
-        let outcome = self.source.reply(reply);
-        Ok(self.finish(outcome, meter))
+        let context = CompileContext::new(Rc::clone(&self.owner), meter, self.interface_limits);
+        let outcome = self.source.admission_reply(reply, &context);
+        Ok(self.finish(outcome, context))
     }
-    fn finish(&mut self, outcome: Outcome<session::Report>, meter: Rc<RunMeter>) -> Outcome<Result<CheckedReport, super::PrepareError>> {
+    fn finish(&mut self, outcome: Outcome<session::Report>, context: CompileContext) -> Outcome<Result<CheckedReport, super::PrepareError>> {
+        let meter = Rc::clone(&context.meter);
         let mut report = match outcome {
             Outcome::Request(request) => return Outcome::Request(request),
             Outcome::Done(report) => report,
         };
         let source = self.pending_source.take().unwrap_or_default();
+        if let Some(error) = context.error.borrow_mut().take() {
+            if let Some(accepted) = report.accepted.take() { self.source.withdraw(accepted); }
+            self.source.admission_restore_last(self.previous_last.take());
+            return Outcome::Done(Err(error));
+        }
         let Some(original) = report.accepted.take() else {
             self.source.admission_restore_last(self.previous_last.take());
             return Outcome::Done(Ok(CheckedReport { source, offset: report.offset, warnings: report.warnings, diagnostics: report.diagnostics, executable: None, accepted: None }));
@@ -824,7 +835,7 @@ impl CheckedSession {
             self.source.admission_restore_last(self.previous_last.take());
             return Outcome::Done(Ok(CheckedReport { source, offset: report.offset, warnings: report.warnings, diagnostics: report.diagnostics, executable: None, accepted: None }));
         }
-        let prepared = self.prepare(report.unit.as_ref(), Rc::clone(&meter));
+        let prepared = self.prepare(report.unit.as_ref(), &context);
         let (catalog, compiled, next_generation) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -849,8 +860,9 @@ impl CheckedSession {
         self.last = Some(LastPublished { revision, original });
         Outcome::Done(Ok(CheckedReport { source, offset: report.offset, warnings: report.warnings, diagnostics: report.diagnostics, executable, accepted: Some(CheckedAccepted { owner: Rc::clone(&self.owner), revision, original }) }))
     }
-    fn prepare(&self, unit: Option<&ir::Unit>, meter: Rc<RunMeter>) -> Result<(Rc<Catalog>, Option<crate::compile::admission::Compiled>, u64), super::PrepareError> {
-        let interface = crate::infer::interface::check_context_bounded(self.source.admission_declarations(), self.source.admission_files(), self.interface_limits, Rc::clone(&meter)).map_err(|error| prepare_error(error, &meter))?;
+    fn prepare(&self, unit: Option<&ir::Unit>, context: &CompileContext) -> Result<(Rc<Catalog>, Option<crate::compile::admission::Compiled>, u64), super::PrepareError> {
+        let meter = Rc::clone(&context.meter);
+        let interface = context.original(self.source.admission_declarations(), self.source.admission_files())?;
         let compiled = unit.map(|unit| crate::compile::admission::compile(unit, Rc::clone(&meter))).transpose().map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         let copied = match self.source.admission_tables() {
             Some(tables) => Copier { meter: Rc::clone(&meter) }.tables(&tables),
@@ -863,7 +875,7 @@ impl CheckedSession {
         let mut next = state.next_generation;
         let generations = Generations::extend(&copied.0, state.latest.as_ref().map(|catalog| &catalog.generations), &mut next, &meter).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         meter.work(u64::try_from(self.source.source().len()).unwrap_or(u64::MAX)).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        let catalog = Rc::new(Catalog { tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))), interface: Rc::new(interface), generations, revision, source: String::from(self.source.source()) });
+        let catalog = Rc::new(Catalog { tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))), interface, generations, revision, source: String::from(self.source.source()) });
         Ok((catalog, compiled, next))
     }
     pub fn withdraw(&mut self, accepted: &CheckedAccepted) -> Result<Option<CheckedWithdrawal>, super::PrepareError> {
@@ -1006,18 +1018,21 @@ mod session_tests {
         let mut measured = new();
         let report = done(measured.line("x = 1")).unwrap();
         let baseline = report.executable().unwrap().preparation_charges();
-        // New does this same default context plus its file-independent prefix;
-        // that prefix is already part of the measured context, so twice its
-        // node count covers construction without raising any default quota.
-        let cap = baseline.nodes.saturating_mul(2).min(ProducerLimits::default().nodes);
-        let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits { nodes: cap, ..ProducerLimits::default() }).unwrap();
+        // Construction is this same default context plus its independent prefix.
+        // Twice the measured work covers both, while staying below defaults.
+        let cap = baseline.work.saturating_mul(2).min(ProducerLimits::default().work);
+        let mut session = CheckedSession::new(crate::decl::Declarations::new(), check::Options::default(), Limits::default(), ProducerLimits { work: cap, ..ProducerLimits::default() }).unwrap();
         let report = done(session.line("x = 1")).unwrap();
         let accepted = report.accepted().unwrap().clone();
         let catalog = Rc::clone(session.owner.published.borrow().latest.as_ref().unwrap());
-        let mut source = String::from("values = [");
-        for index in 0..(cap / 2 + 32) { if index != 0 { source.push(','); } source.push('0'); }
-        source.push(']');
-        assert!(matches!(done(session.line(&source)), Err(PrepareError::LimitExceeded { bound: RunBound::Nodes })));
+        // Four copies are reserved before checking; the original literal and
+        // frozen source require two more. Fail in that real post-accept copy,
+        // without making the ordinary checker process a huge list of nodes.
+        let length = usize::try_from((cap - baseline.work) / 5).unwrap() + 64;
+        let mut source = String::from("text = \"");
+        source.extend(core::iter::repeat_n('a', length));
+        source.push('"');
+        assert!(matches!(done(session.line(&source)), Err(PrepareError::LimitExceeded { bound: RunBound::Work })));
         assert_eq!(session.source.source(), "x = 1\n\n");
         assert!(Rc::ptr_eq(session.owner.published.borrow().latest.as_ref().unwrap(), &catalog));
         let original = session.source.admission_tables().unwrap();
@@ -1026,5 +1041,150 @@ mod session_tests {
         for index in 0..original.meanings.len() { assert!(Rc::ptr_eq(&original.resource_cache.stamp(index), &snapshot.resource_cache.stamp(index))); }
         drop(original); drop(snapshot);
         assert!(session.withdraw(&accepted).unwrap().is_some());
+    }
+}
+
+/// One preparation attempt shares its original checked context between the
+/// original compile evaluator and publication; loaded replies create a new one.
+pub(crate) struct CompileContext {
+    owner: Rc<Producer>,
+    meter: Rc<RunMeter>,
+    limits: super::Limits,
+    interface: OnceCell<Rc<super::Interface>>,
+    prelude: OnceCell<Rc<crate::value::Prelude>>,
+    natives: OnceCell<Rc<crate::vm::Natives>>,
+    error: RefCell<Option<super::PrepareError>>,
+}
+impl CompileContext {
+    fn new(owner: Rc<Producer>, meter: Rc<RunMeter>, limits: super::Limits) -> Self {
+        Self { owner, meter, limits, interface: OnceCell::new(), prelude: OnceCell::new(), natives: OnceCell::new(), error: RefCell::new(None) }
+    }
+    fn remember(&self, error: super::PrepareError) {
+        let mut first = self.error.borrow_mut();
+        if first.is_none() { *first = Some(error); }
+    }
+    fn original(&self, declarations: &crate::decl::Declarations, files: &[(String, crate::ast::Module)]) -> Result<Rc<super::Interface>, super::PrepareError> {
+        if let Some(interface) = self.interface.get() { return Ok(Rc::clone(interface)); }
+        let interface = crate::infer::interface::check_context_bounded(declarations, files, self.limits, Rc::clone(&self.meter)).map_err(|error| prepare_error(error, &self.meter))?;
+        let interface = Rc::new(interface);
+        let _ = self.interface.set(Rc::clone(&interface));
+        Ok(interface)
+    }
+    fn prelude(&self, tables: &ir::Tables) -> Result<Rc<crate::value::Prelude>, super::PrepareError> {
+        if let Some(prelude) = self.prelude.get() { return Ok(Rc::clone(prelude)); }
+        let prelude = crate::vm::admission::checked_prelude(tables, &self.meter).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let _ = self.prelude.set(Rc::clone(&prelude));
+        Ok(prelude)
+    }
+    fn source_selector(&self, declarations: &crate::decl::Declarations, interface: &super::Interface, declaration: &ir::Declaration) -> Result<usize, super::PrepareError> {
+        for entry in &declarations.prelude.module.entries {
+            self.meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+            if let crate::ast::Entry::Item(crate::ast::Item { kind: crate::ast::ItemKind::Impl { members, .. }, .. }) = entry {
+                self.meter.work(u64::try_from(members.len()).unwrap_or(u64::MAX)).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+            }
+        }
+        let original = crate::check::lower::declaration_names(&declarations.prelude.module).nth(declaration.index).ok_or(super::PrepareError::InvalidSource { site: crate::token::Span::default() })?;
+        let mut selected = None;
+        for (index, source) in interface.members().iter().enumerate() {
+            self.meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+            if source.member.origin == crate::resolve::Origin::Prelude && source.member.declaration == original.span {
+                if selected.replace(index).is_some() { return Err(super::PrepareError::InvalidSource { site: original.span }); }
+            }
+        }
+        selected.ok_or(super::PrepareError::InvalidSource { site: original.span })
+    }
+    fn compatible_declaration(&self, declarations: &crate::decl::Declarations, interface: &super::Interface, declaration: &ir::Declaration) -> Result<bool, super::PrepareError> {
+        let selected = self.source_selector(declarations, interface, declaration)?;
+        match crate::infer::interface::corresponding(&self.owner.intrinsics, interface, selected, self.limits, Rc::clone(&self.meter)) {
+            Ok(_) => Ok(true),
+            Err(super::Error::MissingMember { .. } | super::Error::IncompatibleInterface { .. }) => Ok(false),
+            Err(error) => Err(prepare_error(error, &self.meter)),
+        }
+    }
+    pub(crate) fn representations(&self, unit: &ir::Unit, declarations: &crate::decl::Declarations, files: &[(String, crate::ast::Module)]) -> Result<(), super::PrepareError> {
+        let interface = self.original(declarations, files)?;
+        let tables = unit.tables();
+        let prelude = self.prelude(&tables)?;
+        for index in crate::vm::admission::prelude_indices(&prelude).into_iter().flatten() {
+            self.meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+            let meaning = &tables.meanings[index];
+            crate::infer::interface::compatible_builtin_type(declarations, files, &interface, &self.owner.canonical, &self.owner.intrinsics, &meaning.label, self.limits, Rc::clone(&self.meter)).map_err(|error| prepare_error(error, &self.meter))?;
+        }
+        // Prepared literals still depend on their original intrinsic contracts.
+        for node in &tables.nodes {
+            self.meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+            if let ir::Kind::Literal { reader: Some(reader), .. } = &node.kind {
+                if let ir::Kind::Declared(index) = tables.nodes[*reader].kind {
+                    let declaration = &tables.declarations[index];
+                    if Some(declaration.namespace) == tables.prelude_namespace && !self.compatible_declaration(declarations, &interface, declaration)? {
+                        return Err(super::PrepareError::InvalidSource { site: node.span });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn install(&self, machine: &mut crate::vm::Machine, program: &crate::mir::Program, declarations: &crate::decl::Declarations, files: &[(String, crate::ast::Module)]) -> Result<(), super::PrepareError> {
+        let natives = if let Some(natives) = self.natives.get() { Rc::clone(natives) } else {
+            let interface = self.original(declarations, files)?;
+            let tables = program.tables.borrow();
+            self.meter.edges(tables.declarations.len()).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+            let mut selected = Vec::new();
+            for (index, declaration) in tables.declarations.iter().enumerate() {
+                self.meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+                if Some(declaration.namespace) == tables.prelude_namespace && crate::vm::Natives::known(&declaration.label) && self.compatible_declaration(declarations, &interface, declaration)? { selected.push(index); }
+            }
+            let natives = crate::vm::admission::checked_natives(&tables, &selected, Rc::clone(&self.meter)).map_err(|error| match error {
+                crate::vm::admission::CheckedNativeError::Work(_) => super::PrepareError::LimitExceeded { bound: self.meter.exhausted().unwrap_or(RunBound::Work) },
+                crate::vm::admission::CheckedNativeError::InvalidReference(_) | crate::vm::admission::CheckedNativeError::Unknown(_) => super::PrepareError::InvalidSource { site: crate::token::Span::default() },
+            })?;
+            let _ = self.natives.set(Rc::clone(&natives));
+            natives
+        };
+        let prelude = self.prelude(&program.tables.borrow())?;
+        crate::vm::admission::install_meter(machine, Rc::clone(&self.meter));
+        crate::vm::admission::install_natives(machine, program, natives);
+        crate::vm::admission::install_prelude(machine, program, prelude);
+        Ok(())
+    }
+    pub(crate) fn meter(&self) -> &RunMeter { &self.meter }
+    pub(crate) fn is_failed(&self) -> bool { self.error.borrow().is_some() }
+    pub(crate) fn failed(&self, error: super::PrepareError) { self.remember(error); }
+}
+
+#[cfg(test)]
+mod compile_policy_tests {
+    use super::*;
+    use crate::admission::{Limits, ProducerLimits};
+
+    fn session(prelude: &str) -> CheckedSession {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.prelude = crate::decl::Namespace::parse("prelude", prelude).unwrap();
+        CheckedSession::new(declarations, check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap()
+    }
+    fn report(session: &mut CheckedSession, source: &str) -> Result<CheckedReport, super::super::PrepareError> {
+        let Outcome::Done(report) = session.line(source) else { panic!("unexpected source request") };
+        report
+    }
+    #[test]
+    fn compile_demand_uses_checked_native_cache_with_unused_extras() {
+        let prelude = alloc::format!("{}\npub mystery: Integer -> Integer\n", crate::decl::prelude_source());
+        let mut checked = session(&prelude);
+        let valid = report(&mut checked, "Compile (1 + 2)").unwrap();
+        assert!(valid.diagnostics().is_empty(), "{:?}", valid.diagnostics());
+        assert!(valid.executable().is_some());
+        let old = valid.accepted().unwrap().clone();
+        let missing = report(&mut checked, "Compile (mystery 2)").unwrap();
+        assert!(!missing.diagnostics().is_empty());
+        assert!(missing.executable().is_none());
+        assert!(checked.withdraw(&old).unwrap().is_some());
+    }
+    #[test]
+    fn reached_changed_intrinsic_is_refused_without_publication() {
+        let prelude = crate::decl::prelude_source().replacen("add: Self -> (self: Self) -> Self,", "add: Self -> (other: Self) -> Self,", 1);
+        let mut checked = session(&prelude);
+        let result = report(&mut checked, "Compile (1 + 2)");
+        assert!(match result { Err(_) => true, Ok(report) => report.executable().is_none() && !report.diagnostics().is_empty() });
+        assert!(checked.owner.published.borrow().latest.is_none());
     }
 }

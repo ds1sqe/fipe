@@ -33,6 +33,32 @@ pub(crate) fn copy_predicate(
         .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
+pub(crate) use super::natives::CheckedNativeError;
+pub(crate) fn checked_natives(
+    tables: &ir::Tables,
+    selected: &[usize],
+    meter: Rc<RunMeter>,
+) -> Result<Rc<super::Natives>, CheckedNativeError> {
+    super::Natives::checked(tables, selected, &super::resource::Work::bounded(meter)).map(Rc::new)
+}
+pub(crate) fn install_natives(machine: &mut super::Machine, program: &crate::mir::Program, natives: Rc<super::Natives>) {
+    machine.natives = Some((program.tables.borrow().declarations.len(), natives));
+}
+
+pub(crate) fn checked_prelude(tables: &ir::Tables, meter: &RunMeter) -> Result<Rc<crate::value::Prelude>, RunBound> {
+    let work = u64::try_from(tables.meanings.len()).ok().and_then(|n| n.checked_mul(16)).ok_or(RunBound::Work)?;
+    meter.work(work)?;
+    meter.nodes(1)?;
+    Ok(Rc::new(crate::value::Prelude::new(tables)))
+}
+pub(crate) fn prelude_indices(prelude: &crate::value::Prelude) -> [Option<usize>; 16] {
+    let crate::value::Prelude { bool, ordering, maybe, result, either, parse_error, utf8_error, count, form, integer, f32, f64, string, vec, deque, limit_error } = prelude;
+    [*bool, *ordering, *maybe, *result, *either, *parse_error, *utf8_error, *count, *form, *integer, *f32, *f64, *string, *vec, *deque, *limit_error]
+}
+pub(crate) fn install_prelude(machine: &mut super::Machine, program: &crate::mir::Program, prelude: Rc<crate::value::Prelude>) {
+    machine.prelude = Some((program.tables.borrow().meanings.len(), prelude));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,3 +135,5 @@ mod dag_tests {
         }
     }
 }
+
+pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) { machine.admission_meter = Some(meter); }
