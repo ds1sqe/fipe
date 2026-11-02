@@ -272,6 +272,7 @@ struct Debt {
     scope: Option<u64>,
 }
 struct State {
+    data: Rc<RefCell<crate::data::Registry>>,
     domain: ResourceDomain,
     context: Option<ResourceDomain>,
     generation: u64,
@@ -916,6 +917,7 @@ impl Default for Host {
     fn default() -> Self {
         Self {
             state: Rc::new(RefCell::new(State {
+                data: Rc::new(RefCell::new(crate::data::Registry::default())),
                 domain: ResourceDomain::new(),
                 context: None,
                 generation: 1,
@@ -941,6 +943,26 @@ impl Default for Host {
     }
 }
 impl Host {
+    pub fn register_data(&mut self, name: &str, attachment: crate::data::Attachment) -> Result<(), crate::data::DataError> {
+        let registry=self.state.borrow().data.clone();
+        let result=registry.borrow_mut().register(name,attachment,false);
+        result
+    }
+    pub fn replace_data(&mut self, name: &str, attachment: crate::data::Attachment) -> Result<(), crate::data::DataError> {
+        let registry=self.state.borrow().data.clone();
+        let result=registry.borrow_mut().register(name,attachment,true);
+        result
+    }
+    pub fn data_schema(&self, value: &Value) -> Result<crate::data::SchemaObservation, crate::data::DataError> {
+        let registry=self.state.borrow().data.clone();
+        let operation=registry.borrow().observation(value)?;
+        operation.observe()
+    }
+    pub fn data_status(&self, name: &str) -> Result<crate::data::DataStatus, crate::data::DataError> {
+        let registry=self.state.borrow().data.clone();
+        let provider=registry.borrow().status_access(name)?;
+        provider.status()
+    }
     pub fn with_limits(global: Limits) -> Result<Self, Refusal> {
         if global.stops == 0
             || global.attempts == 0
@@ -1193,6 +1215,7 @@ impl Drop for Host {
     fn drop(&mut self) {
         let mut state = self.state.borrow_mut();
         state.alive = false;
+        state.data.borrow_mut().clear();
         let _ = state.invalidate();
     }
 }
@@ -1247,8 +1270,9 @@ impl Default for Context {
     fn default() -> Self {
         let mut declarations = Declarations::new();
         declarations.module("app.work", API).unwrap();
+        declarations.module("app.data", crate::data::API).unwrap();
         let mut session = Session::new(declarations);
-        let Outcome::Done(report) = session.line("use app.work") else {
+        let Outcome::Done(report) = session.line("use app.work\nuse app.data") else {
             unreachable!()
         };
         assert!(report.diagnostics.is_empty());
@@ -1396,6 +1420,7 @@ impl Context {
                 return Err(Refusal::Context);
             }
         }
+        host.state.borrow().data.borrow().preflight_reset().map_err(|_| Refusal::Exhausted)?;
         let fresh = Self::default();
         for execution in &self.shared.borrow().executions {
             if let Some(execution) = execution.upgrade() {
@@ -1407,6 +1432,7 @@ impl Context {
         }
         let abandoned = {
             let mut state = host.state.borrow_mut();
+            state.data.borrow_mut().reset();
             let abandoned = state.invalidate();
             state.generation = generation;
             state.next = 0;
@@ -1512,6 +1538,11 @@ impl Running {
                     return Route::Reply(Err(Refusal::Exhausted));
                 };
                 self.request = request;
+                if route.0 == "app.data" {
+                    let registry=host.state.borrow().data.clone();
+                    let operation=registry.borrow_mut().prepare(&route.1,&arguments,self.machine.pending_resource_type().ok(),self.site());
+                    return Route::Encoded(operation.and_then(crate::data::Operation::run).map_err(|e|format!("{e:?}")));
+                }
                 if route.0 != "app.work" {
                     Err(Refusal::Profile)
                 } else {

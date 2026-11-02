@@ -852,3 +852,7 @@ mod tests {
 pub mod work;
 
 pub mod buffer;
+
+/// Fixed typed record and revision-bound views.
+#[cfg(unix)]
+pub mod data;
