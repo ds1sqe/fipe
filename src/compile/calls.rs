@@ -31,6 +31,18 @@ pub(super) enum Target {
     /// A conversion adapter, by its node.
     Convert(usize),
 }
+impl Drop for Target {
+    fn drop(&mut self) {
+        match self {
+            Self::Static(callee, meanings, _) => {
+                super::admission::drain_callee(callee);
+                drop(crate::value::resource::Forest(core::mem::take(meanings)));
+            }
+            Self::Dispatch { receiver: ir::Receiver::Meaning(ty), .. } => crate::value::resource::Forest::drain(ty),
+            Self::Construct { .. } | Self::Dispatch { .. } | Self::Value(_) | Self::Convert(_) => (),
+        }
+    }
+}
 
 /// What a call hands its callee: the spots in order, the receiver's
 /// operand for a value dispatch, and the overload argument's type.
@@ -143,14 +155,12 @@ impl Builder<'_, '_> {
                 }
                 ir::Kind::Dispatch { receiver, member } => {
                     self.count(node)?;
-                    Target::Dispatch {
-                        member: *member,
-                        receiver: receiver.clone(),
-                        signature: crate::value::resource::Forest(alloc::vec![
-                            self.lowering
-                                .copied_type(&tables.nodes[node].ty)?
-                        ]),
-                    }
+                    let signature = self.lowering.copied_forest(&tables.nodes[node].ty)?;
+                    let receiver = match receiver {
+                        ir::Receiver::Value(value) => ir::Receiver::Value(*value),
+                        ir::Receiver::Meaning(ty) => ir::Receiver::Meaning(self.lowering.copied_type(ty)?),
+                    };
+                    Target::Dispatch { member: *member, receiver, signature }
                 }
                 ir::Kind::Convert { .. } => {
                     self.count(node)?;
@@ -205,23 +215,23 @@ impl Builder<'_, '_> {
     /// or the conversion.
     pub(super) fn apply(
         &mut self,
-        target: Target,
+        mut target: Target,
         mut arguments: Arguments,
         dest: usize,
         node: usize,
     ) -> super::Lowered<Operand> {
         Ok({
-            let (callee, meanings, source) = match target {
+            let (callee, meanings, source) = match &mut target {
                 Target::Static(callee, meanings, source) => {
-                    (callee, meanings, source)
+                    (core::mem::replace(callee, Callee::Body(0)), core::mem::take(meanings), *source)
                 }
                 Target::Construct {
                     meaning,
                     constructor,
                     fields,
                 } => {
-                    let count = self.tables().meanings[meaning].constructors
-                        [constructor]
+                    let count = self.tables().meanings[*meaning].constructors
+                        [*constructor]
                         .fields
                         .len();
                     let mut placed: Vec<Option<Operand>> =
@@ -234,8 +244,8 @@ impl Builder<'_, '_> {
                         .map(|field| field.expect("every field has a spot"))
                         .collect();
                     let rvalue = Rvalue::Construct {
-                        meaning,
-                        constructor,
+                        meaning: *meaning,
+                        constructor: *constructor,
                         fields,
                     };
                     self.assign(dest, rvalue, node)?;
@@ -247,9 +257,9 @@ impl Builder<'_, '_> {
                     signature,
                 } => {
                     let resolved = self.dispatched(
-                        member,
-                        &by,
-                        signature,
+                        *member,
+                        by,
+                        core::mem::take(signature),
                         &mut arguments,
                         dest,
                         node,
@@ -260,28 +270,29 @@ impl Builder<'_, '_> {
                     (resolved.0, resolved.1, None)
                 }
                 Target::Value(operand) => {
-                    (Callee::Value(operand), Vec::new(), None)
+                    (Callee::Value(*operand), Vec::new(), None)
                 }
                 Target::Convert(conversion) => {
                     let [value] = arguments.args.as_slice() else {
                         unreachable!("a conversion takes one value")
                     };
-                    return Ok(self.convert(conversion, *value, dest)?);
+                    return Ok(self.convert(*conversion, *value, dest)?);
                 }
             };
-            self.record_actual_call(&callee, &arguments.args, source)?;
-            self.record_contract_call(node, &callee)?;
-            let target = self.open(node)?;
-            self.terminate(
-                Terminator::Call {
-                    callee,
-                    args: arguments.args,
-                    meanings,
-                    dest,
-                    target,
-                },
-                node,
-            )?;
+            let mut call = Terminator::Call { callee, args: arguments.args, meanings, dest, target: 0 };
+            let prepared = (|| {
+                let Terminator::Call { callee, args, .. } = &call else { unreachable!() };
+                self.record_actual_call(callee, args, source)?;
+                self.record_contract_call(node, callee)?;
+                self.open(node)
+            })();
+            let target = match prepared {
+                Ok(target) => target,
+                Err(bound) => { super::admission::drain_terminator(&mut call); return Err(bound); }
+            };
+            let Terminator::Call { target: block, .. } = &mut call else { unreachable!() };
+            *block = target;
+            self.terminate(call, node)?;
             self.switch_to(target);
             Operand::Local(dest)
         })

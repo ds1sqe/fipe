@@ -1585,22 +1585,7 @@ pub(super) fn concrete(ty: &Type, work: &Work) -> Result<bool, Reason> {
     Ok(true)
 }
 
-/// A runtime selection owns guarded copied bindings until invocation takes them.
-pub(super) struct Selection(pub(super) crate::compile::dispatch::Selected);
-impl core::ops::Deref for Selection {
-    type Target = crate::compile::dispatch::Selected;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-impl Drop for Selection {
-    fn drop(&mut self) {
-        let mut forest = Forest::default();
-        for (_, ty) in self.0.bindings.drain(..) {
-            forest.0.push(ty);
-        }
-    }
-}
+pub(super) use crate::compile::dispatch::Selected as Selection;
 
 fn matches<'a>(
     pattern: &Type,
@@ -1735,15 +1720,14 @@ pub(super) fn select(
                 continue;
             }
         }
-        let mut selected = Selection(crate::compile::dispatch::Selected {
+        let mut selected = Selection {
             row: index,
             bindings: Vec::new(),
-        });
+        };
         for (parameter, ty) in bindings {
             let mut copied = materialize(ty, &[], &[], tables, work, &mut Ok)?;
             work.edges(1)?;
             selected
-                .0
                 .bindings
                 .push((parameter, copied.0.pop().expect("binding")));
         }

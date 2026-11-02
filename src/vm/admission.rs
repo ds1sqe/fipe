@@ -6,6 +6,11 @@ use crate::{
 };
 use alloc::rc::Rc;
 
+pub(crate) fn types_equal(a: &Type, b: &Type, meter: &Rc<RunMeter>) -> Result<bool, RunBound> {
+    super::resource::equal_current(a, b, &super::resource::Work::bounded(Rc::clone(meter)))
+        .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
+}
+
 /// Preserve raw session slots while copying syntax; semantic substitution belongs
 /// to the event's immutable catalog, not to a producer snapshot copy.
 pub(crate) fn copy_type(

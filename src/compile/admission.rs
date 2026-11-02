@@ -4,6 +4,13 @@ use crate::admission::{RunBound, RunMeter};
 use crate::{ir, mir, value::resource::Forest};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
+pub(super) fn charge(meter: Option<&Rc<RunMeter>>, nodes: usize, edges: usize, work: u64) -> Result<(), RunBound> {
+    if let Some(meter) = meter {
+        meter.reserve(crate::admission::Charges { nodes, edges, work, members: 0 })?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum CaptureSource {
     Slot(usize),
@@ -610,24 +617,21 @@ pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
         mir::Terminator::Call {
             callee, meanings, ..
         } => {
-            match callee {
-                mir::Callee::Derived { ty, .. }
-                | mir::Callee::Dispatch {
-                    witness: mir::Witness::Meaning(ty),
-                    ..
-                } => Forest::drain(ty),
-                mir::Callee::Body(_)
-                | mir::Callee::Native(_)
-                | mir::Callee::Host(_)
-                | mir::Callee::Value(_)
-                | mir::Callee::Dispatch { .. } => {}
-            }
+            drain_callee(callee);
             drop(Forest(core::mem::take(meanings)));
         }
         mir::Terminator::Goto(_)
         | mir::Terminator::Switch { .. }
         | mir::Terminator::Return
         | mir::Terminator::Unreachable => {}
+    }
+}
+pub(super) fn drain_callee(callee: &mut mir::Callee) {
+    match callee {
+        mir::Callee::Derived { ty, .. }
+        | mir::Callee::Dispatch { witness: mir::Witness::Meaning(ty), .. } => Forest::drain(ty),
+        mir::Callee::Body(_) | mir::Callee::Native(_) | mir::Callee::Host(_)
+        | mir::Callee::Value(_) | mir::Callee::Dispatch { .. } => (),
     }
 }
 pub(super) fn drain_records(records: &mut [crate::admission::BodyRecord]) {
@@ -808,5 +812,97 @@ mod prepared_constant_tests {
         });
         assert!(result.unwrap().is_none());
         assert!(meter.charges().work > 0);
+    }
+}
+
+#[cfg(test)]
+mod selector_quota_tests {
+    extern crate std;
+    use super::*;
+    use crate::admission::RunLimits;
+    use alloc::vec;
+
+    #[test]
+    fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub type resource R<A, B>\npub left: R<Integer, String>\npub other: R<Integer, Integer>\nimpl R<a, b>: Eq { eq: Self -> (self: Self) -> Bool }").unwrap();
+        let module = crate::parse::parse(crate::lex::lex("use host\n(host.left == host.left, host.other == host.other)")).unwrap();
+        let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
+        let tables = unit.tables();
+        let member = tables.dispatch.iter().position(|member| member.label == "eq").unwrap();
+        let receiver = &tables.declarations.iter().find(|entry| entry.label == "left").unwrap().ty;
+        let other = &tables.declarations.iter().find(|entry| entry.label == "other").unwrap().ty;
+        let expected = super::super::dispatch::select(&tables, member, receiver, Some(receiver)).unwrap();
+        let row = &tables.dispatch[member].rows[expected.row];
+        let ir::Type::Meaning { arguments: pattern, .. } = &row.receiver else { panic!("original R receiver") };
+        let ir::Type::Meaning { arguments: actual, .. } = receiver else { panic!("actual R receiver") };
+        assert_eq!(expected.bindings.len(), 2);
+        for (index, (parameter, ty)) in expected.bindings.iter().enumerate() {
+            assert!(matches!(pattern[index], ir::Type::Parameter(id) if id == *parameter));
+            assert_eq!(ty, &actual[index]);
+        }
+        let before = (tables.resource_cache.len(), tables.host_rows.len(), tables.dispatch[member].rows.len());
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let selected = super::super::dispatch::select_with_meter(&tables, member, receiver, Some(receiver), Some(&meter)).unwrap().unwrap();
+        assert_eq!(selected, expected);
+        let charges = meter.charges();
+        let exact = RunLimits { nodes: charges.nodes, edges: charges.edges, members: charges.members, work: charges.work };
+        assert_eq!(super::super::dispatch::select_with_meter(&tables, member, receiver, Some(receiver), Some(&Rc::new(RunMeter::new(exact)))).unwrap().unwrap(), expected);
+        for (limits, bound) in [
+            (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
+            (RunLimits { nodes: exact.nodes - 1, ..exact }, RunBound::Nodes),
+            (RunLimits { edges: 0, ..exact }, RunBound::Edges),
+            (RunLimits { edges: exact.edges - 1, ..exact }, RunBound::Edges),
+            (RunLimits { work: 0, ..exact }, RunBound::Work),
+            (RunLimits { work: exact.work - 1, ..exact }, RunBound::Work),
+        ] {
+            assert!(matches!(super::super::dispatch::select_with_meter(&tables, member, receiver, Some(receiver), Some(&Rc::new(RunMeter::new(limits)))), Err(actual) if actual == bound));
+            assert_eq!((tables.resource_cache.len(), tables.host_rows.len(), tables.dispatch[member].rows.len()), before);
+        }
+        assert!(super::super::dispatch::select_with_meter(&tables, member, receiver, Some(other), Some(&Rc::new(RunMeter::new(RunLimits::default())))).unwrap().is_none());
+        assert_eq!(super::super::dispatch::select_with_meter(&tables, member, receiver, Some(receiver), Some(&Rc::new(RunMeter::new(RunLimits::default())))).unwrap().unwrap(), expected);
+    }
+
+    #[test]
+    fn signature_result_refusal_keeps_already_copied_parameter_owned() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub f: (Integer * String) -> (Integer * String)").unwrap();
+        let module = crate::parse::parse(crate::lex::lex("host.f")).unwrap();
+        let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
+        let tables = unit.tables();
+        let signature = &tables.declarations.iter().find(|entry| entry.label == "f").unwrap().ty;
+        let ir::Type::Function { parameter, .. } = signature else { panic!("actual callable") };
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let stored = super::super::stored(&tables, false, Some(&meter)).unwrap();
+        let lowering = Lowering::new(&tables, stored, Some(Rc::clone(&meter))).unwrap();
+        drop(Forest(vec![lowering.copied_type(parameter).unwrap()]));
+        let prefix = meter.charges().nodes;
+        let meter = Rc::new(RunMeter::new(RunLimits { nodes: prefix, ..RunLimits::default() }));
+        let stored = super::super::stored(&tables, false, Some(&meter)).unwrap();
+        let lowering = Lowering::new(&tables, stored, Some(Rc::clone(&meter))).unwrap();
+        assert!(matches!(lowering.signature(signature, 1), Err(RunBound::Nodes)));
+        assert_eq!(meter.charges().nodes, prefix, "entire original parameter copied before result refusal");
+    }
+
+    #[test]
+    fn failed_partial_rows_and_replaced_candidates_drop_deep_bindings_iteratively() {
+        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
+            // Selector cleanup stress only; these synthetic rows are never published/run.
+            let mut ty = ir::Type::Unit;
+            for _ in 0..20_000 { ty = ir::Type::Not(Box::new(ty)); }
+            let ty = Forest(vec![ty]);
+            let mut tables = ir::Tables::default();
+            let row = |parameter, argument, target| ir::DispatchRow { input_contract: None, ty: ir::Type::Unit, declared_arity: Some(2), receiver: ir::Type::Parameter(parameter), receiver_spot: Some(1), argument: Some(argument), target };
+            tables.dispatch.push(ir::Dispatch { label: "cleanup-only".into(), rows: vec![
+                row(0, ir::Type::Unit, ir::Implementation::Declared(0)),
+                row(1, ir::Type::Number(0_u64.into()), ir::Implementation::Declared(1)),
+                row(2, ir::Type::Number(0_u64.into()), ir::Implementation::Field(0)),
+            ] });
+            let selected = super::super::dispatch::select_with_meter(&tables, 0, &ty.0[0], Some(&ir::Type::Number(0_u64.into())), Some(&Rc::new(RunMeter::new(RunLimits::default())))).unwrap().unwrap();
+            assert_eq!(selected.row, 2, "original field precedence");
+            assert_eq!(selected.bindings[0].0, 2);
+            drop(selected);
+            assert!(matches!(super::super::dispatch::select_with_meter(&tables, 0, &ty.0[0], Some(&ir::Type::Number(0_u64.into())), Some(&Rc::new(RunMeter::new(RunLimits { nodes: 30_000, ..RunLimits::default() })))), Err(RunBound::Nodes)));
+        }).unwrap().join().unwrap();
     }
 }

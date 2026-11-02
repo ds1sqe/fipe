@@ -176,6 +176,29 @@ pub enum Operation {
         row: usize,
     },
 }
+impl Operation {
+    pub(crate) fn same(&self, other: &Self, meter: Option<&Rc<RunMeter>>) -> Result<bool, RunBound> {
+        let Some(meter) = meter else { return Ok(self == other) };
+        meter.work(1)?;
+        Ok(match (self, other) {
+            (Self::Source { node: a }, Self::Source { node: b }) => a == b,
+            (Self::Call { block: a }, Self::Call { block: b }) => a == b,
+            (Self::DynamicRow { dispatch: a, row: b, block: c }, Self::DynamicRow { dispatch: x, row: y, block: z })
+            | (Self::WalkedRow { dispatch: a, row: b, block: c }, Self::WalkedRow { dispatch: x, row: y, block: z }) => (a, b, c) == (x, y, z),
+            (Self::ReceiverAdapter { dispatch: a, row: b }, Self::ReceiverAdapter { dispatch: x, row: y }) => (a, b) == (x, y),
+            (Self::SelectedRow { block: a, dispatch: b, row: c, receiver: t, bindings: v }, Self::SelectedRow { block: x, dispatch: y, row: z, receiver: u, bindings: w }) => {
+                if (a, b, c) != (x, y, z) || v.len() != w.len() { return Ok(false); }
+                if !crate::vm::admission::types_equal(t, u, meter)? { return Ok(false); }
+                meter.work(u64::try_from(v.len()).map_err(|_| RunBound::Work)?)?;
+                for ((a, t), (b, u)) in v.iter().zip(w) {
+                    if a != b || !crate::vm::admission::types_equal(t, u, meter)? { return Ok(false); }
+                }
+                true
+            }
+            _ => false,
+        })
+    }
+}
 
 /// A use and its operation context within one compiled body.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -153,14 +153,12 @@ pub(super) fn select_for(
                 work.nodes(1)?;
                 work.pay(1)
             },
-        )
-        .map(|selected| selected.map(Selection));
+        );
     }
     Ok(head
         .and_then(|head| {
             crate::compile::dispatch::select_by_head(tables, member, head)
-        })
-        .map(Selection))
+        }))
 }
 
 pub(super) fn by_tag(

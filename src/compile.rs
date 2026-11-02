@@ -610,15 +610,7 @@ impl Lowering<'_> {
     }
 
     fn charge(&self, nodes: usize, edges: usize, work: u64) -> Lowered<()> {
-        if let Some(meter) = &self.admission_meter {
-            meter.reserve(crate::admission::Charges {
-                nodes,
-                edges,
-                work,
-                members: 0,
-            })?;
-        }
-        Ok(())
+        admission::charge(self.admission_meter.as_ref(), nodes, edges, work)
     }
     fn copied_type(&self, ty: &ir::Type) -> Lowered<ir::Type> {
         match &self.admission_meter {
@@ -863,7 +855,8 @@ impl Lowering<'_> {
                 parameters.0.push(self.copied_type(parameter)?);
                 ty = result;
             }
-            (core::mem::take(&mut parameters.0), self.copied_type(ty)?)
+            let result = self.copied_type(ty)?;
+            (core::mem::take(&mut parameters.0), result)
         })
     }
 

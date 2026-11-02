@@ -228,60 +228,50 @@ impl<'l, 'a> Builder<'l, 'a> {
         &mut self,
         node: usize,
         target: &ir::Implementation,
-        operation: crate::admission::Operation,
+        mut operation: crate::admission::Operation,
     ) -> super::Lowered<()> {
-        Ok({
-            let matching = |known: &ir::Implementation| match (known, target) {
-                (
-                    ir::Implementation::Declared(a),
-                    ir::Implementation::Declared(b),
-                ) => a == b,
-                (
-                    ir::Implementation::Definition { index: a, .. },
-                    ir::Implementation::Definition { index: b, .. },
-                ) => a == b,
-                _ => false,
-            };
-            let references: Vec<_> = self
-                .tables()
-                .host_uses
-                .iter()
-                .enumerate()
-                .filter(|(_, usage)| usage.node == node)
-                .filter(|(_, usage)| {
-                    let member = &usage.usage.source.member;
-                    let origin =
-                        if member.origin == crate::resolve::Origin::This {
-                            &usage.origin
-                        } else {
-                            &member.origin
-                        };
-                    self.tables().host_targets.iter().any(|selected| {
-                        &selected.origin == origin
-                            && selected.site == member.declaration
-                            && matching(&selected.target)
-                    })
-                })
-                .map(|(index, _)| crate::admission::BodyRecord {
-                    reference: crate::admission::BodyUse::Node(index),
-                    operation: operation.clone(),
-                })
-                .collect();
-            self.record_contracts(references)?;
-        })
+        let result = (|| {
+            let tables = self.lowering.tables;
+            for (index, usage) in tables.host_uses.iter().enumerate() {
+                self.lowering.charge(0, 0, 1)?;
+                if usage.node != node { continue; }
+                let member = &usage.usage.source.member;
+                let origin = if member.origin == crate::resolve::Origin::This { &usage.origin } else { &member.origin };
+                let mut matched = false;
+                for selected in &tables.host_targets {
+                    let size = |origin: &crate::resolve::Origin| match origin {
+                        crate::resolve::Origin::Host(name) | crate::resolve::Origin::File(name) => name.len(),
+                        _ => 0,
+                    };
+                    self.lowering.charge(0, 0, u64::try_from(size(&selected.origin).max(size(origin))).map_err(|_| crate::admission::RunBound::Work)?.checked_add(1).ok_or(crate::admission::RunBound::Work)?)?;
+                    if &selected.origin != origin || selected.site != member.declaration { continue; }
+                    matched = match (&selected.target, target) {
+                        (ir::Implementation::Declared(a), ir::Implementation::Declared(b)) => a == b,
+                        (ir::Implementation::Definition { index: a, .. }, ir::Implementation::Definition { index: b, .. }) => a == b,
+                        _ => false,
+                    };
+                    if matched { break; }
+                }
+                if matched { self.record_contract(crate::admission::BodyUse::Node(index), &operation)?; }
+            }
+            Ok(())
+        })();
+        crate::admission::producer::drain_operation(&mut operation);
+        result
     }
 
-    fn record_contracts(
-        &mut self,
-        references: Vec<crate::admission::BodyRecord>,
-    ) -> super::Lowered<()> {
-        Ok({
-            for reference in references {
-                if !self.host_uses.contains(&reference) {
-                    self.host_uses.push(reference);
-                }
-            }
-        })
+    fn record_contract(&mut self, reference: crate::admission::BodyUse, operation: &crate::admission::Operation) -> super::Lowered<()> {
+        for known in &self.host_uses {
+            self.lowering.charge(0, 0, 1)?;
+            if known.reference == reference && known.operation.same(operation, self.lowering.admission_meter.as_ref())? { return Ok(()); }
+        }
+        self.lowering.charge(1, 1, 1)?;
+        let operation = match &self.lowering.admission_meter {
+            Some(meter) => crate::admission::producer::Copier { meter: alloc::rc::Rc::clone(meter) }.operation(operation)?,
+            None => operation.clone(),
+        };
+        self.host_uses.push(crate::admission::BodyRecord { reference, operation });
+        Ok(())
     }
 
     pub(super) fn record_contract_call(
@@ -299,26 +289,11 @@ impl<'l, 'a> Builder<'l, 'a> {
                     },
                 )?,
                 mir::Callee::Body(body) => {
-                    let definitions: Vec<_> = self
-                        .lowering
-                        .definitions
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, found)| {
-                            (*found == Some(*body)).then_some(index)
-                        })
-                        .collect();
-                    for index in definitions {
-                        self.record_contract_target(
-                            node,
-                            &ir::Implementation::Definition {
-                                index,
-                                meanings: Vec::new(),
-                            },
-                            crate::admission::Operation::Call {
-                                block: self.current,
-                            },
-                        )?;
+                    for index in 0..self.lowering.definitions.len() {
+                        self.lowering.charge(0, 0, 1)?;
+                        if self.lowering.definitions[index] == Some(*body) {
+                            self.record_contract_target(node, &ir::Implementation::Definition { index, meanings: Vec::new() }, crate::admission::Operation::Call { block: self.current })?;
+                        }
                     }
                 }
                 mir::Callee::Native(index) => {
@@ -337,79 +312,45 @@ impl<'l, 'a> Builder<'l, 'a> {
                     self.record_walked_contracts(&[member])?;
                 }
                 mir::Callee::Dispatch { member, .. } => {
-                    let rows: Vec<_> = self
-                        .tables()
-                        .host_rows
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, usage)| usage.dispatch == *member)
-                        .map(|(index, usage)| crate::admission::BodyRecord {
-                            reference: crate::admission::BodyUse::Row(index),
-                            operation:
-                                crate::admission::Operation::DynamicRow {
-                                    dispatch: usage.dispatch,
-                                    row: usage.row,
-                                    block: self.current,
-                                },
-                        })
-                        .collect();
-                    self.record_contracts(rows)?;
+                    let tables = self.lowering.tables;
+                    for (index, usage) in tables.host_rows.iter().enumerate() {
+                        self.lowering.charge(0, 0, 1)?;
+                        if usage.dispatch == *member {
+                            self.record_contract(crate::admission::BodyUse::Row(index), &crate::admission::Operation::DynamicRow { dispatch: usage.dispatch, row: usage.row, block: self.current })?;
+                        }
+                    }
                 }
                 _ => (),
             }
         })
     }
 
-    fn record_walked_contracts(
-        &mut self,
-        labels: &[&str],
-    ) -> super::Lowered<()> {
-        Ok({
-            let references: Vec<_> = self
-                .tables()
-                .host_rows
-                .iter()
-                .enumerate()
-                .filter(|(_, usage)| {
-                    labels.contains(
-                        &self.tables().dispatch[usage.dispatch].label.as_str(),
-                    )
-                })
-                .map(|(index, usage)| crate::admission::BodyRecord {
-                    reference: crate::admission::BodyUse::Row(index),
-                    operation: crate::admission::Operation::WalkedRow {
-                        dispatch: usage.dispatch,
-                        row: usage.row,
-                        block: self.current,
-                    },
-                })
-                .collect();
-            self.record_contracts(references)?;
-        })
+    fn record_walked_contracts(&mut self, labels: &[&str]) -> super::Lowered<()> {
+        let tables = self.lowering.tables;
+        for (index, usage) in tables.host_rows.iter().enumerate() {
+            let label = tables.dispatch[usage.dispatch].label.as_str();
+            let comparisons = label.len().checked_add(1).and_then(|n| n.checked_mul(labels.len())).ok_or(crate::admission::RunBound::Work)?;
+            self.lowering.charge(0, 0, u64::try_from(comparisons).map_err(|_| crate::admission::RunBound::Work)?.checked_add(1).ok_or(crate::admission::RunBound::Work)?)?;
+            if labels.contains(&label) {
+                self.record_contract(crate::admission::BodyUse::Row(index), &crate::admission::Operation::WalkedRow { dispatch: usage.dispatch, row: usage.row, block: self.current })?;
+            }
+        }
+        Ok(())
     }
 
-    pub(super) fn record_contract_row(
-        &mut self,
-        dispatch: usize,
-        row: usize,
-        operation: crate::admission::Operation,
-    ) -> super::Lowered<()> {
-        Ok({
-            let references: Vec<_> = self
-                .tables()
-                .host_rows
-                .iter()
-                .enumerate()
-                .filter(|(_, usage)| {
-                    usage.dispatch == dispatch && usage.row == row
-                })
-                .map(|(index, _)| crate::admission::BodyRecord {
-                    reference: crate::admission::BodyUse::Row(index),
-                    operation: operation.clone(),
-                })
-                .collect();
-            self.record_contracts(references)?;
-        })
+    pub(super) fn record_contract_row(&mut self, dispatch: usize, row: usize, mut operation: crate::admission::Operation) -> super::Lowered<()> {
+        let result = (|| {
+            let tables = self.lowering.tables;
+            for (index, usage) in tables.host_rows.iter().enumerate() {
+                self.lowering.charge(0, 0, 1)?;
+                if usage.dispatch == dispatch && usage.row == row {
+                    self.record_contract(crate::admission::BodyUse::Row(index), &operation)?;
+                }
+            }
+            Ok(())
+        })();
+        crate::admission::producer::drain_operation(&mut operation);
+        result
     }
 
     pub(super) fn emit(
