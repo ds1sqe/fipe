@@ -236,7 +236,7 @@ struct OperandUse {
     operand:crate::mir::Operand,
     fields:Vec<usize>,
 }
-#[derive(Clone,PartialEq,Eq)]
+#[derive(PartialEq,Eq)]
 enum ArgumentSource<'a> {
     Operand(OperandUse),
     Sources(Vec<ValueSource<'a>>),
@@ -1072,7 +1072,7 @@ mod tests {
         let plain=source(0);let guarded=source(1);let argument=source(2);
         let (Value::Function(plain_closure),Value::Function(guarded_closure),Value::Function(_))=(plain,guarded,argument) else {panic!("three genuine function arguments")};
         assert!(program.receiver_contexts[plain_closure.body].as_ref().is_none_or(|context|context.input_contract.is_none()));
-        assert!(program.receiver_contexts[guarded_closure.body].as_ref().is_some_and(|context|context.input_contract.is_some()));
+        assert!(program.receiver_contexts[guarded_closure.body].as_ref().is_some_and(|context|context.input_contract.is_some()),"guarded body={} binding={:?} filled={} captures={:?} guards={:?} adapters={:?}",guarded_closure.body,program.bodies[guarded_closure.body].binding,guarded_closure.filled.len(),guarded_closure.captures.iter().map(|value|if let Value::Function(closure)=value {Some((closure.body,program.bodies[closure.body].binding.as_ref().map(|binding|(binding.callee_capture,binding.open.len())),program.receiver_contexts[closure.body].as_ref().and_then(|context|context.input_contract)))}else{None}).collect::<Vec<_>>(),guarded_closure.guards.iter().map(|guard|(guard.entry,guard.spot)).collect::<Vec<_>>(),program.receiver_adapters.iter().map(|adapter|(adapter.body,program.receiver_contexts[adapter.body].as_ref().and_then(|context|context.input_contract))).collect::<Vec<_>>());
         let (block,statement,tuple)=program.bodies[body].blocks.iter().enumerate().find_map(|(block,current)|current.statements.iter().enumerate().find_map(|(statement,operation)|if let crate::mir::Statement::Assign(tuple,crate::mir::Rvalue::Admit {..})=operation {Some((block,statement,*tuple))}else{None})).unwrap();
         for (fields,part) in [(vec![0],0),(vec![1],1)] {
             let (sources,complete)=trace.sources(program,&references,OperandUse {context,block,before:statement+1,operand:crate::mir::Operand::Local(tuple),fields},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
@@ -1114,7 +1114,7 @@ mod tests {
     #[test]
     fn mixed_borrowed_and_constructed_containers_keep_both_callback_routes() {
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: Integer -> Integer\npub other: Integer -> Integer").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("forward = container flag => { value = if flag { container } else { Just (x => other x) }\nuse = v => v | { Just f => f 7, Nothing => 0 }\nuse value }\n(forward (Just (x => echo x)), 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("forward = container flag => { value = if flag { container } else { Just (x => other x) }\napply_value = v => v | { Just f => f 7, Nothing => 0 }\napply_value value }\n(forward (Just (x => echo x)), 7, \"s\")",declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
         let expected=ir::Type::Function {parameter:Box::new(ir::Type::Meaning {index:prelude.bool.unwrap(),arguments:Vec::new()}),result:Box::new(ir::Type::Meaning {index:integer,arguments:Vec::new()})};
         let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
