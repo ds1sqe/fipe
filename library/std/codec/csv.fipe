@@ -654,38 +654,13 @@ type Failure {
     reason:  Reason,
     offset: Natural
 }
-type State {
-    pos:       Natural,
-    work:      Natural,
-    nodes:     Natural,
-    max_depth: Natural,
-    max_nodes: Natural
+type State { pos: Natural, work: Natural }
+move: Natural -> State -> State = n s => State (s.pos + n) s.work
+spend: Natural -> State -> Result<State, Failure> = n s => {
+ if n > s.work { Err (Failure WorkLimit s.pos) }
+ else { Ok (State s.pos (s.work - n)) }
 }
-byte:
-    Natural ->                                 Vec<U8> ->                                 Integer =
-    i                                          bs =>
-    nth i bs
-        | { Just b =>
-            b, _ =>
-            -1 }
-one_byte:
-    U8 ->                                                                                  Vec<U8> =
-    b =>
-    [b]
-move:
-    Natural ->                                   State ->                                   State =
-    n                                            s =>
-    State (s.pos + n) s.work s.nodes s.max_depth s.max_nodes
-spend:
-    Natural ->                           State ->                           Result<State, Failure> =
-    n                                    s => {
-    if n > s.work {
-        Err (Failure WorkLimit s.pos)
-    }
-    else {
-        Ok (State s.pos (s.work - n) s.nodes s.max_depth s.max_nodes)
-    }
-}
+
 digit:
     Integer ->                                                                                Bool =
     b =>
@@ -702,67 +677,6 @@ nonzero:
     } else {
         False
     }
-white:
-    Integer ->                                                                                Bool =
-    b =>
-    if b == 32 {
-        True
-    } else if b == 9 {
-        True
-    } else if b == 10 {
-        True
-    } else {
-        b == 13
-    }
-hex:
-    Integer ->                                                                             Integer =
-    b => {
-    if digit b {
-        b - 48
-    }
-    else if b >= 65 {
-        if b <= 70 {
-            b - 55
-        } else if b >= 97 {
-            if b <= 102 {
-                b - 87
-            } else {
-                -1
-            }
-        } else {
-            -1
-        }
-    }
-    else {
-        -1
-    }
-}
-scalar_bytes:
-    Integer ->                                                                             Vec<U8> =
-    code => {
-    if code < 128 {
-        [code
-             | to<U8>]
-    }
-    else if code < 2048 {
-        [(192 + code / 64)
-             | to<U8>, (128 + code % 64)
-                              | to<U8>]
-    }
-    else if code < 65536 {
-        [(224 + code / 4096)
-             | to<U8>, (128 + (code / 64) % 64)
-                              | to<U8>, (128 + code % 64)
-                              | to<U8>]
-    }
-    else {
-        [(240 + code / 262144)
-             | to<U8>, (128 + (code / 4096) % 64)
-                              | to<U8>, (128 + (code / 64) % 64)
-                              | to<U8>, (128 + code % 64)
-                              | to<U8>]
-    }
-}
 number_scanner: Vec<U8> -> (State -> Result<State, Failure>) = bs => {
     byte_at:
         Natural ->                                                                         Integer =
@@ -861,7 +775,7 @@ number_work:
             Err WorkLimit
         }
         else {
-            s = State 0 (work - expansion) 0 1 1
+            s = State 0 (work - expansion)
             (number_scanner bs) s
                 | {
                 Ok s if s.pos == (len bs) =>

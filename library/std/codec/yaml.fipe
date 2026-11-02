@@ -59,17 +59,6 @@ type State {
     max_depth: Natural,
     max_nodes: Natural
 }
-byte:
-    Natural ->                                 Vec<U8> ->                                 Integer =
-    i                                          bs =>
-    nth i bs
-        | { Just b =>
-            b, _ =>
-            -1 }
-one_byte:
-    U8 ->                                                                                  Vec<U8> =
-    b =>
-    [b]
 move:
     Natural ->                                   State ->                                   State =
     n                                            s =>
@@ -98,14 +87,6 @@ digit:
     Integer ->                                                                                Bool =
     b =>
     if b >= 48 {
-        b <= 57
-    } else {
-        False
-    }
-nonzero:
-    Integer ->                                                                                Bool =
-    b =>
-    if b >= 49 {
         b <= 57
     } else {
         False

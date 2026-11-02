@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use fipe::{
     compile,
     decl::Declarations,
@@ -10,6 +11,7 @@ use fipe::{
 
 struct Harness {
     session: Session,
+    text_programs: BTreeMap<String, fipe::mir::Program>,
 }
 impl Harness {
     fn new() -> Self {
@@ -32,7 +34,7 @@ impl Harness {
                 other => panic!("checking must not call a Host: {other:?}"),
             }
         }
-        Self { session }
+        Self { session, text_programs: BTreeMap::new() }
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
         let body = body.replace("type Counter: Eq { label: String, count: Integer }", "");
@@ -85,14 +87,25 @@ impl Harness {
             ),
         );
     }
+    fn text_cases(&mut self, body: &str, cases: &[(&str, &str)]) {
+        if !self.text_programs.contains_key(body) {
+            let source = format!("case: String -> String = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"text fixture refused\" }}\no = csv.Options 44 csv.NoHeader csv.LF\np = csv.ParseLimits 65536 4096 16384 65536 10000000\ne = csv.EncodeLimits 65536 4096 16384 65536 10000000\n{body}\n}}\ncase");
+            let Outcome::Done(report) = self.session.query(&source) else { panic!("query requested effects"); };
+            assert!(report.diagnostics.is_empty(), "{body}: {:?}", report.diagnostics);
+            let program = compile::compile(&report.unit.unwrap());
+            self.text_programs.insert(body.into(), program);
+        }
+        let program = &self.text_programs[body];
+        for (input, expected) in cases {
+            let mut machine = Machine::new(Some(100_000_000));
+            match machine.run_with_input(program, Value::text(input)).unwrap() {
+                Outcome::Done(Ok(Value::Text(text))) => assert_eq!(text.as_str(), *expected, "input {input:?}"),
+                other => panic!("input {input:?}: expected pure text result, got {other:?}"),
+            }
+        }
+    }
     fn encoded(&mut self, input: &str, expected: &str) {
-        self.yes(
-            input,
-            &format!(
-                "doc = must (csv.parse o p input)\n(csv.stringify o e doc) == (Ok {})",
-                fipe::value::text::quoted(expected)
-            ),
-        );
+        self.text_cases("doc = must (csv.parse o p input)\nmust (csv.stringify o e doc)", &[(input, expected)]);
     }
 }
 

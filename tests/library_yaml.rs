@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use fipe::{
     compile,
     decl::Declarations,
@@ -10,6 +11,7 @@ use fipe::{
 
 struct Harness {
     session: Session,
+    text_programs: BTreeMap<String, fipe::mir::Program>,
 }
 impl Harness {
     fn new() -> Self {
@@ -32,7 +34,7 @@ impl Harness {
                 other => panic!("checking must not call a Host: {other:?}"),
             }
         }
-        Self { session }
+        Self { session, text_programs: BTreeMap::new() }
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
         let body = body.replace("type Counter: Eq { label: String, count: Integer }", "");
@@ -85,14 +87,25 @@ impl Harness {
             ),
         );
     }
+    fn text_cases(&mut self, body: &str, cases: &[(&str, &str)]) {
+        if !self.text_programs.contains_key(body) {
+            let source = format!("case: String -> String = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"text fixture refused\" }}\np = yaml.ParseLimits 65536 64 4096 65536 10000000\ne = yaml.EncodeLimits 65536 64 4096 65536 10000000\n{body}\n}}\ncase");
+            let Outcome::Done(report) = self.session.query(&source) else { panic!("query requested effects"); };
+            assert!(report.diagnostics.is_empty(), "{body}: {:?}", report.diagnostics);
+            let program = compile::compile(&report.unit.unwrap());
+            self.text_programs.insert(body.into(), program);
+        }
+        let program = &self.text_programs[body];
+        for (input, expected) in cases {
+            let mut machine = Machine::new(Some(100_000_000));
+            match machine.run_with_input(program, Value::text(input)).unwrap() {
+                Outcome::Done(Ok(Value::Text(text))) => assert_eq!(text.as_str(), *expected, "input {input:?}"),
+                other => panic!("input {input:?}: expected pure text result, got {other:?}"),
+            }
+        }
+    }
     fn encoded(&mut self, input: &str, expected: &str) {
-        self.yes(
-            input,
-            &format!(
-                "doc = must (yaml.parse p input)\n(yaml.stringify e doc) == (Ok {})",
-                fipe::value::text::quoted(expected)
-            ),
-        );
+        self.text_cases("doc = must (yaml.parse p input)\nmust (yaml.stringify e doc)", &[(input, expected)]);
     }
 }
 
@@ -160,99 +173,50 @@ fn typed_counter_uses_real_callbacks_and_error_paths() {
 
 #[test]
 fn exact_block_chomping_at_eof_and_folding() {
-    let mut h = Harness::new();
-    h.yes("|", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes("|\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes("|\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes("|\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
-    h.yes(
-        "|\n  a\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))",
-    );
-    h.yes(
-        "|\n  a\n\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))",
-    );
-    h.yes("|-", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes("|-\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes("|-\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes("|-\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
-    h.yes(
-        "|-\n  a\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\"))",
-    );
-    h.yes(
-        "|-\n  a\n\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\"))",
-    );
-    h.yes("|+", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes("|+\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes("|+\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\\n\"))");
-    h.yes("|+\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
-    h.yes(
-        "|+\n  a\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))",
-    );
-    h.yes(
-        "|+\n  a\n\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\\n\"))",
-    );
-    h.yes(">", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes(">\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes(">\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes(">\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
-    h.yes(
-        ">\n  a\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))",
-    );
-    h.yes(
-        ">\n  a\n\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))",
-    );
-    h.yes(">-", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes(">-\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes(">-\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes(">-\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
-    h.yes(
-        ">-\n  a\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\"))",
-    );
-    h.yes(
-        ">-\n  a\n\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\"))",
-    );
-    h.yes(">+", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes(">+\n", "(yaml.parse p input) == (Ok (yaml.Text \"\"))");
-    h.yes(">+\n\n", "(yaml.parse p input) == (Ok (yaml.Text \"\\n\"))");
-    h.yes(">+\n  a", "(yaml.parse p input) == (Ok (yaml.Text \"a\"))");
-    h.yes(
-        ">+\n  a\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\"))",
-    );
-    h.yes(
-        ">+\n  a\n\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\\n\"))",
-    );
-    h.yes(
-        "|\n  a\n  b",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\nb\"))",
-    );
-    h.yes(
-        ">\n  a\n  b",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a b\"))",
-    );
-    h.yes(
-        ">\n  a\n\n  b",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\nb\"))",
-    );
-    h.yes(
-        ">-\n  a\n    b\n  c\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n  b\\nc\"))",
-    );
-    h.yes(
-        "|+\r\n  a\r\n\r\n",
-        "(yaml.parse p input) == (Ok (yaml.Text \"a\\n\\n\"))",
-    );
+ let mut h = Harness::new();
+ h.text_cases("yaml.parse p input | { Ok (yaml.Text text) => text, _ => fault \"expected block text\" }", &[
+ ("|",""),
+ ("|\n",""),
+ ("|\n\n",""),
+ ("|\n  a","a"),
+ ("|\n  a\n","a\n"),
+ ("|\n  a\n\n","a\n"),
+ ("|-",""),
+ ("|-\n",""),
+ ("|-\n\n",""),
+ ("|-\n  a","a"),
+ ("|-\n  a\n","a"),
+ ("|-\n  a\n\n","a"),
+ ("|+",""),
+ ("|+\n",""),
+ ("|+\n\n","\n"),
+ ("|+\n  a","a"),
+ ("|+\n  a\n","a\n"),
+ ("|+\n  a\n\n","a\n\n"),
+ (">",""),
+ (">\n",""),
+ (">\n\n",""),
+ (">\n  a","a"),
+ (">\n  a\n","a\n"),
+ (">\n  a\n\n","a\n"),
+ (">-",""),
+ (">-\n",""),
+ (">-\n\n",""),
+ (">-\n  a","a"),
+ (">-\n  a\n","a"),
+ (">-\n  a\n\n","a"),
+ (">+",""),
+ (">+\n",""),
+ (">+\n\n","\n"),
+ (">+\n  a","a"),
+ (">+\n  a\n","a\n"),
+ (">+\n  a\n\n","a\n\n"),
+ ("|\n  a\n  b","a\nb"),
+ (">\n  a\n  b","a b"),
+ (">\n  a\n\n  b","a\nb"),
+ (">-\n  a\n    b\n  c\n","a\n  b\nc"),
+ ("|+\r\n  a\r\n\r\n","a\n\n"),
+]);
 }
 
 #[test]
