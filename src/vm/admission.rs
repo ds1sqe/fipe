@@ -31,15 +31,121 @@ pub(crate) fn visit_typed<'a>(
 pub(crate) fn visit_values<'a>(
     value: &'a crate::value::Value,
     meter: Rc<RunMeter>,
-    mut visit: impl FnMut(&'a crate::value::Value) -> Result<(), RunBound>,
-) -> Result<(), RunBound> {
+    mut visit: impl FnMut(&'a crate::value::Value) -> Result<(), crate::admission::RunError>,
+) -> Result<(), crate::admission::RunError> {
     let work=super::resource::Work::bounded(Rc::clone(&meter));
-    super::resource::visit_values(value,&work,|value| {
-        visit(value).map_err(|bound| {
-            meter.refuse(bound);
-            crate::value::Reason::Budget
+    crate::value::resource::bounded_values(value,&mut |kind,amount| {
+        super::resource::data_charge(kind,amount,&work).map_err(|_| {
+            crate::admission::RunError::from(meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
         })
-    }).map_err(|_|meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
+    },&mut visit)
+}
+
+fn type_references(
+    root:&Type,
+    tables:&ir::Tables,
+    work:&super::resource::Work,
+)->Result<(),crate::value::Reason> {
+    use crate::value::Reason;
+    let invalid=||Reason::Host("invalid value type reference".into());
+    work.edges(1)?;
+    let mut pending=alloc::vec![root];
+    let mut sessions=alloc::vec::Vec::new();
+    while let Some(ty)=pending.pop() {
+        work.nodes(1)?;
+        work.proof(1)?;
+        match ty {
+            Type::Meaning {index,arguments}=>{
+                let meaning=tables.meanings.get(*index).ok_or_else(invalid)?;
+                if arguments.len()!=meaning.parameters.len() {return Err(invalid());}
+            },
+            Type::Session(index)=>{
+                let fixed=tables.session_meanings.get(*index).ok_or_else(invalid)?;
+                work.proof(u64::try_from(sessions.len()).map_err(|_|work.overflow())?)?;
+                if !sessions.contains(index) {
+                    work.edges(1)?;
+                    sessions.push(*index);
+                    if let Some(fixed)=fixed {work.edges(1)?;pending.push(fixed);}
+                }
+            },
+            _=>(),
+        }
+        super::resource::children(ty,&mut pending,work)?;
+    }
+    Ok(())
+}
+
+fn predicate_references(
+    predicate:&ir::Predicate,
+    tables:&ir::Tables,
+    work:&super::resource::Work,
+)->Result<(),crate::value::Reason> {
+    use crate::value::Reason;
+    work.edges(1)?;
+    let mut pending=alloc::vec![predicate];
+    while let Some(predicate)=pending.pop() {
+        work.nodes(1)?;
+        work.proof(1)?;
+        match predicate {
+            ir::Predicate::All(parts)|ir::Predicate::Any(parts)=>{
+                work.edges(parts.len())?;
+                work.proof(u64::try_from(parts.len()).map_err(|_|work.overflow())?)?;
+                pending.extend(parts);
+            },
+            ir::Predicate::Function {parameter,result}=>{
+                work.edges(2)?;work.proof(2)?;
+                pending.push(parameter);pending.push(result);
+            },
+            ir::Predicate::Not(inner)=>{work.edges(1)?;pending.push(inner);},
+            ir::Predicate::Test {index,meanings}=>{
+                let test=tables.tests.get(*index).ok_or_else(||Reason::Host("invalid guard test".into()))?;
+                if test.parameters.len()!=meanings.len() {return Err(Reason::Host("invalid guard witnesses".into()));}
+                for ty in meanings {type_references(ty,tables,work)?;}
+            },
+            ir::Predicate::Nonzero {..}=>(),
+        }
+    }
+    Ok(())
+}
+
+/// Check transparent value references in the selected physical table context.
+/// Body references and closure-owned place types are checked by the callable queue.
+pub(crate) fn value_references(
+    value:&crate::value::Value,
+    tables:&ir::Tables,
+    meter:Rc<RunMeter>,
+)->Result<(),crate::admission::RunError> {
+    use crate::{admission::{Locator,RunError},value::{Reason,Value}};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        let invalid=||Reason::Host("invalid value reference".into());
+        match value {
+            Value::Record(record)=>{
+                let meaning=tables.meanings.get(record.meaning).ok_or_else(invalid)?;
+                let constructor=meaning.constructors.get(record.constructor).ok_or_else(invalid)?;
+                if constructor.fields.len()!=record.fields.len() {return Err(invalid());}
+            },
+            Value::Meaning(meaning)=>type_references(meaning.as_type(),tables,&work)?,
+            Value::Resource(reference)=>{drop(super::resource::current(reference.resource_type(),tables,&work)?);},
+            Value::Packed(packed)=>{
+                if packed.association().is_some() {
+                    drop(super::resource::packed_type(packed,false,tables,&work)?);
+                    drop(super::resource::packed_type(packed,true,tables,&work)?);
+                } else {
+                    type_references(packed.source_type(),tables,&work)?;
+                    type_references(packed.target_type(),tables,&work)?;
+                }
+                if let Value::Packed(inner)=packed.value() {
+                    if !super::resource::packed_link(packed,inner,&work)? {return Err(invalid());}
+                }
+            },
+            _=>(),
+        }
+        Ok(())
+    })();
+    result.map_err(|_:Reason|meter.exhausted().map_or(
+        RunError::InvalidInputReference {at:Locator::default()},RunError::from,
+    ))
 }
 
 /// Stream the original With value's type, instantiated in its still-live owner.
@@ -875,9 +981,20 @@ pub(crate) fn closure_context(
             return Err(bad());
         }
         let tables=program.tables.borrow();
+        for guard in &closure.guards {
+            work.nodes(1)?;
+            work.proof(1)?;
+            if tables.entries.get(guard.entry).is_none() {return Err(bad());}
+            predicate_references(&guard.predicate,&tables,&work)?;
+            for (_,meaning) in guard.witnesses.iter() {
+                work.proof(1)?;
+                type_references(meaning.as_type(),&tables,&work)?;
+            }
+        }
         let mut meanings=Forest::default();
         work.edges(total)?;
         for ty in &closure.meanings {
+            type_references(ty,&tables,&work)?;
             let mut copied=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;
             meanings.0.append(&mut copied.0);
         }
@@ -893,6 +1010,43 @@ pub(crate) fn closure_context(
         Ok(meanings)
     })();
     result.map_err(|_:Reason|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))
+}
+
+/// Stream actual closure-owned values with their original projected place types.
+pub(crate) fn visit_closure_parts<'a>(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    closure:&'a crate::value::Closure,
+    meanings:&[Type],
+    meter:Rc<RunMeter>,
+    mut visit:impl FnMut(&'a crate::value::Value,Forest)->Result<(),crate::admission::RunError>,
+)->Result<(),crate::admission::RunError> {
+    use crate::{admission::{Locator,RunError},value::Reason};
+    let at=Locator {body:Some(closure.body),..Locator::default()};
+    let invalid=||RunError::InvalidInputReference {at};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let project=|ty:&Type| {
+        let result=(|| {
+            let body=program.bodies.get(closure.body).ok_or_else(||Reason::Host("invalid closure body".into()))?;
+            let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(||Reason::Host("missing closure shape".into()))?;
+            project_context(ty,body,shape,meanings,&program.tables.borrow(),&work)
+        })();
+        result.map_err(|_:Reason|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))
+    };
+    let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(invalid)?;
+    if shape.captures.0.len()!=closure.captures.len() {return Err(invalid());}
+    for (value,ty) in closure.captures.iter().zip(&shape.captures.0) {
+        meter.work(1)?;
+        visit(value,project(ty)?)?;
+    }
+    let mut callable=shape.callable.0.first().ok_or_else(invalid)?;
+    for value in &closure.filled {
+        meter.work(1)?;
+        let Type::Function {parameter,result}=callable else {return Err(invalid())};
+        visit(value,project(parameter)?)?;
+        callable=result;
+    }
+    Ok(())
 }
 
 impl InvocationShape {
@@ -1104,13 +1258,15 @@ mod closure_context_tests {
                 match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
                 assert!(matches!(closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
             }
-            for case in 0..4 {
+            for case in 0..6 {
                 let mut invalid=closure.as_ref().clone();
                 match case {
                     0=>invalid.body=usize::MAX,
                     1=>invalid.filled=vec![Value::Unit;body.arity+1],
                     2=>invalid.captures=vec![Value::Unit;body.captures+1],
                     3=>invalid.meanings=vec![Type::Unit;meanings.0.len()+1],
+                    4=>invalid.guards.push(crate::value::Guard {spot:0,entry:usize::MAX,predicate:ir::Predicate::All(Vec::new()),witnesses:Rc::from([])}),
+                    5=>invalid.meanings=vec![Type::Session(usize::MAX);meanings.0.len()],
                     _=>unreachable!(),
                 }
                 assert!(matches!(closure_context(&program,&machine.admission_shapes,&invalid,Some(expected),Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})));

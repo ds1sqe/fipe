@@ -6,6 +6,7 @@ use alloc::{rc::Rc, vec::Vec};
 pub(super) struct CallableRoot<'a> {
     pub(super) value: &'a Value,
     pub(super) expected: Option<Forest>,
+    pub(super) meanings: Option<Forest>,
 }
 
 /// Owned expectations outlive the matcher's work item; values remain borrowed
@@ -27,7 +28,7 @@ impl<'a> InputRoots<'a> {
                 if matches!(expected.0.first(),Some(ir::Type::Function {..})) {
                     meter.nodes(1)?;
                     meter.edges(1)?;
-                    roots.callables.push(CallableRoot {value,expected:Some(expected)});
+                    roots.callables.push(CallableRoot {value,expected:Some(expected),meanings:None});
                 }
                 Ok(())
             },
@@ -36,6 +37,7 @@ impl<'a> InputRoots<'a> {
             return Err(RunError::InputMismatch {at:Locator::default()});
         }
         crate::vm::admission::visit_values(value,Rc::clone(&meter),|value| {
+            crate::vm::admission::value_references(value,tables,Rc::clone(&meter))?;
             let Value::Function(function)=value else {return Ok(())};
             for root in &roots.callables {
                 meter.work(1)?;
@@ -45,11 +47,56 @@ impl<'a> InputRoots<'a> {
             }
             meter.nodes(1)?;
             meter.edges(1)?;
-            roots.callables.push(CallableRoot {value,expected:None});
+            roots.callables.push(CallableRoot {value,expected:None,meanings:None});
             Ok(())
         })?;
         Ok(roots)
     }
+    /// Validate actual captured and supplied values before any code requirement
+    /// can be published. Each new typed callback joins this same bounded queue.
+    pub(super) fn closure_parts(
+        &mut self,
+        program:&crate::mir::Program,
+        shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+        prelude:&Prelude,
+        meter:Rc<RunMeter>,
+    )->Result<(),RunError> {
+        let mut index=0;
+        while index<self.callables.len() {
+            meter.work(1)?;
+            let value=self.callables[index].value;
+            let Value::Function(closure)=value else {unreachable!("collected callable")};
+            let expected=self.callables[index].expected.as_ref().map(|forest|&forest.0[0]);
+            let meanings=crate::vm::admission::closure_context(program,shapes,closure,expected,Rc::clone(&meter))?;
+            crate::vm::admission::visit_closure_parts(program,shapes,closure,&meanings.0,Rc::clone(&meter),|value,ty| {
+                let mut parts=Self::collect(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter)).map_err(|error| {
+                    if matches!(error,RunError::InputMismatch {..}) {RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}}} else {error}
+                })?;
+                for root in parts.callables.drain(..) {
+                    let mut known=false;
+                    for prior in &self.callables {
+                        meter.work(1)?;
+                        if !matches!((prior.value,root.value),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b)) {continue;}
+                        known=match (&prior.expected,&root.expected) {
+                            (None,None)=>true,
+                            (Some(a),Some(b))=>crate::vm::admission::types_equal(&a.0[0],&b.0[0],&meter)?,
+                            _=>false,
+                        };
+                        if known {break;}
+                    }
+                    if !known {
+                        meter.edges(1)?;
+                        self.callables.push(root);
+                    }
+                }
+                Ok(())
+            })?;
+            self.callables[index].meanings=Some(meanings);
+            index+=1;
+        }
+        Ok(())
+    }
+
 }
 
 #[cfg(test)]
@@ -103,6 +150,14 @@ mod tests {
         let opaque=InputRoots::collect(&input,&ir::Type::Parameter(0),&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         assert_eq!(opaque.callables.len(),1,"transparent Core function is still an actual reference root");
         assert!(opaque.callables[0].expected.is_none(),"opaque data shape does not invent typed callback evidence");
+        for malformed in [
+            Value::Record(Rc::new(crate::value::Record {meaning:usize::MAX,constructor:0,fields:Vec::new()})),
+            Value::Meaning(Rc::new(crate::value::Meaning::new(ir::Type::Session(usize::MAX)))),
+            Value::Meaning(Rc::new(crate::value::Meaning::new(ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:vec![ir::Type::Unit]}))),
+        ] {
+            assert!(matches!(InputRoots::collect(&malformed,&ir::Type::Unit,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InputMismatch {..})),"domain mismatch precedes actual opaque reference validation");
+            assert!(matches!(InputRoots::collect(&malformed,&ir::Type::Parameter(0),&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})));
+        }
         let nested=Value::Function(Rc::new(Closure {body:usize::MAX,captures:vec![function.clone()],meanings:Vec::new(),filled:vec![function.clone()],guards:Vec::new()}));
         let opaque=Value::Tuple(Rc::new(vec![Value::F64(f64::NAN),nested]));
         let opaque=InputRoots::collect(&opaque,&ir::Type::Parameter(0),&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
@@ -110,4 +165,54 @@ mod tests {
         assert!(opaque.callables.iter().all(|root|root.expected.is_none()));
 
     }
+    #[test]
+    fn capture_parts_require_actual_values_to_match_projected_places() {
+        let module=crate::parse::parse(crate::lex::lex("make = x => { y => (x,y) }\n(make 7, \"s\")")).unwrap();
+        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut machine=Machine::new(None);
+        let mut shapes=Vec::new();
+        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+            shapes.resize_with(program.bodies.len(),||None);
+            for (original,physical) in mapping.iter().enumerate() {
+                if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}
+            }
+            Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let Outcome::Done(Ok(Value::Tuple(result)))=outcome else {panic!("genuine returned capture")};
+        let Value::Function(closure)=&result[0] else {panic!("returned function")};
+        assert!(matches!(closure.captures.as_slice(),[Value::Int(7)]));
+        let program=machine.program().unwrap();
+        let tables=program.tables.borrow();
+        let prelude=Prelude::new(&tables);
+        let scalar=|index|ir::Type::Meaning {index,arguments:Vec::new()};
+        let expected=ir::Type::Function {parameter:Box::new(scalar(prelude.string.unwrap())),result:Box::new(ir::Type::Tuple(vec![scalar(prelude.integer.unwrap()),scalar(prelude.string.unwrap())]))};
+        let mut valid=InputRoots::collect(&result[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        drop(tables);
+        let fuel=machine.charged();
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));
+        valid.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();
+        assert!(valid.callables.iter().all(|root|root.meanings.is_some()));
+        let used=meter.charges();
+        let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+        for bound in [None,Some(RunBound::Nodes),Some(RunBound::Edges),Some(RunBound::Work)] {
+            let mut limits=exact;
+            match bound {Some(RunBound::Nodes)=>limits.nodes-=1,Some(RunBound::Edges)=>limits.edges-=1,Some(RunBound::Work)=>limits.work-=1,_=>()}
+            let mut roots=InputRoots::collect(&result[0],&expected,&program.tables.borrow(),&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let outcome=roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(limits)));
+            if let Some(bound)=bound {
+                assert!(matches!(outcome,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            } else {outcome.unwrap();}
+            assert_eq!(machine.charged(),fuel,"pure capture traversal never charges original VM fuel");
+            assert!(matches!(closure.captures.as_slice(),[Value::Int(7)]));
+        }
+        let mut forged=closure.as_ref().clone();
+        forged.captures[0]=result[1].clone();
+        let forged=Value::Function(Rc::new(forged));
+        let mut roots=InputRoots::collect(&forged,&expected,&program.tables.borrow(),&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"matching callable syntax cannot certify a wrong actual capture");
+        assert!(roots.callables.iter().all(|root|root.meanings.is_none()));
+        assert!(matches!(closure.captures.as_slice(),[Value::Int(7)]),"original surviving closure stays healthy");
+    }
+
 }

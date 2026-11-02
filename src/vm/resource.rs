@@ -572,7 +572,7 @@ impl core::fmt::Debug for Frozen {
         f.write_str("FrozenExpectation")
     }
 }
-fn children<'a>(
+pub(super) fn children<'a>(
     ty: &'a Type,
     nodes: &mut Vec<&'a Type>,
     work: &Work,
@@ -1193,19 +1193,7 @@ fn scan_data_only(
     }
 }
 
-pub(super) fn visit_values<'a>(
-    value: &'a Value,
-    work: &Work,
-    mut visit: impl FnMut(&'a Value) -> Result<(), Reason>,
-) -> Result<(), Reason> {
-    crate::value::resource::bounded_values(
-        value,
-        &mut |kind, amount| data_charge(kind, amount, work),
-        &mut visit,
-    )
-}
-
-fn data_charge(
+pub(super) fn data_charge(
     kind: crate::value::resource::DataCharge,
     amount: u64,
     work: &Work,
