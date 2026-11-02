@@ -55,6 +55,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         captured: Vec<usize>,
     ) -> super::Lowered<Self> {
         Ok({
+        lowering.charge(1, 2, 1)?;
         Self {
             lowering,
             node,
@@ -105,6 +106,7 @@ impl<'l, 'a> Builder<'l, 'a> {
 
     pub(super) fn local(&mut self, ty: ir::Type, slot: Option<usize>) -> super::Lowered<usize> {
         Ok({
+        self.lowering.charge(1, 1, 1)?;
         self.locals.push(mir::Local { ty, slot });
         self.locals.len() - 1
 
@@ -117,7 +119,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         if let Some(local) = self.slots.get(&slot) {
             return Ok(*local);
         }
-        let ty = self.tables().slots[slot].ty.clone();
+        let ty = self.lowering.copied_type(&self.tables().slots[slot].ty)?;
         let local = self.local(ty, Some(slot))?;
         self.slots.insert(slot, local);
         local
@@ -169,6 +171,7 @@ impl<'l, 'a> Builder<'l, 'a> {
     /// One more IR node lowered into the current block.
     pub(super) fn count(&mut self, node: usize) -> super::Lowered<()> {
         Ok({
+        self.lowering.charge(0, 1, 1)?;
         self.blocks[self.current].charged.push(node);
         let target = match &self.tables().nodes[node].kind {
             ir::Kind::Declared(index) => {
@@ -381,6 +384,7 @@ impl<'l, 'a> Builder<'l, 'a> {
 
     pub(super) fn emit(&mut self, statement: Statement, node: usize) -> super::Lowered<()> {
         Ok({
+        self.lowering.charge(1, 2, 1)?;
         let block = &mut self.blocks[self.current];
         block.statements.push(statement);
         block.nodes.push(node);
@@ -398,6 +402,7 @@ impl<'l, 'a> Builder<'l, 'a> {
     /// A new block, not yet current.
     pub(super) fn open(&mut self, opener: usize) -> super::Lowered<usize> {
         Ok({
+        self.lowering.charge(1, 1, 1)?;
         self.blocks.push(Open {
             statements: Vec::new(),
             nodes: Vec::new(),
@@ -432,7 +437,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         node: usize,
     ) -> super::Lowered<Operand> {
         Ok({
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         self.assign(dest, rvalue, node)?;
         Operand::Local(dest)
 

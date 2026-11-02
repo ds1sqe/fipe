@@ -63,7 +63,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> super::Lowered<Operand> {
         Ok({
         let ty = &self.tables().nodes[node].ty;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         let value = self.lower(left)?;
         let (good_side, bad_side) =
             sides(self.tables(), &self.tables().nodes[left].ty);
@@ -135,7 +135,7 @@ impl<'a> Builder<'_, 'a> {
         let ir::Type::Function { result, .. } = &tables.nodes[stage].ty else {
             unreachable!("a stage takes the payload")
         };
-        let dest = self.local((**result).clone(), None)?;
+        let dest = self.local(self.lowering.copied_type(result)?, None)?;
         let target = self.open(stage)?;
         self.terminate(
             Terminator::Call {
@@ -240,7 +240,7 @@ impl<'a> Builder<'_, 'a> {
         };
         let (value, body, rebuild) = (*value, *body, *rebuild);
         let ty = &self.tables().nodes[node].ty;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         let outcome = self.lower(value)?;
         // Rebuild sites retain the original binding span; good-side patterns
         // lower to Side or bundled Prelude Just/Ok's single payload field.
@@ -330,7 +330,7 @@ impl<'a> Builder<'_, 'a> {
         Ok({
         let tables = self.tables();
         let ty = &tables.nodes[node].ty;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         let value = self.lower(left)?;
         let (keep, take) = match mode {
             ir::Mode::Bool => bool_cases(tables, &tables.nodes[left].ty),
@@ -384,7 +384,7 @@ impl<'a> Builder<'_, 'a> {
         Ok({
         let tables = self.tables();
         let ty = &tables.nodes[node].ty;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         let value = self.lower(left)?;
         let (take, keep) = match mode {
             ir::Mode::Bool => bool_cases(tables, &tables.nodes[left].ty),
@@ -441,7 +441,7 @@ impl<'a> Builder<'_, 'a> {
         let ty = &tables.nodes[node].ty;
         let bool = meaning_of(tables, ty);
         let (yes, no) = bool_cases(tables, ty);
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         let ordering = self.lower(value)?;
         let accepted_block = self.open(node)?;
         let refused = self.open(node)?;
@@ -614,7 +614,7 @@ impl Builder<'_, '_> {
         result_type: &ir::Type,
     ) -> super::Lowered<Operand> {
         Ok({
-        let dest = self.local(result_type.clone(), None)?;
+        let dest = self.local(self.lowering.copied_type(result_type)?, None)?;
         let Some((&context, nested)) = contexts.split_first() else {
             let value = self.lower(node)?;
             self.assign(dest, Rvalue::Tuple(vec![value]), node)?;
@@ -646,12 +646,12 @@ impl Builder<'_, '_> {
         self.switch_to(active);
         let mut substituted = false;
         let previous =
-            context_payload(self.tables(), left, good).and_then(|ty| {
+            match context_payload(self.tables(), left, good) { None => None, Some(ty) => {
                 let payload = self.local(ty, None)?;
                 self.assign(payload, Rvalue::Field(value, 0), context)?;
                 substituted = true;
                 self.substituted.insert(left, Operand::Local(payload))
-            });
+            } };
         let result = self.contextual_target(node, nested, result_type)?;
         if substituted {
             if let Some(previous) = previous {

@@ -246,7 +246,7 @@ impl<'a> Builder<'_, 'a> {
             .filter(|row| Self::passes(row, place))
             .cloned()
             .collect();
-        let blocks: Vec<usize> = keys.iter().map(|_| self.open(node)?).collect();
+        let blocks: Vec<usize> = keys.iter().map(|_| self.open(node)).collect::<super::Lowered<Vec<_>>>()?;
         let otherwise = if covered {
             None
         } else if defaults.is_empty() {

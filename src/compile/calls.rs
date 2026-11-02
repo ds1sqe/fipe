@@ -81,7 +81,6 @@ impl Site<'_> {
         }
     }
 
-    /// The types of the open spots in order, then the result.
 
 }
 
@@ -95,9 +94,9 @@ impl Builder<'_, '_> {
             ir::Kind::Definition { index, meanings } => {
                 self.count(node)?;
                 if let Some(body) = self.lowering.function_body(*index)? {
-                    Target::Static(Callee::Body(body), meanings.clone(), None)
+                    Target::Static(Callee::Body(body), meanings.iter().map(|ty| self.lowering.copied_type(ty)).collect::<super::Lowered<Vec<_>>>()?, None)
                 } else if self.lowering.generic(*index) {
-                    let ty = tables.nodes[node].ty.clone();
+                    let ty = self.lowering.copied_type(&tables.nodes[node].ty)?;
                     let value =
                         self.generic_value(*index, meanings, &ty, node, None)?;
                     Target::Value(value)
@@ -133,7 +132,7 @@ impl Builder<'_, '_> {
                     member: *member,
                     receiver: receiver.clone(),
                     signature: crate::value::resource::Forest(alloc::vec![
-                        tables.nodes[node].ty.clone()
+                        self.lowering.copied_type(&tables.nodes[node].ty)?
                     ]),
                 }
             }
@@ -282,9 +281,9 @@ impl Builder<'_, '_> {
             .map(|spot| {
                 let filled = open.is_empty()
                     || supplies.iter().any(|supply| supply.spot == spot);
-                filled.then(|| self.slot_local(slots[spot])?)
+                if filled { self.slot_local(slots[spot]).map(Some) } else { Ok(None) }
             })
-            .collect();
+            .collect::<super::Lowered<Vec<_>>>()?;
         let local = |spot: usize| locals[spot].expect("a filled spot");
         let mut index = 0;
         while index < supplies.len() {
@@ -306,8 +305,8 @@ impl Builder<'_, '_> {
             if let Target::Value(Operand::Local(private)) = *target {
                 let argument = local(supply.spot);
                 let tuple_ty = ir::Type::Tuple(alloc::vec![
-                    self.locals[private].ty.clone(),
-                    self.locals[argument].ty.clone()
+                    self.lowering.copied_type(&self.locals[private].ty)?,
+                    self.lowering.copied_type(&self.locals[argument].ty)?
                 ]);
                 let admitted = self.local(tuple_ty, None)?;
                 self.assign(
@@ -385,7 +384,7 @@ impl Builder<'_, '_> {
                 .fold(result, |result, slot| {
                     ir::Type::Function {
                         parameter: alloc::boxed::Box::new(
-                            self.tables().slots[*slot].ty.clone(),
+                            self.lowering.copied_type(&self.tables().slots[*slot].ty)?,
                         ),
                         result: alloc::boxed::Box::new(result),
                     }
@@ -393,7 +392,7 @@ impl Builder<'_, '_> {
         }
         if let Target::Value(value) = target {
             let private =
-                self.local(self.tables().nodes[callee].ty.clone(), None)?;
+                self.local(self.lowering.copied_type(&self.tables().nodes[callee].ty)?, None)?;
             self.assign(private, Rvalue::Use(value), node)?;
             target = Target::Value(Operand::Local(private));
         }
@@ -419,7 +418,7 @@ impl Builder<'_, '_> {
                 .all(|spot| supplies.iter().any(|supply| supply.spot == spot));
         if prefix_value {
             self.count(node)?;
-            let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+            let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
             let arguments = Arguments {
                 args: (0..prefix)
                     .map(|spot| Operand::Local(local(spot)))
@@ -434,7 +433,7 @@ impl Builder<'_, '_> {
                 self.lower_to(*default, Some(local(*spot)))?;
             }
             self.count(node)?;
-            let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+            let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
             let args = (0..slots.len())
                 .map(|spot| Operand::Local(local(spot)))
                 .collect();

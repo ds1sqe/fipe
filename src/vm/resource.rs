@@ -125,6 +125,7 @@ pub(super) fn materialize(
     map: &mut impl FnMut(usize) -> Result<usize, Reason>,
 ) -> Result<Forest, Reason> {
     work.pay(u64::try_from(parameters.len()).unwrap_or(u64::MAX))?;
+    work.edges(parameters.len())?;
     let bindings: Vec<_> =
         parameters.iter().copied().zip(arguments.iter()).collect();
     materialize_bound(ty, &bindings, tables, work, true, map)

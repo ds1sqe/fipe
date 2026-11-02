@@ -118,7 +118,7 @@ impl<'a> Builder<'_, 'a> {
         let fail = self.open(node)?;
         self.terminate(
             Terminator::Test {
-                predicate: predicate.clone(),
+                predicate: self.lowering.copied_predicate(predicate)?,
                 value: place,
                 pass,
                 fail,

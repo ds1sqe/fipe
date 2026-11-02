@@ -123,8 +123,8 @@ pub(super) fn build_function<'a>(
     }
     let places: Vec<Operand> = spots
         .into_iter()
-        .map(|ty| Operand::Local(builder.spot(None, ty)?))
-        .collect();
+        .map(|ty| builder.spot(None, ty).map(Operand::Local))
+        .collect::<super::Lowered<Vec<_>>>()?;
     builder.recursive_closure(recursive, reserved, node)?;
     let rows = arms
         .iter()
@@ -202,14 +202,14 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
     ) -> super::Lowered<usize> {
         Ok({
-        miss.unwrap_or_else(|| {
+        match miss { Some(miss) => miss, None => {
             let saved = self.current;
             let block = self.open(node)?;
             self.switch_to(block);
             self.terminate(Terminator::Unreachable, node)?;
             self.switch_to(saved);
             block
-        })
+        } }
 
         })
     }

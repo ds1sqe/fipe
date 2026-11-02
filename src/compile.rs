@@ -44,7 +44,7 @@ pub fn compile(unit: &ir::Unit) -> mir::Program {
         .collect::<Result<Vec<_>, _>>()?;
     Ok(lowering.program(unit, inits, main)?)
 
-    }).expect("ordinary compiler has no admission quota")
+    })().expect("ordinary compiler has no admission quota")
 }
 
 /// What one node of a unit reads that a program made of it alone does
@@ -419,10 +419,32 @@ impl Lowering<'_> {
         })
     }
 
+    fn charge(&self, nodes: usize, edges: usize, work: u64) -> Lowered<()> {
+        if let Some(meter) = &self.admission_meter {
+            meter.reserve(crate::admission::Charges { nodes, edges, work, members: 0 })?;
+        }
+        Ok(())
+    }
+    fn copied_type(&self, ty: &ir::Type) -> Lowered<ir::Type> {
+        match &self.admission_meter {
+            Some(meter) => Ok(crate::vm::admission::copy_type(ty, Rc::clone(meter))?.0.pop().expect("one copied type")),
+            None => Ok(ty.clone()),
+        }
+    }
+    fn copied_predicate(&self, predicate: &ir::Predicate) -> Lowered<ir::Predicate> {
+        match &self.admission_meter {
+            Some(meter) => Ok(crate::vm::admission::copy_predicate(predicate, Rc::clone(meter))?.0.pop().expect("one copied predicate")),
+            None => Ok(predicate.clone()),
+        }
+    }
+
     /// A type with every fixed session meaning substituted.
     pub(super) fn fixed(&self, ty: &ir::Type) -> Lowered<ir::Type> {
         Ok({
-        dispatch::fixed(self.tables, ty)
+        match &self.admission_meter {
+            Some(meter) => crate::vm::admission::project_type(ty, &[], &[], self.tables, Rc::clone(meter))?.0.pop().expect("one fixed type"),
+            None => dispatch::fixed(self.tables, ty),
+        }
 
         })
     }
@@ -522,15 +544,16 @@ impl Lowering<'_> {
     /// Original formal places followed by the residual result type.
     fn signature(&self, mut ty: &ir::Type, arity: usize) -> Lowered<(Vec<ir::Type>, ir::Type)> {
         Ok({
-        let mut parameters = Vec::with_capacity(arity);
+        self.charge(0, arity, u64::try_from(arity).unwrap_or(u64::MAX))?;
+        let mut parameters = crate::value::resource::Forest::default();
         for _ in 0..arity {
             let ir::Type::Function { parameter, result } = ty else {
                 unreachable!("an original callable has every formal")
             };
-            parameters.push((**parameter).clone());
+            parameters.0.push(self.copied_type(parameter)?);
             ty = result;
         }
-        (parameters, ty.clone())
+        (core::mem::take(&mut parameters.0), self.copied_type(ty)?)
 
         })
     }
@@ -587,7 +610,7 @@ impl Lowering<'_> {
         let node = lines.last().copied().unwrap_or(0);
         let result = lines
             .last()
-            .map_or(ir::Type::Unit, |last| self.tables.nodes[*last].ty.clone());
+            .map_or(ir::Type::Unit, |last| self.copied_type(&self.tables.nodes[*last].ty)?);
         let mut builder =
             Builder::new(self, node, result, Vec::new(), Vec::new())?;
         builder.sequence(node, lines, Some(0))?;
@@ -605,7 +628,7 @@ impl Lowering<'_> {
         let node = lines.last().copied().unwrap_or(0);
         let result = lines
             .last()
-            .map_or(ir::Type::Unit, |last| self.tables.nodes[*last].ty.clone());
+            .map_or(ir::Type::Unit, |last| self.copied_type(&self.tables.nodes[*last].ty)?);
         let mut builder =
             Builder::new(self, node, result, Vec::new(), Vec::new())?;
         builder.main_lines(node, lines, Some(0))?;
@@ -677,7 +700,7 @@ impl Lowering<'_> {
     pub(super) fn global(&mut self, definition: usize, body: usize) -> Lowered<()> {
         Ok({
         let node = self.tables.definitions[definition].body;
-        let result = self.tables.nodes[node].ty.clone();
+        let result = self.copied_type(&self.tables.nodes[node].ty)?;
         let hidden = self.tables.definitions[definition].hidden.clone();
         let mut builder = Builder::new(self, node, result, hidden, Vec::new())?;
         builder.lower_to(node, Some(0))?;
@@ -698,8 +721,8 @@ impl Lowering<'_> {
         } = &self.tables.tests[test];
         let (node, self_slot) = (*node, *self_slot);
         let hidden = parameters.clone();
-        let result = self.tables.nodes[node].ty.clone();
-        let self_ty = self.tables.slots[self_slot].ty.clone();
+        let result = self.copied_type(&self.tables.nodes[node].ty)?;
+        let self_ty = self.copied_type(&self.tables.slots[self_slot].ty)?;
         let mut builder = Builder::new(self, node, result, hidden, Vec::new())?;
         builder.spot(Some(self_slot), self_ty)?;
         builder.lower_to(node, Some(0))?;

@@ -59,7 +59,7 @@ impl Builder<'_, '_> {
         if arity != 0 {
             return Ok(None);
         }
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         let arguments = Arguments {
             args: Vec::new(),
             receiver: None,
@@ -120,7 +120,7 @@ impl Builder<'_, '_> {
             builder.spot(Some(slots[*spot]), ty)?;
         }
         let inner: Vec<usize> =
-            slots.iter().map(|slot| builder.slot_local(*slot)?).collect();
+            slots.iter().map(|slot| builder.slot_local(*slot)).collect::<super::Lowered<Vec<_>>>()?;
         for (position, spot) in supplied.iter().enumerate() {
             builder.assign(
                 inner[*spot],
@@ -175,13 +175,13 @@ impl Builder<'_, '_> {
             signature: crate::value::resource::Forest(alloc::vec![
                 ir::Type::Function {
                     parameter: alloc::boxed::Box::new(
-                        tables.nodes[value].ty.clone()
+                        self.lowering.copied_type(&tables.nodes[value].ty)?
                     ),
-                    result: alloc::boxed::Box::new(ty.clone()),
+                    result: alloc::boxed::Box::new(self.lowering.copied_type(ty)?),
                 }
             ]),
         };
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         let arguments = Arguments {
             args: alloc::vec![receiver],
             receiver: Some(receiver),
@@ -216,7 +216,7 @@ impl Builder<'_, '_> {
                     member: *member,
                     receiver: receiver.clone(),
                     signature: crate::value::resource::Forest(alloc::vec![
-                        ty.clone()
+                        self.lowering.copied_type(ty)?
                     ]),
                 },
             ),
@@ -247,7 +247,7 @@ impl Builder<'_, '_> {
         };
         let (parameters, result) = self.lowering.signature(ty, arity)?;
         let argument = argument_spot(arity, receiver_spot)
-            .map(|spot| self.lowering.fixed(&parameters[spot])?);
+            .map(|spot| self.lowering.fixed(&parameters[spot])).transpose()?;
         let hidden = self.hidden.clone();
         let mut builder =
             Builder::new(self.lowering, node, result, hidden, Vec::new())?;
@@ -290,7 +290,7 @@ impl super::Lowering<'_> {
             return Ok(Some(adapter.body));
         }
         let selected = &self.tables.dispatch[member].rows[row];
-        let receiver_spot = selected.receiver_spot?;
+        let Some(receiver_spot) = selected.receiver_spot else { return Ok(None); };
         let target = match selected.target {
             ir::Implementation::Definition { index, .. } => {
                 self.function_body(index)?;
@@ -350,9 +350,9 @@ impl super::Lowering<'_> {
                 (
                     raw.locals[1..=raw.arity]
                         .iter()
-                        .map(|local| local.ty.clone())
-                        .collect::<Vec<_>>(),
-                    raw.locals[0].ty.clone(),
+                        .map(|local| self.copied_type(&local.ty))
+                        .collect::<super::Lowered<Vec<_>>>()?,
+                    self.copied_type(&raw.locals[0].ty)?,
                     raw.hidden.clone(),
                     super::calls::Target::Static(
                         crate::mir::Callee::Body(body),
@@ -459,12 +459,12 @@ impl super::Lowering<'_> {
                     row.declared_arity,
                 )?;
             let input_parameters =
-                row.input_contract.map_or_else(Vec::new, |entry| {
+                match row.input_contract { None => Vec::new(), Some(entry) => {
                     let predicate =
-                        self.tables.entries[entry].predicate.clone();
+                        self.copied_predicate(&self.tables.entries[entry].predicate)?;
                     self.reach_predicate(&predicate)?;
                     input_parameters(&predicate)
-                });
+                } };
             for parameter in &input_parameters {
                 if !hidden.contains(parameter) {
                     hidden.push(*parameter);
@@ -509,7 +509,7 @@ impl super::Lowering<'_> {
             builder.spot(None, ir::Type::Parameter(fresh))?;
             for (spot, ty) in parameters.iter().enumerate() {
                 if spot != adapter.receiver_spot {
-                    builder.spot(None, ty.clone())?;
+                    builder.spot(None, builder.lowering.copied_type(ty)?)?;
                 }
             }
             let mut args: Vec<_> =

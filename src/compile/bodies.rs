@@ -184,16 +184,16 @@ impl<'a> Builder<'_, 'a> {
             } => Rvalue::Construct {
                 meaning: *meaning,
                 constructor: *constructor,
-                fields: fields.iter().map(|field| self.lower(*field)?).collect(),
+                fields: fields.iter().map(|field| self.lower(*field)).collect::<super::Lowered<Vec<_>>>()?,
             },
             ir::Kind::Field { value, index } => {
                 Rvalue::Field(self.lower(*value)?, *index)
             }
             ir::Kind::Tuple(parts) => Rvalue::Tuple(
-                parts.iter().map(|part| self.lower(*part)?).collect(),
+                parts.iter().map(|part| self.lower(*part)).collect::<super::Lowered<Vec<_>>>()?,
             ),
             ir::Kind::Array(parts) => Rvalue::Array(
-                parts.iter().map(|part| self.lower(*part)?).collect(),
+                parts.iter().map(|part| self.lower(*part)).collect::<super::Lowered<Vec<_>>>()?,
             ),
             ir::Kind::Repeat { value, length } => {
                 let length = match length {
@@ -305,14 +305,14 @@ impl<'a> Builder<'_, 'a> {
             .collect();
         let mut all = self.hidden.clone();
         all.extend(hidden.iter().copied());
-        let reserved = binding
+        let mut reserved = binding
             .and_then(|slot| {
                 self.lowering
                     .local_functions
                     .get(&slot)
                     .map(|(body, _)| *body)
-            })
-            .or_else(|| recursive.map(|_| self.lowering.reserve(node)?));
+            });
+        if reserved.is_none() && recursive.is_some() { reserved = Some(self.lowering.reserve(node)?); }
         let body = build_function(
             self.lowering,
             node,
@@ -377,7 +377,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> super::Lowered<Operand> {
         Ok({
         let body = self.lowering.generic_body(index)?;
-        let dest = dest.unwrap_or_else(|| self.local(ty.clone(), None)?);
+        let dest = dest.map_or_else(|| self.local(self.lowering.copied_type(ty)?, None), Ok)?;
         let target = self.open(node)?;
         self.terminate(
             Terminator::Call {
@@ -413,7 +413,7 @@ impl<'a> Builder<'_, 'a> {
         let value = self.lower(condition)?;
         self.count(node)?;
         let dest = dest
-            .unwrap_or_else(|| self.local(tables.nodes[node].ty.clone(), None)?);
+            .map_or_else(|| self.local(self.lowering.copied_type(&tables.nodes[node].ty)?, None), Ok)?;
         let then_block = self.open(node)?;
         let else_block = self.open(node)?;
         let join = self.open(node)?;

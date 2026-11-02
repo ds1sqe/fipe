@@ -105,9 +105,9 @@ impl<'a> Builder<'_, 'a> {
             .into_iter()
             .filter(|(_, part)| !matches!(part.kind, PatternKind::Any))
             .map(|(index, part)| {
-                (self.part(place, ty, shape, index, read, node)?, part)
+                self.part(place, ty, shape, index, read, node).map(|operand| (operand, part))
             })
-            .collect()
+            .collect::<super::Lowered<Vec<_>>>()?
 
         })
     }

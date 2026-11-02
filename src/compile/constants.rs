@@ -42,8 +42,8 @@ impl Builder<'_, '_> {
         };
         let record = form_record(form, *meaning, tables);
         let constant = self.lowering.constant(record)?;
-        let ty = tables.nodes[node].ty.clone();
-        let dest = dest.unwrap_or_else(|| self.local(ty, None)?);
+        let ty = self.lowering.copied_type(&tables.nodes[node].ty)?;
+        let dest = dest.map_or_else(|| self.local(ty, None), Ok)?;
         let target = self.callee(reader)?;
         assert!(
             !matches!(target, Target::Construct { .. } | Target::Value(_)),
@@ -52,7 +52,7 @@ impl Builder<'_, '_> {
         let arguments = Arguments {
             args: alloc::vec![Operand::Const(constant)],
             receiver: None,
-            argument: Some((**parameter).clone()),
+            argument: Some(self.lowering.copied_type(parameter)?),
         };
         self.apply(target, arguments, dest, node)?
 

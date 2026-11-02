@@ -35,8 +35,8 @@ impl Builder<'_, '_> {
                 self.count(node)?;
                 let rvalue = Rvalue::Cast {
                     row: *row,
-                    from: from.clone(),
-                    to: to.clone(),
+                    from: self.lowering.copied_type(from)?,
+                    to: self.lowering.copied_type(to)?,
                     value: operand,
                 };
                 self.materialize(rvalue, dest, ty, node)?
@@ -50,7 +50,7 @@ impl Builder<'_, '_> {
                 let value = self.lower(*value)?;
                 self.count(node)?;
                 let rvalue = Rvalue::Pack {
-                    tag: tag.clone(),
+                    tag: self.lowering.copied_type(tag)?,
                     value,
                 };
                 self.materialize(rvalue, dest, ty, node)?
@@ -63,7 +63,7 @@ impl Builder<'_, '_> {
                     ir::Predicate::Function { .. }
                 ) && !matches!(value, Operand::Local(_))
                 {
-                    let local = self.local(ty.clone(), None)?;
+                    let local = self.local(self.lowering.copied_type(ty)?, None)?;
                     value = self.place(value, Some(local), node)?;
                 }
                 self.lowering
@@ -99,7 +99,7 @@ impl Builder<'_, '_> {
             unreachable!("an operation takes the value")
         };
         let target: Target = self.callee(operation)?;
-        let out = self.local((**result).clone(), None)?;
+        let out = self.local(self.lowering.copied_type(result)?, None)?;
         let arguments = Arguments {
             args: vec![value],
             receiver: Some(value),
@@ -138,10 +138,10 @@ impl Builder<'_, '_> {
         let mut value = value;
         if let Some(callee) = callee {
             if !trivial(parameter) {
-                let checked = self.local(from.clone(), None)?;
+                let checked = self.local(self.lowering.copied_type(from)?, None)?;
                 let rvalue = Rvalue::Convert {
                     mode: ir::ConversionMode::Check,
-                    predicate: parameter.clone(),
+                    predicate: self.lowering.copied_predicate(parameter)?,
                     value,
                 };
                 self.assign(checked, rvalue, node)?;
@@ -151,7 +151,7 @@ impl Builder<'_, '_> {
         }
         let rvalue = Rvalue::Convert {
             mode: *mode,
-            predicate: target.clone(),
+            predicate: self.lowering.copied_predicate(target)?,
             value,
         };
         self.assign(dest, rvalue, node)?;
@@ -172,12 +172,12 @@ impl Builder<'_, '_> {
         let mut builder = Builder::new(
             self.lowering,
             node,
-            (**result).clone(),
+            self.lowering.copied_type(result)?,
             hidden,
             Vec::new(),
         )?;
         builder.count(node)?;
-        builder.spot(None, (**parameter).clone())?;
+        builder.spot(None, builder.lowering.copied_type(parameter)?)?;
         builder.convert(node, Operand::Local(1), 0)?;
         builder.terminate(Terminator::Return, node)?;
         let body = builder.finish(None)?;

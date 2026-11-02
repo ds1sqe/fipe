@@ -304,8 +304,7 @@ impl Builder<'_, '_> {
     ) -> super::Lowered<Option<Callee>> {
         Ok({
         let row = &self.tables().dispatch[member].rows[selected.row];
-        let body =
-            self.lowering.receiver_adapter(member, selected.row, node)?;
+        let Some(body) = self.lowering.receiver_adapter(member, selected.row, node)? else { return Ok(None); };
         let mut witnesses =
             alloc::vec![substitute(&row.receiver, &selected.bindings)];
         if let ir::Implementation::Definition { meanings, .. } = &row.target {

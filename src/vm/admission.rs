@@ -24,6 +24,15 @@ pub(crate) fn copy_type(
     .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
+pub(crate) fn project_type(
+    ty: &Type, parameters: &[usize], arguments: &[Type], tables: &ir::Tables,
+    meter: Rc<RunMeter>,
+) -> Result<Forest, RunBound> {
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    super::resource::materialize(ty, parameters, arguments, tables, &work, &mut Ok)
+        .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
+}
+
 pub(crate) fn copy_predicate(
     predicate: &ir::Predicate,
     meter: Rc<RunMeter>,
