@@ -1157,7 +1157,7 @@ pub parse:
                                             "\n"
                                         }
                                         else if piece.text == "" {
-                                            if i == 0 {
+                                            if out == "" {
                                                 "\n"
                                             } else {
                                                 ""

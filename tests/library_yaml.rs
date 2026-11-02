@@ -299,6 +299,7 @@ fn exact_block_chomping_at_eof_and_folding() {
         "yaml.parse p input | { Ok (yaml.Text text) => text, _ => fault \"expected block text\" }",
         &[("|\n  \tx", "\tx"), (">-\n  a\n  \tb\n  c", "a\n\tb\nc")],
     );
+    h.text_cases("yaml.parse p input | { Ok (yaml.Text text) => text, _ => fault \"expected block text\" }", &[(">-\n\n\n  a", "\n\na"), (">+\n\n\n  a\n", "\n\na\n")]);
 }
 
 #[test]
