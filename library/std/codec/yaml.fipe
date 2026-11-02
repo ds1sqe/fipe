@@ -932,7 +932,7 @@ pub parse:
                     }
                 }
             }
-            # A mapping indicator is recognized only outside scalar quotes and flow collections.
+            # s.pos retains the scalar start while pos scans; punctuation inside plain text stays data.
             mapping_colon:
                 Natural -> Integer -> Natural -> State -> Result<Maybe<Natural> * State, Failure> =
                 pos        quote      nested     s => {
@@ -958,21 +958,22 @@ pub parse:
                         mapping_colon (pos + 1) quote nested s
                     }
                 }
-                else if (b == 34
-                             || b == 39) {
+                else if ((b == 34
+                              || b == 39)
+                             && (pos == s.pos
+                                || nested > 0)) {
                     mapping_colon (pos + 1) b nested s
                 }
-                else if (b == 91
-                             || b == 123) {
+                else if ((b == 91
+                              || b == 123)
+                             && (pos == s.pos
+                                || nested > 0)) {
                     mapping_colon (pos + 1) 0 (nested + 1) s
                 }
-                else if (b == 93
-                             || b == 125) {
-                    if nested == 0 {
-                        Ok (Nothing, s)
-                    } else {
-                        mapping_colon (pos + 1) 0 (nested - 1) s
-                    }
+                else if ((b == 93
+                              || b == 125)
+                             && nested > 0) {
+                    mapping_colon (pos + 1) 0 (nested - 1) s
                 }
                 else if (b == 35
                              && (pos == 0

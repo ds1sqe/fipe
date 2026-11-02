@@ -303,6 +303,35 @@ fn exact_block_chomping_at_eof_and_folding() {
 }
 
 #[test]
+fn plain_block_keys_keep_embedded_punctuation_as_text() {
+    let mut h = Harness::new();
+    h.text_cases(
+        "doc = must (yaml.parse p input)\nmust (yaml.stringify e doc)",
+        &[
+            ("it's: ok", "\"it's\": \"ok\""),
+            ("a\"b: ok", "\"a\\\"b\": \"ok\""),
+            ("- it's: ok", "-\n  \"it's\": \"ok\""),
+            ("- a\"b: ok", "-\n  \"a\\\"b\": \"ok\""),
+            ("a[b: ok", "\"a[b\": \"ok\""),
+            ("a{b: ok", "\"a{b\": \"ok\""),
+            ("a]b: ok", "\"a]b\": \"ok\""),
+            ("a}b: ok", "\"a}b\": \"ok\""),
+            ("{it's: ok}", "\"it's\": \"ok\""),
+            ("'it''s': ok", "\"it's\": \"ok\""),
+            ("\"a\\\"b\": ok", "\"a\\\"b\": \"ok\""),
+            ("\"a: [#]\": ok # tail", "\"a: [#]\": \"ok\""),
+            ("- 'a: [#]': ok # tail", "-\n  \"a: [#]\": \"ok\""),
+            ("a#b: ok # tail", "\"a#b\": \"ok\""),
+            ("[\"a: [#]\", {k: \"v: # []\"}]", "- \"a: [#]\"\n-\n  \"k\": \"v: # []\""),
+        ],
+    );
+    h.checks(&[
+        ("it's: ok", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"it's\", yaml.Text \"ok\")]))"),
+        ("- a\"b: ok", "(yaml.parse p input) == (Ok (yaml.Sequence [yaml.Mapping [(\"a\\\"b\", yaml.Text \"ok\")]]))"),
+    ]);
+}
+
+#[test]
 fn yaml_flow_keys_scalars_and_located_unsupported_features() {
     let mut h = Harness::new();
     h.encoded("\"<<\": 2", "\"<<\": 2");
