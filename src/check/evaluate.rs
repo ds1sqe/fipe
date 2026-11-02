@@ -380,11 +380,10 @@ fn demanded(
         match evaluate_context(unit, node, budget, &[], checked) {
             Evaluation::Value(value) => {
                 prepare(unit, node, &value, phase, checked);
-                phase.prepared.push((
-                    origins[unit.tables().nodes[node].namespace].clone(),
-                    span,
-                    known(&value, &unit.tables(), checked),
-                ));
+                match known(&value, &unit.tables(), checked.map(|checked| checked.context.meter())) {
+                    Ok(known) => phase.prepared.push((origins[unit.tables().nodes[node].namespace].clone(), span, known)),
+                    Err(error) => checked.expect("only checked preparation can refuse").context.failed(error),
+                }
             }
             Evaluation::Inactive => {
                 unreachable!("standalone demand has no marked context")
@@ -462,32 +461,15 @@ fn failure(
     }
 }
 
-fn shown(
-    value: &Value,
-    tables: &ir::Tables,
-    checked: Option<Checked<'_>>,
-) -> String {
-    let Some(checked) = checked else {
-        return value::structural::show(value, tables);
-    };
-    match value::structural::show_with(value, tables, &mut |amount| {
-        checked
-            .context
-            .meter()
-            .reserve(amount)
-            .map_err(|_| value::Reason::Budget)
-    }) {
+fn rendered(value: &Value, tables: &ir::Tables, meter: Option<&crate::admission::RunMeter>) -> Result<String, crate::admission::PrepareError> {
+    let Some(meter) = meter else { return Ok(value::structural::show(value, tables)); };
+    value::structural::show_with(value, tables, &mut |amount| meter.reserve(amount).map_err(|_| value::Reason::Budget))
+        .map_err(|_| meter.exhausted().map_or(crate::admission::PrepareError::InvalidSource { site: Span::default() }, |bound| crate::admission::PrepareError::LimitExceeded { bound }))
+}
+fn shown(value: &Value, tables: &ir::Tables, checked: Option<Checked<'_>>) -> String {
+    match rendered(value, tables, checked.map(|checked| checked.context.meter())) {
         Ok(shown) => shown,
-        Err(_) => {
-            let error = checked.context.meter().exhausted().map_or(
-                crate::admission::PrepareError::InvalidSource {
-                    site: Span::default(),
-                },
-                |bound| crate::admission::PrepareError::LimitExceeded { bound },
-            );
-            checked.context.failed(error);
-            String::new()
-        }
+        Err(error) => { checked.expect("only checked rendering refuses").context.failed(error); String::new() }
     }
 }
 
@@ -496,10 +478,19 @@ fn shown(
 fn known(
     value: &Value,
     tables: &ir::Tables,
-    checked: Option<Checked<'_>>,
-) -> Known {
+    meter: Option<&crate::admission::RunMeter>,
+) -> Result<Known, crate::admission::PrepareError> {
     use crate::limits::known::{Integer, Range};
-    match value {
+    if let Some(meter) = meter {
+        let limbs = match value { Value::Big(big) => big.magnitude.bit_length().div_ceil(64), Value::Int(n) => usize::from(*n != 0), _ => 0 };
+        if matches!(value, Value::Big(_) | Value::Int(_)) {
+            // The exact range owns two independent magnitude copies.
+            let edges = limbs.checked_mul(2).and_then(|n| n.checked_add(4)).ok_or(crate::admission::PrepareError::LimitExceeded { bound: crate::admission::RunBound::Edges })?;
+            meter.reserve(crate::admission::Charges { nodes: 8, edges, members: 0, work: u64::try_from(edges).unwrap_or(u64::MAX) })
+                .map_err(|bound| crate::admission::PrepareError::LimitExceeded { bound })?;
+        }
+    }
+    Ok(match value {
         Value::Int(n) => Known {
             range: Some(Range::exact(Integer::new(
                 *n < 0,
@@ -529,10 +520,10 @@ fn known(
             }
         }
         _ => Known {
-            exact: Some(shown(value, tables, checked)),
+            exact: Some(rendered(value, tables, meter)?),
             ..Known::default()
         },
-    }
+    })
 }
 
 /// Settle each plan entry of the unit on an exact value.
@@ -1017,6 +1008,30 @@ mod bounded_tests {
     use super::*;
     use crate::admission::{producer::Constants, RunLimits, RunMeter};
     use alloc::rc::Rc;
+
+    #[test]
+    fn exact_big_range_reserves_both_copies_before_preparation() {
+        let source = "9".repeat(512);
+        let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
+        let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
+        let program = compile::compile(&unit);
+        let mut machine = Machine::new(None);
+        let Outcome::Done(Ok(value @ Value::Big(_))) = machine.run(&program) else { panic!("genuine large Integer source") };
+        let expected = known(&value, &program.tables.borrow(), None).unwrap();
+        let meter = RunMeter::new(RunLimits::default());
+        let actual = known(&value, &program.tables.borrow(), Some(&meter)).unwrap();
+        assert_eq!(actual.range, expected.range);
+        let exact = meter.charges();
+        assert!(known(&value, &program.tables.borrow(), Some(&RunMeter::new(RunLimits { nodes: exact.nodes, edges: exact.edges, members: 0, work: exact.work }))).is_ok());
+        for (limits, bound) in [
+            (RunLimits { nodes: exact.nodes - 1, ..RunLimits::default() }, RunBound::Nodes),
+            (RunLimits { edges: exact.edges - 1, ..RunLimits::default() }, RunBound::Edges),
+            (RunLimits { work: exact.work - 1, ..RunLimits::default() }, RunBound::Work),
+            (RunLimits { work: 0, ..RunLimits::default() }, RunBound::Work),
+        ] {
+            assert!(matches!(known(&value, &program.tables.borrow(), Some(&RunMeter::new(limits))), Err(crate::admission::PrepareError::LimitExceeded { bound: actual }) if actual == bound));
+        }
+    }
 
     #[test]
     fn compile_constant_copy_is_iterative_and_checks_each_limit() {

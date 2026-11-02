@@ -18,6 +18,17 @@ pub(super) enum Shape {
     Tag(usize),
 }
 
+enum Binding<'a> {
+    Pattern(&'a Pattern, Operand),
+    Parts {
+        place: Operand,
+        ty: crate::value::resource::Forest,
+        shape: Shape,
+        parts: alloc::vec::IntoIter<(usize, &'a Pattern)>,
+        read: Vec<(usize, Operand)>,
+    },
+}
+
 impl<'a> Builder<'_, 'a> {
     /// The type of a place, with fixed session meanings substituted.
     pub(super) fn place_type(&self, place: Operand) -> super::Lowered<crate::value::resource::Forest> {
@@ -78,11 +89,13 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
     ) -> super::Lowered<Operand> {
         Ok({
+        self.lowering.charge(0, 0, u64::try_from(read.len()).unwrap_or(u64::MAX))?;
         if let Some((_, operand)) = read.iter().find(|(at, _)| *at == index) {
             return Ok(*operand);
         }
         let local = self.local(self.part_type(ty, shape, index)?, None)?;
         self.assign(local, Rvalue::Field(place, index), node)?;
+        self.lowering.charge(0, 1, 1)?;
         read.push((index, Operand::Local(local)));
         Operand::Local(local)
 
@@ -100,6 +113,7 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
     ) -> super::Lowered<Vec<(Operand, &'a Pattern)>> {
         Ok({
+        self.lowering.charge(0, parts.len(), u64::try_from(parts.len()).unwrap_or(u64::MAX))?;
         parts
             .into_iter()
             .filter(|(_, part)| !matches!(part.kind, PatternKind::Any))
@@ -112,65 +126,53 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// An irrefutable binding pattern: its parts into locals.
-    pub(super) fn bind_pattern(
-        &mut self,
-        pattern: &'a Pattern,
-        place: Operand,
-        node: usize,
-    ) -> super::Lowered<()> {
-        Ok({
-        let ty = self.place_type(place)?;
-        let (shape, parts): (Shape, Vec<(usize, &'a Pattern)>) =
-            match &pattern.kind {
-                PatternKind::Any => return Ok(()),
-                PatternKind::Slot(slot) => {
-                    self.bind_slot(*slot, place, node)?;
-                    return Ok(());
+    pub(super) fn bind_pattern(&mut self, pattern: &'a Pattern, place: Operand, node: usize) -> super::Lowered<()> {
+        self.lowering.charge(1, 1, 1)?;
+        let mut pending = alloc::vec![Binding::Pattern(pattern, place)];
+        while let Some(binding) = pending.pop() {
+            self.lowering.charge(1, 0, 1)?;
+            match binding {
+                Binding::Pattern(pattern, place) => {
+                    match &pattern.kind {
+                        PatternKind::Any => continue,
+                        PatternKind::Slot(slot) => { self.bind_slot(*slot, place, node)?; continue; }
+                        _ => {}
+                    }
+                    let ty = self.place_type(place)?;
+                    let count = match &pattern.kind {
+                        PatternKind::Tuple(parts) | PatternKind::List(parts) | PatternKind::Constructor { parts, .. } => parts.len(),
+                        PatternKind::Record { fields, .. } => fields.len(),
+                        other => unreachable!("an irrefutable composite {other:?}"),
+                    };
+                    self.lowering.charge(1, count.checked_add(1).ok_or(crate::admission::RunBound::Edges)?, u64::try_from(count).unwrap_or(u64::MAX))?;
+                    let (shape, parts): (Shape, Vec<_>) = match &pattern.kind {
+                        PatternKind::Tuple(parts) => (Shape::Tuple, parts.iter().enumerate().collect()),
+                        PatternKind::List(parts) => {
+                            assert!(matches!(&ty.0[0], Type::Array { .. }), "a list binding takes an array");
+                            (Shape::Array, parts.iter().enumerate().collect())
+                        }
+                        PatternKind::Constructor { meaning, constructor, parts } => (Shape::Record { meaning: *meaning, constructor: *constructor }, parts.iter().enumerate().collect()),
+                        PatternKind::Record { meaning, constructor, fields } => (Shape::Record { meaning: *meaning, constructor: *constructor }, fields.iter().map(|(index, part)| (*index, part)).collect()),
+                        _ => unreachable!(),
+                    };
+                    pending.push(Binding::Parts { place, ty, shape, parts: parts.into_iter(), read: Vec::new() });
                 }
-                PatternKind::Tuple(parts) => {
-                    (Shape::Tuple, parts.iter().enumerate().collect())
+                Binding::Parts { place, ty, shape, mut parts, mut read } => {
+                    let mut next = None;
+                    for (index, part) in parts.by_ref() {
+                        self.lowering.charge(0, 0, 1)?;
+                        if !matches!(part.kind, PatternKind::Any) { next = Some((index, part)); break; }
+                    }
+                    if let Some((index, part)) = next {
+                        let operand = self.part(place, &ty.0[0], shape, index, &mut read, node)?;
+                        self.lowering.charge(1, 2, 2)?;
+                        pending.push(Binding::Parts { place, ty, shape, parts, read });
+                        pending.push(Binding::Pattern(part, operand));
+                    }
                 }
-                PatternKind::List(parts) => {
-                    assert!(
-                        matches!(&ty.0[0], Type::Array { .. }),
-                        "a list binding takes an array"
-                    );
-                    (Shape::Array, parts.iter().enumerate().collect())
-                }
-                PatternKind::Constructor {
-                    meaning,
-                    constructor,
-                    parts,
-                } => (
-                    Shape::Record {
-                        meaning: *meaning,
-                        constructor: *constructor,
-                    },
-                    parts.iter().enumerate().collect(),
-                ),
-                PatternKind::Record {
-                    meaning,
-                    constructor,
-                    fields,
-                } => (
-                    Shape::Record {
-                        meaning: *meaning,
-                        constructor: *constructor,
-                    },
-                    fields.iter().map(|(index, part)| (*index, part)).collect(),
-                ),
-                other => unreachable!("a refutable binding pattern {other:?}"),
-            };
-        let mut read = Vec::new();
-        for (index, part) in parts {
-            if matches!(part.kind, PatternKind::Any) {
-                continue;
             }
-            let operand = self.part(place, &ty.0[0], shape, index, &mut read, node)?;
-            self.bind_pattern(part, operand, node)?;
         }
-
-        })
+        Ok(())
     }
 
     /// A pattern's slot takes a part: a line's name stores its global,

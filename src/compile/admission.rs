@@ -355,6 +355,7 @@ mod lowering_quota_tests {
     fn guarded_fallbacks_and_overlapping_bindings_keep_original_order() {
         for (source, expected) in [
             ("f: Integer -> Integer = { x if x == 1 => x + 10, x if x == 2 => x + 20, x => x + 30 }\n(f 1, f 2, f 3)", "(11, 22, 33)"),
+            ("((a, b), (c, d)) = ((1, 2), (3, 4))\n(a, b, c, d)", "(1, 2, 3, 4)"),
             ("f: (Maybe<Integer> * Maybe<Integer>) -> Integer = { (Just x, Just y) if x == y => x, (Just x, _) => x + 10, (_, Just y) => y + 20, _ => 0 }\n(f (Just 2, Just 2), f (Just 3, Nothing), f (Nothing, Just 4), f (Nothing, Nothing))", "(2, 13, 24, 0)"),
         ] {
             let module = crate::parse::parse(crate::lex::lex(source)).unwrap();
