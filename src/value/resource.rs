@@ -14,6 +14,16 @@ impl Values {
     pub(crate) fn take(&mut self, index: usize) -> Value {
         core::mem::replace(&mut self.0[index], Value::Unit)
     }
+    /// Drain a final container field without cloning any strong alias.
+    pub(crate) fn shared(values: &mut Rc<Vec<Value>>) {
+        if Rc::strong_count(values) == 1 {
+            // make_mut only detaches Weak pointers here; the Vec is moved, not cloned.
+            drop(Self(core::mem::take(Rc::make_mut(values))));
+        } else {
+            // Release this strong alias now: a later field may own its other alias.
+            drop(core::mem::replace(values, Rc::new(Vec::new())));
+        }
+    }
     fn append(&mut self, mut values: Vec<Value>) {
         if self.0.is_empty() {
             self.0 = values;

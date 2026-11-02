@@ -2687,88 +2687,126 @@ mod immediate_allocation_tests {
             (alloc::format!("({big} * 3) / {big}", big = "9".repeat(80)), Value::Int(3)),
             (alloc::format!("({big} * 3 + 7) % {big}", big = "9".repeat(80)), Value::Int(7)),
         ] {
-            let mut session = CheckedSession::new(
-                crate::decl::Declarations::new(),
-                check::Options::default(),
-                Limits::default(),
-                ProducerLimits::default(),
-            )
-            .unwrap();
-            let Outcome::Done(Ok(report)) = session.line(&source) else {
-                panic!("genuine source: {source}")
-            };
-            assert!(
-                report.diagnostics().is_empty(),
-                "{source}: {:?}",
-                report.diagnostics()
-            );
-            let code = &report.executable().unwrap().0;
-            let context = CompileContext::new(
-                Rc::clone(&session.owner),
-                Rc::new(RunMeter::new(ProducerLimits::default())),
-                Limits::default(),
-            );
-            let mut legacy = Machine::new(None);
-            assert!(
-                matches!(legacy.run(&code.program), Outcome::Done(Ok(value)) if value == expected), "legacy: {source}"
-            );
-            let (outcome, fuel, meter) =
-                execute_metered(&session, code, &context, RunLimits::default());
-            assert!(
-                matches!(outcome, Outcome::Done(Ok(value)) if value == expected), "checked: {source}"
-            );
-            assert_eq!(fuel, legacy.charged());
-            let charges = meter.charges();
-            let exact = RunLimits {
-                nodes: charges.nodes,
-                edges: charges.edges,
-                members: charges.members,
-                work: charges.work,
-            };
-            assert!(
-                matches!(execute_metered(&session, code, &context, exact).0, Outcome::Done(Ok(value)) if value == expected)
-            );
-            for (limits, bound) in [
-                (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
-                (
-                    RunLimits {
-                        nodes: exact.nodes - 1,
-                        ..exact
-                    },
-                    RunBound::Nodes,
-                ),
-                (RunLimits { edges: 0, ..exact }, RunBound::Edges),
-                (
-                    RunLimits {
-                        edges: exact.edges - 1,
-                        ..exact
-                    },
-                    RunBound::Edges,
-                ),
-                (RunLimits { work: 0, ..exact }, RunBound::Work),
-                (
-                    RunLimits {
-                        work: exact.work - 1,
-                        ..exact
-                    },
-                    RunBound::Work,
-                ),
-            ] {
-                let (outcome, _, meter) =
-                    execute_metered(&session, code, &context, limits);
-                assert!(matches!(
-                    outcome,
-                    Outcome::Done(Err(crate::vm::Fault {
-                        reason: crate::value::Reason::Budget,
-                        ..
-                    }))
-                ));
-                assert_eq!(meter.exhausted(), Some(bound));
-            }
-            assert!(
-                matches!(execute_metered(&session, code, &context, RunLimits::default()).0, Outcome::Done(Ok(value)) if value == expected)
-            );
+            check(&source, |value, _| assert_eq!(*value, expected, "{source}"));
         }
+    }
+
+    #[test]
+    fn genuine_numeric_read_and_literal_outputs_keep_exact_quotas() {
+        for (source, expected) in [
+            (r#""7" | read<Integer>"#, "Ok 7"),
+            (r#""x" | read<Integer>"#, r#"Err (ParseError "not an integer: \"x\"")"#),
+            (r#""1.5" | read<F64>"#, "Ok 1.5"),
+            (r#""NaN" | read<F64>"#, r#"Err (ParseError "not a number: \"NaN\"")"#),
+            ("x: Integer = 2e3\nx", "2000"),
+            ("x: Integer = 250e-1\nx", "25"),
+            ("x: F64 = 1.25\nx", "1.25"),
+        ] {
+            check(source, |value, tables| assert_eq!(crate::value::structural::show(value, tables), expected, "{source}"));
+        }
+    }
+
+    #[test]
+    fn genuine_native_wrappers_and_pending_starts_keep_known_outputs() {
+        for (source, expected) in [
+            (r#""hé" | bytes | utf8"#, r#"Ok "hé""#),
+            ("x: Vec<U8> = [104,255]\nx | utf8", "Err (Utf8Error 1)"),
+            (r#""é雪" | contains "雪""#, "True"),
+            (r#""é雪" | starts_with "é""#, "True"),
+            (r#""é雪" | ends_with "é""#, "False"),
+            ("[1,2] | enumerate", "[(0, 1), (1, 2)]"),
+            (r#"zip [1,2] ["x"]"#, r#"[(1, "x")]"#),
+            ("[Ok 1, Ok 2] | collect", "Ok [1, 2]"),
+            (r#"[Ok 1, Err "no", Err "late"] | collect"#, r#"Err "no""#),
+            ("[1,2] | map (x => x+1)", "[2, 3]"),
+            ("[1,2] | fold 0 (a b => a+b)", "3"),
+            ("[1,2,3] | filter (x => x>1)", "[2, 3]"),
+            ("[1,2,3] | sum", "6"),
+            ("[3,1,2] | sort", "[1, 2, 3]"),
+            ("[1,2,1] | count", "[Count 1 2, Count 2 1]"),
+        ] {
+            check(source, |value, tables| assert_eq!(crate::value::structural::show(value, tables), expected, "{source}"));
+        }
+    }
+
+    fn check(source: &str, expected: impl Fn(&Value, &ir::Tables)) {
+        let mut session = CheckedSession::new(
+            crate::decl::Declarations::new(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(report)) = session.line(&source) else {
+            panic!("genuine source: {source}")
+        };
+        assert!(
+            report.diagnostics().is_empty(),
+            "{source}: {:?}",
+            report.diagnostics()
+        );
+        let code = &report.executable().unwrap().0;
+        let context = CompileContext::new(
+            Rc::clone(&session.owner),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+            Limits::default(),
+        );
+        let verify = |outcome| {
+            let Outcome::Done(Ok(value)) = outcome else { panic!("source must finish: {source}") };
+            expected(&value, &code.program.tables.borrow());
+        };
+        let mut legacy = Machine::new(None);
+        verify(legacy.run(&code.program));
+        let (outcome, fuel, meter) =
+            execute_metered(&session, code, &context, RunLimits::default());
+        verify(outcome);
+        assert_eq!(fuel, legacy.charged());
+        let charges = meter.charges();
+        let exact = RunLimits {
+            nodes: charges.nodes,
+            edges: charges.edges,
+            members: charges.members,
+            work: charges.work,
+        };
+        verify(execute_metered(&session, code, &context, exact).0);
+        for (limits, bound) in [
+            (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
+            (
+                RunLimits {
+                    nodes: exact.nodes - 1,
+                    ..exact
+                },
+                RunBound::Nodes,
+            ),
+            (RunLimits { edges: 0, ..exact }, RunBound::Edges),
+            (
+                RunLimits {
+                    edges: exact.edges - 1,
+                    ..exact
+                },
+                RunBound::Edges,
+            ),
+            (RunLimits { work: 0, ..exact }, RunBound::Work),
+            (
+                RunLimits {
+                    work: exact.work - 1,
+                    ..exact
+                },
+                RunBound::Work,
+            ),
+        ] {
+            let (outcome, _, meter) =
+                execute_metered(&session, code, &context, limits);
+            assert!(matches!(
+                outcome,
+                Outcome::Done(Err(crate::vm::Fault {
+                    reason: crate::value::Reason::Budget,
+                    ..
+                }))
+            ));
+            assert_eq!(meter.exhausted(), Some(bound));
+        }
+        verify(execute_metered(&session, code, &context, RunLimits::default()).0);
     }
 }
 

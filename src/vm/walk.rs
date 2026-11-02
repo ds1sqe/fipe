@@ -58,6 +58,7 @@ impl Drop for Build {
         drop(crate::value::resource::Forest(core::mem::take(
             &mut self.parts,
         )));
+        drop(crate::value::resource::Values(core::mem::take(&mut self.built)));
     }
 }
 
@@ -71,6 +72,24 @@ pub(super) enum Shape {
     },
     /// The one type a default is asked of.
     Top,
+}
+
+impl Drop for Walk {
+    fn drop(&mut self) {
+        match self {
+            Self::Eq {work} => for (a,b,ty) in work.drain(..) {
+                drop(crate::value::resource::Values(alloc::vec![b,a]));
+                drop(ty);
+            },
+            Self::Cmp {work} => for item in work.drain(..) {
+                if let Order::Pair(a,b,ty) = item { drop(crate::value::resource::Values(alloc::vec![b,a])); drop(ty); }
+            },
+            Self::Show {work,..} => for piece in work.drain(..) {
+                if let Piece::Value(value,_,ty) = piece { drop(crate::value::resource::Values(alloc::vec![value])); drop(ty); }
+            },
+            Self::Default {..} => (),
+        }
+    }
 }
 
 impl Walk {

@@ -338,5 +338,7 @@ impl Drop for Node {
 impl Drop for Run {
     fn drop(&mut self) {
         self.stack.clear();
+        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.value, Value::Unit)]));
+        drop(crate::value::resource::Values(core::mem::take(&mut self.rest)));
     }
 }

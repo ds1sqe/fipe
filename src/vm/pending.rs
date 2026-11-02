@@ -268,6 +268,78 @@ pub(super) struct Sum {
     acc: Option<Value>,
 }
 
+impl Drop for Map {
+    fn drop(&mut self) {
+        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.function, Value::Unit)]));
+        crate::value::resource::Values::shared(&mut self.items);
+        drop(crate::value::resource::Values(core::mem::take(&mut self.out)));
+    }
+}
+impl Drop for Fold {
+    fn drop(&mut self) {
+        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.function, Value::Unit)]));
+        crate::value::resource::Values::shared(&mut self.items);
+        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.acc, Value::Unit)]));
+    }
+}
+impl Drop for Filter {
+    fn drop(&mut self) {
+        drop(crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.function, Value::Unit)]));
+        crate::value::resource::Values::shared(&mut self.items);
+        if let Some(value) = self.current.take() { drop(crate::value::resource::Values(alloc::vec![value])); }
+        drop(crate::value::resource::Values(core::mem::take(&mut self.out)));
+    }
+}
+impl Drop for Sum {
+    fn drop(&mut self) {
+        crate::value::resource::Values::shared(&mut self.items);
+        if let Some(value) = self.acc.take() { drop(crate::value::resource::Values(alloc::vec![value])); }
+    }
+}
+impl Drop for Arguments {
+    fn drop(&mut self) {
+        drop(crate::value::resource::Values(core::mem::take(&mut self.values)));
+        drop(self.guards.owner.take());
+        if let Some(value) = self.completed.take() { drop(crate::value::resource::Values(alloc::vec![value])); }
+    }
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        match self {
+            Self::Apply { rest, .. } => {
+                if let Some(rest) = rest.take() { drop(crate::value::resource::Values(rest)); }
+            }
+            Self::Then(call) => {
+                if let Some((function, payload)) = call.take() {
+                    drop(crate::value::resource::Values(alloc::vec![payload, function]));
+                }
+            }
+            Self::Once(call) => {
+                let mut call = call.take();
+                while let Some(invoke) = call.take() {
+                    match invoke {
+                        Invoke::Function(function, args) => {
+                            drop(crate::value::resource::Values(alloc::vec![function]));
+                            drop(crate::value::resource::Values(args));
+                        }
+                        Invoke::Body {args, meanings, ..} => {
+                            drop(crate::value::resource::Values(args));
+                            drop(crate::value::resource::Forest(meanings));
+                        }
+                        Invoke::Declared {args, ..} => drop(crate::value::resource::Values(args)),
+                        Invoke::Value(value) => drop(crate::value::resource::Values(alloc::vec![value])),
+                        Invoke::Native(mut pending) => {
+                            if let Self::Once(next) = &mut *pending { call = next.take(); }
+                            drop(pending);
+                        }
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
 impl Pending {
     pub(super) fn map(function: Value, over: Value) -> Step {
         match &over {
@@ -719,5 +791,28 @@ pub(super) fn supplied_target(
             }))
         }
         _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod native_owner_tests {
+    extern crate std;
+    use super::*;
+
+    #[test]
+    fn nested_once_final_owners_drop_without_recursive_native_destruction() {
+        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
+            let leaf = Rc::new(alloc::vec![Value::Int(7)]);
+            let weak = Rc::downgrade(&leaf);
+            let mut value = Value::Seq(leaf);
+            for _ in 0..20_000 { value = Value::Tuple(Rc::new(alloc::vec![value])); }
+            // Mechanical drop stress only; no synthetic state is admitted or run.
+            let mut pending = Pending::Once(Some(Invoke::Value(value)));
+            for _ in 0..20_000 {
+                pending = Pending::Once(Some(Invoke::Native(alloc::boxed::Box::new(pending))));
+            }
+            drop(pending);
+            assert!(weak.upgrade().is_none());
+        }).unwrap().join().unwrap();
     }
 }

@@ -131,6 +131,7 @@ pub(super) fn immediate(
         }
         Native::Literal(of) => {
             let form = &args.0[0];
+            literal(of, form, ctx)?;
             let value = match of {
                 Of::Integer => arith::literal(&form)?,
                 Of::F32 => float::literal(&form, false)?,
@@ -163,6 +164,7 @@ pub(super) fn immediate(
             let Value::Text(text) = text else {
                 unreachable!("text")
             };
+            numeric_parse(ctx, text.len(), matches!(of, Of::F32 | Of::F64))?;
             done(match of {
                 Of::F32 => float::read(&text, false, prelude),
                 Of::F64 => float::read(&text, true, prelude),
@@ -189,8 +191,8 @@ pub(super) fn immediate(
         Native::Hypot => done(float::hypot(&args.take(0), &args.take(1))?),
         Native::Map => {
             match &args.0[1] {
-                Value::Seq(parts) => reserve(ctx, 1, parts.len(), 0)?,
-                Value::Record(record) if record.constructor == 0 => reserve(ctx, 2, 2, 1)?,
+                Value::Seq(parts) => reserve(ctx, 2, parts.len(), 0)?,
+                Value::Record(record) if record.constructor == 0 => reserve(ctx, 3, 2, 1)?,
                 _ => (),
             }
             let (function, over) = (args.take(0), args.take(1));
@@ -219,17 +221,17 @@ pub(super) fn immediate(
             done(args.take(take))
         }
         Native::Fold => {
-            reserve(ctx, 0, 1, 1)?;
+            reserve(ctx, 1, 1, 1)?;
             let (init, function) = (args.take(0), args.take(1));
             Ok(Pending::fold(init, function, &args.0[2]))
         }
         Native::Filter => {
-            reserve(ctx, 1, seq(&args.0[1]).len(), 1)?;
+            reserve(ctx, 2, seq(&args.0[1]).len(), 1)?;
             let function = args.take(0);
             Ok(Pending::filter(function, &args.0[1]))
         }
         Native::Sum => {
-            reserve(ctx, 0, 1, 1)?;
+            reserve(ctx, 1, 1, 1)?;
             Ok(Pending::sum(&args.0[0]))
         }
         Native::First => {
@@ -390,13 +392,13 @@ pub(super) fn immediate(
             done(text::replace(&args.0[0], &args.0[1], &args.0[2]))
         }
         Native::Count => {
-            reserve(ctx, 0, 1, 1)?;
+            reserve(ctx, 1, 1, 1)?;
             Ok(Count::start(&args.0[0]))
         }
         Native::Sort => {
             if ctx.work.is_bounded() {
                 let count = seq(&args.0[2]).len();
-                reserve(ctx, 3, product(ctx, count, 3)?, product(ctx, count, 2)?)?;
+                reserve(ctx, 4, product(ctx, count, 3)?, product(ctx, count, 2)?)?;
             }
             let desc = prelude.is_true(&args.0[1]);
             let by = args.take(0);
@@ -405,11 +407,59 @@ pub(super) fn immediate(
     }
 }
 
+fn numeric_parse(ctx: &Ctx<'_>, size: usize, float: bool) -> Result<(), Reason> {
+    if !ctx.work.is_bounded() { return Ok(()); }
+    // Debug escaping emits at most ten bytes per input scalar, plus quotes/prefix.
+    // Both the temporary diagnostic and parse_error's owned Text copy are paid.
+    let diagnostic = sum(ctx, product(ctx, size, 10)?, 18)?;
+    let edges = sum(ctx, product(ctx, diagnostic, 2)?, sum(ctx, product(ctx, size, 2)?, 2)?)?;
+    let work = if float {
+        // Pinned core dec2flt: <=256 shifts over <=768 stored decimal digits,
+        // with four bounded digit/lookup/trim passes per shift (rounded to800).
+        sum(ctx, 256 * 4 * 800, product(ctx, size, 4)?)?
+    } else {
+        sum(ctx, product(ctx, product(ctx, size, size)?, 2)?, product(ctx, size, 4)?)?
+    };
+    reserve(ctx, if float { 5 } else { 4 }, sum(ctx, edges, if float {768} else {0})?, work)
+}
+fn literal(of: Of, form: &Value, ctx: &Ctx<'_>) -> Result<(), Reason> {
+    if !ctx.work.is_bounded() || !matches!(of, Of::Integer | Of::F32 | Of::F64) { return Ok(()); }
+    let Value::Record(record) = form else { unreachable!("number form") };
+    if of == Of::Integer && record.constructor == 0 { return Ok(()); }
+    let digits = &record.fields[0];
+    let a = limbs(digits);
+    let b = if record.constructor == 1 { limbs(&record.fields[1]) } else {0};
+    let inputs = sum(ctx, a, b)?;
+    // Decimal Display clones limbs and collects base-10^19 chunks, before
+    // show's text and the enclosing fraction spelling copy those bytes.
+    let bytes = sum(ctx, product(ctx, inputs, 20)?, 3)?;
+    reserve(ctx, 10, sum(ctx, product(ctx, inputs, 3)?, product(ctx, bytes, 3)?)?, sum(ctx, product(ctx, product(ctx, inputs, inputs)?, 4)?, product(ctx, bytes, 3)?)?)?;
+    numeric_parse(ctx, bytes, of != Of::Integer)?;
+    if of == Of::Integer {
+        let exponent = &record.fields[1];
+        let shift = match exponent {
+            Value::Int(value) => Some(value.unsigned_abs()),
+            Value::Big(value) => value.magnitude.to_u64(),
+            _ => unreachable!("integer exponent"),
+        };
+        // whole_of_fraction refuses larger shifts before constructing the scale.
+        if let Some(shift) = shift.filter(|shift| *shift <=4096) {
+            let shift = usize::try_from(shift).expect("bounded shift");
+            let scale = sum(ctx, shift.div_ceil(16), 1)?;
+            let steps = product(ctx, shift, sum(ctx, scale, 1)?)?;
+            reserve(ctx, sum(ctx, product(ctx, shift, 2)?, 1)?, product(ctx, steps, 2)?, product(ctx, steps, 3)?)?;
+            let negative = match exponent { Value::Int(value) => *value < 0, Value::Big(value) => value.negative, _ => unreachable!() };
+            limb_arithmetic(if negative {Native::Div} else {Native::Mul}, a, scale, ctx)?;
+        }
+    }
+    Ok(())
+}
 fn arithmetic(native: Native, left: &Value, right: &Value, ctx: &Ctx<'_>) -> Result<(), Reason> {
     if !ctx.work.is_bounded() { return Ok(()); }
     if is_float(left) { return reserve(ctx, 0, 0, 1); }
-    let a = limbs(left);
-    let b = limbs(right);
+    limb_arithmetic(native, limbs(left), limbs(right), ctx)
+}
+fn limb_arithmetic(native: Native, a: usize, b: usize, ctx: &Ctx<'_>) -> Result<(), Reason> {
     let inputs = sum(ctx, a, b)?;
     let (nodes, edges, work) = match native {
         Native::Add | Native::Sub => {
