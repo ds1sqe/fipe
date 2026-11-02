@@ -724,7 +724,7 @@ impl Session {
             return Ok(None);
         };
         let index = self.index.get_or_insert_with(Default::default);
-        index.capture_instantiations(context.map(|context|Rc::clone(context.meter())));
+        index.capture_instantiations(context.map(|context|alloc::rc::Rc::clone(context.meter())));
         let mut query;
         let index = if accept {
             index.begin();

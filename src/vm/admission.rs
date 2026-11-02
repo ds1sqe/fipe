@@ -571,7 +571,6 @@ impl super::Machine {
                 })?;
             let instantiation=parameters.instantiation.as_ref().map(|record|project_instantiation(self,frame,program,record,&work)).transpose()?;
             let parameters=&parameters.parameters;
-            let body = &program.bodies[frame.body];
             let tables = program.tables.borrow();
             let mut types = Forest::default();
             work.nodes(1)?;
