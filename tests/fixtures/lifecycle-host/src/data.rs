@@ -1896,7 +1896,8 @@ mod tests {
                 }
                 let mut observed = [0; 10];
                 for (i, slot) in observed.iter_mut().enumerate() {
-                    let wait = if injection == Injection::MissingRead && i == 3 {
+                    let wait = if injection == Injection::MissingRead && i == 3
+                    {
                         Duration::from_millis(200)
                     } else {
                         WAIT
