@@ -1186,16 +1186,12 @@ pub parse:
                         } else {
                             line_tail s
                         }
-                        if block_text {
-                            Ok (next_indent, s) = next_line s
-                            doc | {
-                             Sequence _ => Ok (doc, s), Mapping _ => Ok (doc, s),
-                             _ => if (next_indent > parent && (peek s) != -1) { Err (Failure UnsupportedMultilineScalar s.pos) } else { Ok (doc, s) },
-                            }
-                        } else {
-                            Ok (_, s) = next_line s
-                            Ok (doc, s)
-                        }
+                        Ok (next_indent, s) = next_line s
+                        if block_text { Ok (doc, s) }
+                        else { doc | {
+                            Sequence _ => Ok (doc, s), Mapping _ => Ok (doc, s),
+                            _ => if (next_indent > parent && (peek s) != -1) { Err (Failure UnsupportedMultilineScalar s.pos) } else { Ok (doc, s) },
+                        } }
                     }
                 }
                 block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
