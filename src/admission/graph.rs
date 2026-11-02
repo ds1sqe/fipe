@@ -396,7 +396,7 @@ mod tests {
                     for call in calls {
                         assert_eq!(call.shape.parameters().len(),3);
                         assert!(matches!(call.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.integer));
-                        assert!(matches!(call.shape.witnesses(),[ir::Type::Meaning {index,..}] if Some(*index)==prelude.integer));
+                        assert!(matches!(call.shape.witnesses(),[ir::Type::Meaning {index,..}] if Some(*index)==prelude.integer),"adapter witnesses: {:?}",call.shape.witnesses());
                     }
                 }
             }

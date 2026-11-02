@@ -976,17 +976,13 @@ fn specialize_meanings(
     if !super::resource::matches(&pattern.0[0],actual,&mut bindings,work)? {
         return Err(Reason::Host("checked callable shape mismatch".into()));
     }
-    let prefix=body.hidden.len();
-    let mut suffix=Forest::default();
-    work.edges(shape.parameters.len())?;
-    for ty in &meanings.0[prefix..] {
+    let mut projected=Forest::default();
+    work.edges(meanings.0.len())?;
+    for ty in &meanings.0 {
         let mut copied=super::resource::materialize_borrowed(ty,&bindings,tables,work)?;
-        suffix.0.append(&mut copied.0);
+        projected.0.append(&mut copied.0);
     }
-    while meanings.0.len()>prefix {
-        drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));
-    }
-    meanings.0.append(&mut suffix.0);
+    core::mem::swap(meanings,&mut projected);
     Ok(())
 }
 
