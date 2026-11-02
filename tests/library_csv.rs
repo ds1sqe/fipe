@@ -36,7 +36,7 @@ impl Harness {
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
         let body = body.replace("type Counter: Eq { label: String, count: Integer }", "");
-        let source = format!("type Counter: Eq {{ label: String, count: Integer }}\ncase: String -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad CSV fixture\" }}\no = csv.Options 44 csv.NoHeader csv.LF\np = csv.ParseLimits 65536 4096 16384 65536 10000000\ne = csv.EncodeLimits 65536 4096 16384 65536 10000000\ni = csv.IntegerLimits 512 10000000\n{body}\n}}\ncase");
+        let source = format!("type Counter: Eq {{ label: String, count: Integer }}\ntype Note: Eq {{ label: String, count: Integer, note: String, empty: String }}\ntype OperationError: Eq {{ Decoding(error: csv.DecodeError), Encoding(error: csv.EncodeError) }}\ncase: String -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad CSV fixture\" }}\no = csv.Options 44 csv.NoHeader csv.LF\np = csv.ParseLimits 65536 4096 16384 65536 10000000\ne = csv.EncodeLimits 65536 4096 16384 65536 10000000\ni = csv.IntegerLimits 512 10000000\n{body}\n}}\ncase");
         let Outcome::Done(report) = self.session.query(&source) else {
             panic!("query requested effects");
         };
@@ -143,7 +143,7 @@ convert: csv.Table -> Result<Vec<Counter>, csv.ConversionError> = table => {
             (Just label, Just count) => {
                 Ok n = csv.integer ie count | {
                     Ok n => Ok n,
-                    Err error => Err (csv.ConversionError error.reason ([csv.DataRow index, csv.Column count_column, csv.Field "count"] ++ error.path)),
+                    Err error => Err (csv.ConversionError error.reason (([csv.DataRow index, csv.Column count_column, csv.Field "count"] | to<Vec<csv.Step>>) ++ error.path)),
                 }
                 Ok (Counter label (n + 1))
             },
@@ -158,7 +158,7 @@ emit: Vec<Counter> -> Result<csv.Table, csv.ConversionError> = counters =>
 #[test]
 fn typed_counter_reordered_header_and_checked_cells() {
     let mut h = Harness::new();
-    h.yes("count,label\n2,a\n", &[COUNTER, "result = {\n    Ok counters = csv.decode convert options p input\n    csv.encode emit options e counters\n}\n\nresult == (Ok \"label,count\\na,3\")"].join("\n"));
+    h.yes("count,label\n2,a\n", &[COUNTER, "result = {\n    Ok counters = csv.decode convert options p input | { Ok value => Ok value, Err error => Err (Decoding error) }\n    csv.encode emit options e counters | { Ok value => Ok value, Err error => Err (Encoding error) }\n}\n\nresult == (Ok \"label,count\\na,3\")"].join("\n"));
     h.yes("label,count\na,two\n", &[COUNTER, "csv.decode convert options p input | { Err (csv.DecodeFailed error) => error == (csv.ConversionError csv.InvalidNumber [csv.DataRow 0, csv.Column 1, csv.Field \"count\"]), _ => False }"].join("\n"));
     h.yes("label,count,extra\na,2,x", &[COUNTER, "csv.decode convert options p input | { Err (csv.DecodeFailed error) => error == (csv.ConversionError csv.UnknownField [csv.Field \"extra\"]), _ => False }"].join("\n"));
     h.yes("label\na", &[COUNTER, "csv.decode convert options p input | { Err (csv.DecodeFailed error) => error == (csv.ConversionError csv.MissingField [csv.Field \"count\"]), _ => False }"].join("\n"));
@@ -211,4 +211,10 @@ fn independent_inclusive_limits_and_callback_envelopes() {
     h.yes("x", "table = csv.Table Nothing [csv.Row [input]]\ngood = csv.EncodeLimits 1 1 1 1 14\nbad = csv.EncodeLimits 100 100 100 100 13\n(csv.stringify o good table) == (Ok input) && (csv.stringify o bad table | { Err e => e.reason == csv.WorkLimit, _ => False })");
     h.yes("x", "original = csv.ConversionError csv.UnknownField [csv.DataRow 0, csv.Column 1, csv.Field \"x\"]\nconvert: String -> Result<csv.Table, csv.ConversionError> = _ => Err original\n(csv.encode convert o e input) == (Err (csv.EncodeError csv.UnknownField original.path (Just original)))");
     h.yes("", "(csv.parse o (csv.ParseLimits 0 0 0 0 0) input) == (Ok (csv.Table Nothing [])) && (csv.stringify o (csv.EncodeLimits 0 0 0 0 0) (csv.Table Nothing [])) == (Ok input)");
+}
+
+#[test]
+fn typed_four_column_note_record_preserves_all_data() {
+ let mut h = Harness::new();
+ h.yes("label,count,note,empty\r\n\"a,b\",2,\"line1\nline2\",\r\n", "o = csv.Options 44 csv.FirstRow csv.CRLF\nconvert: csv.Table -> Result<Note, csv.ConversionError> = table => {\n if table.header != (Just (csv.Row [\"label\", \"count\", \"note\", \"empty\"])) { Err (csv.ConversionError csv.UnknownField [csv.Field \"header\"]) }\n else { table.rows | { [row] => row.fields | {\n  [label, count, note, empty] => { Ok n = csv.integer i count\n   Ok (Note label (n + 1) note empty) },\n  _ => Err (csv.ConversionError csv.MissingField [csv.DataRow 0]),\n }, _ => Err (csv.ConversionError csv.InvalidValue []) } }\n}\nemit: Note -> Result<csv.Table, csv.ConversionError> = n => Ok (csv.Table (Just (csv.Row [\"label\", \"count\", \"note\", \"empty\"])) [csv.Row [n.label, show n.count, n.note, n.empty]])\nresult = { Ok n = csv.decode convert o p input | { Ok value => Ok value, Err error => Err (Decoding error) }\n csv.encode emit o e n | { Ok value => Ok value, Err error => Err (Encoding error) } }\nresult == (Ok \"label,count,note,empty\\r\\n\\\"a,b\\\",3,\\\"line1\\nline2\\\",\\\"\\\"\")");
 }

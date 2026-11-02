@@ -36,7 +36,7 @@ impl Harness {
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
         let body = body.replace("type Counter: Eq { label: String, count: Integer }", "");
-        let source = format!("type Counter: Eq {{ label: String, count: Integer }}\ncase: String -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad YAML fixture\" }}\np = yaml.ParseLimits 65536 64 4096 65536 10000000\ne = yaml.EncodeLimits 65536 64 4096 65536 10000000\ni = yaml.IntegerLimits 512 10000000\n{body}\n}}\ncase");
+        let source = format!("type Counter: Eq {{ label: String, count: Integer }}\ntype OperationError: Eq {{ Decoding(error: yaml.DecodeError), Encoding(error: yaml.EncodeError) }}\ncase: String -> Bool = input => {{\nmust: Result<a, b> -> a = result => result | {{ Ok value => value, Err _ => fault \"bad YAML fixture\" }}\np = yaml.ParseLimits 65536 64 4096 65536 10000000\ne = yaml.EncodeLimits 65536 64 4096 65536 10000000\ni = yaml.IntegerLimits 512 10000000\n{body}\n}}\ncase");
         let Outcome::Done(report) = self.session.query(&source) else {
             panic!("query requested effects");
         };
@@ -136,7 +136,7 @@ convert: yaml.Document -> Result<Counter, yaml.ConversionError> = doc => {
     Ok label = field "label" doc
     Ok count = field "count" doc
     Ok label = label | { yaml.Text text => Ok text, _ => Err (yaml.ConversionError yaml.WrongType [yaml.Field "label"]) }
-    Ok n = yaml.integer ie count | { Ok n => Ok n, Err error => Err (yaml.ConversionError error.reason ([yaml.Field "count"] ++ error.path)) }
+    Ok n = yaml.integer ie count | { Ok n => Ok n, Err error => Err (yaml.ConversionError error.reason (([yaml.Field "count"] | to<Vec<yaml.Step>>) ++ error.path)) }
     doc | {
         yaml.Mapping entries => {
             unknown = entries | fold Nothing (found (key, _) => if key == "label" { found } else if key == "count" { found } else { Just key })
@@ -151,7 +151,7 @@ emit: Counter -> Result<yaml.Document, yaml.ConversionError> = c => Ok (yaml.Map
 #[test]
 fn typed_counter_uses_real_callbacks_and_error_paths() {
     let mut h = Harness::new();
-    h.yes("label: a,b\ncount: 2\n", &[COUNTER, "result = {\n    Ok c = yaml.decode convert p input\n    yaml.encode emit e (Counter c.label (c.count + 1))\n}\n\nresult == (Ok \"\\\"label\\\": \\\"a,b\\\"\\n\\\"count\\\": 3\")"].join("\n"));
+    h.yes("label: a,b\ncount: 2\n", &[COUNTER, "result = {\n    Ok c = yaml.decode convert p input | { Ok value => Ok value, Err error => Err (Decoding error) }\n    yaml.encode emit e (Counter c.label (c.count + 1)) | { Ok value => Ok value, Err error => Err (Encoding error) }\n}\n\nresult == (Ok \"\\\"label\\\": \\\"a,b\\\"\\n\\\"count\\\": 3\")"].join("\n"));
     h.yes("label: a\ncount: \"two\"", &[COUNTER, "yaml.decode convert p input | { Err (yaml.DecodeFailed error) => error == (yaml.ConversionError yaml.WrongType [yaml.Field \"count\"]), _ => False }"].join("\n"));
     h.yes("label: a\ncount: null", &[COUNTER, "yaml.decode convert p input | { Err (yaml.DecodeFailed error) => error == (yaml.ConversionError yaml.WrongType [yaml.Field \"count\"]), _ => False }"].join("\n"));
     h.yes("label: a", &[COUNTER, "yaml.decode convert p input | { Err (yaml.DecodeFailed error) => error == (yaml.ConversionError yaml.MissingField [yaml.Field \"count\"]), _ => False }"].join("\n"));
@@ -308,4 +308,11 @@ fn independent_inclusive_limits_and_callback_envelopes() {
     h.yes("2", "doc = yaml.Number input\ngood = yaml.EncodeLimits 1 1 1 1 100000\nbad = yaml.EncodeLimits 100 100 100 0 100000\n(yaml.stringify good doc) == (Ok input) && (yaml.stringify bad doc | { Err e => e.reason == yaml.ScalarLimit, _ => False })");
     h.yes("x", "original = yaml.ConversionError yaml.UnknownField [yaml.Field \"x\"]\nconvert: String -> Result<yaml.Document, yaml.ConversionError> = _ => Err original\n(yaml.encode convert e input) == (Err (yaml.EncodeError yaml.UnknownField original.path (Just original)))");
     h.yes("", "(yaml.stringify e (yaml.Mapping [(\"x\", yaml.Number \"bad\")])) == (Err (yaml.EncodeError yaml.InvalidNumber [yaml.Field \"x\"] Nothing))");
+}
+
+#[test]
+fn nested_typed_records_transform_and_prefix_conversion_paths() {
+ let mut h = Harness::new();
+ h.yes("items:\n  - label: a,b\n    count: 2\n  - label: 'x'\n    count: 4\n", &[COUNTER, "convert_items: yaml.Document -> Result<Vec<Counter>, yaml.ConversionError> = doc => {\n Ok found = yaml.get \"items\" doc\n Ok items = found | { Just (yaml.Sequence items) => Ok items, Nothing => Err (yaml.ConversionError yaml.MissingField [yaml.Field \"items\"]), _ => Err (yaml.ConversionError yaml.WrongType [yaml.Field \"items\"]) }\n items | enumerate | map ((index, item) => convert item | {\n  Ok counter => Ok (Counter counter.label (counter.count + 1)),\n  Err error => Err (yaml.ConversionError error.reason (([yaml.Field \"items\", yaml.Index index] | to<Vec<yaml.Step>>) ++ error.path)),\n }) | collect\n}\nemit_items: Vec<Counter> -> Result<yaml.Document, yaml.ConversionError> = counters => {\n Ok items = counters | map emit | collect\n Ok (yaml.Mapping [(\"items\", yaml.Sequence items)])\n}\nresult = { Ok counters = yaml.decode convert_items p input | { Ok value => Ok value, Err error => Err (Decoding error) }\n yaml.encode emit_items e counters | { Ok value => Ok value, Err error => Err (Encoding error) } }\nresult == (Ok \"\\\"items\\\":\\n  -\\n    \\\"label\\\": \\\"a,b\\\"\\n    \\\"count\\\": 3\\n  -\\n    \\\"label\\\": \\\"x\\\"\\n    \\\"count\\\": 5\")"].join("\n"));
+ h.yes("items:\n  - label: x\n    count: \"two\"", &[COUNTER, "convert_items: yaml.Document -> Result<Vec<Counter>, yaml.ConversionError> = doc => {\n Ok found = yaml.get \"items\" doc\n Ok items = found | { Just (yaml.Sequence items) => Ok items, Nothing => Err (yaml.ConversionError yaml.MissingField [yaml.Field \"items\"]), _ => Err (yaml.ConversionError yaml.WrongType [yaml.Field \"items\"]) }\n items | enumerate | map ((index, item) => convert item | {\n  Ok counter => Ok (Counter counter.label (counter.count + 1)),\n  Err error => Err (yaml.ConversionError error.reason (([yaml.Field \"items\", yaml.Index index] | to<Vec<yaml.Step>>) ++ error.path)),\n }) | collect\n}\nemit_items: Vec<Counter> -> Result<yaml.Document, yaml.ConversionError> = counters => {\n Ok items = counters | map emit | collect\n Ok (yaml.Mapping [(\"items\", yaml.Sequence items)])\n}\nresult = { Ok counters = yaml.decode convert_items p input | { Ok value => Ok value, Err error => Err (Decoding error) }\n yaml.encode emit_items e counters | { Ok value => Ok value, Err error => Err (Encoding error) } }\nresult == (Err (Decoding (yaml.DecodeFailed (yaml.ConversionError yaml.WrongType [yaml.Field \"items\", yaml.Index 0, yaml.Field \"count\"]))))"].join("\n"));
 }
