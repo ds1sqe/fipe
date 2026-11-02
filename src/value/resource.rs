@@ -155,11 +155,19 @@ impl ResourceCache {
     ) -> Result<Self, crate::admission::RunBound> {
         use crate::admission::{Charges, RunBound};
         let entries = self.0.borrow();
-        let work = meanings.checked_mul(4).and_then(|n| n.checked_add(entries.len()))
-            .and_then(|n| u64::try_from(n).ok()).ok_or(RunBound::Work)?;
+        let work = meanings
+            .checked_mul(4)
+            .and_then(|n| n.checked_add(entries.len()))
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or(RunBound::Work)?;
         let nodes = meanings.checked_mul(3).ok_or(RunBound::Nodes)?;
         let edges = meanings.checked_mul(2).ok_or(RunBound::Edges)?;
-        meter.reserve(Charges { nodes, edges, members: 0, work })?;
+        meter.reserve(Charges {
+            nodes,
+            edges,
+            members: 0,
+            work,
+        })?;
         let mut ordered = alloc::vec![None; meanings];
         for (index, stamp) in entries.iter() {
             // Original journal truncation removes retired slots. A snapshot must
@@ -177,9 +185,13 @@ impl ResourceCache {
                 *slot = Some(stamp);
             }
         }
-        let copied = ordered.into_iter().enumerate().map(|(index, stamp)| {
-            (index, stamp.expect("every original meaning was seeded"))
-        }).collect();
+        let copied = ordered
+            .into_iter()
+            .enumerate()
+            .map(|(index, stamp)| {
+                (index, stamp.expect("every original meaning was seeded"))
+            })
+            .collect();
         Ok(Self(RefCell::new(copied)))
     }
     pub(crate) fn len(&self) -> usize {
@@ -457,10 +469,17 @@ fn scan_data<E>(
     pay: &mut impl FnMut(u64) -> Result<(), E>,
     logical: bool,
 ) -> Result<bool, E> {
-    scan_data_mode(value, &mut |kind, amount| match kind {
-        DataCharge::Visit | DataCharge::Edges => pay(amount),
-        DataCharge::Allocation | DataCharge::Search | DataCharge::PackedEdge => Ok(()),
-    }, logical, false)
+    scan_data_mode(
+        value,
+        &mut |kind, amount| match kind {
+            DataCharge::Visit | DataCharge::Edges => pay(amount),
+            DataCharge::Allocation
+            | DataCharge::Search
+            | DataCharge::PackedEdge => Ok(()),
+        },
+        logical,
+        false,
+    )
 }
 
 /// The same structural scan with explicit accounting before visited/queue growth.
@@ -479,7 +498,9 @@ fn scan_data_mode<E>(
     logical: bool,
     bounded: bool,
 ) -> Result<bool, E> {
-    if bounded { charge(DataCharge::Edges, 1)?; }
+    if bounded {
+        charge(DataCharge::Edges, 1)?;
+    }
     let mut pending = alloc::vec![value];
     let mut seen = alloc::collections::BTreeSet::new();
     let mut bounded_seen = Vec::new();
@@ -501,20 +522,33 @@ fn scan_data_mode<E>(
                 let mut known = false;
                 for prior in &bounded_seen {
                     charge(DataCharge::Search, 1)?;
-                    if *prior == identity { known = true; break; }
+                    if *prior == identity {
+                        known = true;
+                        break;
+                    }
                 }
-                if known { continue; }
+                if known {
+                    continue;
+                }
                 charge(DataCharge::Allocation, 1)?;
                 bounded_seen.push(identity);
-            } else if !seen.insert(identity) { continue; }
+            } else if !seen.insert(identity) {
+                continue;
+            }
         }
         match value {
             Value::Seq(x) | Value::Tuple(x) => {
-                charge(DataCharge::Edges, u64::try_from(x.len()).unwrap_or(u64::MAX))?;
+                charge(
+                    DataCharge::Edges,
+                    u64::try_from(x.len()).unwrap_or(u64::MAX),
+                )?;
                 pending.extend(x.iter());
             }
             Value::Record(x) => {
-                charge(DataCharge::Edges, u64::try_from(x.fields.len()).unwrap_or(u64::MAX))?;
+                charge(
+                    DataCharge::Edges,
+                    u64::try_from(x.fields.len()).unwrap_or(u64::MAX),
+                )?;
                 pending.extend(&x.fields);
             }
             Value::Packed(x) if logical || x.association().is_some() => {
@@ -522,7 +556,13 @@ fn scan_data_mode<E>(
                 pending.push(x.value());
             }
             Value::Function(x) => {
-                charge(DataCharge::Edges, u64::try_from(x.captures.len().saturating_add(x.filled.len())).unwrap_or(u64::MAX))?;
+                charge(
+                    DataCharge::Edges,
+                    u64::try_from(
+                        x.captures.len().saturating_add(x.filled.len()),
+                    )
+                    .unwrap_or(u64::MAX),
+                )?;
                 pending.extend(&x.captures);
                 pending.extend(&x.filled);
             }

@@ -690,13 +690,16 @@ fn evaluate_context(
         Err(what) => return Evaluation::Unavailable(what),
     };
     let mut machine = Machine::new(Some(budget));
-    if let Some(checked) = checked {
-        if let Err(error) = checked.context.install(&mut machine, &program, checked.declarations, checked.files) {
-            checked.context.failed(error);
-            return Evaluation::Fault(Machine::fault(&program, node, value::Reason::Host("checked preparation failed".into())));
+    let outcome = if let Some(checked) = checked {
+        match crate::vm::admission::evaluate_prepared(&mut machine, &program, |machine, program| checked.context.install(machine, program, checked.declarations, checked.files)) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                checked.context.failed(error);
+                return Evaluation::Fault(Machine::fault(&program, node, value::Reason::Host("checked preparation failed".into())));
+            }
         }
-    }
-    match machine.run(&program) {
+    } else { machine.run(&program) };
+    match outcome {
         Outcome::Done(Ok(mut value)) => {
             if !contexts.is_empty() {
                 let Value::Tuple(parts) = value else {

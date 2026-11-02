@@ -138,14 +138,23 @@ pub(super) fn select_for(
         _ => None,
     });
     if work.is_bounded() {
-        let Some(head) = head else { return Ok(None); };
+        let Some(head) = head else {
+            return Ok(None);
+        };
         // The gate validates references before selection, including tag fallback.
         if tables.dispatch.get(member).is_none() {
             return Err(Reason::Host("invalid dispatch reference".into()));
         }
         return crate::compile::dispatch::select_by_head_with_work(
-            tables, member, head, &mut || { work.nodes(1)?; work.pay(1) },
-        ).map(|selected| selected.map(Selection));
+            tables,
+            member,
+            head,
+            &mut || {
+                work.nodes(1)?;
+                work.pay(1)
+            },
+        )
+        .map(|selected| selected.map(Selection));
     }
     Ok(head
         .and_then(|head| {

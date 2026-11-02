@@ -130,7 +130,8 @@ pub fn select_by_head(
 ) -> Option<Selected> {
     select_by_head_with_work(tables, member, meaning, &mut || {
         Ok::<_, core::convert::Infallible>(())
-    }).unwrap_or_else(|never| match never {})
+    })
+    .unwrap_or_else(|never| match never {})
 }
 
 /// The same tag selector with a reservation before each candidate inspection.

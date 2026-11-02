@@ -133,7 +133,8 @@ fn check_mode(
     capture_intrinsics: bool,
     run: Option<Rc<crate::admission::RunMeter>>,
 ) -> Result<Interface, Error> {
-    let mut meter = run.map_or_else(|| Meter::new(limits), |run| Meter::with_run(limits, run));
+    let mut meter = run
+        .map_or_else(|| Meter::new(limits), |run| Meter::with_run(limits, run));
     let declared_contexts = preflight_context(declarations, files, &mut meter)?;
     for (index, (context, origin)) in declared_contexts {
         if let Some(error) = super::check_declarations(&context, origin).first()
@@ -144,16 +145,17 @@ fn check_mode(
     let cache = FileCache::new();
     let mut sources = Vec::new();
     let mut checked = Vec::new();
-    for (module_index, (home, namespace)) in core::iter::once((Origin::Prelude, &declarations.prelude))
-        .filter(|_| capture_intrinsics)
-        .chain(declarations.commands.iter().map(|n| (Origin::Commands, n)))
-        .chain(
-            declarations
-                .modules
-                .iter()
-                .map(|n| (Origin::Host(n.name.clone()), n)),
-        )
-        .enumerate()
+    for (module_index, (home, namespace)) in
+        core::iter::once((Origin::Prelude, &declarations.prelude))
+            .filter(|_| capture_intrinsics)
+            .chain(declarations.commands.iter().map(|n| (Origin::Commands, n)))
+            .chain(
+                declarations
+                    .modules
+                    .iter()
+                    .map(|n| (Origin::Host(n.name.clone()), n)),
+            )
+            .enumerate()
     {
         let module = &namespace.module;
         meter.work(
@@ -162,24 +164,23 @@ fn check_mode(
                 + module.types.len()
                 + 1) as u64,
         )?;
-        let resolve_catalog = if capture_intrinsics { resolve::resolve_original_context_catalog } else { resolve::resolve_declared_catalog };
-        if let Some(error) = resolve_catalog(
-            module,
-            declarations,
-            &home,
-            files,
-        )
-        .first()
+        let resolve_catalog = if capture_intrinsics {
+            resolve::resolve_original_context_catalog
+        } else {
+            resolve::resolve_declared_catalog
+        };
+        if let Some(error) =
+            resolve_catalog(module, declarations, &home, files).first()
         {
             return Err(invalid(module_index, error.span));
         }
-        let resolve_source = if capture_intrinsics { resolve::resolve_original_context_source } else { resolve::resolve_declared_source_in };
-        let (source_resolved, errors) = resolve_source(
-            module,
-            declarations,
-            &home,
-            files,
-        );
+        let resolve_source = if capture_intrinsics {
+            resolve::resolve_original_context_source
+        } else {
+            resolve::resolve_declared_source_in
+        };
+        let (source_resolved, errors) =
+            resolve_source(module, declarations, &home, files);
         if let Some((site, _)) =
             errors.iter().find(|(_, errors)| !errors.is_empty())
         {
@@ -262,8 +263,15 @@ fn check_mode(
                     Some(owner) => owner,
                     // Original array implementations have no nominal owner word;
                     // original_supplied obtains their actual target from the impl.
-                    None if capture_intrinsics && home == Origin::Prelude => String::new(),
-                    None => return Err(invalid(module_index, module.types[target.0].span)),
+                    None if capture_intrinsics && home == Origin::Prelude => {
+                        String::new()
+                    }
+                    None => {
+                        return Err(invalid(
+                            module_index,
+                            module.types[target.0].span,
+                        ))
+                    }
                 };
                 for member in members {
                     let ast::ImplMember::Named {
@@ -379,7 +387,8 @@ pub(crate) fn preflight_declarations(
     limits: Limits,
     run: Rc<crate::admission::RunMeter>,
 ) -> Result<(), Error> {
-    preflight_context(declarations, &[], &mut Meter::with_run(limits, run)).map(|_| ())
+    preflight_context(declarations, &[], &mut Meter::with_run(limits, run))
+        .map(|_| ())
 }
 
 /// Copy the exact file set the original Last.loaded withdrawal will retain.
@@ -395,10 +404,21 @@ pub(crate) fn copy_files_without(
     for (index, (stem, module)) in files.iter().enumerate() {
         let mut removed = false;
         for name in without {
-            meter.work((name.len() as u64).checked_add(stem.len() as u64).ok_or(Error::LimitExceeded { bound: crate::admission::Bound::Work })?)?;
-            if name == stem { removed = true; break; }
+            meter.work(
+                (name.len() as u64).checked_add(stem.len() as u64).ok_or(
+                    Error::LimitExceeded {
+                        bound: crate::admission::Bound::Work,
+                    },
+                )?,
+            )?;
+            if name == stem {
+                removed = true;
+                break;
+            }
         }
-        if removed { continue; }
+        if removed {
+            continue;
+        }
         meter.modules(1)?;
         validate(module, index, &mut meter)?;
         charge_module(module, &mut meter)?;
@@ -613,33 +633,33 @@ fn matching_projection(
     let mut matched = None;
     let mut ambiguous = false;
     let mut has_identity = false;
-        for (candidate_index, candidate) in target.projections.iter().enumerate() {
-            meter.work(
-                identity_cost(&candidate.identity)
-                    + identity_cost(&required.identity),
-            )?;
-            if candidate.identity.origin != required.identity.origin
-                || candidate.identity.owner != required.identity.owner
-                || candidate.identity.name != required.identity.name
-                || candidate.identity.claim != required.identity.claim
-            {
-                continue;
-            }
-            has_identity = true;
-            if required.available && !candidate.available {
-                continue;
-            }
-            if equivalent(&candidate.atoms, &required.atoms, meter)? {
-                ambiguous |= matched.replace(candidate_index).is_some();
-            }
+    for (candidate_index, candidate) in target.projections.iter().enumerate() {
+        meter.work(
+            identity_cost(&candidate.identity)
+                + identity_cost(&required.identity),
+        )?;
+        if candidate.identity.origin != required.identity.origin
+            || candidate.identity.owner != required.identity.owner
+            || candidate.identity.name != required.identity.name
+            || candidate.identity.claim != required.identity.claim
+        {
+            continue;
         }
-        if matched.is_none() || ambiguous {
-            return Err(if has_identity {
-                Error::IncompatibleInterface { required: index }
-            } else {
-                Error::MissingMember { required: index }
-            });
+        has_identity = true;
+        if required.available && !candidate.available {
+            continue;
         }
+        if equivalent(&candidate.atoms, &required.atoms, meter)? {
+            ambiguous |= matched.replace(candidate_index).is_some();
+        }
+    }
+    if matched.is_none() || ambiguous {
+        return Err(if has_identity {
+            Error::IncompatibleInterface { required: index }
+        } else {
+            Error::MissingMember { required: index }
+        });
+    }
     Ok(matched.expect("exactly one source correspondence"))
 }
 
@@ -653,9 +673,15 @@ pub(crate) fn corresponding(
 ) -> Result<usize, Error> {
     let mut meter = Meter::with_run(limits, run);
     meter.work(1)?;
-    let required = required.projections.get(index).ok_or(Error::InvalidMember { required: index })?;
+    let required = required
+        .projections
+        .get(index)
+        .ok_or(Error::InvalidMember { required: index })?;
     meter.members(required.members)?;
-    for origin in &required.modules { meter.work(origin_cost(origin))?; meter.modules(1)?; }
+    for origin in &required.modules {
+        meter.work(origin_cost(origin))?;
+        meter.modules(1)?;
+    }
     matching_projection(target, required, index, &mut meter)
 }
 
@@ -667,8 +693,17 @@ fn project_builtin_type(
     meter: &mut Meter,
 ) -> Result<Vec<Atom>, Error> {
     meter.work(interface.checked.len() as u64)?;
-    let mut projector = Projector::new(declarations, files, &interface.members, &interface.checked, meter);
-    projector.code_types(&Type::named(Origin::Prelude, label, Vec::new()), &Origin::Prelude)?;
+    let mut projector = Projector::new(
+        declarations,
+        files,
+        &interface.members,
+        &interface.checked,
+        meter,
+    );
+    projector.code_types(
+        &Type::named(Origin::Prelude, label, Vec::new()),
+        &Origin::Prelude,
+    )?;
     projector.drain()?;
     Ok(projector.atoms)
 }
@@ -685,10 +720,20 @@ pub(crate) fn compatible_builtin_type(
 ) -> Result<(), Error> {
     let mut meter = Meter::with_run(limits, run);
     meter.members(1)?;
-    let original = project_builtin_type(declarations, files, required, label, &mut meter)?;
-    let builtin = project_builtin_type(canonical_declarations, &[], canonical, label, &mut meter)?;
-    if equivalent(&builtin, &original, &mut meter)? { Ok(()) }
-    else { Err(invalid(0, Span::default())) }
+    let original =
+        project_builtin_type(declarations, files, required, label, &mut meter)?;
+    let builtin = project_builtin_type(
+        canonical_declarations,
+        &[],
+        canonical,
+        label,
+        &mut meter,
+    )?;
+    if equivalent(&builtin, &original, &mut meter)? {
+        Ok(())
+    } else {
+        Err(invalid(0, Span::default()))
+    }
 }
 
 fn equivalent(
@@ -4164,12 +4209,32 @@ mod intrinsic_catalog_tests {
     use super::*;
 
     #[test]
-    fn private_context_includes_original_prelude_public_interface_excludes_it() {
+    fn private_context_includes_original_prelude_public_interface_excludes_it()
+    {
         let declarations = Declarations::new();
         let public = check(&declarations, &[], Limits::default()).unwrap();
-        assert!(public.members().iter().all(|source| source.member.origin != Origin::Prelude));
-        let context = check_context_bounded(&declarations, &[], Limits::default(), Rc::new(crate::admission::RunMeter::new(crate::admission::RunLimits::default()))).unwrap();
-        assert!(context.members().iter().any(|source| source.member.origin == Origin::Prelude && source.member.name == "map"));
-        assert!(context.members().iter().any(|source| source.member.origin == Origin::Prelude && source.member.owner.is_some()));
+        assert!(public
+            .members()
+            .iter()
+            .all(|source| source.member.origin != Origin::Prelude));
+        let context = check_context_bounded(
+            &declarations,
+            &[],
+            Limits::default(),
+            Rc::new(crate::admission::RunMeter::new(
+                crate::admission::RunLimits::default(),
+            )),
+        )
+        .unwrap();
+        assert!(context
+            .members()
+            .iter()
+            .any(|source| source.member.origin == Origin::Prelude
+                && source.member.name == "map"));
+        assert!(context
+            .members()
+            .iter()
+            .any(|source| source.member.origin == Origin::Prelude
+                && source.member.owner.is_some()));
     }
 }

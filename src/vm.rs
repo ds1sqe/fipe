@@ -414,6 +414,10 @@ impl Machine {
 
     /// Join a run's program, size the machine to it and reset the run.
     fn open(&mut self, program: &mir::Program) -> Rc<mir::Program> {
+        self.open_prepared(program, |_, _| Ok::<(), core::convert::Infallible>(())).expect("ordinary preparation cannot fail")
+    }
+
+    fn open_prepared<E>(&mut self, program: &mir::Program, prepare: impl FnOnce(&mut Self, &mir::Program) -> Result<(), E>) -> Result<Rc<mir::Program>, E> {
         if merge::merge(&mut self.program, program) {
             self.globals.clear();
             self.initialized.clear();
@@ -421,6 +425,7 @@ impl Machine {
             self.prelude = None;
         }
         let program = self.joined();
+        prepare(self, &program)?;
         self.prepare(&program);
         self.charged = 0;
         self.frames.clear();
@@ -431,7 +436,7 @@ impl Machine {
         self.stops.clear();
         self.lines.clear();
         self.input = None;
-        program
+        Ok(program)
     }
 
     /// Each main expression line's value, with the line's IR node, in

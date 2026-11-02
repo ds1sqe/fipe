@@ -61,7 +61,9 @@ fn fit(
     use super::resource::Work;
     use crate::value::resource::Forest;
     let ordinary = Work::new(None);
-    let paid = if meter.is_bounded() || (tables.has_resources && !matches!(mode, Mode::Ordinary)) {
+    let paid = if meter.is_bounded()
+        || (tables.has_resources && !matches!(mode, Mode::Ordinary))
+    {
         meter
     } else {
         &ordinary
@@ -286,7 +288,7 @@ impl Fit<'_> {
                         constructor.fields.iter().zip(&record.fields)
                     {
                         paid.edges(1)?;
-                pending.push((
+                        pending.push((
                             value,
                             materialize(
                                 &field.ty,

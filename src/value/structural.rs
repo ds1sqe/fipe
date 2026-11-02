@@ -139,7 +139,8 @@ enum Piece<'a> {
 /// has spaces is parenthesized.
 #[must_use]
 pub fn show<'a>(value: &'a Value, tables: &'a ir::Tables) -> String {
-    show_impl(value, tables, false, &mut |_| Ok(())).expect("valid structural display")
+    show_impl(value, tables, false, &mut |_| Ok(()))
+        .expect("valid structural display")
 }
 
 /// The same spelling with reservations before traversal, temporary formatting,
@@ -151,9 +152,19 @@ pub(crate) fn show_with<'a>(
 ) -> Result<String, Reason> {
     show_impl(value, tables, true, charge)
 }
-fn show_impl<'a>(value: &'a Value, tables: &'a ir::Tables, checked: bool, charge: &mut impl FnMut(crate::admission::Charges) -> Result<(), Reason>) -> Result<String, Reason> {
+fn show_impl<'a>(
+    value: &'a Value,
+    tables: &'a ir::Tables,
+    checked: bool,
+    charge: &mut impl FnMut(crate::admission::Charges) -> Result<(), Reason>,
+) -> Result<String, Reason> {
     use crate::admission::Charges;
-    let amount = |nodes, edges, work| Charges { nodes, edges, work, ..Charges::default() };
+    let amount = |nodes, edges, work| Charges {
+        nodes,
+        edges,
+        work,
+        ..Charges::default()
+    };
     let units = |n| u64::try_from(n).map_err(|_| Reason::Budget);
     let mut out = String::new();
     charge(amount(0, 1, 0))?;
@@ -174,17 +185,32 @@ fn show_impl<'a>(value: &'a Value, tables: &'a ir::Tables, checked: bool, charge
             Value::Resource(_) => Some("<resource>"),
             Value::Function(_) => Some("<function>"),
             Value::Meaning(_) => Some("<meaning>"),
-            Value::Int(_) | Value::Big(_) | Value::F32(_) | Value::F64(_) | Value::Text(_) => {
+            Value::Int(_)
+            | Value::Big(_)
+            | Value::F32(_)
+            | Value::F64(_)
+            | Value::Text(_) => {
                 // Magnitude's decimal formatter copies limbs then repeatedly
                 // divides them. Reserve that quadratic upper bound first.
                 let (bytes, steps) = match value {
                     Value::Big(big) => {
-                        let bits = big.magnitude.bit_length().checked_add(1).ok_or(Reason::Budget)?;
+                        let bits = big
+                            .magnitude
+                            .bit_length()
+                            .checked_add(1)
+                            .ok_or(Reason::Budget)?;
                         let limbs = bits.div_ceil(64);
-                        (bits.checked_add(1).ok_or(Reason::Budget)?, limbs.checked_mul(bits).ok_or(Reason::Budget)?)
+                        (
+                            bits.checked_add(1).ok_or(Reason::Budget)?,
+                            limbs.checked_mul(bits).ok_or(Reason::Budget)?,
+                        )
                     }
                     Value::Text(text) => {
-                        let bytes = text.len().checked_mul(4).and_then(|n| n.checked_add(2)).ok_or(Reason::Budget)?;
+                        let bytes = text
+                            .len()
+                            .checked_mul(4)
+                            .and_then(|n| n.checked_add(2))
+                            .ok_or(Reason::Budget)?;
                         (bytes, bytes)
                     }
                     Value::Int(_) => (21, 21),
@@ -194,7 +220,11 @@ fn show_impl<'a>(value: &'a Value, tables: &'a ir::Tables, checked: bool, charge
                 // Include the temporary spelling and its copy into the output;
                 // float spelling may also append its decimal suffix.
                 let copies = bytes.checked_mul(3).ok_or(Reason::Budget)?;
-                charge(amount(0, copies, units(steps.checked_add(copies).ok_or(Reason::Budget)?)?))?;
+                charge(amount(
+                    0,
+                    copies,
+                    units(steps.checked_add(copies).ok_or(Reason::Budget)?)?,
+                ))?;
                 let shown = match value {
                     Value::Int(_) | Value::Big(_) => super::arith::show(value),
                     Value::F32(_) | Value::F64(_) => super::float::show(value),
@@ -210,33 +240,68 @@ fn show_impl<'a>(value: &'a Value, tables: &'a ir::Tables, checked: bool, charge
                 None
             }
             Value::Seq(parts) | Value::Tuple(parts) => {
-                let count = parts.len().checked_mul(2).and_then(|n| n.checked_add(2)).ok_or(Reason::Budget)?;
+                let count = parts
+                    .len()
+                    .checked_mul(2)
+                    .and_then(|n| n.checked_add(2))
+                    .ok_or(Reason::Budget)?;
                 charge(amount(0, count, units(count)?))?;
-                let (open, close) = if matches!(value, Value::Seq(_)) { ("[", "]") } else { ("(", ")") };
+                let (open, close) = if matches!(value, Value::Seq(_)) {
+                    ("[", "]")
+                } else {
+                    ("(", ")")
+                };
                 work.push(Piece::Text(close));
                 for (index, part) in parts.iter().enumerate().rev() {
                     work.push(Piece::Value(part, false));
-                    if index > 0 { work.push(Piece::Text(", ")); }
+                    if index > 0 {
+                        work.push(Piece::Text(", "));
+                    }
                 }
                 work.push(Piece::Text(open));
                 None
             }
             Value::Record(record) => {
-                let meaning = tables.meanings.get(record.meaning).ok_or_else(|| Reason::Host("invalid display meaning".into()))?;
+                let meaning =
+                    tables.meanings.get(record.meaning).ok_or_else(|| {
+                        Reason::Host("invalid display meaning".into())
+                    })?;
                 // The original opaque LimitError has no constructor.
-                let label = if !checked || meaning.constructors.is_empty() { meaning.constructors.get(record.constructor).map_or(&meaning.label, |constructor| &constructor.label) } else {
-                    &meaning.constructors.get(record.constructor).ok_or_else(|| Reason::Host("invalid display constructor".into()))?.label
+                let label = if !checked || meaning.constructors.is_empty() {
+                    meaning
+                        .constructors
+                        .get(record.constructor)
+                        .map_or(&meaning.label, |constructor| {
+                            &constructor.label
+                        })
+                } else {
+                    &meaning
+                        .constructors
+                        .get(record.constructor)
+                        .ok_or_else(|| {
+                            Reason::Host("invalid display constructor".into())
+                        })?
+                        .label
                 };
-                let count = record.fields.len().checked_mul(2).and_then(|n| n.checked_add(3)).ok_or(Reason::Budget)?;
+                let count = record
+                    .fields
+                    .len()
+                    .checked_mul(2)
+                    .and_then(|n| n.checked_add(3))
+                    .ok_or(Reason::Budget)?;
                 charge(amount(0, count, units(count)?))?;
                 let parenthesize = argument && !record.fields.is_empty();
-                if parenthesize { work.push(Piece::Text(")")); }
+                if parenthesize {
+                    work.push(Piece::Text(")"));
+                }
                 for field in record.fields.iter().rev() {
                     work.push(Piece::Value(field, true));
                     work.push(Piece::Text(" "));
                 }
                 work.push(Piece::Text(label));
-                if parenthesize { work.push(Piece::Text("(")); }
+                if parenthesize {
+                    work.push(Piece::Text("("));
+                }
                 None
             }
         };
@@ -348,24 +413,77 @@ pub(crate) fn packed_order(
 mod bounded_display_tests {
     use super::*;
     use crate::admission::{RunLimits, RunMeter};
-    fn render(value: &Value, tables: &ir::Tables, meter: &RunMeter) -> Result<String, Reason> {
-        show_with(value, tables, &mut |amount| meter.reserve(amount).map_err(|_| Reason::Budget))
+    fn render(
+        value: &Value,
+        tables: &ir::Tables,
+        meter: &RunMeter,
+    ) -> Result<String, Reason> {
+        show_with(value, tables, &mut |amount| {
+            meter.reserve(amount).map_err(|_| Reason::Budget)
+        })
     }
     #[test]
     fn metered_spelling_matches_ordinary_and_refuses_before_expansion() {
         let tables = ir::Tables::default();
-        let value = Value::Tuple(Rc::new(alloc::vec![Value::text("a\n\"\u{7f}"), Value::Int(-17), Value::F64(0.5)]));
+        let value = Value::Tuple(Rc::new(alloc::vec![
+            Value::text("a\n\"\u{7f}"),
+            Value::Int(-17),
+            Value::F64(0.5)
+        ]));
         let meter = RunMeter::new(RunLimits::default());
-        assert_eq!(render(&value, &tables, &meter).unwrap(), show(&value, &tables));
+        assert_eq!(
+            render(&value, &tables, &meter).unwrap(),
+            show(&value, &tables)
+        );
         let exact = meter.charges();
-        assert!(render(&value, &tables, &RunMeter::new(RunLimits { nodes: exact.nodes, edges: exact.edges, members: 0, work: exact.work })).is_ok());
-        for limits in [RunLimits { nodes: exact.nodes - 1, ..RunLimits::default() }, RunLimits { edges: exact.edges - 1, ..RunLimits::default() }, RunLimits { work: exact.work - 1, ..RunLimits::default() }] {
+        assert!(render(
+            &value,
+            &tables,
+            &RunMeter::new(RunLimits {
+                nodes: exact.nodes,
+                edges: exact.edges,
+                members: 0,
+                work: exact.work
+            })
+        )
+        .is_ok());
+        for limits in [
+            RunLimits {
+                nodes: exact.nodes - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: exact.edges - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: exact.work - 1,
+                ..RunLimits::default()
+            },
+        ] {
             assert!(render(&value, &tables, &RunMeter::new(limits)).is_err());
         }
         let mut dag = Value::Int(1);
-        for _ in 0..48 { dag = Value::Tuple(Rc::new(alloc::vec![dag.clone(), dag])); }
-        assert!(render(&dag, &tables, &RunMeter::new(RunLimits { work: 256, ..RunLimits::default() })).is_err());
-        let invalid = Value::Record(Rc::new(Record { meaning: 0, constructor: 0, fields: Vec::new() }));
-        assert!(matches!(render(&invalid, &tables, &RunMeter::new(RunLimits::default())), Err(Reason::Host(_))));
+        for _ in 0..48 {
+            dag = Value::Tuple(Rc::new(alloc::vec![dag.clone(), dag]));
+        }
+        assert!(render(
+            &dag,
+            &tables,
+            &RunMeter::new(RunLimits {
+                work: 256,
+                ..RunLimits::default()
+            })
+        )
+        .is_err());
+        let invalid = Value::Record(Rc::new(Record {
+            meaning: 0,
+            constructor: 0,
+            fields: Vec::new(),
+        }));
+        assert!(matches!(
+            render(&invalid, &tables, &RunMeter::new(RunLimits::default())),
+            Err(Reason::Host(_))
+        ));
     }
 }

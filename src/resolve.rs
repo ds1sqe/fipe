@@ -697,7 +697,13 @@ pub(crate) fn resolve_original_context_source(
     home: &Origin,
     files: &[(String, Module)],
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
-    resolve_declared_source_mode(module, declarations, home, files, *home == Origin::Prelude)
+    resolve_declared_source_mode(
+        module,
+        declarations,
+        home,
+        files,
+        *home == Origin::Prelude,
+    )
 }
 
 fn resolve_declared_source_mode(
@@ -729,7 +735,9 @@ fn resolve_declared_source_mode(
                     })
                     .cloned()
                     .collect();
-                if structural { resolver.structural_parameters(*target); }
+                if structural {
+                    resolver.structural_parameters(*target);
+                }
                 resolver.walk_impl(
                     *target,
                     *claim,
@@ -776,7 +784,13 @@ pub(crate) fn resolve_original_context_catalog(
     home: &Origin,
     files: &[(String, Module)],
 ) -> Vec<Error> {
-    resolve_declared_catalog_mode(module, declarations, home, files, *home == Origin::Prelude)
+    resolve_declared_catalog_mode(
+        module,
+        declarations,
+        home,
+        files,
+        *home == Origin::Prelude,
+    )
 }
 
 fn resolve_declared_catalog_mode(
@@ -853,7 +867,9 @@ fn resolve_declared_catalog_mode(
                         })
                         .collect();
                 }
-                if structural { resolver.structural_parameters(*target); }
+                if structural {
+                    resolver.structural_parameters(*target);
+                }
                 resolver.ty(*target);
                 resolver.self_type = named(module, *target);
                 if let Some(id) = claim {
@@ -2139,11 +2155,17 @@ impl<'a> Resolver<'a> {
     }
 
     fn structural_parameters(&mut self, target: TypeId) {
-        let TypeKind::Array { element, length } = &self.module.types[target.0].kind else { return; };
+        let TypeKind::Array { element, length } =
+            &self.module.types[target.0].kind
+        else {
+            return;
+        };
         self.structural_self = true;
         self.parameters.clear();
         for id in [element, length] {
-            if let TypeKind::Named { name, arguments } = &self.module.types[id.0].kind {
+            if let TypeKind::Named { name, arguments } =
+                &self.module.types[id.0].kind
+            {
                 if arguments.is_empty() && name.segments.len() == 1 {
                     self.parameters.push(last(name));
                 }
@@ -3745,10 +3767,29 @@ mod original_context_tests {
     fn private_prelude_structural_binders_preserve_ordinary_mode() {
         let declarations = Declarations::new();
         let module = &declarations.prelude.module;
-        let original = resolve_original_context_catalog(module, &declarations, &Origin::Prelude, &[]);
+        let original = resolve_original_context_catalog(
+            module,
+            &declarations,
+            &Origin::Prelude,
+            &[],
+        );
         assert!(original.is_empty(), "{original:?}");
-        let (_, errors) = resolve_original_context_source(module, &declarations, &Origin::Prelude, &[]);
-        assert!(errors.iter().all(|(_, errors)| errors.is_empty()), "{errors:?}");
-        assert!(!resolve_declared_catalog(module, &declarations, &Origin::Prelude, &[]).is_empty());
+        let (_, errors) = resolve_original_context_source(
+            module,
+            &declarations,
+            &Origin::Prelude,
+            &[],
+        );
+        assert!(
+            errors.iter().all(|(_, errors)| errors.is_empty()),
+            "{errors:?}"
+        );
+        assert!(!resolve_declared_catalog(
+            module,
+            &declarations,
+            &Origin::Prelude,
+            &[]
+        )
+        .is_empty());
     }
 }

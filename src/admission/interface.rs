@@ -101,15 +101,22 @@ impl Meter {
         }
     }
     pub(crate) fn with_run(limits: Limits, run: Rc<super::RunMeter>) -> Self {
-        Self { run: Some(run), ..Self::new(limits) }
+        Self {
+            run: Some(run),
+            ..Self::new(limits)
+        }
     }
     fn charge_run(&self, amount: super::Charges) -> Result<(), Error> {
         if let Some(run) = &self.run {
-            run.reserve(amount).map_err(|bound| Error::LimitExceeded { bound: match bound {
-                super::RunBound::Nodes | super::RunBound::Edges => Bound::Nodes,
-                super::RunBound::Members => Bound::Members,
-                super::RunBound::Work => Bound::Work,
-            } })?;
+            run.reserve(amount).map_err(|bound| Error::LimitExceeded {
+                bound: match bound {
+                    super::RunBound::Nodes | super::RunBound::Edges => {
+                        Bound::Nodes
+                    }
+                    super::RunBound::Members => Bound::Members,
+                    super::RunBound::Work => Bound::Work,
+                },
+            })?;
         }
         Ok(())
     }
@@ -126,20 +133,35 @@ impl Meter {
         Ok(())
     }
     pub(crate) fn modules(&mut self, n: usize) -> Result<(), Error> {
-        self.charge_run(super::Charges { nodes: n, edges: n, work: u64::try_from(n).unwrap_or(u64::MAX), ..super::Charges::default() })?;
+        self.charge_run(super::Charges {
+            nodes: n,
+            edges: n,
+            work: u64::try_from(n).unwrap_or(u64::MAX),
+            ..super::Charges::default()
+        })?;
         Self::count(&mut self.modules, n, self.limits.modules, Bound::Modules)
     }
     pub(crate) fn members(&mut self, n: usize) -> Result<(), Error> {
-        self.charge_run(super::Charges { members: n, ..super::Charges::default() })?;
+        self.charge_run(super::Charges {
+            members: n,
+            ..super::Charges::default()
+        })?;
         Self::count(&mut self.members, n, self.limits.members, Bound::Members)
     }
     pub(crate) fn nodes(&mut self, n: usize) -> Result<(), Error> {
-        self.charge_run(super::Charges { nodes: n, edges: n, ..super::Charges::default() })?;
+        self.charge_run(super::Charges {
+            nodes: n,
+            edges: n,
+            ..super::Charges::default()
+        })?;
         Self::count(&mut self.nodes, n, self.limits.nodes, Bound::Nodes)?;
         self.work(n as u64)
     }
     pub(crate) fn work(&mut self, n: u64) -> Result<(), Error> {
-        self.charge_run(super::Charges { work: n, ..super::Charges::default() })?;
+        self.charge_run(super::Charges {
+            work: n,
+            ..super::Charges::default()
+        })?;
         self.work = self
             .work
             .checked_add(n)

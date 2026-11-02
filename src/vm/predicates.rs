@@ -294,10 +294,12 @@ impl Run {
         match self.after {
             After::Branch => Step::Done(ctx.prelude.bool(verdict)),
             After::Enter(_) if verdict => Step::Done(Value::Unit),
-            After::Enter(entry) => Step::Fault(match ctx.work.render(&value, ctx.tables) {
-                Ok(value) => Reason::Failed { entry, value },
-                Err(reason) => reason,
-            }),
+            After::Enter(entry) => {
+                Step::Fault(match ctx.work.render(&value, ctx.tables) {
+                    Ok(value) => Reason::Failed { entry, value },
+                    Err(reason) => reason,
+                })
+            }
             After::Convert(ir::ConversionMode::TryCheck) => {
                 Step::Done(if verdict {
                     ctx.prelude.ok(value)

@@ -27,18 +27,33 @@ impl Work {
     pub(super) fn bounded(meter: Rc<crate::admission::RunMeter>) -> Self {
         Self::bounded_with_left(meter, None)
     }
-    pub(super) fn bounded_with_left(meter: Rc<crate::admission::RunMeter>, left: Option<u64>) -> Self {
-        Self { left: Cell::new(left), spent: Cell::new(0), admission: Some(meter) }
+    pub(super) fn bounded_with_left(
+        meter: Rc<crate::admission::RunMeter>,
+        left: Option<u64>,
+    ) -> Self {
+        Self {
+            left: Cell::new(left),
+            spent: Cell::new(0),
+            admission: Some(meter),
+        }
     }
-    pub(super) fn render(&self, value: &crate::value::Value, tables: &ir::Tables) -> Result<alloc::string::String, Reason> {
-        if !self.is_bounded() { return Ok(crate::value::structural::show(value, tables)); }
+    pub(super) fn render(
+        &self,
+        value: &crate::value::Value,
+        tables: &ir::Tables,
+    ) -> Result<alloc::string::String, Reason> {
+        if !self.is_bounded() {
+            return Ok(crate::value::structural::show(value, tables));
+        }
         crate::value::structural::show_with(value, tables, &mut |amount| {
             self.nodes(amount.nodes)?;
             self.edges(amount.edges)?;
             self.pay(amount.work)
         })
     }
-    pub(super) fn is_bounded(&self) -> bool { self.admission.is_some() }
+    pub(super) fn is_bounded(&self) -> bool {
+        self.admission.is_some()
+    }
     pub(super) fn nodes(&self, nodes: usize) -> Result<(), Reason> {
         if let Some(meter) = &self.admission {
             meter.nodes(nodes).map_err(|_| Reason::Budget)?;
@@ -1118,24 +1133,42 @@ fn nominals(
 pub(super) fn data_only(value: &Value, work: &Work) -> Result<bool, Reason> {
     scan_data_only(value, work, false)
 }
-pub(super) fn logical_data_only(value: &Value, work: &Work) -> Result<bool, Reason> {
+pub(super) fn logical_data_only(
+    value: &Value,
+    work: &Work,
+) -> Result<bool, Reason> {
     scan_data_only(value, work, true)
 }
-fn scan_data_only(value: &Value, work: &Work, logical: bool) -> Result<bool, Reason> {
+fn scan_data_only(
+    value: &Value,
+    work: &Work,
+    logical: bool,
+) -> Result<bool, Reason> {
     if work.is_bounded() {
-        return crate::value::resource::bounded_data_only(value, &mut |kind, amount| {
-            use crate::value::resource::DataCharge;
-            let count = usize::try_from(amount).map_err(|_| Reason::Budget)?;
-            match kind {
-                DataCharge::Visit | DataCharge::Allocation => work.nodes(count)?,
-                DataCharge::Edges | DataCharge::PackedEdge => work.edges(count)?,
-                DataCharge::Search => {},
-            }
-            work.pay(amount)
-        }, logical);
+        return crate::value::resource::bounded_data_only(
+            value,
+            &mut |kind, amount| {
+                use crate::value::resource::DataCharge;
+                let count =
+                    usize::try_from(amount).map_err(|_| Reason::Budget)?;
+                match kind {
+                    DataCharge::Visit | DataCharge::Allocation => {
+                        work.nodes(count)?
+                    }
+                    DataCharge::Edges | DataCharge::PackedEdge => {
+                        work.edges(count)?
+                    }
+                    DataCharge::Search => {}
+                }
+                work.pay(amount)
+            },
+            logical,
+        );
     }
     if logical {
-        crate::value::resource::logical_data_only(value, &mut |units| work.pay(units))
+        crate::value::resource::logical_data_only(value, &mut |units| {
+            work.pay(units)
+        })
     } else {
         crate::value::resource::data_only(value, &mut |units| work.pay(units))
     }
@@ -1215,7 +1248,10 @@ fn equal(
                 nodes.push((a, b));
                 nodes.push((n, m));
             }
-            (Type::Not(a), Type::Not(b)) => { work.edges(1)?; nodes.push((a, b)); },
+            (Type::Not(a), Type::Not(b)) => {
+                work.edges(1)?;
+                nodes.push((a, b));
+            }
             (Type::Unit, Type::Unit) => {}
             (Type::Parameter(a), Type::Parameter(b))
             | (Type::Session(a), Type::Session(b))
@@ -1628,7 +1664,10 @@ fn matches<'a>(
                 nodes.push((a, b));
                 nodes.push((n, m));
             }
-            (Type::Not(a), Type::Not(b)) => { work.edges(1)?; nodes.push((a, b)); },
+            (Type::Not(a), Type::Not(b)) => {
+                work.edges(1)?;
+                nodes.push((a, b));
+            }
             (Type::Unit, Type::Unit) => {}
             (Type::Number(a), Type::Number(b)) => {
                 work.pay(
@@ -1654,9 +1693,14 @@ pub(super) fn select(
     argument: Option<&Type>,
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
-    if let Some(meter) = &work.admission { meter.members(1).map_err(|_| Reason::Budget)?; }
+    if let Some(meter) = &work.admission {
+        meter.members(1).map_err(|_| Reason::Budget)?;
+    }
     let mut found = None;
-    let rows = tables.dispatch.get(member).ok_or_else(|| Reason::Host("invalid dispatch reference".into()))?;
+    let rows = tables
+        .dispatch
+        .get(member)
+        .ok_or_else(|| Reason::Host("invalid dispatch reference".into()))?;
     for (index, row) in rows.rows.iter().enumerate() {
         work.nodes(1)?;
         work.pay(1)?;
@@ -1764,8 +1808,10 @@ fn copy_closure_mode(
         .map(|result| result.meaning);
     let mut meanings = Forest::default();
     for (position, ty) in closure.meanings.iter().enumerate() {
-        let charged =
-            guarded || tables.has_resources || work.is_bounded() || callable == Some(position);
+        let charged = guarded
+            || tables.has_resources
+            || work.is_bounded()
+            || callable == Some(position);
         let mut copied = materialize(
             ty,
             &[],
@@ -3196,63 +3242,75 @@ pub(super) fn copy_predicate(
             PredicateCopy::Read(predicate) => {
                 work.nodes(1)?;
                 match predicate {
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
-                    work.pay(u64::try_from(parts.len()).unwrap_or(u64::MAX))?;
-                    let shape = if matches!(predicate, ir::Predicate::All(_)) {
-                        PredicateShape::All
-                    } else {
-                        PredicateShape::Any
-                    };
-                    work.edges(parts.len().checked_add(1).ok_or(Reason::Budget)?)?;
-                    jobs.push(PredicateCopy::Finish(shape, parts.len()));
-                    jobs.extend(parts.iter().rev().map(PredicateCopy::Read));
-                }
-                ir::Predicate::Function { parameter, result } => {
-                    work.edges(3)?;
-                    work.pay(2)?;
-                    jobs.push(PredicateCopy::Finish(
-                        PredicateShape::Function,
-                        2,
-                    ));
-                    jobs.push(PredicateCopy::Read(result));
-                    jobs.push(PredicateCopy::Read(parameter));
-                }
-                ir::Predicate::Not(inner) => {
-                    work.pay(1)?;
-                    work.edges(2)?;
-                    jobs.push(PredicateCopy::Finish(PredicateShape::Not, 1));
-                    jobs.push(PredicateCopy::Read(inner));
-                }
-                ir::Predicate::Nonzero { when_integer } => {
-                    work.pay(1)?;
-                    done.0.push(ir::Predicate::Nonzero {
-                        when_integer: *when_integer,
-                    });
-                }
-                ir::Predicate::Test { index, meanings } => {
-                    work.pay(
-                        u64::try_from(meanings.len()).unwrap_or(u64::MAX),
-                    )?;
-                    let mut copied = Forest::default();
-                    for ty in meanings {
-                        let mut one = materialize_bound(
-                            ty,
-                            &[],
-                            tables,
-                            work,
-                            false,
-                            &mut Ok,
+                    ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                        work.pay(
+                            u64::try_from(parts.len()).unwrap_or(u64::MAX),
                         )?;
-                        copied.0.push(one.0.pop().expect("raw predicate type"));
+                        let shape =
+                            if matches!(predicate, ir::Predicate::All(_)) {
+                                PredicateShape::All
+                            } else {
+                                PredicateShape::Any
+                            };
+                        work.edges(
+                            parts.len().checked_add(1).ok_or(Reason::Budget)?,
+                        )?;
+                        jobs.push(PredicateCopy::Finish(shape, parts.len()));
+                        jobs.extend(
+                            parts.iter().rev().map(PredicateCopy::Read),
+                        );
                     }
-                    work.pay(1)?;
-                    done.0.push(ir::Predicate::Test {
-                        index: *index,
-                        meanings: core::mem::take(&mut copied.0),
-                    });
+                    ir::Predicate::Function { parameter, result } => {
+                        work.edges(3)?;
+                        work.pay(2)?;
+                        jobs.push(PredicateCopy::Finish(
+                            PredicateShape::Function,
+                            2,
+                        ));
+                        jobs.push(PredicateCopy::Read(result));
+                        jobs.push(PredicateCopy::Read(parameter));
+                    }
+                    ir::Predicate::Not(inner) => {
+                        work.pay(1)?;
+                        work.edges(2)?;
+                        jobs.push(PredicateCopy::Finish(
+                            PredicateShape::Not,
+                            1,
+                        ));
+                        jobs.push(PredicateCopy::Read(inner));
+                    }
+                    ir::Predicate::Nonzero { when_integer } => {
+                        work.pay(1)?;
+                        done.0.push(ir::Predicate::Nonzero {
+                            when_integer: *when_integer,
+                        });
+                    }
+                    ir::Predicate::Test { index, meanings } => {
+                        work.pay(
+                            u64::try_from(meanings.len()).unwrap_or(u64::MAX),
+                        )?;
+                        let mut copied = Forest::default();
+                        for ty in meanings {
+                            let mut one = materialize_bound(
+                                ty,
+                                &[],
+                                tables,
+                                work,
+                                false,
+                                &mut Ok,
+                            )?;
+                            copied
+                                .0
+                                .push(one.0.pop().expect("raw predicate type"));
+                        }
+                        work.pay(1)?;
+                        done.0.push(ir::Predicate::Test {
+                            index: *index,
+                            meanings: core::mem::take(&mut copied.0),
+                        });
+                    }
                 }
-                }
-            },
+            }
             PredicateCopy::Finish(shape, count) => {
                 let mut parts = done.0.split_off(done.0.len() - count);
                 let copied = match shape {

@@ -137,3 +137,10 @@ mod dag_tests {
 }
 
 pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) { machine.admission_meter = Some(meter); }
+
+/// Compile evaluation owns a fresh machine; install policy after the original
+/// join clears its caches and before original preparation can choose natives.
+pub(crate) fn evaluate_prepared<E>(machine: &mut super::Machine, program: &crate::mir::Program, prepare: impl FnOnce(&mut super::Machine, &crate::mir::Program) -> Result<(), E>) -> Result<crate::embed::Outcome<Result<crate::value::Value, super::Fault>>, E> {
+    let program = machine.open_prepared(program, prepare)?;
+    Ok(machine.advance(&program))
+}

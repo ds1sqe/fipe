@@ -1181,7 +1181,7 @@ mod compile_policy_tests {
     }
     #[test]
     fn reached_changed_intrinsic_is_refused_without_publication() {
-        let prelude = crate::decl::prelude_source().replacen("add: Self -> (self: Self) -> Self,", "add: Self -> (other: Self) -> Self,", 1);
+        let prelude = crate::decl::prelude_source().replacen("add: Self -> (self: Self) -> Self,", "add: Self -> (self: Self) -> String,", 1);
         let mut checked = session(&prelude);
         let result = report(&mut checked, "Compile (1 + 2)");
         assert!(match result { Err(_) => true, Ok(report) => report.executable().is_none() && !report.diagnostics().is_empty() });

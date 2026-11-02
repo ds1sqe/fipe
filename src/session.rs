@@ -354,20 +354,32 @@ impl Session {
 
     /// Private access for the source-owning checked boundary. A public Report or
     /// checked diagnostic view must never expose this session's indexed alias.
-    pub(crate) fn admission_tables(&self) -> Option<core::cell::Ref<'_, crate::ir::Tables>> {
+    pub(crate) fn admission_tables(
+        &self,
+    ) -> Option<core::cell::Ref<'_, crate::ir::Tables>> {
         self.index.as_ref().map(crate::check::lower::Index::tables)
     }
 
-    pub(crate) fn admission_files(&self) -> &[(String, Module)] { &self.files }
-
-    pub(crate) const fn admission_declarations(&self) -> &Declarations { &self.declarations }
-
-    pub(crate) fn admission_waiting(&self) -> bool {
-        self.pending.as_ref().is_some_and(|pending| pending.waiting.is_some())
+    pub(crate) fn admission_files(&self) -> &[(String, Module)] {
+        &self.files
     }
 
-    pub(crate) fn admission_take_last(&mut self) -> Option<Last> { self.last.take() }
-    pub(crate) fn admission_restore_last(&mut self, last: Option<Last>) { self.last = last; }
+    pub(crate) const fn admission_declarations(&self) -> &Declarations {
+        &self.declarations
+    }
+
+    pub(crate) fn admission_waiting(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.waiting.is_some())
+    }
+
+    pub(crate) fn admission_take_last(&mut self) -> Option<Last> {
+        self.last.take()
+    }
+    pub(crate) fn admission_restore_last(&mut self, last: Option<Last>) {
+        self.last = last;
+    }
 
     /// Build the exact immutable post-Journal catalog without consuming Last.
     /// The caller has already checked its private producer-bound accepted ticket.
@@ -377,21 +389,55 @@ impl Session {
         checkpoint: Option<&Last>,
         limits: crate::admission::Limits,
         meter: alloc::rc::Rc<crate::admission::RunMeter>,
-    ) -> Result<Option<crate::admission::producer::WithdrawalPreview>, crate::admission::PrepareError> {
-        use crate::admission::{producer::{Copier, TableCopy, WithdrawalPreview, prepare_error}, PrepareError};
-        let Some(last) = checkpoint.or(self.last.as_ref()).filter(|last| last.serial == line.serial) else { return Ok(None); };
-        let copier = Copier { meter: alloc::rc::Rc::clone(&meter) };
+    ) -> Result<
+        Option<crate::admission::producer::WithdrawalPreview>,
+        crate::admission::PrepareError,
+    > {
+        use crate::admission::{
+            producer::{prepare_error, Copier, TableCopy, WithdrawalPreview},
+            PrepareError,
+        };
+        let Some(last) = checkpoint
+            .or(self.last.as_ref())
+            .filter(|last| last.serial == line.serial)
+        else {
+            return Ok(None);
+        };
+        let copier = Copier {
+            meter: alloc::rc::Rc::clone(&meter),
+        };
         let tables = match (self.index.as_ref(), last.journal.as_ref()) {
-            (Some(index), Some(journal)) => index.admission_preview(journal, &copier),
-            (Some(index), None) => copier.tables(&index.tables()).map(TableCopy),
-            (None, _) => copier.tables(&crate::ir::Tables::default()).map(TableCopy),
-        }.map_err(|bound| PrepareError::LimitExceeded { bound })?;
-        let files = crate::infer::interface::copy_files_without(&self.files, &last.loaded, limits, alloc::rc::Rc::clone(&meter))
-            .map_err(|error| prepare_error(error, &meter))?;
-        let end = self.lines.last().map_or(self.source.len(), |(_, start)| *start);
+            (Some(index), Some(journal)) => {
+                index.admission_preview(journal, &copier)
+            }
+            (Some(index), None) => {
+                copier.tables(&index.tables()).map(TableCopy)
+            }
+            (None, _) => {
+                copier.tables(&crate::ir::Tables::default()).map(TableCopy)
+            }
+        }
+        .map_err(|bound| PrepareError::LimitExceeded { bound })?;
+        let files = crate::infer::interface::copy_files_without(
+            &self.files,
+            &last.loaded,
+            limits,
+            alloc::rc::Rc::clone(&meter),
+        )
+        .map_err(|error| prepare_error(error, &meter))?;
+        let end = self
+            .lines
+            .last()
+            .map_or(self.source.len(), |(_, start)| *start);
         let source = &self.source[..end];
-        meter.work(u64::try_from(source.len()).unwrap_or(u64::MAX)).map_err(|bound| PrepareError::LimitExceeded { bound })?;
-        Ok(Some(WithdrawalPreview { tables, files, source: String::from(source) }))
+        meter
+            .work(u64::try_from(source.len()).unwrap_or(u64::MAX))
+            .map_err(|bound| PrepareError::LimitExceeded { bound })?;
+        Ok(Some(WithdrawalPreview {
+            tables,
+            files,
+            source: String::from(source),
+        }))
     }
 
     /// The accepted lines, each followed by a blank line: the text
@@ -474,13 +520,25 @@ impl Session {
         self.reply_with_context(reply, None)
     }
 
-    pub(crate) fn admission_line(&mut self, text: &str, context: &crate::admission::producer::CompileContext) -> Outcome<Report> {
+    pub(crate) fn admission_line(
+        &mut self,
+        text: &str,
+        context: &crate::admission::producer::CompileContext,
+    ) -> Outcome<Report> {
         self.start(text, true, Some(context))
     }
-    pub(crate) fn admission_reply(&mut self, reply: Reply, context: &crate::admission::producer::CompileContext) -> Outcome<Report> {
+    pub(crate) fn admission_reply(
+        &mut self,
+        reply: Reply,
+        context: &crate::admission::producer::CompileContext,
+    ) -> Outcome<Report> {
         self.reply_with_context(reply, Some(context))
     }
-    fn reply_with_context(&mut self, reply: Reply, context: Option<&crate::admission::producer::CompileContext>) -> Outcome<Report> {
+    fn reply_with_context(
+        &mut self,
+        reply: Reply,
+        context: Option<&crate::admission::producer::CompileContext>,
+    ) -> Outcome<Report> {
         let mut pending = self.pending.take().expect("no line awaits a reply");
         let stem = pending.waiting.take().expect("no request is pending");
         match reply {
@@ -511,20 +569,32 @@ impl Session {
         self.step(pending, context)
     }
 
-    fn start(&mut self, text: &str, accept: bool, context: Option<&crate::admission::producer::CompileContext>) -> Outcome<Report> {
+    fn start(
+        &mut self,
+        text: &str,
+        accept: bool,
+        context: Option<&crate::admission::producer::CompileContext>,
+    ) -> Outcome<Report> {
         self.pending = None;
-        self.step(Pending {
-            text: String::from(text),
-            accept,
-            waiting: None,
-            absent: Vec::new(),
-            errors: Vec::new(),
-            loaded: Vec::new(),
-            absent_before: self.absent.clone(),
-        }, context)
+        self.step(
+            Pending {
+                text: String::from(text),
+                accept,
+                waiting: None,
+                absent: Vec::new(),
+                errors: Vec::new(),
+                loaded: Vec::new(),
+                absent_before: self.absent.clone(),
+            },
+            context,
+        )
     }
 
-    fn step(&mut self, mut pending: Pending, context: Option<&crate::admission::producer::CompileContext>) -> Outcome<Report> {
+    fn step(
+        &mut self,
+        mut pending: Pending,
+        context: Option<&crate::admission::producer::CompileContext>,
+    ) -> Outcome<Report> {
         let offset = self.source.len();
         let module =
             match parse::parse_line(shifted(lex(&pending.text), offset)) {
@@ -709,8 +779,23 @@ impl Session {
     ) -> Result<Vec<crate::check::Settled>, Vec<Diagnostic>> {
         let demands = crate::check::demands(module, typed);
         let phase = match context {
-            Some(context) => crate::check::evaluate::run_checked(unit, first, self.compile_budget, &demands, origins, &self.declarations, &self.files, context),
-            None => crate::check::evaluate::run(unit, first, self.compile_budget, &demands, origins),
+            Some(context) => crate::check::evaluate::run_checked(
+                unit,
+                first,
+                self.compile_budget,
+                &demands,
+                origins,
+                &self.declarations,
+                &self.files,
+                context,
+            ),
+            None => crate::check::evaluate::run(
+                unit,
+                first,
+                self.compile_budget,
+                &demands,
+                origins,
+            ),
         }
         .map_err(|errors| {
             errors

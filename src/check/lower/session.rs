@@ -453,11 +453,25 @@ impl Store {
         for undo in undos.into_iter().rev() {
             if let Err(undo) = restore_table(&mut tables, undo) {
                 match undo {
-                    Undo::Slot(key, slot) => restore(&mut self.slots, key, slot),
-                    Undo::Shape(key, shape) => restore(&mut self.shapes, key, shape),
-                    Undo::Visible(key, slot) => restore(&mut self.visible, key, slot),
-                    Undo::SourceModule(key, module) => restore(&mut self.source_modules, key, module),
-                    Undo::Meaning(..) | Undo::SessionMeaning(..) | Undo::SlotEntry(..) | Undo::Node(..) | Undo::Rows(..) => unreachable!("table restorations were applied"),
+                    Undo::Slot(key, slot) => {
+                        restore(&mut self.slots, key, slot)
+                    }
+                    Undo::Shape(key, shape) => {
+                        restore(&mut self.shapes, key, shape)
+                    }
+                    Undo::Visible(key, slot) => {
+                        restore(&mut self.visible, key, slot)
+                    }
+                    Undo::SourceModule(key, module) => {
+                        restore(&mut self.source_modules, key, module)
+                    }
+                    Undo::Meaning(..)
+                    | Undo::SessionMeaning(..)
+                    | Undo::SlotEntry(..)
+                    | Undo::Node(..)
+                    | Undo::Rows(..) => {
+                        unreachable!("table restorations were applied")
+                    }
                 }
             }
         }
@@ -472,34 +486,39 @@ impl Store {
 fn restore_table(tables: &mut ir::Tables, undo: Undo) -> Result<(), Undo> {
     match undo {
         Undo::Meaning(index, meaning) => tables.meanings[index] = meaning,
-        Undo::SessionMeaning(slot, value) => tables.session_meanings[slot] = value,
+        Undo::SessionMeaning(slot, value) => {
+            tables.session_meanings[slot] = value
+        }
         Undo::SlotEntry(index, slot) => tables.slots[index] = slot,
         Undo::Node(index, node) => tables.nodes[index] = node,
         Undo::Rows(index, rows) => tables.dispatch[index].rows.truncate(rows),
-        other @ (Undo::Slot(..) | Undo::Shape(..) | Undo::Visible(..) | Undo::SourceModule(..)) => return Err(other),
+        other @ (Undo::Slot(..)
+        | Undo::Shape(..)
+        | Undo::Visible(..)
+        | Undo::SourceModule(..)) => return Err(other),
     }
     Ok(())
 }
 fn truncate_tables(tables: &mut ir::Tables, mark: &Mark) {
-        tables.host_targets.truncate(mark.host_targets);
-        tables.host_uses.truncate(mark.host_uses);
-        tables.host_rows.truncate(mark.host_rows);
-        tables.host_checked.truncate(mark.host_checked);
-        tables.namespaces.truncate(mark.namespaces);
-        tables.prelude_namespace = mark.prelude_namespace;
-        tables.keys.truncate(mark.keys);
-        tables.meanings.truncate(mark.meanings);
-        tables.resource_cache.truncate(mark.meanings);
-        tables.dispatch.truncate(mark.dispatch);
-        tables.definitions.truncate(mark.definitions);
-        tables.declarations.truncate(mark.declarations);
-        tables.modules.truncate(mark.modules);
-        tables.tests.truncate(mark.tests);
-        tables.entries.truncate(mark.entries);
-        tables.nodes.truncate(mark.nodes);
-        tables.slots.truncate(mark.slots);
-        tables.session_meanings.truncate(mark.session_meanings);
-        tables.prepared.retain(|node, _| *node < mark.nodes);
+    tables.host_targets.truncate(mark.host_targets);
+    tables.host_uses.truncate(mark.host_uses);
+    tables.host_rows.truncate(mark.host_rows);
+    tables.host_checked.truncate(mark.host_checked);
+    tables.namespaces.truncate(mark.namespaces);
+    tables.prelude_namespace = mark.prelude_namespace;
+    tables.keys.truncate(mark.keys);
+    tables.meanings.truncate(mark.meanings);
+    tables.resource_cache.truncate(mark.meanings);
+    tables.dispatch.truncate(mark.dispatch);
+    tables.definitions.truncate(mark.definitions);
+    tables.declarations.truncate(mark.declarations);
+    tables.modules.truncate(mark.modules);
+    tables.tests.truncate(mark.tests);
+    tables.entries.truncate(mark.entries);
+    tables.nodes.truncate(mark.nodes);
+    tables.slots.truncate(mark.slots);
+    tables.session_meanings.truncate(mark.session_meanings);
+    tables.prepared.retain(|node, _| *node < mark.nodes);
 }
 
 impl Index {
@@ -507,21 +526,38 @@ impl Index {
         &self,
         journal: &Journal,
         copier: &crate::admission::producer::Copier,
-    ) -> Result<crate::admission::producer::TableCopy, crate::admission::RunBound> {
+    ) -> Result<crate::admission::producer::TableCopy, crate::admission::RunBound>
+    {
         use crate::admission::producer::TableCopy;
         let mut copied = TableCopy(copier.tables(&self.tables())?);
         for undo in journal.undos.iter().rev() {
             copier.meter.work(1)?;
             let undo = match undo {
-                Undo::Meaning(index, meaning) => Some(Undo::Meaning(*index, copier.meaning(meaning)?)),
-                Undo::SessionMeaning(slot, value) => Some(Undo::SessionMeaning(*slot, value.as_ref().map(|ty| copier.ty(ty)).transpose()?)),
-                Undo::SlotEntry(index, slot) => Some(Undo::SlotEntry(*index, copier.slot(slot)?)),
-                Undo::Node(index, node) => Some(Undo::Node(*index, copier.node(node)?)),
+                Undo::Meaning(index, meaning) => {
+                    Some(Undo::Meaning(*index, copier.meaning(meaning)?))
+                }
+                Undo::SessionMeaning(slot, value) => {
+                    Some(Undo::SessionMeaning(
+                        *slot,
+                        value.as_ref().map(|ty| copier.ty(ty)).transpose()?,
+                    ))
+                }
+                Undo::SlotEntry(index, slot) => {
+                    Some(Undo::SlotEntry(*index, copier.slot(slot)?))
+                }
+                Undo::Node(index, node) => {
+                    Some(Undo::Node(*index, copier.node(node)?))
+                }
                 Undo::Rows(index, rows) => Some(Undo::Rows(*index, *rows)),
-                Undo::Slot(..) | Undo::Shape(..) | Undo::Visible(..) | Undo::SourceModule(..) => None,
+                Undo::Slot(..)
+                | Undo::Shape(..)
+                | Undo::Visible(..)
+                | Undo::SourceModule(..) => None,
             };
             if let Some(undo) = undo {
-                if restore_table(&mut copied.0, undo).is_err() { unreachable!("a planned table restoration"); }
+                if restore_table(&mut copied.0, undo).is_err() {
+                    unreachable!("a planned table restoration");
+                }
             }
         }
         truncate_tables(&mut copied.0, &journal.mark);

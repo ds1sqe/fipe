@@ -47,5 +47,10 @@ pub enum RunError {
     LimitExceeded { bound: RunBound, at: Locator },
 }
 impl From<RunBound> for RunError {
-    fn from(bound: RunBound) -> Self { Self::LimitExceeded { bound, at: Locator::default() } }
+    fn from(bound: RunBound) -> Self {
+        Self::LimitExceeded {
+            bound,
+            at: Locator::default(),
+        }
+    }
 }
