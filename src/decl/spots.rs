@@ -57,7 +57,10 @@ pub(crate) fn check_with_work<E>(
                 let mut fields = Vec::new();
                 for member in members {
                     match member {
-                        crate::ast::Member::Field(field) => fields.push(field),
+                        crate::ast::Member::Field(field) => {
+                            work(1)?;
+                            fields.push(field);
+                        }
                         crate::ast::Member::Constructor { fields, .. } => {
                             let found =
                                 validate_fields(module, fields.iter(), work)?;
@@ -95,6 +98,7 @@ fn validate_fields<'a, E>(
     for field in fields {
         work(1)?;
         work(field.name.segments.last().map_or(0, String::len) as u64)?;
+        work(1)?;
         spots.push((
             field.name.segments.last().cloned(),
             is_bool(module, field.ty, 0, work)?,
@@ -119,6 +123,7 @@ fn signature_spots<E>(
     let mut classified = Vec::new();
     for spot in spots {
         work(spot.name.as_ref().map_or(0, String::len) as u64)?;
+        work(1)?;
         classified.push((
             spot.name,
             is_bool(module, spot.ty, 0, work)?,
@@ -165,6 +170,7 @@ fn validate_with_work<E>(
             None
         };
         if let Some(problem) = problem {
+            work(1)?;
             errors.push(Error {
                 span: *span,
                 reason: Reason::Spots { problem },
@@ -228,5 +234,41 @@ fn is_bool<E>(
             Ok(false)
         }
         _ => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn metered_spots_preserve_rules_and_stop_at_the_work_boundary() {
+        let module = crate::parse::parse(crate::lex::lex(
+            "type Flag: Bool\ntype R {first: Flag, further: Flag}",
+        ))
+        .unwrap();
+        let mut required = 0_u64;
+        let expected = super::check(&module);
+        assert!(!expected.is_empty());
+        let checked = super::check_with_work(&module, &mut |amount| {
+            required = required.checked_add(amount).unwrap();
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+        assert_eq!(checked, expected);
+        for maximum in [required, required - 1] {
+            let mut spent = 0_u64;
+            let result = super::check_with_work(&module, &mut |amount| {
+                spent = spent.checked_add(amount).ok_or(())?;
+                if spent > maximum {
+                    Err(())
+                } else {
+                    Ok(())
+                }
+            });
+            if maximum == required {
+                assert_eq!(result.unwrap(), expected);
+            } else {
+                assert_eq!(result, Err(()));
+            }
+        }
     }
 }
