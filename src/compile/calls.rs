@@ -82,21 +82,7 @@ impl Site<'_> {
     }
 
     /// The types of the open spots in order, then the result.
-    pub(super) fn open_signature(
-        &self,
-        ty: &ir::Type,
-    ) -> (Vec<ir::Type>, ir::Type) {
-        let mut ty = ty;
-        let mut parameters = Vec::with_capacity(self.open.len());
-        for _ in self.open {
-            let ir::Type::Function { parameter, result } = ty else {
-                unreachable!("an open spot is a parameter")
-            };
-            parameters.push((**parameter).clone());
-            ty = result;
-        }
-        (parameters, ty.clone())
-    }
+
 }
 
 impl Builder<'_, '_> {
@@ -376,7 +362,7 @@ impl Builder<'_, '_> {
         if let Target::Dispatch { signature, .. } = &mut target {
             // The actual Site, including synthetic operators and applied inner
             // calls, owns the supplied formal types and residual result.
-            let (_, result) = site.open_signature(ty);
+            let (_, result) = self.lowering.signature(ty, site.open.len());
             *signature = crate::value::resource::Forest(alloc::vec![slots
                 .iter()
                 .rev()

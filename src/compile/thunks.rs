@@ -10,20 +10,6 @@ use crate::{
 };
 use alloc::vec::Vec;
 
-/// The spot types of a callable type, `arity` of them.
-fn parameters(ty: &ir::Type, arity: usize) -> (Vec<ir::Type>, ir::Type) {
-    let mut ty = ty;
-    let mut parameters = Vec::with_capacity(arity);
-    for _ in 0..arity {
-        let ir::Type::Function { parameter, result } = ty else {
-            unreachable!("a callable of {arity} spots")
-        };
-        parameters.push((**parameter).clone());
-        ty = result;
-    }
-    (parameters, ty.clone())
-}
-
 /// The first spot that is not the receiver: the overload argument.
 pub(super) fn argument_spot(
     count: usize,
@@ -114,7 +100,7 @@ impl Builder<'_, '_> {
             target => (Some(target), None),
         };
         let (parameters, result) =
-            site.open_signature(&self.tables().nodes[node].ty);
+            self.lowering.signature(&self.tables().nodes[node].ty, site.open.len());
         let hidden = self.hidden.clone();
         let mut builder =
             Builder::new(self.lowering, node, result, hidden, Vec::new());
@@ -249,7 +235,7 @@ impl Builder<'_, '_> {
                 .and_then(|row| row.receiver_spot),
             _ => None,
         };
-        let (parameters, result) = parameters(ty, arity);
+        let (parameters, result) = self.lowering.signature(ty, arity);
         let argument = argument_spot(arity, receiver_spot)
             .map(|spot| self.lowering.fixed(&parameters[spot]));
         let hidden = self.hidden.clone();
@@ -364,7 +350,7 @@ impl super::Lowering<'_> {
                 )
             }
             ir::Implementation::Declared(index) => {
-                let (parameters, result) = parameters(
+                let (parameters, result) = self.signature(
                     signature,
                     declared_arity.expect("declared formal count"),
                 );
@@ -387,7 +373,7 @@ impl super::Lowering<'_> {
                     ir::Derived::Show => 1,
                     ir::Derived::Default => 0,
                 };
-                let (parameters, result) = parameters(signature, arity);
+                let (parameters, result) = self.signature(signature, arity);
                 let hidden = type_parameters(signature);
                 (
                     parameters,

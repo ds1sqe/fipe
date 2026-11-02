@@ -34,20 +34,6 @@ pub(super) struct Cases {
     pub(super) covered: bool,
 }
 
-/// The spot types of a function type, in order, then its result.
-fn signature(ty: &Type, arity: usize) -> (Vec<Type>, Type) {
-    let mut spots = Vec::with_capacity(arity);
-    let mut ty = ty;
-    while spots.len() < arity {
-        let Type::Function { parameter, result } = ty else {
-            unreachable!("a function of {arity} spots")
-        };
-        spots.push((**parameter).clone());
-        ty = result;
-    }
-    (spots, ty.clone())
-}
-
 /// `Bool`'s `True` and `False` constructors: by the unit's layout, or
 /// by the prelude's declaration order when the unit never constructed
 /// or matched a `Bool` and the checker left the layout empty.
@@ -108,7 +94,7 @@ pub(super) fn build_function<'a>(
     recursive: Option<usize>,
 ) -> usize {
     let arity = arms.first().map_or(0, |arm| arm.patterns.len());
-    let (spots, result) = signature(&lowering.tables.nodes[node].ty, arity);
+    let (spots, result) = lowering.signature(&lowering.tables.nodes[node].ty, arity);
     let mut builder = Builder::new(
         lowering,
         node,

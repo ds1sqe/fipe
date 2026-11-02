@@ -489,6 +489,19 @@ impl Lowering<'_> {
     }
 
     /// The number of spots a declaration's type takes.
+    /// Original formal places followed by the residual result type.
+    fn signature(&self, mut ty: &ir::Type, arity: usize) -> (Vec<ir::Type>, ir::Type) {
+        let mut parameters = Vec::with_capacity(arity);
+        for _ in 0..arity {
+            let ir::Type::Function { parameter, result } = ty else {
+                unreachable!("an original callable has every formal")
+            };
+            parameters.push((**parameter).clone());
+            ty = result;
+        }
+        (parameters, ty.clone())
+    }
+
     fn arity(ty: &ir::Type) -> usize {
         let mut count = 0;
         let mut ty = ty;
