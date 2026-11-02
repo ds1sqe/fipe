@@ -1218,3 +1218,29 @@ fn coherent_namespace_names_use_registration_rules() {
         Err(Error::InvalidContract { .. })
     ));
 }
+
+#[test]
+fn coherent_supplied_member_types_use_the_real_declaration_checker() {
+    use fipe::{
+        ast::{Entry, ImplMember, ItemKind},
+        decl::{Kind, Namespace, Reason},
+    };
+    let source = "type V\nimpl V: Zero { zero: Self }\npub donor: String\npub f: V -> V";
+    for name in ["host", "commands"] {
+        let mut d = Declarations::new();
+        if name == "commands" { d.commands(source).unwrap(); }
+        else { d.module(name, source).unwrap(); }
+        Interface::check(&d, &[], Limits::default()).unwrap();
+        assert!(Namespace::parse(name, &source.replace("zero: Self", "zero: String"))
+            .unwrap_err().iter().any(|e| matches!(e.reason, Reason::ClaimBlock { .. })));
+        let namespace = if name == "commands" { d.commands.as_mut().unwrap() }
+            else { &mut d.modules[0] };
+        let Kind::Value { ty } = namespace.value("donor").unwrap().kind else { panic!() };
+        let Entry::Item(item) = &mut namespace.module.entries[1] else { panic!() };
+        let site = item.span;
+        let ItemKind::Impl { members, .. } = &mut item.kind else { panic!() };
+        let ImplMember::Named { annotation, .. } = &mut members[0] else { panic!() };
+        *annotation = Some(ty);
+        assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, site: actual }) if actual == site));
+    }
+}

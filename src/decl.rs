@@ -294,39 +294,11 @@ impl Namespace {
         }
         errors.extend(constructor_collisions(&namespace.module));
         if errors.is_empty() {
-            let mut supplied: Vec<Self> = others
-                .iter()
-                .map(|(name, module)| {
-                    let mut ns = Self {
-                        name: String::from(*name),
-                        module: (*module).clone(),
-                        types: Vec::new(),
-                        values: Vec::new(),
-                    };
-                    for i in 0..ns.module.entries.len() {
-                        let _ = ns.collect(i);
-                    }
-                    ns
+            let (declarations, origin) = namespace
+                .declared_context_with_work(others, &mut |_, _| {
+                    Ok::<_, core::convert::Infallible>(())
                 })
-                .collect();
-            supplied.push(namespace.clone());
-            let prelude = supplied.remove(
-                supplied.iter().position(|n| n.name == "prelude").unwrap(),
-            );
-            let commands = supplied
-                .iter()
-                .position(|n| n.name == "commands")
-                .map(|i| supplied.remove(i));
-            let declarations = Declarations {
-                prelude,
-                commands,
-                modules: supplied,
-            };
-            let origin = match name {
-                "prelude" => crate::resolve::Origin::Prelude,
-                "commands" => crate::resolve::Origin::Commands,
-                _ => crate::resolve::Origin::Host(String::from(name)),
-            };
+                .unwrap_or_else(|never| match never {});
             errors.extend(
                 crate::infer::check_declarations(&declarations, origin)
                     .into_iter()
@@ -356,6 +328,56 @@ impl Namespace {
         } else {
             Err(errors)
         }
+    }
+
+    // Rebuild from ASTs so interface preparation never trusts public table IDs.
+    pub(crate) fn declared_context_with_work<E>(
+        &self,
+        others: &[(&str, &Module)],
+        prepare: &mut impl FnMut(&str, &Module) -> Result<(), E>,
+    ) -> Result<(Declarations, crate::resolve::Origin), E> {
+        let mut supplied = Vec::new();
+        for (name, module) in others.iter().copied().chain(core::iter::once((
+            self.name.as_str(),
+            &self.module,
+        ))) {
+            prepare(name, module)?;
+            let mut namespace = Self {
+                name: String::from(name),
+                module: module.clone(),
+                types: Vec::new(),
+                values: Vec::new(),
+            };
+            for index in 0..namespace.module.entries.len() {
+                let _ = namespace.collect(index);
+            }
+            supplied.push(namespace);
+        }
+        let prelude = supplied.remove(
+            supplied.iter().position(|n| n.name == "prelude").unwrap(),
+        );
+        let commands = supplied
+            .iter()
+            .position(|n| n.name == "commands")
+            .map(|i| supplied.remove(i));
+        let declarations = Declarations {
+            prelude,
+            commands,
+            modules: supplied,
+        };
+        // Reserve known checker-input and error work before the deferred query.
+        for namespace in core::iter::once(&declarations.prelude)
+            .chain(declarations.commands.iter())
+            .chain(declarations.modules.iter())
+        {
+            prepare(&namespace.name, &namespace.module)?;
+        }
+        let origin = match self.name.as_str() {
+            "prelude" => crate::resolve::Origin::Prelude,
+            "commands" => crate::resolve::Origin::Commands,
+            _ => crate::resolve::Origin::Host(self.name.clone()),
+        };
+        Ok((declarations, origin))
     }
 
     #[must_use]

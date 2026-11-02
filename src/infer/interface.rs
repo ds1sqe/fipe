@@ -193,6 +193,7 @@ pub(crate) fn check(
             ));
         }
     }
+    let mut declared_contexts = Vec::new();
     for (index, namespace) in core::iter::once(&declarations.prelude)
         .chain(declarations.commands.iter())
         .chain(declarations.modules.iter())
@@ -220,8 +221,24 @@ pub(crate) fn check(
         if let Some(error) = errors.first() {
             return Err(invalid(index, error.span));
         }
+        let context = namespace.declared_context_with_work(
+            &others,
+            &mut |name, module| {
+                meter.work(1)?;
+                meter.work(declarations.modules.len() as u64)?;
+                let source = core::iter::once(&declarations.prelude)
+                    .chain(declarations.commands.iter())
+                    .chain(declarations.modules.iter())
+                    .find(|namespace| namespace.name == name)
+                    .ok_or_else(|| invalid(index, module.span))?;
+                charge_module(module, &mut meter)?;
+                charge_metadata(source, &mut meter)
+            },
+        )?;
+        meter.work(2)?;
+        declared_contexts.push((index, context));
     }
-    // Semantic validators inspect only the structurally checked source ASTs.
+    // Preparation above reads ASTs and table names/sizes, never table locators.
     for (index, namespace) in core::iter::once(&declarations.prelude)
         .chain(declarations.commands.iter())
         .chain(declarations.modules.iter())
@@ -230,6 +247,11 @@ pub(crate) fn check(
         charge_metadata(namespace, &mut meter)?;
         if !namespace.metadata_matches_source() {
             return Err(invalid(index, namespace.module.span));
+        }
+    }
+    for (index, (context, origin)) in declared_contexts {
+        if let Some(error) = super::check_declarations(&context, origin).first() {
+            return Err(invalid(index, error.span));
         }
     }
     let mut stems = BTreeSet::new();
