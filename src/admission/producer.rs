@@ -1240,6 +1240,21 @@ mod supplied_shape_tests {
                     let ir::Type::Meaning { index: token_index, arguments: types } = token else { panic!("actual Token") };
                     assert_eq!(tables.meanings[*token_index].label, "Token");
                     assert!(matches!(types.as_slice(), [ir::Type::Meaning { index, .. }] if tables.meanings[*index].label == expected));
+                    if witnesses.len() != 1 {
+                        let joined = machine.program().unwrap();
+                        for frame in machine.frames() {
+                            if let crate::vm::Frame::Body(frame) = frame {
+                                std::eprintln!("WITNESS actual caller body={} block={} terminator={:?}", frame.body, frame.block, joined.bodies[frame.body].blocks[frame.block].terminator);
+                                if let Some(requirements) = &joined.host_contracts {
+                                    for operation in requirements.body_operations(frame.body).unwrap_or(&[]) {
+                                        let usage = &requirements.uses()[operation.usage];
+                                        let original = &requirements.sources()[usage.source];
+                                        std::eprintln!("WITNESS operation={:?} source={:?}.{} vars={} actual={:?} callable={:?}", operation.operation, original.member.origin, original.member.name, original.scheme.variables.len(), usage.lowered_meanings, usage.lowered_callable);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     assert_eq!(witnesses.len(), 1, "one actual source binder, not duplicate operation records");
                     assert!(matches!(&witnesses[0], ir::Type::Meaning { index, .. } if tables.meanings[*index].label == expected));
                     // This handler mutates real state and returns the actual row's type.
