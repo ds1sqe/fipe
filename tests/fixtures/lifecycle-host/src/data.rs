@@ -2818,9 +2818,14 @@ mod metadata_source_tests {
         let mut session=Session::new(declarations.clone());
         assert!(matches!(session.line("use sentinel"),Outcome::Done(_)));
         for (index,label) in ["getter","default_value","predicate","formatter"].iter().enumerate() {
-            let Outcome::Request(Request::Call { arguments, .. })=session.line(&format!("sentinel.{label} ()")) else {panic!("real external request")};
+            let Outcome::Done(report)=session.line(&format!("sentinel.{label} ()")) else {panic!("checked source")};
+            assert!(report.diagnostics.is_empty());
+            let program=fipe::compile::compile(report.unit.as_ref().unwrap());
+            let mut machine=fipe::vm::Machine::new(Some(1000));
+            let Outcome::Request(Request::Call { declaration, arguments, .. })=machine.run(&program) else {panic!("real external request")};
+            assert_eq!(program.tables.borrow().declarations[declaration].label,*label);
             assert_eq!(arguments,[Value::Unit]);counters[index]+=1;
-            assert!(matches!(session.reply(Reply::Value(Ok(Value::Int(2)))),Outcome::Done(_)));
+            assert!(matches!(machine.reply(&program,Reply::Value(Ok(Value::Int(2)))),Outcome::Done(Ok(Value::Int(2)))));
         }
         assert_eq!(counters,[1;4]);let old=counters;
         let before=record.status().unwrap();

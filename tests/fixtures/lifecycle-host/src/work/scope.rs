@@ -329,6 +329,7 @@ impl Scope {
         if let Some(cause) = entry.requested {
             let mut running = entry.running.borrow_mut();
             running.pending = None;
+            entry.owed = None;
             let _ = running.machine.abandon();
             entry.timing.checkpoint = Some(Instant::now());
             entry.end = Some(if cause == Cause::Deadline {
@@ -530,9 +531,17 @@ impl Scope {
                         }
                         _ => String::new(),
                     };
+                    let data_request = match &request {
+                        Request::Call { declaration, .. } => {
+                            let tables = running.program.tables.borrow();
+                            tables.namespaces[tables.declarations[*declaration].namespace] == "app.data"
+                        }
+                        _ => false,
+                    };
                     if (route.starts_with("start_")
                         && host.state.borrow().pass_attempts == Some(0))
-                        || deliveries >= self.limits.deliveries
+                        || ((route == "wait" || data_request)
+                            && deliveries >= self.limits.deliveries)
                     {
                         self.entries[i].owed = Some(request);
                     } else {
@@ -641,5 +650,53 @@ impl Scope {
 impl Drop for Scope {
     fn drop(&mut self) {
         self.stop(Cause::ScopeExit);
+    }
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+    use crate::data::{DataGrants, DataLimits, SharedRecord};
+    fn setup() -> (SharedRecord, Context, Host, Scope, Task) {
+        let r = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
+        let mut h = Host::with_limits(Limits::default()).unwrap();
+        h.register_data("r", r.attach(DataGrants { schema:true, read:true, write:true, atomic:true }).unwrap().0).unwrap();
+        let mut c = Context::default();let mut scope = h.scope(Limits::default()).unwrap();
+        let checked = c.prepare("data.read_schema (data.request_schema (data.record \"r\")) \"counter\"").unwrap();
+        let (task, _) = scope.execute(&mut c, &mut h, &checked, None, OperationOptions::None).unwrap();
+        for _ in 0..100 { if scope.metadata_ticket(&h, &task).is_ok() { return (r,c,h,scope,task); } scope.drive(&mut h).unwrap(); }
+        panic!("metadata stop")
+    }
+    #[test]
+    fn queued_metadata_requires_both_budgets_and_cancellation_wins() {
+        for cause in [Cause::Requested,Cause::Deadline,Cause::SiblingFailed,Cause::ScopeExit] {
+            let (r,_c,mut h,mut scope,task)=setup();let ticket=scope.metadata_ticket(&h,&task).unwrap();let reply=scope.take_metadata_reply(&h,&task,&ticket).unwrap();
+            assert!(scope.publish_metadata(&mut h,&task,reply).is_ok());
+            for (observations,deliveries) in [(0,1),(1,0)] {
+                scope.limits.observations=observations;scope.limits.deliveries=deliveries;
+                scope.drive(&mut h).unwrap();assert_eq!(r.status().unwrap().successful_reads(),0);
+                assert!(scope.entries[0].running.borrow().pending.is_some());assert!(h.state.borrow().active_scope.is_none());
+            }
+            scope.limits.observations=1;scope.limits.deliveries=1;
+            if cause==Cause::Deadline {scope.entries[0].deadline=Some(Instant::now());} else {scope.entries[0].requested=Some(cause);}
+            scope.drive(&mut h).unwrap();assert!(scope.entries[0].running.borrow().pending.is_none());assert_eq!(r.status().unwrap().accounting().live(Dimension::CopyBytes),0);assert_eq!(r.status().unwrap().successful_reads(),0);
+            assert!(scope.metadata_ticket(&h,&task).is_err());
+        }
+    }
+    #[test]
+    fn scope_drop_and_missing_reply_have_no_implicit_publication() {
+        let (r,_c,mut h,mut scope,task)=setup();let before=r.status().unwrap();
+        for _ in 0..3 {scope.drive(&mut h).unwrap();}assert_eq!(r.status().unwrap(),before);
+        let ticket=scope.metadata_ticket(&h,&task).unwrap();let reply=scope.take_metadata_reply(&h,&task,&ticket).unwrap();let history=reply.snapshot().clone();assert!(scope.publish_metadata(&mut h,&task,reply).is_ok());
+        drop(scope);assert_eq!(r.status().unwrap().successful_reads(),0);assert!(r.status().unwrap().accounting().live(Dimension::CopyBytes)>0);drop(history);assert_eq!(r.status().unwrap().accounting().live(Dimension::CopyBytes),0);
+    }
+    #[test]
+    fn metadata_task_pairing_preserves_rejected_reply() {
+        let (_r,mut c,mut h,mut scope,task)=setup();let ticket=scope.metadata_ticket(&h,&task).unwrap();let reply=scope.take_metadata_reply(&h,&task,&ticket).unwrap();
+        let checked=c.prepare("3").unwrap();let(other,_)=scope.execute(&mut c,&mut h,&checked,None,OperationOptions::None).unwrap();
+        let error=match scope.publish_metadata(&mut h,&other,reply){Err(e)=>e,Ok(_)=>panic!("wrong task")};assert_eq!(error.error(),&MetadataError::Association);
+        assert!(scope.publish_metadata(&mut h,&task,error.into_reply()).is_ok());
+        for _ in 0..100 {scope.drive(&mut h).unwrap();if scope.entries[0].end.is_some(){break;}}
+        assert!(matches!(scope.entries[0].end,Some(TaskEnd::Computed {value:Value::Int(2),..})));
     }
 }
