@@ -259,13 +259,19 @@ number_work:
 }
 nonfinite:
     String ->                                                                                 Bool =
-    text => {
-    t = lower text
-    t == ".nan"
-        || t == ".inf"
-        || t == "+.inf"
-        || t == "-.inf"
-}
+    text =>
+    text == ".nan"
+        || text == ".NaN"
+        || text == ".NAN"
+        || text == ".inf"
+        || text == ".Inf"
+        || text == ".INF"
+        || text == "+.inf"
+        || text == "+.Inf"
+        || text == "+.INF"
+        || text == "-.inf"
+        || text == "-.Inf"
+        || text == "-.INF"
 classify:
     String ->                                                             Result<Document, Reason> =
     text => {
@@ -937,48 +943,41 @@ pub parse:
                     }
                 }
             }
-            # s.pos retains the scalar start while pos scans; punctuation inside plain text stays data.
+            # Real flow parsing owns collection boundaries; this lookahead only recognizes scalar keys.
             mapping_colon:
-                Natural -> Integer -> Natural -> State -> Result<Maybe<Natural> * State, Failure> =
-                pos        quote      nested     s => {
+                Natural -> Integer -> State -> Result<Maybe<Natural> * State, Failure> =
+                pos        quote      s => {
                 Ok s = spend 1 s
                 b = at pos
                 if ended b {
                     Ok (Nothing, s)
                 }
+                else if (pos == s.pos
+                             && (b == 91
+                                || b == 123)) {
+                    Ok (Nothing, s)
+                }
                 else if quote != 0 {
                     if (quote == 34
                             && b == 92) {
-                        mapping_colon (pos + 2) quote nested s
+                        mapping_colon (pos + 2) quote s
                     }
                     else if b == quote {
                         if (quote == 39
                                 && (at (pos + 1)) == 39) {
-                            mapping_colon (pos + 2) quote nested s
+                            mapping_colon (pos + 2) quote s
                         } else {
-                            mapping_colon (pos + 1) 0 nested s
+                            mapping_colon (pos + 1) 0 s
                         }
                     }
                     else {
-                        mapping_colon (pos + 1) quote nested s
+                        mapping_colon (pos + 1) quote s
                     }
                 }
                 else if ((b == 34
                               || b == 39)
-                             && (pos == s.pos
-                                || nested > 0)) {
-                    mapping_colon (pos + 1) b nested s
-                }
-                else if ((b == 91
-                              || b == 123)
-                             && (pos == s.pos
-                                || nested > 0)) {
-                    mapping_colon (pos + 1) 0 (nested + 1) s
-                }
-                else if ((b == 93
-                              || b == 125)
-                             && nested > 0) {
-                    mapping_colon (pos + 1) 0 (nested - 1) s
+                             && pos == s.pos) {
+                    mapping_colon (pos + 1) b s
                 }
                 else if (b == 35
                              && (pos == 0
@@ -986,12 +985,11 @@ pub parse:
                     Ok (Nothing, s)
                 }
                 else if (b == 58
-                             && nested == 0
                              && sep (at (pos + 1))) {
                     Ok (Just pos, s)
                 }
                 else {
-                    mapping_colon (pos + 1) 0 nested s
+                    mapping_colon (pos + 1) 0 s
                 }
             }
             scalar_block:
@@ -1218,7 +1216,14 @@ pub parse:
                 }
                 else if ((peek s) == 91
                              || (peek s) == 123) {
-                    flow_node depth s
+                    start = s.pos
+                    Ok (doc, s) = flow_node depth s
+                    Ok s = hspace s
+                    if (peek s) == 58 {
+                        Err (Failure NonStringKey start)
+                    } else {
+                        Ok (doc, s)
+                    }
                 }
                 else {
                     Ok s = node s
@@ -1343,7 +1348,7 @@ pub parse:
                             value_after -mapping=False (depth + 1) indent after
                         }
                         else {
-                            Ok (colon, after) = mapping_colon after.pos 0 0 after
+                            Ok (colon, after) = mapping_colon after.pos 0 after
                             colon
                                 | {
                                 Just _ =>
@@ -1375,7 +1380,7 @@ pub parse:
                     block_seq depth indent [] s
                 }
                 else {
-                    Ok (colon, s) = mapping_colon s.pos 0 0 s
+                    Ok (colon, s) = mapping_colon s.pos 0 s
                     colon
                         | {
                         Just _ => {

@@ -344,6 +344,69 @@ fn plain_block_keys_keep_embedded_punctuation_as_text() {
 }
 
 #[test]
+fn collection_keys_use_parsed_flow_boundaries() {
+    let mut h = Harness::new();
+    h.checks(&[
+        ("[it's]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("[a\"b]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("- [it's]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 2 1 3))"),
+        ("{it's: x}: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("[it's] : value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("x:\n  [it's]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 5 2 3))"),
+        ("[it's,\n x]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("[it's, # comment\n x]: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("[]:value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("{}: value", "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonStringKey 0 1 1))"),
+        ("[]", "(yaml.parse (yaml.ParseLimits 2 1 1 0 10000) input) == (Ok (yaml.Sequence []))"),
+        ("[x]", "(yaml.parse (yaml.ParseLimits 3 2 2 1 10000) input) == (Ok (yaml.Sequence [yaml.Text \"x\"])) && (yaml.parse (yaml.ParseLimits 3 2 1 1 10000) input | { Err error => error.reason == yaml.NodeLimit, _ => False })"),
+    ]);
+    h.text_cases(
+        "doc = must (yaml.parse p input)\nmust (yaml.stringify e doc)",
+        &[
+        ("[it's]", "- \"it's\""),
+        ("[a\"b]", "- \"a\\\"b\""),
+        ("[it's, \"don't ]: x\"]", "- \"it's\"\n- \"don't ]: x\""),
+        ("{it's: x}", "\"it's\": \"x\""),
+        ("key: [it's]", "\"key\":\n  - \"it's\""),
+        ("- [it's]", "-\n  - \"it's\""),
+        ("\"[it's]\": value", "\"[it's]\": \"value\""),
+        ("[it's,\n x]", "- \"it's\"\n- \"x\""),
+        ("[] # value", "[]"),
+        ("{} # value", "{}"),
+        ],
+    );
+}
+
+#[test]
+fn nonfinite_resolution_matches_only_selected_core_spellings() {
+    let mut h = Harness::new();
+    let refusal = "(yaml.parse p input) == (Err (yaml.ParseError yaml.NonFinite 0 1 1))";
+    let text = "(yaml.parse p input) == (Ok (yaml.Text input))";
+    let mut cases = Vec::new();
+    for input in [".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF", ".nan", ".NaN", ".NAN"] {
+        cases.push((input, refusal));
+    }
+    for input in [".nAn", ".iNf", "+.iNf", "-.iNf", "+.nan", "-.nan", "+.NaN", "-.NAN", ".naN", ".inF", ".NAn", ".Nan", "tRuE", "nUlL"] {
+        cases.push((input, text));
+    }
+    h.checks(&cases);
+    h.checks(&[
+        ("[.nAn, -.NaN]", "(yaml.parse p input) == (Ok (yaml.Sequence [yaml.Text \".nAn\", yaml.Text \"-.NaN\"]))"),
+        (".nAn: value", "(yaml.parse p input) == (Ok (yaml.Mapping [(\".nAn\", yaml.Text \"value\")]))"),
+        ("x: .iNf", "(yaml.parse p input) == (Ok (yaml.Mapping [(\"x\", yaml.Text \".iNf\")]))"),
+        (".nAn", "(yaml.stringify e (yaml.Number input)) == (Err (yaml.EncodeError yaml.InvalidNumber [] Nothing)) && (yaml.integer i (yaml.Number input)) == (Err (yaml.ConversionError yaml.InvalidNumber []))"),
+    ]);
+    h.text_cases(
+        "doc = must (yaml.parse p input)\nmust (yaml.stringify e doc)",
+        &[
+        (".nAn", "\".nAn\""),
+        (".iNf", "\".iNf\""),
+        ("\".NaN\"", "\".NaN\""),
+        ],
+    );
+}
+
+#[test]
 fn yaml_flow_keys_scalars_and_located_unsupported_features() {
     let mut h = Harness::new();
     h.encoded("\"<<\": 2", "\"<<\": 2");
