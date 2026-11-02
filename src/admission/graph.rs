@@ -1056,8 +1056,8 @@ mod tests {
     #[test]
     fn neutral_admit_projection_keeps_exact_candidates_and_does_not_widen_arguments() {
         let mut declarations=crate::decl::Declarations::new();
-        declarations.module("host","pub type Positive: Integer where self > 0\npub type M { pub n: Integer }\nimpl M { op: (Positive -> Integer) -> (self: Self) -> Integer }\npub echo: Integer -> Integer").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("use host\nchoose = plain guarded argument flag => { selected = if flag { plain } else { guarded }\nselected argument }\n(choose (f => host.echo 7) ((host.M 7).op) (x => host.echo 7), 7, \"s\")",declarations);
+        declarations.module("host","pub type Positive: Integer where self > 0\npub type M { pub n: Integer }\nimpl M { op: ((Positive -> Integer) -> Integer) -> (self: Self) -> Integer }\npub echo: Integer -> Integer").unwrap();
+        let (machine,values,shapes)=stored_callback_fixture("use host\nget_op = m => m.op\nguarded = get_op (host.M 7)\nchoose = plain guarded argument flag => { selected = if flag { plain } else { guarded }\nselected argument }\n(choose (f => host.echo 7) guarded (x => host.echo 7), 7, \"s\")",declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
         let expected=ir::Type::Function {parameter:Box::new(ir::Type::Meaning {index:prelude.bool.unwrap(),arguments:Vec::new()}),result:Box::new(ir::Type::Meaning {index:integer,arguments:Vec::new()})};
         let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
