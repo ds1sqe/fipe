@@ -127,18 +127,62 @@ fn all_four_rich_presentations_have_one_owner_and_truthful_maps() {
             fipe::vm::Machine::new(Some(10_000)).run(&program),
             fipe::embed::Outcome::Done(Ok(fipe::value::Value::Int(10)))
         ));
-        let output = fipe::format::format(&source).unwrap();
-        assert_eq!(fipe::format::format(&output).unwrap(), output);
-        assert_eq!(
-            parse(lex(&output))
-                .unwrap()
-                .logical_documentation_blocks()
-                .into_iter()
-                .filter(|block| block.parameter.is_some())
-                .map(|block| block.text.text.clone())
-                .collect::<Vec<_>>(),
-            BODIES
-        );
+        let mut preserve = fipe::format::Options::default();
+        preserve.set("signature", "preserve").unwrap();
+        preserve.set("docs", "preserve").unwrap();
+        for options in [preserve, fipe::format::Options::default()] {
+            let shared = options.signature == fipe::format::SignatureStyle::Shared;
+            let output = fipe::format::format_with(&source, options).unwrap();
+            assert_eq!(fipe::format::format_with(&output, options).unwrap(), output);
+            assert!(!output.replace("\r\n", "").contains('\n'));
+            let formatted = parse(lex(&output)).unwrap();
+            assert!(formatted.documentation_issues().is_empty());
+            let formatted_blocks = formatted.logical_documentation_blocks();
+            let definition = formatted_blocks.iter().find(|block| {
+                block.parameter.is_none()
+                    && block.name.is_some_and(|name| &output[name.start..name.end] == "blend")
+            }).unwrap();
+            let mut expected = BODIES;
+            if shared {
+                expected[1] = "Second.\n    indented\n\\path  ";
+            }
+            let parameters: Vec<_> = formatted_blocks.iter()
+                .filter(|block| block.parameter.is_some()).collect();
+            assert_eq!(parameters.len(), 4);
+            for (slot, (block, body)) in parameters.iter().zip(expected).enumerate() {
+                let parameter = block.parameter.as_ref().unwrap();
+                assert_eq!(block.owner, definition.owner);
+                assert_eq!(parameter.slot, Some(slot));
+                assert_eq!(parameter.name.as_deref(), Some(["x", "y", "z", "w"][slot]));
+                assert!(parameter.pattern.is_some());
+                assert_eq!(&**block.text, body, "style {style}, shared {shared}");
+            }
+            let mut examples = Vec::new();
+            for block in &formatted_blocks {
+                for example in parse_body(&block.text).examples {
+                    assert_eq!(block.owner, definition.owner);
+                    if shared {
+                        assert!(block.parameter.is_none());
+                    } else {
+                        assert_eq!(block.parameter.as_ref().unwrap().slot, Some(1));
+                    }
+                    examples.push((example.info.to_owned(), example.code.to_owned(), example.closed));
+                }
+                for line in &block.text.lines {
+                    assert_eq!(
+                        &block.text[line.text.start..line.text.end],
+                        &output[line.source.start..line.source.end]
+                    );
+                    for offset in line.text.start..=line.text.end {
+                        if block.text.is_char_boundary(offset) {
+                            let mapped = block.text.source_offset(offset).unwrap();
+                            assert_eq!(block.text.text_offset(mapped), Some(offset));
+                        }
+                    }
+                }
+            }
+            assert_eq!(examples, [("fipe test".to_owned(), "blend 1 2 3 4\n".to_owned(), true)]);
+        }
     }
 }
 
