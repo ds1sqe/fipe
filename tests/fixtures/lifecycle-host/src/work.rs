@@ -1976,4 +1976,18 @@ mod tests {
         assert!(!reached(at - Duration::from_nanos(1), at));
         assert!(reached(at + Duration::from_nanos(1), at));
     }
+
+    #[test]
+    fn data_epoch_reset_refusal_preserves_live_work_observer_machine_and_context() {
+        use std::io::Write;
+        let (mut c,mut h,mut peer,w)=started();
+        let checked=c.prepare("work.wait").unwrap();
+        let (mut execution,progress)=c.execute(&mut h,&checked,Some(w.clone())).unwrap();
+        let Progress::Pending(observer)=progress else {panic!("pending original observer")};
+        let status=h.status(&w).unwrap();let source=c.source().to_owned();let serial=c.serial;let generation=h.state.borrow().generation;
+        h.state.borrow().data.borrow_mut().exhaust_generation_for_test();
+        assert_eq!(c.reset(&mut h).err(),Some(Refusal::Exhausted));
+        assert_eq!(h.status(&w).unwrap(),status);assert_eq!(c.source(),source);assert_eq!(c.serial,serial);assert_eq!(h.state.borrow().generation,generation);assert!(execution.0.borrow().valid);assert!(execution.0.borrow().pending.is_some());
+        peer.write_all(b"abc").unwrap();h.drive();assert_eq!(done(execution.observe(&mut h,&observer).unwrap()),Value::text("abc"));
+    }
 }

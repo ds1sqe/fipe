@@ -86,13 +86,15 @@ fn source_binding_domain_and_reset_never_retarget_old_resources() {
     record.replace([31,73]).unwrap();error(read(&mut c,&mut h,&old_field),"Stale");assert_eq!(h.data_schema(&old_schema).err(),Some(DataError::Stale));
     assert_eq!(value(execute(&mut c,&mut h,"data.get",Some(old_record.clone()))),Value::Int(31));
     let (other,_,mut other_c,mut other_h)=setup(DataLimits::default());
-    let foreign=field(&mut other_c,&mut other_h,"counter");error(read(&mut c,&mut h,&foreign),"Issuer");assert_eq!(other.status().unwrap().successful_reads(),0);
+    let foreign=field(&mut other_c,&mut other_h,"counter");error(read(&mut c,&mut h,&foreign),"the input is not a Field");assert_eq!(other.status().unwrap().successful_reads(),0);
+    let (same_context_attachment,_)=other.attach(full()).unwrap();let mut same_context_host=Host::default();same_context_host.register_data("r",same_context_attachment).unwrap();
+    let same_context_foreign=field(&mut c,&mut same_context_host,"counter");error(read(&mut c,&mut h,&same_context_foreign),"Issuer");
     let replacement=SharedRecord::new([91,17],DataLimits::default()).unwrap();let (a,new_control)=replacement.attach(full()).unwrap();h.replace_data("r",a).unwrap();
     assert_eq!(control.set(full()),Err(DataError::Closed));
     error(execute(&mut c,&mut h,"data.get",Some(old_record)),"Key");error(read(&mut c,&mut h,&old_field),"Key");assert_eq!(h.data_schema(&old_schema).err(),Some(DataError::Key));
     let fresh=run(&mut c,&mut h,"data.record \"r\"");let checked=c.prepare("data.get").unwrap();
     c.reset(&mut h).unwrap();assert_eq!(c.execute(&mut h,&checked,Some(fresh.clone())).err(),Some(Refusal::Context));
-    error(execute(&mut c,&mut h,"data.get",Some(fresh)),"Generation");
+    error(execute(&mut c,&mut h,"data.get",Some(fresh)),"the input is not a Record");
     assert_eq!(run(&mut c,&mut h,"data.get (data.record \"r\")"),Value::Int(91));
     assert_eq!(replacement.status().unwrap().lifetime_attachments(),1);
     drop(h);assert_eq!(new_control.set(full()),Err(DataError::Closed));
