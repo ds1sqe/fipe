@@ -323,12 +323,13 @@ pub(super) fn predicate_meanings(
 ) -> Result<Forest, Reason> {
     work.pay(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
     let mut result = Forest::default();
+    let mut bindings = Vec::new();
     for argument in arguments {
         work.pay(u64::try_from(witnesses.len()).unwrap_or(u64::MAX))?;
-        let bindings: Vec<_> = witnesses
-            .iter()
-            .map(|(id, meaning)| (*id, meaning.as_type()))
-            .collect();
+        if bindings.is_empty() {
+            work.edges(witnesses.len())?;
+            bindings.extend(witnesses.iter().map(|(id, meaning)| (*id, meaning.as_type())));
+        }
         let mut copied = materialize_bound(
             argument, &bindings, tables, work, true, &mut Ok,
         )?;

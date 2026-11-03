@@ -125,6 +125,8 @@ impl<'a> InputRoots<'a> {
         references:&[(usize,usize)],
         meter:Rc<RunMeter>,
     )->Result<Trace<'a>,RunError> {
+        meter.nodes(1)?;meter.edges(references.len())?;meter.work(u64::try_from(references.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
+        let mut references=references.to_vec();
         let mut trace=Trace {contexts:Vec::new(),calls:Vec::new()};
         for root in &self.callables {
             meter.work(1)?;
@@ -144,8 +146,26 @@ impl<'a> InputRoots<'a> {
                 meter.work(1)?;
                 let body=trace.contexts[cursor].body;
                 let meanings=Rc::clone(&trace.contexts[cursor].meanings);
+                if let Some(ValueSource::Value(Value::Function(closure)))=trace.contexts[cursor].origin {
+                    for guard in &closure.guards {
+                        meter.work(1)?;
+                        crate::vm::admission::guard_test_contexts(program,shapes,guard,Rc::clone(&meter),|body,meanings| {
+                            meter.nodes(1)?;
+                            trace.insert(body,Rc::new(meanings),None,Vec::new(),&meter)?;
+                            Ok(())
+                        })?;
+                    }
+                }
+                meter.work(u64::try_from(references.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
+                if !references.contains(&(body,0)) {
+                    let discovered=crate::vm::admission::program_references(program,shapes,&[body],Rc::clone(&meter))?;
+                    for site in discovered {
+                        meter.work(u64::try_from(references.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
+                        if !references.contains(&site) {meter.edges(1)?;references.push(site);}
+                    }
+                }
                 let mut present=false;
-                for &(current,block) in references {
+                for &(current,block) in &references {
                     meter.work(1)?;
                     if current!=body {continue;}
                     present=true;
@@ -162,12 +182,12 @@ impl<'a> InputRoots<'a> {
                     let mut targets=Vec::new();
                     if matches!(callee,crate::mir::Callee::Body(_)) {
                         let (target,meanings)=crate::vm::admission::emitted_body_context(program,shapes,(body,block),None,&meanings.0,&shape,Rc::clone(&meter))?;
-                        let arguments=call_sources(&trace,program,references,cursor,(block,current.statements.len()),args,shape.parameters(),0,&meter)?;
+                        let arguments=call_sources(&trace,program,&references,cursor,(block,current.statements.len()),args,shape.parameters(),0,&meter)?;
                         meter.nodes(1)?;
                         let target=trace.insert(target,Rc::new(meanings),None,arguments,&meter)?;
                         meter.edges(1)?;targets.push(target);
                     } else if let crate::mir::Callee::Value(operand)=callee {
-                        let (sources,_complete)=trace.sources(program,references,OperandUse {context:cursor,block,before:current.statements.len(),operand:*operand,fields:Vec::new()},&meter)?;
+                        let (sources,_complete)=trace.sources(program,&references,OperandUse {context:cursor,block,before:current.statements.len(),operand:*operand,fields:Vec::new()},&meter)?;
                         for source in sources {
                             match source {
                                 ValueSource::Value(value)=>{
@@ -180,7 +200,7 @@ impl<'a> InputRoots<'a> {
                                         meter.work(1)?;
                                         let Value::Function(inner)=root.value else {unreachable!("typed callable")};
                                         let full=core::ptr::eq(root.value,value)&&program.bodies[inner.body].arity==inner.filled.len().checked_add(args.len()).ok_or_else(||meter.refuse(super::RunBound::Edges))?;
-                                        let arguments=if full {call_sources(&trace,program,references,cursor,(block,current.statements.len()),args,shape.parameters(),inner.filled.len(),&meter)?} else {Vec::new()};
+                                        let arguments=if full {call_sources(&trace,program,&references,cursor,(block,current.statements.len()),args,shape.parameters(),inner.filled.len(),&meter)?} else {Vec::new()};
                                         let origin=(!inner.captures.is_empty()||!inner.guards.is_empty()).then_some(ValueSource::Value(root.value));
                                         let target=trace.insert(inner.body,root.meanings.expect("validated closure context"),origin,arguments,&meter)?;
                                         if full {meter.edges(1)?;targets.push(target);}
@@ -190,7 +210,7 @@ impl<'a> InputRoots<'a> {
                                     let creator=&trace.contexts[context];
                                     let (target,meanings)=crate::vm::admission::emitted_body_context(program,shapes,(creator.body,creation_block),Some(statement),&creator.meanings.0,&shape,Rc::clone(&meter))?;
                                     if program.bodies[target].arity!=args.len() {continue;}
-                                    let arguments=call_sources(&trace,program,references,cursor,(block,current.statements.len()),args,shape.parameters(),0,&meter)?;
+                                    let arguments=call_sources(&trace,program,&references,cursor,(block,current.statements.len()),args,shape.parameters(),0,&meter)?;
                                     meter.nodes(1)?;
                                     let target=trace.insert(target,Rc::new(meanings),Some(source),arguments,&meter)?;
                                     meter.edges(1)?;targets.push(target);
@@ -311,7 +331,7 @@ pub(super) struct Context<'a> {
     arguments:Vec<Option<ArgumentSource<'a>>>,
 }
 impl<'a> Trace<'a> {
-    fn insert(&mut self,body:usize,meanings:Rc<Forest>,origin:Option<ValueSource<'a>>,arguments:Vec<Option<ArgumentSource<'a>>>,meter:&Rc<RunMeter>)->Result<usize,RunError> {
+    fn insert(&mut self,body:usize,meanings:Rc<Forest>,origin:Option<ValueSource<'a>>,arguments:Vec<Option<ArgumentSource<'a>>>,meter:&Rc<RunMeter>)->Result<usize,super::RunBound> {
         for (index,prior) in self.contexts.iter().enumerate() {
             meter.work(1)?;
             if prior.body!=body || prior.origin!=origin || prior.meanings.0.len()!=meanings.0.len() || prior.arguments.len()!=arguments.len() {continue;}
@@ -1185,9 +1205,22 @@ mod tests {
         assert!(program.receiver_contexts[guarded.body].as_ref().is_some_and(|context|context.input_contract.is_some()));
         let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
         roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let mut bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
-        bodies.extend(program.tests.iter().flatten().copied());
+        let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
         let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        for guard in &guarded.guards {
+            let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut count=0;
+            crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::clone(&meter),|body,meanings| {
+                assert!(program.tests.iter().flatten().any(|test|*test==body));
+                assert_eq!(meanings.0.len(),program.bodies[body].hidden.len()+shapes[body].as_ref().unwrap().parameters.len());
+                count+=1;Ok(())
+            }).unwrap();
+            assert!(count>0);let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+            crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::new(RunMeter::new(exact)),|_,_|Ok(())).unwrap();
+            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+                let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
+                assert!(matches!(crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::new(RunMeter::new(limits)),|_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            }
+        }
         let fuel=machine.charged();let trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let predicate=trace.calls.iter().find(|call|program.tests.iter().flatten().any(|body|*body==call.site.0)&&matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Native(index),..} if program.tables.borrow().declarations[index].label=="cmp")).expect("retained actual guard reaches its original pure Test body and native comparison");
         assert!(matches!(predicate.shape.parameters(),[ir::Type::Meaning {index:a,..},ir::Type::Meaning {index:b,..}] if *a==integer&&*b==integer));

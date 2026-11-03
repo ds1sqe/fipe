@@ -80,6 +80,15 @@ fn predicate_references(
     tables:&ir::Tables,
     work:&super::resource::Work,
 )->Result<(),crate::value::Reason> {
+    visit_predicate_tests(predicate,tables,work,&mut |_,_|Ok(()))
+}
+
+fn visit_predicate_tests(
+    predicate:&ir::Predicate,
+    tables:&ir::Tables,
+    work:&super::resource::Work,
+    visit:&mut impl FnMut(usize,&[Type])->Result<(),crate::value::Reason>,
+)->Result<(),crate::value::Reason> {
     use crate::value::Reason;
     work.edges(1)?;
     let mut pending=alloc::vec![predicate];
@@ -101,11 +110,46 @@ fn predicate_references(
                 let test=tables.tests.get(*index).ok_or_else(||Reason::Host("invalid guard test".into()))?;
                 if test.parameters.len()!=meanings.len() {return Err(Reason::Host("invalid guard witnesses".into()));}
                 for ty in meanings {type_references(ty,tables,work)?;}
+                visit(*index,meanings)?;
             },
             ir::Predicate::Nonzero {..}=>(),
         }
     }
     Ok(())
+}
+
+/// Retain the original test-code contexts of a captured guard. This is source
+/// reach, not certification of the guard's entry/spot/witness authority.
+pub(crate) fn guard_test_contexts(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    guard:&crate::value::Guard,
+    meter:Rc<RunMeter>,
+    mut visit:impl FnMut(usize,Forest)->Result<(),RunBound>,
+)->Result<(),crate::admission::RunError> {
+    use crate::{admission::{Locator,RunError},value::Reason};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        let invalid=||Reason::Host("invalid guard test context".into());
+        let tables=program.tables.borrow();
+        if tables.entries.get(guard.entry).is_none() {return Err(invalid());}
+        visit_predicate_tests(&guard.predicate,&tables,&work,&mut |index,arguments| {
+            let test=tables.tests.get(index).ok_or_else(invalid)?;
+            let body_index=program.tests.get(index).and_then(|body|*body).ok_or_else(invalid)?;
+            let body=program.bodies.get(body_index).ok_or_else(invalid)?;
+            let shape=shapes.get(body_index).and_then(Option::as_ref).ok_or_else(invalid)?;
+            if body.node!=test.body || shape.source_node!=body.node || body.arity!=1 || body.captures!=0 || body.hidden.as_slice()!=test.parameters.as_slice() {return Err(invalid());}
+            let mut meanings=super::resource::predicate_meanings(arguments,&guard.witnesses,&tables,&work)?;
+            if meanings.0.len()!=body.hidden.len() {return Err(invalid());}
+            work.edges(shape.parameters.len())?;
+            for parameter in &shape.parameters {
+                // These are test-local binders, not the creator's witness keys.
+                work.nodes(1)?;meanings.0.push(Type::Parameter(*parameter));
+            }
+            visit(body_index,meanings).map_err(|bound|{meter.refuse(bound);Reason::Budget})
+        })
+    })();
+    result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidInputReference {at:Locator::default()},|bound|RunError::LimitExceeded {bound,at:Locator::default()}))
 }
 
 /// Check transparent value references in the selected physical table context.
