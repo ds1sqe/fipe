@@ -295,6 +295,7 @@ impl<'a> InputRoots<'a> {
             contexts: Vec::new(),
             calls: Vec::new(),
             views: Vec::new(),
+            guard_entries: Vec::new(),
             shapes,
             machine: Some(machine),
             prepared,
@@ -317,7 +318,7 @@ impl<'a> InputRoots<'a> {
         let mut progress = true;
         while progress {
             let previous =
-                (trace.contexts.len(), trace.calls.len(), trace.views.len());
+                (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len());
             progress = false;
             let mut cursor = 0;
             while cursor < trace.contexts.len() {
@@ -631,6 +632,7 @@ impl<'a> InputRoots<'a> {
                             }
                             if !trace.guard_arguments(
                                 &mut view,
+                                cursor,
                                 program,
                                 &references,
                                 input,
@@ -800,8 +802,9 @@ impl<'a> InputRoots<'a> {
                 }
                 cursor += 1;
             }
+            progress |= trace.enter_guard_targets(&meter)?;
             progress |= previous
-                != (trace.contexts.len(), trace.calls.len(), trace.views.len());
+                != (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len());
         }
         Ok(trace)
     }
@@ -1045,6 +1048,7 @@ enum SourceWork<'a> {
         spot: usize,
     },
     FinishAdmitJobs {
+        context: usize,
         goal: usize,
         argument: usize,
         source: ValueSource<'a>,
@@ -1349,6 +1353,7 @@ pub(super) struct Trace<'a> {
     pub(super) contexts: Vec<Context<'a>>,
     pub(super) calls: Vec<Call>,
     views: Vec<CallableView<'a>>,
+    guard_entries: Vec<(usize, usize)>,
     shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
     machine: Option<&'a crate::vm::Machine>,
     prepared: Option<&'a crate::vm::admission::PreparedProgram>,
@@ -1360,6 +1365,7 @@ pub(super) enum EnteredBy {
     Run,
     Global(usize),
     Call(usize),
+    Predicate(usize),
 }
 pub(super) struct Context<'a> {
     pub(super) entered_by: Option<EnteredBy>,
@@ -1396,6 +1402,29 @@ impl<'a> Trace<'a> {
             meter.work(1)?;
             let target = self.calls[call].targets[index];
             progress |= self.enter(target, EnteredBy::Call(call), meter)?;
+        }
+        Ok(progress)
+    }
+
+    fn record_guard_entry(&mut self, context: usize, target: usize, meter: &Rc<RunMeter>)
+        -> Result<(), RunError> {
+        for edge in &self.guard_entries {
+            meter.work(1)?;
+            if *edge == (context, target) {return Ok(());}
+        }
+        meter.nodes(1)?;
+        meter.edges(2)?;
+        self.guard_entries.push((context, target));
+        Ok(())
+    }
+    fn enter_guard_targets(&mut self, meter: &Rc<RunMeter>) -> Result<bool, RunError> {
+        let mut progress = false;
+        for index in 0..self.guard_entries.len() {
+            meter.work(1)?;
+            let (context, target) = self.guard_entries[index];
+            if self.contexts[context].entered_by.is_some() {
+                progress |= self.enter(target, EnteredBy::Predicate(context), meter)?;
+            }
         }
         Ok(progress)
     }
@@ -2237,6 +2266,7 @@ impl<'a> Trace<'a> {
     fn guard_argument(
         &mut self,
         job: &GuardSource<'a>,
+        context: usize,
         mut source: Option<ArgumentSource<'a>>,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
@@ -2338,7 +2368,8 @@ impl<'a> Trace<'a> {
                     meter.edges(1)?;
                     arguments.push(Some(source.copied(meter)?));
                 }
-                self.insert(body, meanings, None, arguments, meter)?;
+                let target = self.insert(body, meanings, None, arguments, meter)?;
+                self.record_guard_entry(context, target, meter)?;
             }
         }
         Ok((source, ready))
@@ -2547,6 +2578,7 @@ impl<'a> Trace<'a> {
     fn guard_arguments(
         &mut self,
         view: &mut CallableView<'a>,
+        context: usize,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         input: Option<usize>,
@@ -2576,7 +2608,7 @@ impl<'a> Trace<'a> {
                 .map(|source| source.copied(meter))
                 .transpose()?;
             let (source, complete) =
-                self.guard_argument(&job, source, program, references, meter)?;
+                self.guard_argument(&job, context, source, program, references, meter)?;
             ready &= complete;
             if source.is_some() || complete {
                 if let Some(target) = view.arguments.get_mut(job.spot) {
@@ -3401,6 +3433,7 @@ impl<'a> Trace<'a> {
                     });
                     SourceWork::reserve(value.value.fields.len(), meter)?;
                     pending.push(SourceWork::FinishAdmitJobs {
+                        context: value.value.context,
                         goal,
                         argument,
                         source,
@@ -4112,6 +4145,7 @@ impl<'a> Trace<'a> {
                     continue;
                 }
                 SourceWork::FinishAdmitJobs {
+                    context,
                     goal,
                     argument,
                     source,
@@ -4130,7 +4164,7 @@ impl<'a> Trace<'a> {
                     let mut ready = true;
                     for job in jobs {
                         let (next, complete) = self.guard_argument(
-                            &job, value, program, references, meter,
+                            &job, context, value, program, references, meter,
                         )?;
                         value = next;
                         ready &= complete;
@@ -4839,6 +4873,7 @@ fn borrowed_values<'a>(
         }],
         calls: Vec::new(),
         views: Vec::new(),
+        guard_entries: Vec::new(),
         shapes: &[],
         machine: None,
         prepared: None,
@@ -9665,9 +9700,9 @@ mod tests {
         // Reset only proof owners; source program, values and VM remain shared.
         let snapshot = || {
             let setup = Rc::new(RunMeter::new(limits));
-            setup.nodes(3).unwrap();
-            let extent =
-                trace.contexts.len() + trace.calls.len() + trace.views.len();
+            setup.nodes(4).unwrap();
+            let extent = trace.contexts.len() + trace.calls.len() + trace.views.len()
+                + 2 * trace.guard_entries.len();
             setup.edges(extent).unwrap();
             setup.work(u64::try_from(extent).unwrap()).unwrap();
             for context in &trace.contexts {
@@ -9718,6 +9753,7 @@ mod tests {
                         complete: call.complete,
                     })
                     .collect(),
+                guard_entries: trace.guard_entries.clone(),
                 views: trace
                     .views
                     .iter()
@@ -10662,6 +10698,7 @@ mod tests {
             }],
             calls: Vec::new(),
             views: Vec::new(),
+            guard_entries: Vec::new(),
             shapes: &shapes,
             machine: Some(&machine),
             prepared: None,
@@ -11423,13 +11460,16 @@ mod tests {
                 Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
-        let test=trace.contexts.iter().enumerate().find(|(_,context)|program.tests.iter().flatten().any(|body|*body==context.body)&&context.arguments.first().is_some_and(Option::is_some)).expect("actual higher-order Test context retains its supplied self source");
+        let test = trace.contexts.iter().position(|context|
+            program.tests.iter().flatten().any(|body| *body == context.body)
+                && context.arguments.first().is_some_and(Option::is_some))
+            .expect("actual higher-order Test context retains its supplied self source");
         let (sources, complete) = trace
             .sources(
                 program,
                 &references,
                 OperandUse {
-                    context: test.0,
+                    context: test,
                     block: 0,
                     before: 0,
                     operand: crate::mir::Operand::Local(1),
@@ -11443,6 +11483,27 @@ mod tests {
             "actual Test self field reaches its original callback source"
         );
         assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")),"higher-order Test reaches actual carrier callback");
+        // Entry propagation is checked separately from source collection: the
+        // factory's retained root has not been invoked by graph construction.
+        assert!(trace.contexts.iter().all(|context| context.entered_by.is_none()));
+        let Value::Function(root) = roots.callables[0].value else {unreachable!()};
+        let root = trace.contexts.iter().position(|context| context.body == root.body).unwrap();
+        let activation = Rc::new(RunMeter::new(RunLimits::default()));
+        trace.enter(root, EnteredBy::Run, &activation).unwrap();
+        loop {
+            let mut progress = trace.enter_guard_targets(&activation).unwrap();
+            for call in 0..trace.calls.len() {
+                progress |= trace.enter_call_targets(call, &activation).unwrap();
+            }
+            if !progress {break;}
+        }
+        assert!(matches!(trace.contexts[test].entered_by, Some(EnteredBy::Predicate(_))),
+            "the original guard job, rather than mere retention, enters Test self");
+        assert!(trace.calls.iter().any(|call| trace.contexts[call.context].entered_by.is_some()
+            && matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(index), ..}
+                    if program.tables.borrow().declarations[index].label == "positive")),
+            "guard entry reaches the actual supplied callback's Host obligation");
         if terminal_mapping {
             let tables = program.tables.borrow();
             let proof = Rc::new(RunMeter::new(RunLimits::default()));
