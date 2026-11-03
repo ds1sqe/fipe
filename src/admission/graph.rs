@@ -4333,11 +4333,29 @@ mod tests {
 
     #[test]
     fn prepared_result_tuple_retains_the_actual_emitted_callback_graph() {
+        prepared_result_callback(0);
+    }
+    #[test]
+    fn prepared_result_record_retains_the_actual_emitted_callback_graph() {
+        prepared_result_callback(1);
+    }
+    #[test]
+    fn prepared_result_variants_keep_correlated_callback_field_types() {
+        prepared_result_callback(2);
+    }
+    fn prepared_result_callback(layout: usize) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let Outcome::Done(report) = source.line("use host\ncallback: () -> Integer = _ => host.echo 7\n(callback, ())") else {
+        let tail = match layout {
+            0 => "(callback, ())",
+            1 => "type Holder<T> { callback: T }\n(Holder callback, ())",
+            2 => "type Choice { Pick(callback: () -> Integer), Other(n: Integer) }\nwrap: Bool -> Choice = flag => if flag { Pick callback } else { Other 7 }\n((True | wrap), (False | wrap), ())",
+            _ => unreachable!(),
+        };
+        let text = alloc::format!("use host\ncallback: () -> Integer = _ => host.echo 7\n{tail}");
+        let Outcome::Done(report) = source.line(&text) else {
             panic!("original source publication");
         };
         let report = report.unwrap();
@@ -4347,8 +4365,14 @@ mod tests {
         let Outcome::Done(Ok(Value::Tuple(values))) = control.run(&code.0.program) else {
             panic!("original main returns a callback without calling host code");
         };
-        let Value::Function(callback) = &values[0] else {panic!("actual emitted returned callback");};
-        assert!(matches!(values[1], Value::Unit));
+        assert!(matches!(values.last(), Some(Value::Unit)));
+        if layout == 2 {
+            assert!(matches!((&values[0], &values[1]), (Value::Record(left), Value::Record(right))
+                if left.meaning == right.meaning && left.constructor != right.constructor
+                    && matches!(left.fields.as_slice(), [Value::Function(_)])
+                    && matches!(right.fields.as_slice(), [Value::Int(7)])),
+                "original variant constructors have distinct actual field domains");
+        }
         let machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
         let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None, true,
@@ -4357,9 +4381,23 @@ mod tests {
         let definition = program.tables.borrow().definitions.iter()
             .position(|definition| definition.label == "callback").unwrap();
         let body = program.definitions[definition].unwrap();
-        assert_eq!(program.bodies[body].node, control.program().unwrap().bodies[callback.body].node);
+        let mut actual = 0;
+        crate::vm::admission::visit_values(&Value::Tuple(Rc::clone(&values)), Rc::clone(&setup), |value| {
+            if let Value::Function(callback) = value {
+                if control.program().unwrap().bodies[callback.body].node == program.bodies[body].node {actual += 1;}
+            }
+            Ok(())
+        }).unwrap();
+        assert_eq!(actual, 1, "original returned structure actually contains this callback body");
         assert!(matches!(&program.bodies[program.main].locals[0].ty,
-            ir::Type::Tuple(parts) if matches!(parts.as_slice(), [ir::Type::Function {..}, ir::Type::Unit])));
+            ir::Type::Tuple(parts) if parts.len() == (if layout == 2 {3} else {2})
+                && matches!(parts.last(), Some(ir::Type::Unit))));
+        if layout == 1 {
+            assert!(matches!(&program.bodies[program.main].locals[0].ty,
+                ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Meaning {arguments, ..}
+                    if matches!(arguments.as_slice(), [ir::Type::Function {..}]))),
+                "generic type argument is not itself a runtime field");
+        }
         let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
             &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, Rc::clone(&setup)).unwrap();
@@ -4367,7 +4405,7 @@ mod tests {
         let roots = InputRoots {callables: Vec::new()};
         let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
         assert!(trace.contexts.iter().any(|context| context.body == body),
-            "typed returned tuple retains its actual emitted callback as a code root");
+            "typed returned structure retains its actual emitted callback as a code root");
         assert!(trace.calls.iter().any(|call| call.site.0 == body && call.complete));
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
