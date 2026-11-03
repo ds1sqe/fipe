@@ -1495,7 +1495,6 @@ impl<'a> Prototype<'a> {
                                 PrototypeNamespace::SourceImage(scope)=>{
                                     let var=self.variable(scope,false,*id,number)?;
                                     self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",var.0));
-                                    if !self.equation(&S::Var(var),&rigid)? {return Err(self.invalid());}
                                     built.0.push(rigid);continue;
                                 },
                                 PrototypeNamespace::Solved=>{
@@ -1568,6 +1567,27 @@ impl<'a> Prototype<'a> {
             }
         }
         Ok(built)
+    }
+    fn source_schema(&mut self,root:&Type,scope:usize,tables:&ir::Tables)->Result<Option<crate::types::SourceTypes>,crate::admission::RunError> {
+        use crate::types::Type as S;
+        let source=self.convert(root,PrototypeNamespace::SourceImage(scope),false,tables)?;
+        self.charge(1,1,1)?;let mut pending=alloc::vec![&source.0[0]];
+        while let Some(part)=pending.pop() {
+            self.meter.work(1)?;
+            match part {
+                S::Rigid(name)=>{
+                    self.meter.work(u64::try_from(name.len()).map_err(|_|self.limit())?)?;
+                    if let Some(id)=name.strip_prefix("image").and_then(|id|id.parse::<u32>().ok()) {
+                        if !self.equation(&S::Var(crate::types::Var(id)),part)? {return Ok(None);}
+                    }
+                },
+                S::Array {element,length}|S::Function {parameter:element,result:length}=>{self.charge(0,2,2)?;pending.push(length);pending.push(element);},
+                S::Tuple(parts)|S::Either(parts)|S::Sum(parts)|S::Named {arguments:parts,..}=>{self.charge(0,parts.len(),u64::try_from(parts.len()).map_err(|_|self.limit())?)?;pending.extend(parts.iter().rev());},
+                S::Unit|S::Number(_)=>{},
+                _=>return Err(self.invalid()),
+            }
+        }
+        Ok(Some(source))
     }
     fn equation(&mut self,left:&crate::types::Type,right:&crate::types::Type)->Result<bool,crate::admission::RunError> {
         let meter=Rc::clone(&self.meter);
@@ -2685,13 +2705,27 @@ mod proof_replay_tests {
         // exercised by the original generic creator fixture in graph tests.
         proof.meter.edges(2).unwrap();proof.images.push((1,7,10));proof.images.push((2,7,10));
         let source=Type::Parameter(7);
-        let first=proof.convert(&source,PrototypeNamespace::SourceImage(1),false,&tables).unwrap();
-        let shared=proof.convert(&source,PrototypeNamespace::SourceImage(2),false,&tables).unwrap();
-        let other=proof.convert(&source,PrototypeNamespace::SourceImage(3),false,&tables).unwrap();
+        let first=proof.source_schema(&source,1,&tables).unwrap().unwrap();
+        let shared=proof.source_schema(&source,2,&tables).unwrap().unwrap();
+        let other=proof.source_schema(&source,3,&tables).unwrap().unwrap();
         assert_eq!(first.0,shared.0);assert_ne!(first.0,other.0);assert!(!proof.equation(&first.0[0],&other.0[0]).unwrap());
         let expected=proof.convert(&source,PrototypeNamespace::Image(1),false,&tables).unwrap();assert!(proof.equation(&expected.0[0],&first.0[0]).unwrap());assert!(!proof.equation(&expected.0[0],&S::Unit).unwrap());
         let projected=proof.projected(&first.0[0]).unwrap();let roundtrip=proof.convert(&projected.0[0],PrototypeNamespace::Solved,false,&tables).unwrap();assert!(proof.equation(&roundtrip.0[0],&first.0[0]).unwrap());
         assert!(matches!(proof.convert(&source,PrototypeNamespace::SourceImage(2),true,&tables),Err(RunError::InvalidInputReference {..})));assert_eq!(meter.exhausted(),None);
+    }
+    #[test]
+    fn a_late_immutable_source_conflict_rejects_only_its_choice() {
+        let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let tables=ir::Tables::default();
+        let mut saw_conflict=false;let mut saw_success=false;
+        assert!(proof.search(|proof,prefix,_,_| {
+            if prefix.is_empty() {return Ok(ProofStep::Choice(2));}
+            let image=proof.convert(&Type::Parameter(7),PrototypeNamespace::Image(0),false,&tables)?;
+            if prefix==[0] {assert!(proof.equation(&image.0[0],&S::Unit)?);}
+            match proof.source_schema(&Type::Parameter(7),0,&tables)? {
+                None=>{saw_conflict=true;Ok(ProofStep::Contradiction)},
+                Some(_)=>{saw_success=true;Ok(ProofStep::Compatible)},
+            }
+        }).unwrap());assert!(saw_conflict&&saw_success);assert!(proof.variables.is_empty());assert_eq!(proof.meter.exhausted(),None);
     }
     #[test]
     fn prefix_rounds_do_not_starve_later_choices_and_restore_at_every_quota() {
