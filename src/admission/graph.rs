@@ -1549,6 +1549,20 @@ mod tests {
         assert!(matches!(&values[0],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])),"later sibling n=2 discharges the valid n+m=5 use");
     }
 
+    #[test]
+    fn original_creator_arguments_preserve_a_valid_retained_numeric_sum() {
+        extern crate std;
+        let source="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, 7, \"s\")";
+        let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());
+        assert!(matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])),"original creator use resolves n=2,m=3 and executes");
+        let Value::Function(parent)=&values[0] else {panic!("actual returned callback")};assert!(matches!(parent.captures.as_slice(),[Value::Function(_)]),"unused source arrays do not become value captures");
+        let program=machine.program().unwrap();let meter=Rc::new(RunMeter::new(RunLimits::default()));let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::clone(&meter)).unwrap();
+        std::println!("creator numeric body={} hidden={:?} suffix={:?} creator={} retained={:?} context={:?}",parent.body,program.bodies[parent.body].hidden,shapes[parent.body].as_ref().unwrap().parameters,shapes[parent.body].as_ref().unwrap().creator,parent.meanings,meanings.0);
+        crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::clone(&meter),|_,ty|{std::println!("original retained callback type={:?}",ty.0);Ok(())}).unwrap();
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let mut roots=InputRoots::collect(&values[0],&ir::Type::Parameter(usize::MAX),&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();
+        roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
+    }
+
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
 
     #[test]
