@@ -1424,6 +1424,7 @@ mod tests {
 
     #[test]
     fn retained_alias_scopes_preserve_independent_uses_and_creator_images() {
+        extern crate std;
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
         let (machine,values,shapes)=stored_callback_fixture(ALIAS_SCOPE_SOURCE,declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);
@@ -1431,7 +1432,13 @@ mod tests {
         let callable=|parameter:ir::Type,result:ir::Type|ir::Type::Function {parameter:Box::new(parameter),result:Box::new(result)};
         let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let (Value::Function(alias),Value::Function(vec_alias),Value::Function(first),Value::Function(second))=(&values[0],&values[1],&values[2],&values[3]) else {panic!("original source closures")};
+        let shape=shapes[first.body].as_ref().unwrap();
+        if let ir::Kind::Function {parameters,hidden,captures,..}=&program.tables.borrow().nodes[shape.source_node].kind {
+            std::println!("original returned parameters={parameters:?} hidden={hidden:?} suffix={:?} creator={} images={:?}",shape.parameters,shape.creator,first.meanings);
+            for slot in captures {std::println!("capture slot={slot} parameters={:?} hidden={:?}",program.tables.borrow().slots[*slot].parameters,program.tables.borrow().slots[*slot].hidden);}
+        }
         for ty in [&integer,&string] {
+            std::println!("required input={ty:?}");
             assert!(proof.compare(&callable(ty.clone(),ty.clone()),program,&shapes,alias).unwrap(),"one generic own image can have independent actual uses");
             let vector=ir::Type::Meaning {index:vector,arguments:vec![ty.clone()]};
             assert!(proof.compare(&callable(vector.clone(),vector),program,&shapes,vec_alias).unwrap(),"structured own images retain their arguments");
@@ -1440,6 +1447,26 @@ mod tests {
         assert!(proof.compare(&callable(integer.clone(),ir::Type::Tuple(vec![string.clone(),integer.clone()])),program,&shapes,second).unwrap(),"independently created closures do not share a creator solely by numeric spelling");
         assert_eq!(proof.settle().unwrap(),crate::types::LengthState::Settled);
         assert!(!proof.compare(&callable(integer.clone(),ir::Type::Tuple(vec![string,integer])),program,&shapes,first).unwrap(),"the same retained view cannot acquire a different creator image");
+    }
+
+    #[test]
+    fn solved_retained_parts_keep_nested_callable_constraints() {
+        for container in [false,true] {
+            let result=if container {"((Integer -> Bool) * ())"}else{"(Integer -> Bool)"};
+            let wrong=if container {"(wrong, ())"}else{"wrong"};let good=if container {"(positive, ())"}else{"positive"};
+            let source=alloc::format!("positive: Integer -> Bool = x => x > 0\nwrong: Integer -> Integer = x => x + 1\nhold_value = left right => left\npartial_of = callback => callback {wrong}\nbad = partial_of hold_value\nmake: (a -> {result}) -> a -> {result} = callback => {{ saved = callback\nx => saved x }}\n(make (x => {good}), bad, 7, \"s\")");
+            let (machine,values,shapes)=stored_callback_fixture(&source,crate::decl::Declarations::new());
+            let (Value::Function(parent),Value::Function(child))=(&values[0],&values[1]) else {panic!("genuine retained callable parts")};
+            assert_eq!(child.filled.len(),1,"the original dynamic application stores its callback-bearing part");
+            assert!(if container {matches!(&child.filled[0],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Function(_),Value::Unit]))}else{matches!(&child.filled[0],Value::Function(_))});
+            let mut malformed=parent.as_ref().clone();malformed.captures[0]=values[1].clone();let malformed=Value::Function(Rc::new(malformed));
+            let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let opaque=ir::Type::Parameter(usize::MAX);
+            let mut valid=InputRoots::collect(&values[0],&opaque,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let mut invalid=InputRoots::collect(&malformed,&opaque,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+            let fuel=machine.charged();valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"solved expectations constrain actual nested callbacks, container={container}");
+            assert_eq!(machine.charged(),fuel);
+        }
     }
 
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
