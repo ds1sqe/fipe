@@ -516,244 +516,14 @@ impl<'a> InputRoots<'a> {
                                 )?
                             };
                         complete &= ready;
-                        meter.nodes(2)?;
-                        meter.edges(sources.len())?;
-                        let mut pending = Vec::new();
-                        for source in sources {
-                            pending.push((source, 0usize));
-                        }
-                        let mut visited = Vec::new();
-                        while let Some((source, applied)) = pending.pop() {
-                            meter.work(1)?;
-                            let shape = if applied == 0 {
-                                Rc::clone(&shape)
-                            } else {
-                                meter.nodes(1)?;
-                                Rc::new(
-                                    crate::vm::admission::remaining_invocation(
-                                        &shape,
-                                        applied,
-                                        &program.tables.borrow(),
-                                        Rc::clone(&meter),
-                                    )?,
-                                )
-                            };
-                            let view = trace.prepare_view(
-                                source, program, &shape, &meter,
-                            )?;
-                            let canonical = trace.insert_view(view, &meter)?;
-                            meter.work(
-                                u64::try_from(visited.len()).map_err(|_| {
-                                    meter.refuse(RunBound::Work)
-                                })?,
-                            )?;
-                            if visited.contains(&(canonical, applied)) {
-                                continue;
-                            }
-                            meter.edges(1)?;
-                            visited.push((canonical, applied));
-                            let source = ValueSource::View(canonical);
-                            let mut view = trace
-                                .view_state(source, program, shapes, &meter)?
-                                .ok_or(RunError::InvalidInputReference {
-                                    at: Locator::default(),
-                                })?;
-                            let target = trace.view_body(&view, program)?;
-                            let arity = program.bodies[target].arity;
-                            let remaining = arity
-                                .checked_sub(view.supplied)
-                                .ok_or(RunError::InvalidInputReference {
-                                    at: Locator::default(),
-                                })?;
-                            let count = remaining.min(args.len() - applied);
-                            let supplied = view
-                                .supplied
-                                .checked_add(count)
-                                .ok_or_else(|| meter.refuse(RunBound::Edges))?;
-                            meter.nodes(1)?;
-                            let meanings = Rc::new(
-                                crate::vm::admission::supplied_context(
-                                    program,
-                                    shapes,
-                                    target,
-                                    &view.meanings.0,
-                                    view.supplied,
-                                    &shape,
-                                    Rc::clone(&meter),
-                                )?,
-                            );
-                            let mut arguments = call_sources(
-                                &mut trace,
-                                program,
-                                &references,
-                                cursor,
-                                (block, current.statements.len()),
-                                &args[applied..applied + count],
-                                &shape.parameters()[..count],
-                                view.supplied,
-                                &meter,
-                            )?;
-                            if arguments.len() < supplied {
-                                meter.edges(supplied - arguments.len())?;
-                                arguments.resize_with(supplied, || None);
-                            }
-                            for (target, source) in
-                                arguments.iter_mut().zip(&view.arguments)
-                            {
-                                *target = source
-                                    .as_ref()
-                                    .map(|source| source.copied(&meter))
-                                    .transpose()?;
-                            }
-                            view.arguments = arguments;
-                            view.meanings = Rc::clone(&meanings);
-                            let input = program
-                                .receiver_contexts
-                                .get(target)
-                                .and_then(Option::as_ref)
-                                .and_then(|context| context.input_contract);
-                            let old = view.supplied;
-                            let partial = supplied < arity;
-                            if !partial {
-                                match trace.open_receiver(
-                                    &mut view,
-                                    arity,
-                                    program,
-                                    &references,
-                                    &meter,
-                                )? {
-                                    Some(true) => (),
-                                    Some(false) => continue,
-                                    None => {
-                                        complete = false;
-                                        continue;
-                                    }
-                                }
-                            }
-                            if !trace.guard_arguments(
-                                &mut view,
-                                cursor,
-                                program,
-                                &references,
-                                input,
-                                old,
-                                supplied,
-                                partial,
-                                &meter,
-                            )? {
-                                complete = false;
-                                continue;
-                            }
-                            if partial {
-                                view.supplied = supplied;
-                                meter.nodes(1)?;
-                                meter.edges(view.arguments.len())?;
-                                let mut retained = Vec::new();
-                                for source in &view.arguments {
-                                    retained.push(
-                                        source
-                                            .as_ref()
-                                            .map(|source| source.copied(&meter))
-                                            .transpose()?,
-                                    );
-                                }
-                                let projection = Rc::clone(&view.meanings);
-                                let index = trace.insert_view(view, &meter)?;
-                                // Preserve retained code reach without calling the raw body.
-                                trace.insert(
-                                    target,
-                                    projection,
-                                    Some(ValueSource::View(index)),
-                                    retained,
-                                    &meter,
-                                )?;
-                                meter.edges(1)?;
-                                completed.push(CallResult::View(index));
-                            } else {
-                                meter.work(
-                                    u64::try_from(view.guards.len()).map_err(
-                                        |_| meter.refuse(RunBound::Work),
-                                    )?,
-                                )?;
-                                let beyond = view
-                                    .guards
-                                    .iter()
-                                    .any(|guard| guard.spot >= arity);
-                                let applied = applied + count;
-                                let excess = applied < args.len();
-                                let mut owner = trace
-                                    .view_state(
-                                        source, program, shapes, &meter,
-                                    )?
-                                    .ok_or(RunError::InvalidReference {
-                                        at: Locator::default(),
-                                    })?;
-                                owner.meanings = Rc::clone(&meanings);
-                                let projection = Rc::clone(&owner.meanings);
-                                let owner = trace.insert_view(owner, &meter)?;
-                                let target = trace.insert(
-                                    target,
-                                    projection,
-                                    Some(ValueSource::View(owner)),
-                                    view.arguments,
-                                    &meter,
-                                )?;
-                                meter.edges(1)?;
-                                targets.push(target);
-                                if !beyond && !excess {
-                                    meter.edges(1)?;
-                                    completed.push(CallResult::Body(target));
-                                } else {
-                                    let (returned, ready) = trace
-                                        .return_sources(
-                                            program,
-                                            &references,
-                                            target,
-                                            &meter,
-                                        )?;
-                                    complete &= ready && !returned.is_empty();
-                                    for returned in returned {
-                                        let mut returned=trace.view_state(returned,program,shapes,&meter)?.ok_or(RunError::InvalidInputReference {at:Locator::default()})?;
-                                        for guard in &trace.views[owner].guards
-                                        {
-                                            meter.work(1)?;
-                                            if guard.spot < arity {
-                                                continue;
-                                            }
-                                            let mut transferred =
-                                                guard.copied(&meter)?;
-                                            transferred.spot = guard
-                                                .spot
-                                                .checked_sub(arity)
-                                                .and_then(|spot| {
-                                                    spot.checked_add(
-                                                        returned.supplied,
-                                                    )
-                                                })
-                                                .ok_or_else(|| {
-                                                    meter
-                                                        .refuse(RunBound::Edges)
-                                                })?;
-                                            meter.edges(1)?;
-                                            returned.guards.push(transferred);
-                                        }
-                                        let returned = trace
-                                            .insert_view(returned, &meter)?;
-                                        meter.edges(1)?;
-                                        if excess {
-                                            pending.push((
-                                                ValueSource::View(returned),
-                                                applied,
-                                            ));
-                                        } else {
-                                            completed.push(CallResult::View(
-                                                returned,
-                                            ));
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        let supplied = call_sources(&mut trace, program, &references,
+                            cursor, (block, current.statements.len()), args,
+                            shape.parameters(), 0, &meter)?;
+                        let (entered, results, ready) = trace.apply_sources(
+                            program, &references, cursor, &shape, &supplied, sources, &meter)?;
+                        targets = entered;
+                        completed = results;
+                        complete &= ready;
                     }
                     if matches!(callee, crate::mir::Callee::Native(_)) {
                         if args.len() != shape.parameters().len() {
@@ -2749,6 +2519,258 @@ impl<'a> Trace<'a> {
             arguments,
         });
         Ok(self.contexts.len() - 1)
+    }
+
+    fn apply_sources(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        shape: &Rc<crate::vm::admission::InvocationShape>,
+        supplied_arguments: &[Option<ArgumentSource<'a>>],
+        sources: Vec<ValueSource<'a>>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<usize>, Vec<CallResult>, bool), RunError> {
+        let argument_count = shape.parameters().len();
+        if supplied_arguments.len() > argument_count {
+            return Err(RunError::InvalidReference {at: Locator::default()});
+        }
+        let mut targets = Vec::new();
+        let mut completed = Vec::new();
+        let mut complete = true;
+        meter.nodes(2)?;
+        meter.edges(sources.len())?;
+        let mut pending = Vec::new();
+        for source in sources {
+            pending.push((source, 0usize));
+        }
+        let mut visited = Vec::new();
+        while let Some((source, applied)) = pending.pop() {
+            meter.work(1)?;
+            let shape = if applied == 0 {
+                Rc::clone(&shape)
+            } else {
+                meter.nodes(1)?;
+                Rc::new(
+                    crate::vm::admission::remaining_invocation(
+                        &shape,
+                        applied,
+                        &program.tables.borrow(),
+                        Rc::clone(meter),
+                    )?,
+                )
+            };
+            let view = self.prepare_view(
+                source, program, &shape, meter,
+            )?;
+            let canonical = self.insert_view(view, meter)?;
+            meter.work(
+                u64::try_from(visited.len()).map_err(|_| {
+                    meter.refuse(RunBound::Work)
+                })?,
+            )?;
+            if visited.contains(&(canonical, applied)) {
+                continue;
+            }
+            meter.edges(1)?;
+            visited.push((canonical, applied));
+            let source = ValueSource::View(canonical);
+            let mut view = self
+                .view_state(source, program, self.shapes, meter)?
+                .ok_or(RunError::InvalidInputReference {
+                    at: Locator::default(),
+                })?;
+            let target = self.view_body(&view, program)?;
+            let arity = program.bodies[target].arity;
+            let remaining = arity
+                .checked_sub(view.supplied)
+                .ok_or(RunError::InvalidInputReference {
+                    at: Locator::default(),
+                })?;
+            let count = remaining.min(argument_count - applied);
+            let supplied = view
+                .supplied
+                .checked_add(count)
+                .ok_or_else(|| meter.refuse(RunBound::Edges))?;
+            meter.nodes(1)?;
+            let meanings = Rc::new(
+                crate::vm::admission::supplied_context(
+                    program,
+                    self.shapes,
+                    target,
+                    &view.meanings.0,
+                    view.supplied,
+                    &shape,
+                    Rc::clone(meter),
+                )?,
+            );
+            meter.nodes(1)?;
+            meter.edges(supplied)?;
+            let mut arguments = Vec::with_capacity(supplied);
+            arguments.resize_with(supplied, || None);
+            for offset in 0..count {
+                meter.work(1)?;
+                arguments[view.supplied + offset] = supplied_arguments.get(applied + offset)
+                    .and_then(Option::as_ref).map(|source| source.copied(meter)).transpose()?;
+            }
+            for (target, source) in
+                arguments.iter_mut().zip(&view.arguments)
+            {
+                *target = source
+                    .as_ref()
+                    .map(|source| source.copied(meter))
+                    .transpose()?;
+            }
+            view.arguments = arguments;
+            view.meanings = Rc::clone(&meanings);
+            let input = program
+                .receiver_contexts
+                .get(target)
+                .and_then(Option::as_ref)
+                .and_then(|context| context.input_contract);
+            let old = view.supplied;
+            let partial = supplied < arity;
+            if !partial {
+                match self.open_receiver(
+                    &mut view,
+                    arity,
+                    program,
+                    references,
+                    meter,
+                )? {
+                    Some(true) => (),
+                    Some(false) => continue,
+                    None => {
+                        complete = false;
+                        continue;
+                    }
+                }
+            }
+            if !self.guard_arguments(
+                &mut view,
+                context,
+                program,
+                references,
+                input,
+                old,
+                supplied,
+                partial,
+                meter,
+            )? {
+                complete = false;
+                continue;
+            }
+            if partial {
+                view.supplied = supplied;
+                meter.nodes(1)?;
+                meter.edges(view.arguments.len())?;
+                let mut retained = Vec::new();
+                for source in &view.arguments {
+                    retained.push(
+                        source
+                            .as_ref()
+                            .map(|source| source.copied(meter))
+                            .transpose()?,
+                    );
+                }
+                let projection = Rc::clone(&view.meanings);
+                let index = self.insert_view(view, meter)?;
+                // Preserve retained code reach without calling the raw body.
+                self.insert(
+                    target,
+                    projection,
+                    Some(ValueSource::View(index)),
+                    retained,
+                    meter,
+                )?;
+                meter.edges(1)?;
+                completed.push(CallResult::View(index));
+            } else {
+                meter.work(
+                    u64::try_from(view.guards.len()).map_err(
+                        |_| meter.refuse(RunBound::Work),
+                    )?,
+                )?;
+                let beyond = view
+                    .guards
+                    .iter()
+                    .any(|guard| guard.spot >= arity);
+                let applied = applied + count;
+                let excess = applied < argument_count;
+                let mut owner = self
+                    .view_state(
+                        source, program, self.shapes, meter,
+                    )?
+                    .ok_or(RunError::InvalidReference {
+                        at: Locator::default(),
+                    })?;
+                owner.meanings = Rc::clone(&meanings);
+                let projection = Rc::clone(&owner.meanings);
+                let owner = self.insert_view(owner, meter)?;
+                let target = self.insert(
+                    target,
+                    projection,
+                    Some(ValueSource::View(owner)),
+                    view.arguments,
+                    meter,
+                )?;
+                meter.edges(1)?;
+                targets.push(target);
+                if !beyond && !excess {
+                    meter.edges(1)?;
+                    completed.push(CallResult::Body(target));
+                } else {
+                    let (returned, ready) = self
+                        .return_sources(
+                            program,
+                            references,
+                            target,
+                            meter,
+                        )?;
+                    complete &= ready && !returned.is_empty();
+                    for returned in returned {
+                        let mut returned=self.view_state(returned,program,self.shapes,meter)?.ok_or(RunError::InvalidInputReference {at:Locator::default()})?;
+                        for guard in &self.views[owner].guards
+                        {
+                            meter.work(1)?;
+                            if guard.spot < arity {
+                                continue;
+                            }
+                            let mut transferred =
+                                guard.copied(meter)?;
+                            transferred.spot = guard
+                                .spot
+                                .checked_sub(arity)
+                                .and_then(|spot| {
+                                    spot.checked_add(
+                                        returned.supplied,
+                                    )
+                                })
+                                .ok_or_else(|| {
+                                    meter
+                                        .refuse(RunBound::Edges)
+                                })?;
+                            meter.edges(1)?;
+                            returned.guards.push(transferred);
+                        }
+                        let returned = self
+                            .insert_view(returned, meter)?;
+                        meter.edges(1)?;
+                        if excess {
+                            pending.push((
+                                ValueSource::View(returned),
+                                applied,
+                            ));
+                        } else {
+                            completed.push(CallResult::View(
+                                returned,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        Ok((targets, completed, complete))
     }
 
     fn retain_returned_functions(
