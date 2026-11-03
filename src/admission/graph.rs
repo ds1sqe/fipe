@@ -1269,7 +1269,7 @@ mod tests {
         loop {match outcome {
             Outcome::Request(crate::embed::Request::Call {declaration,arguments,..})=>{
                 assert_eq!(executed.tables.borrow().declarations[declaration].label,"positive");assert!(matches!(arguments.as_slice(),[Value::Int(7)]));calls+=1;assert!(calls<=4,"finite original guard control");
-                carrier_seen|=control.frames().iter().any(|frame| {let crate::vm::Frame::Body(frame)=frame else {return false};executed.tests.iter().flatten().any(|body|*body==frame.body)&&matches!(frame.locals.get(1),Some(Value::Record(record)) if matches!(record.fields.as_slice(),[Value::Function(_)]))});
+                carrier_seen|=control.frames().iter().any(|frame| {let crate::vm::Frame::Body(frame)=frame else {return false};control.program().unwrap().tests.iter().flatten().any(|body|*body==frame.body)&&matches!(frame.locals.get(1),Some(Value::Record(record)) if matches!(record.fields.as_slice(),[Value::Function(_)]))});
                 guarded_seen|=control.frames().iter().any(|frame| {let crate::vm::Frame::Body(frame)=frame else {return false};frame.locals.iter().any(|value|matches!(value,Value::Function(closure) if closure.guards.iter().any(|guard|matches!(&guard.predicate,ir::Predicate::Test {..})||matches!(&guard.predicate,ir::Predicate::All(parts) if !parts.is_empty()))))});
                 let reply=Prelude::new(&executed.tables.borrow()).bool(true);outcome=control.reply(&executed,crate::embed::Reply::Value(Ok(reply)));
             },
