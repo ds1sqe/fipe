@@ -6206,7 +6206,30 @@ mod tests {
             program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
                 if program.tables.borrow().declarations[index].label == "map")).unwrap();
-        assert!(trace.calls[native].complete);
+        let call = &trace.calls[native];
+        let crate::mir::Terminator::Call {args, ..} = &program.bodies[call.site.0].blocks[call.site.1].terminator else {unreachable!()};
+        let query = |operand| OperandUse {context: call.context, block: call.site.1,
+            before: program.bodies[call.site.0].blocks[call.site.1].statements.len(),
+            operand, fields: Vec::new()};
+        let function_query = query(args[0]);
+        let collection_query = query(args[1]);
+        let (functions, functions_ready) = trace.sources(program, &references, function_query, &meter).unwrap();
+        let (collections, collections_ready) = trace.sources(program, &references, collection_query, &meter).unwrap();
+        let kinds = |sources: &[ValueSource<'_>]| sources.iter().map(|source| match source {
+            ValueSource::Aggregate {kind, context, block, statement} => alloc::format!("aggregate{}@({},{},{})", *kind as usize, trace.contexts[*context].body, block, statement),
+            ValueSource::Closure {context, block, statement} => alloc::format!("closure@({},{},{})", trace.contexts[*context].body, block, statement),
+            ValueSource::View(index) => alloc::format!("view{index}"),
+            ValueSource::MappedOutput(index) => alloc::format!("mapped{index}"),
+            ValueSource::NativeOutput(index) => alloc::format!("native{index}"),
+            ValueSource::Dispatch {body, ..} => alloc::format!("dispatch{body}"),
+            ValueSource::Value(Value::Seq(values)) => alloc::format!("borrowed seq {}", values.len()),
+            ValueSource::Value(Value::Record(value)) => alloc::format!("borrowed record {}/{}", value.meaning, value.constructor),
+            ValueSource::Value(_) => alloc::string::String::from("borrowed"),
+        }).collect::<Vec<_>>();
+        let calls = trace.calls.iter().map(|call| (call.site, call.complete, call.targets.len(), call.results.len())).collect::<Vec<_>>();
+        assert!(trace.calls[native].complete,
+            "functions_ready={functions_ready} {:?}; collections_ready={collections_ready} {:?}; calls={calls:?}; main={:?}",
+            kinds(&functions), kinds(&collections), program.bodies[program.main].blocks);
         let output = trace.calls[native].results.iter().find_map(|result|
             if let CallResult::MappedOutput(index) = result {Some(*index)} else {None}).unwrap();
         assert!(matches!(trace.mapped_outputs[output].layout, MapLayout::Sequence(2)));
@@ -6225,6 +6248,75 @@ mod tests {
         let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
         let (sources, ready) = trace.return_fields(program, &references, main, &[0], &meter).unwrap();
         assert!(ready && !sources.is_empty());
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn receiver_preflight_follows_an_actual_closure_capture_into_mapped_results() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        declarations.module("methods", "pub type M { pub saved: () -> [() -> Integer; 1] }\nimpl M { op: (self: Self) -> Integer }").unwrap();
+        let code = Executable::check_source(
+            "use host\nuse methods\nwrapper = _ => {\nmapper: Integer -> (() -> Integer) = value => (_ => host.echo value)\nmapped: [() -> Integer; 1] = [7] | map mapper\nsaved = _ => mapped\nreceiver = methods.M saved\n(saved, receiver.op)\n}\nwrapper ()",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let mut control = Machine::new(None);
+        let outcome = control.run(&code.0.program);
+        let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+            panic!("original receiver invocation: {outcome:?}");
+        };
+        assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "op");
+        let [Value::Record(receiver)] = arguments.as_slice() else {panic!("original declared receiver");};
+        let [Value::Function(saved)] = receiver.fields.as_slice() else {panic!("actual saved callable field");};
+        let [Value::Seq(mapped)] = saved.captures.as_slice() else {panic!("actual whole mapped collection capture");};
+        let [Value::Function(callback)] = mapped.as_slice() else {panic!("actual mapped callback");};
+        assert!(matches!(callback.captures.as_slice(), [Value::Int(7)]));
+        let saved = Rc::clone(saved);
+        let original = Rc::clone(control.program().unwrap());
+        let Outcome::Done(Ok(Value::Tuple(values))) = control.reply(&code.0.program,
+            crate::embed::Reply::Value(Ok(Value::Int(7)))) else {panic!("original receiver completion");};
+        assert_eq!(values[1], Value::Int(7));
+        assert!(matches!(&values[0], Value::Function(value) if Rc::ptr_eq(value, &saved)));
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        assert_eq!(program.bodies[saved.body].node, original.bodies[saved.body].node);
+        let references = crate::vm::admission::program_generation_references(program,
+            prepared.shapes(), &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(
+            &prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        assert!(trace.calls.iter().any(|call| call.complete
+            && trace.contexts[call.context].entered_by.is_some()
+            && matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(index), ..}
+                    if program.tables.borrow().declarations[index].label == "op")),
+            "actual full receiver admission reaches its original declared operation");
+        let mut found = false;
+        for context in 0..trace.contexts.len() {
+            let body = trace.contexts[context].body;
+            for (block, value) in program.bodies[body].blocks.iter().enumerate() {
+                for (statement, value) in value.statements.iter().enumerate() {
+                    let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {body, captures, ..}) = value else {continue;};
+                    if *body != saved.body {continue;}
+                    assert_eq!(captures.len(), 1);
+                    let (sources, ready) = trace.sources(program, &references, OperandUse {
+                        context, block, before: statement, operand: captures[0], fields: Vec::new(),
+                    }, &meter).unwrap();
+                    assert!(ready && !sources.is_empty());
+                    assert!(sources.iter().all(|source| matches!(source, ValueSource::MappedOutput(_))));
+                    assert!(trace.preflight_source(ValueSource::Closure {context, block, statement},
+                        program, &references, &meter).unwrap(),
+                        "the original callable capture is traversed through mapped element results");
+                    found = true;
+                }
+            }
+        }
+        assert!(found);
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
