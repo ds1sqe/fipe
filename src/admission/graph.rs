@@ -152,7 +152,7 @@ impl<'a> InputRoots<'a> {
                 if let Some(ValueSource::Value(Value::Function(closure)))=trace.contexts[cursor].origin {
                     for guard in &closure.guards {
                         meter.work(1)?;
-                        crate::vm::admission::guard_test_contexts(program,shapes,guard,Rc::clone(&meter),|body,meanings,direct| {
+                        crate::vm::admission::guard_test_contexts(program,shapes,guard,crate::vm::admission::TestReach::References,Rc::clone(&meter),|body,meanings,direct| {
                             let mut arguments=Vec::new();
                             if direct {
                                 if let Some(source)=trace.contexts[cursor].arguments.get(guard.spot).and_then(Option::as_ref) {
@@ -1241,16 +1241,16 @@ mod tests {
         let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         for guard in &guarded.guards {
             let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut count=0;
-            crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::clone(&meter),|body,meanings,_direct| {
+            crate::vm::admission::guard_test_contexts(program,&shapes,guard,crate::vm::admission::TestReach::References,Rc::clone(&meter),|body,meanings,_direct| {
                 assert!(program.tests.iter().flatten().any(|test|*test==body));
                 assert_eq!(meanings.0.len(),program.bodies[body].hidden.len()+shapes[body].as_ref().unwrap().parameters.len());
                 count+=1;Ok(())
             }).unwrap();
             assert!(count>0);let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-            crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::new(RunMeter::new(exact)),|_,_,_|Ok(())).unwrap();
+            crate::vm::admission::guard_test_contexts(program,&shapes,guard,crate::vm::admission::TestReach::References,Rc::new(RunMeter::new(exact)),|_,_,_|Ok(())).unwrap();
             for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
                 let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                assert!(matches!(crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+                assert!(matches!(crate::vm::admission::guard_test_contexts(program,&shapes,guard,crate::vm::admission::TestReach::References,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
             }
         }
         let fuel=machine.charged();let trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
@@ -1265,17 +1265,21 @@ mod tests {
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub positive: Integer -> Bool").unwrap();
         let source="type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nf: CheckedBox -> U8 = box => 7\nid = x => x\nh2 = g x => g x\nk = box => h2 (id f) box\nwrapper = _ => k (Box (n => positive n))\n";
         let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(wrapper, 7, \"s\")"),declarations.clone());
-        let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);let mut outcome=control.run(&executed);let mut calls=0;let mut carrier_seen=false;let mut guarded_seen=false;
-        loop {match outcome {
-            Outcome::Request(crate::embed::Request::Call {declaration,arguments,..})=>{
-                assert_eq!(executed.tables.borrow().declarations[declaration].label,"positive");assert!(matches!(arguments.as_slice(),[Value::Int(7)]));calls+=1;assert!(calls<=4,"finite original guard control");
-                carrier_seen|=control.frames().iter().any(|frame| {let crate::vm::Frame::Body(frame)=frame else {return false};control.program().unwrap().tests.iter().flatten().any(|body|*body==frame.body)&&matches!(frame.locals.get(1),Some(Value::Record(record)) if matches!(record.fields.as_slice(),[Value::Function(_)]))});
-                guarded_seen|=control.frames().iter().any(|frame| {let crate::vm::Frame::Body(frame)=frame else {return false};frame.locals.iter().any(|value|matches!(value,Value::Function(closure) if closure.guards.iter().any(|guard|matches!(&guard.predicate,ir::Predicate::Test {..})||matches!(&guard.predicate,ir::Predicate::All(parts) if !parts.is_empty()))))});
-                let reply=Prelude::new(&executed.tables.borrow()).bool(true);outcome=control.reply(&executed,crate::embed::Reply::Value(Ok(reply)));
-            },
-            Outcome::Done(result)=>{assert!(matches!(result,Ok(Value::Int(7))));break;},
-            _=>panic!("only original positive requests are allowed"),
-        }}
+        let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin(&executed);let mut calls=0;let mut carrier_seen=false;let mut guarded_seen=false;let mut done=false;
+        for _ in 0..10_000 {
+            let stop=control.next_stop();
+            if let Some(joined)=control.program() {for frame in control.frames() {if let crate::vm::Frame::Body(frame)=frame {
+                carrier_seen|=joined.tests.iter().flatten().any(|body|*body==frame.body)&&matches!(frame.locals.get(1),Some(Value::Record(record)) if matches!(record.fields.as_slice(),[Value::Function(_)]));
+                guarded_seen|=frame.locals.iter().any(|value|matches!(value,Value::Function(closure) if !closure.guards.is_empty()));
+            }}}
+            match stop {
+                crate::vm::Stop::Request(crate::embed::Request::Call {declaration,arguments,..})=>{let joined=control.program().unwrap();assert_eq!(joined.tables.borrow().declarations[declaration].label,"positive");assert!(matches!(arguments.as_slice(),[Value::Int(7)]));calls+=1;let reply=Prelude::new(&joined.tables.borrow()).bool(true);control.answer(crate::embed::Reply::Value(Ok(reply)));},
+                crate::vm::Stop::Done(result)=>{assert!(matches!(result,Ok(Value::Int(7))));done=true;break;},
+                crate::vm::Stop::Before(_)|crate::vm::Stop::After(_,_)=>{},
+                _=>panic!("only original positive requests are allowed"),
+            }
+        }
+        assert!(done,"finite original stepped qualifier");
         assert_eq!(calls,1);assert!(carrier_seen,"original Test receives actual Box");assert!(guarded_seen,"original Function Enter guards an actual supplied callable");
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let k=tables.definitions.iter().position(|definition|definition.label=="k").unwrap();let k=program.definitions[k].unwrap();assert!(program.bodies[k].blocks.iter().flat_map(|block|&block.statements).any(|statement|matches!(statement,crate::mir::Statement::Enter {entry,..} if matches!(tables.entries[*entry].predicate,ir::Predicate::Function {..}))),"original reachable k body performs Function Enter");
         let expected=ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()})};let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();

@@ -97,6 +97,9 @@ pub(crate) fn concrete_type(root:&Type,meter:Rc<RunMeter>)->Result<bool,RunBound
     result.map_err(|_|meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
 }
 
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub(crate) enum TestReach {References,Value}
+
 fn predicate_references(
     predicate:&ir::Predicate,
     tables:&ir::Tables,
@@ -146,6 +149,7 @@ pub(crate) fn guard_test_contexts(
     program:&crate::mir::Program,
     shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
     guard:&crate::value::Guard,
+    reach:TestReach,
     meter:Rc<RunMeter>,
     mut visit:impl FnMut(usize,Forest,bool)->Result<(),RunBound>,
 )->Result<(),crate::admission::RunError> {
@@ -168,6 +172,9 @@ pub(crate) fn guard_test_contexts(
                 // These are test-local binders, not the creator's witness keys.
                 work.nodes(1)?;meanings.0.push(Type::Parameter(*parameter));
             }
+            // Dormant Function syntax still validates its original body and
+            // witnesses; it does not execute a Test on the enclosing value.
+            if reach==TestReach::Value&&!direct {return Ok(());}
             visit(body_index,meanings,direct).map_err(|bound|{meter.refuse(bound);Reason::Budget})
         })
     })();
@@ -2599,10 +2606,14 @@ mod generic_guard_context_tests {
             let fuel=machine.charged();let mut found=0;
             for guard in &closure.guards {
                 let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut projected=None;
-                guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::clone(&meter),|body,meanings,_direct| {
+                guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::clone(&meter),|body,meanings,_direct| {
                     assert!(projected.is_none());projected=Some((body,meanings));Ok(())
                 }).unwrap();
                 let Some((body,meanings))=projected else {continue};found+=1;
+                let dormant=crate::value::Guard {spot:guard.spot,entry:guard.entry,predicate:ir::Predicate::All(vec![ir::Predicate::Function {parameter:alloc::boxed::Box::new(guard.predicate.clone()),result:alloc::boxed::Box::new(ir::Predicate::All(Vec::new()))}]),witnesses:Rc::clone(&guard.witnesses)};
+                let mut dormant_count=0;guard_test_contexts(&program,&machine.admission_shapes,&dormant,TestReach::Value,Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|{dormant_count+=1;Ok(())}).unwrap();assert_eq!(dormant_count,0,"ordinary Function beneath All never executes its Test children");
+                let mut invalid=(*program).clone();let test=invalid.tests.iter().position(|known|*known==Some(body)).unwrap();invalid.tests[test]=None;
+                assert!(matches!(guard_test_contexts(&invalid,&machine.admission_shapes,&dormant,TestReach::Value,Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|Ok(())),Err(crate::admission::RunError::InvalidInputReference {..})),"dormant Function syntax still validates original Test body mapping");
                 let raw=&program.bodies[body];let shape=machine.admission_shapes[body].as_ref().unwrap();
                 assert_eq!(raw.hidden.len(),1,"one original Sorted owner parameter");
                 assert!(!shape.parameters.is_empty(),"fresh annotation-only Marker<b> is in the private suffix");
@@ -2618,10 +2629,10 @@ mod generic_guard_context_tests {
                 assert!(matches!(actual.result(),Type::Meaning {index,..} if Some(*index)==prelude.bool));
                 assert!(matches!(actual.witnesses(),[Type::Meaning {index,..}] if *index==expected));
                 let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-                guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::new(RunMeter::new(exact)),|_,_,_|Ok(())).unwrap();
+                guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::new(RunMeter::new(exact)),|_,_,_|Ok(())).unwrap();
                 for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
                     let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                    assert!(matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+                    assert!(matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound));
                 }
             }
             assert!(found>0);assert_eq!(machine.charged(),fuel);
