@@ -958,7 +958,7 @@ impl Subst {
         }
     }
 
-    fn copied_using(&self,work:&mut TypeWork<'_>)->Result<Self,TypeLimit> {
+    pub(crate) fn copied_using(&self,work:&mut TypeWork<'_>)->Result<Self,TypeLimit> {
         work.extent(3,self.bindings.len(),self.bindings.len())?;
         let mut copied=Self::default();
         for binding in &self.bindings {

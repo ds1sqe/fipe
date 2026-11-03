@@ -1378,6 +1378,8 @@ pub(crate) fn closure_callable(
 /// consistency evidence only; invocation and creator authority stay separate.
 #[derive(Clone,Copy)]
 enum PrototypeNamespace {Formal(usize),Image(usize),Solved}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum ProofStep {Choice(usize),Discovering,NumericPending,Compatible,Contradiction}
 pub(crate) struct Prototype<'a> {
     subst:crate::types::Subst,
     variables:alloc::vec::Vec<(usize,bool,usize,bool,crate::types::Var)>,
@@ -1392,6 +1394,19 @@ impl<'a> Prototype<'a> {
     pub(crate) fn new(meter:Rc<RunMeter>)->Result<Self,RunBound> {
         meter.nodes(7)?;
         Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,sessions:alloc::vec::Vec::new(),retained:alloc::vec::Vec::new(),images:alloc::vec::Vec::new(),obligations:alloc::vec::Vec::new(),meter})
+    }
+    fn replay(&mut self,operation:impl FnOnce(&mut Self)->Result<ProofStep,crate::admission::RunError>)->Result<ProofStep,crate::admission::RunError> {
+        self.meter.work(6)?;
+        let lengths=(self.variables.len(),self.sessions.len(),self.retained.len(),self.images.len(),self.obligations.len(),self.next_scope);
+        let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+        let copied=self.subst.copied_using(&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
+        let baseline=core::mem::replace(&mut self.subst,copied);
+        let result=operation(self);
+        // No early return after entering replay: even exhausted quotas restore
+        // the sole baseline and retire all appended owners before the trial.
+        let trial=core::mem::replace(&mut self.subst,baseline);
+        self.obligations.truncate(lengths.4);self.images.truncate(lengths.3);self.retained.truncate(lengths.2);self.sessions.truncate(lengths.1);self.variables.truncate(lengths.0);self.next_scope=lengths.5;
+        drop(trial);result
     }
     fn invalid(&self)->crate::admission::RunError {
         crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()}
@@ -2605,5 +2620,33 @@ mod packed_inspection_tests {
         let wrong=Value::Packed(Rc::new(Packed::from_data(source,symbolic.clone(),&Value::Int(7)).unwrap()));
         assert_eq!(inspect_typed(&wrong,&symbolic,&tables,&prelude,Rc::clone(&meter),|_,_|Ok(()),|_,_,packed|Ok(Some((copy_type(packed.source_type(),Rc::clone(&meter)).map_err(RunError::from)?,true)))).unwrap(),(false,true),"a descriptive source never certifies a wrong payload");
         let invalid=RunError::InvalidInputReference {at:Locator::default()};assert!(matches!(inspect_typed(&packed,&symbolic,&tables,&prelude,Rc::clone(&meter),|_,_|Ok(()),|_,_,_|Err(invalid.clone())),Err(RunError::InvalidInputReference {..})));assert_eq!(meter.exhausted(),None,"nonquota policy failure is not fabricated budget exhaustion");
+    }
+}
+
+#[cfg(test)]
+mod proof_replay_tests {
+    use super::*;
+    use crate::{admission::{Locator,RunError,RunLimits},types::{SourceTypes,Type as S},value::{Closure,Value}};
+    use alloc::{vec,vec::Vec};
+    #[test]
+    fn every_replay_outcome_restores_the_same_baseline_and_drops_deep_trials() {
+        extern crate std;
+        std::thread::Builder::new().stack_size(64*1024).spawn(|| {
+            let value=Value::Unit;let closure=Closure {body:0,captures:Vec::new(),meanings:Vec::new(),filled:Vec::new(),guards:Vec::new()};let mut deep=SourceTypes(vec![S::Unit]);for _ in 0..20_000 {let parts=core::mem::take(&mut deep.0);deep.0.push(S::Tuple(parts));}
+            for outcome in 0..7 {
+                let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut proof=Prototype::new(Rc::clone(&meter)).unwrap();let mut tables=ir::Tables::default();tables.session_meanings.push(None);
+                let base=proof.variable(0,false,99,false).unwrap();assert!(proof.equation(&S::Var(base),&S::Unit).unwrap());proof.retain(&value,&Type::Unit,&tables).unwrap();
+                let original=proof.subst.clone();let lengths=(proof.variables.len(),proof.sessions.len(),proof.retained.len(),proof.images.len(),proof.obligations.len(),proof.next_scope);
+                let result=proof.replay(|proof| {
+                    let var=proof.variable(7,false,100,false)?;proof.convert(&Type::Session(0),PrototypeNamespace::Image(7),true,&tables)?;proof.meter.edges(2)?;proof.retained.push((&closure,7));proof.images.push((7,100,7));proof.retain(&value,&Type::Unit,&tables)?;proof.next_scope=8;
+                    assert!(proof.equation(&S::Var(var),&deep.0[0])?);
+                    match outcome {0=>Ok(ProofStep::Choice(2)),1=>Ok(ProofStep::Discovering),2=>Ok(ProofStep::NumericPending),3=>Ok(ProofStep::Compatible),4=>Ok(ProofStep::Contradiction),5=>Err(RunError::InvalidInputReference {at:Locator::default()}),_=>{proof.meter.work(u64::MAX).map_err(RunError::from)?;unreachable!()}}
+                });
+                assert_eq!(proof.subst,original);assert_eq!((proof.variables.len(),proof.sessions.len(),proof.retained.len(),proof.images.len(),proof.obligations.len(),proof.next_scope),lengths);
+                if outcome==5 {assert!(matches!(result,Err(RunError::InvalidInputReference {..})));assert_eq!(meter.exhausted(),None);}else if outcome==6 {assert!(matches!(result,Err(RunError::LimitExceeded {bound:RunBound::Work,..})));}else{assert!(result.is_ok());}
+                assert!(matches!(proof.subst.apply(&S::Var(base)),S::Unit));drop(proof);
+            }
+            drop(deep);
+        }).unwrap().join().unwrap();
     }
 }
