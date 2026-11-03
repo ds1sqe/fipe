@@ -1377,7 +1377,7 @@ pub(crate) fn closure_callable(
 /// Scoped scratch equations for retained callable prototypes. A solution is
 /// consistency evidence only; invocation and creator authority stay separate.
 #[derive(Clone,Copy)]
-enum PrototypeNamespace {Formal(usize),Image(usize),SourceImage(usize),Solved}
+enum PrototypeNamespace {Formal(usize),Image(usize),Solved}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum ProofStep {Choice(usize),Discovering,NumericPending,Compatible,Contradiction}
 pub(crate) struct Prototype<'a> {
@@ -1492,11 +1492,6 @@ impl<'a> Prototype<'a> {
                             let var=match namespace {
                                 PrototypeNamespace::Formal(scope)=>self.variable(scope,true,*id,number)?,
                                 PrototypeNamespace::Image(scope)=>self.variable(scope,false,*id,number)?,
-                                PrototypeNamespace::SourceImage(scope)=>{
-                                    let var=self.variable(scope,false,*id,number)?;
-                                    self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",var.0));
-                                    built.0.push(rigid);continue;
-                                },
                                 PrototypeNamespace::Solved=>{
                                     let var=crate::types::Var(u32::try_from(*id).map_err(|_|self.invalid())?);
                                     let mut known=false;
@@ -1568,26 +1563,45 @@ impl<'a> Prototype<'a> {
         }
         Ok(built)
     }
-    fn source_schema(&mut self,root:&Type,scope:usize,tables:&ir::Tables)->Result<Option<crate::types::SourceTypes>,crate::admission::RunError> {
-        use crate::types::Type as S;
-        let source=self.convert(root,PrototypeNamespace::SourceImage(scope),false,tables)?;
-        self.charge(1,1,1)?;let mut pending=alloc::vec![&source.0[0]];
-        while let Some(part)=pending.pop() {
-            self.meter.work(1)?;
-            match part {
-                S::Rigid(name)=>{
-                    self.meter.work(u64::try_from(name.len()).map_err(|_|self.limit())?)?;
-                    if let Some(id)=name.strip_prefix("image").and_then(|id|id.parse::<u32>().ok()) {
-                        if !self.equation(&S::Var(crate::types::Var(id)),part)? {return Ok(None);}
-                    }
-                },
-                S::Array {element,length}|S::Function {parameter:element,result:length}=>{self.charge(0,2,2)?;pending.push(length);pending.push(element);},
-                S::Tuple(parts)|S::Either(parts)|S::Sum(parts)|S::Named {arguments:parts,..}=>{self.charge(0,parts.len(),u64::try_from(parts.len()).map_err(|_|self.limit())?)?;pending.extend(parts.iter().rev());},
-                S::Unit|S::Number(_)=>{},
-                _=>return Err(self.invalid()),
+    fn source_schema(&mut self,root:&Type,scope:usize,tables:&ir::Tables)->Result<crate::types::SourceTypes,crate::admission::RunError> {
+        self.convert(root,PrototypeNamespace::Image(scope),false,tables)
+    }
+    fn freeze_sources(&mut self,schemas:&[(&'a crate::value::Value,usize,crate::types::SourceTypes)])->Result<bool,crate::admission::RunError> {
+        use crate::types::{Type as S,Var};
+        self.charge(2,0,1)?;let mut classes:alloc::vec::Vec<(usize,Var,Var,bool)>=alloc::vec::Vec::new();let mut pending=alloc::vec::Vec::new();
+        for (_,_,source) in schemas {
+            self.meter.edges(1)?;pending.push(&source.0[0]);
+            while let Some(part)=pending.pop() {
+                self.meter.work(1)?;
+                match part {
+                    S::Var(var)=>{
+                        let mut origin=None;for &(scope,formal,_,number,prior) in &self.variables {self.meter.work(1)?;if prior==*var&&!formal {origin=Some((scope,number));break;}}
+                        let (origin,number)=origin.ok_or_else(||self.invalid())?;
+                        let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+                        let applied=self.subst.apply_using(part,&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
+                        let S::Var(representative)=&applied.0[0] else {return Ok(false)};
+                        let mut known=false;
+                        for &(prior,source,class,kind) in &classes {
+                            self.meter.work(1)?;
+                            if class==*representative&&kind!=number {return Ok(false);}
+                            if prior==origin&&source!=*var&&class==*representative {return Ok(false);}
+                            if source==*var {known=true;}
+                        }
+                        if !known {self.meter.edges(1)?;classes.push((origin,*var,*representative,number));}
+                    },
+                    S::Array {element,length}|S::Function {parameter:element,result:length}=>{self.charge(0,2,2)?;pending.push(length);pending.push(element);},
+                    S::Tuple(parts)|S::Either(parts)|S::Sum(parts)|S::Named {arguments:parts,..}=>{self.charge(0,parts.len(),u64::try_from(parts.len()).map_err(|_|self.limit())?)?;pending.extend(parts.iter().rev());},
+                    S::Unit|S::Number(_)|S::Rigid(_)=>{},
+                    _=>return Err(self.invalid()),
+                }
             }
         }
-        Ok(Some(source))
+        for (index,&(_,_,representative,_)) in classes.iter().enumerate() {
+            let mut known=false;for &(_,_,prior,_) in &classes[..index] {self.meter.work(1)?;if prior==representative {known=true;break;}}
+            if known {continue;}
+            self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",representative.0));if !self.equation(&S::Var(representative),&rigid)? {return Ok(false);}
+        }
+        Ok(true)
     }
     fn equation(&mut self,left:&crate::types::Type,right:&crate::types::Type)->Result<bool,crate::admission::RunError> {
         let meter=Rc::clone(&self.meter);
@@ -1842,7 +1856,7 @@ impl<'a> Prototype<'a> {
                     let mut known=false;for (prior,view,_) in &schemas {self.meter.work(1)?;if *view==scope&&core::ptr::eq(*prior,value) {known=true;break;}}
                     if known {continue;}
                     let crate::value::Value::Packed(packed)=value else {unreachable!("observed Packed")};
-                    let Some(source)=self.source_schema(packed.source_type(),scope,&tables)? else {return Ok(ProofStep::Contradiction)};
+                    let source=self.source_schema(packed.source_type(),scope,&tables)?;
                     self.meter.edges(1)?;schemas.push((value,scope,source));
                 }
                 continue;
@@ -1873,7 +1887,7 @@ impl<'a> Prototype<'a> {
                 let mut known=false;for (prior,ty) in &facts {self.meter.work(1)?;if core::ptr::eq(*prior,value)&&types_equal(&ty.0[0],&expected.0[0],&self.meter)? {known=true;break;}}
                 if !known {self.meter.edges(1)?;facts.push((value,expected));}
             }
-            if processed==facts.len() {return self.consistent_values_step(facts,&tables,prelude,&schemas,position);}
+            if processed==facts.len() {if !self.freeze_sources(&schemas)? {return Ok(ProofStep::Contradiction);}return self.consistent_values_step(facts,&tables,prelude,&schemas,position);}
             while processed<facts.len() {
                 self.meter.work(1)?;
                 let value=facts[processed].0;let expected=&facts[processed].1;
@@ -2758,32 +2772,27 @@ mod proof_replay_tests {
     use crate::{admission::{Locator,RunError,RunLimits},types::{SourceTypes,Type as S},value::{Closure,Value}};
     use alloc::{vec,vec::Vec};
     #[test]
-    fn immutable_source_images_share_only_their_retained_view_and_keep_kinds() {
-        let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut proof=Prototype::new(Rc::clone(&meter)).unwrap();let tables=ir::Tables::default();
-        // Mechanical equal-ID probe. Genuine Pack source/witness sharing is
-        // exercised by the original generic creator fixture in graph tests.
-        proof.meter.edges(2).unwrap();proof.images.push((1,7,10));proof.images.push((2,7,10));
-        let source=Type::Parameter(7);
-        let first=proof.source_schema(&source,1,&tables).unwrap().unwrap();
-        let shared=proof.source_schema(&source,2,&tables).unwrap().unwrap();
-        let other=proof.source_schema(&source,3,&tables).unwrap().unwrap();
-        assert_eq!(first.0,shared.0);assert_ne!(first.0,other.0);assert!(!proof.equation(&first.0[0],&other.0[0]).unwrap());
-        let expected=proof.convert(&source,PrototypeNamespace::Image(1),false,&tables).unwrap();assert!(proof.equation(&expected.0[0],&first.0[0]).unwrap());assert!(!proof.equation(&expected.0[0],&S::Unit).unwrap());
-        let projected=proof.projected(&first.0[0]).unwrap();let roundtrip=proof.convert(&projected.0[0],PrototypeNamespace::Solved,false,&tables).unwrap();assert!(proof.equation(&roundtrip.0[0],&first.0[0]).unwrap());
-        assert!(matches!(proof.convert(&source,PrototypeNamespace::SourceImage(2),true,&tables),Err(RunError::InvalidInputReference {..})));assert_eq!(meter.exhausted(),None);
+    fn source_alignment_preserves_scopes_injectivity_and_abstract_structure() {
+        let tables=ir::Tables::default();let value=Value::Unit;
+        for case in 0..5 {
+            let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();proof.meter.edges(3).unwrap();proof.images.push((1,7,10));proof.images.push((2,7,10));proof.images.push((1,8,10));
+            let first=proof.source_schema(&Type::Parameter(7),1,&tables).unwrap();let shared=proof.source_schema(&Type::Parameter(7),2,&tables).unwrap();let other=proof.source_schema(&Type::Parameter(7),3,&tables).unwrap();assert_eq!(first.0,shared.0);assert_ne!(first.0,other.0);
+            if case==1 {assert!(proof.equation(&first.0[0],&other.0[0]).unwrap());}
+            if case==2 {assert!(proof.equation(&first.0[0],&S::Unit).unwrap());}
+            if case==3 {assert!(proof.equation(&first.0[0],&S::Tuple(vec![S::Unit])).unwrap());}
+            let second=proof.source_schema(&Type::Parameter(8),1,&tables).unwrap();if case==4 {assert!(proof.equation(&first.0[0],&second.0[0]).unwrap());}
+            let schemas=vec![(&value,1,first),(&value,2,shared),(&value,3,other),(&value,1,second)];assert_eq!(proof.freeze_sources(&schemas).unwrap(),case<2);
+            assert!(matches!(proof.convert(&Type::Parameter(7),PrototypeNamespace::Image(2),true,&tables),Err(RunError::InvalidInputReference {..})));assert_eq!(proof.meter.exhausted(),None);
+        }
     }
     #[test]
-    fn a_late_immutable_source_conflict_rejects_only_its_choice() {
-        let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let tables=ir::Tables::default();
-        let mut saw_conflict=false;let mut saw_success=false;
+    fn a_late_source_specialization_rejects_only_its_choice() {
+        let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let tables=ir::Tables::default();let value=Value::Unit;let mut saw_conflict=false;let mut saw_success=false;
         assert!(proof.search(|proof,prefix,_,_| {
             if prefix.is_empty() {return Ok(ProofStep::Choice(2));}
-            let image=proof.convert(&Type::Parameter(7),PrototypeNamespace::Image(0),false,&tables)?;
-            if prefix==[0] {assert!(proof.equation(&image.0[0],&S::Unit)?);}
-            match proof.source_schema(&Type::Parameter(7),0,&tables)? {
-                None=>{saw_conflict=true;Ok(ProofStep::Contradiction)},
-                Some(_)=>{saw_success=true;Ok(ProofStep::Compatible)},
-            }
+            let source=proof.source_schema(&Type::Parameter(7),0,&tables)?;
+            if prefix==[0] {assert!(proof.equation(&source.0[0],&S::Unit)?);}
+            if proof.freeze_sources(&[(&value,0,source)])? {saw_success=true;Ok(ProofStep::Compatible)}else{saw_conflict=true;Ok(ProofStep::Contradiction)}
         }).unwrap());assert!(saw_conflict&&saw_success);assert!(proof.variables.is_empty());assert_eq!(proof.meter.exhausted(),None);
     }
     #[test]

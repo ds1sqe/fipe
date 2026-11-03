@@ -1725,7 +1725,7 @@ mod tests {
         let required=|id|ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(ir::Type::Tuple(vec![ir::Type::Packed(vec![ir::Type::Parameter(id),ir::Type::Unit]),ir::Type::Packed(vec![ir::Type::Parameter(id),ir::Type::Unit])]))};
         for shared in [false,true] {
             let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(proof.compare(&required(usize::MAX-1),program,&shapes,parent).unwrap());assert!(proof.compare(&required(if shared {usize::MAX-1}else{usize::MAX-2}),program,&shapes,&renamed).unwrap());
-            assert_eq!(proof.validate(program,&shapes,&prelude).unwrap(),!shared,"equal raw image spelling cannot merge independent creator views");
+            assert!(proof.validate(program,&shapes,&prelude).unwrap(),"independent alpha-equivalent views may align through a shared requirement without claiming shared history");
         }
     }
 
