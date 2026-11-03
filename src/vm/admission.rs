@@ -1264,6 +1264,50 @@ pub(crate) fn visit_closure_parts<'a>(
     Ok(())
 }
 
+/// Original remaining callable syntax, without inventing an invocation context.
+pub(crate) fn closure_callable(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    closure:&crate::value::Closure,
+    meter:Rc<RunMeter>,
+)->Result<Forest,crate::admission::RunError> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        let meanings=closure_meanings(program,shapes,closure,None,&work)?;
+        let body=&program.bodies[closure.body];let shape=shapes[closure.body].as_ref().expect("validated shape");
+        let mut callable=&shape.callable.0[0];
+        for _ in &closure.filled {work.proof(1)?;let Type::Function {result,..}=callable else {return Err(crate::value::Reason::Host("invalid remaining callable".into()))};callable=result;}
+        project_context(callable,body,shape,&meanings.0,&program.tables.borrow(),&work)
+    })();
+    result.map_err(|_:crate::value::Reason|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator {body:Some(closure.body),..crate::admission::Locator::default()}},crate::admission::RunError::from))
+}
+
+/// Consistency of an unresolved required prototype with concrete original syntax.
+/// These bindings constrain sibling parts; they are not invocation authority.
+pub(crate) fn prototype_consistent(
+    required:&Type,actual:&Type,bindings:&mut ir::InstantiationBindings,
+    tables:&ir::Tables,meter:Rc<RunMeter>,
+)->Result<bool,RunBound> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        work.allocation(1,bindings.parameters.len(),bindings.parameters.len())?;
+        let mut borrowed=bindings.parameters.iter().copied().zip(&bindings.arguments.0).collect::<alloc::vec::Vec<_>>();
+        if !super::resource::matches(required,actual,&mut borrowed,&work)? {return Ok(false);}
+        let added=borrowed.len()-bindings.parameters.len();
+        if added==0 {return Ok(true);}
+        let extent=work.product(added,4)?;work.allocation(4,extent,extent)?;
+        let mut fresh=ir::InstantiationBindings {parameters:alloc::vec::Vec::new(),arguments:Forest::default()};
+        for (parameter,ty) in &borrowed[bindings.parameters.len()..] {
+            let mut copied=super::resource::materialize(ty,&[],&[],tables,&work,&mut Ok)?;
+            fresh.parameters.push(*parameter);fresh.arguments.0.push(copied.0.pop().expect("one binding"));
+        }
+        drop(borrowed);
+        bindings.parameters.append(&mut fresh.parameters);bindings.arguments.0.append(&mut fresh.arguments.0);
+        Ok::<_,crate::value::Reason>(true)
+    })();
+    result.map_err(|_|meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
+}
+
 impl InvocationShape {
     fn callable(&self,work:&super::resource::Work,tables:&ir::Tables)->Result<Forest,crate::value::Reason> {
         let mut callable=super::resource::materialize(self.result(),&[],&[],tables,work,&mut Ok)?;

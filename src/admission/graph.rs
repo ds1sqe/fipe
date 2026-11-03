@@ -87,12 +87,23 @@ impl<'a> InputRoots<'a> {
             let expected=self.callables[index].expected.as_ref().map(|forest|&forest.0[0]);
             let instantiated=expected.is_some();
             let meanings=crate::vm::admission::closure_context(program,shapes,closure,expected,Rc::clone(&meter))?;
+            meter.nodes(2)?;
+            let mut prototype=ir::InstantiationBindings {parameters:Vec::new(),arguments:Forest::default()};
             crate::vm::admission::visit_closure_parts(program,shapes,closure,&meanings.0,Rc::clone(&meter),|value,ty| {
                 // Opaque retained prototypes are not universal instantiations.
                 // Concrete parts and actual callable expectations remain binding.
+                let mut consistent=true;
                 let valid=crate::vm::admission::visit_typed(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter),|value,expected| {
                     if !matches!(expected.0.first(),Some(ir::Type::Function {..})) {return Ok(());}
-                    if !instantiated&&!crate::vm::admission::concrete_type(&expected.0[0],Rc::clone(&meter))? {return Ok(());}
+                    if !instantiated&&!crate::vm::admission::concrete_type(&expected.0[0],Rc::clone(&meter))? {
+                        let Value::Function(child)=value else {unreachable!("matched Function domain")};
+                        match crate::vm::admission::closure_callable(program,shapes,child,Rc::clone(&meter)) {
+                            Ok(actual)=>if crate::vm::admission::concrete_type(&actual.0[0],Rc::clone(&meter))? {consistent &= crate::vm::admission::prototype_consistent(&expected.0[0],&actual.0[0],&mut prototype,&program.tables.borrow(),Rc::clone(&meter))?;},
+                            Err(RunError::LimitExceeded {bound,..})=>return Err(bound),
+                            Err(_)=>consistent=false,
+                        }
+                        return Ok(());
+                    }
                     let mut known=false;
                     for prior in &self.callables {
                         meter.work(1)?;
@@ -103,7 +114,7 @@ impl<'a> InputRoots<'a> {
                     if !known {meter.nodes(1)?;meter.edges(1)?;self.callables.push(CallableRoot {value,expected:Some(expected),meanings:None});}
                     Ok(())
                 })?;
-                if !valid {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
+                if !valid||!consistent {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
                 Ok(())
             })?;
             meter.nodes(1)?;
@@ -1302,7 +1313,10 @@ mod tests {
 
     #[test]
     fn opaque_parents_keep_concrete_callback_constraints() {
-        let (machine,values,shapes)=stored_callback_fixture("positive: Integer -> Bool = x => x > 0\nwrong: Integer -> Integer = x => x + 1\nmake: (Integer -> Bool) -> Integer -> Bool = callback => { saved = callback\nn => saved n }\n(make positive, wrong, 7, \"s\")",crate::decl::Declarations::new());
+        for generic in [false,true] {
+        let source="positive: Integer -> Bool = x => x > 0\nwrong: Integer -> Integer = x => x + 1\nmake: (Integer -> Bool) -> Integer -> Bool = callback => { saved = callback\nn => saved n }\n(make positive, wrong, 7, \"s\")";
+        let source=if generic {source.replace("make: (Integer -> Bool) -> Integer -> Bool","make: (a -> Bool) -> a -> Bool")}else{source.into()};
+        let (machine,values,shapes)=stored_callback_fixture(&source,crate::decl::Declarations::new());
         let (Value::Function(parent),Value::Function(_))=(&values[0],&values[1]) else {panic!("original callbacks")};
         assert_eq!(parent.captures.len(),1);assert!(matches!(&parent.captures[0],Value::Function(_)));
         let mut malformed=parent.as_ref().clone();malformed.captures[0]=values[1].clone();let malformed=Value::Function(Rc::new(malformed));
@@ -1313,6 +1327,22 @@ mod tests {
         assert!(valid.callables.iter().all(|root|root.expected.is_none()));
         let fuel=machine.charged();valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"opaque parent still requires its concrete Integer -> Bool capture");
+        assert_eq!(machine.charged(),fuel);
+        }
+    }
+
+    #[test]
+    fn opaque_callback_parts_share_the_original_parent_binder() {
+        let (machine,values,shapes)=stored_callback_fixture("integer_id: Integer -> Integer = x => x\nstring_id: String -> String = x => x\nmake: (a -> a) -> (a -> a) -> a -> (a, a) = left right => { first_callback = left\nsecond_callback = right\nn => (first_callback n, second_callback n) }\n(make integer_id integer_id, string_id, 7, \"s\")",crate::decl::Declarations::new());
+        let Value::Function(parent)=&values[0] else {panic!("original two-callback capture")};assert_eq!(parent.captures.len(),2);
+        let parameters=shapes[parent.body].as_ref().unwrap().captures.0.iter().map(|ty|match ty {ir::Type::Function {parameter,result}=>match (&**parameter,&**result) {(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b=>*a,_=>panic!("original shared generic capture")},_=>panic!("captured callable")}).collect::<Vec<_>>();
+        assert_eq!(parameters[0],parameters[1]);
+        let mut malformed=parent.as_ref().clone();malformed.captures[1]=values[1].clone();let malformed=Value::Function(Rc::new(malformed));
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);
+        let mut valid=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut invalid=InputRoots::collect(&malformed,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        let fuel=machine.charged();valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"one parent binder cannot mean both Integer and String");
         assert_eq!(machine.charged(),fuel);
     }
 
