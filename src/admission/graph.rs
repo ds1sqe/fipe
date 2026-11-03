@@ -1277,8 +1277,8 @@ mod tests {
 
     #[test]
     fn borrowed_full_calls_keep_filled_and_new_callback_sources_distinct() {
-        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub first: Integer -> Integer\npub second: Integer -> Integer").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("make = _ => { combine = left right n => { value = left n\nright value }\npartial = combine (x => first x)\nn => partial (x => second x) n }\n(make (), 7, \"s\")",declarations);
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub left_host: Integer -> Integer\npub right_host: Integer -> Integer").unwrap();
+        let (machine,values,shapes)=stored_callback_fixture("make = _ => { combine = left right n => { value = left n\nright value }\npartial = combine (x => left_host x)\nn => partial (x => right_host x) n }\n(make (), 7, \"s\")",declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
         let scalar=||ir::Type::Meaning {index:integer,arguments:Vec::new()};
         let expected=ir::Type::Function {parameter:Box::new(scalar()),result:Box::new(scalar())};
@@ -1291,7 +1291,7 @@ mod tests {
         let (context,filled)=trace.contexts.iter().enumerate().find_map(|(index,context)|match context.origin {Some(ValueSource::Value(Value::Function(closure))) if closure.filled.len()==1&&program.bodies[context.body].arity==3=>Some((index,&closure.filled[0])),_=>None}).expect("actual full invocation of a previously filled callback");
         assert!(matches!(&trace.contexts[context].arguments[0],Some(ArgumentSource::Sources(sources)) if matches!(sources.as_slice(),[ValueSource::Value(value)] if core::ptr::eq(*value,filled))));
         assert!(trace.contexts[context].arguments.get(1).is_some_and(Option::is_some),"new callback has its own source");
-        for label in ["first","second"] {assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label==label)),"{label}");}
+        for label in ["left_host","right_host"] {assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label==label)),"{label}");}
         // An absent/replaced source may not fall back to the old filled alias.
         trace.contexts[context].arguments[0]=None;
         let (sources,complete)=trace.sources(program,&references,OperandUse {context,block:0,before:0,operand:crate::mir::Operand::Local(1),fields:Vec::new()},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
