@@ -679,10 +679,14 @@ mod tests {
     fn bounded_requirements_copy_preserves_original_generic_uses() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: a -> a").unwrap();
-        let executable = producer::Executable::check_source(
-            "use host\nleft = echo 7\nright = echo \"s\"\n(left, right)",
-            declarations, Vec::new(), crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap();
+        let mut session = producer::CheckedSession::new(declarations,
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let crate::embed::Outcome::Done(report) = session.line(
+            "use host\nleft = echo 7\nright = echo \"s\"\n(left, right)")
+        else {panic!("original source check completes without a source file request");};
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let executable = report.executable().unwrap();
         let original = executable.0.program.host_contracts.as_ref().unwrap();
         assert!(original.uses.len() >= 2);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
