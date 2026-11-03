@@ -1584,6 +1584,35 @@ pub(crate) fn protocol_body_context(program:&crate::mir::Program,body:usize,mean
     use crate::{admission::{RunError,Locator},value::Reason};let at=Locator {body:Some(body),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));let result=(||{let tables=program.tables.borrow();work.nodes(1)?;work.edges(meanings.len())?;let mut copied=Forest::default();for ty in meanings {let mut ty=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;copied.0.append(&mut ty.0);}if let Some(result)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.protocol_result.as_ref()) {let mut ty=super::calls::peel_protocol_result(&mut copied,result,&work)?;copied.0[result.meaning]=ty.0.pop().expect("one protocol result");}Ok(copied)})();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},Into::into))
 }
 
+pub(crate) fn local_context(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    body: usize,
+    local: usize,
+    meanings: &[Type],
+    meter: Rc<RunMeter>,
+) -> Result<Forest, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(body), ..Locator::default()};
+    let invalid = || RunError::InvalidReference {at};
+    let body = program.bodies.get(body).ok_or_else(invalid)?;
+    let shape = shapes.get(at.body.unwrap()).and_then(Option::as_ref).ok_or_else(invalid)?;
+    let ty = &body.locals.get(local).ok_or_else(invalid)?.ty;
+    project_context(ty, body, shape, meanings, &program.tables.borrow(),
+        &super::resource::Work::bounded(Rc::clone(&meter)))
+        .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
+}
+
+/// A scratch expectation for a retained function value, with no supplied spots.
+/// It is never installed as an invocation witness or execution authority.
+pub(crate) fn callable_expectation(ty: &Type, meter: Rc<RunMeter>)
+    -> Result<InvocationShape, crate::admission::RunError> {
+    meter.nodes(1)?;
+    meter.edges(1)?;
+    let mut ty = copy_type(ty, Rc::clone(&meter))?;
+    Ok(InvocationShape::result_only(ty.0.pop().expect("copied expectation")))
+}
+
 pub(crate) fn primitive_local(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],body_index:usize,local:usize,meanings:&[Type],prelude:&crate::value::Prelude,meter:Rc<RunMeter>)->Result<bool,crate::admission::RunError> {
     use crate::{admission::{RunError,Locator},value::Reason};let at=Locator {body:Some(body_index),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));
     let result=(|| {let invalid=||Reason::Host("invalid projected parameter place".into());let body=program.bodies.get(body_index).ok_or_else(invalid)?;if local==0||local>body.arity {return Ok(false);}let Some(shape)=shapes.get(body_index).and_then(Option::as_ref) else {return Ok(false);};let ty=&body.locals.get(local).ok_or_else(invalid)?.ty;let projected=project_context(ty,body,shape,meanings,&program.tables.borrow(),&work)?;

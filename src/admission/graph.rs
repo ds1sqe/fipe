@@ -810,6 +810,9 @@ impl<'a> InputRoots<'a> {
                         }
                     }
                 }
+                if prepared.is_some() {
+                    trace.retain_returned_functions(program, &references, cursor, &meter)?;
+                }
                 if !present {
                     return Err(RunError::InvalidReference {
                         at: Locator {
@@ -2602,11 +2605,75 @@ impl<'a> Trace<'a> {
         Ok(self.contexts.len() - 1)
     }
 
+    fn retain_returned_functions(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let owner = self.contexts.get(context).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+        let ty = crate::vm::admission::local_context(program, self.shapes, owner.body, 0,
+            &owner.meanings.0, Rc::clone(meter))?;
+        meter.nodes(2)?;
+        meter.edges(1)?;
+        let mut pending = alloc::vec![(&ty.0[0], Vec::new())];
+        while let Some((ty, fields)) = pending.pop() {
+            meter.work(1)?;
+            match ty {
+                ir::Type::Function {..} => {
+                    let shape = crate::vm::admission::callable_expectation(ty, Rc::clone(meter))?;
+                    let (sources, _complete) = self.return_fields(program, references, context, &fields, meter)?;
+                    for source in sources {
+                        meter.work(1)?;
+                        let view = self.prepare_view(source, program, &shape, meter)?;
+                        let body = self.view_body(&view, program)?;
+                        meter.nodes(1)?;
+                        meter.edges(view.arguments.len())?;
+                        let mut arguments = Vec::new();
+                        for argument in &view.arguments {
+                            meter.work(1)?;
+                            arguments.push(argument.as_ref().map(|source| source.copied(meter)).transpose()?);
+                        }
+                        meter.edges(1)?;
+                        let meanings = Rc::clone(&view.meanings);
+                        let view = self.insert_view(view, meter)?;
+                        self.insert(body, meanings, Some(ValueSource::View(view)), arguments, meter)?;
+                    }
+                }
+                ir::Type::Tuple(parts) => {
+                    for (field, ty) in parts.iter().enumerate() {
+                        let length = fields.len().checked_add(1).ok_or_else(|| meter.refuse(RunBound::Edges))?;
+                        meter.nodes(2)?;
+                        meter.edges(length.checked_add(1).ok_or_else(|| meter.refuse(RunBound::Edges))?)?;
+                        meter.work(u64::try_from(length).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                        let mut path = Vec::with_capacity(length);
+                        path.push(field);
+                        path.extend_from_slice(&fields);
+                        pending.push((ty, path));
+                    }
+                }
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+
     fn return_sources(
         &mut self,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         context: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<ValueSource<'a>>, bool), RunError> {
+        self.return_fields(program, references, context, &[], meter)
+    }
+    fn return_fields(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        fields: &[usize],
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<ValueSource<'a>>, bool), RunError> {
         let body = self
@@ -2644,7 +2711,11 @@ impl<'a> Trace<'a> {
                     block,
                     before: current.statements.len(),
                     operand: crate::mir::Operand::Local(0),
-                    fields: Vec::new(),
+                    fields: {
+                        meter.edges(fields.len())?;
+                        meter.work(u64::try_from(fields.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                        fields.to_vec()
+                    },
                 },
                 meter,
             )?;
