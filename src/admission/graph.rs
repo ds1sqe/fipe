@@ -1685,6 +1685,15 @@ mod tests {
             assert_eq!(proof.validate(program,&shapes,&prelude).unwrap(),valid,"the branch exposes a concrete callback obligation in the sibling");
         }
         let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();proof.retain(packed,&ir::Type::Packed(vec![callable(ir::Type::Parameter(p)),callable(ir::Type::Parameter(q))]),&tables).unwrap();proof.retain(&values[2],&array(ir::Type::Parameter(p)),&tables).unwrap();proof.retain(&values[3],&array(ir::Type::Parameter(q)),&tables).unwrap();assert!(!proof.validate(program,&shapes,&prelude).unwrap(),"neither alternative may evade the retained length2/3 equations");assert_eq!(machine.charged(),fuel);
+        let array_type=array(ir::Type::Number(3.into()));let array_value=Value::Packed(Rc::new(crate::value::Packed::from_data(array_type.clone(),ir::Type::Packed(vec![array_type,ir::Type::Unit]),&values[3]).unwrap()));
+        for (value,valid) in [(&values[3],true),(&values[2],false)] {
+            let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();proof.retain(&array_value,&ir::Type::Packed(vec![ir::Type::Parameter(a),ir::Type::Unit]),&tables).unwrap();proof.retain(value,&ir::Type::Parameter(a),&tables).unwrap();assert_eq!(proof.validate(program,&shapes,&prelude).unwrap(),valid,"a branch-exposed Array retains its actual length obligation");
+        }
+        let inner_type=ir::Type::Packed(vec![schema.source_type().clone(),ir::Type::Unit]);let outer=Value::Packed(Rc::new(crate::value::Packed::from_data(inner_type.clone(),ir::Type::Packed(vec![inner_type.clone(),ir::Type::Unit]),packed).unwrap()));
+        let bad_inner=Value::Packed(Rc::new(crate::value::Packed::from_data(schema.source_type().clone(),schema.target_type().clone(),&Value::Int(7)).unwrap()));
+        for (value,valid) in [(packed,true),(&bad_inner,false)] {
+            let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();proof.retain(&outer,&ir::Type::Packed(vec![ir::Type::Parameter(a),ir::Type::Unit]),&tables).unwrap();proof.retain(value,&ir::Type::Parameter(a),&tables).unwrap();assert_eq!(proof.validate(program,&shapes,&prelude).unwrap(),valid,"a branch-exposed Packed sibling is strictly rechecked with its payload");
+        }
     }
 
     #[test]
