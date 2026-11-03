@@ -7252,6 +7252,48 @@ mod tests {
             assert!(Rc::ptr_eq(&trace.guard_witnesses(guard.root, program,
                 &Rc::new(RunMeter::new(RunLimits::default()))).unwrap(), witness));
         }
+        let binding = program.bodies[body].binding.as_ref().unwrap();
+        let ValueSource::View(entered) = trace.contexts[context].origin.unwrap()
+        else {panic!("actual rebuilt parent view");};
+        let rebuilt = &trace.views[entered];
+        assert_eq!(rebuilt.captures.len(), 1);
+        assert_eq!(rebuilt.captures[0].0, binding.callee_capture);
+        let ValueSource::Closure {context: creator, block, statement} = rebuilt.source
+        else {panic!("original emitted binding owner");};
+        let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {captures, ..}) =
+            &program.bodies[trace.contexts[creator].body].blocks[block].statements[statement]
+        else {unreachable!()};
+        let original_callee = captures[binding.callee_capture];
+        let original_argument = captures[capture];
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let (before, complete) = trace.sources(program, &references, OperandUse {
+            context: creator, block, before: statement,
+            operand: original_callee, fields: Vec::new(),
+        }, &meter).unwrap();
+        assert!(complete);
+        let [ValueSource::View(before)] = before.as_slice()
+        else {panic!("original private callee before Bool supply");};
+        let original_guards = &trace.views[*before].guards;
+        assert_eq!(original_guards.len(), 1);
+        assert_eq!(original_guards[0].spot, 1);
+        assert!(matches!(original_guards[0].root, GuardRoot::Retained(value)
+            if core::ptr::eq(value, &second.guards[0])));
+        let (after, complete) = trace.sources(program, &references, OperandUse {
+            context, block: 0, before: 0,
+            operand: crate::mir::Operand::Capture(binding.callee_capture), fields: Vec::new(),
+        }, &meter).unwrap();
+        assert!(complete);
+        let [ValueSource::View(after)] = after.as_slice()
+        else {panic!("rebuilt private callee after Bool supply");};
+        assert_ne!(before, after);
+        assert!(trace.views[*after].guards.is_empty());
+        assert_eq!(trace.views[*before].guards.len(), 1);
+        let (original, complete) = trace.sources(program, &references, OperandUse {
+            context: creator, block, before: statement,
+            operand: original_argument, fields: Vec::new(),
+        }, &meter).unwrap();
+        assert!(complete);
+        assert_eq!(original, sources, "parent rebuild preserves transformed callback identity");
         check_graph_quotas(&roots, program, &shapes, &references, &machine,
             meter.charges(), trace.calls.len());
         assert_eq!((raw.meanings.as_ptr(), raw.guards.as_ptr()), raw_state);
