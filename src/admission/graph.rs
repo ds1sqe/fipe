@@ -5580,13 +5580,17 @@ mod tests {
 
     #[test]
     fn inactive_map_preserves_error_callback_output_and_downstream_authority() {
-        inactive_native_callback_output(false);
+        inactive_native_callback_output(false, false);
     }
     #[test]
     fn inactive_then_preserves_error_callback_output_and_downstream_authority() {
-        inactive_native_callback_output(true);
+        inactive_native_callback_output(true, false);
     }
-    fn inactive_native_callback_output(then: bool) {
+    #[test]
+    fn inactive_native_output_chain_retains_first_source_and_latest_owner() {
+        inactive_native_callback_output(false, true);
+    }
+    fn inactive_native_callback_output(then: bool, chain: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
@@ -5595,7 +5599,12 @@ mod tests {
             "mapper: Integer -> Result<String, () -> Integer> = value => Ok \"unused\""
         } else {"mapper: Integer -> String = value => \"unused\""};
         let operation = if then {"Result.then mapper input"} else {"input | map mapper"};
-        let text = alloc::format!("use host\nerror: () -> Integer = _ => host.echo 7\n{mapper}\ninput: Result<Integer, () -> Integer> = Err error\nmapped: Result<String, () -> Integer> = {operation}\n(mapped, (mapped | {{ Err callback => callback (), Ok _ => 0 }}))");
+        let mapped = if chain {
+            alloc::format!("intermediate: Result<String, () -> Integer> = {operation}\nmapper2: String -> Result<Integer, () -> Integer> = value => Ok 99\nmapped: Result<Integer, () -> Integer> = Result.then mapper2 intermediate")
+        } else {
+            alloc::format!("mapped: Result<String, () -> Integer> = {operation}")
+        };
+        let text = alloc::format!("use host\nerror: () -> Integer = _ => host.echo 7\n{mapper}\ninput: Result<Integer, () -> Integer> = Err error\n{mapped}\n(mapped, (mapped | {{ Err callback => callback (), Ok _ => 0 }}))");
         let Outcome::Done(report) = source.line(&text) else {panic!("original source publication");};
         let report = report.unwrap();
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
@@ -5637,15 +5646,21 @@ mod tests {
         let native = trace.calls.iter().position(|call| matches!(
             program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
-                if program.tables.borrow().declarations[index].label == if then {"then"} else {"map"})).unwrap();
+                if program.tables.borrow().declarations[index].label == if then || chain {"then"} else {"map"})).unwrap();
         let native_index = native;
         let native = &trace.calls[native];
         assert!(native.complete, "the known inactive input has no unresolved callback application");
         assert!(matches!(native.shape.parameters().get(1), Some(ir::Type::Meaning {arguments, ..})
-            if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().integer)));
+            if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == if chain {prepared.prelude().string} else {prepared.prelude().integer})));
         assert!(matches!(native.shape.result(), ir::Type::Meaning {arguments, ..}
-            if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().string)),
+            if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == if chain {prepared.prelude().integer} else {prepared.prelude().string})),
             "only the unused success branch changes type");
+        if chain {
+            let mapper2 = program.definitions[definition("mapper2")].unwrap();
+            assert!(trace.contexts.iter().any(|context| context.body == mapper2));
+            assert!(trace.contexts.iter().filter(|context| context.body == mapper2)
+                .all(|context| context.entered_by.is_none()));
+        }
         let mapper = program.definitions[mapper].unwrap();
         assert!(trace.contexts.iter().any(|context| context.body == mapper));
         assert!(trace.contexts.iter().filter(|context| context.body == mapper)
@@ -5665,6 +5680,18 @@ mod tests {
         assert!(returned.iter().all(|source| matches!(source, ValueSource::NativeOutput(index)
             if trace.outputs[*index].call == native_index)),
             "whole return retains the owning native result schema");
+        if chain {
+            for source in &returned {
+                let ValueSource::NativeOutput(index) = source else {unreachable!()};
+                let output = trace.outputs[*index];
+                assert_ne!(output.origin, output.call);
+                assert!(!matches!(output.source, ValueSource::NativeOutput(_)),
+                    "the source remains flat after validating the intermediate result/input relation");
+                assert!(matches!(trace.calls[output.origin].shape.parameters().get(1),
+                    Some(ir::Type::Meaning {arguments, ..}) if matches!(arguments.first(),
+                        Some(ir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().integer)));
+            }
+        }
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
