@@ -1699,6 +1699,14 @@ mod tests {
         let mut producers=0;for body in &program.bodies {for block in &body.blocks {for statement in &block.statements {if let crate::mir::Statement::Assign(_,crate::mir::Rvalue::Pack {tag:ir::Type::Parameter(id),..})=statement {assert!(body.hidden.contains(id));producers+=1;}}}}assert_eq!(producers,2);
         let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);let fuel=machine.charged();
         for value in [&observed[0],&values[1]] {let mut roots=InputRoots::collect(value,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();}assert_eq!(machine.charged(),fuel);
+        // Mechanical alpha-renaming of the second genuine view gives equal
+        // raw IDs without claiming the two creator instances share history.
+        let mut renamed=other.as_ref().clone();renamed.meanings=parent.meanings.clone();for capture in &mut renamed.captures {let Value::Packed(original)=capture else {panic!("original second packed capture")};*capture=Value::Packed(Rc::new(crate::value::Packed::from_data(first.source_type().clone(),first.target_type().clone(),original.value()).unwrap()));}
+        let required=|id|ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(ir::Type::Tuple(vec![ir::Type::Packed(vec![ir::Type::Parameter(id),ir::Type::Unit]),ir::Type::Packed(vec![ir::Type::Parameter(id),ir::Type::Unit])]))};
+        for shared in [false,true] {
+            let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(proof.compare(&required(usize::MAX-1),program,&shapes,parent).unwrap());assert!(proof.compare(&required(if shared {usize::MAX-1}else{usize::MAX-2}),program,&shapes,&renamed).unwrap());
+            assert_eq!(proof.validate(program,&shapes,&prelude).unwrap(),!shared,"equal raw image spelling cannot merge independent creator views");
+        }
     }
 
     const CREATOR_NUMERIC_SOURCE:&str="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nfour: () -> [Integer; 4] = _ => [1, 2, 3, 4]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, four, 7, \"s\")";
