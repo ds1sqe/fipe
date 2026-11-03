@@ -9380,7 +9380,7 @@ mod tests {
     fn partial_views_preserve_consumed_scalar_witnesses() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub kind: a -> Integer").unwrap();
-        let source = "hold: a -> (() -> Integer) -> Integer = value callback => { host.kind value\ncallback () }\napply_one = fn value => fn value\nwrapper = _ => { left = apply_one hold 7\nright = apply_one hold \"s\"\nleft (_ => 7) + right (_ => 7) }\n";
+        let source = "hold: a -> (() -> Integer) -> Integer = value callback => { host.kind value\ncallback () }\napply_one = fn value => fn value\nwrapper = _ => { left = apply_one hold 7\nright = apply_one hold \"s\"\n(left (_ => 7)) + (right (_ => 7)) }\n";
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"), declarations.clone());
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();
