@@ -217,7 +217,7 @@ impl<'a> InputRoots<'a> {
                             if arguments.len()<supplied {meter.edges(supplied-arguments.len())?;arguments.resize_with(supplied,||None);}
                             for (target,source) in arguments.iter_mut().zip(&view.arguments) {*target=source.as_ref().map(|source|source.copied(&meter)).transpose()?;}
                             view.arguments=arguments;let input=program.receiver_contexts.get(target).and_then(Option::as_ref).and_then(|context|context.input_contract);let old=view.supplied;let partial=supplied<arity;
-                            if !partial {match trace.open_call_receiver(&mut view,target,&meanings.0,program,&references,&meter)? {Some(true)=>(),Some(false)=>continue,None=>{complete=false;continue;}}}
+                            if !partial {match trace.open_receiver(&mut view,target,&meanings.0,arity,program,&references,&meter)? {Some(true)=>(),Some(false)=>continue,None=>{complete=false;continue;}}}
                             if !trace.guard_arguments(&mut view,program,&references,input,old,supplied,partial,&meter)? {complete=false;continue;}meter.nodes(1)?;
                             if partial {
                                 view.supplied=supplied;view.meanings=Rc::new(meanings);
@@ -550,18 +550,50 @@ impl<'a> Trace<'a> {
         }
         Ok((source,ready))
     }
-    fn admitted_view(&mut self,source:ValueSource<'a>,view:Option<CallableView<'a>>,spot:usize,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<Option<(ValueSource<'a>,Vec<GuardSource<'a>>)>,RunError> {
-        meter.nodes(1)?;let mut jobs=Vec::new();let Some(mut view)=view else {return Ok(Some((source,jobs)));};let body=self.view_body(&view,program)?;let position=spot.checked_add(view.supplied).ok_or_else(||meter.refuse(RunBound::Edges))?;
-        if position>=program.bodies[body].arity {return Ok(Some((source,jobs)));}if program.bodies[body].binding.is_some() {return Ok(None);}
-        let Some(entry)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.input_contract) else {return Ok(Some((source,jobs)));};
-        for guard in &view.guards {meter.work(1)?;if Self::guard_entry(guard.root)==entry&&guard.spot==position {let mut job=guard.copied(meter)?;job.spot=1;meter.edges(1)?;jobs.push(job);}}
-        if jobs.is_empty() {return Ok(Some((source,jobs)));}
-        meter.nodes(1)?;meter.edges(view.supplied)?;let mut values=Vec::new();
-        for value in view.arguments.iter().take(view.supplied) {meter.work(1)?;let Some(ArgumentSource::Sources(sources))=value else {return Ok(None);};let [ValueSource::Value(value)]=sources.as_slice() else {return Ok(None);};values.push(*value);}
-        if values.len()!=view.supplied {return Ok(None);}
-        let Some(opened)=crate::vm::admission::receiver_openings(program,body,&view.meanings.0,&values,Rc::clone(meter))? else {return Ok(Some((source,Vec::new())));};
-        for (index,value) in opened {let target=view.arguments.get_mut(index).ok_or(RunError::InvalidReference {at:Locator::default()})?;meter.nodes(1)?;meter.edges(1)?;*target=Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)]));}
-        meter.work(u64::try_from(view.guards.len()).map_err(|_|meter.refuse(RunBound::Work))?)?;view.guards.retain(|guard|Self::guard_entry(guard.root)!=entry||guard.spot!=position);let view=self.insert_view(view,meter)?;Ok(Some((ValueSource::View(view),jobs)))
+    fn admitted_view(
+        &mut self,
+        source: ValueSource<'a>,
+        view: Option<CallableView<'a>>,
+        spot: usize,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<(ValueSource<'a>, Vec<GuardSource<'a>>)>, RunError> {
+        meter.nodes(1)?;
+        let mut jobs = Vec::new();
+        let Some(mut view) = view else { return Ok(Some((source, jobs))); };
+        let body = self.view_body(&view, program)?;
+        let position = spot.checked_add(view.supplied)
+            .ok_or_else(|| meter.refuse(RunBound::Edges))?;
+        if position >= program.bodies[body].arity { return Ok(Some((source, jobs))); }
+        if program.bodies[body].binding.is_some() { return Ok(None); }
+        let Some(entry) = program.receiver_contexts.get(body)
+            .and_then(Option::as_ref).and_then(|context| context.input_contract)
+        else { return Ok(Some((source, jobs))); };
+        for guard in &view.guards {
+            meter.work(1)?;
+            if Self::guard_entry(guard.root) == entry && guard.spot == position {
+                let mut job = guard.copied(meter)?;
+                job.spot = 1;
+                meter.edges(1)?;
+                jobs.push(job);
+            }
+        }
+        if jobs.is_empty() { return Ok(Some((source, jobs))); }
+        let meanings = Rc::clone(&view.meanings);
+        let supplied = view.supplied;
+        match self.open_receiver(&mut view, body, &meanings.0, supplied,
+            program, references, meter)? {
+            Some(true) => (),
+            Some(false) => return Ok(Some((source, Vec::new()))),
+            None => return Ok(None),
+        }
+        meter.work(u64::try_from(view.guards.len())
+            .map_err(|_| meter.refuse(RunBound::Work))?)?;
+        view.guards.retain(|guard| Self::guard_entry(guard.root) != entry
+            || guard.spot != position);
+        let view = self.insert_view(view, meter)?;
+        Ok(Some((ValueSource::View(view), jobs)))
     }
     fn preflight_source(
         &mut self,
@@ -797,11 +829,12 @@ impl<'a> Trace<'a> {
         }
         Ok(ready)
     }
-    fn open_call_receiver(
+    fn open_receiver(
         &mut self,
         view: &mut CallableView<'a>,
         body: usize,
         meanings: &[ir::Type],
+        count: usize,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         meter: &Rc<RunMeter>,
@@ -813,7 +846,9 @@ impl<'a> Trace<'a> {
         };
         let paired =
             context.comparison != crate::mir::ReceiverComparison::Other;
-        let count = program.bodies[body].arity;
+        if count > program.bodies[body].arity {
+            return Err(RunError::InvalidReference {at: Locator::default()});
+        }
         meter.nodes(2)?;
         meter.edges(
             count
@@ -1069,7 +1104,7 @@ impl<'a> Trace<'a> {
                             meter.edges(1)?;item.path.push((parent,capture,position));item.source=ValueSource::View(parent);item.spot=relative;
                             meter.nodes(2)?;meter.edges(1)?;let sources=results.len();results.push(SourceResult {values:Vec::new(),complete:true,done:false});SourceWork::reserve(0,meter)?;pending.push(SourceWork::FinishAdmitCapture {value:item,sources});SourceWork::reserve(0,meter)?;pending.push(SourceWork::Done {goal:sources});if !self.read_capture(&mut pending,ValueSource::View(parent),capture,&[],sources,program,meter)? {results[sources].complete=false;}continue;
                     }
-                    let Some((mut source,jobs))=self.admitted_view(item.source,view,item.spot,program,meter)? else {results[goal].complete=false;continue;};
+                    let Some((mut source,jobs))=self.admitted_view(item.source,view,item.spot,program,references,meter)? else {results[goal].complete=false;continue;};
                     if jobs.is_empty() {if item.part==0 {SourceWork::emit(&mut pending,item.original,&item.value.fields,goal,meter)?;}else{SourceWork::read(&mut pending,item.value.context,item.value.block,item.value.before,item.value.operand,&item.value.fields,goal,meter)?;}continue;}
                     for (parent,capture,_) in item.path.into_iter().rev() {let mut view=self.view_state(ValueSource::View(parent),program,self.shapes,meter)?.ok_or_else(invalid)?;Self::replace_capture(&mut view,capture,source,meter)?;source=ValueSource::View(self.insert_view(view,meter)?);}
                     meter.nodes(2)?;meter.edges(1)?;let argument=results.len();results.push(SourceResult {values:Vec::new(),complete:true,done:false});SourceWork::reserve(item.value.fields.len(),meter)?;pending.push(SourceWork::FinishAdmitJobs {goal,argument,source,jobs,part:item.part,fields:item.value.fields});SourceWork::reserve(0,meter)?;pending.push(SourceWork::Done {goal:argument});SourceWork::read(&mut pending,item.value.context,item.value.block,item.value.before,item.value.operand,&[],argument,meter)?;
