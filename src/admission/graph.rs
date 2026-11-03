@@ -2622,6 +2622,8 @@ impl<'a> Trace<'a> {
         meter.nodes(2)?;
         meter.edges(1)?;
         let mut pending = alloc::vec![(ty, Vec::new(), None)];
+        meter.nodes(1)?;
+        let mut visited: Vec<(ValueSource<'a>, Forest)> = Vec::new();
         while let Some((ty, fields, anchor)) = pending.pop() {
             meter.work(1)?;
             match &ty.0[0] {
@@ -2647,6 +2649,17 @@ impl<'a> Trace<'a> {
                     } else {self.return_fields(program, references, context, &fields, meter)?};
                     for source in sources {
                         meter.work(1)?;
+                        let mut known = false;
+                        for (prior, ty) in &visited {
+                            meter.work(1)?;
+                            if *prior == source && crate::vm::admission::types_equal(&ty.0[0], expected, meter)? {
+                                known = true;
+                                break;
+                            }
+                        }
+                        if known {continue;}
+                        meter.edges(1)?;
+                        visited.push((source, crate::vm::admission::copy_type(expected, Rc::clone(meter))?));
                         if matches!(expected, ir::Type::Function {..}) {
                             let shape = crate::vm::admission::callable_expectation(expected, Rc::clone(meter))?;
                             let view = self.prepare_view(source, program, &shape, meter)?;
@@ -4370,6 +4383,10 @@ mod tests {
     fn prepared_result_variants_keep_correlated_callback_field_types() {
         prepared_result_callback(2);
     }
+    #[test]
+    fn prepared_result_recursive_constructor_sources_retain_known_callbacks() {
+        prepared_result_callback(3);
+    }
     fn prepared_result_callback(layout: usize) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
@@ -4379,6 +4396,7 @@ mod tests {
             0 => "(callback, ())",
             1 => "type Holder<T> { callback: T }\n(Holder callback, ())",
             2 => "type Choice { Pick(callback: () -> Integer), Other(n: Integer) }\nwrap: Bool -> Choice = flag => if flag { Pick callback } else { Other 7 }\n((True | wrap), (False | wrap), ())",
+            3 => "type Node { End(callback: () -> Integer), Next(child: Node) }\nmake: Bool -> Node = flag => if flag { End callback } else { Next (True | make) }\n((False | make), ())",
             _ => unreachable!(),
         };
         let text = alloc::format!("use host\ncallback: () -> Integer = _ => host.echo 7\n{tail}");
@@ -4430,12 +4448,80 @@ mod tests {
             &code.0.catalog, Rc::clone(&setup)).unwrap();
         assert!(references.iter().any(|(current, _)| *current == body));
         let roots = InputRoots {callables: Vec::new()};
-        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+        let proof = Rc::new(RunMeter::new(RunLimits::default()));
+        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&proof)).unwrap();
         assert!(trace.contexts.iter().any(|context| context.body == body),
             "typed returned structure retains its actual emitted callback as a code root");
         assert!(trace.calls.iter().any(|call| call.site.0 == body && call.complete));
+        let used = proof.charges();
+        drop(trace);
+        for limits in [RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work},
+            RunLimits {nodes: 0, ..RunLimits::default()}, RunLimits {edges: 0, ..RunLimits::default()},
+            RunLimits {work: 0, ..RunLimits::default()},
+            RunLimits {nodes: used.nodes - 1, ..RunLimits::default()},
+            RunLimits {edges: used.edges - 1, ..RunLimits::default()},
+            RunLimits {work: used.work - 1, ..RunLimits::default()}] {
+            let exact = limits.nodes == used.nodes && limits.edges == used.edges && limits.work == used.work;
+            let result = roots.calls_prepared(&prepared, &references, &machine, Rc::new(RunMeter::new(limits)));
+            if exact {assert!(result.is_ok());} else {assert!(matches!(result, Err(RunError::LimitExceeded {..})));}
+            assert!(machine.program().is_none());
+            assert_eq!(machine.charged(), 0);
+        }
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn prepared_return_roots_preserve_partial_and_excess_completion() {
+        for partial in [true, false] {
+            let text = if partial {
+                "hold: Integer -> Integer -> Integer = left right => right\napply: (Integer -> Integer -> Integer) -> Integer -> (Integer -> Integer) = fn x => fn x\nwrapper: () -> (Integer -> Integer) = _ => apply hold 7\nwrapper ()"
+            } else {
+                "k: U8 -> U8 -> U8 = x => (y => y)\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 k 1 n\nwrapper 7"
+            };
+            let code = Executable::check_source(text, crate::decl::Declarations::new(), Vec::new(),
+                crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+            let mut control = Machine::new(None);
+            let Outcome::Done(Ok(value)) = control.run(&code.0.program) else {panic!("original pure application control");};
+            if partial {
+                let Value::Function(value) = value else {panic!("original dynamic partial returns a callable");};
+                assert_eq!(control.program().unwrap().bodies[value.body].arity, 2);
+                assert!(matches!(value.filled.as_slice(), [Value::Int(7)]));
+            } else {assert!(matches!(value, Value::Int(7)));}
+            let machine = Machine::new(None);
+            let setup = Rc::new(RunMeter::new(RunLimits::default()));
+            let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true,
+                Rc::clone(&setup)).unwrap();
+            let program = prepared.program();
+            let definition = |name| program.tables.borrow().definitions.iter()
+                .position(|definition| definition.label == name).and_then(|index| program.definitions[index]).unwrap();
+            let apply = definition(if partial {"apply"} else {"apply2"});
+            let first = definition(if partial {"hold"} else {"k"});
+            let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+                &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+                &code.0.catalog, Rc::clone(&setup)).unwrap();
+            let roots = InputRoots {callables: Vec::new()};
+            let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+            let call = trace.calls.iter().find(|call| call.site.0 == apply && matches!(
+                program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Value(_), ..}))
+                .expect("original dynamic application site");
+            assert!(call.complete);
+            assert!(!call.results.is_empty());
+            if partial {
+                assert!(call.targets.is_empty(), "retaining partial code is not executing its raw body");
+                assert!(call.results.iter().all(|result| matches!(result, CallResult::View(index)
+                    if trace.views[*index].supplied == 1 && trace.view_body(&trace.views[*index], program).unwrap() == first)));
+                assert!(trace.contexts.iter().any(|context| context.body == first), "retained code remains a requirement");
+            } else {
+                assert!(call.targets.iter().any(|target| trace.contexts[*target].body == first));
+                assert!(call.results.iter().all(|result| matches!(result,
+                    CallResult::Body(target) if trace.contexts[*target].body != first)),
+                    "the intermediate callable return is not the completed excess-call result");
+            }
+            assert!(machine.program().is_none());
+            assert_eq!(machine.charged(), 0);
+        }
     }
 
     #[test]
