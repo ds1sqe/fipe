@@ -57,10 +57,14 @@ pub(super) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    pub(super) fn has_checked_context(&self) -> bool {
+        self.work.is_bounded() || self.shape.is_some()
+    }
+
     pub(super) fn call_function(&self,function:Value,args:Vec<Value>,callback:Callback)->Step {
         let mut args=crate::value::resource::Values(args);
         debug_assert_eq!(args.0.len(), callback.arity());
-        let shape=if self.work.is_bounded() || self.shape.is_some() {
+        let shape=if self.has_checked_context() {
             let result=(|| {
                 let callable=self.shape.and_then(|shape|shape.parameters().get(callback.parameter()))
                     .ok_or_else(||Reason::Host("missing native callback shape".into()))?;
@@ -75,7 +79,7 @@ impl Ctx<'_> {
         &self,
         index: usize,
     ) -> Result<Option<crate::value::resource::Forest>, Reason> {
-        if !self.work.is_bounded() && self.shape.is_none() {
+        if !self.has_checked_context() {
             return Ok(None);
         }
         let ty = self

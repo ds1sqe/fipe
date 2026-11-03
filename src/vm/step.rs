@@ -161,7 +161,7 @@ impl Machine {
             Statement::Push { key, value } => {
                 let value = self.operand(program, *value)?;
                 let work = self.resource_work().independent();
-                let checked = work.is_bounded();
+                let checked = self.has_checked_context();
                 if let Err(reason) = work.allocation(
                     1,
                     if checked { 5 } else { 1 },

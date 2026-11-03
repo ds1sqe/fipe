@@ -294,7 +294,7 @@ impl Count {
 fn key_type(
     ctx: &Ctx<'_>,
 ) -> Result<Option<crate::value::resource::Forest>, crate::value::Reason> {
-    if !ctx.work.is_bounded() {
+    if !ctx.has_checked_context() {
         return Ok(None);
     }
     let Some(crate::ir::Type::Function { result, .. }) =
@@ -317,7 +317,7 @@ fn key_type(
 fn item_type(
     ctx: &Ctx<'_>,
 ) -> Result<Option<crate::value::resource::Forest>, crate::value::Reason> {
-    if !ctx.work.is_bounded() {
+    if !ctx.has_checked_context() {
         return Ok(None);
     }
     let original = match ctx.shape.and_then(|shape| shape.parameters().first())

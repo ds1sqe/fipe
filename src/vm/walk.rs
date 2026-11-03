@@ -687,7 +687,7 @@ fn record_field(
     record: &crate::value::Record,
     field: usize,
 ) -> Result<Option<Forest>, Reason> {
-    if !ctx.work.is_bounded() {
+    if !ctx.has_checked_context() {
         return Ok(None);
     }
     let Some(ir::Type::Meaning { index, arguments }) = ty else {
@@ -719,7 +719,7 @@ fn child(
     value: &Value,
     index: usize,
 ) -> Result<Option<Forest>, Reason> {
-    if !ctx.work.is_bounded() {
+    if !ctx.has_checked_context() {
         return Ok(None);
     }
     if let Value::Record(record) = value {

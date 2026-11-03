@@ -418,7 +418,7 @@ impl Machine {
         match &row.target {
             ir::Implementation::Field(index) => {
                 let mut args=crate::value::resource::Values(args);
-                let shape=super::admission::InvocationShape::row((member,selected.row),row,&selected.bindings,args.0.len(),Some(&result.0[0]),&program.tables.borrow(),&self.resource_work().independent())
+                let shape=super::admission::InvocationShape::row((member,selected.row),row,&selected.bindings,args.0.len(),Some(&result.0[0]),self.has_checked_context(),&program.tables.borrow(),&self.resource_work().independent())
                     .map_err(|reason|Self::fault(program,node,reason))?;
                 self.field_call(program,*index,core::mem::take(&mut args.0),receiver_spot.unwrap_or(0),shape,back,node)
             },
@@ -499,7 +499,7 @@ impl Machine {
             }
             ir::Implementation::Definition { index, meanings } => {
                 let mut args=crate::value::resource::Values(args);
-                let shape=super::admission::InvocationShape::row((member,selected.row),row,&selected.bindings,args.0.len(),Some(&result.0[0]),&program.tables.borrow(),&self.resource_work().independent())
+                let shape=super::admission::InvocationShape::row((member,selected.row),row,&selected.bindings,args.0.len(),Some(&result.0[0]),self.has_checked_context(),&program.tables.borrow(),&self.resource_work().independent())
                     .map_err(|reason|Self::fault(program,node,reason))?;
                 let meanings = self
                     .bound_types(program, meanings, &selected.bindings)

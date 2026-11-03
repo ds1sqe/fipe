@@ -551,7 +551,7 @@ fn apply_step(
     match (rest.take(), returned) {
         (Some(rest), Some(function)) => {
             let mut rest=crate::value::resource::Values(rest);
-            let shape=if ctx.work.is_bounded() {
+            let shape=if ctx.has_checked_context() {
                 let Some(shape)=ctx.shape else {return Step::Fault(Reason::Host("missing overapplication shape".into()))};
                 match shape.remainder(0,ctx.tables,&ctx.work.independent()) {Ok(shape)=>Some(shape),Err(reason)=>return Step::Fault(reason)}
             } else {None};
@@ -780,7 +780,7 @@ pub(super) fn supplied_target(
     let mut args = crate::value::resource::Values(args);
     match &row.target {
         ir::Implementation::Definition { index, meanings } => {
-            let shape=super::admission::InvocationShape::row(location,row,bindings,args.0.len(),result,ctx.tables,ctx.work)?;
+            let shape=super::admission::InvocationShape::row(location,row,bindings,args.0.len(),result,ctx.has_checked_context(),ctx.tables,ctx.work)?;
             let mut copied = crate::value::resource::Forest::default();
             for ty in meanings {
                 ctx.work.edges(1)?;
@@ -809,7 +809,7 @@ pub(super) fn supplied_target(
                 &mut Ok,
             )?;
             let result = copied.0.pop().expect("supplied result");
-            let shape = if ctx.work.is_bounded() {
+            let shape = if ctx.has_checked_context() {
                 super::admission::InvocationShape::selected(
                     row,
                     bindings,

@@ -579,6 +579,44 @@ mod environment_tests {
     }
 
     #[test]
+    fn accepted_execution_retains_actual_environment_origin_without_a_proof_meter() {
+        let code = executable();
+        let mut ordinary = Machine::new(None);
+        let expected = ordinary.run(&code.0.program);
+        assert!(matches!(expected, Outcome::Request(_)));
+        assert!(ordinary.environment.iter().all(|entry| entry.origin.is_none()));
+        let mut machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let ready = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup))
+            .unwrap().finish(&[], Rc::clone(&setup)).unwrap();
+        let prepared_charges = setup.charges();
+        let (program, _owners, _lease) = ready.install(&mut machine);
+        assert!(machine.admission_meter.is_none());
+        assert!(!machine.admission_shapes.is_empty());
+        assert_eq!(run_installed(&mut machine), expected);
+        assert!(machine.environment.iter().all(|entry| entry.origin.is_some()));
+        let before = machine.charged();
+        assert_eq!(before, ordinary.charged());
+        let mut count = 0;
+        visit_environment(&machine, &program,
+            Rc::new(RunMeter::new(RunLimits::default())), |_, value, expected| {
+                assert_eq!(value, &Value::Int(7));
+                assert!(matches!(&expected.0[0], Type::Meaning {index, arguments}
+                    if arguments.is_empty() && program.tables.borrow().meanings[*index].label == "Integer"));
+                count += 1;
+                Ok(())
+            }).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(machine.charged(), before);
+        assert_eq!(setup.charges(), prepared_charges);
+        let expected = ordinary.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(9))));
+        assert_eq!(machine.reply(&program, crate::embed::Reply::Value(Ok(Value::Int(9)))), expected);
+        assert!(matches!(expected, Outcome::Done(Ok(Value::Int(9)))));
+        assert_eq!(machine.charged(), ordinary.charged());
+        assert!(machine.environment.is_empty());
+    }
+
+    #[test]
     fn actual_push_reserves_entry_before_growth_with_independent_quota() {
         let code=executable();
         let trial=|limits| {
@@ -3284,10 +3322,11 @@ impl InvocationShape {
         bindings:&[(usize,Type)],
         arity:usize,
         result:Option<&Type>,
+        checked:bool,
         tables:&ir::Tables,
         work:&super::resource::Work,
     )->Result<Option<Self>,crate::value::Reason> {
-        if !work.is_bounded() {return Ok(None);}
+        if !checked {return Ok(None);}
         let work=work.independent();
         let actual=tables.dispatch.get(location.0).and_then(|dispatch|dispatch.rows.get(location.1)).ok_or_else(||crate::value::Reason::Host("invalid selected row locator".into()))?;
         if !core::ptr::eq(actual,row) {return Err(crate::value::Reason::Host("mismatched selected row locator".into()));}
