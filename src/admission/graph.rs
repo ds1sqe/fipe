@@ -5692,6 +5692,50 @@ mod tests {
                         Some(ir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().integer)));
             }
         }
+        let crossing = trace.calls.iter().position(|call| call.context == main
+            && matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Value(_), ..}))
+            .expect("the final tuple crosses the original callback call");
+        assert!(trace.call_preserves_global(program, &references, crossing, mapped, &meter).unwrap());
+        let complete = trace.calls[crossing].complete;
+        trace.calls[crossing].complete = false;
+        assert!(!trace.call_preserves_global(program, &references, crossing, mapped, &meter).unwrap(),
+            "unresolved selected effects stay pending");
+        trace.calls[crossing].complete = complete;
+        assert!(trace.call_preserves_global(program, &references, crossing, mapped, &meter).unwrap(),
+            "a fresh proof observes newly available completion without a stale cache");
+        {
+            let mut writer = program.clone();
+            writer.bodies[program.definitions[error].unwrap()].blocks[0].statements.push(
+                crate::mir::Statement::Store {definition: mapped, value: crate::mir::Operand::Local(1)});
+            assert!(!trace.call_preserves_global(&writer, &references, crossing, mapped, &meter).unwrap(),
+                "a mechanical reached-body Store blocks preservation of the earlier source");
+        }
+        let borrowed = globals(input);
+        assert!(matches!(borrowed, Value::Record(record) if matches!(record.fields.as_slice(),
+            [Value::Function(callback)] if callback.body == program.definitions[error].unwrap())),
+            "the borrowed callback uses this prepared program's physical body mapping");
+        let borrowed_output = trace.insert_native_output(native_index, ValueSource::Value(borrowed),
+            program, &meter).unwrap();
+        assert!(matches!(trace.outputs[borrowed_output].source, ValueSource::Value(value)
+            if core::ptr::eq(value, borrowed)));
+        let field = trace.source_work(program, &references, SourceWork::Emit {
+            source: ValueSource::NativeOutput(borrowed_output), fields: alloc::vec![0], goal: 0,
+        }, &meter).unwrap();
+        assert!(field.complete);
+        let Value::Record(record) = borrowed else {unreachable!()};
+        assert!(field.values.iter().any(|source| matches!(source, ValueSource::Value(value)
+            if core::ptr::eq(*value, &record.fields[0]))),
+            "borrowed output projection reaches the original callback authority");
+        let input_type = trace.calls[native_index].shape.parameters().get(1).unwrap();
+        let result_type = trace.calls[native_index].shape.result();
+        let mut wrong = crate::vm::admission::copy_type(result_type, Rc::clone(&meter)).unwrap();
+        let ir::Type::Meaning {arguments, ..} = &mut wrong.0[0] else {unreachable!()};
+        *arguments.last_mut().unwrap() = ir::Type::Unit;
+        assert!(matches!(crate::vm::admission::native_record_output_value(borrowed,
+            input_type, &wrong.0[0], &program.tables.borrow(), Rc::clone(&meter)),
+            Err(RunError::InvalidInputReference {..})),
+            "a changed actually retained field cannot use phantom-argument relaxation");
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
