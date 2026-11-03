@@ -1534,6 +1534,15 @@ pub(crate) fn native_callback(
     checked_native(program, declaration, meter).map(super::natives::Native::callback)
 }
 
+pub(crate) fn native_default(
+    program: &crate::mir::Program,
+    declaration: usize,
+    meter: Rc<RunMeter>,
+) -> Result<bool, crate::admission::RunError> {
+    checked_native(program, declaration, meter)
+        .map(|native| matches!(native, super::natives::Native::Default(_)))
+}
+
 pub(crate) fn native_callback_shape(
     program: &crate::mir::Program,
     shape: &InvocationShape,

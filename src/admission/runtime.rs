@@ -772,6 +772,63 @@ mod authority_tests {
     }
 
     #[test]
+    fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
+        use super::super::profile::{Entry, Transport};
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let interface = super::super::Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let selector = interface.members().iter().position(|source| source.member.name == "echo").unwrap();
+        let profile = Rc::new(Profile::new(interface.clone(), Vec::from([
+            Entry::new(selector, Transport::Scalar, |_: &mut (), _| ())]), ProfileLimits::default()).unwrap());
+        let absent = Rc::new(Profile::new(interface, Vec::<Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
+        let owner = CheckedMachine::new(profile, None);
+        let missing = CheckedMachine::new(absent, None);
+        let mut producer = CheckedSession::new(declarations, crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let report = checked(&mut producer,
+            "use host\nmapper: Integer -> Integer = value => host.echo value\ninput: Vec<Integer> = Vec.default\ninput | map mapper");
+        let code = report.executable().unwrap();
+        let mut control = crate::vm::Machine::new(None);
+        assert!(matches!(control.run(&code.0.program), Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()),
+            "original native empty default and Map invoke no mapper or Host");
+        let proof = meter();
+        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&proof)).unwrap();
+        let trace = super::super::graph::InputRoots {callables: Vec::new()}
+            .calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
+        let default = trace.calls.iter().find_map(|call| {
+            let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..} =
+                program.bodies[call.site.0].blocks[call.site.1].terminator else {return None;};
+            crate::vm::admission::native_default(program, index, Rc::clone(&proof)).unwrap().then_some((call, index))
+        }).expect("the source emits an authenticated actual Native::Default Call");
+        assert!(default.0.shape.parameters().is_empty());
+        assert!(matches!(default.0.shape.result(), crate::ir::Type::Meaning {index, arguments}
+            if Some(*index) == prepared.prelude().vec && matches!(arguments.as_slice(),
+                [crate::ir::Type::Meaning {index, arguments}] if Some(*index) == prepared.prelude().integer && arguments.is_empty())));
+        let map = trace.calls.iter().find_map(|call| match program.bodies[call.site.0].blocks[call.site.1].terminator {
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == "map" => Some((call, index)),
+            _ => None,
+        }).unwrap();
+        let mapper = program.tables.borrow().definitions.iter().position(|definition| definition.label == "mapper").unwrap();
+        let mapper = program.definitions[mapper].unwrap();
+        assert!(trace.contexts.iter().any(|context| context.body == mapper));
+        assert!(trace.contexts.iter().filter(|context| context.body == mapper).all(|context| context.entered_by.is_none()));
+        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        assert!(bindings.natives.contains(&default.1) && bindings.natives.contains(&map.1));
+        assert_eq!(bindings.hosts.len(), 1);
+        assert!(bindings.deferred.is_empty());
+        assert!(matches!(missing.prove_calls(&prepared, &trace, meter()), Err(RunError::MissingMember {..})),
+            "empty execution does not erase the retained mapper's actual binding requirement");
+        assert!(default.0.complete && map.0.complete, "known native default output makes the empty Map ready");
+        assert!(owner.machine.program().is_none());
+        assert_eq!(owner.machine.charged(), 0);
+    }
+
+    #[test]
     fn native_only_callback_arguments_retain_their_actual_host_binding() {
         use super::super::profile::{Entry, Transport};
         let mut declarations = crate::decl::Declarations::new();
