@@ -9461,7 +9461,7 @@ mod tests {
             let tables = program.tables.borrow();
             let ir::Kind::Call {open, ..} = &tables.nodes[*program.bodies[call.site.0].blocks[call.site.1].nodes.last().unwrap()].kind
             else {panic!("original dynamic supply");};
-            assert!(open.is_empty());
+            assert_eq!(open.as_slice(), &[1], "original contiguous-prefix partial supply");
             assert!(call.complete && call.targets.is_empty());
             for result in &call.results {
                 let CallResult::View(index) = result else {panic!("underapplication completes as a view");};
