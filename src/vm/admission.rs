@@ -1288,12 +1288,13 @@ pub(crate) struct Prototype {
     subst:crate::types::Subst,
     variables:alloc::vec::Vec<(usize,bool,usize,bool,crate::types::Var)>,
     next_scope:usize,
+    sessions:alloc::vec::Vec<(usize,bool)>,
     meter:Rc<RunMeter>,
 }
 impl Prototype {
     pub(crate) fn new(meter:Rc<RunMeter>)->Result<Self,RunBound> {
-        meter.nodes(3)?;
-        Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,meter})
+        meter.nodes(4)?;
+        Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,sessions:alloc::vec::Vec::new(),meter})
     }
     fn invalid(&self)->crate::admission::RunError {
         crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()}
@@ -1338,6 +1339,12 @@ impl Prototype {
                     match ty {
                         Type::Parameter(id)=>{let var=self.variable(scope,formal,*id,number)?;built.0.push(S::Var(var));},
                         Type::Session(id)=>{
+                            let mut known=false;
+                            for &(prior,kind) in &self.sessions {
+                                self.meter.work(1)?;
+                                if prior==*id {if kind!=number {return Err(self.invalid());}known=true;break;}
+                            }
+                            if !known {self.meter.edges(1)?;self.sessions.push((*id,number));}
                             let fixed=tables.session_meanings.get(*id).ok_or_else(||self.invalid())?;
                             if let Some(fixed)=fixed {pending.push(Job::Read(fixed,number));}
                             else {self.charge(1,32,32)?;built.0.push(S::Rigid(alloc::format!("session{id}")));}
@@ -1356,7 +1363,7 @@ impl Prototype {
                         Type::Not(inner) if !number=>{self.charge(0,2,2)?;pending.push(Job::Build(ty,false,1));pending.push(Job::Read(inner,false));},
                         Type::Meaning {index,arguments} if !number=>{
                             let meaning=tables.meanings.get(*index).ok_or_else(||self.invalid())?;
-                            if meaning.parameter_kinds.len()!=arguments.len() {return Err(self.invalid());}
+                            if meaning.parameter_kinds.len()!=meaning.parameters.len()||meaning.parameters.len()!=arguments.len() {return Err(self.invalid());}
                             let n=arguments.len();let extent=n.checked_add(1).ok_or_else(||self.limit())?;
                             self.charge(0,extent,u64::try_from(extent).map_err(|_|self.limit())?)?;
                             pending.push(Job::Build(ty,false,n));
@@ -2132,5 +2139,72 @@ mod generic_guard_context_tests {
             }
             assert!(found>0);assert_eq!(machine.charged(),fuel);
         }
+    }
+}
+
+#[cfg(test)]
+mod prototype_conversion_tests {
+    use super::*;
+    use crate::{admission::{Charges,RunError,RunLimits},types::{LengthState,Type as S}};
+    use alloc::{boxed::Box,vec,vec::Vec};
+    fn number(n:u64)->Type {Type::Number(n.into())}
+    fn tables()->ir::Tables {
+        let mut tables=ir::Tables::default();
+        tables.meanings.push(ir::Meaning {resource:false,parameter_kinds:vec![true,false],label:"same display text".into(),namespace:0,parameters:vec![0,1],constructors:Vec::new()});
+        tables.session_meanings.extend([None,None]);tables
+    }
+    fn root(length:Type)->Type {
+        Type::Tuple(vec![
+            Type::Meaning {index:0,arguments:vec![Type::Unit,length]},
+            Type::Packed(vec![Type::Unit,Type::Not(Box::new(Type::Unit))]),
+            Type::All(vec![Type::Unit,Type::Sum(vec![Type::Tuple(vec![]),Type::Tuple(vec![Type::Unit])])]),
+            Type::Function {parameter:Box::new(Type::Unit),result:Box::new(Type::Array {element:Box::new(Type::Unit),length:Box::new(Type::Parameter(0))})},
+        ])
+    }
+    fn solve(limits:RunLimits)->(Result<(),RunError>,Charges) {
+        let meter=Rc::new(RunMeter::new(limits));
+        let result=(|| {
+            let tables=tables();let mut proof=Prototype::new(Rc::clone(&meter))?;
+            let left=proof.convert(&root(Type::Sum(vec![Type::Parameter(0),number(1)])),0,false,false,&tables)?;
+            let mut actual=root(number(3));
+            let Type::Tuple(parts)=&mut actual else {unreachable!()};
+            let Type::Function {result,..}=&mut parts[3] else {unreachable!()};
+            let Type::Array {length,..}=&mut **result else {unreachable!()};**length=number(2);
+            let actual=Forest(vec![actual]);let right=proof.convert(&actual.0[0],1,false,false,&tables)?;
+            assert!(proof.equation(&left.0[0],&right.0[0])?);assert_eq!(proof.settle()?,LengthState::Settled);
+            let var=proof.variables.iter().find(|(scope,formal,id,_,_)|(*scope,*formal,*id)==(0,false,0)).unwrap().4;
+            let mut charge=|nodes,edges,work|meter.reserve(Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+            let solved=proof.subst.apply_using(&S::Var(var),&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|proof.limit())?;
+            assert!(matches!(&solved.0[0],S::Number(n) if n.to_u64()==Some(2)));
+            Ok(())
+        })();
+        (result,meter.charges())
+    }
+    #[test]
+    fn constructors_numeric_roles_and_exact_conversion_limits() {
+        let (result,used)=solve(RunLimits::default());result.unwrap();
+        let exact=RunLimits {nodes:used.nodes,edges:used.edges,work:used.work,..RunLimits::default()};solve(exact).0.unwrap();
+        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+            for zero in [false,true] {
+                let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes=if zero {0}else{used.nodes-1},RunBound::Edges=>limits.edges=if zero {0}else{used.edges-1},RunBound::Work=>limits.work=if zero {0}else{used.work-1},_=>unreachable!()}
+                assert!(matches!(solve(limits).0,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            }
+        }
+    }
+    #[test]
+    fn image_namespaces_kinds_and_numeric_sessions_are_distinct() {
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut proof=Prototype::new(Rc::clone(&meter)).unwrap();let tables=tables();
+        let formal=proof.convert(&Type::Parameter(0),1,true,false,&tables).unwrap();
+        let image=proof.convert(&Type::Parameter(1),1,false,false,&tables).unwrap();
+        assert!(proof.equation(&formal.0[0],&image.0[0]).unwrap());
+        let other_formal=proof.convert(&Type::Parameter(1),1,true,false,&tables).unwrap();assert!(proof.equation(&other_formal.0[0],&S::Unit).unwrap());
+        let function=proof.convert(&Type::Function {parameter:Box::new(Type::Unit),result:Box::new(Type::Unit)},2,false,false,&tables).unwrap();
+        assert!(proof.equation(&image.0[0],&function.0[0]).unwrap(),"formal1 is not image1; projection is one pass");
+        let independent=proof.convert(&Type::Parameter(1),2,false,false,&tables).unwrap();assert!(proof.equation(&independent.0[0],&S::Unit).unwrap());
+        assert!(matches!(proof.convert(&Type::Parameter(1),1,false,true,&tables),Err(RunError::InvalidInputReference {..})),"one scoped binder has one kind");
+        let first=proof.convert(&Type::Session(0),0,false,true,&tables).unwrap();let second=proof.convert(&Type::Session(1),0,false,true,&tables).unwrap();
+        assert!(!proof.equation(&first.0[0],&second.0[0]).unwrap(),"distinct numeric Session atoms cannot cancel");
+        assert!(matches!(proof.convert(&Type::Session(0),0,false,false,&tables),Err(RunError::InvalidInputReference {..})),"Session roles remain consistent across equations");
+        assert!(matches!(proof.convert(&Type::Unit,0,false,true,&tables),Err(RunError::InvalidInputReference {..})),"numeric sums never admit nominal/type terms");
     }
 }

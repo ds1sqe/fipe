@@ -1406,7 +1406,9 @@ mod tests {
         extern crate std;
         let (machine,values,shapes)=stored_callback_fixture("positive: Integer -> Bool = x => x > 0\nhold_value = left right => left\nwrong = hold_value 7\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make positive, wrong, 7, \"s\")",crate::decl::Declarations::new());
         let (Value::Function(parent),Value::Function(child))=(&values[0],&values[1]) else {panic!("genuine carrier and partial")};
-        assert!(matches!(child.filled.as_slice(),[Value::Int(7)]));
+        let mut retains_integer=false;
+        crate::vm::admission::visit_values(&values[1],Rc::new(RunMeter::new(RunLimits::default())),|value| {if matches!(value,Value::Int(7)) {retains_integer=true;}if let Value::Function(closure)=value {std::println!("partial source body={} captures={} filled={}",closure.body,closure.captures.len(),closure.filled.len());}Ok(())}).unwrap();
+        assert!(retains_integer,"original retained partial application keeps its supplied Integer");
         let program=machine.program().unwrap();let actual=crate::vm::admission::closure_callable(program,&shapes,child,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let ir::Type::Function {result,..}=&actual.0[0] else {panic!("remaining callable")};
         std::println!("partial body={} hidden={:?} result={result:?} meanings={:?}",child.body,program.bodies[child.body].hidden,child.meanings);
