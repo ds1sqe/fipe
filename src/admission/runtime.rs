@@ -813,7 +813,7 @@ mod authority_tests {
         assert!(matches!(control.run(&code.0.program), Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()));
         let profile = Rc::new(Profile::new((*code.0.catalog.interface).clone(),
             Vec::<super::super::profile::Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
-        let owner = CheckedMachine::new(profile, None);
+        let mut owner = CheckedMachine::new(profile, None);
         let proof = meter();
         let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
         let program = prepared.program();
@@ -822,24 +822,30 @@ mod authority_tests {
             &code.0.catalog, Rc::clone(&proof)).unwrap();
         let trace = super::super::graph::InputRoots {callables: Vec::new()}
             .calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
-        let (call, declaration) = trace.calls.iter().enumerate().find_map(|(index, call)| {
+        let (call_index, call, declaration) = trace.calls.iter().enumerate().find_map(|(index, call)| {
             if !matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
                 crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default, ..}, ..}) {
                 return None;
             }
-            trace.default_intrinsic(index, &proof).unwrap().map(|declaration| (call, declaration))
+            trace.default_intrinsic(index, &proof).unwrap().map(|declaration| (index, call, declaration))
         }).expect("an actual Derived Default selects the Prelude Vec native row");
         assert!(call.complete);
-        assert!(call.targets.is_empty());
+        assert!(trace.contexts.iter().all(|context| !matches!(context.entered_by,
+            Some(super::super::graph::EnteredBy::Call(index)) if index == call_index)));
         assert!(crate::vm::admission::native_default(program, declaration, Rc::clone(&proof)).unwrap());
         let Bindings {natives, deferred, hosts} = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
         assert!(hosts.is_empty() && deferred.is_empty());
         assert!(natives.contains(&declaration), "selected row is installed rather than only classified");
         drop(deferred);
         drop(trace);
-        assert!(prepared.finish(&natives, meter()).is_ok());
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
+        let ready = prepared.finish(&natives, meter()).unwrap();
+        let (_program, bodies, code) = ready.install(&mut owner.machine);
+        owner.installed = Some(Installed {catalog: Rc::clone(&code.0.catalog), bodies, code});
+        assert!(matches!(crate::vm::admission::run_installed(&mut owner.machine),
+            Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()));
+        assert_eq!(owner.machine.charged(), control.charged());
     }
 
     #[test]
