@@ -587,7 +587,7 @@ impl<'a> InputRoots<'a> {
                     }
                     if matches!(callee, crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}) {
                         if let Some(evidence) = crate::vm::admission::default_leaf_output(program,
-                            shapes, (body, block), &meanings.0, &shape, &prelude, Rc::clone(&meter), prepared)? {
+                            shapes, (body, block), &meanings.0, &shape, &trace.prelude, Rc::clone(&meter), prepared)? {
                             // A selected intrinsic still needs its actual profile/cache
                             // correspondence before this call can become complete.
                             complete &= evidence.intrinsic.is_none();
