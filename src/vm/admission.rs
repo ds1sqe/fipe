@@ -1741,7 +1741,10 @@ pub(crate) fn aggregate_schema<'a>(
         let tables = program.tables.borrow();
         let actual = project_context(&body.locals.get(*local).ok_or_else(invalid)?.ty,
             body, shape, creator_meanings, &tables, &work)?;
-        if !super::resource::equal_current(&actual.0[0], expected, &work)? {return Err(invalid());}
+        if !super::resource::equal_current(&actual.0[0], expected, &work)? {
+            #[cfg(test)] {extern crate std; std::eprintln!("aggregate target mismatch site={site:?} meanings={creator_meanings:?} actual={:?} expected={expected:?}", actual.0);}
+            return Err(invalid());
+        }
         work.nodes(1)?;
         work.edges(operands.len())?;
         let mut types = Forest::default();
@@ -1774,7 +1777,10 @@ pub(crate) fn aggregate_schema<'a>(
                         work.proof(1)?;
                         if super::resource::equal_current(part, &source.0[0], &work)? {found = true; break;}
                     }
-                    if !found {return Err(invalid());}
+                    if !found {
+                        #[cfg(test)] {extern crate std; std::eprintln!("aggregate Pack membership mismatch site={site:?} source={:?} target={:?}", source.0, actual.0);}
+                        return Err(invalid());
+                    }
                 }
                 types.0.append(&mut source.0);
             }

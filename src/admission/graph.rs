@@ -4580,6 +4580,10 @@ mod tests {
             let text = alloc::format!("make: a -> () -> (a | ()) = value => {{ saved: (a | ()) = value\n_ => saved }}\n{tail}");
             let code = Executable::check_source(&text, crate::decl::Declarations::new(), Vec::new(),
                 crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+            let mut control = Machine::new(None);
+            let original = control.run(&code.0.program);
+            assert!(matches!(original, Outcome::Done(Ok(Value::Function(_))) | Outcome::Done(Ok(Value::Tuple(_)))),
+                "original generic factory result applied={applied}: {original:?}");
             let machine = Machine::new(None);
             let setup = Rc::new(RunMeter::new(RunLimits::default()));
             let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true,
@@ -4598,7 +4602,8 @@ mod tests {
                         let key = crate::vm::admission::switch_aggregate_key(program, prepared.shapes(),
                             (context.body, block, statement), &context.meanings.0, Rc::clone(&setup)).unwrap();
                         if applied {
-                            if key == prepared.prelude().integer {observed = true;}
+                            let integer = prepared.prelude().integer.expect("the actual Integer literal has its checked Prelude meaning");
+                            if key == Some(integer) {observed = true;}
                         } else {
                             assert!(key.is_none(), "an unresolved creator tag can still become a nominal source");
                             observed = true;
