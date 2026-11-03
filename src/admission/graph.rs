@@ -1508,8 +1508,19 @@ mod tests {
         crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::clone(&meter),|_,ty| {
             let mut pending=vec![&ty.0[0]];while let Some(ty)=pending.pop() {match ty {ir::Type::Sum(parts)=>{delayed |= parts.len()==2&&parts.iter().all(|part|matches!(part,ir::Type::Parameter(_)));pending.extend(parts);},ir::Type::Function {parameter,result}|ir::Type::Array {element:parameter,length:result}=>pending.extend([&**parameter,&**result]),ir::Type::Tuple(parts)=>pending.extend(parts),_=>()}}Ok(())
         }).unwrap();assert!(delayed,"the actual retained projection still has an unresolved n + m relation");
-        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let opaque=ir::Type::Parameter(usize::MAX);let mut roots=InputRoots::collect(&values[0],&opaque,&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();
-        roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let opaque=ir::Type::Parameter(usize::MAX);let mut roots=InputRoots::collect(&values[0],&opaque,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);let fuel=machine.charged();
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();let used=meter.charges();
+        let snapshot=(parent.meanings.clone(),child.meanings.clone(),parent.captures.as_ptr(),child.filled.as_ptr(),Rc::strong_count(parent),Rc::strong_count(child));
+        let exact=RunLimits {nodes:used.nodes,edges:used.edges,work:used.work,..RunLimits::default()};
+        for bound in [None,Some(RunBound::Nodes),Some(RunBound::Edges),Some(RunBound::Work)] {
+            for zero in [false,true] {
+                if bound.is_none()&&zero {continue;}
+                let mut limits=exact;match bound {Some(RunBound::Nodes)=>limits.nodes=if zero {0}else{used.nodes-1},Some(RunBound::Edges)=>limits.edges=if zero {0}else{used.edges-1},Some(RunBound::Work)=>limits.work=if zero {0}else{used.work-1},_=>()}
+                let mut trial=InputRoots::collect(&values[0],&opaque,&program.tables.borrow(),&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let outcome=trial.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(limits)));
+                if let Some(bound)=bound {assert!(matches!(outcome,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));}else{outcome.unwrap();}
+                assert_eq!(machine.charged(),fuel);assert_eq!((parent.meanings.clone(),child.meanings.clone(),parent.captures.as_ptr(),child.filled.as_ptr(),Rc::strong_count(parent),Rc::strong_count(child)),snapshot,"proof refusal preserves original closure witnesses, buffers and Rc owners");
+            }
+        }
     }
 
     #[test]
