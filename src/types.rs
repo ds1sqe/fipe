@@ -958,6 +958,100 @@ impl Subst {
         }
     }
 
+    fn copied_using(&self,work:&mut TypeWork<'_>)->Result<Self,TypeLimit> {
+        work.extent(3,self.bindings.len(),self.bindings.len())?;
+        let mut copied=Self::default();
+        for binding in &self.bindings {
+            let value=if let Some(ty)=binding {copy_type(ty,None,false,work)?.0.pop()}else{None};
+            copied.bindings.push(value);
+        }
+        work.extent(1,self.lengths.0.len(),self.lengths.0.len())?;
+        for (left,right) in &self.lengths.0 {
+            let mut left=copy_type(left,None,false,work)?;let mut right=copy_type(right,None,false,work)?;
+            copied.lengths.0.push((left.0.pop().expect("left equation"),right.0.pop().expect("right equation")));
+        }
+        Ok(copied)
+    }
+
+    fn numeric_atoms(mut pending:SourceTypes,atoms:&mut Vec<String>,work:&mut TypeWork<'_>)->Result<(),TypeLimit> {
+        while let Some(term)=pending.0.last() {
+            work.reserve(0,0,1)?;
+            match term {
+                Type::Sum(parts)=>work.extent(0,parts.len(),parts.len())?,
+                Type::Rigid(name)=>{for prior in atoms.iter() {work.extent(0,0,name.len().checked_add(prior.len()).ok_or(TypeLimit)?)?;}work.reserve(0,1,1)?;},
+                Type::Var(_)|Type::Number(_)=>(),_=>return Err(TypeLimit),
+            }
+            match pending.0.pop().expect("numeric term") {Type::Sum(parts)=>pending.0.extend(parts),Type::Rigid(name)=>if !atoms.contains(&name) {atoms.push(name)},_=>()}
+        }
+        Ok(())
+    }
+
+    /// Existential consistency of numeric constraints, separate from inference.
+    /// Trial substitutions never escape; check must validate physical obligations.
+    pub(crate) fn consistent_using(
+        &self,numeric:&[Var],rigids:&[&str],work:&mut TypeWork<'_>,
+        mut check:impl FnMut(&Self,&mut TypeWork<'_>)->Result<bool,TypeLimit>,
+    )->Result<LengthState,TypeLimit> {
+        let mut base=self.copied_using(work)?;
+        let state=base.settle_using(work)?;
+        if state==LengthState::Inconsistent {return Ok(state);}
+        if state==LengthState::Settled&&check(&base,work)? {return Ok(state);}
+        work.reserve(2,0,0)?;
+        let mut variables=Vec::new();let mut atoms:Vec<String>=Vec::new();
+        for atom in rigids {
+            work.reserve(0,0,1)?;
+            for prior in &atoms {work.extent(0,0,atom.len().checked_add(prior.len()).ok_or(TypeLimit)?)?;}
+            if !atoms.iter().any(|prior|prior.as_str()==*atom) {let extent=atom.len().checked_add(1).ok_or(TypeLimit)?;work.extent(1,extent,extent)?;atoms.push(String::from(*atom));}
+        }
+        for var in numeric {
+            work.extent(0,0,variables.len().checked_add(1).ok_or(TypeLimit)?)?;
+            if var.0 as usize>=base.bindings.len() {return Err(TypeLimit);}
+            let applied=base.apply_using(&Type::Var(*var),work)?;
+            if let [Type::Var(var)]=applied.0.as_slice() {if !variables.contains(var) {work.reserve(0,1,1)?;variables.push(*var);}}
+            Self::numeric_atoms(applied,&mut atoms,work)?;
+        }
+        for (left,right) in &base.lengths.0 {for root in [left,right] {Self::numeric_atoms(base.apply_using(root,work)?,&mut atoms,work)?;}}
+        if variables.is_empty() {return Ok(if state==LengthState::Settled&&atoms.is_empty() {LengthState::Inconsistent}else{LengthState::Ambiguous});}
+        let stride=atoms.len().checked_add(2).ok_or(TypeLimit)?;
+        let width=variables.len().checked_mul(stride).ok_or(TypeLimit)?;
+        work.extent(1,width,width)?;let mut digits=alloc::vec![0usize;width];let mut shell=0usize;
+        loop {
+            work.extent(0,0,width)?;
+            let mut canonical=true;let mut assigned=false;let mut on_shell=shell==0;
+            for row in digits.chunks_exact(stride) {
+                if row[0]==0 {if row[1..].iter().any(|digit|*digit!=0) {canonical=false;break;}}
+                else {assigned=true;on_shell|=row[1..].contains(&shell);}
+            }
+            if canonical&&assigned&&on_shell {
+                let mut trial=base.copied_using(work)?;let mut valid=true;
+                for (var,row) in variables.iter().zip(digits.chunks_exact(stride)) {
+                    work.reserve(0,0,1)?;if row[0]==0 {continue;}
+                    work.reserve(1,0,0)?;let mut terms=SourceTypes::default();
+                    if row[1]!=0 {work.reserve(1,1,1)?;terms.0.push(Type::Number(u64::try_from(row[1]).map_err(|_|TypeLimit)?.into()));}
+                    for (atom,count) in atoms.iter().zip(&row[2..]) {
+                        work.reserve(0,0,1)?;
+                        for _ in 0..*count {let extent=atom.len().checked_add(1).ok_or(TypeLimit)?;work.extent(1,extent,extent)?;terms.0.push(Type::Rigid(atom.clone()));}
+                    }
+                    let candidate=normalize_sum(terms,work)?;
+                    if !trial.unify_using(&Type::Var(*var),&candidate.0[0],work)? {valid=false;break;}
+                }
+                if valid&&trial.settle_using(work)?==LengthState::Settled&&check(&trial,work)? {return Ok(LengthState::Settled);}
+            }
+            // Each shell visits every partial assignment with coefficients at
+            // most shell, then advances; no variable or rigid sum is starved.
+            // Width>=2 and >=2(s+1) states per shell cost >=2(S+1)(S+2)
+            // total work: finite u64 quotas exhaust before usize shell overflow
+            // on supported 32/64-bit targets. Magnitudes themselves stay unbounded.
+            let mut carry=true;
+            for (index,digit) in digits.iter_mut().enumerate() {
+                work.reserve(0,0,1)?;
+                let maximum=if index%stride==0 {1}else{shell};
+                if *digit<maximum {*digit+=1;carry=false;break;}*digit=0;
+            }
+            if carry {shell=shell.checked_add(1).ok_or(TypeLimit)?;}
+        }
+    }
+
     /// Byte literal defaulting retains its nested U8 place shape.
     /// Ordinary variable binding still erases limits.
     pub(crate) fn default_bytes(&mut self, var: Var, ty: Type) {
@@ -1450,4 +1544,65 @@ mod source_operation_tests {
         }).unwrap().join().unwrap();
     }
 
+}
+
+#[cfg(test)]
+mod consistency_query_tests {
+    use super::*;
+    use alloc::{vec,vec::Vec};
+    #[derive(Clone,Copy,Debug,Default)]
+    struct Cost {nodes:usize,edges:usize,work:u64}
+    fn number(n:u64)->Type {Type::Number(n.into())}
+    fn sum(a:&Type,b:&Type)->Type {Type::sum(vec![a.clone(),b.clone()])}
+    fn query(kind:usize,limit:Cost)->(Result<LengthState,TypeLimit>,Cost,bool) {
+        let mut subst=Subst::default();let n=subst.fresh();let m=subst.fresh();let k=subst.fresh();let vars=[n,m,k];let [a,b,c]=vars.map(Type::Var);
+        let rigid=|name:&str|Type::Rigid(name.into());
+        match kind {
+            0=>for (left,right) in [(sum(&a,&b),number(5)),(sum(&a,&c),number(6)),(sum(&b,&c),number(7))] {subst.unify(&left,&right).unwrap();},
+            1=>{subst.unify(&sum(&a,&b),&number(5)).unwrap();subst.unify(&sum(&a,&b),&number(6)).unwrap();},
+            2=>subst.unify(&sum(&a,&a),&number(1)).unwrap(),
+            3=>{subst.unify(&sum(&a,&b),&number(0)).unwrap();subst.unify(&a,&number(1)).unwrap();},
+            4=>subst.unify(&sum(&a,&b),&rigid("R")).unwrap(),
+            5=>for (left,right) in [(sum(&a,&b),sum(&rigid("R"),&rigid("S"))),(sum(&a,&c),sum(&rigid("R"),&rigid("T"))),(sum(&b,&c),sum(&rigid("S"),&rigid("T")))] {subst.unify(&left,&right).unwrap();},
+            6=>(),
+            7=>subst.unify(&sum(&a,&b),&number(5)).unwrap(),
+            8=>{let big=Type::Number(crate::token::Magnitude::parse(&"9".repeat(1000),10).unwrap());subst.unify(&sum(&a,&b),&big).unwrap();},
+            _=>unreachable!(),
+        }
+        let before=subst.clone();let mut cost=Cost::default();let mut rejected_zero=false;
+        let mut charge=|nodes,edges,work| {let next=Cost {nodes:cost.nodes.checked_add(nodes).ok_or(())?,edges:cost.edges.checked_add(edges).ok_or(())?,work:cost.work.checked_add(work).ok_or(())?};if next.nodes>limit.nodes||next.edges>limit.edges||next.work>limit.work {return Err(());}cost=next;Ok(())};
+        let result=subst.consistent_using(&vars,if kind==6 {&["R",""][..]}else{&[]},&mut TypeWork::bounded(&mut charge),|trial,work| {
+            if kind==6||kind==7 {
+                let actual=trial.apply_using(&a,work)?;
+                if kind==6 {return equal_types(&actual.0[0],&rigid("R"),work);}
+                if matches!(&actual.0[0],Type::Number(n) if n.is_zero()) {rejected_zero=true;}
+                return Ok(matches!(&actual.0[0],Type::Number(n) if n.to_u64()==Some(2)));
+            }
+            if kind==0 {for (var,value) in vars.iter().zip([2,3,4]) {let actual=trial.apply_using(&Type::Var(*var),work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.to_u64()==Some(value)));}}
+            if kind==5 {for (var,expected) in vars.iter().zip(["R","S","T"]) {let actual=trial.apply_using(&Type::Var(*var),work)?;assert!(matches!(&actual.0[0],Type::Rigid(name) if name==expected));}}
+            if kind==8 {let actual=trial.apply_using(&b,work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.bit_length()>3000));}
+            Ok(true)
+        });
+        assert_eq!(subst,before,"query trials never publish bindings or consume delayed equations");(result,cost,rejected_zero)
+    }
+    fn generous()->Cost {Cost {nodes:2_000_000,edges:8_000_000,work:100_000_000}}
+    #[test]
+    fn coupled_queries_rigid_residuals_and_failed_physical_trials_are_bounded() {
+        for kind in [0,4,5,6,7,8] {let (result,used,rejected)=query(kind,generous());assert_eq!(result.unwrap(),LengthState::Settled,"kind{kind}");if kind==7 {assert!(rejected,"physical rejection of n0 continues until n2/m3");}
+            assert_eq!(query(kind,used).0.unwrap(),LengthState::Settled);
+            for bound in 0..3 {for zero in [false,true] {let mut limit=used;match bound {0=>limit.nodes=if zero {0}else{used.nodes-1},1=>limit.edges=if zero {0}else{used.edges-1},_=>limit.work=if zero {0}else{used.work-1}}assert!(query(kind,limit).0.is_err(),"kind{kind} bound{bound}");}}
+        }
+        assert_eq!(query(3,generous()).0.unwrap(),LengthState::Inconsistent);
+        for kind in [1,2] {assert!(query(kind,Cost {work:20_000,..generous()}).0.is_err(),"a failed candidate is not an inconsistency certificate or success");}
+    }
+    #[test]
+    fn deep_trial_copy_and_failure_cleanup_keep_the_original_owner_iterative() {
+        extern crate std;
+        std::thread::Builder::new().stack_size(64*1024).spawn(|| {
+            let mut owned=SourceTypes(vec![Type::Unit]);for _ in 0..20_000 {let parts=core::mem::take(&mut owned.0);owned.0.push(Type::Tuple(parts));}
+            let mut subst=Subst::from_bindings(vec![Some(owned.0.pop().unwrap())]);let n=subst.fresh();let m=subst.fresh();subst.unify(&sum(&Type::Var(n),&Type::Var(m)),&number(5)).unwrap();let original=subst.get(Var(0)).unwrap() as *const Type;
+            let mut left=30_000usize;let mut charge=|nodes:usize,_:usize,_:u64| {left=left.checked_sub(nodes).ok_or(())?;Ok(())};assert!(subst.consistent_using(&[n,m],&[],&mut TypeWork::bounded(&mut charge),|_,_|Ok(true)).is_err());assert_eq!(subst.get(Var(0)).unwrap() as *const Type,original);
+            let mut left=5_000_000u64;let mut charge=|_:usize,_:usize,work:u64| {left=left.checked_sub(work).ok_or(())?;Ok(())};assert_eq!(subst.consistent_using(&[n,m],&[],&mut TypeWork::bounded(&mut charge),|_,_|Ok(true)).unwrap(),LengthState::Settled);assert_eq!(subst.get(Var(0)).unwrap() as *const Type,original);drop(subst);
+        }).unwrap().join().unwrap();
+    }
 }
