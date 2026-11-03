@@ -1638,6 +1638,120 @@ pub(crate) fn preflight_value(
     )
 }
 
+fn record_parts(value: &crate::mir::Rvalue) -> Option<(usize, usize, &[crate::mir::Operand])> {
+    match value {
+        crate::mir::Rvalue::Construct {meaning, constructor, fields} => Some((*meaning, *constructor, fields)),
+        crate::mir::Rvalue::Wrap {meaning, constructor, value} => Some((*meaning, *constructor, core::slice::from_ref(value))),
+        _ => None,
+    }
+}
+
+pub(crate) fn repeat_length(length: &crate::mir::Length, meanings: &[Type], meter: &RunMeter)
+    -> Result<Option<u64>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    meter.work(1)?;
+    match length {
+        crate::mir::Length::Fixed(length) => Ok(Some(*length)),
+        crate::mir::Length::Hidden(index) => match meanings.get(*index) {
+            Some(Type::Number(number)) => {
+                meter.work(u64::try_from(number.bit_length().div_ceil(64)).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                let length = number.to_u64().filter(|length| usize::try_from(*length).is_ok())
+                    .ok_or(RunError::InvalidInputReference {at: Locator::default()})?;
+                Ok(Some(length))
+            }
+            Some(Type::Parameter(_) | Type::Session(_) | Type::Sum(_)) => Ok(None),
+            _ => Err(RunError::InvalidInputReference {at: Locator::default()}),
+        },
+    }
+}
+
+pub(crate) fn aggregate_operands<'a>(value: &'a crate::mir::Rvalue, meanings: &[Type], meter: &RunMeter)
+    -> Result<(&'a [crate::mir::Operand], bool), crate::admission::RunError> {
+    meter.work(1)?;
+    Ok(match value {
+        crate::mir::Rvalue::Construct {fields, ..} | crate::mir::Rvalue::Tuple(fields)
+            | crate::mir::Rvalue::Array(fields) => (fields, true),
+        crate::mir::Rvalue::Wrap {value, ..} | crate::mir::Rvalue::Pack {value, ..} => (core::slice::from_ref(value), true),
+        crate::mir::Rvalue::Repeat {value, length} => match repeat_length(length, meanings, meter)? {
+            Some(0) => (&[], true),
+            Some(_) => (core::slice::from_ref(value), true),
+            None => (core::slice::from_ref(value), false),
+        },
+        _ => return Err(crate::admission::RunError::InvalidReference {at: crate::admission::Locator::default()}),
+    })
+}
+
+pub(crate) fn aggregate_schema<'a>(
+    program: &'a crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize, usize),
+    creator_meanings: &[Type],
+    expected: &Type,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+) -> Result<(Forest, &'a [crate::mir::Operand], bool), crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    let invalid = || crate::value::Reason::Host("invalid aggregate source schema".into());
+    let body = program.bodies.get(site.0).ok_or(RunError::InvalidReference {at})?;
+    let shape = shapes.get(site.0).and_then(Option::as_ref).ok_or(RunError::InvalidReference {at})?;
+    let Some(crate::mir::Statement::Assign(local, value)) = body.blocks.get(site.1)
+        .and_then(|block| block.statements.get(site.2)) else {return Err(RunError::InvalidReference {at});};
+    let (operands, ready) = aggregate_operands(value, creator_meanings, &meter)?;
+    if record_parts(value).is_some() {
+        return constructed_fields(program, shapes, site, creator_meanings, expected, meter)
+            .map(|fields| (fields, operands, ready));
+    }
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let tables = program.tables.borrow();
+        let actual = project_context(&body.locals.get(*local).ok_or_else(invalid)?.ty,
+            body, shape, creator_meanings, &tables, &work)?;
+        if !super::resource::equal_current(&actual.0[0], expected, &work)? {return Err(invalid());}
+        work.nodes(1)?;
+        work.edges(operands.len())?;
+        let mut types = Forest::default();
+        match value {
+            crate::mir::Rvalue::Tuple(parts) => {
+                let Type::Tuple(fields) = &actual.0[0] else {return Err(invalid());};
+                if fields.len() != parts.len() {return Err(invalid());}
+                for field in fields {
+                    let mut ty = super::resource::materialize(field, &[], &[], &tables, &work, &mut Ok)?;
+                    types.0.append(&mut ty.0);
+                }
+            }
+            crate::mir::Rvalue::Array(_) | crate::mir::Rvalue::Repeat {..} => {
+                let element = match &actual.0[0] {
+                    Type::Array {element, ..} => &**element,
+                    Type::Meaning {index, arguments} if [prelude.vec, prelude.deque].contains(&Some(*index))
+                        && arguments.len() == 1 => &arguments[0],
+                    _ => return Err(invalid()),
+                };
+                for _ in operands {
+                    let mut ty = super::resource::materialize(element, &[], &[], &tables, &work, &mut Ok)?;
+                    types.0.append(&mut ty.0);
+                }
+            }
+            crate::mir::Rvalue::Pack {tag, ..} => {
+                let mut source = project_context(tag, body, shape, creator_meanings, &tables, &work)?;
+                if let Type::Packed(parts) = &actual.0[0] {
+                    let mut found = false;
+                    for part in parts {
+                        work.proof(1)?;
+                        if super::resource::equal_current(part, &source.0[0], &work)? {found = true; break;}
+                    }
+                    if !found {return Err(invalid());}
+                }
+                types.0.append(&mut source.0);
+            }
+            _ => return Err(invalid()),
+        }
+        Ok::<_, crate::value::Reason>(types)
+    })();
+    result.map(|types| (types, operands, ready)).map_err(|_| meter.exhausted()
+        .map_or(RunError::InvalidInputReference {at}, Into::into))
+}
+
 pub(crate) fn constructed_fields(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -1655,18 +1769,18 @@ pub(crate) fn constructed_fields(
         work.proof(1)?;
         let body = program.bodies.get(site.0).ok_or_else(invalid)?;
         let shape = shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
-        let Some(crate::mir::Statement::Assign(local, crate::mir::Rvalue::Construct {
-            meaning, constructor, fields})) = body.blocks.get(site.1)
-                .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
+        let Some(crate::mir::Statement::Assign(local, value)) = body.blocks.get(site.1)
+            .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
+        let (meaning, constructor, fields) = record_parts(value).ok_or_else(invalid)?;
         let tables = program.tables.borrow();
         let actual = project_context(&body.locals.get(*local).ok_or_else(invalid)?.ty,
             body, shape, creator_meanings, &tables, &work)?;
         let Type::Meaning {index, arguments} = &actual.0[0] else {return Err(invalid());};
-        if index != meaning || !super::resource::equal_current(&actual.0[0], expected, &work)? {
+        if *index != meaning || !super::resource::equal_current(&actual.0[0], expected, &work)? {
             return Err(invalid());
         }
         let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
-        let variant = meaning.constructors.get(*constructor).ok_or_else(invalid)?;
+        let variant = meaning.constructors.get(constructor).ok_or_else(invalid)?;
         if meaning.resource || variant.fields.len() != fields.len() {return Err(invalid());}
         work.edges(fields.len())?;
         let mut result = Forest::default();
@@ -1712,28 +1826,17 @@ pub(crate) fn constructed_receiver(
         if shape.source_node != creator.node {
             return Err(invalid());
         }
-        let Some(crate::mir::Statement::Assign(
-            local,
-            crate::mir::Rvalue::Construct {
-                meaning,
-                constructor,
-                fields,
-            },
-        )) = creator
-            .blocks
-            .get(site.1)
-            .and_then(|block| block.statements.get(site.2))
-        else {
-            return Err(invalid());
-        };
+        let Some(crate::mir::Statement::Assign(local, value)) = creator.blocks.get(site.1)
+            .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
+        let (meaning, constructor, fields) = record_parts(value).ok_or_else(invalid)?;
         let tables = program.tables.borrow();
-        let declared = tables.meanings.get(*meaning).ok_or_else(invalid)?;
+        let declared = tables.meanings.get(meaning).ok_or_else(invalid)?;
         if declared.resource {
             return Ok(false);
         }
         let variant = declared
             .constructors
-            .get(*constructor)
+            .get(constructor)
             .ok_or_else(invalid)?;
         if variant.fields.len() != fields.len() {
             return Err(invalid());
@@ -1747,7 +1850,7 @@ pub(crate) fn constructed_receiver(
             &tables,
             &work,
         )?;
-        if !matches!(&actual.0[0],Type::Meaning {index,..} if *index==*meaning)
+        if !matches!(&actual.0[0],Type::Meaning {index,..} if *index==meaning)
         {
             return Err(invalid());
         }

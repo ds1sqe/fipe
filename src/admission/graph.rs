@@ -798,6 +798,22 @@ impl<'a> InputRoots<'a> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AggregateKind {Record, Tuple, Array, Repeat, Pack}
+impl AggregateKind {
+    fn of(value: &crate::mir::Rvalue) -> Option<Self> {
+        use crate::mir::Rvalue;
+        match value {
+            Rvalue::Construct {..} | Rvalue::Wrap {..} => Some(Self::Record),
+            Rvalue::Tuple(_) => Some(Self::Tuple),
+            Rvalue::Array(_) => Some(Self::Array),
+            Rvalue::Repeat {..} => Some(Self::Repeat),
+            Rvalue::Pack {..} => Some(Self::Pack),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ValueSource<'a> {
     Value(&'a Value),
@@ -814,7 +830,8 @@ enum ValueSource<'a> {
         row: usize,
         body: usize,
     },
-    Construct {
+    Aggregate {
+        kind: AggregateKind,
         context: usize,
         block: usize,
         statement: usize,
@@ -856,19 +873,9 @@ impl PartialEq for ValueSource<'_> {
                     block: y,
                     statement: z,
                 },
-            )
-            | (
-                Self::Construct {
-                    context: a,
-                    block: b,
-                    statement: c,
-                },
-                Self::Construct {
-                    context: x,
-                    block: y,
-                    statement: z,
-                },
             ) => (a, b, c) == (x, y, z),
+            (Self::Aggregate {kind: a, context: b, block: c, statement: d},
+                Self::Aggregate {kind: w, context: x, block: y, statement: z}) => (a, b, c, d) == (w, x, y, z),
             _ => false,
         }
     }
@@ -1860,7 +1867,7 @@ impl<'a> Trace<'a> {
             meter.work(1)?;
             let value = match source {
                 ValueSource::Value(value) => Some(value),
-                ValueSource::Construct { .. } => None,
+                ValueSource::Aggregate { kind: AggregateKind::Record, .. } => None,
                 _ => {
                     missing = true;
                     complete = false;
@@ -1882,7 +1889,7 @@ impl<'a> Trace<'a> {
                 complete = false;
                 continue;
             };
-            if let ValueSource::Construct {
+            if let ValueSource::Aggregate { kind: AggregateKind::Record,
                 context,
                 block,
                 statement,
@@ -2398,11 +2405,11 @@ impl<'a> Trace<'a> {
             if !paired
                 && !sources.is_empty()
                 && sources.iter().all(|source| {
-                    matches!(source, ValueSource::Construct { .. })
+                    matches!(source, ValueSource::Aggregate { kind: AggregateKind::Record, .. })
                 })
             {
                 for source in sources {
-                    let ValueSource::Construct {
+                    let ValueSource::Aggregate { kind: AggregateKind::Record,
                         context,
                         block,
                         statement,
@@ -2675,16 +2682,27 @@ impl<'a> Trace<'a> {
                             let meanings = Rc::clone(&view.meanings);
                             let view = self.insert_view(view, meter)?;
                             self.insert(body, meanings, Some(ValueSource::View(view)), arguments, meter)?;
-                        } else if let ValueSource::Construct {context: creator, block, statement} = source {
-                            if !matches!(expected, ir::Type::Meaning {..}) {continue;}
-                            let creator = self.contexts.get(creator).ok_or(RunError::InvalidReference {at: Locator::default()})?;
-                            let mut fields = crate::vm::admission::constructed_fields(program, self.shapes,
-                                (creator.body, block, statement), &creator.meanings.0, expected, Rc::clone(meter))?;
+                        } else if let ValueSource::Aggregate {kind, context: creator, block, statement} = source {
+                            let parent = self.contexts.get(creator).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            let value = program.bodies.get(parent.body).and_then(|body| body.blocks.get(block))
+                                .and_then(|block| block.statements.get(statement));
+                            if !matches!(value, Some(crate::mir::Statement::Assign(_, value)) if AggregateKind::of(value) == Some(kind)) {
+                                return Err(RunError::InvalidReference {at: Locator::default()});
+                            }
+                            let (mut fields, operands, _ready) = crate::vm::admission::aggregate_schema(program, self.shapes,
+                                (parent.body, block, statement), &parent.meanings.0, expected, &self.prelude, Rc::clone(meter))?;
+                            if fields.0.len() != operands.len() {return Err(RunError::InvalidReference {at: Locator::default()});}
                             for field in (0..fields.0.len()).rev() {
-                                meter.nodes(2)?;
-                                meter.edges(3)?;
-                                let ty = Forest(alloc::vec![fields.0.pop().expect("actual constructor field")]);
-                                pending.push((ty, alloc::vec![field], Some(source)));
+                                meter.nodes(1)?;
+                                meter.edges(1)?;
+                                let ty = Forest(alloc::vec![fields.0.pop().expect("actual aggregate member")]);
+                                let (members, _complete) = self.sources(program, references, OperandUse {
+                                    context: creator, block, before: statement, operand: operands[field], fields: Vec::new()}, meter)?;
+                                for member in members {
+                                    meter.nodes(1)?;
+                                    meter.edges(1)?;
+                                    pending.push((crate::vm::admission::copy_type(&ty.0[0], Rc::clone(meter))?, Vec::new(), Some(member)));
+                                }
                             }
                         } else if let ValueSource::Value(value) = source {
                             let mut roots = InputRoots::collect(value, expected, &program.tables.borrow(),
@@ -3170,36 +3188,19 @@ impl<'a> Trace<'a> {
                     }
                     meter.nodes(1)?;
                     let mut queries = Vec::new();
-                    if let ValueSource::Construct {
-                        context,
-                        block,
-                        statement,
-                    } = source
-                    {
-                        let parent =
-                            self.contexts.get(context).ok_or_else(invalid)?;
-                        let Some(Statement::Assign(
-                            _,
-                            Rvalue::Construct { fields, .. },
-                        )) = program
-                            .bodies
-                            .get(parent.body)
-                            .and_then(|body| body.blocks.get(block))
-                            .and_then(|block| block.statements.get(statement))
-                        else {
-                            return Err(invalid());
-                        };
+                    if let ValueSource::Aggregate {kind, context, block, statement} = source {
+                        let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                        let Some(Statement::Assign(_, value)) = program.bodies.get(parent.body)
+                            .and_then(|body| body.blocks.get(block)).and_then(|block| block.statements.get(statement))
+                            else {return Err(invalid());};
+                        if AggregateKind::of(value) != Some(kind) {return Err(invalid());}
+                        let (fields, ready) = crate::vm::admission::aggregate_operands(value, &parent.meanings.0, meter)?;
+                        results[owner].complete &= ready;
                         meter.nodes(fields.len())?;
                         meter.edges(fields.len())?;
                         for operand in fields {
                             meter.work(1)?;
-                            queries.push(OperandUse {
-                                context,
-                                block,
-                                before: statement,
-                                operand: *operand,
-                                fields: Vec::new(),
-                            });
+                            queries.push(OperandUse {context, block, before: statement, operand: *operand, fields: Vec::new()});
                         }
                     } else {
                         let Some(view) = self.view_state(
@@ -3397,7 +3398,7 @@ impl<'a> Trace<'a> {
                     fields,
                     goal,
                 } => {
-                    if let ValueSource::Construct {
+                    if let ValueSource::Aggregate { kind,
                         context,
                         block,
                         statement,
@@ -3410,7 +3411,7 @@ impl<'a> Trace<'a> {
                                 .ok_or_else(invalid)?;
                             let Some(Statement::Assign(
                                 local,
-                                Rvalue::Construct { .. },
+                                value,
                             )) = program
                                 .bodies
                                 .get(parent.body)
@@ -3421,6 +3422,7 @@ impl<'a> Trace<'a> {
                             else {
                                 return Err(invalid());
                             };
+                            if AggregateKind::of(value) != Some(kind) {return Err(invalid());}
                             SourceWork::read(
                                 &mut pending,
                                 context,
@@ -3911,12 +3913,11 @@ impl<'a> Trace<'a> {
                                             meter,
                                         )?;
                                     }
-                                    Rvalue::Construct { .. }
-                                        if item.fields.is_empty() =>
+                                    value if item.fields.is_empty() && AggregateKind::of(value).is_some() =>
                                     {
                                         SourceWork::emit(
                                             &mut pending,
-                                            ValueSource::Construct {
+                                            ValueSource::Aggregate { kind: AggregateKind::of(value).expect("matched actual aggregate"),
                                                 context: item.context,
                                                 block: item.block,
                                                 statement: index,
@@ -3952,32 +3953,21 @@ impl<'a> Trace<'a> {
                                             results[goal].complete = false;
                                         }
                                     }
-                                    Rvalue::Repeat {
-                                        value,
-                                        length:
-                                            crate::mir::Length::Fixed(length),
-                                    } => {
+                                    Rvalue::Repeat {value, length} => {
                                         if let Some(field) = item.fields.pop() {
-                                            if u64::try_from(field)
-                                                .map_err(|_| invalid())?
-                                                < *length
-                                            {
-                                                SourceWork::read(
-                                                    &mut pending,
-                                                    item.context,
-                                                    item.block,
-                                                    index,
-                                                    *value,
-                                                    &item.fields,
-                                                    goal,
-                                                    meter,
-                                                )?;
-                                            } else {
-                                                results[goal].complete = false;
-                                            }
-                                        } else {
-                                            results[goal].complete = false;
-                                        }
+                                            let length = crate::vm::admission::repeat_length(length, &context.meanings.0, meter)?;
+                                            if length.is_none() {results[goal].complete = false;}
+                                            if length.is_none_or(|length| u64::try_from(field).is_ok_and(|field| field < length)) {
+                                                SourceWork::read(&mut pending, item.context, item.block, index,
+                                                    *value, &item.fields, goal, meter)?;
+                                            } else {results[goal].complete = false;}
+                                        } else {results[goal].complete = false;}
+                                    }
+                                    Rvalue::Wrap {value, ..} => {
+                                        if item.fields.pop() == Some(0) {
+                                            SourceWork::read(&mut pending, item.context, item.block, index,
+                                                *value, &item.fields, goal, meter)?;
+                                        } else {results[goal].complete = false;}
                                     }
                                     Rvalue::Pack { value, .. } => {
                                         if item.fields.pop().is_some() {
@@ -7346,7 +7336,7 @@ mod tests {
             .unwrap();
         let ready = trace
             .preflight_source(
-                ValueSource::Construct {
+                ValueSource::Aggregate { kind: AggregateKind::Record,
                     context,
                     block,
                     statement,
@@ -7439,8 +7429,8 @@ mod tests {
                 )
                 .unwrap();
             assert!(found.is_empty()&&!complete,"shared projection owner cannot certify a missing field source as complete-empty");
-            assert!(!missing_trace.preflight_source(ValueSource::Construct {context,block,statement},&missing,&missing_references,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap(),"impossible projected field has no source, not a primitive empty proof");
-            assert!(trace.calls.iter().any(|call|call.targets.iter().any(|target|trace.contexts[*target].arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Construct {..})))))));
+            assert!(!missing_trace.preflight_source(ValueSource::Aggregate { kind: AggregateKind::Record,context,block,statement},&missing,&missing_references,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap(),"impossible projected field has no source, not a primitive empty proof");
+            assert!(trace.calls.iter().any(|call|call.targets.iter().any(|target|trace.contexts[*target].arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Aggregate { kind: AggregateKind::Record,..})))))));
         }
         check_graph_quotas(
             &roots,
@@ -7473,7 +7463,7 @@ mod tests {
                 .unwrap();
             assert!(!trace
                 .preflight_source(
-                    ValueSource::Construct {
+                    ValueSource::Aggregate { kind: AggregateKind::Record,
                         context,
                         block,
                         statement
@@ -7491,7 +7481,7 @@ mod tests {
             assert!(
                 trace
                     .preflight_source(
-                        ValueSource::Construct {
+                        ValueSource::Aggregate { kind: AggregateKind::Record,
                             context,
                             block,
                             statement
@@ -8348,7 +8338,7 @@ mod tests {
         assert_eq!(constructors.len(), depth + 1);
         let (block, statement) = *constructors.last().unwrap();
         std::eprintln!("SOURCE_CHAIN graph ready depth={depth}");
-        let source = ValueSource::Construct {
+        let source = ValueSource::Aggregate { kind: AggregateKind::Record,
             context,
             block,
             statement,
@@ -9614,7 +9604,7 @@ mod tests {
         let trace = roots
             .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
             .unwrap();
-        assert!(trace.contexts.iter().any(|context|context.arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Construct {..}))&&sources.iter().any(|source|matches!(source,ValueSource::Value(Value::Record(_))))))),"canonical container sources retain both the original borrowed value and created branch");
+        assert!(trace.contexts.iter().any(|context|context.arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Aggregate { kind: AggregateKind::Record,..}))&&sources.iter().any(|source|matches!(source,ValueSource::Value(Value::Record(_))))))),"canonical container sources retain both the original borrowed value and created branch");
         let labels = trace
             .calls
             .iter()
