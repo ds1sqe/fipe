@@ -1284,7 +1284,7 @@ mod tests {
         let expected=ir::Type::Function {parameter:Box::new(scalar()),result:Box::new(scalar())};
         let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
         if let Err(error)=roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))) {
-            let detail=roots.callables.iter().map(|root| {let Value::Function(closure)=root.value else {unreachable!()};let shape=shapes[closure.body].as_ref().unwrap();(closure.body,closure.filled.len(),closure.captures.len(),&closure.meanings,&root.expected,shape.parameters.as_slice(),&shape.callable,&shape.captures)}).collect::<Vec<_>>();
+            let detail=roots.callables.iter().map(|root| {let Value::Function(closure)=root.value else {unreachable!()};let shape=shapes[closure.body].as_ref().unwrap();(closure.body,closure.filled.len(),closure.captures.len(),&closure.meanings,root.expected.as_ref().map(|types|&types.0),shape.parameters.as_slice(),&shape.callable.0,&shape.captures.0)}).collect::<Vec<_>>();
             panic!("{error:?}; original small fixture contexts={detail:?}");
         }
         let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
