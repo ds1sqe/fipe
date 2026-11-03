@@ -117,7 +117,7 @@ impl<'a> InputRoots<'a> {
                 if !valid||!consistent {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
                 Ok(())
             })?;
-            if prototype.settle()?!=crate::types::LengthState::Settled {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
+            if prototype.settle()?!=crate::types::LengthState::Settled||!prototype.validate(&program.tables.borrow(),prelude)? {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
             meter.nodes(1)?;
             self.callables[index].meanings=Some(Rc::new(meanings));
             index+=1;

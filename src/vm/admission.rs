@@ -1284,19 +1284,20 @@ pub(crate) fn closure_callable(
 
 /// Scoped scratch equations for retained callable prototypes. A solution is
 /// consistency evidence only; invocation and creator authority stay separate.
-pub(crate) struct Prototype {
+pub(crate) struct Prototype<'a> {
     subst:crate::types::Subst,
     variables:alloc::vec::Vec<(usize,bool,usize,bool,crate::types::Var)>,
     next_scope:usize,
     sessions:alloc::vec::Vec<(usize,bool)>,
     retained:alloc::vec::Vec<(*const crate::value::Closure,usize)>,
     images:alloc::vec::Vec<(usize,usize,usize)>,
+    obligations:alloc::vec::Vec<(&'a crate::value::Value,crate::types::SourceTypes)>,
     meter:Rc<RunMeter>,
 }
-impl Prototype {
+impl<'a> Prototype<'a> {
     pub(crate) fn new(meter:Rc<RunMeter>)->Result<Self,RunBound> {
-        meter.nodes(6)?;
-        Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,sessions:alloc::vec::Vec::new(),retained:alloc::vec::Vec::new(),images:alloc::vec::Vec::new(),meter})
+        meter.nodes(7)?;
+        Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,sessions:alloc::vec::Vec::new(),retained:alloc::vec::Vec::new(),images:alloc::vec::Vec::new(),obligations:alloc::vec::Vec::new(),meter})
     }
     fn invalid(&self)->crate::admission::RunError {
         crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()}
@@ -1441,6 +1442,16 @@ impl Prototype {
             let scans=own.len().checked_add(local_hidden.len()).ok_or_else(||self.limit())?;
             self.meter.work(u64::try_from(scans).map_err(|_|self.limit())?)?;
             if own.contains(id)||local_hidden.contains(id) {continue;}
+            let mut quantified=false;
+            if let ir::Kind::Function {captures,..}=&tables.nodes[shape.source_node].kind {
+                for slot in captures {
+                    self.meter.work(1)?;
+                    let parameters=&tables.slots.get(*slot).ok_or_else(||self.invalid())?.parameters;
+                    self.meter.work(u64::try_from(parameters.len()).map_err(|_|self.limit())?)?;
+                    if parameters.contains(id) {quantified=true;break;}
+                }
+            }
+            if quantified {continue;}
             let image=project_context(&Type::Parameter(*id),body,shape,meanings,tables,&work).map_err(|_|self.meter.exhausted().map_or_else(||self.invalid(),Into::into))?;
             self.charge(1,1,1)?;let mut pending=alloc::vec![&image.0[0]];
             while let Some(part)=pending.pop() {
@@ -1458,14 +1469,21 @@ impl Prototype {
     fn view(
         &mut self,program:&crate::mir::Program,
         shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-        closure:&crate::value::Closure,meanings:&[Type],scope:usize,
+        closure:&'a crate::value::Closure,meanings:&[Type],scope:usize,
     )->Result<crate::types::SourceTypes,crate::admission::RunError> {
         let body=program.bodies.get(closure.body).ok_or_else(||self.invalid())?;
         let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(||self.invalid())?;
         let tables=program.tables.borrow();
         self.retained_images(closure,body,shape,meanings,scope,&tables)?;
+        if shape.captures.0.len()!=closure.captures.len() {return Err(self.invalid());}
+        for (value,ty) in closure.captures.iter().zip(&shape.captures.0) {
+            self.meter.edges(1)?;let ty=self.convert(ty,scope,true,false,&tables)?;self.obligations.push((value,ty));
+        }
         let mut callable=shape.callable.0.first().ok_or_else(||self.invalid())?;
-        for _ in &closure.filled {self.meter.work(1)?;let Type::Function {result,..}=callable else {return Err(self.invalid())};callable=result;}
+        for value in &closure.filled {
+            self.meter.work(1)?;let Type::Function {parameter,result}=callable else {return Err(self.invalid())};
+            self.meter.edges(1)?;let ty=self.convert(parameter,scope,true,false,&tables)?;self.obligations.push((value,ty));callable=result;
+        }
         let result=self.convert(callable,scope,true,false,&tables)?;
         // Original formals and already-projected images are disjoint namespaces.
         // An image B is not recursively interpreted as another formal B.
@@ -1483,13 +1501,69 @@ impl Prototype {
     }
     pub(crate) fn compare(
         &mut self,required:&Type,program:&crate::mir::Program,
-        shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],child:&crate::value::Closure,
+        shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],child:&'a crate::value::Closure,
     )->Result<bool,crate::admission::RunError> {
         let scope=self.next_scope;self.next_scope=self.next_scope.checked_add(1).ok_or_else(||self.limit())?;
         let required=self.convert(required,0,false,false,&program.tables.borrow())?;
         let meanings=closure_context(program,shapes,child,None,Rc::clone(&self.meter))?;
         let actual=self.view(program,shapes,child,&meanings.0,scope)?;
         self.equation(&required.0[0],&actual.0[0])
+    }
+    fn projected(&self,root:&crate::types::Type)->Result<Forest,crate::admission::RunError> {
+        use crate::types::Type as S;
+        enum Job<'a> {Read(&'a S),Build(&'a S,usize)}
+        self.charge(2,1,1)?;let mut pending=alloc::vec![Job::Read(root)];let mut built=Forest::default();
+        while let Some(job)=pending.pop() {
+            self.meter.work(1)?;
+            match job {
+                Job::Read(ty)=>{
+                    self.charge(1,1,1)?;
+                    match ty {
+                        S::Unit=>built.0.push(Type::Unit),
+                        // Unsolved scratch variables keep the original open-domain
+                        // meaning; they are never published as invocation witnesses.
+                        S::Var(var)=>built.0.push(Type::Parameter(var.0 as usize)),
+                        S::Rigid(name)=>{self.meter.work(u64::try_from(name.len()).map_err(|_|self.limit())?)?;let id=name.strip_prefix("session").and_then(|id|id.parse().ok()).ok_or_else(||self.invalid())?;built.0.push(Type::Session(id));},
+                        S::Number(value)=>{let limbs=value.bit_length()/64+1;self.charge(1,limbs,u64::try_from(limbs).map_err(|_|self.limit())?)?;built.0.push(Type::Number(value.clone()));},
+                        S::Array {element,length}|S::Function {parameter:element,result:length}=>{self.charge(0,3,3)?;pending.push(Job::Build(ty,2));pending.push(Job::Read(length));pending.push(Job::Read(element));},
+                        S::Tuple(parts)|S::Either(parts)|S::Sum(parts)|S::Named {arguments:parts,..}=>{
+                            let n=parts.len();let extent=n.checked_add(1).ok_or_else(||self.limit())?;self.charge(0,extent,u64::try_from(extent).map_err(|_|self.limit())?)?;pending.push(Job::Build(ty,n));for part in parts.iter().rev() {pending.push(Job::Read(part));}
+                        },
+                        _=>return Err(self.invalid()),
+                    }
+                },
+                Job::Build(ty,n)=>{
+                    self.charge(1,n,u64::try_from(n).map_err(|_|self.limit())?)?;let mut parts=Forest(built.0.split_off(built.0.len()-n));
+                    let result=match ty {
+                        S::Array {..}|S::Function {..}=>{self.charge(2,2,2)?;let second=alloc::boxed::Box::new(parts.0.pop().expect("second"));let first=alloc::boxed::Box::new(parts.0.pop().expect("first"));if matches!(ty,S::Array {..}) {Type::Array {element:first,length:second}}else{Type::Function {parameter:first,result:second}}},
+                        S::Tuple(_)=>Type::Tuple(core::mem::take(&mut parts.0)),S::Either(_)=>Type::Packed(core::mem::take(&mut parts.0)),S::Sum(_)=>Type::Sum(core::mem::take(&mut parts.0)),
+                        S::Named {name,..}=>{
+                            self.meter.work(u64::try_from(name.name.len()).map_err(|_|self.limit())?)?;
+                            if name.origin!=crate::resolve::Origin::This {return Err(self.invalid());}
+                            match name.name.as_str() {
+                                "all"=>Type::All(core::mem::take(&mut parts.0)),"alternatives"=>Type::Sum(core::mem::take(&mut parts.0)),
+                                "not" if parts.0.len()==1=>{self.charge(1,1,1)?;Type::Not(alloc::boxed::Box::new(parts.0.pop().expect("not operand")))},
+                                name=>{let index=name.strip_prefix("meaning").and_then(|id|id.parse().ok()).ok_or_else(||self.invalid())?;Type::Meaning {index,arguments:core::mem::take(&mut parts.0)}},
+                            }
+                        },
+                        _=>unreachable!("scheduled source constructor"),
+                    };built.0.push(result);
+                },
+            }
+        }
+        Ok(built)
+    }
+    pub(crate) fn validate(&self,tables:&ir::Tables,prelude:&crate::value::Prelude)->Result<bool,crate::admission::RunError> {
+        let work=super::resource::Work::bounded(Rc::clone(&self.meter));
+        for (value,ty) in &self.obligations {
+            self.meter.work(1)?;let meter=Rc::clone(&self.meter);
+            let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+            let solved=self.subst.apply_using(&ty.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
+            let projected=self.projected(&solved.0[0])?;
+            let matches=super::fits::admitted(value,&projected.0[0],tables,prelude,&work,|_,_|Ok(())).map_err(|_|self.meter.exhausted().map_or_else(||self.invalid(),Into::into))?;
+            if !matches {return Ok(false);}
+        }
+        Ok(true)
     }
     pub(crate) fn settle(&mut self)->Result<crate::types::LengthState,crate::admission::RunError> {
         let meter=Rc::clone(&self.meter);
