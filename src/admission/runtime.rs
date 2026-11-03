@@ -93,21 +93,29 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     }
 }
 
-struct Bindings {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TransportPlace {Parameter(usize), Result}
+struct DeferredTransport<'trace> {
+    call: &'trace super::graph::Call,
+    place: TransportPlace,
+}
+struct Bindings<'trace> {
     hosts: Vec<(usize, usize)>,
     natives: Vec<usize>,
+    // These borrow the actual proof owner; they are not a run permission.
+    deferred: Vec<DeferredTransport<'trace>>,
 }
 impl<H, R> CheckedMachine<'_, H, R> {
-    fn prove_calls(
+    fn prove_calls<'trace>(
         &self,
         prepared: &crate::vm::admission::PreparedProgram,
-        trace: &super::graph::Trace<'_>,
+        trace: &'trace super::graph::Trace<'_>,
         meter: Rc<RunMeter>,
-    ) -> Result<Bindings, RunError> {
+    ) -> Result<Bindings<'trace>, RunError> {
         let program = prepared.program();
         let tables = program.tables.borrow();
-        meter.nodes(2)?;
-        let mut result = Bindings {hosts: Vec::new(), natives: Vec::new()};
+        meter.nodes(3)?;
+        let mut result = Bindings {hosts: Vec::new(), natives: Vec::new(), deferred: Vec::new()};
         for call in &trace.calls {
             meter.work(1)?;
             let at = Locator {body: Some(call.site.0), block: Some(call.site.1), ..Locator::default()};
@@ -166,11 +174,17 @@ impl<H, R> CheckedMachine<'_, H, R> {
             }
             let entry = self.profile.entry(selector, &meter)?.ok_or(RunError::MissingMember {required, at})?;
             if entry.transport() == super::profile::Transport::Scalar {
-                for ty in call.shape.parameters().iter().chain(core::iter::once(call.shape.result())) {
+                for (position, ty) in call.shape.parameters().iter().chain(core::iter::once(call.shape.result())).enumerate() {
                     meter.nodes(1)?;
                     meter.work(1)?;
                     let prelude = prepared.prelude();
-                    if !matches!(ty, crate::ir::Type::Unit)
+                    if matches!(ty, crate::ir::Type::Parameter(_) | crate::ir::Type::Session(_)) {
+                        meter.nodes(1)?;
+                        meter.edges(1)?;
+                        let place = if position == call.shape.parameters().len() {TransportPlace::Result}
+                            else {TransportPlace::Parameter(position)};
+                        result.deferred.push(DeferredTransport {call, place});
+                    } else if !matches!(ty, crate::ir::Type::Unit)
                         && !matches!(ty, crate::ir::Type::Meaning {index, arguments}
                             if arguments.is_empty() && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index))) {
                         return Err(RunError::UnsupportedTransport {required, at});
@@ -372,6 +386,58 @@ mod authority_tests {
             "generic source compatibility does not erase the actual array transport");
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
+    }
+
+    #[test]
+    fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
+        use super::super::profile::{Entry, Transport};
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: a -> a").unwrap();
+        let interface = super::super::Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let selector = interface.members().iter().position(|source| source.member.name == "echo").unwrap();
+        let profile = Rc::new(Profile::new(interface.clone(), Vec::<Entry<'_, (), ()>>::from([
+            Entry::new(selector, Transport::Scalar, |_, _| ())]), ProfileLimits::default()).unwrap());
+        let mut owner = CheckedMachine::new(profile, None);
+        let mut producer = CheckedSession::new(declarations, crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let mut retained = None;
+        for (text, expected) in [("use host\nrelay: a -> a = value => host.echo value\n(relay, ())", 2),
+            ("relay 7", 0), ("relay [7, 8]", usize::MAX)] {
+            let report = checked(&mut producer, text);
+            if expected == 2 {retained = Some(report.executable().unwrap().clone());}
+            let setup = meter();
+            let prepared = owner.prepare_code(report.executable().unwrap(), Rc::clone(&setup)).unwrap();
+            let program = prepared.program();
+            let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+                &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+                &report.executable().unwrap().0.catalog, Rc::clone(&setup)).unwrap();
+            let roots = super::super::graph::InputRoots {callables: Vec::new()};
+            let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
+            let result = owner.prove_calls(&prepared, &trace, Rc::clone(&setup));
+            if expected == usize::MAX {
+                assert!(matches!(result, Err(RunError::UnsupportedTransport {..})));
+            } else {
+                let bindings = result.unwrap();
+                assert_eq!(bindings.hosts.len(), 1);
+                assert_eq!(bindings.deferred.len(), expected);
+                if expected == 2 {
+                    assert_eq!(bindings.deferred[0].place, TransportPlace::Parameter(0));
+                    assert_eq!(bindings.deferred[1].place, TransportPlace::Result);
+                    assert!(core::ptr::eq(bindings.deferred[0].call, bindings.deferred[1].call));
+                    assert!(trace.calls.iter().any(|call| core::ptr::eq(call, bindings.deferred[0].call)));
+                }
+            }
+            assert!(owner.machine.program().is_none());
+            assert_eq!(owner.machine.charged(), 0);
+        }
+        owner.profile = Rc::new(Profile::new(interface, Vec::new(), ProfileLimits::default()).unwrap());
+        let prepared = owner.prepare_code(retained.as_ref().unwrap(), meter()).unwrap();
+        let references = crate::vm::admission::program_references(prepared.program(), prepared.shapes(),
+            &[prepared.program().main], meter()).unwrap();
+        let roots = super::super::graph::InputRoots {callables: Vec::new()};
+        let trace = roots.calls_prepared(&prepared, &references, &owner.machine, meter()).unwrap();
+        assert!(matches!(owner.prove_calls(&prepared, &trace, meter()), Err(RunError::MissingMember {..})),
+            "retained code still needs its actual member binding before invocation");
     }
 
     #[test]
