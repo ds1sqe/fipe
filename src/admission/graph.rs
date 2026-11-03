@@ -755,6 +755,22 @@ impl<'a> InputRoots<'a> {
                             }
                         }
                     }
+                    if matches!(callee, crate::mir::Callee::Native(_)) {
+                        if args.len() != shape.parameters().len() {
+                            return Err(RunError::InvalidContract {at: Locator {
+                                body: Some(body), block: Some(block), ..Locator::default()
+                            }});
+                        }
+                        for (operand, expected) in args.iter().zip(shape.parameters()) {
+                            meter.work(1)?;
+                            complete &= trace.retain_callable_parts(program, &references,
+                                crate::vm::admission::copy_type(expected, Rc::clone(&meter))?,
+                                CallableParts::Argument(OperandUse {
+                                    context: cursor, block, before: current.statements.len(),
+                                    operand: *operand, fields: Vec::new(),
+                                }), &meter)?;
+                        }
+                    }
                     if trace.calls[call].complete != complete {
                         trace.calls[call].complete = complete;
                         progress = true;
@@ -808,6 +824,11 @@ impl<'a> InputRoots<'a> {
         }
         Ok(trace)
     }
+}
+
+enum CallableParts {
+    Return(usize),
+    Argument(OperandUse),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2751,6 +2772,17 @@ impl<'a> Trace<'a> {
             &owner.meanings.0,
             Rc::clone(meter),
         )?;
+        self.retain_callable_parts(program, references, ty, CallableParts::Return(context), meter)
+    }
+
+    fn retain_callable_parts(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        ty: Forest,
+        root: CallableParts,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
         meter.nodes(2)?;
         meter.edges(1)?;
         let mut pending = alloc::vec![(ty, Vec::new(), None)];
@@ -2808,9 +2840,21 @@ impl<'a> Trace<'a> {
                         )?;
                         (result.values, result.complete)
                     } else {
-                        self.return_fields(
-                            program, references, context, &fields, meter,
-                        )?
+                        match &root {
+                            CallableParts::Return(context) => self.return_fields(
+                                program, references, *context, &fields, meter,
+                            )?,
+                            CallableParts::Argument(query) => {
+                                SourceWork::reserve(fields.len(), meter)?;
+                                self.sources(program, references, OperandUse {
+                                    context: query.context,
+                                    block: query.block,
+                                    before: query.before,
+                                    operand: query.operand,
+                                    fields: fields.clone(),
+                                }, meter)?
+                            }
+                        }
                     };
                     complete &= ready;
                     for source in sources {

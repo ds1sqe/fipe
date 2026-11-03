@@ -39,7 +39,7 @@ pub(super) struct Ctx<'a> {
 impl Ctx<'_> {
     pub(super) fn call_function(&self,function:Value,args:Vec<Value>,parameter:usize)->Step {
         let mut args=crate::value::resource::Values(args);
-        let shape=if self.work.is_bounded() {
+        let shape=if self.work.is_bounded() || self.shape.is_some() {
             let result=(|| {
                 let callable=self.shape.and_then(|shape|shape.parameters().get(parameter))
                     .ok_or_else(||Reason::Host("missing native callback shape".into()))?;
@@ -54,7 +54,7 @@ impl Ctx<'_> {
         &self,
         index: usize,
     ) -> Result<Option<crate::value::resource::Forest>, Reason> {
-        if !self.work.is_bounded() {
+        if !self.work.is_bounded() && self.shape.is_none() {
             return Ok(None);
         }
         let ty = self

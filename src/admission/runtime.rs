@@ -772,6 +772,74 @@ mod authority_tests {
     }
 
     #[test]
+    fn native_only_callback_arguments_retain_their_actual_host_binding() {
+        use super::super::profile::{Entry, Transport};
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: a -> a").unwrap();
+        let interface = super::super::Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let selector = interface.members().iter().position(|source| source.member.name == "echo").unwrap();
+        let available = Rc::new(Profile::new(interface.clone(), Vec::from([
+            Entry::new(selector, Transport::Scalar, |_: &mut (), _| ())]), ProfileLimits::default()).unwrap());
+        let absent = Rc::new(Profile::new(interface, Vec::<Entry<'_, (), ()>>::new(),
+            ProfileLimits::default()).unwrap());
+        let mut owner = CheckedMachine::new(available, None);
+        let missing = CheckedMachine::new(absent, None);
+        let mut producer = CheckedSession::new(declarations, crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let report = checked(&mut producer,
+            "use host\ncallback: a -> a = value => host.echo value\n[7] | map callback");
+        let code = report.executable().unwrap();
+        let mut control = crate::vm::Machine::new(None);
+        let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = control.run(&code.0.program) else {
+            panic!("original map enters its actual callback");
+        };
+        assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "echo");
+        assert_eq!(arguments, [Value::Int(7)]);
+        assert!(matches!(control.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
+            Outcome::Done(Ok(Value::Seq(values))) if values.as_slice() == [Value::Int(7)]));
+        let proof = meter();
+        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&proof)).unwrap();
+        let roots = super::super::graph::InputRoots {callables: Vec::new()};
+        let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
+        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        assert_eq!(bindings.hosts.len(), 1);
+        assert!(bindings.deferred.is_empty());
+        assert!(trace.calls.iter().any(|call|
+            matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(_), ..})),
+            "a callback used only as a Native argument still contributes its Host requirement");
+        assert!(matches!(missing.prove_calls(&prepared, &trace, meter()),
+            Err(RunError::MissingMember {..})));
+        assert!(owner.machine.program().is_none());
+        assert_eq!(owner.machine.charged(), 0);
+        let Bindings {natives, deferred, ..} = bindings;
+        drop(deferred);
+        drop(trace);
+        let ready = prepared.finish(&natives, Rc::clone(&proof)).unwrap();
+        let proof_used = proof.charges();
+        let (program, bodies, code) = ready.install(&mut owner.machine);
+        owner.installed = Some(Installed {catalog: Rc::clone(&code.0.catalog), bodies, code});
+        assert!(matches!(crate::vm::admission::run_installed(&mut owner.machine),
+            Outcome::Request(crate::embed::Request::Call {arguments, ..}) if arguments == [Value::Int(7)]));
+        let (parameters, result, _) = crate::vm::admission::pending_shape(&owner.machine)
+            .expect("accepted native callback preserves its actual invocation shape");
+        let integer = crate::value::Prelude::new(&program.tables.borrow()).integer.unwrap();
+        assert!(matches!(parameters, [crate::ir::Type::Meaning {index, arguments}]
+            if *index == integer && arguments.is_empty()));
+        assert!(matches!(result, crate::ir::Type::Meaning {index, arguments}
+            if *index == integer && arguments.is_empty()));
+        assert!(matches!(owner.machine.reply(&program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
+            Outcome::Done(Ok(Value::Seq(values))) if values.as_slice() == [Value::Int(7)]));
+        assert_eq!(owner.machine.charged(), control.charged());
+        assert_eq!(proof.charges(), proof_used,
+            "native shape capture preserves ordinary fuel without spending accepted proof quota");
+    }
+
+    #[test]
     fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
         use super::super::profile::{Entry, Transport};
         let mut declarations = crate::decl::Declarations::new();
