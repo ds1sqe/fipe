@@ -217,6 +217,7 @@ impl<'a> InputRoots<'a> {
                             if arguments.len()<supplied {meter.edges(supplied-arguments.len())?;arguments.resize_with(supplied,||None);}
                             for (target,source) in arguments.iter_mut().zip(&view.arguments) {*target=source.as_ref().map(|source|source.copied(&meter)).transpose()?;}
                             view.arguments=arguments;let input=program.receiver_contexts.get(target).and_then(Option::as_ref).and_then(|context|context.input_contract);let old=view.supplied;let partial=supplied<arity;
+                            if !partial {match trace.open_call_receiver(&mut view,target,&meanings.0,program,&references,&meter)? {Some(true)=>(),Some(false)=>continue,None=>{complete=false;continue;}}}
                             if !trace.guard_arguments(&mut view,program,&references,input,old,supplied,partial,&meter)? {complete=false;continue;}meter.nodes(1)?;
                             if partial {
                                 view.supplied=supplied;view.meanings=Rc::new(meanings);
@@ -560,6 +561,19 @@ impl<'a> Trace<'a> {
         let Some(opened)=crate::vm::admission::receiver_openings(program,body,&view.meanings.0,&values,Rc::clone(meter))? else {return Ok(Some((source,Vec::new())));};
         for (index,value) in opened {let target=view.arguments.get_mut(index).ok_or(RunError::InvalidReference {at:Locator::default()})?;meter.nodes(1)?;meter.edges(1)?;*target=Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)]));}
         meter.work(u64::try_from(view.guards.len()).map_err(|_|meter.refuse(RunBound::Work))?)?;view.guards.retain(|guard|Self::guard_entry(guard.root)!=entry||guard.spot!=position);let view=self.insert_view(view,meter)?;Ok(Some((ValueSource::View(view),jobs)))
+    }
+    fn open_call_receiver(&mut self,view:&mut CallableView<'a>,body:usize,meanings:&[ir::Type],program:&'a crate::mir::Program,references:&[(usize,usize)],meter:&Rc<RunMeter>)->Result<Option<bool>,RunError> {
+        let Some(context)=program.receiver_contexts.get(body).and_then(Option::as_ref) else {return Ok(Some(true));};
+        let paired=context.comparison!=crate::mir::ReceiverComparison::Other;let count=program.bodies[body].arity;meter.nodes(2)?;meter.edges(count.checked_mul(2).ok_or_else(||meter.refuse(RunBound::Edges))?)?;let mut values=Vec::new();let mut slots=Vec::new();
+        for index in 0..count {
+            meter.work(1)?;let source=view.arguments.get(index).and_then(Option::as_ref).map(|source|source.copied(meter)).transpose()?;
+            let (sources,complete)=match source {Some(ArgumentSource::Sources(sources))=>(sources,true),Some(ArgumentSource::Operand(query))=>self.sources(program,references,query,meter)?,None=>(Vec::new(),true)};
+            if sources.is_empty()&&!paired&&index!=0&&crate::vm::admission::primitive_local(program,self.shapes,body,index+1,meanings,&self.prelude,Rc::clone(meter))? {continue;}
+            if !complete {return Ok(None);}let [ValueSource::Value(value)]=sources.as_slice() else {return Ok(None);};values.push(*value);slots.push(index);
+        }
+        let Some(opened)=crate::vm::admission::receiver_openings(program,body,meanings,&values,Rc::clone(meter))? else {return Ok(Some(false));};
+        for (index,value) in opened {let slot=*slots.get(index).ok_or(RunError::InvalidReference {at:Locator::default()})?;let target=view.arguments.get_mut(slot).ok_or(RunError::InvalidReference {at:Locator::default()})?;meter.nodes(1)?;meter.edges(1)?;*target=Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)]));}
+        Ok(Some(true))
     }
     fn guard_arguments(&mut self,view:&mut CallableView<'a>,program:&'a crate::mir::Program,references:&[(usize,usize)],input:Option<usize>,old:usize,new:usize,partial:bool,meter:&Rc<RunMeter>)->Result<bool,RunError> {
         let mut ready=true;
@@ -1479,14 +1493,17 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_adapter_preserves_full_member_argument_order() {dynamic_adapter_full_call(false);}
+    fn dynamic_adapter_preserves_full_member_argument_order() {dynamic_adapter_full_call(false,false);}
 
     #[test]
-    fn dynamic_adapter_opens_the_actual_packed_receiver_before_full_entry() {dynamic_adapter_full_call(true);}
+    fn dynamic_adapter_opens_the_actual_packed_receiver_before_full_entry() {dynamic_adapter_full_call(true,true);}
 
-    fn dynamic_adapter_full_call(packed:bool) {
+    #[test]
+    fn dynamic_adapter_preserves_the_actual_stored_receiver_before_full_entry() {dynamic_adapter_full_call(false,true);}
+
+    fn dynamic_adapter_full_call(packed:bool,stored:bool) {
         let mut declarations=crate::decl::Declarations::new();let header=if packed {"pub type Shape where self.op: Integer -> String -> Integer\n pub type M: Shape { pub n: Integer }\nimpl M: Shape { op: Integer -> String -> (self: Self) -> Integer }"}else{"pub type M { pub n: Integer }\nimpl M { op: Integer -> String -> (self: Self) -> Integer }"};declarations.module("methods",header).unwrap();
-        let source=if packed {"use methods\nreceiver: methods.Shape = methods.M 7\ninvoke = receiver number text => receiver.op number text\nwrapper = _ => invoke receiver 13 \"word\"\n"}else{"use methods\ninvoke = receiver number text => receiver.op number text\nwrapper = _ => invoke (methods.M 7) 13 \"word\"\n"};
+        let source=if packed {"use methods\nreceiver: methods.Shape = methods.M 7\ninvoke = receiver number text => receiver.op number text\nwrapper = _ => invoke receiver 13 \"word\"\n"}else if stored {"use methods\nreceiver: methods.M = methods.M 7\ninvoke = receiver number text => receiver.op number text\nwrapper = _ => invoke receiver 13 \"word\"\n"}else{"use methods\ninvoke = receiver number text => receiver.op number text\nwrapper = _ => invoke (methods.M 7) 13 \"word\"\n"};
         let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);
         let Outcome::Request(crate::embed::Request::Call {declaration,arguments,..})=control.run(&executed) else {panic!("original declared member")};let joined=control.program().unwrap();assert_eq!(joined.tables.borrow().declarations[declaration].label,"op");assert!(matches!(arguments.as_slice(),[Value::Int(13),Value::Text(_),Value::Record(_)]));assert!(matches!(control.reply(&executed,crate::embed::Reply::Value(Ok(Value::Int(7)))),Outcome::Done(Ok(Value::Int(7)))));
         let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(wrapper, 7, \"s\")"),declarations);let program=machine.program().unwrap();let tables=program.tables.borrow();if packed {let receiver=tables.definitions.iter().position(|definition|definition.label=="receiver").unwrap();assert!(machine.globals().any(|(index,value)|index==receiver&&matches!(value,Value::Packed(_))),"actual initialized receiver retains its protocol package");}let prelude=Prelude::new(&tables);let invoke=tables.definitions.iter().position(|definition|definition.label=="invoke").and_then(|index|program.definitions[index]).unwrap();
