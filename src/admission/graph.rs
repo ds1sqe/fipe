@@ -85,30 +85,25 @@ impl<'a> InputRoots<'a> {
             let value=self.callables[index].value;
             let Value::Function(closure)=value else {unreachable!("collected callable")};
             let expected=self.callables[index].expected.as_ref().map(|forest|&forest.0[0]);
+            let instantiated=expected.is_some();
             let meanings=crate::vm::admission::closure_context(program,shapes,closure,expected,Rc::clone(&meter))?;
             crate::vm::admission::visit_closure_parts(program,shapes,closure,&meanings.0,Rc::clone(&meter),|value,ty| {
-                // collect already scanned every actual descendant; only its new
-                // projected expectation needs another domain traversal here.
-                let mut parts=Self::typed(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter)).map_err(|error| {
-                    if matches!(error,RunError::InputMismatch {..}) {RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}}} else {error}
-                })?;
-                for root in parts.callables.drain(..) {
+                // Opaque retained prototypes are not universal instantiations.
+                // Concrete parts and actual callable expectations remain binding.
+                let valid=crate::vm::admission::visit_typed(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter),|value,expected| {
+                    if !matches!(expected.0.first(),Some(ir::Type::Function {..})) {return Ok(());}
+                    if !instantiated&&!crate::vm::admission::concrete_type(&expected.0[0],Rc::clone(&meter))? {return Ok(());}
                     let mut known=false;
                     for prior in &self.callables {
                         meter.work(1)?;
-                        if !matches!((prior.value,root.value),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b)) {continue;}
-                        known=match (&prior.expected,&root.expected) {
-                            (None,None)=>true,
-                            (Some(a),Some(b))=>crate::vm::admission::types_equal(&a.0[0],&b.0[0],&meter)?,
-                            _=>false,
-                        };
+                        if !matches!((prior.value,value),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b)) {continue;}
+                        known=if let Some(prior)=&prior.expected {crate::vm::admission::types_equal(&prior.0[0],&expected.0[0],&meter)?}else{false};
                         if known {break;}
                     }
-                    if !known {
-                        meter.edges(1)?;
-                        self.callables.push(root);
-                    }
-                }
+                    if !known {meter.nodes(1)?;meter.edges(1)?;self.callables.push(CallableRoot {value,expected:Some(expected),meanings:None});}
+                    Ok(())
+                })?;
+                if !valid {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
                 Ok(())
             })?;
             meter.nodes(1)?;

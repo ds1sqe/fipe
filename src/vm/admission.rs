@@ -75,6 +75,21 @@ fn type_references(
     Ok(())
 }
 
+/// Open retained prototypes do not supply an actual universal instantiation.
+pub(crate) fn concrete_type(root:&Type,meter:Rc<RunMeter>)->Result<bool,RunBound> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        work.edges(1)?;let mut pending=alloc::vec![root];
+        while let Some(ty)=pending.pop() {
+            work.nodes(1)?;work.proof(1)?;
+            if matches!(ty,Type::Parameter(_)|Type::Session(_)) {return Ok(false);}
+            super::resource::children(ty,&mut pending,&work)?;
+        }
+        Ok::<_,crate::value::Reason>(true)
+    })();
+    result.map_err(|_|meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
+}
+
 fn predicate_references(
     predicate:&ir::Predicate,
     tables:&ir::Tables,
