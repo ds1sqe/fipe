@@ -1223,6 +1223,10 @@ pub(crate) fn emitted_body_context(
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
 
+pub(crate) fn remaining_invocation(shape:&InvocationShape,applied:usize,tables:&ir::Tables,meter:Rc<RunMeter>)->Result<InvocationShape,crate::admission::RunError> {
+    shape.remainder(applied,tables,&super::resource::Work::bounded(Rc::clone(&meter))).map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},Into::into))
+}
+
 pub(crate) fn supplied_context(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],body_index:usize,meanings:&[Type],filled:usize,invocation:&InvocationShape,meter:Rc<RunMeter>)->Result<Forest,crate::admission::RunError> {
     use crate::{admission::{RunError,Locator},value::Reason};
     let work=super::resource::Work::bounded(Rc::clone(&meter));
