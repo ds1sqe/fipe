@@ -705,7 +705,9 @@ struct KeptProgram {
     catalog: Rc<crate::admission::producer::Catalog>,
 }
 impl Drop for KeptProgram {
-    fn drop(&mut self) {super::release_program(&mut self.program);}
+    fn drop(&mut self) {
+        super::release_program(&mut self.program);
+    }
 }
 
 /// Scratch code and its authentic owners. This is private preparation, not an
@@ -723,23 +725,48 @@ pub(crate) struct ReadyProgram {
     natives: Rc<super::Natives>,
 }
 impl PreparedProgram {
-    pub(crate) fn program(&self) -> &crate::mir::Program {self.joined.program()}
-    pub(crate) fn shapes(&self) -> &[Option<Rc<crate::compile::admission::BodyShape>>] {&self.shapes}
-    pub(crate) fn owners(&self) -> &[Rc<crate::admission::producer::Catalog>] {&self.owners}
-    pub(crate) fn prelude(&self) -> &crate::value::Prelude {&self.prelude}
-    pub(crate) fn intrinsics(&self) -> &crate::admission::Interface {&self.code.0.owner.intrinsics}
-    pub(crate) fn retained_prelude(&self, meter: &RunMeter) -> Result<Rc<crate::value::Prelude>, crate::admission::RunError> {
+    pub(crate) fn program(&self) -> &crate::mir::Program {
+        self.joined.program()
+    }
+    pub(crate) fn shapes(
+        &self,
+    ) -> &[Option<Rc<crate::compile::admission::BodyShape>>] {
+        &self.shapes
+    }
+    pub(crate) fn owners(&self) -> &[Rc<crate::admission::producer::Catalog>] {
+        &self.owners
+    }
+    pub(crate) fn prelude(&self) -> &crate::value::Prelude {
+        &self.prelude
+    }
+    pub(crate) fn intrinsics(&self) -> &crate::admission::Interface {
+        &self.code.0.owner.intrinsics
+    }
+    pub(crate) fn retained_prelude(
+        &self,
+        meter: &RunMeter,
+    ) -> Result<Rc<crate::value::Prelude>, crate::admission::RunError> {
         meter.edges(1)?;
         Ok(Rc::clone(&self.prelude))
     }
-    fn validate_machine(&self, machine: &super::Machine, meter: &RunMeter)
-        -> Result<(), crate::admission::RunError> {
+    fn validate_machine(
+        &self,
+        machine: &super::Machine,
+        meter: &RunMeter,
+    ) -> Result<(), crate::admission::RunError> {
         if let Some(kept) = &self.kept {
             meter.work(1)?;
-            if !machine.program.as_ref().zip(kept.program.as_ref())
-                .is_some_and(|(current, original)| Rc::ptr_eq(current, original)) {
+            if !machine
+                .program
+                .as_ref()
+                .zip(kept.program.as_ref())
+                .is_some_and(|(current, original)| {
+                    Rc::ptr_eq(current, original)
+                })
+            {
                 return Err(crate::admission::RunError::StaleContext {
-                    at: crate::admission::Locator::default()});
+                    at: crate::admission::Locator::default(),
+                });
             }
         }
         Ok(())
@@ -748,18 +775,29 @@ impl PreparedProgram {
         &self,
         machine: &super::Machine,
         meter: &Rc<RunMeter>,
-        mut visit: impl FnMut(usize, Forest) -> Result<(), crate::admission::RunError>,
+        mut visit: impl FnMut(
+            usize,
+            Forest,
+        ) -> Result<(), crate::admission::RunError>,
     ) -> Result<(), crate::admission::RunError> {
         self.validate_machine(machine, meter)?;
         let program = self.program();
         for (module, body) in &program.inits {
             meter.work(1)?;
-            if self.joined.fresh || !machine.initialized.get(*module).copied().unwrap_or(false) {
-                visit(*body, initial_body_context(program, &self.shapes, *body, meter)?)?;
+            if self.joined.fresh
+                || !machine.initialized.get(*module).copied().unwrap_or(false)
+            {
+                visit(
+                    *body,
+                    initial_body_context(program, &self.shapes, *body, meter)?,
+                )?;
             }
         }
         meter.work(1)?;
-        visit(program.main, initial_body_context(program, &self.shapes, program.main, meter)?)
+        visit(
+            program.main,
+            initial_body_context(program, &self.shapes, program.main, meter)?,
+        )
     }
     pub(crate) fn global_context(
         &self,
@@ -767,34 +805,59 @@ impl PreparedProgram {
         definition: usize,
         meter: &Rc<RunMeter>,
     ) -> Result<Option<(usize, Forest)>, crate::admission::RunError> {
-        if self.known_global(machine, self.program(), definition, meter)?.is_some() {
+        if self
+            .known_global(machine, self.program(), definition, meter)?
+            .is_some()
+        {
             return Ok(None);
         }
-        let Some(body) = self.program().globals.get(definition).copied().flatten() else {
+        let Some(body) =
+            self.program().globals.get(definition).copied().flatten()
+        else {
             return Ok(None);
         };
-        Ok(Some((body, initial_body_context(self.program(), &self.shapes, body, meter)?)))
+        Ok(Some((
+            body,
+            initial_body_context(self.program(), &self.shapes, body, meter)?,
+        )))
     }
     pub(crate) fn visit_global_entries(
         &self,
         machine: &super::Machine,
         site: (usize, usize),
         meter: &Rc<RunMeter>,
-        mut visit: impl FnMut(usize, Forest) -> Result<(), crate::admission::RunError>,
+        mut visit: impl FnMut(
+            usize,
+            Forest,
+        ) -> Result<(), crate::admission::RunError>,
     ) -> Result<(), crate::admission::RunError> {
         use crate::admission::{Locator, RunError};
-        let invalid = || RunError::InvalidReference {at: Locator {
-            body: Some(site.0), block: Some(site.1), ..Locator::default()}};
-        let block = self.program().bodies.get(site.0).and_then(|body| body.blocks.get(site.1))
+        let invalid = || RunError::InvalidReference {
+            at: Locator {
+                body: Some(site.0),
+                block: Some(site.1),
+                ..Locator::default()
+            },
+        };
+        let block = self
+            .program()
+            .bodies
+            .get(site.0)
+            .and_then(|body| body.blocks.get(site.1))
             .ok_or_else(invalid)?;
-        meter.work(u64::try_from(block.statements.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+        meter.work(
+            u64::try_from(block.statements.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
         meter.work(1)?;
         let mut failure = None;
         let mut operand = |operand: &crate::mir::Operand| {
             let result = (|| {
                 meter.work(1)?;
                 if let crate::mir::Operand::Global(definition) = operand {
-                    if let Some((body, meanings)) = self.global_context(machine, *definition, meter)? {
+                    if let Some((body, meanings)) =
+                        self.global_context(machine, *definition, meter)?
+                    {
                         visit(body, meanings)?;
                     }
                 }
@@ -802,7 +865,10 @@ impl PreparedProgram {
             })();
             match result {
                 Ok(()) => Ok(None),
-                Err(error) => {failure = Some(error); Err(crate::value::Reason::Budget)},
+                Err(error) => {
+                    failure = Some(error);
+                    Err(crate::value::Reason::Budget)
+                }
             }
         };
         let result = (|| {
@@ -820,46 +886,108 @@ impl PreparedProgram {
         program: &crate::mir::Program,
         definition: usize,
         meter: &RunMeter,
-    ) -> Result<Option<&'a crate::value::Value>, crate::admission::RunError> {
+    ) -> Result<Option<&'a crate::value::Value>, crate::admission::RunError>
+    {
         use crate::admission::{Locator, RunError};
         meter.work(1)?;
-        let invalid = || RunError::InvalidReference {at: Locator::default()};
-        if !core::ptr::eq(program, self.program()) {return Err(invalid());}
-        if self.code.0.catalog.generations.get(Space::Definition, definition).is_none() {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        if !core::ptr::eq(program, self.program()) {
             return Err(invalid());
         }
-        let Some(kept) = &self.kept else {return Ok(None);};
+        if self
+            .code
+            .0
+            .catalog
+            .generations
+            .get(Space::Definition, definition)
+            .is_none()
+        {
+            return Err(invalid());
+        }
+        let Some(kept) = &self.kept else {
+            return Ok(None);
+        };
         self.validate_machine(machine, meter)?;
         meter.work(1)?;
-        let original = kept.catalog.generations.get(Space::Definition, definition);
-        if original.is_none() {return Ok(None);}
-        if original != self.code.0.catalog.generations.get(Space::Definition, definition) {
-            return Err(RunError::StaleContext {at: Locator::default()});
+        let original =
+            kept.catalog.generations.get(Space::Definition, definition);
+        if original.is_none() {
+            return Ok(None);
+        }
+        if original
+            != self
+                .code
+                .0
+                .catalog
+                .generations
+                .get(Space::Definition, definition)
+        {
+            return Err(RunError::StaleContext {
+                at: Locator::default(),
+            });
         }
         Ok(machine.globals.get(definition).and_then(Option::as_ref))
     }
-    pub(crate) fn finish(self, selected: &[usize], meter: Rc<RunMeter>)
-        -> Result<ReadyProgram, crate::admission::RunError> {
+    pub(crate) fn finish(
+        self,
+        selected: &[usize],
+        meter: Rc<RunMeter>,
+    ) -> Result<ReadyProgram, crate::admission::RunError> {
         use crate::admission::{Locator, RunError};
-        let natives = checked_natives(&self.program().tables.borrow(), selected, Rc::clone(&meter))
-            .map_err(|error| match error {
-                CheckedNativeError::InvalidReference(declaration) => RunError::InvalidReference {
-                    at: Locator {member: Some(declaration), ..Locator::default()}},
-                CheckedNativeError::Unknown(declaration) => RunError::IncompatibleIntrinsic {
-                    declaration, at: Locator::default()},
-                CheckedNativeError::Work(_) => meter.exhausted().map_or(
-                    RunError::InvalidContract {at: Locator::default()}, |bound| bound.into()),
-            })?;
-        Ok(ReadyProgram {prepared: self, natives})
+        let natives = checked_natives(
+            &self.program().tables.borrow(),
+            selected,
+            Rc::clone(&meter),
+        )
+        .map_err(|error| match error {
+            CheckedNativeError::InvalidReference(declaration) => {
+                RunError::InvalidReference {
+                    at: Locator {
+                        member: Some(declaration),
+                        ..Locator::default()
+                    },
+                }
+            }
+            CheckedNativeError::Unknown(declaration) => {
+                RunError::IncompatibleIntrinsic {
+                    declaration,
+                    at: Locator::default(),
+                }
+            }
+            CheckedNativeError::Work(_) => meter.exhausted().map_or(
+                RunError::InvalidContract {
+                    at: Locator::default(),
+                },
+                |bound| bound.into(),
+            ),
+        })?;
+        Ok(ReadyProgram {
+            prepared: self,
+            natives,
+        })
     }
 }
 impl ReadyProgram {
     /// Commit the exact scratch join after every caller gate accepted. No join,
     /// selection, quota check or unchecked cache construction occurs here.
-    pub(crate) fn install(self, machine: &mut super::Machine)
-        -> (Rc<crate::mir::Program>, alloc::vec::Vec<Rc<crate::admission::producer::Catalog>>,
-            crate::admission::producer::Executable) {
-        let PreparedProgram {kept: _kept, joined, shapes, owners, code, prelude} = self.prepared;
+    pub(crate) fn install(
+        self,
+        machine: &mut super::Machine,
+    ) -> (
+        Rc<crate::mir::Program>,
+        alloc::vec::Vec<Rc<crate::admission::producer::Catalog>>,
+        crate::admission::producer::Executable,
+    ) {
+        let PreparedProgram {
+            kept: _kept,
+            joined,
+            shapes,
+            owners,
+            code,
+            prelude,
+        } = self.prepared;
         let (program, _, fresh) = joined.into_parts();
         if fresh {
             machine.truncate_globals(0);
@@ -867,8 +995,10 @@ impl ReadyProgram {
         }
         super::release_program(&mut machine.program);
         machine.program = Some(Rc::clone(&program));
-        machine.natives = Some((program.tables.borrow().declarations.len(), self.natives));
-        machine.prelude = Some((program.tables.borrow().meanings.len(), prelude));
+        machine.natives =
+            Some((program.tables.borrow().declarations.len(), self.natives));
+        machine.prelude =
+            Some((program.tables.borrow().meanings.len(), prelude));
         machine.admission_shapes = shapes;
         machine.admission_meter = None;
         machine.prepare(&program);
@@ -885,69 +1015,138 @@ pub(crate) fn prepare_program(
     meter: Rc<RunMeter>,
 ) -> Result<PreparedProgram, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let invalid = || RunError::InvalidReference {at: Locator::default()};
-    let kept = if fresh {0} else {machine.program.as_ref().ok_or_else(invalid)?.bodies.len()};
-    if !fresh && (machine.admission_shapes.len() != kept || kept_owners.len() != kept) {
-        return Err(RunError::StaleContext {at: Locator::default()});
+    let invalid = || RunError::InvalidReference {
+        at: Locator::default(),
+    };
+    let kept = if fresh {
+        0
+    } else {
+        machine.program.as_ref().ok_or_else(invalid)?.bodies.len()
+    };
+    if !fresh
+        && (machine.admission_shapes.len() != kept || kept_owners.len() != kept)
+    {
+        return Err(RunError::StaleContext {
+            at: Locator::default(),
+        });
     }
-    let kept_program = if fresh {None} else {
+    let kept_program = if fresh {
+        None
+    } else {
         meter.work(1)?;
         meter.edges(2)?;
         let program = machine.program.as_ref().ok_or_else(invalid)?;
         let catalog = kept_catalog.ok_or_else(invalid)?;
         if !Rc::ptr_eq(&program.tables, &catalog.tables)
-            || machine.globals.len() > catalog.tables.borrow().definitions.len() {
-            return Err(RunError::StaleContext {at: Locator::default()});
+            || machine.globals.len() > catalog.tables.borrow().definitions.len()
+        {
+            return Err(RunError::StaleContext {
+                at: Locator::default(),
+            });
         }
-        Some(KeptProgram {program: Some(Rc::clone(program)), catalog: Rc::clone(catalog)})
+        Some(KeptProgram {
+            program: Some(Rc::clone(program)),
+            catalog: Rc::clone(catalog),
+        })
     };
-    let joined = super::merge::prepare(machine.program.as_deref(), &code.0.program,
-        fresh, Rc::clone(&meter))?;
+    let joined = super::merge::prepare(
+        machine.program.as_deref(),
+        &code.0.program,
+        fresh,
+        Rc::clone(&meter),
+    )?;
     let program = joined.program();
-    if joined.mapping.len() != code.0.shapes.len() {return Err(invalid());}
+    if joined.mapping.len() != code.0.shapes.len() {
+        return Err(invalid());
+    }
     meter.edges(program.bodies.len())?;
     meter.edges(program.bodies.len())?;
-    meter.work(u64::try_from(program.bodies.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+    meter.work(
+        u64::try_from(program.bodies.len())
+            .map_err(|_| meter.refuse(RunBound::Work))?,
+    )?;
     let mut shapes = alloc::vec::Vec::new();
     let mut owners = alloc::vec::Vec::new();
     for index in 0..program.bodies.len() {
         if index < kept {
-            shapes.push(Some(Rc::clone(machine.admission_shapes[index].as_ref().ok_or_else(invalid)?)));
+            shapes.push(Some(Rc::clone(
+                machine.admission_shapes[index]
+                    .as_ref()
+                    .ok_or_else(invalid)?,
+            )));
             owners.push(Rc::clone(&kept_owners[index]));
         } else {
             shapes.push(None);
             owners.push(Rc::clone(&code.0.catalog));
         }
     }
-    meter.work(u64::try_from(joined.mapping.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+    meter.work(
+        u64::try_from(joined.mapping.len())
+            .map_err(|_| meter.refuse(RunBound::Work))?,
+    )?;
     for (source, target) in joined.mapping.iter().enumerate() {
         if let Some(target) = target {
             let body = program.bodies.get(*target).ok_or_else(invalid)?;
             let shape = &code.0.shapes[source];
-            if shape.source_node != body.node {return Err(invalid());}
+            if shape.source_node != body.node {
+                return Err(invalid());
+            }
             if let Some(existing) = &shapes[*target] {
-                if existing.source_node != body.node {return Err(invalid());}
-            } else {meter.edges(1)?; shapes[*target] = Some(Rc::clone(shape));}
+                if existing.source_node != body.node {
+                    return Err(invalid());
+                }
+            } else {
+                meter.edges(1)?;
+                shapes[*target] = Some(Rc::clone(shape));
+            }
         }
     }
-    meter.work(u64::try_from(shapes.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
-    if shapes.iter().any(Option::is_none) {return Err(invalid());}
+    meter.work(
+        u64::try_from(shapes.len())
+            .map_err(|_| meter.refuse(RunBound::Work))?,
+    )?;
+    if shapes.iter().any(Option::is_none) {
+        return Err(invalid());
+    }
     let tables = program.tables.borrow();
-    let globals = tables.definitions.len().saturating_sub(if fresh {0} else {machine.globals.len()});
-    let initialized = tables.modules.len().saturating_sub(if fresh {0} else {machine.initialized.len()});
-    meter.edges(globals.checked_add(initialized).ok_or_else(|| meter.refuse(RunBound::Edges))?)?;
+    let globals = tables.definitions.len().saturating_sub(if fresh {
+        0
+    } else {
+        machine.globals.len()
+    });
+    let initialized = tables.modules.len().saturating_sub(if fresh {
+        0
+    } else {
+        machine.initialized.len()
+    });
+    meter.edges(
+        globals
+            .checked_add(initialized)
+            .ok_or_else(|| meter.refuse(RunBound::Edges))?,
+    )?;
     if fresh {
-        meter.work(u64::try_from(machine.initialized.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+        meter.work(
+            u64::try_from(machine.initialized.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
     }
     let prelude = checked_prelude(&tables, &meter)?;
     drop(tables);
     meter.edges(1)?;
-    Ok(PreparedProgram {kept: kept_program, joined, shapes, owners, code: code.clone(), prelude})
+    Ok(PreparedProgram {
+        kept: kept_program,
+        joined,
+        shapes,
+        owners,
+        code: code.clone(),
+        prelude,
+    })
 }
 
 /// Continue only the program already installed by the accepted scratch owner.
-pub(crate) fn run_installed(machine: &mut super::Machine)
-    -> crate::embed::Outcome<Result<crate::value::Value, super::Fault>> {
+pub(crate) fn run_installed(
+    machine: &mut super::Machine,
+) -> crate::embed::Outcome<Result<crate::value::Value, super::Fault>> {
     let program = machine.joined();
     machine.advance(&program)
 }
@@ -1081,20 +1280,40 @@ fn selected_call_use<'a>(
     requirements: &'a crate::admission::Requirements,
     site: (usize, usize),
     work: &super::resource::Work,
-) -> Result<Option<(usize, &'a [(usize, Type)], Option<(usize, usize)>)>, crate::value::Reason> {
+) -> Result<
+    Option<(usize, &'a [(usize, Type)], Option<(usize, usize)>)>,
+    crate::value::Reason,
+> {
     let operations = requirements.body_operations(site.0).unwrap_or(&[]);
     for priority in 0..3 {
         for operation in operations {
             work.pay(1)?;
             let bindings = match &operation.operation {
-                crate::admission::Operation::Call {block} if priority == 0 && *block == site.1 => Some(&[][..]),
-                crate::admission::Operation::SelectedRow {block, bindings, ..} if priority == 1 && *block == site.1 => Some(bindings.as_slice()),
-                crate::admission::Operation::ReceiverAdapter {..} if priority == 2 => Some(&[][..]),
+                crate::admission::Operation::Call { block }
+                    if priority == 0 && *block == site.1 =>
+                {
+                    Some(&[][..])
+                }
+                crate::admission::Operation::SelectedRow {
+                    block,
+                    bindings,
+                    ..
+                } if priority == 1 && *block == site.1 => {
+                    Some(bindings.as_slice())
+                }
+                crate::admission::Operation::ReceiverAdapter { .. }
+                    if priority == 2 =>
+                {
+                    Some(&[][..])
+                }
                 _ => None,
             };
             if let Some(bindings) = bindings {
                 let adapter = match operation.operation {
-                    crate::admission::Operation::ReceiverAdapter {dispatch, row} => Some((dispatch, row)),
+                    crate::admission::Operation::ReceiverAdapter {
+                        dispatch,
+                        row,
+                    } => Some((dispatch, row)),
                     _ => None,
                 };
                 return Ok(Some((operation.usage, bindings, adapter)));
@@ -1108,22 +1327,42 @@ pub(crate) fn call_contract(
     program: &crate::mir::Program,
     site: (usize, usize),
     meter: Rc<RunMeter>,
-) -> Result<Option<(&crate::admission::Use, &crate::admission::SourceContract)>, crate::admission::RunError> {
+) -> Result<
+    Option<(&crate::admission::Use, &crate::admission::SourceContract)>,
+    crate::admission::RunError,
+> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
-    let invalid = || RunError::InvalidReference {at};
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    let invalid = || RunError::InvalidReference { at };
     meter.work(1)?;
-    if !program.bodies.get(site.0).and_then(|body| body.blocks.get(site.1))
-        .is_some_and(|block| matches!(block.terminator, crate::mir::Terminator::Call {..})) {
+    if !program
+        .bodies
+        .get(site.0)
+        .and_then(|body| body.blocks.get(site.1))
+        .is_some_and(|block| {
+            matches!(block.terminator, crate::mir::Terminator::Call { .. })
+        })
+    {
         return Err(invalid());
     }
-    let Some(requirements) = &program.host_contracts else {return Ok(None);};
+    let Some(requirements) = &program.host_contracts else {
+        return Ok(None);
+    };
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let selected = selected_call_use(requirements, site, &work)
         .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
-    let Some((index, _, _)) = selected else {return Ok(None);};
+    let Some((index, _, _)) = selected else {
+        return Ok(None);
+    };
     let usage = requirements.uses().get(index).ok_or_else(invalid)?;
-    let source = requirements.sources().get(usage.source).ok_or_else(invalid)?;
+    let source = requirements
+        .sources()
+        .get(usage.source)
+        .ok_or_else(invalid)?;
     Ok(Some((usage, source)))
 }
 
@@ -1490,19 +1729,31 @@ fn initial_body_context(
     meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(index), ..Locator::default()};
-    let invalid = || RunError::InvalidReference {at};
+    let at = Locator {
+        body: Some(index),
+        ..Locator::default()
+    };
+    let invalid = || RunError::InvalidReference { at };
     meter.nodes(1)?;
     meter.work(1)?;
     let body = program.bodies.get(index).ok_or_else(invalid)?;
-    let shape = shapes.get(index).and_then(Option::as_ref).ok_or_else(invalid)?;
-    if body.node != shape.source_node || body.arity != 0 || body.captures != 0 || !body.hidden.is_empty() {
+    let shape = shapes
+        .get(index)
+        .and_then(Option::as_ref)
+        .ok_or_else(invalid)?;
+    if body.node != shape.source_node
+        || body.arity != 0
+        || body.captures != 0
+        || !body.hidden.is_empty()
+    {
         return Err(invalid());
     }
     let work = super::resource::Work::bounded(Rc::clone(meter));
     let mut meanings = Forest::default();
-    extend_parameters(&mut meanings, shape, false, &work, |_| unreachable!("no creator frame"))
-        .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
+    extend_parameters(&mut meanings, shape, false, &work, |_| {
+        unreachable!("no creator frame")
+    })
+    .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
     Ok(meanings)
 }
 
@@ -1593,24 +1844,40 @@ pub(crate) fn local_context(
     meter: Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(body), ..Locator::default()};
-    let invalid = || RunError::InvalidReference {at};
+    let at = Locator {
+        body: Some(body),
+        ..Locator::default()
+    };
+    let invalid = || RunError::InvalidReference { at };
     let body = program.bodies.get(body).ok_or_else(invalid)?;
-    let shape = shapes.get(at.body.unwrap()).and_then(Option::as_ref).ok_or_else(invalid)?;
+    let shape = shapes
+        .get(at.body.unwrap())
+        .and_then(Option::as_ref)
+        .ok_or_else(invalid)?;
     let ty = &body.locals.get(local).ok_or_else(invalid)?.ty;
-    project_context(ty, body, shape, meanings, &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(&meter)))
-        .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
+    project_context(
+        ty,
+        body,
+        shape,
+        meanings,
+        &program.tables.borrow(),
+        &super::resource::Work::bounded(Rc::clone(&meter)),
+    )
+    .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
 }
 
 /// A scratch expectation for a retained function value, with no supplied spots.
 /// It is never installed as an invocation witness or execution authority.
-pub(crate) fn callable_expectation(ty: &Type, meter: Rc<RunMeter>)
-    -> Result<InvocationShape, crate::admission::RunError> {
+pub(crate) fn callable_expectation(
+    ty: &Type,
+    meter: Rc<RunMeter>,
+) -> Result<InvocationShape, crate::admission::RunError> {
     meter.nodes(1)?;
     meter.edges(1)?;
     let mut ty = copy_type(ty, Rc::clone(&meter))?;
-    Ok(InvocationShape::result_only(ty.0.pop().expect("copied expectation")))
+    Ok(InvocationShape::result_only(
+        ty.0.pop().expect("copied expectation"),
+    ))
 }
 
 pub(crate) fn primitive_local(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],body_index:usize,local:usize,meanings:&[Type],prelude:&crate::value::Prelude,meter:Rc<RunMeter>)->Result<bool,crate::admission::RunError> {
@@ -1638,10 +1905,20 @@ pub(crate) fn preflight_value(
     )
 }
 
-fn record_parts(value: &crate::mir::Rvalue) -> Option<(usize, usize, &[crate::mir::Operand])> {
+fn record_parts(
+    value: &crate::mir::Rvalue,
+) -> Option<(usize, usize, &[crate::mir::Operand])> {
     match value {
-        crate::mir::Rvalue::Construct {meaning, constructor, fields} => Some((*meaning, *constructor, fields)),
-        crate::mir::Rvalue::Wrap {meaning, constructor, value} => Some((*meaning, *constructor, core::slice::from_ref(value))),
+        crate::mir::Rvalue::Construct {
+            meaning,
+            constructor,
+            fields,
+        } => Some((*meaning, *constructor, fields)),
+        crate::mir::Rvalue::Wrap {
+            meaning,
+            constructor,
+            value,
+        } => Some((*meaning, *constructor, core::slice::from_ref(value))),
         _ => None,
     }
 }
@@ -1657,22 +1934,45 @@ pub(crate) fn switch_aggregate_key(
     meter: Rc<RunMeter>,
 ) -> Result<Option<usize>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
-    let invalid = || RunError::InvalidReference {at};
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    let invalid = || RunError::InvalidReference { at };
     meter.work(1)?;
     let body = program.bodies.get(site.0).ok_or_else(invalid)?;
-    let Some(crate::mir::Statement::Assign(_, value)) = body.blocks.get(site.1)
-        .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
-    if let Some((_, constructor, _)) = record_parts(value) {return Ok(Some(constructor));}
-    if let crate::mir::Rvalue::Pack {tag, ..} = value {
+    let Some(crate::mir::Statement::Assign(_, value)) = body
+        .blocks
+        .get(site.1)
+        .and_then(|block| block.statements.get(site.2))
+    else {
+        return Err(invalid());
+    };
+    if let Some((_, constructor, _)) = record_parts(value) {
+        return Ok(Some(constructor));
+    }
+    if let crate::mir::Rvalue::Pack { tag, .. } = value {
         let work = super::resource::Work::bounded(Rc::clone(&meter));
-        let shape = shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
-        if shape.source_node != body.node || meanings.len() < body.hidden.len() {return Err(invalid());}
-        let source = super::resource::materialize(tag, &body.hidden, &meanings[..body.hidden.len()],
-            &program.tables.borrow(), &work, &mut Ok)
-            .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
+        let shape = shapes
+            .get(site.0)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        if shape.source_node != body.node || meanings.len() < body.hidden.len()
+        {
+            return Err(invalid());
+        }
+        let source = super::resource::materialize(
+            tag,
+            &body.hidden,
+            &meanings[..body.hidden.len()],
+            &program.tables.borrow(),
+            &work,
+            &mut Ok,
+        )
+        .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
         return Ok(match &source.0[0] {
-            Type::Meaning {index, ..} => Some(*index),
+            Type::Meaning { index, .. } => Some(*index),
             Type::Parameter(_) | Type::Session(_) => None,
             _ => Some(usize::MAX),
         });
@@ -1680,38 +1980,65 @@ pub(crate) fn switch_aggregate_key(
     Ok(None)
 }
 
-pub(crate) fn repeat_length(length: &crate::mir::Length, meanings: &[Type], meter: &RunMeter)
-    -> Result<Option<u64>, crate::admission::RunError> {
+pub(crate) fn repeat_length(
+    length: &crate::mir::Length,
+    meanings: &[Type],
+    meter: &RunMeter,
+) -> Result<Option<u64>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     meter.work(1)?;
     match length {
         crate::mir::Length::Fixed(length) => Ok(Some(*length)),
         crate::mir::Length::Hidden(index) => match meanings.get(*index) {
             Some(Type::Number(number)) => {
-                meter.work(u64::try_from(number.bit_length().div_ceil(64)).map_err(|_| meter.refuse(RunBound::Work))?)?;
-                let length = number.to_u64().filter(|length| usize::try_from(*length).is_ok())
-                    .ok_or(RunError::InvalidInputReference {at: Locator::default()})?;
+                meter.work(
+                    u64::try_from(number.bit_length().div_ceil(64))
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                let length = number
+                    .to_u64()
+                    .filter(|length| usize::try_from(*length).is_ok())
+                    .ok_or(RunError::InvalidInputReference {
+                        at: Locator::default(),
+                    })?;
                 Ok(Some(length))
             }
-            Some(Type::Parameter(_) | Type::Session(_) | Type::Sum(_)) => Ok(None),
-            _ => Err(RunError::InvalidInputReference {at: Locator::default()}),
+            Some(Type::Parameter(_) | Type::Session(_) | Type::Sum(_)) => {
+                Ok(None)
+            }
+            _ => Err(RunError::InvalidInputReference {
+                at: Locator::default(),
+            }),
         },
     }
 }
 
-pub(crate) fn aggregate_operands<'a>(value: &'a crate::mir::Rvalue, meanings: &[Type], meter: &RunMeter)
-    -> Result<(&'a [crate::mir::Operand], bool), crate::admission::RunError> {
+pub(crate) fn aggregate_operands<'a>(
+    value: &'a crate::mir::Rvalue,
+    meanings: &[Type],
+    meter: &RunMeter,
+) -> Result<(&'a [crate::mir::Operand], bool), crate::admission::RunError> {
     meter.work(1)?;
     Ok(match value {
-        crate::mir::Rvalue::Construct {fields, ..} | crate::mir::Rvalue::Tuple(fields)
-            | crate::mir::Rvalue::Array(fields) => (fields, true),
-        crate::mir::Rvalue::Wrap {value, ..} | crate::mir::Rvalue::Pack {value, ..} => (core::slice::from_ref(value), true),
-        crate::mir::Rvalue::Repeat {value, length} => match repeat_length(length, meanings, meter)? {
-            Some(0) => (&[], true),
-            Some(_) => (core::slice::from_ref(value), true),
-            None => (core::slice::from_ref(value), false),
-        },
-        _ => return Err(crate::admission::RunError::InvalidReference {at: crate::admission::Locator::default()}),
+        crate::mir::Rvalue::Construct { fields, .. }
+        | crate::mir::Rvalue::Tuple(fields)
+        | crate::mir::Rvalue::Array(fields) => (fields, true),
+        crate::mir::Rvalue::Wrap { value, .. }
+        | crate::mir::Rvalue::Pack { value, .. } => {
+            (core::slice::from_ref(value), true)
+        }
+        crate::mir::Rvalue::Repeat { value, length } => {
+            match repeat_length(length, meanings, meter)? {
+                Some(0) => (&[], true),
+                Some(_) => (core::slice::from_ref(value), true),
+                None => (core::slice::from_ref(value), false),
+            }
+        }
+        _ => {
+            return Err(crate::admission::RunError::InvalidReference {
+                at: crate::admission::Locator::default(),
+            })
+        }
     })
 }
 
@@ -1723,60 +2050,139 @@ pub(crate) fn aggregate_schema<'a>(
     expected: &Type,
     prelude: &crate::value::Prelude,
     meter: Rc<RunMeter>,
-) -> Result<(Forest, &'a [crate::mir::Operand], bool, bool), crate::admission::RunError> {
+) -> Result<
+    (Forest, &'a [crate::mir::Operand], bool, bool),
+    crate::admission::RunError,
+> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
-    let invalid = || crate::value::Reason::Host("invalid aggregate source schema".into());
-    let body = program.bodies.get(site.0).ok_or(RunError::InvalidReference {at})?;
-    let shape = shapes.get(site.0).and_then(Option::as_ref).ok_or(RunError::InvalidReference {at})?;
-    let Some(crate::mir::Statement::Assign(local, value)) = body.blocks.get(site.1)
-        .and_then(|block| block.statements.get(site.2)) else {return Err(RunError::InvalidReference {at});};
-    let (operands, ready) = aggregate_operands(value, creator_meanings, &meter)?;
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    let invalid =
+        || crate::value::Reason::Host("invalid aggregate source schema".into());
+    let body = program
+        .bodies
+        .get(site.0)
+        .ok_or(RunError::InvalidReference { at })?;
+    let shape = shapes
+        .get(site.0)
+        .and_then(Option::as_ref)
+        .ok_or(RunError::InvalidReference { at })?;
+    let Some(crate::mir::Statement::Assign(local, value)) = body
+        .blocks
+        .get(site.1)
+        .and_then(|block| block.statements.get(site.2))
+    else {
+        return Err(RunError::InvalidReference { at });
+    };
+    let (operands, ready) =
+        aggregate_operands(value, creator_meanings, &meter)?;
     if record_parts(value).is_some() {
-        return constructed_fields(program, shapes, site, creator_meanings, expected, meter)
-            .map(|fields| (fields, operands, ready, false));
+        return constructed_fields(
+            program,
+            shapes,
+            site,
+            creator_meanings,
+            expected,
+            meter,
+        )
+        .map(|fields| (fields, operands, ready, false));
     }
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let result = (|| {
         let tables = program.tables.borrow();
-        let actual = project_context(&body.locals.get(*local).ok_or_else(invalid)?.ty,
-            body, shape, creator_meanings, &tables, &work)?;
-        if !super::resource::equal_current(&actual.0[0], expected, &work)? {return Err(invalid());}
+        let actual = project_context(
+            &body.locals.get(*local).ok_or_else(invalid)?.ty,
+            body,
+            shape,
+            creator_meanings,
+            &tables,
+            &work,
+        )?;
+        if !super::resource::equal_current(&actual.0[0], expected, &work)? {
+            return Err(invalid());
+        }
         work.nodes(1)?;
         work.edges(operands.len())?;
         let mut types = Forest::default();
         let mut identity_layer = false;
         match value {
             crate::mir::Rvalue::Tuple(parts) => {
-                let Type::Tuple(fields) = &actual.0[0] else {return Err(invalid());};
-                if fields.len() != parts.len() {return Err(invalid());}
+                let Type::Tuple(fields) = &actual.0[0] else {
+                    return Err(invalid());
+                };
+                if fields.len() != parts.len() {
+                    return Err(invalid());
+                }
                 for field in fields {
-                    let mut ty = super::resource::materialize(field, &[], &[], &tables, &work, &mut Ok)?;
+                    let mut ty = super::resource::materialize(
+                        field,
+                        &[],
+                        &[],
+                        &tables,
+                        &work,
+                        &mut Ok,
+                    )?;
                     types.0.append(&mut ty.0);
                 }
             }
-            crate::mir::Rvalue::Array(_) | crate::mir::Rvalue::Repeat {..} => {
+            crate::mir::Rvalue::Array(_)
+            | crate::mir::Rvalue::Repeat { .. } => {
                 let element = match &actual.0[0] {
-                    Type::Array {element, ..} => &**element,
-                    Type::Meaning {index, arguments} if [prelude.vec, prelude.deque].contains(&Some(*index))
-                        && arguments.len() == 1 => &arguments[0],
+                    Type::Array { element, .. } => &**element,
+                    Type::Meaning { index, arguments }
+                        if [prelude.vec, prelude.deque]
+                            .contains(&Some(*index))
+                            && arguments.len() == 1 =>
+                    {
+                        &arguments[0]
+                    }
                     _ => return Err(invalid()),
                 };
                 for _ in operands {
-                    let mut ty = super::resource::materialize(element, &[], &[], &tables, &work, &mut Ok)?;
+                    let mut ty = super::resource::materialize(
+                        element,
+                        &[],
+                        &[],
+                        &tables,
+                        &work,
+                        &mut Ok,
+                    )?;
                     types.0.append(&mut ty.0);
                 }
             }
-            crate::mir::Rvalue::Pack {tag, ..} => {
-                let mut source = project_context(tag, body, shape, creator_meanings, &tables, &work)?;
+            crate::mir::Rvalue::Pack { tag, .. } => {
+                let mut source = project_context(
+                    tag,
+                    body,
+                    shape,
+                    creator_meanings,
+                    &tables,
+                    &work,
+                )?;
                 if let Type::Packed(parts) = &actual.0[0] {
                     let mut found = false;
                     for part in parts {
                         work.proof(1)?;
-                        if super::resource::equal_current(part, &source.0[0], &work)? {found = true; break;}
+                        if super::resource::equal_current(
+                            part,
+                            &source.0[0],
+                            &work,
+                        )? {
+                            found = true;
+                            break;
+                        }
                     }
                     if !found {
-                        if !super::resource::equal_current(&source.0[0], &actual.0[0], &work)? {return Err(invalid());}
+                        if !super::resource::equal_current(
+                            &source.0[0],
+                            &actual.0[0],
+                            &work,
+                        )? {
+                            return Err(invalid());
+                        }
                         identity_layer = true;
                     }
                 }
@@ -1786,20 +2192,36 @@ pub(crate) fn aggregate_schema<'a>(
         }
         Ok::<_, crate::value::Reason>((types, identity_layer))
     })();
-    result.map(|(types, identity_layer)| (types, operands, ready, identity_layer)).map_err(|_| meter.exhausted()
-        .map_or(RunError::InvalidInputReference {at}, Into::into))
+    result
+        .map(|(types, identity_layer)| (types, operands, ready, identity_layer))
+        .map_err(|_| {
+            meter
+                .exhausted()
+                .map_or(RunError::InvalidInputReference { at }, Into::into)
+        })
 }
 
-pub(crate) fn packed_source_link(program: &crate::mir::Program, source: &Type,
-    inner: &crate::value::Packed, meter: Rc<RunMeter>) -> Result<bool, crate::admission::RunError> {
+pub(crate) fn packed_source_link(
+    program: &crate::mir::Program,
+    source: &Type,
+    inner: &crate::value::Packed,
+    meter: Rc<RunMeter>,
+) -> Result<bool, crate::admission::RunError> {
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let tables = program.tables.borrow();
     let result = (|| {
-        let bindings = super::resource::capture_bindings(&[source], &tables, &work)?;
+        let bindings =
+            super::resource::capture_bindings(&[source], &tables, &work)?;
         super::resource::source_link(source, &bindings, inner, &work)
     })();
-    result.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
-        crate::admission::RunError::InvalidInputReference {at: crate::admission::Locator::default()}, Into::into))
+    result.map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or(
+            crate::admission::RunError::InvalidInputReference {
+                at: crate::admission::Locator::default(),
+            },
+            Into::into,
+        )
+    })
 }
 
 pub(crate) fn constructed_fields(
@@ -1811,39 +2233,77 @@ pub(crate) fn constructed_fields(
     meter: Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
-    let invalid = || crate::value::Reason::Host("invalid constructed field source".into());
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    let invalid = || {
+        crate::value::Reason::Host("invalid constructed field source".into())
+    };
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let result = (|| {
         work.nodes(1)?;
         work.proof(1)?;
         let body = program.bodies.get(site.0).ok_or_else(invalid)?;
-        let shape = shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
-        let Some(crate::mir::Statement::Assign(local, value)) = body.blocks.get(site.1)
-            .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
-        let (meaning, constructor, fields) = record_parts(value).ok_or_else(invalid)?;
+        let shape = shapes
+            .get(site.0)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        let Some(crate::mir::Statement::Assign(local, value)) = body
+            .blocks
+            .get(site.1)
+            .and_then(|block| block.statements.get(site.2))
+        else {
+            return Err(invalid());
+        };
+        let (meaning, constructor, fields) =
+            record_parts(value).ok_or_else(invalid)?;
         let tables = program.tables.borrow();
-        let actual = project_context(&body.locals.get(*local).ok_or_else(invalid)?.ty,
-            body, shape, creator_meanings, &tables, &work)?;
-        let Type::Meaning {index, arguments} = &actual.0[0] else {return Err(invalid());};
-        if *index != meaning || !super::resource::equal_current(&actual.0[0], expected, &work)? {
+        let actual = project_context(
+            &body.locals.get(*local).ok_or_else(invalid)?.ty,
+            body,
+            shape,
+            creator_meanings,
+            &tables,
+            &work,
+        )?;
+        let Type::Meaning { index, arguments } = &actual.0[0] else {
+            return Err(invalid());
+        };
+        if *index != meaning
+            || !super::resource::equal_current(&actual.0[0], expected, &work)?
+        {
             return Err(invalid());
         }
         let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
-        let variant = meaning.constructors.get(constructor).ok_or_else(invalid)?;
-        if meaning.resource || variant.fields.len() != fields.len() {return Err(invalid());}
+        let variant =
+            meaning.constructors.get(constructor).ok_or_else(invalid)?;
+        if meaning.resource || variant.fields.len() != fields.len() {
+            return Err(invalid());
+        }
         work.edges(fields.len())?;
         let mut result = Forest::default();
         for field in &variant.fields {
             work.proof(1)?;
-            let mut ty = super::resource::materialize(&field.ty, &meaning.parameters, arguments,
-                &tables, &work, &mut Ok)?;
+            let mut ty = super::resource::materialize(
+                &field.ty,
+                &meaning.parameters,
+                arguments,
+                &tables,
+                &work,
+                &mut Ok,
+            )?;
             result.0.append(&mut ty.0);
         }
         normalize_projected(&mut result, &tables, &work)?;
         Ok::<_, crate::value::Reason>(result)
     })();
-    result.map_err(|_| meter.exhausted().map_or(RunError::InvalidInputReference {at}, Into::into))
+    result.map_err(|_| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidInputReference { at }, Into::into)
+    })
 }
 
 pub(crate) fn constructed_receiver(
@@ -1876,18 +2336,22 @@ pub(crate) fn constructed_receiver(
         if shape.source_node != creator.node {
             return Err(invalid());
         }
-        let Some(crate::mir::Statement::Assign(local, value)) = creator.blocks.get(site.1)
-            .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
-        let (meaning, constructor, fields) = record_parts(value).ok_or_else(invalid)?;
+        let Some(crate::mir::Statement::Assign(local, value)) = creator
+            .blocks
+            .get(site.1)
+            .and_then(|block| block.statements.get(site.2))
+        else {
+            return Err(invalid());
+        };
+        let (meaning, constructor, fields) =
+            record_parts(value).ok_or_else(invalid)?;
         let tables = program.tables.borrow();
         let declared = tables.meanings.get(meaning).ok_or_else(invalid)?;
         if declared.resource {
             return Ok(false);
         }
-        let variant = declared
-            .constructors
-            .get(constructor)
-            .ok_or_else(invalid)?;
+        let variant =
+            declared.constructors.get(constructor).ok_or_else(invalid)?;
         if variant.fields.len() != fields.len() {
             return Err(invalid());
         }
@@ -1900,8 +2364,7 @@ pub(crate) fn constructed_receiver(
             &tables,
             &work,
         )?;
-        if !matches!(&actual.0[0],Type::Meaning {index,..} if *index==meaning)
-        {
+        if !matches!(&actual.0[0],Type::Meaning {index,..} if *index==meaning) {
             return Err(invalid());
         }
         let receiver = program

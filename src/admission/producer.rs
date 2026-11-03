@@ -1687,37 +1687,68 @@ pub struct CheckedWithdrawal {
     pub(crate) catalog: Rc<Catalog>,
     pub(crate) original: session::Withdrawn,
 }
-fn charge_prelude_declarations(declarations: &crate::decl::Declarations, meter: &RunMeter)
-    -> Result<(), super::PrepareError> {
+fn charge_prelude_declarations(
+    declarations: &crate::decl::Declarations,
+    meter: &RunMeter,
+) -> Result<(), super::PrepareError> {
     for entry in &declarations.prelude.module.entries {
-        meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+        meter
+            .work(1)
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         if let crate::ast::Entry::Item(crate::ast::Item {
-            kind: crate::ast::ItemKind::Impl {members, ..}, ..}) = entry {
-            meter.work(u64::try_from(members.len()).map_err(|_| super::PrepareError::LimitExceeded {
-                bound: meter.refuse(RunBound::Work)})?)
-                .map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+            kind: crate::ast::ItemKind::Impl { members, .. },
+            ..
+        }) = entry
+        {
+            meter
+                .work(u64::try_from(members.len()).map_err(|_| {
+                    super::PrepareError::LimitExceeded {
+                        bound: meter.refuse(RunBound::Work),
+                    }
+                })?)
+                .map_err(|bound| super::PrepareError::LimitExceeded {
+                    bound,
+                })?;
         }
     }
     Ok(())
 }
-fn prelude_selector_at(interface: &super::Interface, site: crate::token::Span, meter: &RunMeter)
-    -> Result<Option<usize>, super::PrepareError> {
+fn prelude_selector_at(
+    interface: &super::Interface,
+    site: crate::token::Span,
+    meter: &RunMeter,
+) -> Result<Option<usize>, super::PrepareError> {
     let mut selected = None;
     for (index, source) in interface.members().iter().enumerate() {
-        meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
-        if source.member.origin == crate::resolve::Origin::Prelude && source.member.declaration == site {
-            if selected.replace(index).is_some() {return Err(super::PrepareError::InvalidSource {site});}
+        meter
+            .work(1)
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        if source.member.origin == crate::resolve::Origin::Prelude
+            && source.member.declaration == site
+        {
+            if selected.replace(index).is_some() {
+                return Err(super::PrepareError::InvalidSource { site });
+            }
         }
     }
     Ok(selected)
 }
-fn capture_prelude_selectors(declarations: &crate::decl::Declarations, interface: &super::Interface,
-    meter: &RunMeter) -> Result<Vec<Option<usize>>, super::PrepareError> {
+fn capture_prelude_selectors(
+    declarations: &crate::decl::Declarations,
+    interface: &super::Interface,
+    meter: &RunMeter,
+) -> Result<Vec<Option<usize>>, super::PrepareError> {
     charge_prelude_declarations(declarations, meter)?;
-    meter.nodes(1).map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+    meter
+        .nodes(1)
+        .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
     let mut selected = Vec::new();
-    for name in crate::check::lower::declaration_names(&declarations.prelude.module) {
-        meter.edges(1).map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+    for name in
+        crate::check::lower::declaration_names(&declarations.prelude.module)
+    {
+        meter
+            .edges(1)
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         selected.push(prelude_selector_at(interface, name.span, meter)?);
     }
     Ok(selected)

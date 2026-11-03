@@ -803,16 +803,24 @@ impl<'a> InputRoots<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AggregateKind {Record, Tuple, Array, Repeat, Pack}
+enum AggregateKind {
+    Record,
+    Tuple,
+    Array,
+    Repeat,
+    Pack,
+}
 impl AggregateKind {
     fn of(value: &crate::mir::Rvalue) -> Option<Self> {
         use crate::mir::Rvalue;
         match value {
-            Rvalue::Construct {..} | Rvalue::Wrap {..} => Some(Self::Record),
+            Rvalue::Construct { .. } | Rvalue::Wrap { .. } => {
+                Some(Self::Record)
+            }
             Rvalue::Tuple(_) => Some(Self::Tuple),
             Rvalue::Array(_) => Some(Self::Array),
-            Rvalue::Repeat {..} => Some(Self::Repeat),
-            Rvalue::Pack {..} => Some(Self::Pack),
+            Rvalue::Repeat { .. } => Some(Self::Repeat),
+            Rvalue::Pack { .. } => Some(Self::Pack),
             _ => None,
         }
     }
@@ -878,8 +886,20 @@ impl PartialEq for ValueSource<'_> {
                     statement: z,
                 },
             ) => (a, b, c) == (x, y, z),
-            (Self::Aggregate {kind: a, context: b, block: c, statement: d},
-                Self::Aggregate {kind: w, context: x, block: y, statement: z}) => (a, b, c, d) == (w, x, y, z),
+            (
+                Self::Aggregate {
+                    kind: a,
+                    context: b,
+                    block: c,
+                    statement: d,
+                },
+                Self::Aggregate {
+                    kind: w,
+                    context: x,
+                    block: y,
+                    statement: z,
+                },
+            ) => (a, b, c, d) == (w, x, y, z),
             _ => false,
         }
     }
@@ -1337,7 +1357,11 @@ pub(super) struct Context<'a> {
     arguments: Vec<Option<ArgumentSource<'a>>>,
 }
 impl<'a> Trace<'a> {
-    fn retain_roots(&mut self, roots: &InputRoots<'a>, meter: &Rc<RunMeter>) -> Result<(), RunError> {
+    fn retain_roots(
+        &mut self,
+        roots: &InputRoots<'a>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
         for root in &roots.callables {
             meter.work(1)?;
             let Value::Function(closure) = root.value else {
@@ -2637,9 +2661,20 @@ impl<'a> Trace<'a> {
         context: usize,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
-        let owner = self.contexts.get(context).ok_or(RunError::InvalidReference {at: Locator::default()})?;
-        let ty = crate::vm::admission::local_context(program, self.shapes, owner.body, 0,
-            &owner.meanings.0, Rc::clone(meter))?;
+        let owner =
+            self.contexts
+                .get(context)
+                .ok_or(RunError::InvalidReference {
+                    at: Locator::default(),
+                })?;
+        let ty = crate::vm::admission::local_context(
+            program,
+            self.shapes,
+            owner.body,
+            0,
+            &owner.meanings.0,
+            Rc::clone(meter),
+        )?;
         meter.nodes(2)?;
         meter.edges(1)?;
         let mut pending = alloc::vec![(ty, Vec::new(), None)];
@@ -2651,86 +2686,213 @@ impl<'a> Trace<'a> {
             match &ty.0[0] {
                 ir::Type::Tuple(parts) => {
                     for (field, ty) in parts.iter().enumerate() {
-                        let length = fields.len().checked_add(1).ok_or_else(|| meter.refuse(RunBound::Edges))?;
+                        let length = fields
+                            .len()
+                            .checked_add(1)
+                            .ok_or_else(|| meter.refuse(RunBound::Edges))?;
                         meter.nodes(2)?;
-                        meter.edges(length.checked_add(1).ok_or_else(|| meter.refuse(RunBound::Edges))?)?;
-                        meter.work(u64::try_from(length).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                        meter.edges(
+                            length
+                                .checked_add(1)
+                                .ok_or_else(|| meter.refuse(RunBound::Edges))?,
+                        )?;
+                        meter.work(
+                            u64::try_from(length)
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
                         let mut path = Vec::with_capacity(length);
                         path.push(field);
                         path.extend_from_slice(&fields);
-                        pending.push((crate::vm::admission::copy_type(ty, Rc::clone(meter))?, path, anchor));
+                        pending.push((
+                            crate::vm::admission::copy_type(
+                                ty,
+                                Rc::clone(meter),
+                            )?,
+                            path,
+                            anchor,
+                        ));
                     }
                 }
                 expected => {
                     let (sources, ready) = if let Some(source) = anchor {
                         meter.edges(fields.len())?;
-                        meter.work(u64::try_from(fields.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
-                        let result = self.source_work(program, references, SourceWork::Emit {
-                            source, fields: fields.to_vec(), goal: 0}, meter)?;
+                        meter.work(
+                            u64::try_from(fields.len())
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
+                        let result = self.source_work(
+                            program,
+                            references,
+                            SourceWork::Emit {
+                                source,
+                                fields: fields.to_vec(),
+                                goal: 0,
+                            },
+                            meter,
+                        )?;
                         (result.values, result.complete)
-                    } else {self.return_fields(program, references, context, &fields, meter)?};
+                    } else {
+                        self.return_fields(
+                            program, references, context, &fields, meter,
+                        )?
+                    };
                     complete &= ready;
                     for source in sources {
                         meter.work(1)?;
                         let mut known = false;
                         for (prior, ty) in &visited {
                             meter.work(1)?;
-                            if *prior == source && crate::vm::admission::types_equal(&ty.0[0], expected, meter)? {
+                            if *prior == source
+                                && crate::vm::admission::types_equal(
+                                    &ty.0[0], expected, meter,
+                                )?
+                            {
                                 known = true;
                                 break;
                             }
                         }
-                        if known {continue;}
+                        if known {
+                            continue;
+                        }
                         meter.edges(1)?;
-                        visited.push((source, crate::vm::admission::copy_type(expected, Rc::clone(meter))?));
-                        if matches!(expected, ir::Type::Function {..}) {
-                            let shape = crate::vm::admission::callable_expectation(expected, Rc::clone(meter))?;
-                            let view = self.prepare_view(source, program, &shape, meter)?;
+                        visited.push((
+                            source,
+                            crate::vm::admission::copy_type(
+                                expected,
+                                Rc::clone(meter),
+                            )?,
+                        ));
+                        if matches!(expected, ir::Type::Function { .. }) {
+                            let shape =
+                                crate::vm::admission::callable_expectation(
+                                    expected,
+                                    Rc::clone(meter),
+                                )?;
+                            let view = self
+                                .prepare_view(source, program, &shape, meter)?;
                             let body = self.view_body(&view, program)?;
                             meter.nodes(1)?;
                             meter.edges(view.arguments.len())?;
                             let mut arguments = Vec::new();
                             for argument in &view.arguments {
                                 meter.work(1)?;
-                                arguments.push(argument.as_ref().map(|source| source.copied(meter)).transpose()?);
+                                arguments.push(
+                                    argument
+                                        .as_ref()
+                                        .map(|source| source.copied(meter))
+                                        .transpose()?,
+                                );
                             }
                             meter.edges(1)?;
                             let meanings = Rc::clone(&view.meanings);
                             let view = self.insert_view(view, meter)?;
-                            self.insert(body, meanings, Some(ValueSource::View(view)), arguments, meter)?;
-                        } else if let ValueSource::Aggregate {kind, context: creator, block, statement} = source {
-                            let parent = self.contexts.get(creator).ok_or(RunError::InvalidReference {at: Locator::default()})?;
-                            let value = program.bodies.get(parent.body).and_then(|body| body.blocks.get(block))
-                                .and_then(|block| block.statements.get(statement));
-                            if !matches!(value, Some(crate::mir::Statement::Assign(_, value)) if AggregateKind::of(value) == Some(kind)) {
-                                return Err(RunError::InvalidReference {at: Locator::default()});
+                            self.insert(
+                                body,
+                                meanings,
+                                Some(ValueSource::View(view)),
+                                arguments,
+                                meter,
+                            )?;
+                        } else if let ValueSource::Aggregate {
+                            kind,
+                            context: creator,
+                            block,
+                            statement,
+                        } = source
+                        {
+                            let parent = self.contexts.get(creator).ok_or(
+                                RunError::InvalidReference {
+                                    at: Locator::default(),
+                                },
+                            )?;
+                            let value = program
+                                .bodies
+                                .get(parent.body)
+                                .and_then(|body| body.blocks.get(block))
+                                .and_then(|block| {
+                                    block.statements.get(statement)
+                                });
+                            if !matches!(value, Some(crate::mir::Statement::Assign(_, value)) if AggregateKind::of(value) == Some(kind))
+                            {
+                                return Err(RunError::InvalidReference {
+                                    at: Locator::default(),
+                                });
                             }
-                            let (mut fields, operands, ready, identity_layer) = crate::vm::admission::aggregate_schema(program, self.shapes,
-                                (parent.body, block, statement), &parent.meanings.0, expected, &self.prelude, Rc::clone(meter))?;
+                            let (mut fields, operands, ready, identity_layer) =
+                                crate::vm::admission::aggregate_schema(
+                                    program,
+                                    self.shapes,
+                                    (parent.body, block, statement),
+                                    &parent.meanings.0,
+                                    expected,
+                                    &self.prelude,
+                                    Rc::clone(meter),
+                                )?;
                             complete &= ready;
-                            if fields.0.len() != operands.len() {return Err(RunError::InvalidReference {at: Locator::default()});}
+                            if fields.0.len() != operands.len() {
+                                return Err(RunError::InvalidReference {
+                                    at: Locator::default(),
+                                });
+                            }
                             for field in (0..fields.0.len()).rev() {
                                 meter.nodes(1)?;
                                 meter.edges(1)?;
-                                let ty = Forest(alloc::vec![fields.0.pop().expect("actual aggregate member")]);
-                                let (members, ready) = self.sources(program, references, OperandUse {
-                                    context: creator, block, before: statement, operand: operands[field], fields: Vec::new()}, meter)?;
+                                let ty = Forest(alloc::vec![fields
+                                    .0
+                                    .pop()
+                                    .expect("actual aggregate member")]);
+                                let (members, ready) = self.sources(
+                                    program,
+                                    references,
+                                    OperandUse {
+                                        context: creator,
+                                        block,
+                                        before: statement,
+                                        operand: operands[field],
+                                        fields: Vec::new(),
+                                    },
+                                    meter,
+                                )?;
                                 complete &= ready;
                                 for member in members {
                                     if kind == AggregateKind::Pack {
-                                        let valid = self.packed_payload_link(program, &ty.0[0], member,
-                                            identity_layer, meter)?;
-                                        if !valid {return Err(RunError::InvalidInputReference {at: Locator::default()});}
+                                        let valid = self.packed_payload_link(
+                                            program,
+                                            &ty.0[0],
+                                            member,
+                                            identity_layer,
+                                            meter,
+                                        )?;
+                                        if !valid {
+                                            return Err(RunError::InvalidInputReference {at: Locator::default()});
+                                        }
                                     }
                                     meter.nodes(1)?;
                                     meter.edges(1)?;
-                                    pending.push((crate::vm::admission::copy_type(&ty.0[0], Rc::clone(meter))?, Vec::new(), Some(member)));
+                                    pending.push((
+                                        crate::vm::admission::copy_type(
+                                            &ty.0[0],
+                                            Rc::clone(meter),
+                                        )?,
+                                        Vec::new(),
+                                        Some(member),
+                                    ));
                                 }
                             }
                         } else if let ValueSource::Value(value) = source {
-                            let mut roots = InputRoots::collect(value, expected, &program.tables.borrow(),
-                                &self.prelude, Rc::clone(meter))?;
-                            roots.closure_parts(program, self.shapes, &self.prelude, Rc::clone(meter))?;
+                            let mut roots = InputRoots::collect(
+                                value,
+                                expected,
+                                &program.tables.borrow(),
+                                &self.prelude,
+                                Rc::clone(meter),
+                            )?;
+                            roots.closure_parts(
+                                program,
+                                self.shapes,
+                                &self.prelude,
+                                Rc::clone(meter),
+                            )?;
                             self.retain_roots(&roots, meter)?;
                         }
                     }
@@ -2750,18 +2912,46 @@ impl<'a> Trace<'a> {
     ) -> Result<bool, RunError> {
         meter.work(1)?;
         match payload {
-            ValueSource::Aggregate {kind: AggregateKind::Pack, context, block, statement} => {
-                let invalid = || RunError::InvalidReference {at: Locator::default()};
+            ValueSource::Aggregate {
+                kind: AggregateKind::Pack,
+                context,
+                block,
+                statement,
+            } => {
+                let invalid = || RunError::InvalidReference {
+                    at: Locator::default(),
+                };
                 let parent = self.contexts.get(context).ok_or_else(invalid)?;
-                let Some(crate::mir::Statement::Assign(local, crate::mir::Rvalue::Pack {..})) = program.bodies
-                    .get(parent.body).and_then(|body| body.blocks.get(block))
-                    .and_then(|block| block.statements.get(statement)) else {return Err(invalid());};
-                let target = crate::vm::admission::local_context(program, self.shapes, parent.body,
-                    *local, &parent.meanings.0, Rc::clone(meter))?;
-                crate::vm::admission::types_equal(source, &target.0[0], meter).map_err(Into::into)
+                let Some(crate::mir::Statement::Assign(
+                    local,
+                    crate::mir::Rvalue::Pack { .. },
+                )) = program
+                    .bodies
+                    .get(parent.body)
+                    .and_then(|body| body.blocks.get(block))
+                    .and_then(|block| block.statements.get(statement))
+                else {
+                    return Err(invalid());
+                };
+                let target = crate::vm::admission::local_context(
+                    program,
+                    self.shapes,
+                    parent.body,
+                    *local,
+                    &parent.meanings.0,
+                    Rc::clone(meter),
+                )?;
+                crate::vm::admission::types_equal(source, &target.0[0], meter)
+                    .map_err(Into::into)
             }
-            ValueSource::Value(Value::Packed(inner)) => crate::vm::admission::packed_source_link(
-                program, source, inner, Rc::clone(meter)),
+            ValueSource::Value(Value::Packed(inner)) => {
+                crate::vm::admission::packed_source_link(
+                    program,
+                    source,
+                    inner,
+                    Rc::clone(meter),
+                )
+            }
             _ => Ok(!identity_layer),
         }
     }
@@ -2820,7 +3010,10 @@ impl<'a> Trace<'a> {
                     operand: crate::mir::Operand::Local(0),
                     fields: {
                         meter.edges(fields.len())?;
-                        meter.work(u64::try_from(fields.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                        meter.work(
+                            u64::try_from(fields.len())
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
                         fields.to_vec()
                     },
                 },
@@ -3185,35 +3378,88 @@ impl<'a> Trace<'a> {
                     )?;
                     continue;
                 }
-                SourceWork::SwitchSources {sources, goal, context, block, target, fields} => {
-                    let mut complete = results[goal].complete && results[sources].done && results[sources].complete;
-                    let parent = self.contexts.get(context).ok_or_else(invalid)?;
-                    let Some(Terminator::Switch {cases, otherwise, ..}) = program.bodies.get(parent.body)
-                        .and_then(|body| body.blocks.get(block)).map(|block| &block.terminator)
-                        else {return Err(invalid());};
+                SourceWork::SwitchSources {
+                    sources,
+                    goal,
+                    context,
+                    block,
+                    target,
+                    fields,
+                } => {
+                    let mut complete = results[goal].complete
+                        && results[sources].done
+                        && results[sources].complete;
+                    let parent =
+                        self.contexts.get(context).ok_or_else(invalid)?;
+                    let Some(Terminator::Switch {
+                        cases, otherwise, ..
+                    }) = program
+                        .bodies
+                        .get(parent.body)
+                        .and_then(|body| body.blocks.get(block))
+                        .map(|block| &block.terminator)
+                    else {
+                        return Err(invalid());
+                    };
                     for source in &results[sources].values {
                         meter.work(1)?;
                         let key = match *source {
-                            ValueSource::Value(value) => crate::vm::admission::switch_value_key(value),
-                            ValueSource::Aggregate {context, block, statement, ..} => {
-                                let parent = self.contexts.get(context).ok_or_else(invalid)?;
-                                crate::vm::admission::switch_aggregate_key(program, self.shapes,
-                                    (parent.body, block, statement), &parent.meanings.0, Rc::clone(meter))?
+                            ValueSource::Value(value) => {
+                                crate::vm::admission::switch_value_key(value)
+                            }
+                            ValueSource::Aggregate {
+                                context,
+                                block,
+                                statement,
+                                ..
+                            } => {
+                                let parent = self
+                                    .contexts
+                                    .get(context)
+                                    .ok_or_else(invalid)?;
+                                crate::vm::admission::switch_aggregate_key(
+                                    program,
+                                    self.shapes,
+                                    (parent.body, block, statement),
+                                    &parent.meanings.0,
+                                    Rc::clone(meter),
+                                )?
                             }
                             _ => None,
                         };
                         if let Some(key) = key {
-                            meter.work(u64::try_from(cases.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
-                            let selected = cases.iter().find(|(case, _)| *case == key)
-                                .map(|(_, block)| *block).or(*otherwise);
-                            if selected != Some(target) {continue;}
-                        } else {complete = false;}
-                        SourceWork::emit(&mut pending, *source, &fields, goal, meter)?;
+                            meter.work(
+                                u64::try_from(cases.len()).map_err(|_| {
+                                    meter.refuse(RunBound::Work)
+                                })?,
+                            )?;
+                            let selected = cases
+                                .iter()
+                                .find(|(case, _)| *case == key)
+                                .map(|(_, block)| *block)
+                                .or(*otherwise);
+                            if selected != Some(target) {
+                                continue;
+                            }
+                        } else {
+                            complete = false;
+                        }
+                        SourceWork::emit(
+                            &mut pending,
+                            *source,
+                            &fields,
+                            goal,
+                            meter,
+                        )?;
                     }
                     results[goal].complete = complete;
                     continue;
                 }
-                SourceWork::PreflightSources {sources, goal, allow_empty} => {
+                SourceWork::PreflightSources {
+                    sources,
+                    goal,
+                    allow_empty,
+                } => {
                     if results[sources].values.is_empty() && !allow_empty {
                         results[goal].complete = false;
                     }
@@ -3267,19 +3513,44 @@ impl<'a> Trace<'a> {
                     }
                     meter.nodes(1)?;
                     let mut queries = Vec::new();
-                    if let ValueSource::Aggregate {kind, context, block, statement} = source {
-                        let parent = self.contexts.get(context).ok_or_else(invalid)?;
-                        let Some(Statement::Assign(_, value)) = program.bodies.get(parent.body)
-                            .and_then(|body| body.blocks.get(block)).and_then(|block| block.statements.get(statement))
-                            else {return Err(invalid());};
-                        if AggregateKind::of(value) != Some(kind) {return Err(invalid());}
-                        let (fields, ready) = crate::vm::admission::aggregate_operands(value, &parent.meanings.0, meter)?;
+                    if let ValueSource::Aggregate {
+                        kind,
+                        context,
+                        block,
+                        statement,
+                    } = source
+                    {
+                        let parent =
+                            self.contexts.get(context).ok_or_else(invalid)?;
+                        let Some(Statement::Assign(_, value)) = program
+                            .bodies
+                            .get(parent.body)
+                            .and_then(|body| body.blocks.get(block))
+                            .and_then(|block| block.statements.get(statement))
+                        else {
+                            return Err(invalid());
+                        };
+                        if AggregateKind::of(value) != Some(kind) {
+                            return Err(invalid());
+                        }
+                        let (fields, ready) =
+                            crate::vm::admission::aggregate_operands(
+                                value,
+                                &parent.meanings.0,
+                                meter,
+                            )?;
                         results[owner].complete &= ready;
                         meter.nodes(fields.len())?;
                         meter.edges(fields.len())?;
                         for operand in fields {
                             meter.work(1)?;
-                            queries.push(OperandUse {context, block, before: statement, operand: *operand, fields: Vec::new()});
+                            queries.push(OperandUse {
+                                context,
+                                block,
+                                before: statement,
+                                operand: *operand,
+                                fields: Vec::new(),
+                            });
                         }
                     } else {
                         let Some(view) = self.view_state(
@@ -3477,7 +3748,8 @@ impl<'a> Trace<'a> {
                     fields,
                     goal,
                 } => {
-                    if let ValueSource::Aggregate { kind,
+                    if let ValueSource::Aggregate {
+                        kind,
                         context,
                         block,
                         statement,
@@ -3488,10 +3760,7 @@ impl<'a> Trace<'a> {
                                 .contexts
                                 .get(context)
                                 .ok_or_else(invalid)?;
-                            let Some(Statement::Assign(
-                                local,
-                                value,
-                            )) = program
+                            let Some(Statement::Assign(local, value)) = program
                                 .bodies
                                 .get(parent.body)
                                 .and_then(|body| body.blocks.get(block))
@@ -3501,7 +3770,9 @@ impl<'a> Trace<'a> {
                             else {
                                 return Err(invalid());
                             };
-                            if AggregateKind::of(value) != Some(kind) {return Err(invalid());}
+                            if AggregateKind::of(value) != Some(kind) {
+                                return Err(invalid());
+                            }
                             SourceWork::read(
                                 &mut pending,
                                 context,
@@ -3911,11 +4182,12 @@ impl<'a> Trace<'a> {
                 Operand::Global(index) => {
                     let value = self
                         .machine
-                        .map(|machine| {
-                            match self.prepared {
-                                Some(prepared) => prepared.known_global(machine, program, index, meter),
-                                None => crate::vm::admission::known_global(machine, program, index, meter),
-                            }
+                        .map(|machine| match self.prepared {
+                            Some(prepared) => prepared
+                                .known_global(machine, program, index, meter),
+                            None => crate::vm::admission::known_global(
+                                machine, program, index, meter,
+                            ),
                         })
                         .transpose()?
                         .flatten();
@@ -3932,21 +4204,49 @@ impl<'a> Trace<'a> {
                             goal,
                             meter,
                         )?;
-                    } else if let Some((target, meanings)) = self.prepared.zip(self.machine)
-                        .map(|(prepared, machine)| prepared.global_context(machine, index, meter))
-                        .transpose()?.flatten() {
+                    } else if let Some((target, meanings)) = self
+                        .prepared
+                        .zip(self.machine)
+                        .map(|(prepared, machine)| {
+                            prepared.global_context(machine, index, meter)
+                        })
+                        .transpose()?
+                        .flatten()
+                    {
                         meter.nodes(1)?;
-                        let target = self.insert(target, Rc::new(meanings), None, Vec::new(), meter)?;
+                        let target = self.insert(
+                            target,
+                            Rc::new(meanings),
+                            None,
+                            Vec::new(),
+                            meter,
+                        )?;
                         let mut found = false;
                         for &(body_index, returned) in references {
                             meter.work(1)?;
-                            if body_index != self.contexts[target].body {continue;}
-                            let returned_block = program.bodies.get(body_index)
-                                .and_then(|body| body.blocks.get(returned)).ok_or_else(invalid)?;
-                            if matches!(returned_block.terminator, Terminator::Return) {
+                            if body_index != self.contexts[target].body {
+                                continue;
+                            }
+                            let returned_block = program
+                                .bodies
+                                .get(body_index)
+                                .and_then(|body| body.blocks.get(returned))
+                                .ok_or_else(invalid)?;
+                            if matches!(
+                                returned_block.terminator,
+                                Terminator::Return
+                            ) {
                                 found = true;
-                                SourceWork::read(&mut pending, target, returned, returned_block.statements.len(),
-                                    Operand::Local(0), &item.fields, goal, meter)?;
+                                SourceWork::read(
+                                    &mut pending,
+                                    target,
+                                    returned,
+                                    returned_block.statements.len(),
+                                    Operand::Local(0),
+                                    &item.fields,
+                                    goal,
+                                    meter,
+                                )?;
                             }
                         }
                         results[goal].complete &= found;
@@ -3992,11 +4292,18 @@ impl<'a> Trace<'a> {
                                             meter,
                                         )?;
                                     }
-                                    value if item.fields.is_empty() && AggregateKind::of(value).is_some() =>
+                                    value
+                                        if item.fields.is_empty()
+                                            && AggregateKind::of(value)
+                                                .is_some() =>
                                     {
                                         SourceWork::emit(
                                             &mut pending,
-                                            ValueSource::Aggregate { kind: AggregateKind::of(value).expect("matched actual aggregate"),
+                                            ValueSource::Aggregate {
+                                                kind: AggregateKind::of(value)
+                                                    .expect(
+                                                    "matched actual aggregate",
+                                                ),
                                                 context: item.context,
                                                 block: item.block,
                                                 statement: index,
@@ -4032,21 +4339,49 @@ impl<'a> Trace<'a> {
                                             results[goal].complete = false;
                                         }
                                     }
-                                    Rvalue::Repeat {value, length} => {
+                                    Rvalue::Repeat { value, length } => {
                                         if let Some(field) = item.fields.pop() {
                                             let length = crate::vm::admission::repeat_length(length, &context.meanings.0, meter)?;
-                                            if length.is_none() {results[goal].complete = false;}
-                                            if length.is_none_or(|length| u64::try_from(field).is_ok_and(|field| field < length)) {
-                                                SourceWork::read(&mut pending, item.context, item.block, index,
-                                                    *value, &item.fields, goal, meter)?;
-                                            } else {results[goal].complete = false;}
-                                        } else {results[goal].complete = false;}
+                                            if length.is_none() {
+                                                results[goal].complete = false;
+                                            }
+                                            if length.is_none_or(|length| {
+                                                u64::try_from(field).is_ok_and(
+                                                    |field| field < length,
+                                                )
+                                            }) {
+                                                SourceWork::read(
+                                                    &mut pending,
+                                                    item.context,
+                                                    item.block,
+                                                    index,
+                                                    *value,
+                                                    &item.fields,
+                                                    goal,
+                                                    meter,
+                                                )?;
+                                            } else {
+                                                results[goal].complete = false;
+                                            }
+                                        } else {
+                                            results[goal].complete = false;
+                                        }
                                     }
-                                    Rvalue::Wrap {value, ..} => {
+                                    Rvalue::Wrap { value, .. } => {
                                         if item.fields.pop() == Some(0) {
-                                            SourceWork::read(&mut pending, item.context, item.block, index,
-                                                *value, &item.fields, goal, meter)?;
-                                        } else {results[goal].complete = false;}
+                                            SourceWork::read(
+                                                &mut pending,
+                                                item.context,
+                                                item.block,
+                                                index,
+                                                *value,
+                                                &item.fields,
+                                                goal,
+                                                meter,
+                                            )?;
+                                        } else {
+                                            results[goal].complete = false;
+                                        }
                                     }
                                     Rvalue::Pack { value, .. } => {
                                         if item.fields.pop().is_some() {
@@ -4231,28 +4566,65 @@ impl<'a> Trace<'a> {
                             if !reaches {
                                 continue;
                             }
-                            if let Terminator::Switch {value, ..} = &prior.terminator {
+                            if let Terminator::Switch { value, .. } =
+                                &prior.terminator
+                            {
                                 if *value == item.operand {
-                                    let query = OperandUse {context: item.context, block: predecessor,
-                                        before: prior.statements.len(), operand: item.operand, fields: Vec::new()};
-                                    meter.work(u64::try_from(switch_inputs.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
-                                    let prior = switch_inputs.iter().find_map(|(input, result)| (input == &query).then_some(*result));
-                                    let sources = if let Some(prior) = prior {prior} else {
+                                    let query = OperandUse {
+                                        context: item.context,
+                                        block: predecessor,
+                                        before: prior.statements.len(),
+                                        operand: item.operand,
+                                        fields: Vec::new(),
+                                    };
+                                    meter.work(
+                                        u64::try_from(switch_inputs.len())
+                                            .map_err(|_| {
+                                                meter.refuse(RunBound::Work)
+                                            })?,
+                                    )?;
+                                    let prior = switch_inputs.iter().find_map(
+                                        |(input, result)| {
+                                            (input == &query).then_some(*result)
+                                        },
+                                    );
+                                    let sources = if let Some(prior) = prior {
+                                        prior
+                                    } else {
                                         meter.nodes(2)?;
                                         meter.edges(2)?;
                                         let sources = results.len();
-                                        results.push(SourceResult {values: Vec::new(), complete: true, done: false});
-                                        switch_inputs.push((query.clone(), sources));
+                                        results.push(SourceResult {
+                                            values: Vec::new(),
+                                            complete: true,
+                                            done: false,
+                                        });
+                                        switch_inputs
+                                            .push((query.clone(), sources));
                                         sources
                                     };
-                                    SourceWork::reserve(item.fields.len(), meter)?;
-                                    pending.push(SourceWork::SwitchSources {sources, goal, context: item.context,
-                                        block: predecessor, target: item.block, fields: item.fields.clone()});
+                                    SourceWork::reserve(
+                                        item.fields.len(),
+                                        meter,
+                                    )?;
+                                    pending.push(SourceWork::SwitchSources {
+                                        sources,
+                                        goal,
+                                        context: item.context,
+                                        block: predecessor,
+                                        target: item.block,
+                                        fields: item.fields.clone(),
+                                    });
                                     if prior.is_none() {
                                         SourceWork::reserve(0, meter)?;
-                                        pending.push(SourceWork::Done {goal: sources});
+                                        pending.push(SourceWork::Done {
+                                            goal: sources,
+                                        });
                                         SourceWork::reserve(0, meter)?;
-                                        pending.push(SourceWork::Read {value: query, goal: sources});
+                                        pending.push(SourceWork::Read {
+                                            value: query,
+                                            goal: sources,
+                                        });
                                     }
                                     continue;
                                 }
@@ -4501,9 +4873,16 @@ mod tests {
     }
     fn prepared_result_callback(layout: usize) {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
-        let mut source = crate::admission::producer::CheckedSession::new(declarations,
-            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        declarations
+            .module("host", "pub echo: Integer -> Integer")
+            .unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let tail = match layout {
             0 => "(callback, ())",
             1 => "type Holder<T> { callback: T }\n(Holder callback, ())",
@@ -4515,16 +4894,26 @@ mod tests {
             7 => "((Just () |: (_ => callback)), ())",
             _ => unreachable!(),
         };
-        let text = alloc::format!("use host\ncallback: () -> Integer = _ => host.echo 7\n{tail}");
+        let text = alloc::format!(
+            "use host\ncallback: () -> Integer = _ => host.echo 7\n{tail}"
+        );
         let Outcome::Done(report) = source.line(&text) else {
             panic!("original source publication");
         };
         let report = report.unwrap();
-        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         let code = report.executable().unwrap();
         let mut control = Machine::new(None);
-        let Outcome::Done(Ok(Value::Tuple(values))) = control.run(&code.0.program) else {
-            panic!("original main returns a callback without calling host code");
+        let Outcome::Done(Ok(Value::Tuple(values))) =
+            control.run(&code.0.program)
+        else {
+            panic!(
+                "original main returns a callback without calling host code"
+            );
         };
         assert!(matches!(values.last(), Some(Value::Unit)));
         if layout == 2 {
@@ -4535,8 +4924,11 @@ mod tests {
                 "original variant constructors have distinct actual field domains");
         }
         if layout == 4 || layout == 5 {
-            assert!(matches!(&values[0], Value::Seq(elements)
-                if matches!(elements.as_slice(), [Value::Function(_)])), "original sequence has one actual callable element");
+            assert!(
+                matches!(&values[0], Value::Seq(elements)
+                if matches!(elements.as_slice(), [Value::Function(_)])),
+                "original sequence has one actual callable element"
+            );
         }
         if layout == 6 {
             assert!(matches!(&values[0], Value::Packed(packed)
@@ -4546,28 +4938,54 @@ mod tests {
         }
         let machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None, true,
-            Rc::clone(&setup)).unwrap();
+        let prepared = crate::vm::admission::prepare_program(
+            &machine,
+            code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         let program = prepared.program();
-        let definition = program.tables.borrow().definitions.iter()
-            .position(|definition| definition.label == "callback").unwrap();
+        let definition = program
+            .tables
+            .borrow()
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "callback")
+            .unwrap();
         let body = program.definitions[definition].unwrap();
         let mut actual = 0;
-        crate::vm::admission::visit_values(&Value::Tuple(Rc::clone(&values)), Rc::clone(&setup), |value| {
-            if let Value::Function(callback) = value {
-                if control.program().unwrap().bodies[callback.body].node == program.bodies[body].node {actual += 1;}
-            }
-            Ok(())
-        }).unwrap();
-        assert_eq!(actual, 1, "original returned structure actually contains this callback body");
+        crate::vm::admission::visit_values(
+            &Value::Tuple(Rc::clone(&values)),
+            Rc::clone(&setup),
+            |value| {
+                if let Value::Function(callback) = value {
+                    if control.program().unwrap().bodies[callback.body].node
+                        == program.bodies[body].node
+                    {
+                        actual += 1;
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            actual, 1,
+            "original returned structure actually contains this callback body"
+        );
         assert!(matches!(&program.bodies[program.main].locals[0].ty,
             ir::Type::Tuple(parts) if parts.len() == (if layout == 2 {3} else {2})
                 && matches!(parts.last(), Some(ir::Type::Unit))));
         if layout == 1 {
-            assert!(matches!(&program.bodies[program.main].locals[0].ty,
+            assert!(
+                matches!(&program.bodies[program.main].locals[0].ty,
                 ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Meaning {arguments, ..}
                     if matches!(arguments.as_slice(), [ir::Type::Function {..}]))),
-                "generic type argument is not itself a runtime field");
+                "generic type argument is not itself a runtime field"
+            );
         }
         if layout == 4 {
             assert!(matches!(&program.bodies[program.main].locals[0].ty,
@@ -4575,10 +4993,12 @@ mod tests {
                     if matches!(&**element, ir::Type::Function {..}))));
         }
         if layout == 5 {
-            assert!(matches!(&program.bodies[program.main].locals[0].ty,
+            assert!(
+                matches!(&program.bodies[program.main].locals[0].ty,
                 ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Meaning {index, arguments}
                     if Some(*index) == prepared.prelude().vec && matches!(arguments.as_slice(), [ir::Type::Function {..}]))),
-                "vector type gives an element schema, not an instance count");
+                "vector type gives an element schema, not an instance count"
+            );
         }
         if layout == 7 {
             assert!(program.bodies.iter().any(|body| body.blocks.iter().any(|block|
@@ -4587,27 +5007,77 @@ mod tests {
                         if Some(*meaning) == prepared.prelude().maybe)))),
                 "original outcome rebuild emits the one-field Wrap route");
         }
-        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &code.0.catalog, Rc::clone(&setup)).unwrap();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         assert!(references.iter().any(|(current, _)| *current == body));
-        let roots = InputRoots {callables: Vec::new()};
+        let roots = InputRoots {
+            callables: Vec::new(),
+        };
         let proof = Rc::new(RunMeter::new(RunLimits::default()));
-        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&proof)).unwrap();
+        let trace = roots
+            .calls_prepared(&prepared, &references, &machine, Rc::clone(&proof))
+            .unwrap();
         assert!(trace.contexts.iter().any(|context| context.body == body),
             "typed returned structure retains its actual emitted callback as a code root");
-        assert!(trace.calls.iter().any(|call| call.site.0 == body && call.complete));
+        assert!(trace
+            .calls
+            .iter()
+            .any(|call| call.site.0 == body && call.complete));
         let used = proof.charges();
         drop(trace);
-        for limits in [RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work},
-            RunLimits {nodes: 0, ..RunLimits::default()}, RunLimits {edges: 0, ..RunLimits::default()},
-            RunLimits {work: 0, ..RunLimits::default()},
-            RunLimits {nodes: used.nodes - 1, ..RunLimits::default()},
-            RunLimits {edges: used.edges - 1, ..RunLimits::default()},
-            RunLimits {work: used.work - 1, ..RunLimits::default()}] {
-            let exact = limits.nodes == used.nodes && limits.edges == used.edges && limits.work == used.work;
-            let result = roots.calls_prepared(&prepared, &references, &machine, Rc::new(RunMeter::new(limits)));
-            if exact {assert!(result.is_ok());} else {assert!(matches!(result, Err(RunError::LimitExceeded {..})));}
+        for limits in [
+            RunLimits {
+                nodes: used.nodes,
+                edges: used.edges,
+                members: used.members,
+                work: used.work,
+            },
+            RunLimits {
+                nodes: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                nodes: used.nodes - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: used.edges - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: used.work - 1,
+                ..RunLimits::default()
+            },
+        ] {
+            let exact = limits.nodes == used.nodes
+                && limits.edges == used.edges
+                && limits.work == used.work;
+            let result = roots.calls_prepared(
+                &prepared,
+                &references,
+                &machine,
+                Rc::new(RunMeter::new(limits)),
+            );
+            if exact {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(RunError::LimitExceeded { .. })));
+            }
             assert!(machine.program().is_none());
             assert_eq!(machine.charged(), 0);
         }
@@ -4618,47 +5088,128 @@ mod tests {
     #[test]
     fn emitted_nested_packs_preserve_links_and_reject_wrong_known_layers() {
         let text = "make: a -> () -> (a | ()) = value => { saved: (a | ()) = value\n_ => saved }\n((make 7), (make \"s\"))";
-        let code = Executable::check_source(text, crate::decl::Declarations::new(), Vec::new(),
-            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let code = Executable::check_source(
+            text,
+            crate::decl::Declarations::new(),
+            Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let mut control = Machine::new(None);
-        let Outcome::Done(Ok(Value::Tuple(values))) = control.run(&code.0.program) else {panic!("original factory values");};
+        let Outcome::Done(Ok(Value::Tuple(values))) =
+            control.run(&code.0.program)
+        else {
+            panic!("original factory values");
+        };
         let mut payloads = Vec::new();
         for value in values.iter() {
-            let Value::Function(closure) = value else {panic!("actual retained factory function");};
-            let packed = closure.captures.iter().find_map(|value| if let Value::Packed(packed) = value {Some(packed)} else {None})
+            let Value::Function(closure) = value else {
+                panic!("actual retained factory function");
+            };
+            let packed = closure
+                .captures
+                .iter()
+                .find_map(|value| {
+                    if let Value::Packed(packed) = value {
+                        Some(packed)
+                    } else {
+                        None
+                    }
+                })
                 .expect("original saved Packed capture");
             payloads.push(packed);
         }
         assert_eq!(payloads.len(), 2);
         let machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
+        let prepared = crate::vm::admission::prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         let program = prepared.program();
-        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()), &code.0.catalog,
-            Rc::clone(&setup)).unwrap();
-        let roots = InputRoots {callables: Vec::new()};
-        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        let roots = InputRoots {
+            callables: Vec::new(),
+        };
+        let trace = roots
+            .calls_prepared(&prepared, &references, &machine, Rc::clone(&setup))
+            .unwrap();
         let mut layers = Vec::new();
         for (context, parent) in trace.contexts.iter().enumerate() {
-            for (block, body) in program.bodies[parent.body].blocks.iter().enumerate() {
+            for (block, body) in
+                program.bodies[parent.body].blocks.iter().enumerate()
+            {
                 for (statement, value) in body.statements.iter().enumerate() {
-                    if !matches!(value, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Pack {..})) {continue;}
-                    layers.push(ValueSource::Aggregate {kind: AggregateKind::Pack, context, block, statement});
+                    if !matches!(
+                        value,
+                        crate::mir::Statement::Assign(
+                            _,
+                            crate::mir::Rvalue::Pack { .. }
+                        )
+                    ) {
+                        continue;
+                    }
+                    layers.push(ValueSource::Aggregate {
+                        kind: AggregateKind::Pack,
+                        context,
+                        block,
+                        statement,
+                    });
                 }
             }
         }
         let wrong = Value::Unit;
         for (index, payload) in payloads.iter().enumerate() {
             let source = payload.target_type();
-            assert!(trace.packed_payload_link(program, source,
-                ValueSource::Value(&Value::Packed(Rc::clone(payload))), true, &setup).unwrap());
+            assert!(trace
+                .packed_payload_link(
+                    program,
+                    source,
+                    ValueSource::Value(&Value::Packed(Rc::clone(payload))),
+                    true,
+                    &setup
+                )
+                .unwrap());
             let wrong_layer = &payloads[1 - index];
-            assert!(!trace.packed_payload_link(program, source,
-                ValueSource::Value(&Value::Packed(Rc::clone(wrong_layer))), true, &setup).unwrap());
-            assert!(!trace.packed_payload_link(program, source, ValueSource::Value(&wrong), true, &setup).unwrap());
-            assert!(layers.iter().any(|layer| trace.packed_payload_link(program, source, *layer, true, &setup).unwrap()),
-                "an actual emitted target links to this source schema");
+            assert!(!trace
+                .packed_payload_link(
+                    program,
+                    source,
+                    ValueSource::Value(&Value::Packed(Rc::clone(wrong_layer))),
+                    true,
+                    &setup
+                )
+                .unwrap());
+            assert!(!trace
+                .packed_payload_link(
+                    program,
+                    source,
+                    ValueSource::Value(&wrong),
+                    true,
+                    &setup
+                )
+                .unwrap());
+            assert!(
+                layers.iter().any(|layer| trace
+                    .packed_payload_link(program, source, *layer, true, &setup)
+                    .unwrap()),
+                "an actual emitted target links to this source schema"
+            );
             assert!(layers.iter().any(|layer| !trace.packed_payload_link(program, source, *layer, true, &setup).unwrap()),
                 "another genuine creator schema cannot substitute for this layer");
         }
@@ -4669,34 +5220,89 @@ mod tests {
     #[test]
     fn emitted_pack_switch_keys_keep_unresolved_creator_tags_pending() {
         for applied in [false, true] {
-            let tail = if applied {"make 7"} else {"(make, ())"};
+            let tail = if applied { "make 7" } else { "(make, ())" };
             let text = alloc::format!("make: a -> () -> (a | ()) = value => {{ saved: (a | ()) = value\n_ => saved }}\n{tail}");
-            let code = Executable::check_source(&text, crate::decl::Declarations::new(), Vec::new(),
-                crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+            let code = Executable::check_source(
+                &text,
+                crate::decl::Declarations::new(),
+                Vec::new(),
+                crate::check::Options::default(),
+                Limits::default(),
+                ProducerLimits::default(),
+            )
+            .unwrap();
             let mut control = Machine::new(None);
             let original = control.run(&code.0.program);
             assert!(matches!(original, Outcome::Done(Ok(Value::Function(_))) | Outcome::Done(Ok(Value::Tuple(_)))),
                 "original generic factory result applied={applied}: {original:?}");
             let machine = Machine::new(None);
             let setup = Rc::new(RunMeter::new(RunLimits::default()));
-            let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true,
-                Rc::clone(&setup)).unwrap();
+            let prepared = crate::vm::admission::prepare_program(
+                &machine,
+                &code,
+                &[],
+                None,
+                true,
+                Rc::clone(&setup),
+            )
+            .unwrap();
             let program = prepared.program();
-            let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-                &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-                &code.0.catalog, Rc::clone(&setup)).unwrap();
-            let roots = InputRoots {callables: Vec::new()};
-            let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+            let references =
+                crate::vm::admission::program_generation_references(
+                    program,
+                    prepared.shapes(),
+                    &[program.main],
+                    crate::vm::admission::ReferenceOrigins::Bodies(
+                        prepared.owners(),
+                    ),
+                    &code.0.catalog,
+                    Rc::clone(&setup),
+                )
+                .unwrap();
+            let roots = InputRoots {
+                callables: Vec::new(),
+            };
+            let trace = roots
+                .calls_prepared(
+                    &prepared,
+                    &references,
+                    &machine,
+                    Rc::clone(&setup),
+                )
+                .unwrap();
             let mut observed = false;
             for context in &trace.contexts {
-                for (block, current) in program.bodies[context.body].blocks.iter().enumerate() {
-                    for (statement, value) in current.statements.iter().enumerate() {
-                        if !matches!(value, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Pack {tag: ir::Type::Parameter(_), ..})) {continue;}
-                        let key = crate::vm::admission::switch_aggregate_key(program, prepared.shapes(),
-                            (context.body, block, statement), &context.meanings.0, Rc::clone(&setup)).unwrap();
+                for (block, current) in
+                    program.bodies[context.body].blocks.iter().enumerate()
+                {
+                    for (statement, value) in
+                        current.statements.iter().enumerate()
+                    {
+                        if !matches!(
+                            value,
+                            crate::mir::Statement::Assign(
+                                _,
+                                crate::mir::Rvalue::Pack {
+                                    tag: ir::Type::Parameter(_),
+                                    ..
+                                }
+                            )
+                        ) {
+                            continue;
+                        }
+                        let key = crate::vm::admission::switch_aggregate_key(
+                            program,
+                            prepared.shapes(),
+                            (context.body, block, statement),
+                            &context.meanings.0,
+                            Rc::clone(&setup),
+                        )
+                        .unwrap();
                         if applied {
                             let integer = prepared.prelude().integer.expect("the actual Integer literal has its checked Prelude meaning");
-                            if key == Some(integer) {observed = true;}
+                            if key == Some(integer) {
+                                observed = true;
+                            }
                         } else {
                             assert!(key.is_none(), "an unresolved creator tag can still become a nominal source");
                             observed = true;
@@ -4713,27 +5319,76 @@ mod tests {
     #[test]
     fn prepared_zero_repeat_keeps_function_schema_free_of_phantom_code() {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        declarations
+            .module("host", "pub echo: Integer -> Integer")
+            .unwrap();
         let text = "use host\ntype Empty { callbacks: [Maybe<() -> Integer>; 0] }\n(Empty, ())";
-        let code = Executable::check_source(text, declarations, Vec::new(), crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap();
+        let code = Executable::check_source(
+            text,
+            declarations,
+            Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let mut control = Machine::new(None);
-        let Outcome::Done(Ok(Value::Tuple(values))) = control.run(&code.0.program) else {panic!("original zero-repeat result");};
-        assert!(matches!(&values[0], Value::Record(record) if matches!(record.fields.as_slice(),
-            [Value::Seq(elements)] if elements.is_empty())), "the original stored result has no function values");
+        let Outcome::Done(Ok(Value::Tuple(values))) =
+            control.run(&code.0.program)
+        else {
+            panic!("original zero-repeat result");
+        };
+        assert!(
+            matches!(&values[0], Value::Record(record) if matches!(record.fields.as_slice(),
+            [Value::Seq(elements)] if elements.is_empty())),
+            "the original stored result has no function values"
+        );
         let machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true,
-            Rc::clone(&setup)).unwrap();
+        let prepared = crate::vm::admission::prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         let program = prepared.program();
-        assert!(program.bodies.iter().any(|body| body.blocks.iter().any(|block| block.statements.iter().any(
-            |statement| matches!(statement, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Repeat {
-                length: crate::mir::Length::Fixed(0), ..}))))), "actual compiler-emitted zero-repeat route");
-        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &code.0.catalog, Rc::clone(&setup)).unwrap();
-        let roots = InputRoots {callables: Vec::new()};
-        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+        assert!(
+            program
+                .bodies
+                .iter()
+                .any(|body| body.blocks.iter().any(|block| block
+                    .statements
+                    .iter()
+                    .any(|statement| matches!(
+                        statement,
+                        crate::mir::Statement::Assign(
+                            _,
+                            crate::mir::Rvalue::Repeat {
+                                length: crate::mir::Length::Fixed(0),
+                                ..
+                            }
+                        )
+                    )))),
+            "actual compiler-emitted zero-repeat route"
+        );
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        let roots = InputRoots {
+            callables: Vec::new(),
+        };
+        let trace = roots
+            .calls_prepared(&prepared, &references, &machine, Rc::clone(&setup))
+            .unwrap();
         assert!(!trace.calls.iter().any(|call| matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(_), ..})),
             "a function element schema and zero repetitions do not identify callback code");
@@ -4749,42 +5404,111 @@ mod tests {
             } else {
                 "k: U8 -> U8 -> U8 = x => (y => y)\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 k 1 n\nwrapper 7"
             };
-            let code = Executable::check_source(text, crate::decl::Declarations::new(), Vec::new(),
-                crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+            let code = Executable::check_source(
+                text,
+                crate::decl::Declarations::new(),
+                Vec::new(),
+                crate::check::Options::default(),
+                Limits::default(),
+                ProducerLimits::default(),
+            )
+            .unwrap();
             let mut control = Machine::new(None);
-            let Outcome::Done(Ok(value)) = control.run(&code.0.program) else {panic!("original pure application control");};
+            let Outcome::Done(Ok(value)) = control.run(&code.0.program) else {
+                panic!("original pure application control");
+            };
             if partial {
-                let Value::Function(value) = value else {panic!("original dynamic partial returns a callable");};
-                assert_eq!(control.program().unwrap().bodies[value.body].arity, 2);
+                let Value::Function(value) = value else {
+                    panic!("original dynamic partial returns a callable");
+                };
+                assert_eq!(
+                    control.program().unwrap().bodies[value.body].arity,
+                    2
+                );
                 assert!(matches!(value.filled.as_slice(), [Value::Int(7)]));
-            } else {assert!(matches!(value, Value::Int(7)));}
+            } else {
+                assert!(matches!(value, Value::Int(7)));
+            }
             let machine = Machine::new(None);
             let setup = Rc::new(RunMeter::new(RunLimits::default()));
-            let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true,
-                Rc::clone(&setup)).unwrap();
+            let prepared = crate::vm::admission::prepare_program(
+                &machine,
+                &code,
+                &[],
+                None,
+                true,
+                Rc::clone(&setup),
+            )
+            .unwrap();
             let program = prepared.program();
-            let definition = |name| program.tables.borrow().definitions.iter()
-                .position(|definition| definition.label == name).and_then(|index| program.definitions[index]).unwrap();
-            let apply = definition(if partial {"apply"} else {"apply2"});
-            let first = definition(if partial {"hold"} else {"k"});
-            let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-                &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-                &code.0.catalog, Rc::clone(&setup)).unwrap();
-            let roots = InputRoots {callables: Vec::new()};
-            let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
-            let call = trace.calls.iter().find(|call| call.site.0 == apply && matches!(
-                program.bodies[call.site.0].blocks[call.site.1].terminator,
-                crate::mir::Terminator::Call {callee: crate::mir::Callee::Value(_), ..}))
+            let definition = |name| {
+                program
+                    .tables
+                    .borrow()
+                    .definitions
+                    .iter()
+                    .position(|definition| definition.label == name)
+                    .and_then(|index| program.definitions[index])
+                    .unwrap()
+            };
+            let apply = definition(if partial { "apply" } else { "apply2" });
+            let first = definition(if partial { "hold" } else { "k" });
+            let references =
+                crate::vm::admission::program_generation_references(
+                    program,
+                    prepared.shapes(),
+                    &[program.main],
+                    crate::vm::admission::ReferenceOrigins::Bodies(
+                        prepared.owners(),
+                    ),
+                    &code.0.catalog,
+                    Rc::clone(&setup),
+                )
+                .unwrap();
+            let roots = InputRoots {
+                callables: Vec::new(),
+            };
+            let trace = roots
+                .calls_prepared(
+                    &prepared,
+                    &references,
+                    &machine,
+                    Rc::clone(&setup),
+                )
+                .unwrap();
+            let call = trace
+                .calls
+                .iter()
+                .find(|call| {
+                    call.site.0 == apply
+                        && matches!(
+                            program.bodies[call.site.0].blocks[call.site.1]
+                                .terminator,
+                            crate::mir::Terminator::Call {
+                                callee: crate::mir::Callee::Value(_),
+                                ..
+                            }
+                        )
+                })
                 .expect("original dynamic application site");
             assert!(call.complete);
             assert!(!call.results.is_empty());
             if partial {
-                assert!(call.targets.is_empty(), "retaining partial code is not executing its raw body");
+                assert!(
+                    call.targets.is_empty(),
+                    "retaining partial code is not executing its raw body"
+                );
                 assert!(call.results.iter().all(|result| matches!(result, CallResult::View(index)
                     if trace.views[*index].supplied == 1 && trace.view_body(&trace.views[*index], program).unwrap() == first)));
-                assert!(trace.contexts.iter().any(|context| context.body == first), "retained code remains a requirement");
+                assert!(
+                    trace.contexts.iter().any(|context| context.body == first),
+                    "retained code remains a requirement"
+                );
             } else {
-                assert!(call.targets.iter().any(|target| trace.contexts[*target].body == first));
+                assert!(call
+                    .targets
+                    .iter()
+                    .any(|target| trace.contexts[*target].body == first));
                 assert!(call.results.iter().all(|result| matches!(result,
                     CallResult::Body(target) if trace.contexts[*target].body != first)),
                     "the intermediate callable return is not the completed excess-call result");
@@ -4804,25 +5528,52 @@ mod tests {
     }
     fn prepared_main_global_code(lazy: bool) {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
-        let mut source = crate::admission::producer::CheckedSession::new(declarations,
-            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        declarations
+            .module("host", "pub echo: Integer -> Integer")
+            .unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let text = if lazy {
             "use host\ntype P { x: Integer }\nimpl P { origin = Self (host.echo 7) }\nP.origin.x"
-        } else {"use host\nlazy = host.echo 7\nlazy"};
+        } else {
+            "use host\nlazy = host.echo 7\nlazy"
+        };
         let Outcome::Done(report) = source.line(text) else {
             panic!("original source publication does not execute runtime host code");
         };
         let report = report.unwrap();
-        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         let code = report.executable().unwrap();
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None, true,
-            Rc::clone(&setup)).unwrap();
+        let prepared = crate::vm::admission::prepare_program(
+            &machine,
+            code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         let program = prepared.program();
-        let definition = program.tables.borrow().definitions.iter()
-            .position(|definition| definition.label == if lazy {"origin"} else {"lazy"}).unwrap();
+        let definition = program
+            .tables
+            .borrow()
+            .definitions
+            .iter()
+            .position(|definition| {
+                definition.label == if lazy { "origin" } else { "lazy" }
+            })
+            .unwrap();
         let initializer = program.globals[definition];
         if lazy {
             let initializer = initializer.expect("actual named impl value has no line store and retains its lazy body");
@@ -4830,92 +5581,190 @@ mod tests {
             assert_eq!(program.bodies[initializer].arity, 0);
             assert!(program.bodies[initializer].hidden.is_empty());
         } else {
-            assert!(initializer.is_none(), "original stored global has no lazy initializer body");
+            assert!(
+                initializer.is_none(),
+                "original stored global has no lazy initializer body"
+            );
             assert!(program.bodies[program.main].blocks.iter().any(|block|
                 block.statements.iter().any(|statement| matches!(statement,
                     crate::mir::Statement::Store {definition: stored, ..} if *stored == definition))),
                 "actual main stores this global after computing its source");
         }
-        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &code.0.catalog, Rc::clone(&setup)).unwrap();
-        let roots = InputRoots {callables: Vec::new()};
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        let roots = InputRoots {
+            callables: Vec::new(),
+        };
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
-        assert!(trace.contexts.iter().any(|context| context.body == program.main));
+        let trace = roots
+            .calls_prepared(&prepared, &references, &machine, Rc::clone(&meter))
+            .unwrap();
+        assert!(trace
+            .contexts
+            .iter()
+            .any(|context| context.body == program.main));
         if let Some(initializer) = initializer {
-            assert!(trace.contexts.iter().any(|context| context.body == initializer));
+            assert!(trace
+                .contexts
+                .iter()
+                .any(|context| context.body == initializer));
         }
         let tables = program.tables.borrow();
-        let echo = tables.declarations.iter().position(|declaration| declaration.label == "echo").unwrap();
+        let echo = tables
+            .declarations
+            .iter()
+            .position(|declaration| declaration.label == "echo")
+            .unwrap();
         let call = trace.calls.iter().find(|call| call.complete && matches!(
             &program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(declaration), ..}
                 | crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
                     if *declaration == echo)).expect("the actual computing body joins the graph");
-        let (_, contract) = crate::vm::admission::call_contract(program, call.site,
-            Rc::clone(&setup)).unwrap().expect("original selected source use");
+        let (_, contract) = crate::vm::admission::call_contract(
+            program,
+            call.site,
+            Rc::clone(&setup),
+        )
+        .unwrap()
+        .expect("original selected source use");
         assert_eq!(contract.member.name, "echo");
         assert!(contract.member.provider);
         let integer = prepared.prelude().integer.unwrap();
-        assert!(matches!(call.shape.parameters(), [ir::Type::Meaning {index, arguments}]
-            if *index == integer && arguments.is_empty()));
-        assert!(matches!(call.shape.result(), ir::Type::Meaning {index, arguments}
-            if *index == integer && arguments.is_empty()));
+        assert!(
+            matches!(call.shape.parameters(), [ir::Type::Meaning {index, arguments}]
+            if *index == integer && arguments.is_empty())
+        );
+        assert!(
+            matches!(call.shape.result(), ir::Type::Meaning {index, arguments}
+            if *index == integer && arguments.is_empty())
+        );
         drop(tables);
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
         let used = meter.charges();
         drop(trace);
-        for limits in [RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work},
-            RunLimits {nodes: used.nodes - 1, ..RunLimits::default()},
-            RunLimits {edges: used.edges - 1, ..RunLimits::default()},
-            RunLimits {work: used.work - 1, ..RunLimits::default()}] {
-            let exact = limits.nodes == used.nodes && limits.edges == used.edges && limits.work == used.work;
-            let result = roots.calls_prepared(&prepared, &references, &machine,
-                Rc::new(RunMeter::new(limits)));
-            if exact {assert!(result.is_ok());} else {assert!(matches!(result, Err(RunError::LimitExceeded {..})));}
+        for limits in [
+            RunLimits {
+                nodes: used.nodes,
+                edges: used.edges,
+                members: used.members,
+                work: used.work,
+            },
+            RunLimits {
+                nodes: used.nodes - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: used.edges - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: used.work - 1,
+                ..RunLimits::default()
+            },
+        ] {
+            let exact = limits.nodes == used.nodes
+                && limits.edges == used.edges
+                && limits.work == used.work;
+            let result = roots.calls_prepared(
+                &prepared,
+                &references,
+                &machine,
+                Rc::new(RunMeter::new(limits)),
+            );
+            if exact {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(RunError::LimitExceeded { .. })));
+            }
             assert!(machine.program().is_none());
             assert_eq!(machine.charged(), 0);
         }
         let ready = prepared.finish(&[], Rc::clone(&setup)).unwrap();
         let (program, _owners, _lease) = ready.install(&mut machine);
-        let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) =
-            crate::vm::admission::run_installed(&mut machine) else {panic!("original main executes only after installation");};
+        let Outcome::Request(crate::embed::Request::Call {
+            declaration,
+            arguments,
+            ..
+        }) = crate::vm::admission::run_installed(&mut machine)
+        else {
+            panic!("original main executes only after installation");
+        };
         assert_eq!(declaration, echo);
         assert!(matches!(arguments.as_slice(), [Value::Int(7)]));
-        assert!(matches!(machine.reply(&program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
-            Outcome::Done(Ok(Value::Int(7)))));
+        assert!(matches!(
+            machine
+                .reply(&program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
+            Outcome::Done(Ok(Value::Int(7)))
+        ));
     }
 
     #[test]
     fn prepared_graph_borrows_only_surviving_initialized_globals() {
-        use crate::admission::producer::{CheckedSession, CheckedReport};
-        use crate::vm::admission::{prepare_program, run_installed, ReferenceOrigins};
+        use crate::admission::producer::{CheckedReport, CheckedSession};
+        use crate::vm::admission::{
+            prepare_program, run_installed, ReferenceOrigins,
+        };
         fn checked(source: &mut CheckedSession, text: &str) -> CheckedReport {
-            let Outcome::Done(result) = source.line(text) else {panic!("original source publication");};
+            let Outcome::Done(result) = source.line(text) else {
+                panic!("original source publication");
+            };
             let report = result.unwrap();
-            assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+            assert!(
+                report.diagnostics().is_empty(),
+                "{:?}",
+                report.diagnostics()
+            );
             report
         }
-        let mut source = CheckedSession::new(crate::decl::Declarations::new(),
-            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let mut source = CheckedSession::new(
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let first = checked(&mut source, "identity: Integer -> Integer = n => n\nfactory: () -> (Integer -> Integer) = _ => identity\nsaved: Integer -> Integer = factory ()\nwrapper: () -> Integer = _ => saved 7\n(wrapper, ())");
         let code = first.executable().unwrap();
         let installed_catalog = Rc::clone(&code.0.catalog);
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(&machine, code, &[], None, true, Rc::clone(&setup)).unwrap()
-            .finish(&[], Rc::clone(&setup)).unwrap();
+        let ready =
+            prepare_program(&machine, code, &[], None, true, Rc::clone(&setup))
+                .unwrap()
+                .finish(&[], Rc::clone(&setup))
+                .unwrap();
         let (installed, owners, lease) = ready.install(&mut machine);
-        let Outcome::Done(Ok(Value::Tuple(values))) = run_installed(&mut machine) else {
+        let Outcome::Done(Ok(Value::Tuple(values))) =
+            run_installed(&mut machine)
+        else {
             panic!("original initialized callback and retained wrapper");
         };
-        let Value::Function(wrapper) = &values[0] else {panic!("actual retained wrapper");};
-        let saved = installed_catalog.tables.borrow().definitions.iter()
-            .position(|definition| definition.label == "saved").unwrap();
-        let saved_value = machine.globals().find(|(index, _)| *index == saved).unwrap().1;
-        let Value::Function(saved_closure) = saved_value else {panic!("initialized callable global");};
+        let Value::Function(wrapper) = &values[0] else {
+            panic!("actual retained wrapper");
+        };
+        let saved = installed_catalog
+            .tables
+            .borrow()
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "saved")
+            .unwrap();
+        let saved_value = machine
+            .globals()
+            .find(|(index, _)| *index == saved)
+            .unwrap()
+            .1;
+        let Value::Function(saved_closure) = saved_value else {
+            panic!("initialized callable global");
+        };
         assert!(installed.bodies[wrapper.body].blocks.iter().any(|block|
             block.statements.iter().any(|statement| matches!(statement,
                 crate::mir::Statement::Assign(_, crate::mir::Rvalue::Use(crate::mir::Operand::Global(index)))
@@ -4924,57 +5773,183 @@ mod tests {
                     if *index == saved)), "actual retained code reads initialized saved global");
         let next = checked(&mut source, "fresh = ()\n()");
         let next_code = next.executable().unwrap();
-        let fresh = next_code.0.catalog.tables.borrow().definitions.iter()
-            .position(|definition| definition.label == "fresh").unwrap();
+        let fresh = next_code
+            .0
+            .catalog
+            .tables
+            .borrow()
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "fresh")
+            .unwrap();
         assert!(fresh >= installed_catalog.tables.borrow().definitions.len());
-        let prepared = prepare_program(&machine, next_code, &owners, Some(&installed_catalog),
-            false, Rc::clone(&setup)).unwrap();
+        let prepared = prepare_program(
+            &machine,
+            next_code,
+            &owners,
+            Some(&installed_catalog),
+            false,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         let program = prepared.program();
         let lookup = Rc::new(RunMeter::new(RunLimits::default()));
-        assert!(core::ptr::eq(prepared.known_global(&machine, program, saved, &lookup).unwrap().unwrap(), saved_value));
-        assert!(prepared.known_global(&machine, program, fresh, &lookup).unwrap().is_none(),
-            "new definitions have no prior initialized value");
-        assert!(matches!(crate::vm::admission::known_global(&machine, program, saved, &lookup),
-            Err(RunError::InvalidReference {..})), "ordinary lookup still requires exact current program");
-        assert!(matches!(prepared.known_global(&machine, &installed, saved, &lookup),
-            Err(RunError::InvalidReference {..})), "a different program cannot borrow this prepared proof");
-        let fresh_prepared = prepare_program(&machine, next_code, &[], None, true, Rc::clone(&setup)).unwrap();
-        assert!(fresh_prepared.known_global(&machine, fresh_prepared.program(), saved, &lookup).unwrap().is_none());
+        assert!(core::ptr::eq(
+            prepared
+                .known_global(&machine, program, saved, &lookup)
+                .unwrap()
+                .unwrap(),
+            saved_value
+        ));
+        assert!(
+            prepared
+                .known_global(&machine, program, fresh, &lookup)
+                .unwrap()
+                .is_none(),
+            "new definitions have no prior initialized value"
+        );
+        assert!(
+            matches!(
+                crate::vm::admission::known_global(
+                    &machine, program, saved, &lookup
+                ),
+                Err(RunError::InvalidReference { .. })
+            ),
+            "ordinary lookup still requires exact current program"
+        );
+        assert!(
+            matches!(
+                prepared.known_global(&machine, &installed, saved, &lookup),
+                Err(RunError::InvalidReference { .. })
+            ),
+            "a different program cannot borrow this prepared proof"
+        );
+        let fresh_prepared = prepare_program(
+            &machine,
+            next_code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        assert!(fresh_prepared
+            .known_global(&machine, fresh_prepared.program(), saved, &lookup)
+            .unwrap()
+            .is_none());
         let foreign = Machine::new(None);
         let mut visited = false;
-        assert!(matches!(prepared.visit_entries(&foreign, &lookup, |_, _| {visited = true; Ok(())}),
-            Err(RunError::StaleContext {..})));
-        assert!(!visited, "wrong-machine stage flags are never consulted or published");
+        assert!(matches!(
+            prepared.visit_entries(&foreign, &lookup, |_, _| {
+                visited = true;
+                Ok(())
+            }),
+            Err(RunError::StaleContext { .. })
+        ));
+        assert!(
+            !visited,
+            "wrong-machine stage flags are never consulted or published"
+        );
         let integer = prepared.prelude().integer.unwrap();
-        let expected = ir::Type::Function {parameter: Box::new(ir::Type::Unit),
-            result: Box::new(ir::Type::Meaning {index: integer, arguments: Vec::new()})};
-        let mut roots = InputRoots::collect(&values[0], &expected, &program.tables.borrow(),
-            prepared.prelude(), Rc::clone(&setup)).unwrap();
-        roots.closure_parts(program, prepared.shapes(), prepared.prelude(), Rc::clone(&setup)).unwrap();
-        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-            &[wrapper.body], ReferenceOrigins::Bodies(prepared.owners()), &next_code.0.catalog,
-            Rc::clone(&setup)).unwrap();
+        let expected = ir::Type::Function {
+            parameter: Box::new(ir::Type::Unit),
+            result: Box::new(ir::Type::Meaning {
+                index: integer,
+                arguments: Vec::new(),
+            }),
+        };
+        let mut roots = InputRoots::collect(
+            &values[0],
+            &expected,
+            &program.tables.borrow(),
+            prepared.prelude(),
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        roots
+            .closure_parts(
+                program,
+                prepared.shapes(),
+                prepared.prelude(),
+                Rc::clone(&setup),
+            )
+            .unwrap();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[wrapper.body],
+            ReferenceOrigins::Bodies(prepared.owners()),
+            &next_code.0.catalog,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         let fuel = machine.charged();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let trace = roots
+            .calls_prepared(&prepared, &references, &machine, Rc::clone(&meter))
+            .unwrap();
         assert!(trace.calls.iter().any(|call| call.complete && call.targets.iter()
             .any(|context| trace.contexts[*context].body == saved_closure.body)),
             "actual old callback is validated and reached through prospective globals");
         let used = meter.charges();
         drop(trace);
-        for limits in [RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work},
-            RunLimits {nodes: 0, ..RunLimits::default()}, RunLimits {edges: 0, ..RunLimits::default()},
-            RunLimits {work: 0, ..RunLimits::default()},
-            RunLimits {nodes: used.nodes - 1, ..RunLimits::default()},
-            RunLimits {edges: used.edges - 1, ..RunLimits::default()},
-            RunLimits {work: used.work - 1, ..RunLimits::default()}] {
-            let exact = limits.nodes == used.nodes && limits.edges == used.edges && limits.work == used.work;
+        for limits in [
+            RunLimits {
+                nodes: used.nodes,
+                edges: used.edges,
+                members: used.members,
+                work: used.work,
+            },
+            RunLimits {
+                nodes: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                nodes: used.nodes - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: used.edges - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: used.work - 1,
+                ..RunLimits::default()
+            },
+        ] {
+            let exact = limits.nodes == used.nodes
+                && limits.edges == used.edges
+                && limits.work == used.work;
             let proof = Rc::new(RunMeter::new(limits));
-            let result = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&proof));
-            if exact {assert!(result.is_ok());} else {assert!(matches!(result, Err(RunError::LimitExceeded {..})));}
+            let result = roots.calls_prepared(
+                &prepared,
+                &references,
+                &machine,
+                Rc::clone(&proof),
+            );
+            if exact {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(RunError::LimitExceeded { .. })));
+            }
             assert_eq!(machine.charged(), fuel);
             assert!(core::ptr::eq(machine.program().unwrap(), &*installed));
-            assert!(core::ptr::eq(machine.globals().find(|(index, _)| *index == saved).unwrap().1, saved_value));
+            assert!(core::ptr::eq(
+                machine
+                    .globals()
+                    .find(|(index, _)| *index == saved)
+                    .unwrap()
+                    .1,
+                saved_value
+            ));
         }
         drop(lease);
     }

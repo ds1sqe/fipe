@@ -304,8 +304,11 @@ mod authority_tests {
         let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&setup)).unwrap();
         assert!(bindings.hosts.is_empty());
         assert_eq!(bindings.natives, [declaration]);
+        let Bindings {natives, deferred, ..} = bindings;
+        assert!(deferred.is_empty());
+        drop(deferred);
         drop(trace);
-        assert!(prepared.finish(&bindings.natives, meter()).is_ok(), "unused mystery is not selected for native construction");
+        assert!(prepared.finish(&natives, meter()).is_ok(), "unused mystery is not selected for native construction");
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
     }

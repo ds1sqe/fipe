@@ -16,10 +16,12 @@ pub(super) fn switch_key(value: &Value) -> Option<usize> {
     match value {
         Value::Record(record) => Some(record.constructor),
         Value::Packed(packed) => Some(match packed.source_type() {
-            ir::Type::Meaning {index, ..} => *index,
+            ir::Type::Meaning { index, .. } => *index,
             _ => usize::MAX,
         }),
-        Value::Int(number) => Some(usize::try_from(*number).unwrap_or(usize::MAX)),
+        Value::Int(number) => {
+            Some(usize::try_from(*number).unwrap_or(usize::MAX))
+        }
         _ => None,
     }
 }
@@ -83,9 +85,9 @@ impl Machine {
             );
             BodyFrame::reserve(program, body, &work)
                 .map_err(|reason| Self::fault(program, node, reason))?;
-            let mut meanings=crate::value::resource::Forest::default();
-            self.checked_meanings(program,body,&mut meanings,None,0,None)
-                .map_err(|reason|Self::fault(program,node,reason))?;
+            let mut meanings = crate::value::resource::Forest::default();
+            self.checked_meanings(program, body, &mut meanings, None, 0, None)
+                .map_err(|reason| Self::fault(program, node, reason))?;
             let frame = BodyFrame::new(
                 program,
                 body,
@@ -158,16 +160,26 @@ impl Machine {
             }
             Statement::Push { key, value } => {
                 let value = self.operand(program, *value)?;
-                let work=self.resource_work().independent();
-                let checked=work.is_bounded();
-                if let Err(reason)=work.allocation(1,if checked {5} else {1},if checked {4} else {1}) {
+                let work = self.resource_work().independent();
+                let checked = work.is_bounded();
+                if let Err(reason) = work.allocation(
+                    1,
+                    if checked { 5 } else { 1 },
+                    if checked { 4 } else { 1 },
+                ) {
                     crate::value::resource::Values::drain(value);
                     return Err(reason);
                 }
-                let origin=if checked {
-                    Some((self.frames.len()-1,self.top().body,node))
-                } else {None};
-                self.environment.push(super::EnvironmentEntry {key:*key,value,origin});
+                let origin = if checked {
+                    Some((self.frames.len() - 1, self.top().body, node))
+                } else {
+                    None
+                };
+                self.environment.push(super::EnvironmentEntry {
+                    key: *key,
+                    value,
+                    origin,
+                });
             }
             Statement::Pop => {
                 if let Some(entry) = self.environment.pop() {
@@ -285,9 +297,12 @@ impl Machine {
                 otherwise,
             } => {
                 let key = {
-                    let value = self.operand(program, *value)
+                    let value = self
+                        .operand(program, *value)
                         .map_err(|reason| Self::fault(program, node, reason))?;
-                    switch_key(&value).unwrap_or_else(|| unreachable!("a switch on {value:?}"))
+                    switch_key(&value).unwrap_or_else(|| {
+                        unreachable!("a switch on {value:?}")
+                    })
                 };
                 let block = cases
                     .iter()
@@ -370,7 +385,7 @@ impl Machine {
             )
             .map_err(|reason| Self::fault(program, node, reason))?;
         NativeFrame::reserve(&self.resource_work().independent())
-            .map_err(|reason| Self::fault(program,node,reason))?;
+            .map_err(|reason| Self::fault(program, node, reason))?;
         self.frames.push(Frame::Native(NativeFrame {
             node,
             pending: Pending::Predicate(run),
@@ -434,7 +449,8 @@ impl Machine {
         let result = self
             .local_type(program, dest)
             .map_err(|reason| Self::fault(program, node, reason))?;
-        let shape = self.invocation_shape(program)
+        let shape = self
+            .invocation_shape(program)
             .map_err(|reason| Self::fault(program, node, reason))?;
         let meanings = core::mem::take(&mut copied.0);
         let back = Return::Into {
