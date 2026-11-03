@@ -1284,6 +1284,8 @@ pub(crate) fn closure_callable(
 
 /// Scoped scratch equations for retained callable prototypes. A solution is
 /// consistency evidence only; invocation and creator authority stay separate.
+#[derive(Clone,Copy)]
+enum PrototypeNamespace {Formal(usize),Image(usize),Solved}
 pub(crate) struct Prototype<'a> {
     subst:crate::types::Subst,
     variables:alloc::vec::Vec<(usize,bool,usize,bool,crate::types::Var)>,
@@ -1336,7 +1338,7 @@ impl<'a> Prototype<'a> {
         let name=if let Some(index)=index {alloc::format!("{tag}{index}")}else{tag.into()};
         Ok(crate::types::Type::Named {name:crate::types::TypeName {origin:crate::resolve::Origin::This,name},arguments:core::mem::take(&mut arguments.0)})
     }
-    fn convert(&mut self,root:&Type,scope:usize,formal:bool,number:bool,tables:&ir::Tables)->Result<crate::types::SourceTypes,crate::admission::RunError> {
+    fn convert(&mut self,root:&Type,namespace:PrototypeNamespace,number:bool,tables:&ir::Tables)->Result<crate::types::SourceTypes,crate::admission::RunError> {
         use crate::types::{SourceTypes,Type as S};
         enum Job<'a> {Read(&'a Type,bool),Build(&'a Type,bool,usize)}
         self.charge(2,1,1)?;
@@ -1347,7 +1349,18 @@ impl<'a> Prototype<'a> {
                 Job::Read(ty,number)=>{
                     self.charge(1,1,1)?;
                     match ty {
-                        Type::Parameter(id)=>{let var=self.variable(scope,formal,*id,number)?;built.0.push(S::Var(var));},
+                        Type::Parameter(id)=>{
+                            let var=match namespace {
+                                PrototypeNamespace::Formal(scope)=>self.variable(scope,true,*id,number)?,
+                                PrototypeNamespace::Image(scope)=>self.variable(scope,false,*id,number)?,
+                                PrototypeNamespace::Solved=>{
+                                    let var=crate::types::Var(u32::try_from(*id).map_err(|_|self.invalid())?);
+                                    let mut known=false;
+                                    for &(_,_,_,kind,prior) in &self.variables {self.meter.work(1)?;if prior==var {if kind!=number {return Err(self.invalid());}known=true;break;}}
+                                    if !known {return Err(self.invalid());}var
+                                },
+                            };built.0.push(S::Var(var));
+                        },
                         Type::Session(id)=>{
                             let mut known=false;
                             for &(prior,kind) in &self.sessions {
@@ -1477,14 +1490,14 @@ impl<'a> Prototype<'a> {
         self.retained_images(closure,body,shape,meanings,scope,&tables)?;
         if shape.captures.0.len()!=closure.captures.len() {return Err(self.invalid());}
         for (value,ty) in closure.captures.iter().zip(&shape.captures.0) {
-            self.meter.edges(1)?;let ty=self.convert(ty,scope,true,false,&tables)?;self.obligations.push((value,ty));
+            self.meter.edges(1)?;let ty=self.convert(ty,PrototypeNamespace::Formal(scope),false,&tables)?;self.obligations.push((value,ty));
         }
         let mut callable=shape.callable.0.first().ok_or_else(||self.invalid())?;
         for value in &closure.filled {
             self.meter.work(1)?;let Type::Function {parameter,result}=callable else {return Err(self.invalid())};
-            self.meter.edges(1)?;let ty=self.convert(parameter,scope,true,false,&tables)?;self.obligations.push((value,ty));callable=result;
+            self.meter.edges(1)?;let ty=self.convert(parameter,PrototypeNamespace::Formal(scope),false,&tables)?;self.obligations.push((value,ty));callable=result;
         }
-        let result=self.convert(callable,scope,true,false,&tables)?;
+        let result=self.convert(callable,PrototypeNamespace::Formal(scope),false,&tables)?;
         // Original formals and already-projected images are disjoint namespaces.
         // An image B is not recursively interpreted as another formal B.
         let count=self.variables.len();
@@ -1494,7 +1507,7 @@ impl<'a> Prototype<'a> {
             if known!=scope||!formal {continue;}
             let work=super::resource::Work::bounded(Rc::clone(&self.meter));
             let image=project_context(&Type::Parameter(id),body,shape,meanings,&tables,&work).map_err(|_|self.meter.exhausted().map_or_else(||self.invalid(),Into::into))?;
-            let image=self.convert(&image.0[0],scope,false,number,&tables)?;
+            let image=self.convert(&image.0[0],PrototypeNamespace::Image(scope),number,&tables)?;
             if !self.equation(&crate::types::Type::Var(var),&image.0[0])? {return Err(self.invalid());}
         }
         Ok(result)
@@ -1504,7 +1517,7 @@ impl<'a> Prototype<'a> {
         shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],child:&'a crate::value::Closure,
     )->Result<bool,crate::admission::RunError> {
         let scope=self.next_scope;self.next_scope=self.next_scope.checked_add(1).ok_or_else(||self.limit())?;
-        let required=self.convert(required,0,false,false,&program.tables.borrow())?;
+        let required=self.convert(required,PrototypeNamespace::Image(0),false,&program.tables.borrow())?;
         let meanings=closure_context(program,shapes,child,None,Rc::clone(&self.meter))?;
         let actual=self.view(program,shapes,child,&meanings.0,scope)?;
         self.equation(&required.0[0],&actual.0[0])
@@ -1553,17 +1566,49 @@ impl<'a> Prototype<'a> {
         }
         Ok(built)
     }
-    pub(crate) fn validate(&self,tables:&ir::Tables,prelude:&crate::value::Prelude)->Result<bool,crate::admission::RunError> {
-        let work=super::resource::Work::bounded(Rc::clone(&self.meter));
-        for (value,ty) in &self.obligations {
-            self.meter.work(1)?;let meter=Rc::clone(&self.meter);
-            let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-            let solved=self.subst.apply_using(&ty.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
-            let projected=self.projected(&solved.0[0])?;
-            let matches=super::fits::admitted(value,&projected.0[0],tables,prelude,&work,|_,_|Ok(())).map_err(|_|self.meter.exhausted().map_or_else(||self.invalid(),Into::into))?;
-            if !matches {return Ok(false);}
+    pub(crate) fn validate(&mut self,program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],prelude:&crate::value::Prelude)->Result<bool,crate::admission::RunError> {
+        let tables=program.tables.borrow();
+        self.meter.nodes(1)?;
+        let mut callbacks:alloc::vec::Vec<(&'a crate::value::Value,Forest)>=alloc::vec::Vec::new();let mut processed=0;
+        loop {
+            // Unification can change a variable's representative. Compare old
+            // callback facts in the current substitution, avoiding fresh-use churn.
+            for (_,expected) in &mut callbacks {
+                self.meter.work(1)?;
+                let source=self.convert(&expected.0[0],PrototypeNamespace::Solved,false,&tables)?;
+                let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+                let solved=self.subst.apply_using(&source.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
+                *expected=self.projected(&solved.0[0])?;
+            }
+            for (value,ty) in &self.obligations {
+                self.meter.work(1)?;let meter=Rc::clone(&self.meter);
+                let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+                let solved=self.subst.apply_using(&ty.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
+                let projected=self.projected(&solved.0[0])?;
+                let matches=visit_typed(value,&projected.0[0],&tables,prelude,Rc::clone(&self.meter),|value,expected| {
+                    if !matches!(expected.0.first(),Some(Type::Function {..})) {return Ok(());}
+                    for (prior,known) in &callbacks {
+                        self.meter.work(1)?;
+                        if core::ptr::eq(*prior,value)&&types_equal(&known.0[0],&expected.0[0],&self.meter)? {return Ok(());}
+                    }
+                    self.meter.edges(1)?;callbacks.push((value,expected));Ok(())
+                })?;
+                if !matches {return Ok(false);}
+            }
+            if processed==callbacks.len() {return Ok(self.settle()?==crate::types::LengthState::Settled);}
+            while processed<callbacks.len() {
+                self.meter.work(1)?;
+                let value=callbacks[processed].0;let expected=&callbacks[processed].1;let crate::value::Value::Function(child)=value else {unreachable!("typed callable domain")};
+                // These IDs are scratch Subst variables, never original IR IDs.
+                let expected=self.convert(&expected.0[0],PrototypeNamespace::Solved,false,&tables)?;
+                let scope=self.next_scope;self.next_scope=self.next_scope.checked_add(1).ok_or_else(||self.limit())?;
+                let meanings=closure_context(program,shapes,child,None,Rc::clone(&self.meter))?;
+                let actual=self.view(program,shapes,child,&meanings.0,scope)?;
+                if !self.equation(&expected.0[0],&actual.0[0])? {return Ok(false);}
+                processed+=1;
+            }
+            if self.settle()?==crate::types::LengthState::Inconsistent {return Ok(false);}
         }
-        Ok(true)
     }
     pub(crate) fn settle(&mut self)->Result<crate::types::LengthState,crate::admission::RunError> {
         let meter=Rc::clone(&self.meter);
@@ -2289,12 +2334,12 @@ mod prototype_conversion_tests {
         let meter=Rc::new(RunMeter::new(limits));
         let result=(|| {
             let tables=tables();let mut proof=Prototype::new(Rc::clone(&meter))?;
-            let left=proof.convert(&root(Type::Sum(vec![Type::Parameter(0),number(1)])),0,false,false,&tables)?;
+            let left=proof.convert(&root(Type::Sum(vec![Type::Parameter(0),number(1)])),PrototypeNamespace::Image(0),false,&tables)?;
             let mut actual=root(number(3));
             let Type::Tuple(parts)=&mut actual else {unreachable!()};
             let Type::Function {result,..}=&mut parts[3] else {unreachable!()};
             let Type::Array {length,..}=&mut **result else {unreachable!()};**length=number(2);
-            let actual=Forest(vec![actual]);let right=proof.convert(&actual.0[0],1,false,false,&tables)?;
+            let actual=Forest(vec![actual]);let right=proof.convert(&actual.0[0],PrototypeNamespace::Image(1),false,&tables)?;
             assert!(proof.equation(&left.0[0],&right.0[0])?);assert_eq!(proof.settle()?,LengthState::Settled);
             let var=proof.variables.iter().find(|(scope,formal,id,_,_)|(*scope,*formal,*id)==(0,false,0)).unwrap().4;
             let mut charge=|nodes,edges,work|meter.reserve(Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
@@ -2318,17 +2363,17 @@ mod prototype_conversion_tests {
     #[test]
     fn image_namespaces_kinds_and_numeric_sessions_are_distinct() {
         let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut proof=Prototype::new(Rc::clone(&meter)).unwrap();let tables=tables();
-        let formal=proof.convert(&Type::Parameter(0),1,true,false,&tables).unwrap();
-        let image=proof.convert(&Type::Parameter(1),1,false,false,&tables).unwrap();
+        let formal=proof.convert(&Type::Parameter(0),PrototypeNamespace::Formal(1),false,&tables).unwrap();
+        let image=proof.convert(&Type::Parameter(1),PrototypeNamespace::Image(1),false,&tables).unwrap();
         assert!(proof.equation(&formal.0[0],&image.0[0]).unwrap());
-        let other_formal=proof.convert(&Type::Parameter(1),1,true,false,&tables).unwrap();assert!(proof.equation(&other_formal.0[0],&S::Unit).unwrap());
-        let function=proof.convert(&Type::Function {parameter:Box::new(Type::Unit),result:Box::new(Type::Unit)},2,false,false,&tables).unwrap();
+        let other_formal=proof.convert(&Type::Parameter(1),PrototypeNamespace::Formal(1),false,&tables).unwrap();assert!(proof.equation(&other_formal.0[0],&S::Unit).unwrap());
+        let function=proof.convert(&Type::Function {parameter:Box::new(Type::Unit),result:Box::new(Type::Unit)},PrototypeNamespace::Image(2),false,&tables).unwrap();
         assert!(proof.equation(&image.0[0],&function.0[0]).unwrap(),"formal1 is not image1; projection is one pass");
-        let independent=proof.convert(&Type::Parameter(1),2,false,false,&tables).unwrap();assert!(proof.equation(&independent.0[0],&S::Unit).unwrap());
-        assert!(matches!(proof.convert(&Type::Parameter(1),1,false,true,&tables),Err(RunError::InvalidInputReference {..})),"one scoped binder has one kind");
-        let first=proof.convert(&Type::Session(0),0,false,true,&tables).unwrap();let second=proof.convert(&Type::Session(1),0,false,true,&tables).unwrap();
+        let independent=proof.convert(&Type::Parameter(1),PrototypeNamespace::Image(2),false,&tables).unwrap();assert!(proof.equation(&independent.0[0],&S::Unit).unwrap());
+        assert!(matches!(proof.convert(&Type::Parameter(1),PrototypeNamespace::Image(1),true,&tables),Err(RunError::InvalidInputReference {..})),"one scoped binder has one kind");
+        let first=proof.convert(&Type::Session(0),PrototypeNamespace::Image(0),true,&tables).unwrap();let second=proof.convert(&Type::Session(1),PrototypeNamespace::Image(0),true,&tables).unwrap();
         assert!(!proof.equation(&first.0[0],&second.0[0]).unwrap(),"distinct numeric Session atoms cannot cancel");
-        assert!(matches!(proof.convert(&Type::Session(0),0,false,false,&tables),Err(RunError::InvalidInputReference {..})),"Session roles remain consistent across equations");
-        assert!(matches!(proof.convert(&Type::Unit,0,false,true,&tables),Err(RunError::InvalidInputReference {..})),"numeric sums never admit nominal/type terms");
+        assert!(matches!(proof.convert(&Type::Session(0),PrototypeNamespace::Image(0),false,&tables),Err(RunError::InvalidInputReference {..})),"Session roles remain consistent across equations");
+        assert!(matches!(proof.convert(&Type::Unit,PrototypeNamespace::Image(0),true,&tables),Err(RunError::InvalidInputReference {..})),"numeric sums never admit nominal/type terms");
     }
 }

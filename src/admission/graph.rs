@@ -117,7 +117,7 @@ impl<'a> InputRoots<'a> {
                 if !valid||!consistent {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
                 Ok(())
             })?;
-            if prototype.settle()?!=crate::types::LengthState::Settled||!prototype.validate(&program.tables.borrow(),prelude)? {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
+            if prototype.settle()?==crate::types::LengthState::Inconsistent||!prototype.validate(program,shapes,prelude)? {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
             meter.nodes(1)?;
             self.callables[index].meanings=Some(Rc::new(meanings));
             index+=1;
@@ -1467,6 +1467,19 @@ mod tests {
             assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"solved expectations constrain actual nested callbacks, container={container}");
             assert_eq!(machine.charged(),fuel);
         }
+    }
+
+    #[test]
+    fn original_generalized_returned_value_records_actual_use_and_identity() {
+        extern crate std;
+        let source="origin = x => x\nalias = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\nshared = make 7\none = shared 8\ntwo = shared \"s\"\n(shared, shared, one, two, 7, \"s\")";
+        let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());
+        assert!(matches!(&values[2],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Int(7),Value::Int(8)])));
+        assert!(matches!(&values[3],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s")));
+        let (Value::Function(first),Value::Function(second))=(&values[0],&values[1]) else {panic!("original generalized returned values")};
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let definition=tables.definitions.iter().find(|definition|definition.label=="shared").unwrap();
+        let shape=shapes[first.body].as_ref().unwrap();
+        std::println!("generalized shared Rc_equal={} definition_parameters={:?} definition_hidden={:?} body={} hidden={:?} suffix={:?} creator={} images={:?} second_images={:?}",Rc::ptr_eq(first,second),definition.parameters,definition.hidden,first.body,program.bodies[first.body].hidden,shape.parameters,shape.creator,first.meanings,second.meanings);
     }
 
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
