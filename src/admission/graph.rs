@@ -1345,6 +1345,7 @@ impl<'a> Trace<'a> {
             if let CallResult::DefaultLeaf(source) = result {
                 if source.call != index {return Err(invalid());}
                 if let Some(declaration) = source.evidence.intrinsic {
+                    if source.evidence.selected.is_none() {return Err(invalid());}
                     if selected.is_some_and(|prior| prior != declaration) {return Err(invalid());}
                     selected = Some(declaration);
                 }
@@ -7182,6 +7183,44 @@ mod tests {
         assert!(found);
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn retained_raw_derived_default_keeps_selected_intrinsic_obligation_pending() {
+        let (machine, values, shapes) = stored_callback_fixture(
+            "type Input { values: Vec<Integer> }\nwrapper: () -> Vec<Integer> = _ => { input = Input\ninput.values }\n(wrapper, ())",
+            crate::decl::Declarations::new());
+        let Value::Function(function) = &values[0] else {panic!("actual retained wrapper");};
+        let program = machine.program().unwrap();
+        let tables = program.tables.borrow();
+        let prelude = Prelude::new(&tables);
+        let expected = ir::Type::Function {parameter: Box::new(ir::Type::Unit),
+            result: Box::new(ir::Type::Meaning {index: prelude.vec.unwrap(),
+                arguments: alloc::vec![ir::Type::Meaning {index: prelude.integer.unwrap(), arguments: Vec::new()}]})};
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut roots = InputRoots::collect(&values[0], &expected, &tables, &prelude, Rc::clone(&meter)).unwrap();
+        drop(tables);
+        roots.closure_parts(program, &shapes, &prelude, Rc::clone(&meter)).unwrap();
+        let references = crate::vm::admission::program_references(program, &shapes,
+            &[function.body], Rc::clone(&meter)).unwrap();
+        let fuel = machine.charged();
+        let trace = roots.calls(program, &shapes, &references, &machine, Rc::clone(&meter)).unwrap();
+        let (index, call, source) = trace.calls.iter().enumerate().find_map(|(index, call)|
+            call.results.iter().find_map(|result| match result {
+                CallResult::DefaultLeaf(source) if source.evidence.intrinsic.is_some() => Some((index, call, source)),
+                _ => None,
+            })).expect("actual Derived Default selects native Vec default");
+        assert!(matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}, ..}));
+        assert_eq!(source.call, index);
+        let declaration = source.evidence.intrinsic.unwrap();
+        let (member, row) = source.evidence.selected.expect("actual selected row evidence");
+        assert!(matches!(program.tables.borrow().dispatch[member].rows[row].target,
+            ir::Implementation::Declared(actual) if actual == declaration));
+        assert_eq!(trace.default_intrinsic(index, &meter).unwrap(), Some(declaration));
+        assert!(!call.complete, "raw graph has no authenticated catalog correspondence proof");
+        assert!(call.targets.is_empty());
+        assert_eq!(machine.charged(), fuel);
     }
 
     #[test]
