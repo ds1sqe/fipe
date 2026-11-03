@@ -9,7 +9,10 @@ pub(super) struct Call {
     pub(super) context:usize,
     pub(super) shape:Rc<crate::vm::admission::InvocationShape>,
     targets:Vec<usize>,
+    results:Vec<CallResult>,
 }
+#[derive(Clone,Copy,PartialEq)]
+enum CallResult {Body(usize),View(usize)}
 
 pub(super) struct CallableRoot<'a> {
     pub(super) value: &'a Value,
@@ -186,31 +189,32 @@ impl<'a> InputRoots<'a> {
                     let call=if let Some(index)=trace.calls.iter().position(|call|call.context==cursor&&call.site==(body,block)) {index} else {
                         meter.nodes(2)?;meter.edges(1)?;
                         let shape=crate::vm::admission::call_context(program,shapes,(body,block),&meanings.0,Rc::clone(&meter))?;
-                        trace.calls.push(Call {site:(body,block),context:cursor,shape:Rc::new(shape),targets:Vec::new()});
+                        trace.calls.push(Call {site:(body,block),context:cursor,shape:Rc::new(shape),targets:Vec::new(),results:Vec::new()});
                         trace.calls.len()-1
                     };
                     let shape=Rc::clone(&trace.calls[call].shape);
-                    let mut targets=Vec::new();
+                    let mut targets=Vec::new();let mut completed=Vec::new();
                     if matches!(callee,crate::mir::Callee::Body(_)) {
                         let (target,meanings)=crate::vm::admission::emitted_body_context(program,shapes,(body,block),None,&meanings.0,Some(&shape),Rc::clone(&meter))?;
                         let arguments=call_sources(&mut trace,program,&references,cursor,(block,current.statements.len()),args,shape.parameters(),0,&meter)?;
                         meter.nodes(1)?;
                         let target=trace.insert(target,Rc::new(meanings),None,arguments,&meter)?;
-                        meter.edges(1)?;targets.push(target);
+                        meter.edges(1)?;targets.push(target);meter.edges(1)?;completed.push(CallResult::Body(target));
                     } else if let crate::mir::Callee::Value(operand)=callee {
                         let (sources,_complete)=trace.sources(program,&references,OperandUse {context:cursor,block,before:current.statements.len(),operand:*operand,fields:Vec::new()},&meter)?;
                         for source in sources {
                             if matches!(source,ValueSource::View(_)) {
                                 let mut view=trace.view_state(source,program,shapes,&meter)?.ok_or(RunError::InvalidReference {at:Locator::default()})?;let target=trace.view_body(&view,program)?;let arity=program.bodies[target].arity;
                                 let supplied=view.supplied.checked_add(args.len()).ok_or_else(||meter.refuse(RunBound::Edges))?;
-                                if supplied==arity {
+                                if supplied<=arity {
                                     let meanings=crate::vm::admission::supplied_context(program,shapes,target,&view.meanings.0,view.supplied,&shape,Rc::clone(&meter))?;
                                     let mut arguments=call_sources(&mut trace,program,&references,cursor,(block,current.statements.len()),args,shape.parameters(),view.supplied,&meter)?;
                                     if arguments.len()<supplied {meter.edges(supplied-arguments.len())?;arguments.resize_with(supplied,||None);}
                                     for (target,source) in arguments.iter_mut().zip(&view.arguments) {*target=source.as_ref().map(|source|source.copied(&meter)).transpose()?;}
-                                    view.arguments=arguments;let input=program.receiver_contexts.get(target).and_then(Option::as_ref).and_then(|context|context.input_contract);let old=view.supplied;
-                                    if !trace.guard_arguments(&mut view,program,&references,input,old,supplied,false,&meter)? {continue;}meter.nodes(1)?;
-                                    let target=trace.insert(target,Rc::new(meanings),Some(source),view.arguments,&meter)?;meter.edges(1)?;targets.push(target);
+                                    view.arguments=arguments;let input=program.receiver_contexts.get(target).and_then(Option::as_ref).and_then(|context|context.input_contract);let old=view.supplied;let partial=supplied<arity;
+                                    if !trace.guard_arguments(&mut view,program,&references,input,old,supplied,partial,&meter)? {continue;}meter.nodes(1)?;
+                                    if partial {view.supplied=supplied;view.meanings=Rc::new(meanings);let index=trace.insert_view(view,&meter)?;meter.edges(1)?;completed.push(CallResult::View(index));}
+                                    else {let beyond=view.guards.iter().any(|guard|guard.spot>=arity);meter.work(u64::try_from(view.guards.len()).map_err(|_|meter.refuse(RunBound::Work))?)?;let target=trace.insert(target,Rc::new(meanings),Some(source),view.arguments,&meter)?;meter.edges(1)?;targets.push(target);if !beyond {meter.edges(1)?;completed.push(CallResult::Body(target));}}
                                 }
                                 continue;
                             }
@@ -231,7 +235,7 @@ impl<'a> InputRoots<'a> {
                                         for (slot,value) in arguments.iter_mut().zip(&inner.filled) {meter.nodes(1)?;meter.edges(1)?;*slot=Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)]));}
                                         let origin=(!inner.captures.is_empty()||!inner.guards.is_empty()).then_some(ValueSource::Value(root.value));
                                         let target=trace.insert(inner.body,root.meanings.expect("validated closure context"),origin,arguments,&meter)?;
-                                        if full {meter.edges(1)?;targets.push(target);}
+                                        if full {meter.edges(2)?;targets.push(target);completed.push(CallResult::Body(target));}
                                     }
                                 },
                                 ValueSource::View(_)=>unreachable!("view base is original source"),
@@ -242,11 +246,12 @@ impl<'a> InputRoots<'a> {
                                     let arguments=call_sources(&mut trace,program,&references,cursor,(block,current.statements.len()),args,shape.parameters(),0,&meter)?;
                                     meter.nodes(1)?;
                                     let target=trace.insert(target,Rc::new(meanings),Some(source),arguments,&meter)?;
-                                    meter.edges(1)?;targets.push(target);
+                                    meter.edges(2)?;targets.push(target);completed.push(CallResult::Body(target));
                                 },
                             }
                         }
                     }
+                    for result in completed {meter.work(u64::try_from(trace.calls[call].results.len()).map_err(|_|meter.refuse(RunBound::Work))?)?;if !trace.calls[call].results.contains(&result) {meter.edges(1)?;trace.calls[call].results.push(result);progress=true;}}
                     for target in targets {
                         meter.work(u64::try_from(trace.calls[call].targets.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
                         if !trace.calls[call].targets.contains(&target) {meter.edges(1)?;trace.calls[call].targets.push(target);progress=true;}
@@ -671,12 +676,14 @@ impl<'a> Trace<'a> {
                                 let mut targets=false;
                                 for call in &self.calls {
                                     meter.work(1)?;if call.context!=item.context||call.site!=(context.body,predecessor) {continue;}
-                                    for target in &call.targets {
-                                        targets=true;meter.work(1)?;let entered=self.contexts.get(*target).ok_or_else(invalid)?;
+                                    for result in &call.results {
+                                        targets=true;meter.work(1)?;
+                                        let target=match *result {CallResult::View(view)=>{SourceWork::emit(&mut pending,ValueSource::View(view),&item.fields,goal,meter)?;continue;},CallResult::Body(target)=>target};
+                                        let entered=self.contexts.get(target).ok_or_else(invalid)?;
                                         for &(body_index,returned) in references {
                                             meter.work(1)?;if body_index!=entered.body {continue;}
                                             let returned_block=program.bodies.get(body_index).and_then(|body|body.blocks.get(returned)).ok_or_else(invalid)?;
-                                            if matches!(returned_block.terminator,Terminator::Return) {SourceWork::read(&mut pending,*target,returned,returned_block.statements.len(),Operand::Local(0),&item.fields,goal,meter)?;}
+                                            if matches!(returned_block.terminator,Terminator::Return) {SourceWork::read(&mut pending,target,returned,returned_block.statements.len(),Operand::Local(0),&item.fields,goal,meter)?;}
                                         }
                                     }
                                 }
@@ -1425,13 +1432,17 @@ mod tests {
     }
 
     #[test]
-    fn higher_order_guard_tests_keep_the_actual_supplied_carrier_as_self() {
+    fn higher_order_guard_tests_keep_the_actual_supplied_carrier_as_self() {higher_order_guard_case(false);}
+    #[test]
+    fn partial_guarded_views_return_without_entering_and_keep_the_filled_carrier() {higher_order_guard_case(true);}
+    fn higher_order_guard_case(partial:bool) {
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub positive: Integer -> Bool").unwrap();
-        let source="type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nf: CheckedBox -> U8 = box => 7\nid = x => x\nh2 = g x => g x\nk = box => h2 (id f) box\nwrapper = _ => k (Box (n => positive n))\n";
+        let source=if partial {"type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nf: CheckedBox -> U8 -> U8 = box n => n\nid = x => x\nh2 = g x => g x\nk = box => h2 (id f) box\nwrapper = _ => { partial = k (Box (n => positive n))\npartial 7 }\n"}else{"type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nf: CheckedBox -> U8 = box => 7\nid = x => x\nh2 = g x => g x\nk = box => h2 (id f) box\nwrapper = _ => k (Box (n => positive n))\n"};
         let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(wrapper, 7, \"s\")"),declarations.clone());
-        let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin(&executed);let mut calls=0;let mut carrier_seen=false;let mut guarded_seen=false;let mut done=false;
+        let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin(&executed);let mut calls=0;let mut carrier_seen=false;let mut guarded_seen=false;let mut partial_seen=false;let mut done=false;
         for _ in 0..10_000 {
             let stop=control.next_stop();
+            if let crate::vm::Stop::After(_,Value::Function(closure))=&stop {partial_seen|=closure.filled.len()==1&&control.program().unwrap().bodies[closure.body].arity==2&&matches!(closure.filled.as_slice(),[Value::Record(_)]);}
             if let Some(joined)=control.program() {for frame in control.frames() {if let crate::vm::Frame::Body(frame)=frame {
                 carrier_seen|=joined.tests.iter().flatten().any(|body|*body==frame.body)&&matches!(frame.locals.get(1),Some(Value::Record(record)) if matches!(record.fields.as_slice(),[Value::Function(_)]));
                 guarded_seen|=frame.locals.iter().any(|value|matches!(value,Value::Function(closure) if !closure.guards.is_empty()));
@@ -1443,11 +1454,12 @@ mod tests {
                 _=>panic!("only original positive requests are allowed"),
             }
         }
-        assert!(done,"finite original stepped qualifier");
+        assert!(done,"finite original stepped qualifier");if partial {assert!(partial_seen,"original dynamic application really stores the carrier in a partial closure");}
         assert_eq!(calls,1);assert!(carrier_seen,"original Test receives actual Box");assert!(guarded_seen,"original Function Enter guards an actual supplied callable");
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let k=tables.definitions.iter().position(|definition|definition.label=="k").unwrap();let k=program.definitions[k].unwrap();assert!(program.bodies[k].blocks.iter().flat_map(|block|&block.statements).any(|statement|matches!(statement,crate::mir::Statement::Enter {entry,..} if matches!(tables.entries[*entry].predicate,ir::Predicate::Function {..}))),"original reachable k body performs Function Enter");
         let expected=ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()})};let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.callables.truncate(1);let fuel=machine.charged();let mut trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        if partial {assert!(trace.calls.iter().any(|call|call.targets.is_empty()&&call.results.iter().any(|result|matches!(result,CallResult::View(index) if trace.views[*index].supplied==1))),"partial result is a view, never an entered raw body target");}
         let test=trace.contexts.iter().enumerate().find(|(_,context)|program.tests.iter().flatten().any(|body|*body==context.body)&&context.arguments.first().is_some_and(Option::is_some)).expect("actual higher-order Test context retains its supplied self source");let (sources,complete)=trace.sources(program,&references,OperandUse {context:test.0,block:0,before:0,operand:crate::mir::Operand::Local(1),fields:vec![0]},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(complete&&!sources.is_empty(),"actual Test self field reaches its original callback source");
         assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")),"higher-order Test reaches actual carrier callback");assert_eq!(machine.charged(),fuel);
     }
