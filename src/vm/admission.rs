@@ -3316,9 +3316,8 @@ mod prepared_program_tests {
         declarations.module("host", "pub echo: a -> a").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let text = alloc::format!("use host\nitems: [Integer; 512] = [{}]\nitems | map host.echo",
-            core::iter::repeat_n("7", 512).collect::<Vec<_>>().join(", "));
-        let report = match source.line(&text) {
+        let text = "use host\ntype Inputs { items: [Maybe<Integer>; 512] }\ninputs: Inputs = Inputs\ncallback: Maybe<Integer> -> Integer = _ => host.echo 7\ninputs.items | map callback";
+        let report = match source.line(text) {
             Outcome::Done(report) => report.expect("original repeated callback preparation"),
             Outcome::Request(Request::File {stem}) => panic!("unexpected source file: {stem}"),
             Outcome::Request(Request::Call {declaration, ..}) => panic!("unexpected compile Host call: {declaration}"),
