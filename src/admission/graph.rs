@@ -4261,18 +4261,13 @@ mod tests {
     use alloc::{boxed::Box, vec};
 
     #[test]
-    fn prepared_main_proves_lazy_global_code_without_running_it() {
+    fn prepared_main_proves_stored_global_code_without_running_it() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let Outcome::Done(first) = source.line("use host\nlazy = host.echo 7") else {
+        let Outcome::Done(report) = source.line("use host\nlazy = host.echo 7\nlazy") else {
             panic!("original source publication does not execute runtime host code");
-        };
-        let first = first.unwrap();
-        assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
-        let Outcome::Done(report) = source.line("lazy") else {
-            panic!("later source reads the original unset global");
         };
         let report = report.unwrap();
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
@@ -4284,8 +4279,11 @@ mod tests {
         let program = prepared.program();
         let lazy = program.tables.borrow().definitions.iter()
             .position(|definition| definition.label == "lazy").unwrap();
-        let initializer = program.globals[lazy].expect("actual lazy global body");
-        assert_ne!(program.main, initializer);
+        assert!(program.globals[lazy].is_none(), "original stored global has no lazy initializer body");
+        assert!(program.bodies[program.main].blocks.iter().any(|block|
+            block.statements.iter().any(|statement| matches!(statement,
+                crate::mir::Statement::Store {definition, ..} if *definition == lazy))),
+            "actual main stores this global after computing its source");
         let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
             &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, Rc::clone(&setup)).unwrap();
@@ -4293,14 +4291,13 @@ mod tests {
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
         assert!(trace.contexts.iter().any(|context| context.body == program.main));
-        assert!(trace.contexts.iter().any(|context| context.body == initializer));
         let tables = program.tables.borrow();
         let echo = tables.declarations.iter().position(|declaration| declaration.label == "echo").unwrap();
         assert!(trace.calls.iter().any(|call| call.complete && matches!(
             &program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(declaration), ..}
                 | crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
-                    if *declaration == echo)), "the actual pending initializer requirement joins the graph");
+                    if *declaration == echo)), "the actual main computing the stored value joins the graph");
         drop(tables);
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
@@ -4320,7 +4317,7 @@ mod tests {
         let ready = prepared.finish(&[echo], Rc::clone(&setup)).unwrap();
         let (program, _owners, _lease) = ready.install(&mut machine);
         let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) =
-            crate::vm::admission::run_installed(&mut machine) else {panic!("original initializer executes only after installation");};
+            crate::vm::admission::run_installed(&mut machine) else {panic!("original main executes only after installation");};
         assert_eq!(declaration, echo);
         assert!(matches!(arguments.as_slice(), [Value::Int(7)]));
         assert!(matches!(machine.reply(&program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
