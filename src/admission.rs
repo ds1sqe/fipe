@@ -682,13 +682,25 @@ mod tests {
         let mut session = producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let crate::embed::Outcome::Done(report) = session.line(
-            "use host\nleft = echo 7\nright = echo \"s\"\n(left, right)")
+            "use host\nleft = host.echo 7\nright = host.echo \"s\"\n(left, right)")
         else {panic!("original source check completes without a source file request");};
         let report = report.unwrap();
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
         let executable = report.executable().unwrap();
         let original = executable.0.program.host_contracts.as_ref().unwrap();
         assert!(original.uses.len() >= 2);
+        let tables = executable.0.program.tables.borrow();
+        let prelude = crate::value::Prelude::new(&tables);
+        for index in [prelude.integer.unwrap(), prelude.string.unwrap()] {
+            assert!(original.uses.iter().any(|usage|
+                original.sources[usage.source].member.name == "echo"
+                && matches!(&usage.lowered_callable,
+                    ir::Type::Function {parameter, result}
+                    if **parameter == ir::Type::Meaning {index, arguments: Vec::new()}
+                        && **result == ir::Type::Meaning {index, arguments: Vec::new()})),
+                "both original concrete generic call instantiations are retained");
+        }
+        drop(tables);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let copied = original.copied(&producer::Copier {meter: Rc::clone(&meter)}).unwrap();
         assert_eq!(copied.uses, original.uses);
@@ -696,6 +708,14 @@ mod tests {
         assert_eq!(copied.operations, original.operations);
         assert_eq!(copied.rows, original.rows);
         assert_eq!(copied.row_identities, original.row_identities);
+        assert_eq!(copied.sources.len(), original.sources.len());
+        assert_eq!(copied.checked.len(), original.checked.len());
+        for (left, right) in copied.checked.iter().zip(&original.checked) {
+            assert_eq!(left.origin, right.origin);
+            assert_eq!(left.value, right.value);
+            assert!(Rc::ptr_eq(&left.resolved, &right.resolved));
+            assert!(Rc::ptr_eq(&left.typed, &right.typed));
+        }
         for (left, right) in copied.sources.iter().zip(&original.sources) {
             assert!(Rc::ptr_eq(left, right));
         }
