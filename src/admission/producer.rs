@@ -2599,6 +2599,23 @@ mod source_owner_tests {
                 assert!(limited_typed.upgrade().is_none());
                 let requirements = code.0.program.host_contracts.as_ref().unwrap();
                 assert!(!requirements.checked_expressions().is_empty());
+                let mut copied = Some(requirements.copied(&Copier {
+                    meter: Rc::new(RunMeter::new(super::super::RunLimits::default())),
+                }).unwrap());
+                let captured = copied.as_ref().unwrap();
+                assert_eq!(captured.checked_expressions().len(), requirements.checked_expressions().len());
+                for (left, right) in captured.checked_expressions().iter().zip(requirements.checked_expressions()) {
+                    assert_eq!(left.origin, right.origin);
+                    assert_eq!(left.value, right.value);
+                    assert!(Rc::ptr_eq(&left.resolved, &right.resolved));
+                    assert!(Rc::ptr_eq(&left.typed, &right.typed));
+                }
+                assert_eq!(captured.sources().len(), requirements.sources().len());
+                for (left, right) in captured.sources().iter().zip(requirements.sources()) {
+                    assert!(Rc::ptr_eq(left, right));
+                }
+                assert_eq!(captured.uses(), requirements.uses());
+                assert_eq!(captured.rows(), requirements.rows());
                 let checked = Rc::downgrade(&requirements.checked_expressions()[0].typed);
                 let source = Rc::downgrade(requirements.sources().iter().find(|source| source.member.name == "build").expect("written helper contract"));
                 let before = String::from(session.source.source());
@@ -2608,6 +2625,7 @@ mod source_owner_tests {
                 assert_eq!(session.source.source(), before);
                 drop(refused);
                 assert!(checked.upgrade().is_some() && source.upgrade().is_some());
+                if !source_first { drop(copied.take()); }
                 if source_first {
                     drop(session);
                     assert!(checked.upgrade().is_some() && source.upgrade().is_some());
@@ -2621,6 +2639,10 @@ mod source_owner_tests {
                     assert!(healthy.executable().is_some());
                     drop(healthy);
                     drop(session);
+                }
+                if source_first {
+                    assert!(checked.upgrade().is_some() && source.upgrade().is_some());
+                    drop(copied.take());
                 }
                 assert!(checked.upgrade().is_none() && source.upgrade().is_none());
             }
