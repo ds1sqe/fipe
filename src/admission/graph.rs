@@ -9406,14 +9406,9 @@ mod tests {
                     };
                     let ir::Type::Parameter(parameter) = joined.bodies[partial.body].locals[1].ty
                     else {panic!("consumed generic formal");};
-                    let slot = joined.bodies[partial.body].hidden.iter()
-                        .position(|hidden| *hidden == parameter).expect("Host reads consumed witness");
-                    let tables = joined.tables.borrow();
-                    let prelude = Prelude::new(&tables);
-                    assert_eq!(partial.meanings[slot], ir::Type::Meaning {
-                        index: if kind == 0 {prelude.integer.unwrap()} else {prelude.string.unwrap()},
-                        arguments: Vec::new(),
-                    });
+                    assert!(!joined.bodies[partial.body].hidden.contains(&parameter),
+                        "ordinary Host argument use does not demand a runtime witness");
+                    assert!(partial.meanings.is_empty());
                     partials[kind] = true;
                 }
             }
@@ -9475,7 +9470,11 @@ mod tests {
                 let body = trace.view_body(view, program).unwrap();
                 let ir::Type::Parameter(parameter) = program.bodies[body].locals[1].ty
                 else {panic!("consumed generic formal");};
-                let slot = program.bodies[body].hidden.iter().position(|hidden| *hidden == parameter).unwrap();
+                let shape = shapes[body].as_ref().unwrap();
+                let slot = program.bodies[body].hidden.iter().position(|hidden| *hidden == parameter)
+                    .unwrap_or_else(|| program.bodies[body].hidden.len()
+                        + shape.parameters.iter().position(|formal| *formal == parameter)
+                            .expect("consumed binder belongs to original shape suffix"));
                 match &view.meanings.0[slot] {
                     ir::Type::Meaning {index, arguments} if arguments.is_empty() && *index == prelude.integer.unwrap() => projected[0] = true,
                     ir::Type::Meaning {index, arguments} if arguments.is_empty() && *index == prelude.string.unwrap() => projected[1] = true,
