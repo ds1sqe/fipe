@@ -4615,7 +4615,8 @@ mod prepared_program_tests {
                             let prelude = machine.prelude();
                             assert!(parameters.len() == 2 && parameters.iter().all(|ty|
                                 matches!(ty, Type::Meaning {index, arguments}
-                                    if Some(*index) == prelude.integer && arguments.is_empty())));
+                                    if Some(*index) == prelude.integer && arguments.is_empty())),
+                                "actual parameters={parameters:?}, result={result:?}, witnesses={witnesses:?}");
                             assert!(matches!(result, Type::Meaning {index, arguments}
                                 if Some(*index) == prelude.ordering && arguments.is_empty()));
                             assert!(witnesses.iter().any(|ty| matches!(ty,

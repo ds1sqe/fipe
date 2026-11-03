@@ -342,6 +342,7 @@ impl Machine {
             globals: &self.globals,
             result: result.0.first(),
             shape: None,
+            checked: self.has_checked_context(),
             work: &work,
         };
         let step = natives.call(op, core::mem::take(&mut args.0), &ctx);

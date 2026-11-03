@@ -142,6 +142,7 @@ impl Machine {
                     .as_ref()
                     .map(super::admission::InvocationShape::result),
                 shape: if checked {frame.result.as_ref()} else {None},
+                checked,
                 work: &work,
             };
             let step = frame.pending.step(&ctx, returned);

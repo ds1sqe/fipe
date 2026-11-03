@@ -53,12 +53,14 @@ pub(super) struct Ctx<'a> {
     pub(super) result: Option<&'a ir::Type>,
     /// Full checked invocation, distinct from an ordinary result-only hint.
     pub(super) shape: Option<&'a super::admission::InvocationShape>,
+    /// Internal Walk frames can be checked without owning an invocation shape.
+    pub(super) checked: bool,
     pub(super) work: &'a super::resource::Work,
 }
 
 impl Ctx<'_> {
     pub(super) fn has_checked_context(&self) -> bool {
-        self.work.is_bounded() || self.shape.is_some()
+        self.checked || self.work.is_bounded()
     }
 
     pub(super) fn call_function(&self,function:Value,args:Vec<Value>,callback:Callback)->Step {

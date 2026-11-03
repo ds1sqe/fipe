@@ -777,7 +777,7 @@ mod walk_owner_tests {
                 let work=super::super::resource::Work::bounded(meter);
                 let prelude=crate::value::Prelude::new(&tables);
                 let natives=super::super::natives::Natives::default();
-                let ctx=Ctx {program:&program,tables:&tables,prelude:&prelude,natives:&natives,globals:&[],result:None,shape:None,work:&work};
+                let ctx=Ctx {program:&program,tables:&tables,prelude:&prelude,natives:&natives,globals:&[],result:None,shape:None,checked:false,work:&work};
                 // Mechanical refusal cleanup only: these lack creator type metadata
                 // and are never admitted or passed to the execution machine.
                 let mut walk=match kind {0=>Walk::eq(value.clone(),value),1=>Walk::cmp(value.clone(),value),_=>Walk::show(value)};

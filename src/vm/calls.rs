@@ -333,6 +333,7 @@ impl Machine {
                     .as_ref()
                     .map(super::admission::InvocationShape::result),
                 shape: if self.has_checked_context() {shape.as_ref()} else {None},
+                checked: self.has_checked_context(),
                 work: &work,
             };
             natives.call(op, core::mem::take(&mut args.0), &ctx)

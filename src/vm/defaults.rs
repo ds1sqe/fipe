@@ -279,7 +279,7 @@ mod default_owner_tests {
                 let work=super::super::resource::Work::bounded(Rc::clone(&meter));
                 let prelude=crate::value::Prelude::new(&tables);
                 let natives=super::super::natives::Natives::default();
-                let ctx=Ctx {program:&program,tables:&tables,prelude:&prelude,natives:&natives,globals:&[],result:None,shape:None,work:&work};
+                let ctx=Ctx {program:&program,tables:&tables,prelude:&prelude,natives:&natives,globals:&[],result:None,shape:None,checked:false,work:&work};
                 // Mechanical owner stress only; no synthetic default is admitted or executed.
                 let result=assemble(Build {shape:Shape::Array(0),parts:alloc::vec![ir::Type::Unit],built:alloc::vec![value]},&ctx);
                 if refuse {
