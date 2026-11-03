@@ -1400,11 +1400,13 @@ mod tests {
         assert_eq!(machine.charged(),fuel);
     }
 
+    const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
+
     #[test]
     fn original_alias_images_and_independent_creators_keep_formal_scope_evidence() {
         extern crate std;
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture(ALIAS_SCOPE_SOURCE,declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let definition=tables.definitions.iter().position(|definition|definition.label=="origin").unwrap();let own=&tables.definitions[definition].parameters;
         let (Value::Function(alias),Value::Function(vector),Value::Function(first),Value::Function(second))=(&values[0],&values[1],&values[2],&values[3]) else {panic!("actual stored source callbacks")};
         let hidden=&program.bodies[alias.body].hidden;let position=hidden.iter().position(|id|own.contains(id)).expect("original hidden own formal");let formal=hidden[position];
@@ -1416,6 +1418,33 @@ mod tests {
         for (label,closure) in [("alias",alias),("vector",vector),("first",first),("second",second)] {
             let shape=shapes[closure.body].as_ref().unwrap();
             std::println!("{label}:body={} owner={:?} hidden={:?} suffix={:?} creator={} images={:?}",closure.body,shape.owner,program.bodies[closure.body].hidden,shape.parameters,shape.creator,closure.meanings);
+        }
+    }
+
+    #[test]
+    fn checked_alias_images_preserve_the_existing_formal_and_creator_layout() {
+        extern crate std;
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+        let executable=Executable::check_source(ALIAS_SCOPE_SOURCE,declarations,Vec::new(),crate::check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
+        let code=&executable.0;let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut machine=Machine::new(None);let mut shapes=Vec::new();
+        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
+            crate::vm::admission::install_meter(machine,Rc::clone(&meter));
+            crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,&meter)?;
+            shapes.resize_with(program.bodies.len(),||None);
+            for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&code.shapes[original]));}}
+            Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let Outcome::Done(Ok(Value::Tuple(values)))=outcome else {panic!("checked source factory outcome: {outcome:?}")};
+        let program=machine.program().unwrap();let tables=program.tables.borrow();
+        let definition=tables.definitions.iter().position(|definition|definition.label=="origin").unwrap();let own=&tables.definitions[definition].parameters;
+        let (Value::Function(alias),Value::Function(vector),Value::Function(first),Value::Function(second))=(&values[0],&values[1],&values[2],&values[3]) else {panic!("checked stored source callbacks")};
+        let position=program.bodies[alias.body].hidden.iter().position(|id|own.contains(id)).expect("original hidden own formal");let formal=program.bodies[alias.body].hidden[position];
+        assert!(matches!(alias.meanings[position],ir::Type::Parameter(image) if image!=formal));
+        assert_eq!(alias.body,vector.body);assert!(matches!(&vector.meanings[position],ir::Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[ir::Type::Parameter(_)])));
+        assert_eq!(first.body,second.body);assert!(!Rc::ptr_eq(first,second));
+        for (label,closure) in [("alias",alias),("vector",vector),("first",first),("second",second)] {
+            let shape=shapes[closure.body].as_ref().unwrap();assert_eq!(closure.meanings.len(),program.bodies[closure.body].hidden.len()+shape.parameters.len());
+            std::println!("checked {label}:body={} owner={:?} hidden={:?} suffix={:?} creator={} images={:?}",closure.body,shape.owner,program.bodies[closure.body].hidden,shape.parameters,shape.creator,closure.meanings);
         }
     }
 
