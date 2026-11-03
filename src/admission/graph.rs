@@ -1,5 +1,5 @@
 //! Typed roots for the pure admission graph. Collecting roots is not admission.
-use super::{Locator, RunError, RunMeter};
+use super::{Locator, RunBound, RunError, RunMeter};
 use crate::{ir, value::{resource::Forest, Prelude, Value}};
 use alloc::{rc::Rc, vec::Vec};
 
@@ -1373,11 +1373,11 @@ mod tests {
         let mut trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let context=trace.contexts.iter().position(|context|context.body==body).unwrap();
         let Some(ArgumentSource::Sources(argument))=trace.contexts[context].arguments.get(2).and_then(Option::as_ref) else {panic!("original actual callback argument")};
-        let [ValueSource::Value(argument)]=argument.as_slice() else {panic!("one actual callback")};
+        let [ValueSource::Value(argument)]=argument.as_slice() else {panic!("one actual callback")};let argument=*argument;
         let (block,statement,tuple)=program.bodies[body].blocks.iter().enumerate().find_map(|(block,current)|current.statements.iter().enumerate().find_map(|(statement,operation)|if let crate::mir::Statement::Assign(tuple,crate::mir::Rvalue::Admit {..})=operation {Some((block,statement,*tuple))}else{None})).unwrap();
         let query=||OperandUse {context,block,before:statement+1,operand:crate::mir::Operand::Local(tuple),fields:vec![1]};
         let meter=Rc::new(RunMeter::new(RunLimits::default()));let (sources,complete)=trace.sources(program,&references,query(),&meter).unwrap();
-        assert!(complete);assert!(matches!(sources.as_slice(),[ValueSource::Value(value)] if core::ptr::eq(*value,*argument)));
+        assert!(complete);assert!(matches!(sources.as_slice(),[ValueSource::Value(value)] if core::ptr::eq(*value,argument)));
         assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(_),..})),"forwarded callback reaches its real Host call");
         let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
         assert!(trace.sources(program,&references,query(),&Rc::new(RunMeter::new(exact))).unwrap().1);
