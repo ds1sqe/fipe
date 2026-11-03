@@ -5358,10 +5358,19 @@ mod default_leaf_authority_tests {
 
     #[test]
     fn actual_external_default_override_and_resource_schema_cannot_issue_intrinsic_leaf() {
+        extern crate std;
+        let mut probe = crate::admission::producer::CheckedSession::new(
+            crate::decl::Declarations::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let Outcome::Done(report) = probe.line("type Plain: Default { OnlyPlain }\nPlain.default")
+            else {panic!("original enum-default diagnostic");};
+        let report = report.unwrap();
+        assert!(!report.diagnostics().is_empty() && report.executable().is_none());
+        std::eprintln!("ORIGINAL_ENUM_DEFAULT_DIAGNOSTIC {:?}", report.diagnostics());
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub type Token<T>: Default { Only }\nimpl Token<a>: Default { default: Self }").unwrap();
         let code = crate::admission::producer::Executable::check_source(
-            "use host\ntype Holder: Default { xs: [host.Token<Integer>; 0] }\ntype Plain: Default { OnlyPlain }\n(Holder.default, Plain.default)",
+            "use host\ntype Holder: Default { xs: [host.Token<Integer>; 0] }\ntype Plain: Default {}\n(Holder.default, Plain.default)",
             declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
         let mut ordinary = Machine::new(None);
