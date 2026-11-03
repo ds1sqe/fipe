@@ -1482,6 +1482,27 @@ mod tests {
         std::println!("generalized shared Rc_equal={} definition_parameters={:?} definition_hidden={:?} body={} hidden={:?} suffix={:?} creator={} images={:?} second_images={:?}",Rc::ptr_eq(first,second),definition.parameters,definition.hidden,first.body,program.bodies[first.body].hidden,shape.parameters,shape.creator,first.meanings,second.meanings);
     }
 
+    #[test]
+    fn original_host_returned_value_records_generalization_and_actual_use() {
+        extern crate std;
+        use crate::embed::{Request,Reply};
+        let source=ALIAS_SCOPE_SOURCE.replace("(alias, vector_alias, make 7, make \"s\", 7, \"s\")","shared = make 7\none = shared 8\ntwo = shared \"s\"\n(shared, shared, one, two, 7, \"s\")");
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+        let module=crate::parse::parse(crate::lex::lex(&source)).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let mut machine=Machine::new(None);let mut shapes=Vec::new();
+        let mut outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {shapes.resize_with(program.bodies.len(),||None);for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}Ok::<_,crate::admission::PrepareError>(())}).unwrap();
+        let mut calls=0;
+        let values=loop {match outcome {
+            Outcome::Request(Request::Call {declaration,arguments,..})=>{assert_eq!(compiled.program.tables.borrow().declarations[declaration].label,"echo");assert_eq!(arguments.len(),1);calls+=1;outcome=machine.reply(&compiled.program,Reply::Value(Ok(arguments[0].clone())));},
+            Outcome::Done(Ok(Value::Tuple(values)))=>break values,
+            _=>panic!("original echo source must execute successfully"),
+        }};
+        assert_eq!(calls,2);assert!(matches!(&values[2],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Int(7),Value::Int(8)])));assert!(matches!(&values[3],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s")));
+        let (Value::Function(first),Value::Function(second))=(&values[0],&values[1]) else {panic!("actual original generalized values")};
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let definition=tables.definitions.iter().find(|definition|definition.label=="shared").unwrap();let shape=shapes[first.body].as_ref().unwrap();
+        std::println!("host generalized shared Rc_equal={} parameters={:?} hidden={:?} body={} body_hidden={:?} suffix={:?} creator={} images={:?} second_images={:?}",Rc::ptr_eq(first,second),definition.parameters,definition.hidden,first.body,program.bodies[first.body].hidden,shape.parameters,shape.creator,first.meanings,second.meanings);
+    }
+
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
 
     #[test]
