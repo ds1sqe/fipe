@@ -19,6 +19,7 @@ pub(super) struct Call {
 enum CallResult {
     Body(usize),
     View(usize),
+    NativeOutput(usize),
 }
 
 pub(super) struct CallableRoot<'a> {
@@ -296,6 +297,7 @@ impl<'a> InputRoots<'a> {
             calls: Vec::new(),
             views: Vec::new(),
             guard_entries: Vec::new(),
+            outputs: Vec::new(),
             shapes,
             machine: Some(machine),
             prepared,
@@ -318,7 +320,7 @@ impl<'a> InputRoots<'a> {
         let mut progress = true;
         while progress {
             let previous =
-                (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len());
+                (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len(), trace.outputs.len());
             progress = false;
             let mut cursor = 0;
             while cursor < trace.contexts.len() {
@@ -543,7 +545,7 @@ impl<'a> InputRoots<'a> {
                         if let Some(callback) = crate::vm::admission::native_callback(
                             program, *declaration, Rc::clone(&meter))? {
                             let (entered, results, ready) = trace.native_callback_application(
-                                program, &references, cursor, (block, current.statements.len()),
+                                program, &references, call, cursor, (block, current.statements.len()),
                                 args, &shape, callback, &meter)?;
                             complete &= ready;
                             targets = entered;
@@ -599,7 +601,7 @@ impl<'a> InputRoots<'a> {
             }
             progress |= trace.enter_guard_targets(&meter)?;
             progress |= previous
-                != (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len());
+                != (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len(), trace.outputs.len());
         }
         Ok(trace)
     }
@@ -643,6 +645,7 @@ enum ValueSource<'a> {
         statement: usize,
     },
     View(usize),
+    NativeOutput(usize),
     Dispatch {
         context: usize,
         block: usize,
@@ -660,7 +663,8 @@ enum ValueSource<'a> {
 impl PartialEq for ValueSource<'_> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::View(a), Self::View(b)) => a == b,
+            (Self::View(a), Self::View(b))
+            | (Self::NativeOutput(a), Self::NativeOutput(b)) => a == b,
             (
                 Self::Dispatch {
                     context: a,
@@ -1153,11 +1157,21 @@ impl<'a> CallableView<'a> {
     }
 }
 
+/// A field-preserving native result keeps its latest declared result owner and
+/// the first strict input schema; the actual source is flat and unchanged.
+#[derive(Clone, Copy)]
+struct NativeOutput<'a> {
+    call: usize,
+    origin: usize,
+    source: ValueSource<'a>,
+}
+
 pub(super) struct Trace<'a> {
     pub(super) contexts: Vec<Context<'a>>,
     pub(super) calls: Vec<Call>,
     views: Vec<CallableView<'a>>,
     guard_entries: Vec<(usize, usize)>,
+    outputs: Vec<NativeOutput<'a>>,
     shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
     machine: Option<&'a crate::vm::Machine>,
     prepared: Option<&'a crate::vm::admission::PreparedProgram>,
@@ -1231,6 +1245,72 @@ impl<'a> Trace<'a> {
             }
         }
         Ok(progress)
+    }
+
+    fn native_base(&self, source: ValueSource<'a>, meter: &Rc<RunMeter>)
+        -> Result<ValueSource<'a>, RunError> {
+        meter.work(1)?;
+        if let ValueSource::NativeOutput(index) = source {
+            let output = self.outputs.get(index).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+            if matches!(output.source, ValueSource::NativeOutput(_)) {
+                return Err(RunError::InvalidReference {at: Locator::default()});
+            }
+            Ok(output.source)
+        } else {Ok(source)}
+    }
+
+    fn insert_native_output(
+        &mut self,
+        call: usize,
+        source: ValueSource<'a>,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<usize, RunError> {
+        let invalid = || RunError::InvalidInputReference {at: Locator::default()};
+        let current = self.calls.get(call).ok_or_else(invalid)?;
+        let input = current.shape.parameters().get(1).ok_or_else(invalid)?;
+        let (origin, source) = if let ValueSource::NativeOutput(index) = source {
+            meter.work(1)?;
+            let prior = self.outputs.get(index).ok_or_else(invalid)?;
+            let owner = self.calls.get(prior.call).ok_or_else(invalid)?;
+            if !crate::vm::admission::types_equal(owner.shape.result(), input, meter)? {
+                return Err(invalid());
+            }
+            (prior.origin, prior.source)
+        } else {(call, source)};
+        if matches!(source, ValueSource::NativeOutput(_)) {return Err(invalid());}
+        for (index, prior) in self.outputs.iter().enumerate() {
+            meter.work(1)?;
+            if prior.call == call && prior.origin == origin && prior.source == source {
+                return Ok(index);
+            }
+        }
+        let first = self.calls.get(origin).ok_or_else(invalid)?;
+        let input = first.shape.parameters().get(1).ok_or_else(invalid)?;
+        match source {
+            ValueSource::Value(value) => {
+                // Relation checking never substitutes for actual value domains.
+                for expected in [input, current.shape.result()] {
+                    let mut roots = InputRoots::collect(value, expected, &program.tables.borrow(),
+                        &self.prelude, Rc::clone(meter))?;
+                    roots.closure_parts(program, self.shapes, &self.prelude, Rc::clone(meter))?;
+                }
+                crate::vm::admission::native_record_output_value(value,
+                    input, current.shape.result(), &program.tables.borrow(), Rc::clone(meter))?;
+            }
+            ValueSource::Aggregate {kind: AggregateKind::Record, context, block, statement} => {
+                let creator = self.contexts.get(context).ok_or_else(invalid)?;
+                let _fields = crate::vm::admission::native_record_output_fields(program, self.shapes,
+                    (creator.body, block, statement), &creator.meanings.0, input,
+                    current.shape.result(), Rc::clone(meter))?;
+            }
+            _ => return Err(invalid()),
+        }
+        meter.nodes(1)?;
+        meter.edges(4)?;
+        let index = self.outputs.len();
+        self.outputs.push(NativeOutput {call, origin, source});
+        Ok(index)
     }
 
     fn retain_roots(
@@ -2790,6 +2870,7 @@ impl<'a> Trace<'a> {
         &mut self,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
+        call: usize,
         context: usize,
         site: (usize, usize),
         args: &[crate::mir::Operand],
@@ -2817,7 +2898,11 @@ impl<'a> Trace<'a> {
             program, shape, callback, Rc::clone(meter))?);
         let primitive = primitive_type(&invocation.parameters()[0], &self.prelude);
         let mut inputs = Vec::new();
+        meter.nodes(1)?;
+        let mut passthrough = Vec::new();
         for source in collections {
+            let original = source;
+            let source = self.native_base(source, meter)?;
             meter.work(1)?;
             match source {
                 ValueSource::Value(value) => {
@@ -2825,6 +2910,11 @@ impl<'a> Trace<'a> {
                         Value::Seq(items) if sequence => items,
                         Value::Record(record) if payload && record.constructor == 0 =>
                             record.fields.get(..1).ok_or_else(invalid)?,
+                        Value::Record(record) if payload && record.constructor != 0 => {
+                            meter.edges(1)?;
+                            passthrough.push(original);
+                            &[]
+                        }
                         _ => &[],
                     };
                     if primitive {
@@ -2851,6 +2941,12 @@ impl<'a> Trace<'a> {
                         Rvalue::Construct {constructor: 0, ..} | Rvalue::Wrap {constructor: 0, ..} if payload => {
                             operands = operands.get(..1).ok_or_else(invalid)?;
                         }
+                        Rvalue::Construct {constructor, ..} | Rvalue::Wrap {constructor, ..}
+                            if payload && *constructor != 0 => {
+                                meter.edges(1)?;
+                                passthrough.push(original);
+                                continue;
+                            }
                         _ => continue,
                     }
                     ready &= known;
@@ -2875,6 +2971,11 @@ impl<'a> Trace<'a> {
         meter.nodes(2)?;
         let mut targets = Vec::new();
         let mut completed = Vec::new();
+        for source in passthrough {
+            let output = self.insert_native_output(call, source, program, meter)?;
+            meter.edges(1)?;
+            completed.push(CallResult::NativeOutput(output));
+        }
         for input in inputs {
             meter.nodes(1)?;
             meter.edges(functions.len())?;
@@ -3026,6 +3127,16 @@ impl<'a> Trace<'a> {
                                 Rc::clone(meter),
                             )?,
                         ));
+                        let native = if let ValueSource::NativeOutput(index) = source {
+                            meter.work(1)?;
+                            let output = *self.outputs.get(index).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            let owner = self.calls.get(output.call).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            if !crate::vm::admission::types_equal(owner.shape.result(), expected, meter)? {
+                                return Err(RunError::InvalidInputReference {at: Locator::default()});
+                            }
+                            Some(output)
+                        } else {None};
+                        let source = native.map_or(source, |output| output.source);
                         if matches!(expected, ir::Type::Function { .. }) {
                             let shape =
                                 crate::vm::admission::callable_expectation(
@@ -3082,16 +3193,19 @@ impl<'a> Trace<'a> {
                                     at: Locator::default(),
                                 });
                             }
-                            let (mut fields, operands, ready, identity_layer) =
+                            let (mut fields, operands, ready, identity_layer) = if let Some(output) = native {
+                                let input = self.calls.get(output.origin)
+                                    .and_then(|call| call.shape.parameters().get(1))
+                                    .ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                                let (fields, operands) = crate::vm::admission::native_record_output_fields(
+                                    program, self.shapes, (parent.body, block, statement),
+                                    &parent.meanings.0, input, expected, Rc::clone(meter))?;
+                                (fields, operands, true, false)
+                            } else {
                                 crate::vm::admission::aggregate_schema(
-                                    program,
-                                    self.shapes,
-                                    (parent.body, block, statement),
-                                    &parent.meanings.0,
-                                    expected,
-                                    &self.prelude,
-                                    Rc::clone(meter),
-                                )?;
+                                    program, self.shapes, (parent.body, block, statement),
+                                    &parent.meanings.0, expected, &self.prelude, Rc::clone(meter))?
+                            };
                             complete &= ready;
                             if fields.0.len() != operands.len() {
                                 return Err(RunError::InvalidReference {
@@ -3668,7 +3782,8 @@ impl<'a> Trace<'a> {
                     };
                     for source in &results[sources].values {
                         meter.work(1)?;
-                        let key = match *source {
+                        let physical = self.native_base(*source, meter)?;
+                        let key = match physical {
                             ValueSource::Value(value) => {
                                 crate::vm::admission::switch_value_key(value)
                             }
@@ -3740,6 +3855,7 @@ impl<'a> Trace<'a> {
                     continue;
                 }
                 SourceWork::Preflight { source, goal } => {
+                    let source = self.native_base(source, meter)?;
                     meter.work(
                         u64::try_from(preflight.len())
                             .map_err(|_| meter.refuse(RunBound::Work))?,
@@ -4013,6 +4129,13 @@ impl<'a> Trace<'a> {
                     fields,
                     goal,
                 } => {
+                    if !fields.is_empty() {
+                        if let ValueSource::NativeOutput(index) = source {
+                            let output = self.outputs.get(index).ok_or_else(invalid)?;
+                            SourceWork::emit(&mut pending, output.source, &fields, goal, meter)?;
+                            continue;
+                        }
+                    }
                     if let ValueSource::Aggregate {
                         kind,
                         context,
@@ -4940,6 +5063,11 @@ impl<'a> Trace<'a> {
                                                 )?;
                                                 continue;
                                             }
+                                            CallResult::NativeOutput(output) => {
+                                                SourceWork::emit(&mut pending, ValueSource::NativeOutput(output),
+                                                    &item.fields, goal, meter)?;
+                                                continue;
+                                            }
                                             CallResult::Body(target) => target,
                                         };
                                         let entered = self
@@ -5079,6 +5207,7 @@ fn borrowed_values<'a>(
         calls: Vec::new(),
         views: Vec::new(),
         guard_entries: Vec::new(),
+        outputs: Vec::new(),
         shapes: &[],
         machine: None,
         prepared: None,
@@ -5258,8 +5387,14 @@ mod tests {
         assert_eq!(call.targets.iter().any(|target| trace.contexts[*target].body == callback), active);
         assert_eq!(trace.contexts.iter().any(|context| context.body == callback
             && context.entered_by == Some(EnteredBy::Call(native))), active);
-        assert_eq!(!call.results.is_empty(), then && active,
-            "only active Then's callback return is the completed native result");
+        if then {
+            assert!(!call.results.is_empty());
+            assert!(call.results.iter().all(|result|
+                matches!(result, CallResult::NativeOutput(_)) != active),
+                "active Then completes callback returns; inactive Then preserves the input source");
+        } else {
+            assert!(call.results.is_empty(), "Filter output selection remains separate from callback returns");
+        }
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
@@ -5319,11 +5454,14 @@ mod tests {
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, Rc::clone(&meter)).unwrap();
         let roots = InputRoots {callables: Vec::new()};
-        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
-        let native = trace.calls.iter().find(|call| matches!(
+        let mut trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let native = trace.calls.iter().position(|call| matches!(
             program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
                 if program.tables.borrow().declarations[index].label == if then {"then"} else {"map"})).unwrap();
+        let native_index = native;
+        let native = &trace.calls[native];
+        assert!(native.complete, "the known inactive input has no unresolved callback application");
         assert!(matches!(native.shape.parameters().get(1), Some(ir::Type::Meaning {arguments, ..})
             if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().integer)));
         assert!(matches!(native.shape.result(), ir::Type::Meaning {arguments, ..}
@@ -5336,6 +5474,13 @@ mod tests {
         assert!(trace.contexts.iter().any(|context| context.body == program.definitions[error].unwrap()
             && context.entered_by.is_some()),
             "downstream extraction enters the actual unchanged error callback");
+        let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+        let (returned, ready) = trace.return_fields(program, &references, main, &[0], &meter).unwrap();
+        assert!(ready && !returned.is_empty(),
+            "the actual Err result is known independently of the later scalar Host reply");
+        assert!(returned.iter().all(|source| matches!(source, ValueSource::NativeOutput(index)
+            if trace.outputs[*index].call == native_index)),
+            "whole return retains the owning native result schema");
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
@@ -10099,9 +10244,9 @@ mod tests {
         // Reset only proof owners; source program, values and VM remain shared.
         let snapshot = || {
             let setup = Rc::new(RunMeter::new(limits));
-            setup.nodes(4).unwrap();
+            setup.nodes(5).unwrap();
             let extent = trace.contexts.len() + trace.calls.len() + trace.views.len()
-                + 2 * trace.guard_entries.len();
+                + 2 * trace.guard_entries.len() + 3 * trace.outputs.len();
             setup.edges(extent).unwrap();
             setup.work(u64::try_from(extent).unwrap()).unwrap();
             for context in &trace.contexts {
@@ -10111,6 +10256,7 @@ mod tests {
                     .work(u64::try_from(context.arguments.len()).unwrap())
                     .unwrap();
             }
+            setup.nodes(trace.outputs.len()).unwrap();
             for call in &trace.calls {
                 setup.nodes(2).unwrap();
                 let extent = call.targets.len() + call.results.len();
@@ -10153,6 +10299,7 @@ mod tests {
                     })
                     .collect(),
                 guard_entries: trace.guard_entries.clone(),
+                outputs: trace.outputs.clone(),
                 views: trace
                     .views
                     .iter()
@@ -11098,6 +11245,7 @@ mod tests {
             calls: Vec::new(),
             views: Vec::new(),
             guard_entries: Vec::new(),
+            outputs: Vec::new(),
             shapes: &shapes,
             machine: Some(&machine),
             prepared: None,

@@ -2417,6 +2417,81 @@ pub(crate) fn constructed_fields(
     })
 }
 
+fn unchanged_record_fields(
+    tables: &ir::Tables,
+    source: &Forest,
+    result: &Type,
+    meaning: usize,
+    constructor: usize,
+    count: usize,
+    work: &super::resource::Work,
+) -> Result<Forest, crate::value::Reason> {
+    let invalid = || crate::value::Reason::Host("invalid native record output".into());
+    let Type::Meaning {index, arguments} = result else {return Err(invalid());};
+    if *index != meaning {return Err(invalid());}
+    let fields = record_field_types(tables, *index, arguments, constructor, count, work)?;
+    if fields.0.len() != source.0.len() {return Err(invalid());}
+    for (source, result) in source.0.iter().zip(&fields.0) {
+        work.proof(1)?;
+        if !super::resource::equal_current(source, result, work)? {return Err(invalid());}
+    }
+    Ok(fields)
+}
+
+pub(crate) fn native_record_output_value(
+    value: &crate::value::Value,
+    input: &Type,
+    result: &Type,
+    tables: &ir::Tables,
+    meter: Rc<RunMeter>,
+) -> Result<(), crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let projected = (|| {
+        let invalid = || crate::value::Reason::Host("invalid native record value".into());
+        work.proof(1)?;
+        let crate::value::Value::Record(record) = value else {return Err(invalid());};
+        let Type::Meaning {index, arguments} = input else {return Err(invalid());};
+        if *index != record.meaning {return Err(invalid());}
+        let source = record_field_types(tables, *index, arguments, record.constructor, record.fields.len(), &work)?;
+        let _result = unchanged_record_fields(tables, &source, result, record.meaning,
+            record.constructor, record.fields.len(), &work)?;
+        Ok(())
+    })();
+    projected.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
+        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
+}
+
+/// Native field-preserving output projection. General constructor matching
+/// remains strict against the original input; only unused result arguments vary.
+pub(crate) fn native_record_output_fields<'a>(
+    program: &'a crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize, usize),
+    creator_meanings: &[Type],
+    input: &Type,
+    result: &Type,
+    meter: Rc<RunMeter>,
+) -> Result<(Forest, &'a [crate::mir::Operand]), crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    let source = constructed_fields(program, shapes, site, creator_meanings,
+        input, Rc::clone(&meter))?;
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let projected = (|| {
+        let invalid = || crate::value::Reason::Host("invalid native record output".into());
+        let Some(crate::mir::Statement::Assign(_, value)) = program.bodies.get(site.0)
+            .and_then(|body| body.blocks.get(site.1))
+            .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
+        let (meaning, constructor, operands) = record_parts(value).ok_or_else(invalid)?;
+        let fields = unchanged_record_fields(&program.tables.borrow(), &source, result,
+            meaning, constructor, operands.len(), &work)?;
+        Ok((fields, operands))
+    })();
+    projected.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
+        RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at}))
+}
+
 pub(crate) fn constructed_receiver(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
