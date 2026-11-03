@@ -1635,6 +1635,18 @@ mod tests {
     #[test]
     fn original_packed_generic_numeric_callback_preserves_its_valid_creator_use() {packed_numeric_creator(true);}
 
+    #[test]
+    fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
+        extern crate std;
+        let source="identity = x => x\nmake: a -> () -> ((a | ()) * (a | ())) = value => { first: (a | ()) = value\nsecond: (a | ()) = value\n_ => (first, second) }\nretained = make identity\nother = make identity\nactual = retained ()\n(retained, other, actual, 7, \"s\")";
+        let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());let (Value::Function(parent),Value::Function(other))=(&values[0],&values[1]) else {panic!("original generic creators")};
+        let [Value::Packed(first),Value::Packed(second)]=parent.captures.as_slice() else {panic!("two original packed captures")};assert!(!Rc::ptr_eq(first,second));assert!(matches!(&values[2],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Packed(a),Value::Packed(b)] if Rc::ptr_eq(a,first)&&Rc::ptr_eq(b,second))));
+        let ir::Type::Function {parameter,result}=first.source_type() else {panic!("original packed generic function source")};let (ir::Type::Parameter(q),ir::Type::Parameter(r))=(&**parameter,&**result) else {panic!("expected genuine residual abstract source")};assert_eq!(q,r);assert!(crate::value::resource::type_equal(first.source_type(),second.source_type()));
+        assert!(parent.meanings.iter().any(|meaning|crate::value::resource::type_equal(meaning,first.source_type())),"original retained witness carries the whole shared abstract function image");
+        let program=machine.program().unwrap();let shape=shapes[parent.body].as_ref().unwrap();std::println!("abstract pack body={} hidden={:?} suffix={:?} creator={} witness={:?} source={:?} other={:?}",parent.body,program.bodies[parent.body].hidden,shape.parameters,shape.creator,parent.meanings,first.source_type(),other.meanings);
+        for (index,body) in program.bodies.iter().enumerate() {for block in &body.blocks {for statement in &block.statements {if let crate::mir::Statement::Assign(_,crate::mir::Rvalue::Pack {tag,..})=statement {std::println!("original pack producer body={index} hidden={:?} tag={tag:?}",body.hidden);}}}}
+    }
+
     const CREATOR_NUMERIC_SOURCE:&str="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nfour: () -> [Integer; 4] = _ => [1, 2, 3, 4]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, four, 7, \"s\")";
 
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
