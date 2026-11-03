@@ -1231,7 +1231,7 @@ mod tests {
     #[test]
     fn direct_guard_tests_keep_the_actual_filled_function_as_self() {
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub positive: Integer -> Bool").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("type Accept: (Integer -> Bool) where self 7\nkeep: Accept -> Integer -> Integer = callback n => n\npartial = consumer => consumer (x => positive x)\n(partial keep, 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("type Accept: (Integer -> Bool) where self 7\nkeep: Accept -> Integer -> Integer = callback n => n\napply = consumer argument => consumer argument\ngo = argument => apply keep argument\n(go (x => positive x), 7, \"s\")",declarations);
         let Value::Function(guarded)=&values[0] else {panic!("ordinary retained partial")};
         assert_eq!(guarded.filled.len(),1);assert!(matches!(&guarded.filled[0],Value::Function(_)));assert!(!guarded.guards.is_empty());
         let mut direct=false;
