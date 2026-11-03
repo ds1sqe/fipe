@@ -3431,8 +3431,48 @@ impl<'a> Trace<'a> {
         )?;
         Ok((result.values, result.complete))
     }
-    // A reaching Store initializes the slot before this call. Follow only
-    // established execution edges; unresolved effects cannot preserve its value.
+    fn preserved_global_initializers(
+        &self,
+        program: &crate::mir::Program,
+        site: (usize, usize),
+        definition: usize,
+        pending: &mut Vec<usize>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        if let Some((prepared, machine)) = self.prepared.zip(self.machine) {
+            let mut ready = true;
+            prepared.visit_global_entries(machine, site, meter, |target, _| {
+                // Prospective live state does not establish a reaching Store.
+                if program.globals.get(definition) == Some(&Some(target)) {
+                    ready = false;
+                    return Ok(());
+                }
+                let mut found = false;
+                for (index, candidate) in self.contexts.iter().enumerate() {
+                    meter.work(1)?;
+                    if candidate.body == target {
+                        found = true;
+                        meter.nodes(1)?;
+                        meter.edges(1)?;
+                        pending.push(index);
+                    }
+                }
+                ready &= found;
+                Ok(())
+            })?;
+            Ok(ready)
+        } else {
+            // No authenticated prospective initializer owner is available.
+            for global in &program.globals {
+                meter.work(1)?;
+                if global.is_some() { return Ok(false); }
+            }
+            Ok(true)
+        }
+    }
+
+    // Follow established execution edges before carrying a global source
+    // through a call; unresolved writes cannot preserve its earlier value.
     fn call_preserves_global(
         &self,
         program: &crate::mir::Program,
@@ -3457,6 +3497,11 @@ impl<'a> Trace<'a> {
         meter.nodes(1)?;
         meter.edges(1)?;
         let mut calls = alloc::vec![call];
+        // Selected admission jobs may execute before the body itself.
+        for &(owner, target) in &self.guard_entries {
+            meter.work(1)?;
+            if owner == first.context { push(&mut queue, target, meter)?; }
+        }
         loop {
             while let Some(index) = calls.pop() {
                 meter.work(1)?;
@@ -3466,6 +3511,9 @@ impl<'a> Trace<'a> {
                 let Terminator::Call {callee, ..} = &block.terminator else {
                     return Err(invalid());
                 };
+                // Arguments can trigger a lazy initializer before body entry.
+                if !self.preserved_global_initializers(program, call.site,
+                    definition, &mut queue, meter)? { return Ok(false); }
                 if matches!(callee, Callee::Host(_)) { continue; }
                 if !matches!(callee, Callee::Body(_) | Callee::Value(_) | Callee::Dispatch {..})
                     || !call.complete || (call.targets.is_empty() && call.results.is_empty()) {
@@ -3473,13 +3521,6 @@ impl<'a> Trace<'a> {
                 }
                 for &target in &call.targets {
                     meter.work(1)?;
-                    push(&mut queue, target, meter)?;
-                }
-            }
-            // Selected admission jobs may execute before the body itself.
-            for &(owner, target) in &self.guard_entries {
-                meter.work(1)?;
-                if owner == first.context && seen.is_empty() {
                     push(&mut queue, target, meter)?;
                 }
             }
@@ -3506,30 +3547,10 @@ impl<'a> Trace<'a> {
                         _ => (),
                     }
                 }
-                if let Some((prepared, machine)) = self.prepared.zip(self.machine) {
-                    let mut ready = true;
-                    prepared.visit_global_entries(machine, (body, block_index), meter, |target, _| {
-                        // This specific slot was initialized by the reaching Store.
-                        if program.globals.get(definition) == Some(&Some(target)) { return Ok(()); }
-                        let mut found = false;
-                        for (index, candidate) in self.contexts.iter().enumerate() {
-                            meter.work(1)?;
-                            if candidate.body == target {
-                                found = true;
-                                push(&mut queue, index, meter)?;
-                            }
-                        }
-                        ready &= found;
-                        Ok(())
-                    })?;
-                    if !ready { return Ok(false); }
-                } else {
-                    // Without a prepared source owner, lazy initializer effects
-                    // have not been authenticated for this prospective execution.
-                    for global in &program.globals {
-                        meter.work(1)?;
-                        if global.is_some() { return Ok(false); }
-                    }
+                if !matches!(block.terminator, Terminator::Call {..})
+                    && !self.preserved_global_initializers(program, (body, block_index),
+                        definition, &mut queue, meter)? {
+                    return Ok(false);
                 }
                 match &block.terminator {
                     Terminator::Call {..} => {
