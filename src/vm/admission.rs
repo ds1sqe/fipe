@@ -1408,6 +1408,38 @@ impl<'a> Prototype<'a> {
         self.obligations.truncate(lengths.4);self.images.truncate(lengths.3);self.retained.truncate(lengths.2);self.sessions.truncate(lengths.1);self.variables.truncate(lengths.0);self.next_scope=lengths.5;
         drop(trial);result
     }
+    fn search(&mut self,mut branch:impl FnMut(&mut Self,&[usize],u64,u64)->Result<ProofStep,crate::admission::RunError>)->Result<bool,crate::admission::RunError> {
+        self.charge(2,1,1)?;
+        let mut pending=alloc::collections::VecDeque::new();pending.push_back((alloc::vec::Vec::new(),0u64));
+        let mut allowance=1u64;
+        while !pending.is_empty() {
+            let count=pending.len();
+            for _ in 0..count {
+                self.meter.work(1)?;
+                let (prefix,position)=pending.pop_front().expect("round entry");
+                match self.replay(|proof|branch(proof,&prefix,position,allowance))? {
+                    ProofStep::Compatible=>return Ok(true),
+                    ProofStep::Contradiction=>{},
+                    ProofStep::Choice(count)=>{
+                        for choice in 0..count {
+                            let extent=prefix.len().checked_add(1).ok_or_else(||self.limit())?;
+                            self.charge(1,extent.checked_add(1).ok_or_else(||self.limit())?,u64::try_from(extent).map_err(|_|self.limit())?)?;
+                            let mut child=alloc::vec::Vec::with_capacity(extent);child.extend_from_slice(&prefix);child.push(choice);pending.push_back((child,0));
+                        }
+                    },
+                    step @ (ProofStep::Discovering|ProofStep::NumericPending)=>{
+                        let next=if step==ProofStep::NumericPending {position.checked_add(1).ok_or_else(||self.limit())?}else{position};
+                        // Replayed structural work and numeric prefix scans are paid
+                        // again. New choices cannot starve siblings in this round.
+                        self.meter.edges(1)?;
+                        pending.push_back((prefix,next));
+                    },
+                }
+            }
+            allowance=allowance.saturating_mul(2);
+        }
+        Ok(false)
+    }
     fn invalid(&self)->crate::admission::RunError {
         crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()}
     }
@@ -2628,6 +2660,43 @@ mod proof_replay_tests {
     use super::*;
     use crate::{admission::{Locator,RunError,RunLimits},types::{SourceTypes,Type as S},value::{Closure,Value}};
     use alloc::{vec,vec::Vec};
+    #[test]
+    fn prefix_rounds_do_not_starve_later_choices_and_restore_at_every_quota() {
+        fn run(limits:RunLimits)->(Result<bool,RunError>,crate::admission::Charges,Option<RunBound>) {
+            let meter=Rc::new(RunMeter::new(limits));
+            let result=(|| {
+                let mut proof=Prototype::new(Rc::clone(&meter))?;
+                let base=proof.variable(0,false,99,false)?;assert!(proof.equation(&S::Var(base),&S::Unit)?);
+                let original=proof.subst.clone();let lengths=(proof.variables.len(),proof.next_scope);
+                let mut saw_later=false;let mut first_pending=0;
+                let result=proof.search(|proof,prefix,position,allowance| {
+                    let var=proof.variable(1,false,100,false)?;assert!(proof.equation(&S::Var(var),&S::Unit)?);proof.next_scope=2;
+                    match prefix {
+                        []=>Ok(ProofStep::Choice(2)),
+                        [0]=>{first_pending+=1;Ok(ProofStep::NumericPending)},
+                        [1] if allowance<4=>Ok(ProofStep::Discovering),
+                        [1]=>Ok(ProofStep::Choice(2)),
+                        [1,0]=>Ok(ProofStep::Contradiction),
+                        [1,1]=>{saw_later=true;Ok(if position<2 {ProofStep::NumericPending}else{ProofStep::Compatible})},
+                        _=>unreachable!("prefix-relative choices"),
+                    }
+                });
+                assert_eq!(proof.subst,original);assert_eq!((proof.variables.len(),proof.next_scope),lengths);
+                if result.is_ok() {assert!(saw_later&&first_pending>=3);}
+                result
+            })();
+            (result,meter.charges(),meter.exhausted())
+        }
+        let (result,used,exhausted)=run(RunLimits::default());assert_eq!(result,Ok(true));assert_eq!(exhausted,None);
+        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+            let amount=match bound {RunBound::Nodes=>used.nodes as u64,RunBound::Edges=>used.edges as u64,RunBound::Work=>used.work,_=>unreachable!()};
+            for quota in [0,amount-1,amount] {
+                let mut limits=RunLimits::default();match bound {RunBound::Nodes=>limits.nodes=quota as usize,RunBound::Edges=>limits.edges=quota as usize,RunBound::Work=>limits.work=quota,_=>unreachable!()}
+                let (result,_,exhausted)=run(limits);
+                if quota==amount {assert_eq!(result,Ok(true));assert_eq!(exhausted,None);}else{assert!(matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));assert_eq!(exhausted,Some(bound));}
+            }
+        }
+    }
     #[test]
     fn every_replay_outcome_restores_the_same_baseline_and_drops_deep_trials() {
         extern crate std;
