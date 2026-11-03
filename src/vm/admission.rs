@@ -1377,7 +1377,7 @@ pub(crate) fn closure_callable(
 /// Scoped scratch equations for retained callable prototypes. A solution is
 /// consistency evidence only; invocation and creator authority stay separate.
 #[derive(Clone,Copy)]
-enum PrototypeNamespace {Formal(usize),Image(usize),Solved}
+enum PrototypeNamespace {Formal(usize),Image(usize),SourceImage(usize),Solved}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum ProofStep {Choice(usize),Discovering,NumericPending,Compatible,Contradiction}
 pub(crate) struct Prototype<'a> {
@@ -1387,7 +1387,7 @@ pub(crate) struct Prototype<'a> {
     sessions:alloc::vec::Vec<(usize,bool)>,
     retained:alloc::vec::Vec<(*const crate::value::Closure,usize)>,
     images:alloc::vec::Vec<(usize,usize,usize)>,
-    obligations:alloc::vec::Vec<(&'a crate::value::Value,crate::types::SourceTypes)>,
+    obligations:alloc::vec::Vec<(&'a crate::value::Value,crate::types::SourceTypes,usize)>,
     meter:Rc<RunMeter>,
 }
 impl<'a> Prototype<'a> {
@@ -1492,6 +1492,12 @@ impl<'a> Prototype<'a> {
                             let var=match namespace {
                                 PrototypeNamespace::Formal(scope)=>self.variable(scope,true,*id,number)?,
                                 PrototypeNamespace::Image(scope)=>self.variable(scope,false,*id,number)?,
+                                PrototypeNamespace::SourceImage(scope)=>{
+                                    let var=self.variable(scope,false,*id,number)?;
+                                    self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",var.0));
+                                    if !self.equation(&S::Var(var),&rigid)? {return Err(self.invalid());}
+                                    built.0.push(rigid);continue;
+                                },
                                 PrototypeNamespace::Solved=>{
                                     let var=crate::types::Var(u32::try_from(*id).map_err(|_|self.invalid())?);
                                     let mut known=false;
@@ -1629,12 +1635,12 @@ impl<'a> Prototype<'a> {
         self.retained_images(closure,body,shape,meanings,scope,&tables)?;
         if shape.captures.0.len()!=closure.captures.len() {return Err(self.invalid());}
         for (value,ty) in closure.captures.iter().zip(&shape.captures.0) {
-            self.meter.edges(1)?;let ty=self.convert(ty,PrototypeNamespace::Formal(scope),false,&tables)?;self.obligations.push((value,ty));
+            self.meter.edges(1)?;let ty=self.convert(ty,PrototypeNamespace::Formal(scope),false,&tables)?;self.obligations.push((value,ty,scope));
         }
         let mut callable=shape.callable.0.first().ok_or_else(||self.invalid())?;
         for value in &closure.filled {
             self.meter.work(1)?;let Type::Function {parameter,result}=callable else {return Err(self.invalid())};
-            self.meter.edges(1)?;let ty=self.convert(parameter,PrototypeNamespace::Formal(scope),false,&tables)?;self.obligations.push((value,ty));callable=result;
+            self.meter.edges(1)?;let ty=self.convert(parameter,PrototypeNamespace::Formal(scope),false,&tables)?;self.obligations.push((value,ty,scope));callable=result;
         }
         let result=self.convert(callable,PrototypeNamespace::Formal(scope),false,&tables)?;
         // Original formals and already-projected images are disjoint namespaces.
@@ -1675,7 +1681,15 @@ impl<'a> Prototype<'a> {
                         // Unsolved scratch variables keep the original open-domain
                         // meaning; they are never published as invocation witnesses.
                         S::Var(var)=>built.0.push(Type::Parameter(var.0 as usize)),
-                        S::Rigid(name)=>{self.meter.work(u64::try_from(name.len()).map_err(|_|self.limit())?)?;let id=name.strip_prefix("session").and_then(|id|id.parse().ok()).ok_or_else(||self.invalid())?;built.0.push(Type::Session(id));},
+                        S::Rigid(name)=>{
+                            self.meter.work(u64::try_from(name.len()).map_err(|_|self.limit())?)?;
+                            if let Some(id)=name.strip_prefix("session").and_then(|id|id.parse().ok()) {built.0.push(Type::Session(id));}
+                            else {
+                                let id:u32=name.strip_prefix("image").and_then(|id|id.parse().ok()).ok_or_else(||self.invalid())?;
+                                let mut known=false;for &(_,_,_,_,var) in &self.variables {self.meter.work(1)?;if var.0==id {known=true;break;}}
+                                if !known {return Err(self.invalid());}built.0.push(Type::Parameter(id as usize));
+                            }
+                        },
                         S::Number(value)=>{let limbs=value.bit_length()/64+1;self.charge(1,limbs,u64::try_from(limbs).map_err(|_|self.limit())?)?;built.0.push(Type::Number(value.clone()));},
                         S::Array {element,length}|S::Function {parameter:element,result:length}=>{self.charge(0,3,3)?;pending.push(Job::Build(ty,2));pending.push(Job::Read(length));pending.push(Job::Read(element));},
                         S::Tuple(parts)|S::Either(parts)|S::Sum(parts)|S::Named {arguments:parts,..}=>{
@@ -1706,8 +1720,12 @@ impl<'a> Prototype<'a> {
         }
         Ok(built)
     }
+    pub(crate) fn retain_root(&mut self,program:&crate::mir::Program,shape:&crate::compile::admission::BodyShape,closure:&crate::value::Closure,meanings:&[Type])->Result<(),crate::admission::RunError> {
+        let body=program.bodies.get(closure.body).ok_or_else(||self.invalid())?;
+        self.retained_images(closure,body,shape,meanings,0,&program.tables.borrow())
+    }
     pub(crate) fn retain(&mut self,value:&'a crate::value::Value,ty:&Type,tables:&ir::Tables)->Result<(),crate::admission::RunError> {
-        self.meter.edges(1)?;let ty=self.convert(ty,PrototypeNamespace::Image(0),false,tables)?;self.obligations.push((value,ty));Ok(())
+        self.meter.edges(1)?;let ty=self.convert(ty,PrototypeNamespace::Image(0),false,tables)?;self.obligations.push((value,ty,0));Ok(())
     }
     fn trial_values(
         &self,trial:&crate::types::Subst,facts:&[(&'a crate::value::Value,crate::types::SourceTypes)],
@@ -1718,7 +1736,7 @@ impl<'a> Prototype<'a> {
         for (value,ty) in facts {
             self.meter.work(1)?;let solved=trial.apply_using(&ty.0[0],work).map_err(|_|self.limit())?;expected.push((*value,self.projected(&solved.0[0])?));
         }
-        for (value,ty) in &self.obligations {
+        for (value,ty,_) in &self.obligations {
             self.meter.work(1)?;let solved=trial.apply_using(&ty.0[0],work).map_err(|_|self.limit())?;let projected=self.projected(&solved.0[0])?;let mut unknown=false;
             let matches=visit_typed(value,&projected.0[0],tables,prelude,Rc::clone(&self.meter),|value,ty| {
                 if !matches!(ty.0.first(),Some(Type::Function {..})) {return Ok(());}
@@ -1761,7 +1779,7 @@ impl<'a> Prototype<'a> {
                 let solved=self.subst.apply_using(&source.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
                 *expected=self.projected(&solved.0[0])?;
             }
-            for (value,ty) in &self.obligations {
+            for (value,ty,_) in &self.obligations {
                 self.meter.work(1)?;let meter=Rc::clone(&self.meter);
                 let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
                 let solved=self.subst.apply_using(&ty.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
@@ -2660,6 +2678,21 @@ mod proof_replay_tests {
     use super::*;
     use crate::{admission::{Locator,RunError,RunLimits},types::{SourceTypes,Type as S},value::{Closure,Value}};
     use alloc::{vec,vec::Vec};
+    #[test]
+    fn immutable_source_images_share_only_their_retained_view_and_keep_kinds() {
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut proof=Prototype::new(Rc::clone(&meter)).unwrap();let tables=ir::Tables::default();
+        // Mechanical equal-ID probe. Genuine Pack source/witness sharing is
+        // exercised by the original generic creator fixture in graph tests.
+        proof.meter.edges(2).unwrap();proof.images.push((1,7,10));proof.images.push((2,7,10));
+        let source=Type::Parameter(7);
+        let first=proof.convert(&source,PrototypeNamespace::SourceImage(1),false,&tables).unwrap();
+        let shared=proof.convert(&source,PrototypeNamespace::SourceImage(2),false,&tables).unwrap();
+        let other=proof.convert(&source,PrototypeNamespace::SourceImage(3),false,&tables).unwrap();
+        assert_eq!(first.0,shared.0);assert_ne!(first.0,other.0);assert!(!proof.equation(&first.0[0],&other.0[0]).unwrap());
+        let expected=proof.convert(&source,PrototypeNamespace::Image(1),false,&tables).unwrap();assert!(proof.equation(&expected.0[0],&first.0[0]).unwrap());assert!(!proof.equation(&expected.0[0],&S::Unit).unwrap());
+        let projected=proof.projected(&first.0[0]).unwrap();let roundtrip=proof.convert(&projected.0[0],PrototypeNamespace::Solved,false,&tables).unwrap();assert!(proof.equation(&roundtrip.0[0],&first.0[0]).unwrap());
+        assert!(matches!(proof.convert(&source,PrototypeNamespace::SourceImage(2),true,&tables),Err(RunError::InvalidInputReference {..})));assert_eq!(meter.exhausted(),None);
+    }
     #[test]
     fn prefix_rounds_do_not_starve_later_choices_and_restore_at_every_quota() {
         fn run(limits:RunLimits)->(Result<bool,RunError>,crate::admission::Charges,Option<RunBound>) {

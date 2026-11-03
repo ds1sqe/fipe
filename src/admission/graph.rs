@@ -89,6 +89,8 @@ impl<'a> InputRoots<'a> {
             let meanings=crate::vm::admission::closure_context(program,shapes,closure,expected,Rc::clone(&meter))?;
             meter.nodes(2)?;
             let mut prototype=crate::vm::admission::Prototype::new(Rc::clone(&meter))?;
+            let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}})?;
+            prototype.retain_root(program,shape,closure,&meanings.0)?;
             crate::vm::admission::visit_closure_parts(program,shapes,closure,&meanings.0,Rc::clone(&meter),|value,ty| {
                 // Opaque retained prototypes are not universal instantiations.
                 // Concrete parts and actual callable expectations remain binding.
