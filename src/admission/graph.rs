@@ -88,7 +88,7 @@ impl<'a> InputRoots<'a> {
             let instantiated=expected.is_some();
             let meanings=crate::vm::admission::closure_context(program,shapes,closure,expected,Rc::clone(&meter))?;
             meter.nodes(2)?;
-            let mut prototype=ir::InstantiationBindings {parameters:Vec::new(),arguments:Forest::default()};
+            let mut prototype=crate::vm::admission::Prototype::new(Rc::clone(&meter))?;
             crate::vm::admission::visit_closure_parts(program,shapes,closure,&meanings.0,Rc::clone(&meter),|value,ty| {
                 // Opaque retained prototypes are not universal instantiations.
                 // Concrete parts and actual callable expectations remain binding.
@@ -97,11 +97,7 @@ impl<'a> InputRoots<'a> {
                     if !matches!(expected.0.first(),Some(ir::Type::Function {..})) {return Ok(());}
                     if !instantiated&&!crate::vm::admission::concrete_type(&expected.0[0],Rc::clone(&meter))? {
                         let Value::Function(child)=value else {unreachable!("matched Function domain")};
-                        match crate::vm::admission::closure_callable(program,shapes,child,Rc::clone(&meter)) {
-                            Ok(actual)=>if crate::vm::admission::concrete_type(&actual.0[0],Rc::clone(&meter))? {consistent &= crate::vm::admission::prototype_consistent(&expected.0[0],&actual.0[0],&mut prototype,&program.tables.borrow(),Rc::clone(&meter))?;},
-                            Err(RunError::LimitExceeded {bound,..})=>return Err(bound),
-                            Err(_)=>consistent=false,
-                        }
+                        consistent &= prototype.compare(&expected.0[0],program,shapes,child)?;
                         return Ok(());
                     }
                     let mut known=false;
@@ -117,6 +113,7 @@ impl<'a> InputRoots<'a> {
                 if !valid||!consistent {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
                 Ok(())
             })?;
+            if prototype.settle()?!=crate::types::LengthState::Settled {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
             meter.nodes(1)?;
             self.callables[index].meanings=Some(Rc::new(meanings));
             index+=1;

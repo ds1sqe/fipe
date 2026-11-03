@@ -1282,30 +1282,163 @@ pub(crate) fn closure_callable(
     result.map_err(|_:crate::value::Reason|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator {body:Some(closure.body),..crate::admission::Locator::default()}},crate::admission::RunError::from))
 }
 
-/// Consistency of an unresolved required prototype with concrete original syntax.
-/// These bindings constrain sibling parts; they are not invocation authority.
-pub(crate) fn prototype_consistent(
-    required:&Type,actual:&Type,bindings:&mut ir::InstantiationBindings,
-    tables:&ir::Tables,meter:Rc<RunMeter>,
-)->Result<bool,RunBound> {
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        work.allocation(1,bindings.parameters.len(),bindings.parameters.len())?;
-        let mut borrowed=bindings.parameters.iter().copied().zip(&bindings.arguments.0).collect::<alloc::vec::Vec<_>>();
-        if !super::resource::matches(required,actual,&mut borrowed,&work)? {return Ok(false);}
-        let added=borrowed.len()-bindings.parameters.len();
-        if added==0 {return Ok(true);}
-        let extent=work.product(added,4)?;work.allocation(4,extent,extent)?;
-        let mut fresh=ir::InstantiationBindings {parameters:alloc::vec::Vec::new(),arguments:Forest::default()};
-        for (parameter,ty) in &borrowed[bindings.parameters.len()..] {
-            let mut copied=super::resource::materialize(ty,&[],&[],tables,&work,&mut Ok)?;
-            fresh.parameters.push(*parameter);fresh.arguments.0.push(copied.0.pop().expect("one binding"));
+/// Scoped scratch equations for retained callable prototypes. A solution is
+/// consistency evidence only; invocation and creator authority stay separate.
+pub(crate) struct Prototype {
+    subst:crate::types::Subst,
+    variables:alloc::vec::Vec<(usize,bool,usize,bool,crate::types::Var)>,
+    next_scope:usize,
+    meter:Rc<RunMeter>,
+}
+impl Prototype {
+    pub(crate) fn new(meter:Rc<RunMeter>)->Result<Self,RunBound> {
+        meter.nodes(3)?;
+        Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,meter})
+    }
+    fn invalid(&self)->crate::admission::RunError {
+        crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()}
+    }
+    fn limit(&self)->crate::admission::RunError {
+        self.meter.exhausted().unwrap_or_else(||self.meter.refuse(RunBound::Work)).into()
+    }
+    fn charge(&self,nodes:usize,edges:usize,work:u64)->Result<(),crate::admission::RunError> {
+        self.meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(Into::into)
+    }
+    fn variable(&mut self,scope:usize,formal:bool,id:usize,number:bool)->Result<crate::types::Var,crate::admission::RunError> {
+        for &(known,namespace,parameter,kind,var) in &self.variables {
+            self.meter.work(1)?;
+            if (known,namespace,parameter)==(scope,formal,id) {
+                if kind!=number {return Err(self.invalid());}
+                return Ok(var);
+            }
         }
-        drop(borrowed);
-        bindings.parameters.append(&mut fresh.parameters);bindings.arguments.0.append(&mut fresh.arguments.0);
-        Ok::<_,crate::value::Reason>(true)
-    })();
-    result.map_err(|_|meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
+        self.meter.edges(1)?;
+        let meter=Rc::clone(&self.meter);
+        let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+        let var=self.subst.fresh_using(&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
+        self.variables.push((scope,formal,id,number,var));
+        Ok(var)
+    }
+    fn nominal(&self,tag:&str,index:Option<usize>,arguments:&mut crate::types::SourceTypes)->Result<crate::types::Type,crate::admission::RunError> {
+        // These private symbols encode physical table identity, never labels.
+        self.charge(1,32,32)?;
+        let name=if let Some(index)=index {alloc::format!("{tag}{index}")}else{tag.into()};
+        Ok(crate::types::Type::Named {name:crate::types::TypeName {origin:crate::resolve::Origin::This,name},arguments:core::mem::take(&mut arguments.0)})
+    }
+    fn convert(&mut self,root:&Type,scope:usize,formal:bool,number:bool,tables:&ir::Tables)->Result<crate::types::SourceTypes,crate::admission::RunError> {
+        use crate::types::{SourceTypes,Type as S};
+        enum Job<'a> {Read(&'a Type,bool),Build(&'a Type,bool,usize)}
+        self.charge(2,1,1)?;
+        let mut pending=alloc::vec![Job::Read(root,number)];let mut built=SourceTypes::default();
+        while let Some(job)=pending.pop() {
+            self.meter.work(1)?;
+            match job {
+                Job::Read(ty,number)=>{
+                    self.charge(1,1,1)?;
+                    match ty {
+                        Type::Parameter(id)=>{let var=self.variable(scope,formal,*id,number)?;built.0.push(S::Var(var));},
+                        Type::Session(id)=>{
+                            let fixed=tables.session_meanings.get(*id).ok_or_else(||self.invalid())?;
+                            if let Some(fixed)=fixed {pending.push(Job::Read(fixed,number));}
+                            else {self.charge(1,32,32)?;built.0.push(S::Rigid(alloc::format!("session{id}")));}
+                        },
+                        Type::Number(value) if number=>{
+                            let limbs=value.bit_length()/64+1;self.charge(1,limbs,u64::try_from(limbs).map_err(|_|self.limit())?)?;
+                            built.0.push(S::Number(value.clone()));
+                        },
+                        Type::Unit if !number=>built.0.push(S::Unit),
+                        Type::Array {element,length} if !number=>{
+                            self.charge(0,3,3)?;pending.push(Job::Build(ty,false,2));pending.push(Job::Read(length,true));pending.push(Job::Read(element,false));
+                        },
+                        Type::Function {parameter,result} if !number=>{
+                            self.charge(0,3,3)?;pending.push(Job::Build(ty,false,2));pending.push(Job::Read(result,false));pending.push(Job::Read(parameter,false));
+                        },
+                        Type::Not(inner) if !number=>{self.charge(0,2,2)?;pending.push(Job::Build(ty,false,1));pending.push(Job::Read(inner,false));},
+                        Type::Meaning {index,arguments} if !number=>{
+                            let meaning=tables.meanings.get(*index).ok_or_else(||self.invalid())?;
+                            if meaning.parameter_kinds.len()!=arguments.len() {return Err(self.invalid());}
+                            let n=arguments.len();let extent=n.checked_add(1).ok_or_else(||self.limit())?;
+                            self.charge(0,extent,u64::try_from(extent).map_err(|_|self.limit())?)?;
+                            pending.push(Job::Build(ty,false,n));
+                            for (part,is_type) in arguments.iter().zip(&meaning.parameter_kinds).rev() {pending.push(Job::Read(part,!is_type));}
+                        },
+                        Type::Tuple(parts)|Type::Packed(parts)|Type::All(parts)|Type::Sum(parts) if !number||matches!(ty,Type::Sum(_))=>{
+                            let n=parts.len();let extent=n.checked_add(1).ok_or_else(||self.limit())?;
+                            self.charge(0,extent,u64::try_from(extent).map_err(|_|self.limit())?)?;
+                            pending.push(Job::Build(ty,number,n));
+                            for part in parts.iter().rev() {pending.push(Job::Read(part,number));}
+                        },
+                        _=>return Err(self.invalid()),
+                    }
+                },
+                Job::Build(ty,number,n)=>{
+                    self.charge(1,n,u64::try_from(n).map_err(|_|self.limit())?)?;
+                    let mut parts=SourceTypes(built.0.split_off(built.0.len()-n));
+                    let result=match ty {
+                        Type::Array {..}|Type::Function {..}=>{
+                            self.charge(2,2,2)?;let second=alloc::boxed::Box::new(parts.0.pop().expect("second child"));let first=alloc::boxed::Box::new(parts.0.pop().expect("first child"));
+                            if matches!(ty,Type::Array {..}) {S::Array {element:first,length:second}}else{S::Function {parameter:first,result:second}}
+                        },
+                        Type::Tuple(_)=>S::Tuple(core::mem::take(&mut parts.0)),
+                        Type::Packed(_)=>S::Either(core::mem::take(&mut parts.0)),
+                        Type::Sum(_) if number=>S::Sum(core::mem::take(&mut parts.0)),
+                        Type::Meaning {index,..}=>self.nominal("meaning",Some(*index),&mut parts)?,
+                        Type::All(_)=>self.nominal("all",None,&mut parts)?,
+                        Type::Not(_)=>self.nominal("not",None,&mut parts)?,
+                        Type::Sum(_)=>self.nominal("alternatives",None,&mut parts)?,
+                        _=>unreachable!("scheduled constructor"),
+                    };
+                    built.0.push(result);
+                },
+            }
+        }
+        Ok(built)
+    }
+    fn equation(&mut self,left:&crate::types::Type,right:&crate::types::Type)->Result<bool,crate::admission::RunError> {
+        let meter=Rc::clone(&self.meter);
+        let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+        self.subst.unify_using(left,right,&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())
+    }
+    fn view(
+        &mut self,program:&crate::mir::Program,
+        shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+        closure:&crate::value::Closure,meanings:&[Type],scope:usize,
+    )->Result<crate::types::SourceTypes,crate::admission::RunError> {
+        let body=program.bodies.get(closure.body).ok_or_else(||self.invalid())?;
+        let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(||self.invalid())?;
+        let tables=program.tables.borrow();
+        let mut callable=shape.callable.0.first().ok_or_else(||self.invalid())?;
+        for _ in &closure.filled {self.meter.work(1)?;let Type::Function {result,..}=callable else {return Err(self.invalid())};callable=result;}
+        let result=self.convert(callable,scope,true,false,&tables)?;
+        // Original formals and already-projected images are disjoint namespaces.
+        // An image B is not recursively interpreted as another formal B.
+        let count=self.variables.len();
+        for index in 0..count {
+            self.meter.work(1)?;
+            let (known,formal,id,number,var)=self.variables[index];
+            if known!=scope||!formal {continue;}
+            let work=super::resource::Work::bounded(Rc::clone(&self.meter));
+            let image=project_context(&Type::Parameter(id),body,shape,meanings,&tables,&work).map_err(|_|self.limit())?;
+            let image=self.convert(&image.0[0],scope,false,number,&tables)?;
+            if !self.equation(&crate::types::Type::Var(var),&image.0[0])? {return Err(self.invalid());}
+        }
+        Ok(result)
+    }
+    pub(crate) fn compare(
+        &mut self,required:&Type,program:&crate::mir::Program,
+        shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],child:&crate::value::Closure,
+    )->Result<bool,crate::admission::RunError> {
+        let scope=self.next_scope;self.next_scope=self.next_scope.checked_add(1).ok_or_else(||self.limit())?;
+        let required=self.convert(required,0,false,false,&program.tables.borrow())?;
+        let meanings=closure_context(program,shapes,child,None,Rc::clone(&self.meter))?;
+        let actual=self.view(program,shapes,child,&meanings.0,scope)?;
+        self.equation(&required.0[0],&actual.0[0])
+    }
+    pub(crate) fn settle(&mut self)->Result<crate::types::LengthState,crate::admission::RunError> {
+        let meter=Rc::clone(&self.meter);
+        let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+        self.subst.settle_using(&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())
+    }
 }
 
 impl InvocationShape {
