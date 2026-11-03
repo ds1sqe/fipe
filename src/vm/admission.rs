@@ -2452,51 +2452,141 @@ pub(crate) fn mapped_output_fields(
     use crate::admission::{Locator, RunError};
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let result = (|| {
-        let invalid = || crate::value::Reason::Host("invalid mapped output layout".into());
-        fn sequence<'a>(ty: &'a Type, length: u64, prelude: &crate::value::Prelude,
-            work: &super::resource::Work) -> Result<Option<&'a Type>, crate::value::Reason> {
+        let invalid = || {
+            crate::value::Reason::Host("invalid mapped output layout".into())
+        };
+        fn sequence<'a>(
+            ty: &'a Type,
+            length: u64,
+            prelude: &crate::value::Prelude,
+            work: &super::resource::Work,
+        ) -> Result<Option<&'a Type>, crate::value::Reason> {
             work.proof(1)?;
             match ty {
-                Type::Array {element, length: expected} => match &**expected {
+                Type::Array {
+                    element,
+                    length: expected,
+                } => match &**expected {
                     Type::Number(number) => {
-                        work.proof(u64::try_from(number.bit_length().div_ceil(64)).map_err(|_| work.overflow())?)?;
+                        work.proof(
+                            u64::try_from(number.bit_length().div_ceil(64))
+                                .map_err(|_| work.overflow())?,
+                        )?;
                         if number.to_u64() != Some(length) {
-                            return Err(crate::value::Reason::Host("invalid mapped array extent".into()));
+                            return Err(crate::value::Reason::Host(
+                                "invalid mapped array extent".into(),
+                            ));
                         }
                         Ok(Some(element))
                     }
-                    Type::Parameter(_) | Type::Session(_) | Type::Sum(_) => Ok(None),
-                    _ => Err(crate::value::Reason::Host("invalid mapped array length".into())),
+                    Type::Parameter(_) | Type::Session(_) | Type::Sum(_) => {
+                        Ok(None)
+                    }
+                    _ => Err(crate::value::Reason::Host(
+                        "invalid mapped array length".into(),
+                    )),
                 },
-                Type::Meaning {index, arguments} if [prelude.vec, prelude.deque].contains(&Some(*index))
-                    && arguments.len() == 1 => Ok(Some(&arguments[0])),
-                _ => Err(crate::value::Reason::Host("invalid mapped sequence schema".into())),
+                Type::Meaning { index, arguments }
+                    if [prelude.vec, prelude.deque].contains(&Some(*index))
+                        && arguments.len() == 1 =>
+                {
+                    Ok(Some(&arguments[0]))
+                }
+                _ => Err(crate::value::Reason::Host(
+                    "invalid mapped sequence schema".into(),
+                )),
             }
         }
-        let (mut input_fields, mut output_fields) = if let Some((meaning, constructor)) = record {
-            if constructor != 0 {return Err(invalid());}
-            let Type::Meaning {index, arguments} = input else {return Err(invalid());};
-            let Type::Meaning {index: output, arguments: output_arguments} = result else {return Err(invalid());};
-            if *index != meaning || *output != meaning {return Err(invalid());}
-            (record_field_types(tables, meaning, arguments, constructor, 1, &work)?,
-                record_field_types(tables, meaning, output_arguments, constructor, 1, &work)?)
-        } else {
-            let Some(input) = sequence(input, length, prelude, &work)? else {return Ok(None);};
-            let Some(output) = sequence(result, length, prelude, &work)? else {return Ok(None);};
-            (super::resource::materialize(input, &[], &[], tables, &work, &mut Ok)?,
-                super::resource::materialize(output, &[], &[], tables, &work, &mut Ok)?)
-        };
+        let (mut input_fields, mut output_fields) =
+            if let Some((meaning, constructor)) = record {
+                if constructor != 0 {
+                    return Err(invalid());
+                }
+                let Type::Meaning { index, arguments } = input else {
+                    return Err(invalid());
+                };
+                let Type::Meaning {
+                    index: output,
+                    arguments: output_arguments,
+                } = result
+                else {
+                    return Err(invalid());
+                };
+                if *index != meaning || *output != meaning {
+                    return Err(invalid());
+                }
+                (
+                    record_field_types(
+                        tables,
+                        meaning,
+                        arguments,
+                        constructor,
+                        1,
+                        &work,
+                    )?,
+                    record_field_types(
+                        tables,
+                        meaning,
+                        output_arguments,
+                        constructor,
+                        1,
+                        &work,
+                    )?,
+                )
+            } else {
+                let Some(input) = sequence(input, length, prelude, &work)?
+                else {
+                    return Ok(None);
+                };
+                let Some(output) = sequence(result, length, prelude, &work)?
+                else {
+                    return Ok(None);
+                };
+                (
+                    super::resource::materialize(
+                        input,
+                        &[],
+                        &[],
+                        tables,
+                        &work,
+                        &mut Ok,
+                    )?,
+                    super::resource::materialize(
+                        output,
+                        &[],
+                        &[],
+                        tables,
+                        &work,
+                        &mut Ok,
+                    )?,
+                )
+            };
         normalize_projected(&mut input_fields, tables, &work)?;
         normalize_projected(&mut output_fields, tables, &work)?;
         if invocation.parameters().len() != 1
-            || !super::resource::equal_current(&input_fields.0[0], &invocation.parameters()[0], &work)?
-            || !super::resource::equal_current(&output_fields.0[0], invocation.result(), &work)? {
+            || !super::resource::equal_current(
+                &input_fields.0[0],
+                &invocation.parameters()[0],
+                &work,
+            )?
+            || !super::resource::equal_current(
+                &output_fields.0[0],
+                invocation.result(),
+                &work,
+            )?
+        {
             return Err(invalid());
         }
         Ok(Some(output_fields))
     })();
-    result.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
+    result.map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidInputReference {
+                at: Locator::default(),
+            },
+            Into::into,
+        )
+    })
 }
 
 pub(crate) fn native_record_output_value(
