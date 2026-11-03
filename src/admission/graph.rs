@@ -8835,11 +8835,23 @@ mod tests {
 
     #[test]
     fn higher_order_guard_tests_keep_the_actual_supplied_carrier_as_self() {
+        higher_order_guard_carrier(false);
+    }
+
+    #[test]
+    fn entry_created_guards_validate_terminal_tests_before_attachment() {
+        higher_order_guard_carrier(true);
+    }
+
+    fn higher_order_guard_carrier(terminal_mapping: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations
             .commands("pub positive: Integer -> Bool")
             .unwrap();
         let source="type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nf: CheckedBox -> U8 = box => 7\nid = x => x\nh2 = g x => g x\nk = box => h2 (id f) box\nwrapper = _ => k (Box (n => positive n))\n";
+        let source = if terminal_mapping {
+            source.replace("h2 = g x => g x", "h2: (a -> U8) -> a -> U8 = g x => g x")
+        } else { source.into() };
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
             declarations.clone(),
@@ -8992,73 +9004,75 @@ mod tests {
             "actual Test self field reaches its original callback source"
         );
         assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")),"higher-order Test reaches actual carrier callback");
-        let tables = program.tables.borrow();
-        let proof = Rc::new(RunMeter::new(RunLimits::default()));
-        let mut dormant = None;
-        for (index, view) in trace.views.iter().enumerate() {
-            for guard in &view.guards {
-                let GuardRoot::Entry {context, entry} = guard.root else {continue;};
-                assert!(program.bodies[trace.contexts[context].body].blocks.iter()
-                    .flat_map(|block| &block.statements).any(|statement|
-                        matches!(statement, crate::mir::Statement::Enter {entry: original, ..}
-                            if *original == entry)));
-                let mut terminal = &tables.entries[entry].predicate;
-                let mut functions = 0;
-                while let ir::Predicate::Function {result, ..} = terminal {
-                    terminal = result;
-                    functions += 1;
-                }
-                if functions == 0 {continue;}
-                let witnesses = trace.guard_witnesses(guard.root, program, &proof).unwrap();
-                let mut terminal_tests = Vec::new();
-                crate::vm::admission::test_contexts(program, &shapes, entry,
-                    terminal, &witnesses, crate::vm::admission::TestReach::References,
-                    Rc::clone(&proof), |body, _, _| {
-                        terminal_tests.push(body);
-                        Ok(())
-                    }).unwrap();
-                let mut parameters = Vec::new();
-                for job in &view.guards {
-                    if job.root != guard.root {continue;}
-                    let predicate = trace.guard_predicate(job.root, &job.path,
-                        &tables, &proof).unwrap();
+        if terminal_mapping {
+            let tables = program.tables.borrow();
+            let proof = Rc::new(RunMeter::new(RunLimits::default()));
+            let mut dormant = None;
+            for (index, view) in trace.views.iter().enumerate() {
+                for guard in &view.guards {
+                    let GuardRoot::Entry {context, entry} = guard.root else {continue;};
+                    assert!(program.bodies[trace.contexts[context].body].blocks.iter()
+                        .flat_map(|block| &block.statements).any(|statement|
+                            matches!(statement, crate::mir::Statement::Enter {entry: original, ..}
+                                if *original == entry)));
+                    let mut terminal = &tables.entries[entry].predicate;
+                    let mut functions = 0;
+                    while let ir::Predicate::Function {result, ..} = terminal {
+                        terminal = result;
+                        functions += 1;
+                    }
+                    if functions == 0 {continue;}
+                    let witnesses = trace.guard_witnesses(guard.root, program, &proof).unwrap();
+                    let mut terminal_tests = Vec::new();
                     crate::vm::admission::test_contexts(program, &shapes, entry,
-                        predicate, &witnesses, crate::vm::admission::TestReach::References,
+                        terminal, &witnesses, crate::vm::admission::TestReach::References,
                         Rc::clone(&proof), |body, _, _| {
-                            parameters.push(body);
+                            terminal_tests.push(body);
                             Ok(())
                         }).unwrap();
+                    let mut parameters = Vec::new();
+                    for job in &view.guards {
+                        if job.root != guard.root {continue;}
+                        let predicate = trace.guard_predicate(job.root, &job.path,
+                            &tables, &proof).unwrap();
+                        crate::vm::admission::test_contexts(program, &shapes, entry,
+                            predicate, &witnesses, crate::vm::admission::TestReach::References,
+                            Rc::clone(&proof), |body, _, _| {
+                                parameters.push(body);
+                                Ok(())
+                            }).unwrap();
+                    }
+                    if let Some(body) = terminal_tests.into_iter()
+                        .find(|body| !parameters.contains(body)) {
+                        let test = program.tests.iter().position(|candidate|
+                            *candidate == Some(body)).unwrap();
+                        dormant = Some((index, guard.root, test));
+                        break;
+                    }
                 }
-                if let Some(body) = terminal_tests.into_iter()
-                    .find(|body| !parameters.contains(body)) {
-                    let test = program.tests.iter().position(|candidate|
-                        *candidate == Some(body)).unwrap();
-                    dormant = Some((index, guard.root, test));
-                    break;
-                }
+                if dormant.is_some() {break;}
             }
-            if dormant.is_some() {break;}
+            let (index, root, dormant) = dormant.expect(
+                "actual Function Enter retains a terminal result Test outside parameter jobs",
+            );
+            drop(tables);
+            let contexts = trace.contexts.len();
+            let mut attached = trace.views[index].copied(&proof).unwrap();
+            attached.guards.clear();
+            trace.append_guards(&mut attached, root, &[], program, &proof).unwrap();
+            assert_eq!(trace.contexts.len(), contexts,
+                "attaching Entry guards validates terminal references without running a Test");
+            assert!(!attached.guards.is_empty());
+            let mut malformed = program.clone();
+            malformed.tests[dormant] = None;
+            let mut rejected = trace.views[index].copied(&proof).unwrap();
+            rejected.guards.clear();
+            assert!(matches!(trace.append_guards(&mut rejected, root, &[], &malformed,
+                &Rc::new(RunMeter::new(RunLimits::default()))),
+                Err(RunError::InvalidInputReference {..})),
+                "dormant emitted Entry terminal mapping is checked before guard attachment");
+            assert!(rejected.guards.is_empty());
         }
-        let (index, root, dormant) = dormant.expect(
-            "actual Function Enter retains a terminal result Test outside parameter jobs",
-        );
-        drop(tables);
-        let contexts = trace.contexts.len();
-        let mut attached = trace.views[index].copied(&proof).unwrap();
-        attached.guards.clear();
-        trace.append_guards(&mut attached, root, &[], program, &proof).unwrap();
-        assert_eq!(trace.contexts.len(), contexts,
-            "attaching Entry guards validates terminal references without running a Test");
-        assert!(!attached.guards.is_empty());
-        let mut malformed = program.clone();
-        malformed.tests[dormant] = None;
-        let mut rejected = trace.views[index].copied(&proof).unwrap();
-        rejected.guards.clear();
-        assert!(matches!(trace.append_guards(&mut rejected, root, &[], &malformed,
-            &Rc::new(RunMeter::new(RunLimits::default()))),
-            Err(RunError::InvalidInputReference {..})),
-            "dormant emitted Entry terminal mapping is checked before guard attachment");
-        assert!(rejected.guards.is_empty());
         assert_eq!(machine.charged(), fuel);
     }
 
