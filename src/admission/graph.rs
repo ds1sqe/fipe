@@ -1716,7 +1716,7 @@ mod tests {
             Outcome::Done(Ok(Value::Int(7)))
         ));
         let (machine, values, shapes) = stored_callback_fixture(
-            &alloc::format!("{source}(wrapper, 7, \"s\")"),
+            &alloc::format!("{source}actual: Integer -> Integer = n => echo n\n(wrapper, actual, 7, \"s\")"),
             declarations,
         );
         let program = machine.program().unwrap();
@@ -1903,12 +1903,52 @@ mod tests {
             meter.charges(),
             trace.calls.len(),
         );
+        if !known {
+            let ir::Type::Function {parameter, ..} = &expected else {unreachable!()};
+            let mut admitted = InputRoots::typed(&values[1], parameter,
+                &program.tables.borrow(), &prelude,
+                Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            admitted.closure_parts(program, &shapes, &prelude,
+                Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            assert!(!trace.preflight_source(ValueSource::Construct {context, block, statement},
+                program, &references,
+                &Rc::new(RunMeter::new(RunLimits::default()))).unwrap());
+            trace.contexts[context].arguments.resize_with(1, || None);
+            trace.contexts[context].arguments[0] = Some(ArgumentSource::Sources(
+                alloc::vec![ValueSource::Value(&values[1])],
+            ));
+            assert!(trace.preflight_source(ValueSource::Construct {context, block, statement},
+                program, &references,
+                &Rc::new(RunMeter::new(RunLimits::default()))).unwrap(),
+                "a fresh query observes the newly validated callback source");
+        }
         assert_eq!(machine.charged(), fuel);
     }
 
     #[test]
     fn nonprefix_binding_fields_retain_actual_admit_projection_chains() {
-        let depth = 3;
+        nonprefix_binding_chain(3, true);
+    }
+
+    #[test]
+    fn deep_nonprefix_admission_chains_use_the_source_worklist() {
+        extern crate std;
+        const CHILD: &str = "FIPE_ADMISSION_SOURCE_CHAIN_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            std::thread::Builder::new().stack_size(512 * 1024)
+                .spawn(|| nonprefix_binding_chain(32, false))
+                .unwrap().join().unwrap();
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "admission::graph::tests::deep_nonprefix_admission_chains_use_the_source_worklist", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1").status().unwrap();
+        assert!(status.success(), "owned small-stack source-chain child: {status}");
+    }
+
+    fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
+        extern crate std;
+        std::eprintln!("SOURCE_CHAIN setup depth={depth}");
         let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub echo: Integer -> Integer").unwrap();
         declarations.module("methods", "pub type Positive: Integer where self > 0\npub type M { pub callback: Bool -> Integer }\nimpl M { op: (enabled: Bool) -> (callback: Positive -> Integer) -> (self: Self) -> Integer }").unwrap();
@@ -1957,6 +1997,7 @@ mod tests {
             crate::embed::Reply::Value(Ok(Value::Int(7)))),
             Outcome::Done(Ok(Value::Int(7)))));
 
+        std::eprintln!("SOURCE_CHAIN original execution depth={depth}");
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"), declarations,
         );
@@ -2017,8 +2058,13 @@ mod tests {
             &[wrapper.body], Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         roots.callables.truncate(1);
         let fuel = machine.charged();
-        let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let mut trace = roots.calls(program, &shapes, &references, &machine,
+        let limits = if full_quotas { RunLimits::default() } else {
+            RunLimits {nodes: 8_000_000, edges: 32_000_000,
+                work: 1_000_000_000, ..RunLimits::default()}
+        };
+        std::eprintln!("SOURCE_CHAIN MIR qualified depth={depth} links={linked}");
+        let meter = Rc::new(RunMeter::new(limits));
+        let trace = roots.calls(program, &shapes, &references, &machine,
             Rc::clone(&meter)).unwrap();
         let context = trace.contexts.iter().position(|context|
             context.body == wrapper.body).unwrap();
@@ -2029,12 +2075,80 @@ mod tests {
                     .then_some((block, statement)))).collect::<Vec<_>>();
         assert_eq!(constructors.len(), depth + 1);
         let (block, statement) = *constructors.last().unwrap();
-        assert!(trace.preflight_source(ValueSource::Construct {
-            context, block, statement,
-        }, program, &references,
-            &Rc::new(RunMeter::new(RunLimits::default()))).unwrap());
-        check_graph_quotas(&roots, program, &shapes, &references, &machine,
-            meter.charges(), trace.calls.len());
+        std::eprintln!("SOURCE_CHAIN graph ready depth={depth}");
+        let source = ValueSource::Construct {context, block, statement};
+        // Reset only proof owners; source program, values and VM remain shared.
+        let snapshot = || {
+            let setup = Rc::new(RunMeter::new(limits));
+            setup.nodes(3).unwrap();
+            let extent = trace.contexts.len() + trace.calls.len() + trace.views.len();
+            setup.edges(extent).unwrap();setup.work(u64::try_from(extent).unwrap()).unwrap();
+            for context in &trace.contexts {
+                setup.nodes(1).unwrap();setup.edges(context.arguments.len()).unwrap();
+                setup.work(u64::try_from(context.arguments.len()).unwrap()).unwrap();
+            }
+            for call in &trace.calls {
+                setup.nodes(2).unwrap();let extent=call.targets.len()+call.results.len();
+                setup.edges(extent).unwrap();setup.work(u64::try_from(extent).unwrap()).unwrap();
+            }
+            Trace {
+                contexts: trace.contexts.iter().map(|context| Context {
+                    body: context.body, meanings: Rc::clone(&context.meanings),
+                    origin: context.origin,
+                    arguments: context.arguments.iter().map(|source|
+                        source.as_ref().map(|source| source.copied(&setup)).transpose().unwrap()).collect(),
+                }).collect(),
+                calls: trace.calls.iter().map(|call| Call {
+                    site: call.site, context: call.context, shape: Rc::clone(&call.shape),
+                    targets: call.targets.clone(), results: call.results.clone(),
+                    complete: call.complete,
+                }).collect(),
+                views: trace.views.iter().map(|view| view.copied(&setup).unwrap()).collect(),
+                shapes: trace.shapes, machine: trace.machine, prelude: Rc::clone(&trace.prelude),
+            }
+        };
+        let globals = machine.globals().map(|(index, value)| (index, value as *const Value))
+            .collect::<Vec<_>>();
+        let strong = Rc::strong_count(wrapper);
+        let proof = Rc::new(RunMeter::new(limits));
+        let mut measured = snapshot();
+        std::eprintln!("SOURCE_CHAIN snapshot ready depth={depth}");
+        std::eprintln!("SOURCE_CHAIN direct start depth={depth}");
+        assert!(measured.preflight_source(source, program, &references, &proof).unwrap());
+        let used = proof.charges();
+        std::eprintln!("SOURCE_CHAIN direct finished depth={depth}");
+        drop(measured);
+        std::eprintln!("SOURCE_CHAIN measured snapshot dropped depth={depth}");
+        let exact = RunLimits {nodes: used.nodes, edges: used.edges,
+            members: used.members, work: used.work};
+        for (bound, zero) in [(None, false), (Some(RunBound::Nodes), true),
+            (Some(RunBound::Edges), true), (Some(RunBound::Work), true),
+            (Some(RunBound::Nodes), false), (Some(RunBound::Edges), false),
+            (Some(RunBound::Work), false)] {
+            let mut limit = exact;
+            match bound {
+                Some(RunBound::Nodes) => limit.nodes = if zero {0} else {limit.nodes - 1},
+                Some(RunBound::Edges) => limit.edges = if zero {0} else {limit.edges - 1},
+                Some(RunBound::Work) => limit.work = if zero {0} else {limit.work - 1},
+                _ => (),
+            }
+            let mut trial = snapshot();
+            let result = trial.preflight_source(source, program, &references,
+                &Rc::new(RunMeter::new(limit)));
+            if let Some(expected) = bound {
+                assert!(matches!(result, Err(RunError::LimitExceeded {bound, ..}) if bound == expected));
+            } else { assert!(result.unwrap()); }
+            drop(trial);
+            assert_eq!(machine.charged(), fuel);
+            assert_eq!(machine.globals().map(|(index, value)| (index, value as *const Value))
+                .collect::<Vec<_>>(), globals);
+            assert_eq!(Rc::strong_count(wrapper), strong);
+        }
+        std::eprintln!("SOURCE_CHAIN direct traversal+refusal complete depth={depth}");
+        if full_quotas {
+            check_graph_quotas(&roots, program, &shapes, &references, &machine,
+                meter.charges(), trace.calls.len());
+        }
         assert_eq!(machine.charged(), fuel);
     }
 
