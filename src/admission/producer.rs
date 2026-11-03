@@ -1588,6 +1588,48 @@ impl Executable {
     pub fn preparation_charges(&self) -> super::Charges {
         self.0.charges
     }
+    pub(crate) fn in_latest(&self, meter: Rc<RunMeter>) -> Result<Self, super::RunError> {
+        let latest = self.0.owner.latest(&meter)?.ok_or(super::RunError::MissingProducer)?;
+        if Rc::ptr_eq(&latest, &self.0.catalog) {
+            meter.edges(1)?;
+            return Ok(self.clone());
+        }
+        meter.work(u64::try_from(self.0.roots.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+        for root in &self.0.roots {
+            let old = self.0.catalog.generations.get(Space::Node, *root);
+            if old.is_none() || old != latest.generations.get(Space::Node, *root) {
+                return Err(super::RunError::StaleContext {
+                    at: super::Locator {node: Some(*root), ..super::Locator::default()}});
+            }
+        }
+        meter.edges(self.0.shapes.len())?;
+        let shapes = self.0.shapes.iter().map(|shape| Some(Rc::clone(shape))).collect::<Vec<_>>();
+        let count = self.0.program.inits.len().checked_add(1)
+            .ok_or_else(|| meter.refuse(RunBound::Edges))?;
+        meter.edges(count)?;
+        let mut roots = alloc::vec![self.0.program.main];
+        for (module, body) in &self.0.program.inits {
+            meter.work(1)?;
+            let old = self.0.catalog.generations.get(Space::Module, *module);
+            if old.is_none() || old != latest.generations.get(Space::Module, *module) {
+                return Err(super::RunError::StaleContext {at: super::Locator::default()});
+            }
+            roots.push(*body);
+        }
+        crate::vm::admission::program_generation_references(&self.0.program, &shapes, &roots,
+            crate::vm::admission::ReferenceOrigins::Uniform(&self.0.catalog), &latest,
+            Rc::clone(&meter))?;
+        let roots = Copier {meter: Rc::clone(&meter)}.scalars(&self.0.roots)?;
+        meter.nodes(1)?;
+        meter.edges(3)?;
+        let mut unit = ir::Unit {tables: Rc::clone(&latest.tables), main: roots,
+            parameters: Vec::new(), plan: Vec::new()};
+        let compiled = crate::compile::admission::compile(&unit, Rc::clone(&meter))?;
+        Ok(Self(Rc::new(Code {program: compiled.program, shapes: compiled.shapes,
+            roots: core::mem::take(&mut unit.main), catalog: latest,
+            owner: Rc::clone(&self.0.owner), charges: meter.charges()})))
+    }
+
     pub fn check_source(
         source: &str,
         declarations: crate::decl::Declarations,

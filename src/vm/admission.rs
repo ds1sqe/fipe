@@ -1,6 +1,7 @@
 //! Pure bounded access to the existing VM type operations.
 use crate::{
     admission::{RunBound, RunMeter},
+    admission::producer::Space,
     ir::{self, Type},
     value::resource::Forest,
 };
@@ -53,31 +54,43 @@ fn type_references(
     tables:&ir::Tables,
     work:&super::resource::Work,
 )->Result<(),crate::value::Reason> {
+    type_references_using(root, tables, tables, work, &mut |_, _, _| Ok(()))
+}
+fn type_references_using(
+    root: &Type,
+    tables: &ir::Tables,
+    resolved: &ir::Tables,
+    work: &super::resource::Work,
+    check: &mut impl FnMut(crate::admission::producer::Space, usize, bool) -> Result<(), crate::value::Reason>,
+) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
     let invalid=||Reason::Host("invalid value type reference".into());
     work.edges(1)?;
-    let mut pending=alloc::vec![root];
+    let mut pending=alloc::vec![(root, false)];
     let mut sessions=alloc::vec::Vec::new();
-    while let Some(ty)=pending.pop() {
+    while let Some((ty, current))=pending.pop() {
         work.nodes(1)?;
         work.proof(1)?;
+        let context = if current {resolved} else {tables};
         match ty {
             Type::Meaning {index,arguments}=>{
-                let meaning=tables.meanings.get(*index).ok_or_else(invalid)?;
+                check(crate::admission::producer::Space::Meaning, *index, current)?;
+                let meaning=context.meanings.get(*index).ok_or_else(invalid)?;
                 if arguments.len()!=meaning.parameters.len()||meaning.parameter_kinds.len()!=meaning.parameters.len() {return Err(invalid());}
             },
             Type::Session(index)=>{
-                let fixed=tables.session_meanings.get(*index).ok_or_else(invalid)?;
+                check(crate::admission::producer::Space::Session, *index, current)?;
+                let fixed=resolved.session_meanings.get(*index).ok_or_else(invalid)?;
                 work.proof(u64::try_from(sessions.len()).map_err(|_|work.overflow())?)?;
                 if !sessions.contains(index) {
                     work.edges(1)?;
                     sessions.push(*index);
-                    if let Some(fixed)=fixed {work.edges(1)?;pending.push(fixed);}
+                    if let Some(fixed)=fixed {work.edges(1)?;pending.push((fixed, true));}
                 }
             },
             _=>(),
         }
-        super::resource::children(ty,&mut pending,work)?;
+        super::resource::children_with(ty,&mut pending,work, |ty| (ty, current))?;
     }
     Ok(())
 }
@@ -114,6 +127,16 @@ fn visit_predicate_tests(
     work:&super::resource::Work,
     visit:&mut impl FnMut(usize,&[Type],bool)->Result<(),crate::value::Reason>,
 )->Result<(),crate::value::Reason> {
+    visit_predicate_tests_using(predicate, tables, tables, work, visit, &mut |_, _, _| Ok(()))
+}
+fn visit_predicate_tests_using(
+    predicate: &ir::Predicate,
+    tables: &ir::Tables,
+    resolved: &ir::Tables,
+    work: &super::resource::Work,
+    visit: &mut impl FnMut(usize, &[Type], bool) -> Result<(), crate::value::Reason>,
+    check: &mut impl FnMut(crate::admission::producer::Space, usize, bool) -> Result<(), crate::value::Reason>,
+) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
     work.edges(1)?;
     let mut pending=alloc::vec![(predicate,true)];
@@ -132,9 +155,10 @@ fn visit_predicate_tests(
             },
             ir::Predicate::Not(inner)=>{work.edges(1)?;pending.push((inner,direct));},
             ir::Predicate::Test {index,meanings}=>{
+                check(crate::admission::producer::Space::Test, *index, false)?;
                 let test=tables.tests.get(*index).ok_or_else(||Reason::Host("invalid guard test".into()))?;
                 if test.parameters.len()!=meanings.len() {return Err(Reason::Host("invalid guard witnesses".into()));}
-                for ty in meanings {type_references(ty,tables,work)?;}
+                for ty in meanings {type_references_using(ty,tables,resolved,work,check)?;}
                 visit(*index,meanings,direct)?;
             },
             ir::Predicate::Nonzero {..}=>(),
@@ -2491,22 +2515,56 @@ mod closure_context_tests {
 
 /// Trusted-code reference inventory, before input shape or installed membership.
 /// The returned sites belong only to this borrowed prospective physical program.
+#[derive(Clone, Copy)]
+pub(crate) enum ReferenceOrigins<'a> {
+    Uniform(&'a crate::admission::producer::Catalog),
+    Bodies(&'a [Rc<crate::admission::producer::Catalog>]),
+}
+#[derive(Clone, Copy)]
+struct GenerationReferences<'a> {
+    origins: ReferenceOrigins<'a>,
+    target: &'a crate::admission::producer::Catalog,
+}
+
 pub(crate) fn program_references(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    roots:&[usize],
-    meter:Rc<RunMeter>,
-)->Result<alloc::vec::Vec<(usize,usize)>,crate::admission::RunError> {
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let mut scan=References {program,shapes,work:&work,at:crate::admission::Locator::default(),pending:alloc::vec::Vec::new(),seen:alloc::vec::Vec::new(),constants:alloc::vec::Vec::new()};
-    let result=(|| {
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    roots: &[usize],
+    meter: Rc<RunMeter>,
+) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
+    references_using(program, shapes, roots, None, meter)
+}
+pub(crate) fn program_generation_references(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    roots: &[usize],
+    origins: ReferenceOrigins<'_>,
+    target: &crate::admission::producer::Catalog,
+    meter: Rc<RunMeter>,
+) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
+    references_using(program, shapes, roots, Some(GenerationReferences {origins, target}), meter)
+}
+fn references_using(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    roots: &[usize],
+    generations: Option<GenerationReferences<'_>>,
+    meter: Rc<RunMeter>,
+) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let mut scan = References {program, shapes, work: &work,
+        at: crate::admission::Locator::default(), pending: alloc::vec::Vec::new(),
+        seen: alloc::vec::Vec::new(), constants: alloc::vec::Vec::new(), generations,
+        stale: core::cell::Cell::new(false)};
+    let result = (|| {
         work.edges(roots.len())?;
         work.proof(u64::try_from(roots.len()).map_err(|_|work.overflow())?)?;
         scan.pending.extend(roots.iter().map(|body|(*body,0)));
         scan.run()
     })();
-    result.map_err(|_:crate::value::Reason|meter.exhausted().map_or(
-        crate::admission::RunError::InvalidReference {at:scan.at},
+    result.map_err(|_:crate::value::Reason| meter.exhausted().map_or_else(
+        || if scan.stale.get() {crate::admission::RunError::StaleContext {at: scan.at}}
+            else {crate::admission::RunError::InvalidReference {at:scan.at}},
         |bound|crate::admission::RunError::LimitExceeded {bound,at:scan.at},
     ))?;
     Ok(scan.seen)
@@ -2519,9 +2577,93 @@ struct References<'a> {
     at:crate::admission::Locator,
     pending:alloc::vec::Vec<(usize,usize)>,
     seen:alloc::vec::Vec<(usize,usize)>,
-    constants:alloc::vec::Vec<usize>,
+    constants:alloc::vec::Vec<(usize, usize)>,
+    generations: Option<GenerationReferences<'a>>,
+    stale: core::cell::Cell<bool>,
 }
 impl References<'_> {
+    fn check(&self, body: usize, space: crate::admission::producer::Space, index: usize)
+        -> Result<(), crate::value::Reason> {
+        let Some(generations) = self.generations else {return Ok(());};
+        self.work.proof(1)?;
+        let origin = match generations.origins {
+            ReferenceOrigins::Uniform(origin) => origin,
+            ReferenceOrigins::Bodies(origins) => origins.get(body).ok_or_else(Self::invalid)?.as_ref(),
+        };
+        let original = origin.generations.get(space, index);
+        if original.is_none() || original != generations.target.generations.get(space, index) {
+            self.stale.set(true);
+            return Err(crate::value::Reason::Host("stale code reference".into()));
+        }
+        Ok(())
+    }
+    fn resolved_check(&self, body: usize, space: Space, index: usize, current: bool)
+        -> Result<(), crate::value::Reason> {
+        if !current {return self.check(body, space, index);}
+        let Some(generations) = self.generations else {return Ok(());};
+        self.work.proof(1)?;
+        if generations.target.generations.get(space, index).is_none() {return Err(Self::invalid());}
+        Ok(())
+    }
+    fn ty(&self, body: usize, ty: &Type, tables: &ir::Tables)
+        -> Result<(), crate::value::Reason> {
+        let target = self.generations.map(|generations| generations.target.tables.borrow());
+        type_references_using(ty, tables, target.as_deref().unwrap_or(tables), self.work,
+            &mut |space, index, current| self.resolved_check(body, space, index, current))
+    }
+    fn predicate(&self, body: usize, predicate: &ir::Predicate, tables: &ir::Tables)
+        -> Result<(), crate::value::Reason> {
+        let target = self.generations.map(|generations| generations.target.tables.borrow());
+        visit_predicate_tests_using(predicate, tables, target.as_deref().unwrap_or(tables),
+            self.work, &mut |_, _, _| Ok(()),
+            &mut |space, index, current| self.resolved_check(body, space, index, current))
+    }
+    fn origin(&self, body: usize) -> Result<Option<&crate::admission::producer::Catalog>, crate::value::Reason> {
+        let Some(generations) = self.generations else {return Ok(None);};
+        Ok(Some(match generations.origins {
+            ReferenceOrigins::Uniform(origin) => origin,
+            ReferenceOrigins::Bodies(origins) => origins.get(body).ok_or_else(Self::invalid)?.as_ref(),
+        }))
+    }
+    fn row(&self, body: usize, dispatch: usize, row: usize) -> Result<(), crate::value::Reason> {
+        let Some(origin) = self.origin(body)? else {return Ok(());};
+        self.work.proof(1)?;
+        let original = origin.generations.row(dispatch, row);
+        if original.is_none() || original != self.generations.expect("generation origin").target.generations.row(dispatch, row) {
+            self.stale.set(true);
+            return Err(crate::value::Reason::Host("stale row reference".into()));
+        }
+        Ok(())
+    }
+    fn instantiation(&self, body: usize, record: &ir::Instantiation, tables: &ir::Tables)
+        -> Result<(), crate::value::Reason> {
+        self.check(body, Space::Node, record.node)?;
+        match record.target {
+            ir::InstantiationTarget::Definition(index) => self.check(body, Space::Definition, index)?,
+            ir::InstantiationTarget::Slot(index) => self.check(body, Space::Slot, index)?,
+        }
+        if let Some((dispatch, row)) = record.row {
+            self.check(body, Space::Dispatch, dispatch)?;
+            self.row(body, dispatch, row)?;
+        }
+        self.work.proof(u64::try_from(record.bindings.arguments.0.len()).map_err(|_|self.work.overflow())?)?;
+        for ty in &record.bindings.arguments.0 {self.ty(body, ty, tables)?;}
+        Ok(())
+    }
+    fn constant(&self, body: usize, value: &crate::value::Value, tables: &ir::Tables)
+        -> Result<(), crate::value::Reason> {
+        if self.generations.is_none() {return Ok(());}
+        match value {
+            crate::value::Value::Record(record) => self.check(body, Space::Meaning, record.meaning)?,
+            crate::value::Value::Meaning(meaning) => self.ty(body, meaning.as_type(), tables)?,
+            crate::value::Value::Packed(packed) => {
+                self.ty(body, packed.source_type(), tables)?;
+                self.ty(body, packed.target_type(), tables)?;
+            },
+            _ => (),
+        }
+        Ok(())
+    }
     fn invalid()->crate::value::Reason {crate::value::Reason::Host("invalid code reference".into())}
     fn queue(&mut self,body:usize,block:usize)->Result<(),crate::value::Reason> {
         if self.program.bodies.get(body).and_then(|body|body.blocks.get(block)).is_none() {return Err(Self::invalid());}
@@ -2541,12 +2683,18 @@ impl References<'_> {
                 let program=self.program;
                 let value=program.constants.get(*index).ok_or_else(Self::invalid)?;
                 self.work.proof(u64::try_from(self.constants.len()).map_err(|_|self.work.overflow())?)?;
-                if !self.constants.contains(index) {
+                let scope = match self.generations.map(|generations| generations.origins) {
+                    Some(ReferenceOrigins::Bodies(_)) => body,
+                    _ => 0,
+                };
+                let key = (*index, scope);
+                if !self.constants.contains(&key) {
                     self.work.edges(1)?;
-                    self.constants.push(*index);
+                    self.constants.push(key);
                     let work=self.work;
                     let shapes=self.shapes;
                     crate::value::resource::bounded_values(value,&mut |kind,amount|super::resource::data_charge(kind,amount,work),&mut |value| {
+                        self.constant(body, value, &program.tables.borrow())?;
                         value_reference(value,&program.tables.borrow(),work)?;
                         if let crate::value::Value::Function(closure)=value {
                             drop(closure_meanings(program,shapes,closure,None,work)?);
@@ -2557,6 +2705,7 @@ impl References<'_> {
                 }
             },
             Operand::Global(index)=>{
+                self.check(body, Space::Definition, *index)?;
                 if self.program.tables.borrow().definitions.get(*index).is_none() {return Err(Self::invalid());}
                 if let Some(Some(body))=self.program.globals.get(*index) {self.queue(*body,0)?;}
             },
@@ -2570,20 +2719,38 @@ impl References<'_> {
         if shape.source_node!=body.node || shape.captures.0.len()!=body.captures || shape.roles.len()!=body.hidden.len()
             || body.locals.len()<self.work.sum(body.arity,1)? || shape.callable.0.len()!=1 {return Err(Self::invalid());}
         let tables=self.program.tables.borrow();
+        self.check(index, Space::Node, body.node)?;
         if tables.nodes.get(body.node).is_none() {return Err(Self::invalid());}
+        if let Some(owner) = shape.owner {
+            match owner {
+                ir::InstantiationTarget::Definition(definition) => self.check(index, Space::Definition, definition)?,
+                ir::InstantiationTarget::Slot(slot) => self.check(index, Space::Slot, slot)?,
+            }
+        }
         if let Some(binding)=&body.binding {
             if binding.callee_capture>=body.captures || binding.open.len()!=body.arity {return Err(Self::invalid());}
         }
         if let Some(Some(context))=self.program.receiver_contexts.get(index) {
+            if let Some(entry) = context.input_contract {self.check(index, Space::Entry, entry)?;}
             if context.receiver_meaning>=body.hidden.len() || context.protocol_result.as_ref().is_some_and(|result|result.meaning>=body.hidden.len())
                 || context.input_contract.is_some_and(|entry|tables.entries.get(entry).is_none()) {return Err(Self::invalid());}
         }
         for local in &body.locals {
             self.work.nodes(1)?;
+            if let Some(slot) = local.slot {self.check(index, Space::Slot, slot)?;}
             if local.slot.is_some_and(|slot|tables.slots.get(slot).is_none()) {return Err(Self::invalid());}
-            type_references(&local.ty,&tables,self.work)?;
+            self.ty(index, &local.ty, &tables)?;
         }
-        for ty in shape.captures.0.iter().chain(&shape.callable.0) {type_references(ty,&tables,self.work)?;}
+        for ty in shape.captures.0.iter().chain(&shape.callable.0) {self.ty(index, ty, &tables)?;}
+        if self.generations.is_some() {
+            self.work.proof(u64::try_from(shape.calls.len()).map_err(|_|self.work.overflow())?)?;
+            for call in &shape.calls {
+                for ty in &call.parameters.0 {self.ty(index, ty, &tables)?;}
+                if let Some(record) = &call.instantiation {self.instantiation(index, record, &tables)?;}
+            }
+            self.work.proof(u64::try_from(shape.creations.len()).map_err(|_|self.work.overflow())?)?;
+            for (_, record) in &shape.creations {self.instantiation(index, record, &tables)?;}
+        }
         Ok(())
     }
     fn rvalue(&mut self,current:usize,value:&crate::mir::Rvalue)->Result<(),crate::value::Reason> {
@@ -2592,16 +2759,18 @@ impl References<'_> {
         let tables=program.tables.borrow();
         match value {
             Rvalue::Construct {meaning,constructor,fields}=>{
+                self.check(current, Space::Meaning, *meaning)?;
                 let fields_count=tables.meanings.get(*meaning).and_then(|meaning|meaning.constructors.get(*constructor)).ok_or_else(Self::invalid)?.fields.len();
                 if fields_count!=fields.len() {return Err(Self::invalid());}
             },
             Rvalue::Wrap {meaning,constructor,..}=>{
+                self.check(current, Space::Meaning, *meaning)?;
                 if tables.meanings.get(*meaning).and_then(|meaning|meaning.constructors.get(*constructor)).is_none_or(|constructor|constructor.fields.len()!=1) {return Err(Self::invalid());}
             },
             Rvalue::Closure {body,captures,meanings}=>{
                 let target=program.bodies.get(*body).ok_or_else(Self::invalid)?;
                 if captures.len()!=target.captures || meanings.len()!=target.hidden.len() {return Err(Self::invalid());}
-                for ty in meanings {type_references(ty,&tables,self.work)?;}
+                for ty in meanings {self.ty(current, ty, &tables)?;}
                 self.queue(*body,0)?;
             },
             Rvalue::Repeat {length:Length::Hidden(position),..}=>{
@@ -2609,12 +2778,12 @@ impl References<'_> {
                 if !self.shapes[current].as_ref().ok_or_else(Self::invalid)?.roles[*position].length {return Err(Self::invalid());}
             },
             Rvalue::Cast {from,to,..}=>{
-                type_references(from,&tables,self.work)?;
-                type_references(to,&tables,self.work)?;
+                self.ty(current, from, &tables)?;
+                self.ty(current, to, &tables)?;
             },
-            Rvalue::Convert {predicate,..}=>predicate_references(predicate,&tables,self.work)?,
-            Rvalue::Pack {tag,..}=>type_references(tag,&tables,self.work)?,
-            Rvalue::Native {op,..}=>{if tables.declarations.get(*op).is_none() {return Err(Self::invalid());}},
+            Rvalue::Convert {predicate,..}=>self.predicate(current, predicate, &tables)?,
+            Rvalue::Pack {tag,..}=>self.ty(current, tag, &tables)?,
+            Rvalue::Native {op,..}=>{self.check(current, Space::Declaration, *op)?;if tables.declarations.get(*op).is_none() {return Err(Self::invalid());}},
             Rvalue::Use(_)|Rvalue::Admit {..}|Rvalue::Tuple(_)|Rvalue::Array(_)|Rvalue::Repeat {length:Length::Fixed(_),..}|Rvalue::Field(_,_)|Rvalue::Length(_)=>(),
         }
         Ok(())
@@ -2642,7 +2811,9 @@ impl References<'_> {
             for (index,node) in block.nodes.iter().enumerate() {
                 self.work.nodes(1)?;
                 let tables=program.tables.borrow();
+                self.check(body_index, Space::Node, *node)?;
                 let original=tables.nodes.get(*node).ok_or_else(Self::invalid)?;
+                self.check(body_index, Space::Namespace, original.namespace)?;
                 self.at.node=Some(*node);self.at.span=original.span;
                 let Some(statement)=block.statements.get(index) else {break;};
                 super::globals::in_statement(statement,&mut |operand|self.operand(body_index,operand))?;
@@ -2653,11 +2824,11 @@ impl References<'_> {
                     },
                     Statement::Charge(nodes)=>{
                         self.work.proof(u64::try_from(nodes.len()).map_err(|_|self.work.overflow())?)?;
-                        for node in nodes {if tables.nodes.get(*node).is_none() {return Err(Self::invalid());}}
+                        for node in nodes {self.check(body_index, Space::Node, *node)?;if tables.nodes.get(*node).is_none() {return Err(Self::invalid());}}
                     },
-                    Statement::Store {definition,..}=>{if tables.definitions.get(*definition).is_none() {return Err(Self::invalid());}},
-                    Statement::Enter {entry,..}=>{let entry=tables.entries.get(*entry).ok_or_else(Self::invalid)?;predicate_references(&entry.predicate,&tables,self.work)?;},
-                    Statement::Push {key,..}=>{if tables.keys.get(*key).is_none() {return Err(Self::invalid());}},
+                    Statement::Store {definition,..}=>{self.check(body_index, Space::Definition, *definition)?;if tables.definitions.get(*definition).is_none() {return Err(Self::invalid());}},
+                    Statement::Enter {entry,..}=>{self.check(body_index, Space::Entry, *entry)?;let entry=tables.entries.get(*entry).ok_or_else(Self::invalid)?;self.predicate(body_index, &entry.predicate, &tables)?;},
+                    Statement::Push {key,..}=>{self.check(body_index, Space::Key, *key)?;if tables.keys.get(*key).is_none() {return Err(Self::invalid());}},
                     Statement::Pop|Statement::Line(_)=>(),
                 }
             }
@@ -2669,20 +2840,21 @@ impl References<'_> {
                     if let Some(target)=otherwise {self.queue(body_index,*target)?;}
                 },
                 Terminator::Test {predicate,pass,fail,..}=>{
-                    predicate_references(predicate,&program.tables.borrow(),self.work)?;
+                    self.predicate(body_index, predicate, &program.tables.borrow())?;
                     self.queue(body_index,*pass)?;self.queue(body_index,*fail)?;
                 },
                 Terminator::Call {callee,meanings,dest,target,..}=>{
                     let tables=program.tables.borrow();
                     if *dest>=body.locals.len() {return Err(Self::invalid());}
-                    for ty in meanings {type_references(ty,&tables,self.work)?;}
+                    for ty in meanings {self.ty(body_index, ty, &tables)?;}
                     match callee {
                         Callee::Body(body)=>self.queue(*body,0)?,
-                        Callee::Host(index)|Callee::Native(index)=>{if tables.declarations.get(*index).is_none() {return Err(Self::invalid());}},
-                        Callee::Derived {ty,..}=>type_references(ty,&tables,self.work)?,
+                        Callee::Host(index)|Callee::Native(index)=>{self.check(body_index, Space::Declaration, *index)?;if tables.declarations.get(*index).is_none() {return Err(Self::invalid());}},
+                        Callee::Derived {ty,..}=>self.ty(body_index, ty, &tables)?,
                         Callee::Dispatch {member,witness}=>{
+                            self.check(body_index, Space::Dispatch, *member)?;
                             if tables.dispatch.get(*member).is_none() {return Err(Self::invalid());}
-                            match witness {Witness::Meaning(ty)=>type_references(ty,&tables,self.work)?,Witness::Value(_)=>()}
+                            match witness {Witness::Meaning(ty)=>self.ty(body_index, ty, &tables)?,Witness::Value(_)=>()}
                         },
                         Callee::Value(_)=>(),
                     }
@@ -3377,5 +3549,104 @@ mod prepared_program_tests {
             assert_eq!(checked.charged(), ordinary.charged());
             assert_eq!(proof.charges(), used, "accepted repeated work does not spend event proof quota");
         }
+    }
+}
+
+#[cfg(test)]
+mod generation_reference_tests {
+    use super::*;
+    use crate::admission::{Limits, ProducerLimits, RunLimits, RunError};
+    use crate::admission::producer::{CheckedSession, CheckedReport};
+    use crate::embed::Outcome;
+    use alloc::vec::Vec;
+
+    fn checked(source: &mut CheckedSession, text: &str) -> CheckedReport {
+        let Outcome::Done(report) = source.line(text) else {panic!("original source publication");};
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        report
+    }
+    fn new_source() -> CheckedSession {
+        CheckedSession::new(crate::decl::Declarations::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap()
+    }
+
+    #[test]
+    fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
+        let mut source = new_source();
+        let original = checked(&mut source, "[empty] = [[]]\nempty");
+        let code = original.executable().unwrap();
+        let slot = code.0.catalog.tables.borrow().session_meanings.iter()
+            .position(Option::is_none).expect("actual weak Session slot");
+        let mut pending = alloc::vec![&code.0.program.bodies[code.0.program.main].locals[0].ty];
+        let setup = super::super::resource::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));
+        let mut observed = false;
+        while let Some(ty) = pending.pop() {
+            if matches!(ty, Type::Session(index) if *index == slot) {observed = true;}
+            super::super::resource::children(ty, &mut pending, &setup).unwrap();
+        }
+        assert!(observed, "actual old main result contains the unresolved witness");
+        let fixed = checked(&mut source, "type Token { value: Integer }\nfixed: [Token; 0] = empty");
+        let target = &fixed.executable().unwrap().0.catalog;
+        let token = target.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Token").unwrap();
+        assert!(code.0.catalog.generations.get(Space::Meaning, token).is_none());
+        assert_eq!(code.0.catalog.generations.get(Space::Session, slot), target.generations.get(Space::Session, slot));
+        assert!(matches!(&target.tables.borrow().session_meanings[slot],
+            Some(Type::Meaning {index, arguments}) if *index == token && arguments.is_empty()));
+        let shapes = code.0.shapes.iter().map(|shape| Some(Rc::clone(shape))).collect::<Vec<_>>();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let references = program_generation_references(&code.0.program, &shapes,
+            &[code.0.program.main], ReferenceOrigins::Uniform(&code.0.catalog), target,
+            Rc::clone(&meter)).unwrap();
+        assert!(references.contains(&(code.0.program.main, 0)));
+        let used = meter.charges();
+        let origins = code.0.program.bodies.iter().map(|_| Rc::clone(&code.0.catalog)).collect::<Vec<_>>();
+        program_generation_references(&code.0.program, &shapes, &[code.0.program.main],
+            ReferenceOrigins::Bodies(&origins), target,
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let refreshed = code.in_latest(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(Rc::ptr_eq(&refreshed.0.catalog, target));
+        assert!(Rc::ptr_eq(&refreshed.0.owner, &code.0.owner));
+        assert_eq!(refreshed.0.roots, code.0.roots);
+        assert!(code.0.catalog.tables.borrow().session_meanings[slot].is_none(),
+            "old accepted catalog remains frozen");
+        let mut ordinary = crate::vm::Machine::new(None);
+        assert!(matches!(ordinary.run(&refreshed.0.program), Outcome::Done(Ok(crate::value::Value::Seq(values)))
+            if values.is_empty()));
+        let exact = RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work};
+        program_generation_references(&code.0.program, &shapes, &[code.0.program.main],
+            ReferenceOrigins::Uniform(&code.0.catalog), target, Rc::new(RunMeter::new(exact))).unwrap();
+        for (bound, amount) in [(RunBound::Nodes, used.nodes as u64),
+            (RunBound::Edges, used.edges as u64), (RunBound::Work, used.work)] {
+            assert!(amount > 0);
+            for remaining in [0, amount - 1] {
+                let mut limits = exact;
+                match bound {
+                    RunBound::Nodes => limits.nodes = remaining as usize,
+                    RunBound::Edges => limits.edges = remaining as usize,
+                    RunBound::Work => limits.work = remaining,
+                    _ => unreachable!(),
+                }
+                assert!(matches!(program_generation_references(&code.0.program, &shapes,
+                    &[code.0.program.main], ReferenceOrigins::Uniform(&code.0.catalog), target,
+                    Rc::new(RunMeter::new(limits))),
+                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+            }
+        }
+        let mut other = new_source();
+        let old = checked(&mut other, "[empty] = [[]]\nempty");
+        let old_code = old.executable().unwrap();
+        let slot = old_code.0.catalog.tables.borrow().session_meanings.iter().position(Option::is_none).unwrap();
+        other.withdraw(old.accepted().unwrap()).unwrap().unwrap();
+        let replacement = checked(&mut other, "[other] = [[]]\nother");
+        let current = &replacement.executable().unwrap().0.catalog;
+        assert!(matches!(old_code.in_latest(Rc::new(RunMeter::new(RunLimits::default()))),
+            Err(RunError::StaleContext {..})));
+        assert!(current.tables.borrow().session_meanings.get(slot).is_some());
+        assert_ne!(old_code.0.catalog.generations.get(Space::Session, slot), current.generations.get(Space::Session, slot));
+        let shapes = old_code.0.shapes.iter().map(|shape| Some(Rc::clone(shape))).collect::<Vec<_>>();
+        assert!(matches!(program_generation_references(&old_code.0.program, &shapes,
+            &[old_code.0.program.main], ReferenceOrigins::Uniform(&old_code.0.catalog), current,
+            Rc::new(RunMeter::new(RunLimits::default()))), Err(RunError::StaleContext {..})));
     }
 }

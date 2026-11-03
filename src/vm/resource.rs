@@ -578,6 +578,14 @@ pub(super) fn children<'a>(
     nodes: &mut Vec<&'a Type>,
     work: &Work,
 ) -> Result<(), Reason> {
+    children_with(ty, nodes, work, |ty| ty)
+}
+pub(super) fn children_with<'a, T>(
+    ty: &'a Type,
+    nodes: &mut Vec<T>,
+    work: &Work,
+    mut wrap: impl FnMut(&'a Type) -> T,
+) -> Result<(), Reason> {
     match ty {
         Type::Meaning { arguments, .. }
         | Type::Tuple(arguments)
@@ -586,24 +594,24 @@ pub(super) fn children<'a>(
         | Type::Sum(arguments) => {
             work.pay(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
             work.edges(arguments.len())?;
-            nodes.extend(arguments);
+            nodes.extend(arguments.iter().map(&mut wrap));
         }
         Type::Array { element, length } => {
             work.edges(2)?;
             work.pay(2)?;
-            nodes.push(element);
-            nodes.push(length);
+            nodes.push(wrap(element));
+            nodes.push(wrap(length));
         }
         Type::Function { parameter, result } => {
             work.edges(2)?;
             work.pay(2)?;
-            nodes.push(parameter);
-            nodes.push(result);
+            nodes.push(wrap(parameter));
+            nodes.push(wrap(result));
         }
         Type::Not(inner) => {
             work.edges(1)?;
             work.pay(1)?;
-            nodes.push(inner);
+            nodes.push(wrap(inner));
         }
         Type::Unit
         | Type::Number(_)
