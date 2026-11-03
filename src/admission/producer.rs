@@ -1554,10 +1554,19 @@ pub(crate) struct Producer {
     pub(crate) intrinsics: Rc<super::Interface>,
     canonical: crate::decl::Declarations,
 }
+impl Producer {
+    pub(crate) fn latest(&self, meter: &RunMeter) -> Result<Option<Rc<Catalog>>, RunBound> {
+        meter.work(1)?;
+        meter.edges(1)?;
+        Ok(self.published.borrow().latest.as_ref().map(Rc::clone))
+    }
+}
 pub(crate) struct Code {
     // The program drops before its catalog owner.
     pub(crate) program: crate::mir::Program,
     pub(crate) shapes: Vec<Rc<crate::compile::admission::BodyShape>>,
+    /// Original main IR roots; latest-catalog lowering never replays source/checking.
+    pub(crate) roots: Vec<usize>,
     pub(crate) catalog: Rc<Catalog>,
     pub(crate) owner: Rc<Producer>,
     pub(crate) charges: super::Charges,
@@ -1836,7 +1845,7 @@ impl CheckedSession {
             }));
         }
         let prepared = self.prepare(report.unit.as_ref(), &context);
-        let (catalog, compiled, next_generation) = match prepared {
+        let (catalog, compiled, roots, next_generation) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
                 // Use the actual accepted journal; its attempt serial stays monotonic.
@@ -1852,6 +1861,7 @@ impl CheckedSession {
             Executable(Rc::new(Code {
                 program: compiled.program,
                 shapes: compiled.shapes,
+                roots,
                 catalog: Rc::clone(&catalog),
                 owner: Rc::clone(&self.owner),
                 charges: meter.charges(),
@@ -1886,6 +1896,7 @@ impl CheckedSession {
         (
             Rc<Catalog>,
             Option<crate::compile::admission::Compiled>,
+            Vec<usize>,
             u64,
         ),
         super::PrepareError,
@@ -1895,6 +1906,9 @@ impl CheckedSession {
             self.source.admission_declarations(),
             self.source.admission_files(),
         )?;
+        let roots = unit.map(|unit| Copier {meter: Rc::clone(&meter)}.scalars(&unit.main))
+            .transpose().map_err(|bound| super::PrepareError::LimitExceeded {bound})?
+            .unwrap_or_default();
         let mut compiled = unit
             .map(|unit| {
                 crate::compile::admission::compile(unit, Rc::clone(&meter))
@@ -1945,7 +1959,7 @@ impl CheckedSession {
             Ok((catalog, next))
         })();
         match prepared {
-            Ok((catalog, next)) => Ok((catalog, compiled, next)),
+            Ok((catalog, next)) => Ok((catalog, compiled, roots, next)),
             Err(error) => {
                 if let Some(compiled) = &mut compiled {
                     crate::compile::admission::drain_program(
@@ -2077,6 +2091,14 @@ mod session_tests {
             executable.0.shapes.len(),
             executable.0.program.bodies.len()
         );
+        assert!(!executable.0.roots.is_empty());
+        assert_eq!(executable.0.roots.last().copied(),
+            Some(executable.0.program.bodies[executable.0.program.main].node));
+        for root in &executable.0.roots {
+            assert!(executable.0.catalog.generations.get(Space::Node, *root).is_some());
+        }
+        let latest = executable.0.owner.latest(&RunMeter::new(super::super::RunLimits::default())).unwrap().unwrap();
+        assert!(Rc::ptr_eq(&latest, &executable.0.catalog));
         let mut declarations = crate::decl::Declarations::new();
         declarations.prelude.values[0].name.push_str("forged");
         assert!(matches!(
