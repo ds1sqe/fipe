@@ -4574,6 +4574,45 @@ mod tests {
     }
 
     #[test]
+    fn emitted_pack_switch_keys_keep_unresolved_creator_tags_pending() {
+        for applied in [false, true] {
+            let tail = if applied {"make 7"} else {"(make, ())"};
+            let text = alloc::format!("make: a -> () -> (a | ()) = value => {{ saved: (a | ()) = value\n_ => saved }}\n{tail}");
+            let code = Executable::check_source(&text, crate::decl::Declarations::new(), Vec::new(),
+                crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+            let machine = Machine::new(None);
+            let setup = Rc::new(RunMeter::new(RunLimits::default()));
+            let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true,
+                Rc::clone(&setup)).unwrap();
+            let program = prepared.program();
+            let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+                &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+                &code.0.catalog, Rc::clone(&setup)).unwrap();
+            let roots = InputRoots {callables: Vec::new()};
+            let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+            let mut observed = false;
+            for context in &trace.contexts {
+                for (block, current) in program.bodies[context.body].blocks.iter().enumerate() {
+                    for (statement, value) in current.statements.iter().enumerate() {
+                        if !matches!(value, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Pack {tag: ir::Type::Parameter(_), ..})) {continue;}
+                        let key = crate::vm::admission::switch_aggregate_key(program, prepared.shapes(),
+                            (context.body, block, statement), &context.meanings.0, Rc::clone(&setup)).unwrap();
+                        if applied {
+                            if key == prepared.prelude().integer {observed = true;}
+                        } else {
+                            assert!(key.is_none(), "an unresolved creator tag can still become a nominal source");
+                            observed = true;
+                        }
+                    }
+                }
+            }
+            assert!(observed, "actual emitted generic Pack creator context");
+            assert!(machine.program().is_none());
+            assert_eq!(machine.charged(), 0);
+        }
+    }
+
+    #[test]
     fn prepared_zero_repeat_keeps_function_schema_free_of_phantom_code() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
