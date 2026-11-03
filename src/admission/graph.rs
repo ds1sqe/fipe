@@ -7094,7 +7094,7 @@ mod tests {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let code = Executable::check_source(
-            "use host\ntype Input { value: Maybe<Integer> }\nmapper: Integer -> String = value => { host.echo value\n\"unused\" }\ninput = Input\nmapped: Maybe<String> = input.value | map mapper\nmapped",
+            "use host\ntype Input { value: Maybe<Integer> }\nmapper: Integer -> String = value => { _ = host.echo value\n\"unused\" }\ninput = Input\nmapped: Maybe<String> = input.value | map mapper\nmapped",
             declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
         let definition = |label: &str| code.0.program.tables.borrow().definitions.iter()
@@ -7143,6 +7143,21 @@ mod tests {
         let (returned, ready) = trace.return_fields(program, &references, main, &[], &meter).unwrap();
         assert!(ready && returned.iter().any(|source| matches!(source,
             ValueSource::NativeOutput(index) if *index == output)));
+        let expected = crate::vm::admission::copy_type(trace.calls[native].shape.result(), Rc::clone(&meter)).unwrap();
+        assert!(trace.retain_callable_parts(program, &references, expected,
+            CallableParts::Return(main), &meter).unwrap(),
+            "post-native-unwrapping leaf retention validates the changed phantom result schema");
+        assert!(trace.preflight_source(ValueSource::NativeOutput(output), program, &references, &meter).unwrap());
+        let ValueSource::DefaultLeaf(producer) = trace.outputs[output].source else {unreachable!()};
+        let complete = trace.calls[producer.call].complete;
+        trace.calls[producer.call].complete = false;
+        assert!(!trace.preflight_source(ValueSource::NativeOutput(output), program, &references, &meter).unwrap());
+        trace.calls[producer.call].complete = complete;
+        let complete = trace.calls[native].complete;
+        trace.calls[native].complete = false;
+        assert!(!trace.preflight_source(ValueSource::NativeOutput(output), program, &references, &meter).unwrap());
+        trace.calls[native].complete = complete;
+
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
