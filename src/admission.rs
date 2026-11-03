@@ -523,6 +523,63 @@ impl Requirements {
         }
         Ok(result)
     }
+    pub(crate) fn copied(
+        &self,
+        copier: &producer::Copier,
+    ) -> Result<Self, RunError> {
+        let meter = &copier.meter;
+        meter.nodes(1)?;
+        let mut result = Self::new();
+        meter.edges(self.sources.len())?;
+        result.sources.extend(self.sources.iter().cloned());
+        meter.edges(self.uses.len())?;
+        for usage in &self.uses {
+            let source = self.sources.get(usage.source).ok_or(
+                RunError::InvalidReference { at: Locator::default() })?;
+            result.uses.push(copier.usage(usage, source)?);
+        }
+        meter.nodes(self.bodies.len())?;
+        meter.edges(self.bodies.len())?;
+        for references in &self.bodies {
+            meter.edges(references.len())?;
+            result.bodies.push(references.clone());
+        }
+        meter.nodes(self.operations.len())?;
+        meter.edges(self.operations.len())?;
+        for operations in &self.operations {
+            meter.edges(operations.len())?;
+            result.operations.push(Vec::new());
+            let copied = result.operations.last_mut().expect("copied body operations");
+            for record in operations {
+                meter.nodes(1)?;
+                copied.push(BodyOperation {
+                    usage: record.usage,
+                    operation: copier.operation(&record.operation)?,
+                });
+            }
+        }
+        meter.edges(self.rows.len())?;
+        result.rows.extend(self.rows.iter().cloned());
+        for (&key, row) in &self.row_identities {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            meter.work(u64::try_from(result.row_identities.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            result.row_identities.insert(key, copier.row(row)?);
+        }
+        meter.nodes(self.checked.len())?;
+        meter.edges(self.checked.len())?;
+        for checked in &self.checked {
+            result.checked.push(typed::DeclaredExpression {
+                origin: copier.origin(&checked.origin)?,
+                value: checked.value,
+                resolved: Rc::clone(&checked.resolved),
+                typed: Rc::clone(&checked.typed),
+            });
+        }
+        Ok(result)
+    }
+
     pub(crate) fn joined(
         kept: Option<&Self>,
         incoming: Option<&Self>,
@@ -617,6 +674,49 @@ impl Requirements {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn bounded_requirements_copy_preserves_original_generic_uses() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: a -> a").unwrap();
+        let executable = producer::Executable::check_source(
+            "use host\nleft = echo 7\nright = echo \"s\"\n(left, right)",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let original = executable.0.program.host_contracts.as_ref().unwrap();
+        assert!(original.uses.len() >= 2);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let copied = original.copied(&producer::Copier {meter: Rc::clone(&meter)}).unwrap();
+        assert_eq!(copied.uses, original.uses);
+        assert_eq!(copied.bodies, original.bodies);
+        assert_eq!(copied.operations, original.operations);
+        assert_eq!(copied.rows, original.rows);
+        assert_eq!(copied.row_identities, original.row_identities);
+        for (left, right) in copied.sources.iter().zip(&original.sources) {
+            assert!(Rc::ptr_eq(left, right));
+        }
+        let used = meter.charges();
+        let exact = RunLimits {nodes: used.nodes, edges: used.edges,
+            members: used.members, work: used.work};
+        original.copied(&producer::Copier {meter: Rc::new(RunMeter::new(exact))}).unwrap();
+        for (bound, amount) in [(RunBound::Nodes, used.nodes as u64),
+            (RunBound::Edges, used.edges as u64), (RunBound::Work, used.work)] {
+            assert!(amount > 0);
+            for remaining in [0, amount - 1] {
+                let mut limits = exact;
+                match bound {
+                    RunBound::Nodes => limits.nodes = remaining as usize,
+                    RunBound::Edges => limits.edges = remaining as usize,
+                    RunBound::Work => limits.work = remaining,
+                    _ => unreachable!(),
+                }
+                assert!(matches!(original.copied(&producer::Copier {
+                    meter: Rc::new(RunMeter::new(limits))}),
+                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+            }
+        }
+        assert_eq!(original.uses, copied.uses);
+    }
 
     #[test]
     fn changed_row_target_invalidates_every_row_context() {

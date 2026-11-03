@@ -843,27 +843,58 @@ impl Copier {
         &self,
         usage: &super::ContractUse,
     ) -> Result<super::ContractUse, RunBound> {
+        self.source_use(&usage.source, &usage.callable, &usage.meanings, usage.receiver.as_ref())
+    }
+    fn source_use(
+        &self,
+        source: &Rc<super::SourceContract>,
+        callable: &crate::types::Type,
+        meanings: &[crate::types::Type],
+        receiver: Option<&crate::types::Type>,
+    ) -> Result<super::ContractUse, RunBound> {
         self.meter.nodes(1)?;
         self.meter.edges(1)?;
-        let mut roots = self.source_type(&usage.callable)?;
-        self.meter.edges(usage.meanings.len())?;
-        for ty in &usage.meanings {
+        let mut roots = self.source_type(callable)?;
+        self.meter.edges(meanings.len())?;
+        for ty in meanings {
             roots.0.append(&mut self.source_type(ty)?.0);
         }
-        if let Some(receiver) = &usage.receiver {
+        if let Some(receiver) = receiver {
             roots.0.append(&mut self.source_type(receiver)?.0);
         }
-        let receiver = usage
-            .receiver
-            .as_ref()
+        let receiver = receiver
             .map(|_| roots.0.pop().expect("receiver type"));
         let mut meanings = roots.0.split_off(1);
         let callable = roots.0.pop().expect("callable type");
         Ok(super::ContractUse {
-            source: Rc::clone(&usage.source),
+            source: Rc::clone(source),
             callable,
             meanings: core::mem::take(&mut meanings),
             receiver,
+        })
+    }
+
+    pub(crate) fn usage(
+        &self,
+        usage: &super::Use,
+        source: &Rc<super::SourceContract>,
+    ) -> Result<super::Use, RunBound> {
+        self.meter.nodes(1)?;
+        let origin = self.origin(&usage.origin)?;
+        let mut lowered = crate::vm::admission::copy_type(
+            &usage.lowered_callable, Rc::clone(&self.meter))?;
+        let mut meanings = Forest(self.types(&usage.lowered_meanings)?);
+        let copied = self.source_use(source, &usage.callable, &usage.meanings,
+            usage.receiver.as_ref())?;
+        Ok(super::Use {
+            source: usage.source,
+            origin,
+            site: usage.site,
+            callable: copied.callable,
+            meanings: copied.meanings,
+            receiver: copied.receiver,
+            lowered_callable: lowered.0.pop().expect("one copied callable"),
+            lowered_meanings: core::mem::take(&mut meanings.0),
         })
     }
 
