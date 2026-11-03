@@ -448,7 +448,12 @@ impl<'a> Trace<'a> {
         let mut predicate=match root {GuardRoot::Retained(guard)=>&guard.predicate,GuardRoot::Entry {entry,..}|GuardRoot::Receiver {entry,..}|GuardRoot::Dispatched {entry,..}=>&tables.entries.get(entry).ok_or(RunError::InvalidReference {at:Locator::default()})?.predicate};
         for result in path {meter.work(1)?;let ir::Predicate::Function {parameter,result:tail}=predicate else {return Err(RunError::InvalidReference {at:Locator::default()})};predicate=if *result {tail}else{parameter};}Ok(predicate)
     }
+    fn guard_references(&self,root:GuardRoot<'a>,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<(),RunError> {
+        let tables=program.tables.borrow();let predicate=self.guard_predicate(root,&[],&tables,meter)?;let witnesses=self.guard_witnesses(root,program,meter)?;
+        crate::vm::admission::test_contexts(program,self.shapes,Self::guard_entry(root),predicate,&witnesses,crate::vm::admission::TestReach::References,Rc::clone(meter),|_,_,_|Ok(()))
+    }
     fn append_guards(&self,view:&mut CallableView<'a>,root:GuardRoot<'a>,path:&[bool],program:&crate::mir::Program,meter:&Rc<RunMeter>)->Result<(),RunError> {
+        self.guard_references(root,program,meter)?;
         let tables=program.tables.borrow();let mut predicate=self.guard_predicate(root,path,&tables,meter)?;let mut depth=0usize;let mut spot=view.supplied;
         while let ir::Predicate::Function {parameter,result}=predicate {
             meter.work(1)?;
@@ -468,7 +473,7 @@ impl<'a> Trace<'a> {
                 return Ok(Some(CallableView {source:prior.source,meanings:Rc::clone(&prior.meanings),supplied:prior.supplied,arguments,guards,captures:prior.captures.clone()}));
             },
             ValueSource::Value(Value::Function(closure))=>{
-                let meanings=crate::vm::admission::closure_context(program,shapes,closure,None,Rc::clone(meter))?;meter.nodes(1)?;meter.edges(closure.filled.len().checked_add(closure.guards.len()).ok_or_else(||meter.refuse(RunBound::Edges))?)?;let mut arguments=Vec::new();for value in &closure.filled {meter.nodes(1)?;meter.edges(1)?;arguments.push(Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)])));}let mut guards=Vec::new();for guard in &closure.guards {meter.nodes(1)?;guards.push(GuardSource {root:GuardRoot::Retained(guard),path:Vec::new(),spot:guard.spot});}
+                let meanings=crate::vm::admission::closure_context(program,shapes,closure,None,Rc::clone(meter))?;meter.nodes(1)?;meter.edges(closure.filled.len().checked_add(closure.guards.len()).ok_or_else(||meter.refuse(RunBound::Edges))?)?;let mut arguments=Vec::new();for value in &closure.filled {meter.nodes(1)?;meter.edges(1)?;arguments.push(Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)])));}let mut guards=Vec::new();for guard in &closure.guards {self.guard_references(GuardRoot::Retained(guard),program,meter)?;meter.nodes(1)?;guards.push(GuardSource {root:GuardRoot::Retained(guard),path:Vec::new(),spot:guard.spot});}
                 CallableView {source,meanings:Rc::new(meanings),supplied:closure.filled.len(),arguments,guards,captures:Vec::new()}
             },
             ValueSource::Closure {context,block,statement}=>{
