@@ -202,8 +202,8 @@ impl<'a> InputRoots<'a> {
                         meter.nodes(1)?;
                         let target=trace.insert(target,Rc::new(meanings),None,arguments,&meter)?;
                         meter.edges(1)?;targets.push(target);meter.edges(1)?;completed.push(CallResult::Body(target));
-                    } else if let crate::mir::Callee::Value(operand)=callee {
-                        let (sources,ready)=trace.sources(program,&references,OperandUse {context:cursor,block,before:current.statements.len(),operand:*operand,fields:Vec::new()},&meter)?;complete &= ready;
+                    } else if matches!(callee,crate::mir::Callee::Value(_)|crate::mir::Callee::Dispatch {..}) {
+                        let (sources,ready)=if let crate::mir::Callee::Value(operand)=callee {trace.sources(program,&references,OperandUse {context:cursor,block,before:current.statements.len(),operand:*operand,fields:Vec::new()},&meter)?}else{trace.dispatch_sources(cursor,block,&shape,program,&references,&meter)?};complete &= ready;
                         meter.nodes(2)?;meter.edges(sources.len())?;let mut pending=Vec::new();for source in sources {pending.push((source,0usize));}let mut visited=Vec::new();
                         while let Some((source,applied))=pending.pop() {
                             meter.work(1)?;
@@ -266,11 +266,13 @@ enum ValueSource<'a> {
     Value(&'a Value),
     Closure {context:usize,block:usize,statement:usize},
     View(usize),
+    Dispatch {context:usize,block:usize,member:usize,row:usize,body:usize},
 }
 impl PartialEq for ValueSource<'_> {
     fn eq(&self,other:&Self)->bool {
         match (self,other) {
             (Self::View(a),Self::View(b))=>a==b,
+            (Self::Dispatch {context:a,block:b,member:c,row:d,body:e},Self::Dispatch {context:v,block:w,member:x,row:y,body:z})=>(a,b,c,d,e)==(v,w,x,y,z),
             (Self::Value(Value::Function(a)),Self::Value(Value::Function(b)))=>Rc::ptr_eq(a,b),
             (Self::Value(a),Self::Value(b))=>core::ptr::eq(*a,*b),
             (Self::Closure {context:a,block:b,statement:c},Self::Closure {context:x,block:y,statement:z})=>(a,b,c)==(x,y,z),
@@ -382,9 +384,9 @@ fn call_sources<'a>(
 }
 
 #[derive(Clone,Copy)]
-enum GuardRoot<'a> {Retained(&'a crate::value::Guard),Entry {context:usize,entry:usize},Receiver {context:usize,block:usize,statement:usize,entry:usize}}
+enum GuardRoot<'a> {Retained(&'a crate::value::Guard),Entry {context:usize,entry:usize},Receiver {context:usize,block:usize,statement:usize,entry:usize},Dispatched {view:usize,entry:usize}}
 impl PartialEq for GuardRoot<'_> {
-    fn eq(&self,other:&Self)->bool {match (self,other) {(Self::Retained(a),Self::Retained(b))=>core::ptr::eq(*a,*b),(Self::Entry {context:a,entry:b},Self::Entry {context:x,entry:y})=>(a,b)==(x,y),(Self::Receiver {context:a,block:b,statement:c,entry:d},Self::Receiver {context:w,block:x,statement:y,entry:z})=>(a,b,c,d)==(w,x,y,z),_=>false}}
+    fn eq(&self,other:&Self)->bool {match (self,other) {(Self::Dispatched {view:a,entry:b},Self::Dispatched {view:x,entry:y})=>(a,b)==(x,y),(Self::Retained(a),Self::Retained(b))=>core::ptr::eq(*a,*b),(Self::Entry {context:a,entry:b},Self::Entry {context:x,entry:y})=>(a,b)==(x,y),(Self::Receiver {context:a,block:b,statement:c,entry:d},Self::Receiver {context:w,block:x,statement:y,entry:z})=>(a,b,c,d)==(w,x,y,z),_=>false}}
 }
 struct GuardSource<'a> {root:GuardRoot<'a>,path:Vec<bool>,spot:usize}
 impl GuardSource<'_> {
@@ -423,6 +425,7 @@ impl<'a> Trace<'a> {
     fn view_body(&self,view:&CallableView<'a>,program:&crate::mir::Program)->Result<usize,RunError> {
         match view.source {
             ValueSource::Value(Value::Function(closure))=>Ok(closure.body),
+            ValueSource::Dispatch {body,..}=>Ok(body),
             ValueSource::Closure {context,block,statement}=>{let creator=self.contexts.get(context).ok_or(RunError::InvalidReference {at:Locator::default()})?;let Some(crate::mir::Statement::Assign(_,crate::mir::Rvalue::Closure {body,..}))=program.bodies.get(creator.body).and_then(|body|body.blocks.get(block)).and_then(|block|block.statements.get(statement)) else {return Err(RunError::InvalidReference {at:Locator::default()})};Ok(*body)},
             _=>Err(RunError::InvalidReference {at:Locator::default()}),
         }
@@ -442,7 +445,7 @@ impl<'a> Trace<'a> {
         if view.captures.get(at).is_some_and(|(index,_)|*index==slot) {view.captures[at].1=source;}else{meter.edges(1)?;meter.work(u64::try_from(view.captures.len()-at).map_err(|_|meter.refuse(RunBound::Work))?)?;view.captures.insert(at,(slot,source));}Ok(())
     }
     fn guard_predicate<'b>(&self,root:GuardRoot<'a>,path:&[bool],tables:&'b ir::Tables,meter:&Rc<RunMeter>)->Result<&'b ir::Predicate,RunError> where 'a:'b {
-        let mut predicate=match root {GuardRoot::Retained(guard)=>&guard.predicate,GuardRoot::Entry {entry,..}|GuardRoot::Receiver {entry,..}=>&tables.entries.get(entry).ok_or(RunError::InvalidReference {at:Locator::default()})?.predicate};
+        let mut predicate=match root {GuardRoot::Retained(guard)=>&guard.predicate,GuardRoot::Entry {entry,..}|GuardRoot::Receiver {entry,..}|GuardRoot::Dispatched {entry,..}=>&tables.entries.get(entry).ok_or(RunError::InvalidReference {at:Locator::default()})?.predicate};
         for result in path {meter.work(1)?;let ir::Predicate::Function {parameter,result:tail}=predicate else {return Err(RunError::InvalidReference {at:Locator::default()})};predicate=if *result {tail}else{parameter};}Ok(predicate)
     }
     fn append_guards(&self,view:&mut CallableView<'a>,root:GuardRoot<'a>,path:&[bool],program:&crate::mir::Program,meter:&Rc<RunMeter>)->Result<(),RunError> {
@@ -478,6 +481,16 @@ impl<'a> Trace<'a> {
         if let ValueSource::Closure {context,block,statement}=source {if let Some(entry)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.input_contract) {self.append_guards(&mut view,GuardRoot::Receiver {context,block,statement,entry},&[],program,meter)?;}}
         Ok(Some(view))
     }
+    fn dispatch_view(&mut self,context:usize,block:usize,member:usize,row:usize,body:usize,meanings:Forest,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<ValueSource<'a>,RunError> {
+        meter.nodes(1)?;let raw=Rc::new(meanings);let entry=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.input_contract);let projected=crate::vm::admission::protocol_body_context(program,body,&raw.0,Rc::clone(meter))?;let source=ValueSource::Dispatch {context,block,member,row,body};
+        let owner=self.insert_view(CallableView {source,meanings:raw,supplied:0,arguments:Vec::new(),guards:Vec::new(),captures:Vec::new()},meter)?;meter.nodes(1)?;let mut view=CallableView {source,meanings:Rc::new(projected),supplied:0,arguments:Vec::new(),guards:Vec::new(),captures:Vec::new()};if let Some(entry)=entry {self.append_guards(&mut view,GuardRoot::Dispatched {view:owner,entry},&[],program,meter)?;}Ok(ValueSource::View(self.insert_view(view,meter)?))
+    }
+    fn dispatch_sources(&mut self,context:usize,block:usize,shape:&crate::vm::admission::InvocationShape,program:&'a crate::mir::Program,references:&[(usize,usize)],meter:&Rc<RunMeter>)->Result<(Vec<ValueSource<'a>>,bool),RunError> {
+        let caller=self.contexts.get(context).ok_or(RunError::InvalidReference {at:Locator::default()})?;let body=caller.body;let meanings=Rc::clone(&caller.meanings);let current=program.bodies.get(body).and_then(|body|body.blocks.get(block)).ok_or(RunError::InvalidReference {at:Locator::default()})?;let crate::mir::Terminator::Call {callee:crate::mir::Callee::Dispatch {witness:crate::mir::Witness::Value(operand),..},..}=&current.terminator else {return Ok((Vec::new(),false));};let (sources,ready)=self.sources(program,references,OperandUse {context,block,before:current.statements.len(),operand:*operand,fields:Vec::new()},meter)?;let mut complete=ready;let mut missing=sources.is_empty();meter.nodes(1)?;let mut result=Vec::new();
+        for source in sources {meter.work(1)?;let ValueSource::Value(value)=source else {missing=true;complete=false;continue;};if let Some((member,row,target,types))=crate::vm::admission::dispatched_adapter_context(program,self.shapes,(body,block),&meanings.0,shape,Some(value),&self.prelude,Rc::clone(meter))? {let source=self.dispatch_view(context,block,member,row,target,types,program,meter)?;meter.edges(1)?;result.push(source);}else{complete=false;}}
+        if missing {if let Some((member,row,target,types))=crate::vm::admission::dispatched_adapter_context(program,self.shapes,(body,block),&meanings.0,shape,None,&self.prelude,Rc::clone(meter))? {let source=self.dispatch_view(context,block,member,row,target,types,program,meter)?;meter.edges(1)?;result.push(source);}}
+        Ok((result,complete))
+    }
     fn prepare_view(&mut self,source:ValueSource<'a>,program:&'a crate::mir::Program,shape:&crate::vm::admission::InvocationShape,meter:&Rc<RunMeter>)->Result<CallableView<'a>,RunError> {
         let mut view=self.view_state(source,program,self.shapes,meter)?.ok_or(RunError::InvalidInputReference {at:Locator::default()})?;
         match view.source {
@@ -501,10 +514,11 @@ impl<'a> Trace<'a> {
         }
         Ok(view)
     }
-    fn guard_entry(root:GuardRoot<'a>)->usize {match root {GuardRoot::Retained(guard)=>guard.entry,GuardRoot::Entry {entry,..}|GuardRoot::Receiver {entry,..}=>entry}}
+    fn guard_entry(root:GuardRoot<'a>)->usize {match root {GuardRoot::Retained(guard)=>guard.entry,GuardRoot::Entry {entry,..}|GuardRoot::Receiver {entry,..}|GuardRoot::Dispatched {entry,..}=>entry}}
     fn guard_witnesses(&self,root:GuardRoot<'a>,program:&crate::mir::Program,meter:&Rc<RunMeter>)->Result<Rc<[(usize,Rc<crate::value::Meaning>)]>,RunError> {
         match root {
             GuardRoot::Retained(guard)=>{meter.work(1)?;Ok(Rc::clone(&guard.witnesses))},
+            GuardRoot::Dispatched {view,entry}=>{let view=self.views.get(view).ok_or(RunError::InvalidReference {at:Locator::default()})?;let body=self.view_body(view,program)?;let tables=program.tables.borrow();let predicate=&tables.entries.get(entry).ok_or(RunError::InvalidReference {at:Locator::default()})?.predicate;crate::vm::admission::entry_witnesses(program,body,&view.meanings.0,predicate,Rc::clone(meter))},
             GuardRoot::Entry {context,entry}=>{let context=self.contexts.get(context).ok_or(RunError::InvalidReference {at:Locator::default()})?;let tables=program.tables.borrow();let predicate=&tables.entries.get(entry).ok_or(RunError::InvalidReference {at:Locator::default()})?.predicate;crate::vm::admission::entry_witnesses(program,context.body,&context.meanings.0,predicate,Rc::clone(meter))},
             GuardRoot::Receiver {context,block,statement,entry}=>{let creator=self.contexts.get(context).ok_or(RunError::InvalidReference {at:Locator::default()})?;let (body,meanings)=crate::vm::admission::emitted_body_context(program,self.shapes,(creator.body,block),Some(statement),&creator.meanings.0,None,Rc::clone(meter))?;let tables=program.tables.borrow();let predicate=&tables.entries.get(entry).ok_or(RunError::InvalidReference {at:Locator::default()})?.predicate;crate::vm::admission::entry_witnesses(program,body,&meanings.0,predicate,Rc::clone(meter))},
         }
@@ -614,7 +628,7 @@ impl<'a> Trace<'a> {
                 SourceWork::Exit {visit}=>{visited[visit].2=true;continue;},
                 SourceWork::Done {goal}=>{results[goal].done=true;continue;},
                 SourceWork::Emit {mut source,fields,goal}=>{
-                    if !fields.is_empty()&&matches!(source,ValueSource::View(_)|ValueSource::Closure {..}) {results[goal].complete=false;continue;}
+                    if !fields.is_empty()&&matches!(source,ValueSource::View(_)|ValueSource::Closure {..}|ValueSource::Dispatch {..}) {results[goal].complete=false;continue;}
                     if let ValueSource::Value(mut value)=source {
                         for field in fields.iter().rev() {
                             meter.work(1)?;
@@ -1473,7 +1487,7 @@ mod tests {
         for _ in 0..10_000 {let stop=control.next_stop();let joined=control.program().unwrap();for frame in control.frames() {if let crate::vm::Frame::Body(frame)=frame {tested|=joined.tests.iter().flatten().any(|body|*body==frame.body);}}match stop {crate::vm::Stop::Request(crate::embed::Request::Call {declaration,arguments,..})=>{assert_eq!(joined.tables.borrow().declarations[declaration].label,"op");guarded|=arguments.iter().any(|value|matches!(value,Value::Function(callback) if !callback.guards.is_empty()));requests+=1;control.answer(crate::embed::Reply::Value(Ok(Value::Int(7))));},crate::vm::Stop::Done(result)=>{assert!(matches!(result,Ok(Value::Int(7))));done=true;break;},crate::vm::Stop::Before(_)|crate::vm::Stop::After(_,_)=>{},_=>panic!("only op replies without invoking callback")}}
         assert!(done&&guarded&&!tested&&requests==1,"original unused callback: done={done} guarded={guarded} tested={tested} requests={requests}");
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()})};let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.callables.truncate(1);let fuel=machine.charged();let trace=roots.calls(program,&shapes,&references,&machine,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let tables=program.tables.borrow();let mut selected=None;for guard in trace.views.iter().flat_map(|view|&view.guards) {if !matches!(guard.root,GuardRoot::Receiver {..}) {continue;}let predicate=trace.guard_predicate(guard.root,&guard.path,&tables,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let witnesses=trace.guard_witnesses(guard.root,program,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();crate::vm::admission::test_contexts(program,&shapes,Trace::guard_entry(guard.root),predicate,&witnesses,crate::vm::admission::TestReach::References,Rc::new(RunMeter::new(RunLimits::default())),|body,_,_|{selected=program.tests.iter().position(|test|*test==Some(body));Ok(())}).unwrap();}let index=selected.unwrap_or_else(||{let get=tables.definitions.iter().position(|definition|definition.label=="get").and_then(|index|program.definitions[index]);let views=trace.views.iter().take(32).map(|view|(trace.view_body(view,program).unwrap(),view.supplied,view.guards.iter().map(|guard|(match guard.root {GuardRoot::Retained(_)=>"retained",GuardRoot::Entry {..}=>"entry",GuardRoot::Receiver {..}=>"receiver"},guard.spot)).collect::<Vec<_>>())).collect::<Vec<_>>();panic!("emitted receiver missing known={known_receiver} get={:?} wrapper={:?} views(body,supplied,guards)={views:?}",get.map(|body|&program.bodies[body].blocks),program.bodies[wrapper.body].blocks)});assert!(!trace.contexts.iter().any(|context|program.tests[index]==Some(context.body)),"dormant Function template is reference-validated without executable Test reach");drop(tables);
+        let tables=program.tables.borrow();let mut selected=None;for guard in trace.views.iter().flat_map(|view|&view.guards) {if !matches!(guard.root,GuardRoot::Receiver {..}|GuardRoot::Dispatched {..}) {continue;}let predicate=trace.guard_predicate(guard.root,&guard.path,&tables,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let witnesses=trace.guard_witnesses(guard.root,program,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();crate::vm::admission::test_contexts(program,&shapes,Trace::guard_entry(guard.root),predicate,&witnesses,crate::vm::admission::TestReach::References,Rc::new(RunMeter::new(RunLimits::default())),|body,_,_|{selected=program.tests.iter().position(|test|*test==Some(body));Ok(())}).unwrap();}let index=selected.unwrap_or_else(||{let get=tables.definitions.iter().position(|definition|definition.label=="get").and_then(|index|program.definitions[index]);let views=trace.views.iter().take(32).map(|view|(trace.view_body(view,program).unwrap(),view.supplied,view.guards.iter().map(|guard|(match guard.root {GuardRoot::Retained(_)=>"retained",GuardRoot::Entry {..}=>"entry",GuardRoot::Receiver {..}=>"receiver",GuardRoot::Dispatched {..}=>"dispatch"},guard.spot)).collect::<Vec<_>>())).collect::<Vec<_>>();panic!("emitted receiver missing known={known_receiver} get={:?} wrapper={:?} views(body,supplied,guards)={views:?}",get.map(|body|&program.bodies[body].blocks),program.bodies[wrapper.body].blocks)});assert!(!trace.contexts.iter().any(|context|program.tests[index]==Some(context.body)),"dormant Function template is reference-validated without executable Test reach");drop(tables);
         let mut malformed=program.clone();malformed.tests[index]=None;let mut trial=InputRoots::collect(&values[0],&expected,&malformed.tables.borrow(),&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();trial.closure_parts(&malformed,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();trial.callables.truncate(1);assert!(matches!(trial.calls(&malformed,&shapes,&references,&machine,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"original emitted guard mapping must fail before execution; a foreign Global owner reports InvalidReference instead");assert_eq!(machine.charged(),fuel);
     }
 

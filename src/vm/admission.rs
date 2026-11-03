@@ -1165,6 +1165,17 @@ fn apply_instantiation(
 
 /// Project an original direct call or closure creation into its target body.
 /// Creator suffixes use the actual source context; unbound syntax stays symbolic.
+fn extend_parameters(
+    projected:&mut Forest,shape:&crate::compile::admission::BodyShape,capture_creator:bool,work:&super::resource::Work,
+    mut project:impl FnMut(&Type)->Result<Forest,crate::value::Reason>,
+)->Result<(),crate::value::Reason> {
+    work.edges(shape.parameters.len())?;
+    for (position,parameter) in shape.parameters.iter().enumerate() {
+        if capture_creator&&position<shape.creator {let mut ty=project(&Type::Parameter(*parameter))?;projected.0.append(&mut ty.0);}else{work.nodes(1)?;projected.0.push(Type::Parameter(*parameter));}
+    }
+    Ok(())
+}
+
 pub(crate) fn emitted_body_context(
     program:&crate::mir::Program,
     shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -1195,17 +1206,12 @@ pub(crate) fn emitted_body_context(
         if body.captures!=captures || body.hidden.len()!=meanings.len() || shape.source_node!=body.node {return Err(invalid());}
         let tables=program.tables.borrow();
         let mut projected=Forest::default();
-        work.edges(work.sum(meanings.len(),shape.parameters.len())?)?;
+        work.edges(meanings.len())?;
         for ty in meanings {
             let mut ty=project_context(ty,caller,caller_shape,caller_meanings,&tables,&work)?;
             projected.0.append(&mut ty.0);
         }
-        for (position,parameter) in shape.parameters.iter().enumerate() {
-            if creation.is_some() && position<shape.creator {
-                let mut ty=project_context(&Type::Parameter(*parameter),caller,caller_shape,caller_meanings,&tables,&work)?;
-                projected.0.append(&mut ty.0);
-            } else {work.nodes(1)?;projected.0.push(Type::Parameter(*parameter));}
-        }
+        extend_parameters(&mut projected,shape,creation.is_some(),&work,|ty|project_context(ty,caller,caller_shape,caller_meanings,&tables,&work))?;
         let mut explicit=None;
         if let Some(statement)=creation {
             let next=statement.checked_add(1).ok_or_else(||work.overflow())?;
@@ -1221,6 +1227,31 @@ pub(crate) fn emitted_body_context(
         Ok((index,projected))
     })();
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
+}
+
+/// Select through the original dispatcher and retain the selected adapter's
+/// genuine row/site, never an invented MIR closure-creation position.
+pub(crate) fn dispatched_adapter_context(
+    program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],site:(usize,usize),caller_meanings:&[Type],invocation:&InvocationShape,
+    receiver:Option<&crate::value::Value>,prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
+)->Result<Option<(usize,usize,usize,Forest)>,crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason,mir::{Callee,Terminator,Witness}};let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        let invalid=||Reason::Host("invalid dispatched receiver context".into());let caller=program.bodies.get(site.0).ok_or_else(invalid)?;let caller_shape=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;let block=caller.blocks.get(site.1).ok_or_else(invalid)?;
+        let Terminator::Call {callee:Callee::Dispatch {member,witness:Witness::Value(operand)},args,meanings,..}=&block.terminator else {return Ok(None);};work.proof(u64::try_from(args.len()).map_err(|_|work.overflow())?)?;let mut spots=args.iter().enumerate().filter_map(|(index,value)|(value==operand).then_some(index));let from=spots.next().ok_or_else(invalid)?;if spots.next().is_some() {return Err(invalid());}if from!=0 {return Ok(None);}
+        let tables=program.tables.borrow();let ty=if let crate::mir::Operand::Local(local)=operand {Some(project_context(&caller.locals.get(*local).ok_or_else(invalid)?.ty,caller,caller_shape,caller_meanings,&tables,&work)?)}else{None};
+        if receiver.is_none() {let Some(ty)=&ty else {return Ok(None);};let Type::Meaning {index,..}=&ty.0[0] else {return Ok(None);};let meaning=tables.meanings.get(*index).ok_or_else(invalid)?;if meaning.resource||meaning.constructors.is_empty()||!super::resource::concrete(&ty.0[0],&work)? {return Ok(None);}}
+        let Some(selected)=super::dispatch::select_for(&tables,prelude,*member,ty.as_ref().map(|ty|&ty.0[0]),receiver,&work)? else {return Ok(None);};let row=tables.dispatch.get(*member).and_then(|member|member.rows.get(selected.row)).ok_or_else(invalid)?;let mut adapter=None;for candidate in &program.receiver_adapters {work.proof(1)?;if candidate.member==*member&&candidate.row==selected.row {adapter=Some(candidate);break;}}let Some(adapter)=adapter else {return Ok(None);};let body=program.bodies.get(adapter.body).ok_or_else(invalid)?;let shape=shapes.get(adapter.body).and_then(Option::as_ref).ok_or_else(invalid)?;if body.captures!=0||shape.source_node!=body.node {return Err(invalid());}
+        let mut projected=super::calls::adapter_prefix(program,adapter,row,&selected.bindings,&work)?;
+        if program.receiver_contexts.get(adapter.body).and_then(Option::as_ref).ok_or_else(invalid)?.protocol_result.is_some() {if meanings.len()!=1 {return Err(invalid());}let mut callable=project_context(meanings.last().ok_or_else(invalid)?,caller,caller_shape,caller_meanings,&tables,&work)?;work.pay(1)?;work.edges(1)?;projected.0.push(callable.0.pop().ok_or_else(invalid)?);}
+        if projected.0.len()!=body.hidden.len() {return Err(invalid());}extend_parameters(&mut projected,shape,true,&work,|ty|project_context(ty,caller,caller_shape,caller_meanings,&tables,&work))?;
+        if let Some(explicit)=invocation.instantiation.as_ref().filter(|explicit|shape.owner==Some(explicit.target)) {apply_instantiation(body,shape,&mut projected,explicit,&tables,&work)?;}
+        Ok(Some((*member,selected.row,adapter.body,projected)))
+    })();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
+}
+
+pub(crate) fn protocol_body_context(program:&crate::mir::Program,body:usize,meanings:&[Type],meter:Rc<RunMeter>)->Result<Forest,crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason};let at=Locator {body:Some(body),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));let result=(||{let tables=program.tables.borrow();work.nodes(1)?;work.edges(meanings.len())?;let mut copied=Forest::default();for ty in meanings {let mut ty=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;copied.0.append(&mut ty.0);}if let Some(result)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.protocol_result.as_ref()) {let mut ty=super::calls::peel_protocol_result(&mut copied,result,&work)?;copied.0[result.meaning]=ty.0.pop().expect("one protocol result");}Ok(copied)})();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},Into::into))
 }
 
 pub(crate) fn primitive_local(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],body_index:usize,local:usize,meanings:&[Type],prelude:&crate::value::Prelude,meter:Rc<RunMeter>)->Result<bool,crate::admission::RunError> {

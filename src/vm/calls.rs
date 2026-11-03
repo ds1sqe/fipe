@@ -19,6 +19,61 @@ pub(super) fn receiver_row(receiver:ir::Type)->ir::DispatchRow {
     ir::DispatchRow {input_contract:None,ty:ir::Type::Unit,declared_arity:None,receiver,receiver_spot:Some(0),argument:None,target:ir::Implementation::Derived {kind:ir::Derived::Default,ty:ir::Type::Unit}}
 }
 
+/// The selected adapter's receiver and operation witnesses; the caller retains
+/// ownership of the protocol callable and pays before moving that final root.
+pub(super) fn adapter_prefix(
+    program: &mir::Program,
+    adapter: &mir::ReceiverAdapter,
+    row: &ir::DispatchRow,
+    bindings: &[(usize, ir::Type)],
+    work: &super::resource::Work,
+) -> Result<crate::value::resource::Forest, Reason> {
+    use crate::value::resource::Forest;
+    let tables = program.tables.borrow();
+    let invalid = || Reason::Host("invalid selected receiver adapter".into());
+    let body = program.bodies.get(adapter.body).ok_or_else(invalid)?;
+    let context = program.receiver_contexts.get(adapter.body)
+        .and_then(Option::as_ref).ok_or_else(invalid)?;
+    work.nodes(1)?;
+    work.edges(1)?;
+    let mut types = Forest::default();
+    let receiver = super::resource::substitute_bindings(
+        &row.receiver, bindings, &tables, work,
+    )?;
+    types.0.push(receiver);
+    let mut operation = Forest::default();
+    if let ir::Implementation::Definition { meanings, .. } = &row.target {
+        work.nodes(1)?;
+        work.edges(meanings.len())?;
+        for ty in meanings {
+            let ty = super::resource::substitute_bindings(ty, bindings, &tables, work)?;
+            operation.0.push(ty);
+        }
+    } else {
+        let end = context.protocol_result.as_ref()
+            .map_or(body.hidden.len(), |result| result.meaning);
+        let hidden = body.hidden.get(1..end).ok_or_else(invalid)?;
+        for id in &context.input_parameters {
+            work.pay(u64::try_from(bindings.len()).unwrap_or(u64::MAX))?;
+            if !bindings.iter().any(|(bound, _)| bound == id) {
+                return Err(Reason::Host("missing predicate witness".into()));
+            }
+        }
+        work.pay(u64::try_from(hidden.len()).unwrap_or(u64::MAX))?;
+        work.nodes(1)?;
+        work.edges(hidden.len())?;
+        for id in hidden {
+            let ty = super::resource::substitute_bindings(
+                &ir::Type::Parameter(*id), bindings, &tables, work,
+            )?;
+            operation.0.push(ty);
+        }
+    }
+    work.pay(u64::try_from(operation.0.len()).unwrap_or(u64::MAX))?;
+    types.0.append(&mut operation.0);
+    Ok(types)
+}
+
 /// What a native or a dispatch asks the machine to run.
 #[derive(Debug)]
 pub(super) enum Invoke {
@@ -557,53 +612,10 @@ impl Machine {
         callable: &mut crate::value::resource::Forest,
         node: usize,
     ) -> Result<crate::value::resource::Forest, Fault> {
-        let mut types = crate::value::resource::Forest(
-            self.bound_types(
-                program,
-                core::slice::from_ref(&row.receiver),
-                &selected.bindings,
-            )
-            .map_err(|reason| Self::fault(program, node, reason))?,
-        );
-        let operation = if let ir::Implementation::Definition {
-            meanings, ..
-        } = &row.target
-        {
-            self.bound_types(program, meanings, &selected.bindings)
-        } else {
-            let context = program.receiver_contexts[adapter.body]
-                .as_ref()
-                .expect("adapter context");
-            let end =
-                context.protocol_result.as_ref().map_or(
-                    program.bodies[adapter.body].hidden.len(),
-                    |result| result.meaning,
-                );
-            let hidden = &program.bodies[adapter.body].hidden[1..end];
-            for id in &context.input_parameters {
-                self.pay(
-                    u64::try_from(selected.bindings.len()).unwrap_or(u64::MAX),
-                )
-                .map_err(|reason| Self::fault(program, node, reason))?;
-                if !selected.bindings.iter().any(|(bound, _)| bound == id) {
-                    return Err(Self::fault(
-                        program,
-                        node,
-                        Reason::Host("missing predicate witness".into()),
-                    ));
-                }
-            }
-            self.pay(u64::try_from(hidden.len()).unwrap_or(u64::MAX))
-                .map_err(|reason| Self::fault(program, node, reason))?;
-            let parameters: Vec<_> =
-                hidden.iter().copied().map(ir::Type::Parameter).collect();
-            self.bound_types(program, &parameters, &selected.bindings)
-        }
-        .map_err(|reason| Self::fault(program, node, reason))?;
-        let mut operation = crate::value::resource::Forest(operation);
-        self.pay(u64::try_from(operation.0.len()).unwrap_or(u64::MAX))
-            .map_err(|reason| Self::fault(program, node, reason))?;
-        types.0.append(&mut operation.0);
+        let work=self.resource_work();
+        let result=adapter_prefix(program,adapter,row,&selected.bindings,&work);
+        self.pay(work.spent()).map_err(|reason|Self::fault(program,node,reason))?;
+        let mut types=result.map_err(|reason|Self::fault(program,node,reason))?;
         if program.receiver_contexts[adapter.body]
             .as_ref()
             .expect("adapter context")
