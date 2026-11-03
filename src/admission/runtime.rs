@@ -170,20 +170,43 @@ impl<H, R> CheckedMachine<'_, H, R> {
                 return Err(invalid());
             };
             let (declaration, catalog) = match callee {
-                crate::mir::Callee::Host(declaration) | crate::mir::Callee::Native(declaration) =>
-                    (*declaration, prepared.owners().get(call.site.0).ok_or_else(invalid)?.as_ref()),
-                crate::mir::Callee::Derived {kind: crate::ir::Derived::Default, ..} => {
-                    let Some(declaration) = trace.default_intrinsic(call_index, &meter)? else {continue;};
+                crate::mir::Callee::Host(declaration)
+                | crate::mir::Callee::Native(declaration) => (
+                    *declaration,
+                    prepared
+                        .owners()
+                        .get(call.site.0)
+                        .ok_or_else(invalid)?
+                        .as_ref(),
+                ),
+                crate::mir::Callee::Derived {
+                    kind: crate::ir::Derived::Default,
+                    ..
+                } => {
+                    let Some(declaration) =
+                        trace.default_intrinsic(call_index, &meter)?
+                    else {
+                        continue;
+                    };
                     (declaration, prepared.target_catalog())
                 }
                 _ => continue,
             };
-            let original = tables.declarations.get(declaration).ok_or_else(invalid)?;
-            let intrinsic = Some(original.namespace) == tables.prelude_namespace;
+            let original =
+                tables.declarations.get(declaration).ok_or_else(invalid)?;
+            let intrinsic =
+                Some(original.namespace) == tables.prelude_namespace;
             if intrinsic {
-                catalog.prove_intrinsic(declaration, prepared.intrinsics(), Rc::clone(&meter), at)?;
-                meter.work(u64::try_from(result.natives.len())
-                    .map_err(|_| meter.refuse(super::RunBound::Work))?)?;
+                catalog.prove_intrinsic(
+                    declaration,
+                    prepared.intrinsics(),
+                    Rc::clone(&meter),
+                    at,
+                )?;
+                meter.work(
+                    u64::try_from(result.natives.len())
+                        .map_err(|_| meter.refuse(super::RunBound::Work))?,
+                )?;
                 if !result.natives.contains(&declaration) {
                     meter.edges(1)?;
                     result.natives.push(declaration);
@@ -807,7 +830,7 @@ mod authority_tests {
         let mut producer = CheckedSession::new(crate::decl::Declarations::new(),
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let report = checked(&mut producer,
-            "type Input<T> { value: T }\nmake: Default a => () -> Input<a> = _ => Input\ninput: Input<Vec<Integer>> = make ()\ninput.value");
+            "type Input<T> { sample: T, value: T }\nmake: Default a => a -> Input<a> = sample => Input sample\ninput: Input<Vec<Integer>> = make []\ninput.value");
         let code = report.executable().unwrap();
         let mut control = crate::vm::Machine::new(None);
         assert!(matches!(control.run(&code.0.program), Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()));
