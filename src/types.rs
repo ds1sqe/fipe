@@ -86,29 +86,159 @@ impl Drop for SourceTypes {
     }
 }
 
+/// Allocation/work policy for the original type operations, independent of a VM.
+pub(crate) struct TypeWork<'a> {
+    charge:Option<&'a mut dyn FnMut(usize,usize,u64)->Result<(),()>>,
+}
+impl TypeWork<'_> {
+    fn ordinary()->Self {Self {charge:None}}
+    fn reserve(&mut self,nodes:usize,edges:usize,work:u64)->Result<(),TypeLimit> {
+        self.charge.as_mut().map_or(Ok(()),|charge|charge(nodes,edges,work).map_err(|()|TypeLimit))
+    }
+    fn extent(&mut self,nodes:usize,edges:usize,work:usize)->Result<(),TypeLimit> {
+        self.reserve(nodes,edges,u64::try_from(work).map_err(|_|TypeLimit)?)
+    }
+}
+#[derive(Debug)]
+pub(crate) struct TypeLimit;
+
+fn normalize_sum(mut pending:SourceTypes,work:&mut TypeWork<'_>)->Result<SourceTypes,TypeLimit> {
+    work.reserve(1,0,0)?;
+    let mut terms=SourceTypes::default();let mut constant=crate::token::Magnitude::default();
+    while let Some(part)=pending.0.last() {
+        work.reserve(0,0,1)?;
+        let added=match part {
+            Type::Sum(parts)=>{work.extent(0,parts.len(),parts.len())?;None},
+            Type::Number(number)=>{
+                if work.charge.is_some() {
+                    let extent=constant.bit_length().max(number.bit_length()).div_ceil(64).checked_add(1).ok_or(TypeLimit)?;
+                    work.extent(1,extent,extent.checked_mul(3).ok_or(TypeLimit)?)?;
+                }
+                Some(constant.add(number))
+            },
+            _=>{work.reserve(0,1,1)?;None},
+        };
+        match pending.0.pop().expect("pending sum term") {
+            Type::Sum(parts)=>pending.0.extend(parts),
+            Type::Number(_)=>constant=added.expect("sum constant"),
+            other=>terms.0.push(other),
+        }
+    }
+    if work.charge.is_some() {
+        work.extent(0,0,terms.0.len())?;
+        let width=terms.0.iter().map(|term|if let Type::Rigid(name)=term {name.len()}else{1}).max().unwrap_or(1);
+        let comparisons=terms.0.len().checked_mul(terms.0.len()).and_then(|n|n.checked_mul(width.checked_add(1)?)).ok_or(TypeLimit)?;
+        work.extent(1,terms.0.len(),comparisons)?;
+    }
+    terms.0.sort_by(number_order);
+    if constant!=crate::token::Magnitude::default()||terms.0.is_empty() {work.reserve(1,1,1)?;terms.0.push(Type::Number(constant));}
+    if terms.0.len()==1 {return Ok(terms);}
+    work.reserve(1,1,1)?;
+    Ok(SourceTypes(alloc::vec![Type::Sum(core::mem::take(&mut terms.0))]))
+}
+
+fn copy_type<'a>(root:&'a Type,subst:Option<&'a Subst>,erase_limits:bool,work:&mut TypeWork<'_>)->Result<SourceTypes,TypeLimit> {
+    enum Job<'a> {Read(&'a Type),Build(&'a Type,usize)}
+    work.reserve(2,1,1)?;let mut pending=alloc::vec![Job::Read(root)];let mut done=SourceTypes::default();
+    while let Some(job)=pending.pop() {
+        work.reserve(1,1,1)?;
+        match job {
+            Job::Read(ty)=>{
+                match ty {
+                    Type::Var(var)=>{
+                        if let Some(bound)=subst.and_then(|subst|subst.get(*var)) {pending.push(Job::Read(bound));}
+                        else {done.0.push(Type::Var(*var));}
+                        continue;
+                    },
+                    Type::Unit=>{done.0.push(Type::Unit);continue;},
+                    Type::Number(number)=>{let limbs=number.bit_length().div_ceil(64);work.extent(1,limbs,limbs)?;done.0.push(Type::Number(number.clone()));continue;},
+                    Type::Rigid(name)=>{work.extent(1,name.len(),name.len())?;done.0.push(Type::Rigid(name.clone()));continue;},
+                    Type::Limited {meaning,..} if erase_limits=>{work.reserve(0,1,1)?;pending.push(Job::Read(meaning));continue;},
+                    _=>(),
+                };
+                let children=ty.children();let count=children.size_hint().0;
+                let extent=count.checked_add(1).ok_or(TypeLimit)?;work.extent(0,extent,extent)?;
+                pending.push(Job::Build(ty,count));pending.extend(children.rev().map(Job::Read));
+            },
+            Job::Build(ty,count)=>{
+                work.extent(1,count.checked_add(1).ok_or(TypeLimit)?,count)?;
+                // Charge identity copies before children leave their cleanup owner.
+                if let Type::Named {name,..}=ty {
+                    let origin=match &name.origin {Origin::Host(name)|Origin::File(name)=>name.len(),_=>0};
+                    let extent=name.name.len().checked_add(origin).ok_or(TypeLimit)?;work.extent(2,extent,extent)?;
+                }
+                let mut parts=SourceTypes(done.0.split_off(done.0.len()-count));
+                let built=match ty {
+                    Type::Named {name,..}=>Type::Named {name:name.clone(),arguments:core::mem::take(&mut parts.0)},
+                    Type::Sum(_)=>{let mut normalized=normalize_sum(parts,work)?;done.0.append(&mut normalized.0);continue;},
+                    Type::Tuple(_)=>Type::Tuple(core::mem::take(&mut parts.0)),
+                    Type::Either(_)=>Type::Either(core::mem::take(&mut parts.0)),
+                    Type::Both(_)=>Type::Both(core::mem::take(&mut parts.0)),
+                    Type::Not(_)=>Type::Not(Box::new(parts.0.pop().expect("one child"))),
+                    Type::Function {..}|Type::Array {..}|Type::Limited {..}=>{
+                        let second=Box::new(parts.0.pop().expect("second child"));let first=Box::new(parts.0.pop().expect("first child"));
+                        match ty {Type::Function {..}=>Type::Function {parameter:first,result:second},Type::Array {..}=>Type::Array {element:first,length:second},_=>Type::Limited {name:first,meaning:second}}
+                    },
+                    _=>unreachable!("constructed source type"),
+                };
+                done.0.push(built);
+            },
+        }
+    }
+    Ok(done)
+}
+
+fn contains_type(root:&Type,var:Var,work:&mut TypeWork<'_>)->Result<bool,TypeLimit> {
+    work.reserve(1,1,1)?;let mut pending=alloc::vec![root];
+    while let Some(ty)=pending.pop() {
+        work.reserve(0,0,1)?;
+        if matches!(ty,Type::Var(found) if *found==var) {return Ok(true);}
+        if let Type::Limited {name,..}=ty {work.reserve(0,1,1)?;pending.push(name);continue;}
+        let children=ty.children();let count=children.size_hint().0;work.extent(0,count,count)?;pending.extend(children.rev());
+    }
+    Ok(false)
+}
+
+fn equal_types(left:&Type,right:&Type,work:&mut TypeWork<'_>)->Result<bool,TypeLimit> {
+    work.reserve(1,1,1)?;let mut pending=alloc::vec![(left,right)];
+    while let Some((left,right))=pending.pop() {
+        work.reserve(0,0,1)?;
+        if core::mem::discriminant(left)!=core::mem::discriminant(right) {return Ok(false);}
+        match (left,right) {
+            (Type::Var(a),Type::Var(b)) if a!=b=>return Ok(false),
+            (Type::Number(a),Type::Number(b))=>{let limbs=a.bit_length().max(b.bit_length()).div_ceil(64);work.extent(0,0,limbs)?;if a!=b {return Ok(false);}},
+            (Type::Rigid(a),Type::Rigid(b))=>{work.extent(0,0,a.len().max(b.len()))?;if a!=b {return Ok(false);}},
+            (Type::Named {name:a,..},Type::Named {name:b,..})=>{
+                let origin=|origin:&Origin|match origin {Origin::Host(name)|Origin::File(name)=>name.len(),_=>0};
+                let extent=a.name.len().max(b.name.len()).checked_add(origin(&a.origin).max(origin(&b.origin))).ok_or(TypeLimit)?;
+                work.extent(0,0,extent)?;if a!=b {return Ok(false);}
+            },
+            _=>(),
+        }
+        let a=left.children();let b=right.children();let count=a.size_hint().0;
+        if count!=b.size_hint().0 {return Ok(false);}
+        work.extent(0,count,count)?;pending.extend(a.zip(b));
+    }
+    Ok(true)
+}
+
 impl Type {
+    fn children(&self)->impl DoubleEndedIterator<Item=&Self> {
+        let (parts,first,second):(&[Self],_,_)=match self {
+            Self::Named {arguments,..}|Self::Sum(arguments)|Self::Tuple(arguments)|Self::Either(arguments)|Self::Both(arguments)=>(arguments,None,None),
+            Self::Function {parameter,result}=>( &[],Some(parameter.as_ref()),Some(result.as_ref())),
+            Self::Array {element,length}=>( &[],Some(element.as_ref()),Some(length.as_ref())),
+            Self::Limited {name,meaning}=>( &[],Some(name.as_ref()),Some(meaning.as_ref())),
+            Self::Not(inner)=>( &[],Some(inner.as_ref()),None),
+            Self::Unit|Self::Var(_)|Self::Number(_)|Self::Rigid(_)=>( &[],None,None),
+        };
+        parts.iter().chain(first).chain(second)
+    }
+
     /// Normalize addition without evaluating a program.
     #[must_use]
     pub fn sum(parts: Vec<Self>) -> Self {
-        let mut terms = Vec::new();
-        let mut constant = crate::token::Magnitude::default();
-        let mut pending = parts;
-        while let Some(part) = pending.pop() {
-            match part {
-                Self::Sum(parts) => pending.extend(parts),
-                Self::Number(n) => constant = constant.add(&n),
-                other => terms.push(other),
-            }
-        }
-        terms.sort_by(number_order);
-        if constant != crate::token::Magnitude::default() || terms.is_empty() {
-            terms.push(Self::Number(constant));
-        }
-        if terms.len() == 1 {
-            terms.remove(0)
-        } else {
-            Self::Sum(terms)
-        }
+        normalize_sum(SourceTypes(parts),&mut TypeWork::ordinary()).expect("ordinary type operations have no quota").0.pop().expect("one sum")
     }
 
     /// A constant number argument, when this number has no variables.
@@ -143,37 +273,7 @@ impl Type {
     /// to declared places, including places nested inside a container.
     #[must_use]
     pub fn without_limits(&self) -> Self {
-        match self {
-            Self::Limited { meaning, .. } => meaning.without_limits(),
-            Self::Named { name, arguments } => Self::Named {
-                name: name.clone(),
-                arguments: arguments.iter().map(Self::without_limits).collect(),
-            },
-            Self::Sum(parts) => {
-                Self::sum(parts.iter().map(Self::without_limits).collect())
-            }
-            Self::Tuple(parts) => {
-                Self::Tuple(parts.iter().map(Self::without_limits).collect())
-            }
-            Self::Either(parts) => {
-                Self::Either(parts.iter().map(Self::without_limits).collect())
-            }
-            Self::Both(parts) => {
-                Self::Both(parts.iter().map(Self::without_limits).collect())
-            }
-            Self::Not(inner) => Self::Not(Box::new(inner.without_limits())),
-            Self::Array { element, length } => Self::Array {
-                element: Box::new(element.without_limits()),
-                length: Box::new(length.without_limits()),
-            },
-            Self::Function { parameter, result } => Self::function(
-                parameter.without_limits(),
-                result.without_limits(),
-            ),
-            Self::Unit | Self::Number(_) | Self::Var(_) | Self::Rigid(_) => {
-                self.clone()
-            }
-        }
+        copy_type(self,None,true,&mut TypeWork::ordinary()).expect("ordinary type operations have no quota").0.pop().expect("one copied type")
     }
 
     /// The inference variables in this type, in order of appearance.
@@ -271,9 +371,7 @@ impl Type {
     /// Whether `var` occurs in this type.
     #[must_use]
     pub fn contains(&self, var: Var) -> bool {
-        let mut vars = Vec::new();
-        self.variables(&mut vars);
-        vars.contains(&var)
+        contains_type(self,var,&mut TypeWork::ordinary()).expect("ordinary type operations have no quota")
     }
 }
 
@@ -666,40 +764,7 @@ impl Subst {
     /// The type with every solved variable replaced, to a fixed point.
     #[must_use]
     pub fn apply(&self, ty: &Type) -> Type {
-        match ty {
-            Type::Var(var) => self
-                .get(*var)
-                .map_or_else(|| ty.clone(), |bound| self.apply(bound)),
-            Type::Unit | Type::Number(_) | Type::Rigid(_) => ty.clone(),
-            Type::Named { name, arguments } => Type::Named {
-                name: name.clone(),
-                arguments: arguments.iter().map(|a| self.apply(a)).collect(),
-            },
-            Type::Sum(parts) => {
-                Type::sum(parts.iter().map(|p| self.apply(p)).collect())
-            }
-            Type::Tuple(parts) => {
-                Type::Tuple(parts.iter().map(|p| self.apply(p)).collect())
-            }
-            Type::Either(parts) => {
-                Type::Either(parts.iter().map(|p| self.apply(p)).collect())
-            }
-            Type::Both(parts) => {
-                Type::Both(parts.iter().map(|p| self.apply(p)).collect())
-            }
-            Type::Not(inner) => Type::Not(Box::new(self.apply(inner))),
-            Type::Limited { name, meaning } => Type::Limited {
-                name: Box::new(self.apply(name)),
-                meaning: Box::new(self.apply(meaning)),
-            },
-            Type::Array { element, length } => Type::Array {
-                element: Box::new(self.apply(element)),
-                length: Box::new(self.apply(length)),
-            },
-            Type::Function { parameter, result } => {
-                Type::function(self.apply(parameter), self.apply(result))
-            }
-        }
+        copy_type(ty,Some(self),false,&mut TypeWork::ordinary()).expect("ordinary type operations have no quota").0.pop().expect("one applied type")
     }
 
     fn unify_sum(
@@ -833,7 +898,7 @@ impl Subst {
         }
         let expected = self.apply(expected);
         let actual = self.apply(actual);
-        if expected == actual {
+        if equal_types(&expected,&actual,&mut TypeWork::ordinary()).expect("ordinary type operations have no quota") {
             return Ok(());
         }
         if matches!(expected, Type::Sum(_)) || matches!(actual, Type::Sum(_)) {
@@ -1268,4 +1333,50 @@ fn write_grouped(
         f.write_str(")")?;
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod source_operation_tests {
+    extern crate std;
+    use super::*;
+
+    fn copied(root:&Type,limits:(usize,usize,u64))->(Result<SourceTypes,TypeLimit>,(usize,usize,u64)) {
+        let mut used=(0usize,0usize,0u64);
+        let mut charge=|nodes:usize,edges:usize,work:u64| {
+            let next=(used.0.checked_add(nodes),used.1.checked_add(edges),used.2.checked_add(work));
+            match next {(Some(nodes),Some(edges),Some(work)) if nodes<=limits.0&&edges<=limits.1&&work<=limits.2=>{used=(nodes,edges,work);Ok(())},_=>Err(())}
+        };
+        let result=copy_type(root,None,false,&mut TypeWork {charge:Some(&mut charge)});(result,used)
+    }
+    #[test]
+    fn original_copy_normalization_and_limits_have_independent_boundaries() {
+        let ty=Type::Limited {name:Box::new(Type::Var(Var(0))),meaning:Box::new(Type::function(Type::named(Origin::Host("owner".into()),"Box",alloc::vec![Type::Var(Var(1))]),Type::Sum(alloc::vec![Type::Number(2u64.into()),Type::Number(3u64.into())])))};
+        assert!(ty.contains(Var(0)));assert!(!ty.contains(Var(1)),"ordinary Limited variable/occurs traversal follows its name only");
+        let (result,used)=copied(&ty,(usize::MAX,usize::MAX,u64::MAX));let result=result.unwrap();
+        let Type::Limited {meaning,..}=&result.0[0] else {panic!("original limit retained")};
+        assert!(matches!(&**meaning,Type::Function {result,..} if matches!(&**result,Type::Number(number) if number.to_u64()==Some(5))));
+        assert!(matches!(ty.without_limits(),Type::Function {..}));
+        assert!(copied(&ty,used).0.is_ok());
+        for limits in [(0,used.1,used.2),(used.0-1,used.1,used.2),(used.0,0,used.2),(used.0,used.1-1,used.2),(used.0,used.1,0),(used.0,used.1,used.2-1)] {assert!(copied(&ty,limits).0.is_err());}
+    }
+    #[test]
+    fn existing_substitution_aliases_and_sum_order_are_preserved() {
+        let mut subst=Subst::default();let a=subst.fresh();let b=subst.fresh();
+        subst.unify(&Type::Var(a),&Type::Var(b)).unwrap();subst.unify(&Type::Var(b),&Type::Number(3u64.into())).unwrap();
+        assert_eq!(subst.apply(&Type::Sum(alloc::vec![Type::Var(a),Type::Number(2u64.into())])),Type::Number(5u64.into()));
+        let normalized=Type::sum(alloc::vec![Type::Var(Var(1)),Type::Var(Var(0)),Type::Number(0u64.into())]);
+        assert_eq!(normalized,Type::Sum(alloc::vec![Type::Var(Var(0)),Type::Var(Var(1))]));
+    }
+    #[test]
+    fn copied_source_roots_and_refusal_drop_iteratively_on_small_stack() {
+        std::thread::Builder::new().stack_size(64*1024).spawn(|| {
+            let mut root=SourceTypes(alloc::vec![Type::Var(Var(0))]);
+            for _ in 0..20_000 {let inner=root.0.pop().unwrap();root.0.push(Type::Not(Box::new(inner)));}
+            assert!(root.0[0].contains(Var(0)));
+            let (copied,used)=copied(&root.0[0],(usize::MAX,usize::MAX,u64::MAX));let copied=copied.unwrap();
+            assert!(equal_types(&root.0[0],&copied.0[0],&mut TypeWork::ordinary()).unwrap());drop(copied);
+            assert!(self::copied(&root.0[0],(used.0-1,used.1,used.2)).0.is_err());drop(root);
+        }).unwrap().join().unwrap();
+    }
 }
