@@ -676,6 +676,119 @@ mod dag_tests {
     }
 }
 
+/// Scratch code and its authentic owners. This is private preparation, not an
+/// execution permit: the runtime owner still proves lineage and graph/profile gates.
+pub(crate) struct PreparedProgram {
+    joined: super::merge::Prepared,
+    shapes: alloc::vec::Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    owners: alloc::vec::Vec<Rc<crate::admission::producer::Catalog>>,
+    code: crate::admission::producer::Executable,
+    prelude: Rc<crate::value::Prelude>,
+}
+pub(crate) struct ReadyProgram {
+    prepared: PreparedProgram,
+    natives: Rc<super::Natives>,
+}
+impl PreparedProgram {
+    pub(crate) fn program(&self) -> &crate::mir::Program {self.joined.program()}
+    pub(crate) fn shapes(&self) -> &[Option<Rc<crate::compile::admission::BodyShape>>] {&self.shapes}
+    pub(crate) fn owners(&self) -> &[Rc<crate::admission::producer::Catalog>] {&self.owners}
+    pub(crate) fn prelude(&self) -> &crate::value::Prelude {&self.prelude}
+    pub(crate) fn finish(self, selected: &[usize], meter: Rc<RunMeter>)
+        -> Result<ReadyProgram, crate::admission::RunError> {
+        use crate::admission::{Locator, RunError};
+        let natives = checked_natives(&self.program().tables.borrow(), selected, Rc::clone(&meter))
+            .map_err(|error| match error {
+                CheckedNativeError::InvalidReference(declaration) => RunError::InvalidReference {
+                    at: Locator {member: Some(declaration), ..Locator::default()}},
+                CheckedNativeError::Unknown(declaration) => RunError::IncompatibleIntrinsic {
+                    declaration, at: Locator::default()},
+                CheckedNativeError::Work(_) => meter.exhausted().map_or(
+                    RunError::InvalidContract {at: Locator::default()}, |bound| bound.into()),
+            })?;
+        Ok(ReadyProgram {prepared: self, natives})
+    }
+}
+impl ReadyProgram {
+    /// Commit the exact scratch join after every caller gate accepted. No join,
+    /// selection, quota check or unchecked cache construction occurs here.
+    pub(crate) fn install(self, machine: &mut super::Machine)
+        -> (Rc<crate::mir::Program>, alloc::vec::Vec<Rc<crate::admission::producer::Catalog>>,
+            crate::admission::producer::Executable) {
+        let PreparedProgram {joined, shapes, owners, code, prelude} = self.prepared;
+        let (program, _, fresh) = joined.into_parts();
+        if fresh {
+            machine.truncate_globals(0);
+            machine.initialized.clear();
+        }
+        super::release_program(&mut machine.program);
+        machine.program = Some(Rc::clone(&program));
+        machine.natives = Some((program.tables.borrow().declarations.len(), self.natives));
+        machine.prelude = Some((program.tables.borrow().meanings.len(), prelude));
+        machine.admission_shapes = shapes;
+        machine.admission_meter = None;
+        machine.prepare(&program);
+        machine.reset_run();
+        (program, owners, code)
+    }
+}
+pub(crate) fn prepare_program(
+    machine: &super::Machine,
+    code: &crate::admission::producer::Executable,
+    kept_owners: &[Rc<crate::admission::producer::Catalog>],
+    fresh: bool,
+    meter: Rc<RunMeter>,
+) -> Result<PreparedProgram, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let invalid = || RunError::InvalidReference {at: Locator::default()};
+    let kept = if fresh {0} else {machine.program.as_ref().ok_or_else(invalid)?.bodies.len()};
+    if !fresh && (machine.admission_shapes.len() != kept || kept_owners.len() != kept) {
+        return Err(RunError::StaleContext {at: Locator::default()});
+    }
+    let joined = super::merge::prepare(machine.program.as_deref(), &code.0.program,
+        fresh, Rc::clone(&meter))?;
+    let program = joined.program();
+    if joined.mapping.len() != code.0.shapes.len() {return Err(invalid());}
+    meter.edges(program.bodies.len())?;
+    meter.edges(program.bodies.len())?;
+    meter.work(u64::try_from(program.bodies.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+    let mut shapes = alloc::vec::Vec::new();
+    let mut owners = alloc::vec::Vec::new();
+    for index in 0..program.bodies.len() {
+        if index < kept {
+            shapes.push(Some(Rc::clone(machine.admission_shapes[index].as_ref().ok_or_else(invalid)?)));
+            owners.push(Rc::clone(&kept_owners[index]));
+        } else {
+            shapes.push(None);
+            owners.push(Rc::clone(&code.0.catalog));
+        }
+    }
+    meter.work(u64::try_from(joined.mapping.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+    for (source, target) in joined.mapping.iter().enumerate() {
+        if let Some(target) = target {
+            let body = program.bodies.get(*target).ok_or_else(invalid)?;
+            let shape = &code.0.shapes[source];
+            if shape.source_node != body.node {return Err(invalid());}
+            if let Some(existing) = &shapes[*target] {
+                if existing.source_node != body.node {return Err(invalid());}
+            } else {meter.edges(1)?; shapes[*target] = Some(Rc::clone(shape));}
+        }
+    }
+    meter.work(u64::try_from(shapes.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+    if shapes.iter().any(Option::is_none) {return Err(invalid());}
+    let tables = program.tables.borrow();
+    let globals = tables.definitions.len().saturating_sub(if fresh {0} else {machine.globals.len()});
+    let initialized = tables.modules.len().saturating_sub(if fresh {0} else {machine.initialized.len()});
+    meter.edges(globals.checked_add(initialized).ok_or_else(|| meter.refuse(RunBound::Edges))?)?;
+    if fresh {
+        meter.work(u64::try_from(machine.initialized.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+    }
+    let prelude = checked_prelude(&tables, &meter)?;
+    drop(tables);
+    meter.edges(1)?;
+    Ok(PreparedProgram {joined, shapes, owners, code: code.clone(), prelude})
+}
+
 pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) {
     machine.admission_meter = Some(meter);
 }
@@ -3162,5 +3275,104 @@ mod receiver_opening_tests {
         let result=super::super::dispatch::unpack_borrowed((2,|index|&values[index]),0,&row,&[],(true,false),&tables,&work,|index,value|{work.edges(1)?;staged.push((index,value));Ok(())}).unwrap();assert!(!result);assert!(matches!(staged.first(),Some((0,value)) if core::ptr::eq(*value,left.value())),"receiver opening is staged before paired C/D mismatch");
         let mut operands=alloc::vec![values[0].clone(),values[1].clone()];assert!(!super::super::dispatch::unpack(&mut operands,0,&row,&[],(true,false),&tables,&super::super::resource::Work::bounded(Rc::new(RunMeter::new(crate::admission::RunLimits::default())))).unwrap());assert!(matches!(&operands[0],Value::Packed(value) if Rc::ptr_eq(value,left)));assert!(matches!(&operands[1],Value::Packed(value) if Rc::ptr_eq(value,right)));
         receiver.0.push(core::mem::replace(&mut row.receiver,Type::Unit));
+    }
+}
+
+#[cfg(test)]
+mod prepared_program_tests {
+    use super::*;
+    use crate::{admission::{Limits, ProducerLimits, RunLimits}, embed::{Outcome, Reply, Request}, value::Value, vm::Machine};
+    use alloc::vec::Vec;
+
+    fn finish_echoes(machine: &mut Machine, program: &crate::mir::Program,
+        mut outcome: Outcome<Result<Value, crate::vm::Fault>>, checked: bool)
+        -> (Result<Value, crate::vm::Fault>, Vec<u64>) {
+        let mut charged = Vec::new();
+        loop {
+            match outcome {
+                Outcome::Request(Request::Call {declaration, arguments, ..}) => {
+                    assert_eq!(program.tables.borrow().declarations[declaration].label, "echo");
+                    assert!(matches!(arguments.as_slice(), [Value::Int(7)]));
+                    if checked {
+                        let (parameters, result, _) = pending_shape(machine).expect("accepted checked request retains invocation shape");
+                        let prelude = crate::value::Prelude::new(&program.tables.borrow());
+                        assert!(matches!(parameters, [Type::Meaning {index, arguments}]
+                            if *index == prelude.integer.unwrap() && arguments.is_empty()));
+                        assert!(matches!(result, Type::Meaning {index, arguments}
+                            if *index == prelude.integer.unwrap() && arguments.is_empty()));
+                    }
+                    charged.push(machine.charged());
+                    outcome = machine.reply(program, Reply::Value(Ok(arguments[0].clone())));
+                },
+                Outcome::Done(result) => {charged.push(machine.charged()); return (result, charged);},
+                _ => panic!("only actual echo requests"),
+            }
+        }
+    }
+
+    #[test]
+    fn exact_program_proof_budget_preserves_repeated_execution_fuel_and_owed_shapes() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: a -> a").unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(declarations,
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let Outcome::Done(Ok(report)) = source.line(
+            "use host\nitems: [Integer; 512] = [7; 512]\nitems | map host.echo")
+        else {panic!("original repeated callback source");};
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let code = report.into_executable().unwrap();
+        let machine = Machine::new(None);
+        let measure = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = prepare_program(&machine, &code, &[], true, Rc::clone(&measure)).unwrap();
+        let mut selected = Vec::new();
+        // This fixture uses only canonical intrinsics; runtime selection is a
+        // separate graph gate, not this cache/installation primitive control.
+        for body in &prepared.program().bodies {
+            for block in &body.blocks {
+                for statement in &block.statements {
+                    if let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Native {op, ..}) = statement {
+                        if !selected.contains(op) {selected.push(*op);}
+                    }
+                }
+                if let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(op), ..} = &block.terminator {
+                    if !selected.contains(op) {selected.push(*op);}
+                }
+            }
+        }
+        drop(prepared.finish(&selected, Rc::clone(&measure)).unwrap());
+        let used = measure.charges();
+        let exact = RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work};
+        let mut ordinary = Machine::new(None);
+        let outcome = ordinary.run(&code.0.program);
+        let expected = finish_echoes(&mut ordinary, &code.0.program, outcome, false);
+        assert_eq!(expected.1.len(), 513);
+        assert!(matches!(&expected.0, Ok(Value::Seq(values)) if values.len() == 512
+            && values.iter().all(|value| matches!(value, Value::Int(7)))));
+        let total = ordinary.charged();
+        for budget in [None, Some(total), Some(total - 1)] {
+            let mut ordinary = Machine::new(budget);
+            let outcome = ordinary.run(&code.0.program);
+            let expected = finish_echoes(&mut ordinary, &code.0.program, outcome, false);
+            let mut checked = Machine::new(budget);
+            let proof = Rc::new(RunMeter::new(exact));
+            let ready = prepare_program(&checked, &code, &[], true, Rc::clone(&proof)).unwrap()
+                .finish(&selected, Rc::clone(&proof)).unwrap();
+            assert_eq!(proof.charges(), used);
+            let planned_main = ready.prepared.program().main;
+            let planned_count = ready.prepared.program().bodies.len();
+            let (program, owners, lease) = ready.install(&mut checked);
+            assert!(checked.admission_meter.is_none());
+            assert!(!checked.admission_shapes.is_empty());
+            assert!(Rc::ptr_eq(checked.program.as_ref().unwrap(), &program));
+            assert_eq!(program.main, planned_main);
+            assert_eq!(program.bodies.len(), planned_count);
+            assert_eq!(owners.len(), planned_count);
+            assert!(Rc::ptr_eq(&lease.0, &code.0));
+            let outcome = checked.advance(&program);
+            let actual = finish_echoes(&mut checked, &program, outcome, true);
+            assert_eq!(actual, expected);
+            assert_eq!(checked.charged(), ordinary.charged());
+            assert_eq!(proof.charges(), used, "accepted repeated work does not spend event proof quota");
+        }
     }
 }

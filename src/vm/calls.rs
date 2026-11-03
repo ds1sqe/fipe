@@ -172,7 +172,7 @@ impl Machine {
             ),
             Callee::Derived { kind, ty } => {
                 let ty = { self.substitute(program, ty).map_err(&fault)? };
-                let checked = self.admission_meter.is_some();
+                let checked = self.has_checked_context();
                 let mut owned = crate::value::resource::Forest(alloc::vec![ty]);
                 let projected = if checked
                     && !matches!(kind, ir::Derived::Default)
@@ -423,7 +423,7 @@ impl Machine {
                 self.field_call(program,*index,core::mem::take(&mut args.0),receiver_spot.unwrap_or(0),shape,back,node)
             },
             ir::Implementation::Declared(declaration) => {
-                if self.admission_meter.is_some() {
+                if self.has_checked_context() {
                     let work = self.resource_work().independent();
                     let shape = super::admission::InvocationShape::selected(
                         row,
@@ -464,7 +464,7 @@ impl Machine {
                     .map_err(|reason| Self::fault(program, node, reason))?
                     .pop()
                     .expect("derived type");
-                let checked = self.admission_meter.is_some();
+                let checked = self.has_checked_context();
                 let mut owned = crate::value::resource::Forest(alloc::vec![ty]);
                 let projected = if checked
                     && !matches!(kind, ir::Derived::Default)

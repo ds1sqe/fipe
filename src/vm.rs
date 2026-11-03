@@ -517,6 +517,15 @@ impl Machine {
         let program = self.joined();
         prepare(self, &program, &mapping)?;
         self.prepare(&program);
+        self.reset_run();
+        Ok(program)
+    }
+
+    fn has_checked_context(&self) -> bool {
+        self.admission_meter.is_some() || !self.admission_shapes.is_empty()
+    }
+
+    fn reset_run(&mut self) {
         self.charged = 0;
         self.frames.clear();
         self.clear_environment();
@@ -526,7 +535,6 @@ impl Machine {
         self.clear_stops();
         self.clear_lines();
         self.clear_input();
-        Ok(program)
     }
 
     /// Each main expression line's value, with the line's IR node, in
@@ -765,7 +773,7 @@ impl Machine {
         self.waiting = Some(Owed {
             back,
             expected,
-            shape: self.admission_meter.as_ref().map(|_| shape),
+            shape: self.has_checked_context().then_some(shape),
             refused: false,
             site: Self::fault(program, node, Reason::Budget),
         });
