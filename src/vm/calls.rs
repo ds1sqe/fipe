@@ -15,6 +15,10 @@ use crate::{
 };
 use alloc::{format, rc::Rc, vec::Vec};
 
+pub(super) fn receiver_row(receiver:ir::Type)->ir::DispatchRow {
+    ir::DispatchRow {input_contract:None,ty:ir::Type::Unit,declared_arity:None,receiver,receiver_spot:Some(0),argument:None,target:ir::Implementation::Derived {kind:ir::Derived::Default,ty:ir::Type::Unit}}
+}
+
 /// What a native or a dispatch asks the machine to run.
 #[derive(Debug)]
 pub(super) enum Invoke {
@@ -681,18 +685,7 @@ impl Machine {
             )
             .map_err(|reason| Self::fault(program, node, reason))?,
         );
-        let mut row = ir::DispatchRow {
-            input_contract: None,
-            ty: ir::Type::Unit,
-            declared_arity: None,
-            receiver: expected.0.pop().expect("receiver witness"),
-            receiver_spot: Some(0),
-            argument: None,
-            target: ir::Implementation::Derived {
-                kind: ir::Derived::Default,
-                ty: ir::Type::Unit,
-            },
-        };
+        let mut row = receiver_row(expected.0.pop().expect("receiver witness"));
         let work = self.resource_work();
         let admitted = super::dispatch::unpack(
             spots,

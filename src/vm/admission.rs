@@ -1223,6 +1223,16 @@ pub(crate) fn emitted_body_context(
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
 
+pub(crate) fn receiver_openings<'a>(program:&crate::mir::Program,body:usize,meanings:&[Type],values:&[&'a crate::value::Value],meter:Rc<RunMeter>)->Result<Option<alloc::vec::Vec<(usize,&'a crate::value::Value)>>,crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason};let invalid=||RunError::InvalidInputReference {at:Locator {body:Some(body),..Locator::default()}};
+    let context=program.receiver_contexts.get(body).and_then(Option::as_ref).ok_or_else(invalid)?;let ty=meanings.get(context.receiver_meaning).ok_or_else(invalid)?;let tables=program.tables.borrow();let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let mut receiver=Forest::default();let result=(|| {
+        work.nodes(1)?;let ty=super::resource::substitute_bindings(ty,&[],&tables,&work)?;receiver.0.push(ty);let mut row=super::calls::receiver_row(receiver.0.pop().expect("one receiver"));let mut replacements=alloc::vec::Vec::new();
+        let result=super::dispatch::unpack_borrowed((values.len(),|index|values[index]),0,&row,&[],(context.comparison==crate::mir::ReceiverComparison::Eq,context.comparison==crate::mir::ReceiverComparison::Cmp),&tables,&work,|index,value|{work.edges(1)?;replacements.push((index,value));Ok(())});
+        receiver.0.push(core::mem::replace(&mut row.receiver,Type::Unit));Ok::<_,Reason>(result?.then_some(replacements))
+    })();result.map_err(|_|meter.exhausted().map_or_else(invalid,Into::into))
+}
+
 /// Borrow a value only from this unchanged physical program's current state.
 /// A prospective join must establish its own mapping before using this seam.
 pub(crate) fn known_global<'a>(machine:&'a super::Machine,program:&crate::mir::Program,index:usize,meter:&Rc<RunMeter>)->Result<Option<&'a crate::value::Value>,crate::admission::RunError> {

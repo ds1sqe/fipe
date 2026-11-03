@@ -314,7 +314,8 @@ enum SourceWork<'a> {
     Emit {source:ValueSource<'a>,fields:Vec<usize>,goal:usize},
     Exit {visit:usize},
     Done {goal:usize},
-    FinishAdmission {goal:usize,callee:usize,value:OperandUse,part:usize},
+    FinishAdmission {goal:usize,callee:usize,value:OperandUse,part:usize,spot:usize},
+    FinishAdmitJobs {goal:usize,argument:usize,source:ValueSource<'a>,jobs:Vec<GuardSource<'a>>,part:usize,fields:Vec<usize>},
     FinishEntry {goal:usize,sources:usize,context:usize,entry:usize,fields:Vec<usize>},
 }
 struct SourceResult<'a> {
@@ -481,31 +482,45 @@ impl<'a> Trace<'a> {
             GuardRoot::Receiver {context,block,statement,entry}=>{let creator=self.contexts.get(context).ok_or(RunError::InvalidReference {at:Locator::default()})?;let (body,meanings)=crate::vm::admission::emitted_body_context(program,self.shapes,(creator.body,block),Some(statement),&creator.meanings.0,None,Rc::clone(meter))?;let tables=program.tables.borrow();let predicate=&tables.entries.get(entry).ok_or(RunError::InvalidReference {at:Locator::default()})?.predicate;crate::vm::admission::entry_witnesses(program,body,&meanings.0,predicate,Rc::clone(meter))},
         }
     }
+    fn guard_argument(&mut self,job:&GuardSource<'a>,mut source:Option<ArgumentSource<'a>>,program:&'a crate::mir::Program,references:&[(usize,usize)],meter:&Rc<RunMeter>)->Result<(Option<ArgumentSource<'a>>,bool),RunError> {
+        let entry=Self::guard_entry(job.root);let tables=program.tables.borrow();let predicate=self.guard_predicate(job.root,&job.path,&tables,meter)?;let mut ready=true;
+        if matches!(predicate,ir::Predicate::Function {..}) {
+            if let Some(value)=source.take() {
+                let (sources,complete)=match value {ArgumentSource::Sources(sources)=>(sources,true),ArgumentSource::Operand(query)=>self.sources(program,references,query,meter)?};ready=complete&&!sources.is_empty();
+                if !sources.is_empty() {
+                    meter.nodes(1)?;meter.edges(sources.len())?;let mut guarded=Vec::new();
+                    for source in sources {if let Some(mut inner)=self.view_state(source,program,self.shapes,meter)? {self.append_guards(&mut inner,job.root,&job.path,program,meter)?;
+                        let prototype=if !complete {let body=self.view_body(&inner,program)?;meter.nodes(1)?;meter.edges(inner.arguments.len())?;let mut arguments=Vec::new();for source in &inner.arguments {arguments.push(source.as_ref().map(|source|source.copied(meter)).transpose()?);}Some((body,Rc::clone(&inner.meanings),arguments))}else{None};
+                        let index=self.insert_view(inner,meter)?;if let Some((body,meanings,arguments))=prototype {self.insert(body,meanings,Some(ValueSource::View(index)),arguments,meter)?;}guarded.push(ValueSource::View(index));}else{guarded.push(source);}}
+                    source=Some(ArgumentSource::Sources(guarded));
+                }
+            }else{ready=false;}
+        } else {
+            let witnesses=self.guard_witnesses(job.root,program,meter)?;let mut tests=Vec::new();meter.nodes(1)?;
+            crate::vm::admission::test_contexts(program,self.shapes,entry,predicate,&witnesses,crate::vm::admission::TestReach::Value,Rc::clone(meter),|body,meanings,_|{meter.nodes(1)?;meter.edges(1)?;tests.push((body,Rc::new(meanings)));Ok(())})?;
+            for (body,meanings) in tests {let mut arguments=Vec::new();if let Some(source)=&source {meter.nodes(1)?;meter.edges(1)?;arguments.push(Some(source.copied(meter)?));}self.insert(body,meanings,None,arguments,meter)?;}
+        }
+        Ok((source,ready))
+    }
+    fn admitted_view(&mut self,source:ValueSource<'a>,spot:usize,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<Option<(ValueSource<'a>,Vec<GuardSource<'a>>)>,RunError> {
+        meter.nodes(1)?;let mut jobs=Vec::new();let Some(mut view)=self.view_state(source,program,self.shapes,meter)? else {return Ok(Some((source,jobs)));};let body=self.view_body(&view,program)?;let position=spot.checked_add(view.supplied).ok_or_else(||meter.refuse(RunBound::Edges))?;
+        if position>=program.bodies[body].arity {return Ok(Some((source,jobs)));}if program.bodies[body].binding.is_some() {return Ok(None);}
+        let Some(entry)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.input_contract) else {return Ok(Some((source,jobs)));};
+        for guard in &view.guards {meter.work(1)?;if Self::guard_entry(guard.root)==entry&&guard.spot==position {let mut job=guard.copied(meter)?;job.spot=1;meter.edges(1)?;jobs.push(job);}}
+        if jobs.is_empty() {return Ok(Some((source,jobs)));}
+        meter.nodes(1)?;meter.edges(view.supplied)?;let mut values=Vec::new();
+        for value in view.arguments.iter().take(view.supplied) {meter.work(1)?;let Some(ArgumentSource::Sources(sources))=value else {return Ok(None);};let [ValueSource::Value(value)]=sources.as_slice() else {return Ok(None);};values.push(*value);}
+        if values.len()!=view.supplied {return Ok(None);}
+        let Some(opened)=crate::vm::admission::receiver_openings(program,body,&view.meanings.0,&values,Rc::clone(meter))? else {return Ok(Some((source,Vec::new())));};
+        for (index,value) in opened {let target=view.arguments.get_mut(index).ok_or(RunError::InvalidReference {at:Locator::default()})?;meter.nodes(1)?;meter.edges(1)?;*target=Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)]));}
+        meter.work(u64::try_from(view.guards.len()).map_err(|_|meter.refuse(RunBound::Work))?)?;view.guards.retain(|guard|Self::guard_entry(guard.root)!=entry||guard.spot!=position);let view=self.insert_view(view,meter)?;Ok(Some((ValueSource::View(view),jobs)))
+    }
     fn guard_arguments(&mut self,view:&mut CallableView<'a>,program:&'a crate::mir::Program,references:&[(usize,usize)],input:Option<usize>,old:usize,new:usize,partial:bool,meter:&Rc<RunMeter>)->Result<bool,RunError> {
         let mut ready=true;
         for index in 0..view.guards.len() {
-            let job=&view.guards[index];let entry=Self::guard_entry(job.root);
-            let selected=if partial {input==Some(entry)&&old<=job.spot&&job.spot<new}else{job.spot<new&&(input!=Some(entry)||job.spot>=old)};
-            meter.work(1)?;if !selected {continue;}
-            let job=job.copied(meter)?;let tables=program.tables.borrow();let predicate=self.guard_predicate(job.root,&job.path,&tables,meter)?;
-            let source=view.arguments.get(job.spot).and_then(Option::as_ref).map(|source|source.copied(meter)).transpose()?;
-            if matches!(predicate,ir::Predicate::Function {..}) {
-                if let Some(source)=source {
-                    let (sources,complete)=match source {ArgumentSource::Sources(sources)=>(sources,true),ArgumentSource::Operand(query)=>self.sources(program,references,query,meter)?};
-                    ready&=complete&&!sources.is_empty();
-                    if !sources.is_empty() {
-                        meter.nodes(1)?;meter.edges(sources.len())?;let mut guarded=Vec::new();
-                        for source in sources {if let Some(mut inner)=self.view_state(source,program,self.shapes,meter)? {self.append_guards(&mut inner,job.root,&job.path,program,meter)?;
-                            let prototype=if !complete {let body=self.view_body(&inner,program)?;meter.nodes(1)?;meter.edges(inner.arguments.len())?;let mut arguments=Vec::new();for source in &inner.arguments {arguments.push(source.as_ref().map(|source|source.copied(meter)).transpose()?);}Some((body,Rc::clone(&inner.meanings),arguments))}else{None};
-                            let index=self.insert_view(inner,meter)?;if let Some((body,meanings,arguments))=prototype {self.insert(body,meanings,Some(ValueSource::View(index)),arguments,meter)?;}guarded.push(ValueSource::View(index));}else{guarded.push(source);}}
-                        view.arguments[job.spot]=Some(ArgumentSource::Sources(guarded));
-                    }
-                } else {ready=false;}
-            } else {
-                let witnesses=self.guard_witnesses(job.root,program,meter)?;let mut tests=Vec::new();meter.nodes(1)?;
-                crate::vm::admission::test_contexts(program,self.shapes,entry,predicate,&witnesses,crate::vm::admission::TestReach::Value,Rc::clone(meter),|body,meanings,_|{meter.nodes(1)?;meter.edges(1)?;tests.push((body,Rc::new(meanings)));Ok(())})?;
-                for (body,meanings) in tests {let mut arguments=Vec::new();if let Some(source)=&source {meter.nodes(1)?;meter.edges(1)?;arguments.push(Some(source.copied(meter)?));}self.insert(body,meanings,None,arguments,meter)?;}
-            }
+            let job=&view.guards[index];let entry=Self::guard_entry(job.root);let selected=if partial {input==Some(entry)&&old<=job.spot&&job.spot<new}else{job.spot<new&&(input!=Some(entry)||job.spot>=old)};meter.work(1)?;if !selected {continue;}
+            let job=job.copied(meter)?;let source=view.arguments.get(job.spot).and_then(Option::as_ref).map(|source|source.copied(meter)).transpose()?;let (source,complete)=self.guard_argument(&job,source,program,references,meter)?;ready &= complete;
+            if source.is_some()||complete {if let Some(target)=view.arguments.get_mut(job.spot) {*target=source;}}
         }
         Ok(ready)
     }
@@ -596,30 +611,22 @@ impl<'a> Trace<'a> {
                     }
                     continue;
                 },
-                SourceWork::FinishAdmission {goal,callee,value,part}=>{
-                    let ready=results[callee].done&&results[callee].complete&&!results[callee].values.is_empty();
-                    let mut all_neutral=ready;
+                SourceWork::FinishAdmission {goal,callee,value,part,spot}=>{
+                    if !results[callee].done||!results[callee].complete||results[callee].values.is_empty() {results[goal].complete=false;}
+                    let mut forwarded=false;
                     for index in 0..results[callee].values.len() {
-                        meter.work(1)?;let source=results[callee].values[index];
-                        let target=match self.source_base(source)? {
-                            ValueSource::Value(Value::Function(closure))=>Some(closure.body),
-                            ValueSource::Value(_)=>None,
-                            ValueSource::View(_)=>unreachable!("view base is original source"),
-                            ValueSource::Closure {context,block,statement}=>{
-                                let creator=self.contexts.get(context).ok_or_else(invalid)?;
-                                let Some(Statement::Assign(_,Rvalue::Closure {body,..}))=program.bodies.get(creator.body).and_then(|body|body.blocks.get(block)).and_then(|block|block.statements.get(statement)) else {return Err(invalid())};Some(*body)
-                            },
-                        };
-                        let neutral=if let Some(target)=target {
-                            let target_body=program.bodies.get(target).ok_or_else(invalid)?;
-                            let entry=program.receiver_contexts.get(target).ok_or_else(invalid)?;
-                            target_body.binding.is_none()&&entry.as_ref().is_none_or(|context|context.input_contract.is_none())
-                        } else {true};
-                        all_neutral &= neutral;
-                        if part==0&&neutral {SourceWork::emit(&mut pending,source,&value.fields,goal,meter)?;}
+                        meter.work(1)?;let source=results[callee].values[index];let Some((source,jobs))=self.admitted_view(source,spot,program,meter)? else {results[goal].complete=false;continue;};
+                        if jobs.is_empty() {if part==0 {SourceWork::emit(&mut pending,source,&value.fields,goal,meter)?;}else if !forwarded {SourceWork::read(&mut pending,value.context,value.block,value.before,value.operand,&value.fields,goal,meter)?;forwarded=true;}continue;}
+                        meter.nodes(2)?;meter.edges(1)?;let argument=results.len();results.push(SourceResult {values:Vec::new(),complete:true,done:false});SourceWork::reserve(value.fields.len(),meter)?;pending.push(SourceWork::FinishAdmitJobs {goal,argument,source,jobs,part,fields:value.fields.clone()});SourceWork::reserve(0,meter)?;pending.push(SourceWork::Done {goal:argument});SourceWork::read(&mut pending,value.context,value.block,value.before,value.operand,&[],argument,meter)?;
                     }
-                    if !all_neutral {results[goal].complete=false;}
-                    if part==1&&all_neutral {SourceWork::read(&mut pending,value.context,value.block,value.before,value.operand,&value.fields,goal,meter)?;}
+                    continue;
+                },
+                SourceWork::FinishAdmitJobs {goal,argument,source,jobs,part,fields}=>{
+                    if !results[argument].done||!results[argument].complete {results[goal].complete=false;}
+                    meter.nodes(1)?;meter.edges(results[argument].values.len())?;let mut value=Some(ArgumentSource::Sources(results[argument].values.clone()));let mut ready=true;
+                    for job in jobs {let (next,complete)=self.guard_argument(&job,value,program,references,meter)?;value=next;ready &= complete;}
+                    if !ready {results[goal].complete=false;}
+                    if part==0 {SourceWork::emit(&mut pending,source,&fields,goal,meter)?;}else if let Some(ArgumentSource::Sources(sources))=value {for source in sources {SourceWork::emit(&mut pending,source,&fields,goal,meter)?;}}else{results[goal].complete=false;}
                     continue;
                 },
                 SourceWork::Read {value,goal}=>(value,goal),
@@ -671,12 +678,12 @@ impl<'a> Trace<'a> {
                                     },
                                     Rvalue::Pack {value,..}=>{if item.fields.pop().is_some() {SourceWork::read(&mut pending,item.context,item.block,index,*value,&item.fields,goal,meter)?;} else {results[goal].complete=false;}},
                                     Rvalue::Closure {..} if item.fields.is_empty()=>SourceWork::emit(&mut pending,ValueSource::Closure {context:item.context,block:item.block,statement:index},&[],goal,meter)?,
-                                    Rvalue::Admit {values,..}=>{
+                                    Rvalue::Admit {values,spot}=>{
                                         if let Some(part)=item.fields.pop() {
-                                            let operand=*values.get(part).ok_or_else(invalid)?;
+                                            if part>1 {return Err(invalid());}let operand=values[1];
                                             meter.nodes(2)?;meter.edges(1)?;let callee=results.len();results.push(SourceResult {values:Vec::new(),complete:true,done:false});
                                             SourceWork::reserve(0,meter)?;
-                                            pending.push(SourceWork::FinishAdmission {goal,callee,value:OperandUse {context:item.context,block:item.block,before:index,operand,fields:core::mem::take(&mut item.fields)},part});
+                                            pending.push(SourceWork::FinishAdmission {goal,callee,value:OperandUse {context:item.context,block:item.block,before:index,operand,fields:core::mem::take(&mut item.fields)},part,spot:*spot});
                                             SourceWork::reserve(0,meter)?;pending.push(SourceWork::Done {goal:callee});
                                             SourceWork::read(&mut pending,item.context,item.block,index,values[0],&[],callee,meter)?;
                                         } else {results[goal].complete=false;}
@@ -1370,13 +1377,20 @@ mod tests {
         let (Value::Function(plain_closure),Value::Function(guarded_closure),Value::Function(_))=(plain,guarded,argument) else {panic!("three genuine function arguments")};
         assert!(program.receiver_contexts[plain_closure.body].as_ref().is_none_or(|context|context.input_contract.is_none()));
         assert!(program.receiver_contexts[guarded_closure.body].as_ref().is_some_and(|context|context.input_contract.is_some()),"guarded body={} binding={:?} filled={} captures={:?} guards={:?} adapters={:?}",guarded_closure.body,program.bodies[guarded_closure.body].binding,guarded_closure.filled.len(),guarded_closure.captures.iter().map(|value|if let Value::Function(closure)=value {Some((closure.body,program.bodies[closure.body].binding.as_ref().map(|binding|(binding.callee_capture,binding.open.len())),program.receiver_contexts[closure.body].as_ref().and_then(|context|context.input_contract)))}else{None}).collect::<Vec<_>>(),guarded_closure.guards.iter().map(|guard|(guard.entry,guard.spot)).collect::<Vec<_>>(),program.receiver_adapters.iter().map(|adapter|(adapter.body,program.receiver_contexts[adapter.body].as_ref().and_then(|context|context.input_contract))).collect::<Vec<_>>());
-        let (block,statement,tuple)=program.bodies[body].blocks.iter().enumerate().find_map(|(block,current)|current.statements.iter().enumerate().find_map(|(statement,operation)|if let crate::mir::Statement::Assign(tuple,crate::mir::Rvalue::Admit {..})=operation {Some((block,statement,*tuple))}else{None})).unwrap();
+        let (block,statement,tuple,admit_spot)=program.bodies[body].blocks.iter().enumerate().find_map(|(block,current)|current.statements.iter().enumerate().find_map(|(statement,operation)|if let crate::mir::Statement::Assign(tuple,crate::mir::Rvalue::Admit {spot,..})=operation {Some((block,statement,*tuple,*spot))}else{None})).unwrap();
+        let entry=program.receiver_contexts[guarded_closure.body].as_ref().unwrap().input_contract.unwrap();let position=admit_spot+guarded_closure.filled.len();let Value::Function(argument_closure)=argument else {unreachable!()};
         for (fields,part) in [(vec![0],0),(vec![1],1)] {
             let (sources,complete)=trace.sources(program,&references,OperandUse {context,block,before:statement+1,operand:crate::mir::Operand::Local(tuple),fields},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-            if guarded_supported {assert!(complete,"qualified guarded Admit must preserve complete original callee/argument transformations");continue;}
-            assert!(!complete,"non-neutral alternative remains an authentic guard obligation");
-            if part==0 {assert!(!sources.is_empty());assert!(sources.iter().all(|source|matches!(source,ValueSource::Value(value) if core::ptr::eq(*value,plain))),"a neutral proof cannot reintroduce the guarded candidate");}
-            else {assert!(sources.is_empty(),"one neutral candidate cannot prove unchanged argument identity for every alternative");}
+            assert!(complete,"qualified guarded Admit must preserve complete original callee/argument transformations");
+            if part==0 {
+                assert!(sources.iter().any(|source|matches!(source,ValueSource::Value(value) if core::ptr::eq(*value,plain))));let changed=sources.iter().find_map(|source|if let ValueSource::View(index)=source {let view=&trace.views[*index];(view.source==ValueSource::Value(guarded)).then_some(view)}else{None}).expect("selected private callee");let remaining=guarded_closure.guards.iter().filter(|guard|guard.entry!=entry||guard.spot!=position).collect::<Vec<_>>();assert_eq!(changed.guards.len(),remaining.len());assert_eq!(changed.supplied,guarded_closure.filled.len());
+                for (guard,original) in changed.guards.iter().zip(remaining) {assert!(matches!(guard.root,GuardRoot::Retained(value) if core::ptr::eq(value,original)));assert!(guard.path.is_empty());assert_eq!(guard.spot,original.spot);}
+            } else {
+                assert!(sources.iter().any(|source|matches!(source,ValueSource::Value(value) if core::ptr::eq(*value,argument))));let changed=sources.iter().find_map(|source|if let ValueSource::View(index)=source {let view=&trace.views[*index];(view.source==ValueSource::Value(argument)).then_some(view)}else{None}).expect("guarded argument alternative");let mut next=0;
+                for original in &argument_closure.guards {let guard=&changed.guards[next];assert!(matches!(guard.root,GuardRoot::Retained(value) if core::ptr::eq(value,original)));assert!(guard.path.is_empty());assert_eq!(guard.spot,original.spot);next+=1;}
+                for original in guarded_closure.guards.iter().filter(|guard|guard.entry==entry&&guard.spot==position) {let mut predicate=&original.predicate;let mut path=Vec::new();let mut spot=argument_closure.filled.len();while let ir::Predicate::Function {parameter,result}=predicate {if !matches!(&**parameter,ir::Predicate::All(parts) if parts.is_empty()) {let guard=&changed.guards[next];assert!(matches!(guard.root,GuardRoot::Retained(value) if core::ptr::eq(value,original)));let mut expected=path.clone();expected.push(false);assert_eq!(guard.path,expected);assert_eq!(guard.spot,spot);let witness=trace.guard_witnesses(guard.root,program,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(Rc::ptr_eq(&witness,&original.witnesses));next+=1;}path.push(true);spot+=1;predicate=result;}}
+                assert_eq!(changed.guards.len(),next);assert!(next>argument_closure.guards.len());
+            }
         }
         assert_eq!(machine.charged(),fuel);
     }

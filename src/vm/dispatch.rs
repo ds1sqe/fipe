@@ -170,14 +170,14 @@ pub(super) fn by_tag(
 ) -> Result<Option<Selection>, Reason> {
     select_for(tables, prelude, member, None, Some(value), work)
 }
-fn open_for(
-    value: &Value,
+fn open_for<'a>(
+    value: &'a Value,
     receiver: &ir::Type,
     field: bool,
     tables: &ir::Tables,
     prelude: &Prelude,
     work: &Work,
-) -> Result<Option<(Value, bool)>, Reason> {
+) -> Result<Option<(&'a Value, bool)>, Reason> {
     let mut value = value;
     while let Value::Packed(packed) = value {
         let target = resource::packed_type(packed, true, tables, work)?;
@@ -187,7 +187,7 @@ fn open_for(
                 value, receiver, field, tables, prelude, work,
             )?
         {
-            return Ok(Some((value.clone(), true)));
+            return Ok(Some((value, true)));
         }
         if !super::fits::source_receiver(
             packed.value(),
@@ -205,13 +205,13 @@ fn open_for(
             value = packed.value();
         } else {
             return if resource::equal_current(receiver, &source.0[0], work)? {
-                Ok(Some((packed.value().clone(), false)))
+                Ok(Some((packed.value(), false)))
             } else {
                 Ok(None)
             };
         }
     }
-    Ok(Some((value.clone(), false)))
+    Ok(Some((value, false)))
 }
 /// Preflight both metadata roots of each actual layer before any priority return.
 fn preflight(
@@ -238,6 +238,19 @@ pub(super) fn unpack(
     tables: &ir::Tables,
     work: &Work,
 ) -> Result<bool, Reason> {
+    let mut replacements=Vec::new();
+    let admitted=unpack_borrowed((args.len(),|index|&args[index]),spot,row,bindings,comparison,tables,work,|index,value|{replacements.push((index,value.clone()));Ok(())})?;
+    if admitted {for (index,value) in replacements {args[index]=value;}}
+    Ok(admitted)
+}
+
+/// Report original receiver openings without copying or changing the operands.
+/// The caller discards replacements when a paired comparison returns false.
+pub(super) fn unpack_borrowed<'a>(
+    args:(usize,impl Fn(usize)->&'a Value),
+    spot:usize,row:&ir::DispatchRow,bindings:&[(usize,ir::Type)],comparison:(bool,bool),tables:&ir::Tables,work:&Work,
+    mut replace:impl FnMut(usize,&'a Value)->Result<(),Reason>,
+)->Result<bool,Reason> {
     let (eq, cmp) = comparison;
     let ordinary = work.independent();
     let work = if tables.has_resources {
@@ -252,12 +265,9 @@ pub(super) fn unpack(
         work
     )?]);
     let prelude = Prelude::new(tables);
-    for value in args.iter() {
-        preflight(value, tables, work)?;
-    }
-    let Some(value) = args.get(spot) else {
-        return Ok(true);
-    };
+    for index in 0..args.0 {preflight(args.1(index),tables,work)?;}
+    if spot>=args.0 {return Ok(true);}
+    let value=args.1(spot);
     let Some((opened, retained)) = open_for(
         value,
         &receiver.0[0],
@@ -271,39 +281,36 @@ pub(super) fn unpack(
             "packed receiver does not fit its selected row".into(),
         ));
     };
-    let mut replacements = alloc::vec![(spot, opened)];
+    replace(spot,opened)?;
     if (eq || cmp)
         && !comparison_operands(
-            args,
+            args.0,&args.1,
             spot,
             &receiver.0[0],
             (eq, cmp, retained),
             (tables, &prelude, work),
-            &mut replacements,
+            &mut replace,
         )?
     {
         return Ok(false);
     }
-    for (index, value) in replacements {
-        args[index] = value;
-    }
     Ok(true)
 }
-fn comparison_operands(
-    args: &[Value],
+fn comparison_operands<'a>(
+    count:usize,get:&impl Fn(usize)->&'a Value,
     spot: usize,
     receiver: &ir::Type,
     comparison: (bool, bool, bool),
     context: (&ir::Tables, &Prelude, &Work),
-    replacements: &mut Vec<(usize, Value)>,
+    replace:&mut impl FnMut(usize,&'a Value)->Result<(),Reason>,
 ) -> Result<bool, Reason> {
     let (eq, _cmp, retained) = comparison;
     let (tables, prelude, work) = context;
-    let value = &args[spot];
+    let value = get(spot);
     // An unopened opaque wrapper does not expose the source layout. Its
     // paired operand must still fit the same retained boundary and indices.
     if retained {
-        for (index, other) in args.iter().enumerate() {
+        for index in 0..count {let other=get(index);
             if index == spot {
                 continue;
             }
@@ -316,7 +323,7 @@ fn comparison_operands(
                             .into(),
                     ));
                 };
-                replacements.push((index, opened));
+                replace(index,opened)?;
             } else if !super::fits::retained_receiver(
                 other, receiver, false, tables, prelude, work,
             )? {
@@ -326,8 +333,8 @@ fn comparison_operands(
             }
         }
     } else {
-        comparison_sources(args, spot, tables, prelude, work)?;
-        for (index, other) in args.iter().enumerate() {
+        comparison_sources(count,get,spot,tables,prelude,work)?;
+        for index in 0..count {let other=get(index);
             if index == spot {
                 continue;
             }
@@ -362,7 +369,7 @@ fn comparison_operands(
                         Err(Reason::Message("different structural sources have no intrinsic ordering".into()))
                     };
                 };
-                replacements.push((index, opened));
+                replace(index,opened)?;
             } else if !super::fits::source_receiver(
                 other, receiver, tables, prelude, work,
             )? {
@@ -378,15 +385,15 @@ fn comparison_operands(
     }
     Ok(true)
 }
-fn comparison_sources(
-    args: &[Value],
+fn comparison_sources<'a>(
+    count:usize,get:&impl Fn(usize)->&'a Value,
     spot: usize,
     tables: &ir::Tables,
     prelude: &Prelude,
     work: &Work,
 ) -> Result<(), Reason> {
     // Check each other source before an intrinsic mismatch can return false.
-    for (index, other) in args.iter().enumerate() {
+    for index in 0..count {let other=get(index);
         if index == spot {
             continue;
         }
