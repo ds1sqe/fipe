@@ -3186,7 +3186,7 @@ pub(super) mod tests {
         crate::mir::Program {
             host_contracts: None,
             tables: Rc::new(core::cell::RefCell::new(tables)),
-            bodies: Vec::new(),
+            bodies: vec![crate::mir::Body {node:0,arity:0,captures:0,binding:None,hidden:vec![0],locals:Vec::new(),blocks:Vec::new()}],
             receiver_adapters: Vec::new(),
             receiver_contexts: Vec::new(),
             constants: Vec::new(),
