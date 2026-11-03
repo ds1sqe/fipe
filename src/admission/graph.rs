@@ -1357,6 +1357,14 @@ impl<'a> Trace<'a> {
                     &self.prelude, Rc::clone(meter))?;
                 if !ready {return Ok(None);}
             }
+            ValueSource::MappedOutput(index) => {
+                let prior = self.mapped_outputs.get(index).ok_or_else(invalid)?;
+                let previous = self.calls.get(prior.call).ok_or_else(invalid)?;
+                if prior.layout != layout
+                    || !crate::vm::admission::types_equal(previous.shape.result(), input, meter)? {
+                    return Err(invalid());
+                }
+            }
             _ => return Ok(None),
         }
         let (record, length) = match layout {
@@ -3203,7 +3211,50 @@ impl<'a> Trace<'a> {
                         }
                     }
                 }
-                ValueSource::MappedOutput(_) => ready = false,
+                ValueSource::MappedOutput(index) => {
+                    let prior = self.mapped_outputs.get(index).ok_or_else(invalid)?;
+                    let previous = self.calls.get(prior.call).ok_or_else(invalid)?;
+                    if !crate::vm::admission::types_equal(previous.shape.result(),
+                        shape.parameters().get(1).ok_or_else(invalid)?, meter)? {return Err(invalid());}
+                    ready &= previous.complete;
+                    let layout = prior.layout;
+                    let count = match layout {
+                        MapLayout::Sequence(count) if sequence => count,
+                        MapLayout::Record {constructor: 0, ..} if payload => 1,
+                        _ => {ready = false; continue;}
+                    };
+                    meter.nodes(1)?;
+                    meter.edges(prior.elements.len())?;
+                    meter.work(u64::try_from(prior.elements.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?)?;
+                    let positions = prior.elements.iter().map(|element| element.index).collect::<Vec<_>>();
+                    let output = if callback == NativeCallback::Map {
+                        let output = self.create_mapped_output(call, original, layout, &invocation, program, meter)?;
+                        if let Some(output) = output {meter.edges(1)?; mapped.push(output);}
+                        else {ready = false;}
+                        output
+                    } else {None};
+                    if count == 0 {continue;}
+                    if primitive {
+                        meter.edges(1)?;
+                        inputs.push((output.map(|output| (output, None)), None));
+                    } else {
+                        if positions.is_empty() {ready = false;}
+                        for position in positions {
+                            let field = position.unwrap_or(0);
+                            meter.nodes(1)?;
+                            meter.edges(1)?;
+                            let projected = self.source_work(program, references, SourceWork::Emit {
+                                source: original, fields: alloc::vec![field], goal: 0,
+                            }, meter)?;
+                            ready &= projected.complete;
+                            if projected.values.is_empty() {ready = false; continue;}
+                            meter.edges(1)?;
+                            inputs.push((output.map(|output| (output, position)),
+                                Some(ArgumentSource::Sources(projected.values))));
+                        }
+                    }
+                }
                 _ => (),
             }
         }
@@ -5945,18 +5996,24 @@ mod tests {
 
     #[test]
     fn active_map_output_retains_the_actual_mapper_returned_callback() {
-        active_map_output(false);
+        active_map_output(false, false);
     }
     #[test]
     fn active_map_keeps_distinct_nonprimitive_elements_and_callback_captures() {
-        active_map_output(true);
+        active_map_output(true, false);
     }
-    fn active_map_output(distinct: bool) {
+    #[test]
+    fn active_map_chain_preserves_each_prior_element_and_latest_container_owner() {
+        active_map_output(true, true);
+    }
+    fn active_map_output(distinct: bool, chain: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer\npub other: Integer -> Integer").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let text = if distinct {
+        let text = if chain {
+            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\nmapper: (() -> Integer) -> (() -> Integer) = callback => (_ => callback ())\nintermediate: [() -> Integer; 2] = [left, right] | map mapper\nmapper2: (() -> Integer) -> (() -> Integer) = callback => (_ => callback ())\nmapped: [() -> Integer; 2] = intermediate | map mapper2\n(mapped, (mapped | { [a, b] => (a (), b ()), _ => (0, 0) }))"
+        } else if distinct {
             "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\nmapper: (() -> Integer) -> (() -> Integer) = callback => (_ => callback ())\nmapped: [() -> Integer; 2] = [left, right] | map mapper\n(mapped, (mapped | { [a, b] => (a (), b ()), _ => (0, 0) }))"
         } else {
             "use host\nmapper: Integer -> (() -> Integer) = value => (_ => host.echo value)\nmapped: [() -> Integer; 1] = [7] | map mapper\n(mapped, (mapped | { [callback] => callback (), _ => 0 }))"
@@ -5967,7 +6024,7 @@ mod tests {
         let code = report.executable().unwrap();
         let definition = |name: &str| code.0.program.tables.borrow().definitions.iter()
             .position(|definition| definition.label == name).unwrap();
-        let mapper = definition("mapper");
+        let mapper = definition(if chain {"mapper2"} else {"mapper"});
         let mapped = definition("mapped");
         let mut control = Machine::new(None);
         let outcome = control.run(&code.0.program);
@@ -6002,7 +6059,10 @@ mod tests {
             assert!(value.filled.is_empty());
             if distinct {
                 let target = original.definitions[definition(if index == 0 {"left"} else {"right"})].unwrap();
-                assert!(matches!(value.captures.as_slice(), [Value::Function(captured)] if captured.body == target));
+                let [Value::Function(captured)] = value.captures.as_slice() else {panic!("original input capture");};
+                if chain {
+                    assert!(matches!(captured.captures.as_slice(), [Value::Function(leaf)] if leaf.body == target));
+                } else {assert_eq!(captured.body, target);}
                 if index == 1 {assert!(!Rc::ptr_eq(value, callback));}
             } else {assert!(matches!(value.captures.as_slice(), [Value::Int(7)]));}
         }
@@ -6025,7 +6085,7 @@ mod tests {
             &code.0.catalog, Rc::clone(&meter)).unwrap();
         let roots = InputRoots {callables: Vec::new()};
         let mut trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
-        let native = trace.calls.iter().position(|call| matches!(
+        let native = trace.calls.iter().rposition(|call| matches!(
             program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
                 if program.tables.borrow().declarations[index].label == "map")).unwrap();
@@ -6037,6 +6097,14 @@ mod tests {
             let output = trace.calls[native].results.iter().find_map(|result|
                 if let CallResult::MappedOutput(index) = result {Some(*index)} else {None}).unwrap();
             assert!(matches!(trace.mapped_outputs[output].layout, MapLayout::Sequence(2)));
+            assert!(trace.preflight_source(ValueSource::MappedOutput(output), program, &references, &meter).unwrap(),
+                "the actual mapped node preflights original input and returned callback sources");
+            if chain {
+                let ValueSource::MappedOutput(prior) = trace.mapped_outputs[output].source else {
+                    panic!("the second Map retains its prior container/result source");
+                };
+                assert_ne!(trace.mapped_outputs[prior].call, trace.mapped_outputs[output].call);
+            }
             assert_eq!(trace.mapped_outputs[output].elements.iter().map(|element| element.index)
                 .collect::<Vec<_>>(), [Some(0), Some(1)]);
             for field in 0..2 {
@@ -6059,8 +6127,26 @@ mod tests {
                     assert!(ready && !captures.is_empty());
                     for capture in captures {
                         let view = trace.view_state(capture, program, prepared.shapes(), &meter).unwrap().unwrap();
-                        assert_eq!(trace.view_body(&view, program).unwrap(), expected,
-                            "element projection preserves its own original callback capture");
+                        if chain {
+                            let ValueSource::Closure {context, block, statement} = view.source else {
+                                panic!("original prior mapper result source");
+                            };
+                            let creator = trace.contexts[context].body;
+                            let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {captures, ..}) =
+                                &program.bodies[creator].blocks[block].statements[statement] else {unreachable!()};
+                            let (leaves, ready) = trace.sources(program, &references, OperandUse {
+                                context, block, before: statement, operand: captures[0], fields: Vec::new(),
+                            }, &meter).unwrap();
+                            assert!(ready && !leaves.is_empty());
+                            for leaf in leaves {
+                                let view = trace.view_state(leaf, program, prepared.shapes(), &meter).unwrap().unwrap();
+                                assert_eq!(trace.view_body(&view, program).unwrap(), expected,
+                                    "each mapped chain projection retains its own original callback");
+                            }
+                        } else {
+                            assert_eq!(trace.view_body(&view, program).unwrap(), expected,
+                                "element projection preserves its own original callback capture");
+                        }
                     }
                 }
             }
