@@ -6159,6 +6159,77 @@ mod tests {
     }
 
     #[test]
+    fn active_map_repeat_shares_proof_authority_without_sharing_runtime_closures() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let code = Executable::check_source(
+            "use host\ntype Input { items: [Maybe<Integer>; 2] }\nmapper: Maybe<Integer> -> (() -> Integer) = value => (_ => { value | { Just n => host.echo n, Nothing => host.echo 7 } })\ninput = Input\nmapped: [() -> Integer; 2] = input.items | map mapper\n(mapped, (mapped | { [a, b] => (a (), b ()), _ => (0, 0) }))",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let mut control = Machine::new(None);
+        let mut outcome = control.run(&code.0.program);
+        for _ in 0..2 {
+            let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+                panic!("each actual repeated callback executes: {outcome:?}");
+            };
+            assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "echo");
+            assert_eq!(arguments, [Value::Int(7)]);
+            outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(7))));
+        }
+        let Outcome::Done(Ok(Value::Tuple(values))) = outcome else {panic!("original repeated completion");};
+        assert!(matches!(&values[1], Value::Tuple(values) if values.as_slice() == [Value::Int(7), Value::Int(7)]));
+        let Value::Seq(values) = &values[0] else {panic!("actual mapped sequence");};
+        let [Value::Function(left), Value::Function(right)] = values.as_slice() else {panic!("two actual mapped callbacks");};
+        assert_eq!(left.body, right.body);
+        assert!(!Rc::ptr_eq(left, right), "two invocations construct distinct original runtime closures");
+        for callback in [left, right] {
+            assert!(matches!(callback.captures.as_slice(), [Value::Record(value)] if value.constructor == 1 && value.fields.is_empty()));
+        }
+        let original = control.program().unwrap();
+        assert!(original.bodies.iter().flat_map(|body| &body.blocks)
+            .flat_map(|block| &block.statements).any(|statement| matches!(statement,
+                crate::mir::Statement::Assign(_, crate::mir::Rvalue::Repeat {length: crate::mir::Length::Fixed(2), ..}))),
+            "the original input is an actual emitted positive Repeat");
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        assert_eq!(program.bodies[left.body].node, original.bodies[left.body].node);
+        let references = crate::vm::admission::program_generation_references(program,
+            prepared.shapes(), &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(
+            &prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let native = trace.calls.iter().position(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == "map")).unwrap();
+        assert!(trace.calls[native].complete);
+        let output = trace.calls[native].results.iter().find_map(|result|
+            if let CallResult::MappedOutput(index) = result {Some(*index)} else {None}).unwrap();
+        assert!(matches!(trace.mapped_outputs[output].layout, MapLayout::Sequence(2)));
+        assert_eq!(trace.mapped_outputs[output].elements.len(), 1);
+        assert_eq!(trace.mapped_outputs[output].elements[0].index, None);
+        for field in 0..2 {
+            let sources = trace.source_work(program, &references, SourceWork::Emit {
+                source: ValueSource::MappedOutput(output), fields: alloc::vec![field], goal: 0,
+            }, &meter).unwrap();
+            assert!(sources.complete && !sources.values.is_empty());
+            for source in sources.values {
+                let view = trace.view_state(source, program, prepared.shapes(), &meter).unwrap().unwrap();
+                assert_eq!(trace.view_body(&view, program).unwrap(), left.body);
+            }
+        }
+        let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+        let (sources, ready) = trace.return_fields(program, &references, main, &[0], &meter).unwrap();
+        assert!(ready && !sources.is_empty());
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
     fn inactive_map_preserves_error_callback_output_and_downstream_authority() {
         inactive_native_callback_output(false, false);
     }
