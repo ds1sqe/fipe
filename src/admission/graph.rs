@@ -9380,7 +9380,7 @@ mod tests {
     fn partial_views_preserve_consumed_scalar_witnesses() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub kind: a -> Integer").unwrap();
-        let source = "hold: a -> (() -> Integer) -> Integer = value callback => { _ = host.kind value\ncallback () }\napply_one = fn value => fn value\nwrapper = _ => { left = apply_one hold 7\nright = apply_one hold \"s\"\n(left (_ => 7)) + (right (_ => 7)) }\n";
+        let source = "hold: a -> (() -> Integer) -> Integer = value callback => { _ = host.kind value\ncallback () }\napply_one: (a -> (() -> Integer) -> Integer) -> a -> (() -> Integer) -> Integer = fn value => fn value\nwrapper = _ => { left = apply_one hold 7\nright = apply_one hold \"s\"\n(left (_ => 7)) + (right (_ => 7)) }\n";
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"), declarations.clone());
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();
@@ -9484,6 +9484,18 @@ mod tests {
                     if **parameter == ir::Type::Unit && matches!(**result, ir::Type::Meaning {index, ..} if index == prelude.integer.unwrap())));
             }
         }
+        let mut observed = [false; 2];
+        for call in &trace.calls {
+            if !matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(index), ..}
+                    if program.tables.borrow().declarations[*index].label == "kind") {continue;}
+            match call.shape.parameters() {
+                [ir::Type::Meaning {index, arguments}] if arguments.is_empty() && *index == prelude.integer.unwrap() => observed[0] = true,
+                [ir::Type::Meaning {index, arguments}] if arguments.is_empty() && *index == prelude.string.unwrap() => observed[1] = true,
+                other => panic!("consumed witness must project actual body Host input: {other:?}"),
+            }
+        }
+        assert_eq!(observed, [true, true]);
         assert_eq!(projected, [true, true]);
         check_graph_quotas(&roots, program, &shapes, &references, &machine, meter.charges(), trace.calls.len());
         assert_eq!(machine.charged(), fuel);
