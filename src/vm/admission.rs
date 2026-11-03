@@ -5284,7 +5284,7 @@ mod generation_reference_tests {
             super::super::resource::children(ty, &mut pending, &setup).unwrap();
         }
         assert!(observed, "actual old main result contains the unresolved witness");
-        let fixed = checked(&mut source, "type Token: Default {}\nimpl Token: Default { default = Self {} }\nfixed: [Token; 0] = empty\nliteral: Token = Token {}");
+        let fixed = checked(&mut source, "type Token: Default {}\nimpl Token: Default { default = Self {} }\ntype Holder: Default { item: Token }\nfixed: [Token; 0] = empty\nliteral: Token = Token {}\nHolder.default");
         let target = &fixed.executable().unwrap().0.catalog;
         let token = target.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Token").unwrap();
         assert!(code.0.catalog.generations.get(Space::Meaning, token).is_none());
@@ -5349,6 +5349,8 @@ mod generation_reference_tests {
             let actual = project_context(&body.locals[0].ty, body, shape, &[],
                 &program.tables.borrow(), &super::super::resource::Work::bounded(Rc::clone(&proof))).unwrap();
             let Type::Array {element, ..} = &actual.0[0] else {panic!("actual weak-result array");};
+            assert!(matches!(&**element, Type::Meaning {index, arguments} if *index == token && arguments.is_empty()),
+                "actual projected element must be the new target Meaning: {element:?}");
             assert!(classify_default_leaf(program, prepared.shapes(), (kept_body, 0), element,
                 prepared.prelude(), Rc::clone(&proof), Some(prepared)).unwrap().is_none(),
                 "the actual newly selected written route remains nonintrinsic");
@@ -5366,12 +5368,38 @@ mod generation_reference_tests {
         assert!(Rc::ptr_eq(&prepared.owners()[kept_body], &code.0.catalog));
         program_generation_references(prepared.program(), prepared.shapes(), &[kept_body],
             ReferenceOrigins::Bodies(prepared.owners()), target, Rc::clone(&setup)).unwrap();
+        {
+            let mut control = crate::vm::Machine::new(None);
+            let ready = prepare_program(&control, code, &[], None, true, Rc::clone(&setup)).unwrap()
+                .finish(&[], Rc::clone(&setup)).unwrap();
+            let (_old, control_owners, _lease) = ready.install(&mut control);
+            assert!(matches!(run_installed(&mut control), Outcome::Done(Ok(crate::value::Value::Seq(values))) if values.is_empty()));
+            let plan = prepare_program(&control, fixed.executable().unwrap(), &control_owners,
+                Some(&code.0.catalog), false, Rc::clone(&setup)).unwrap();
+            let mut natives = Vec::new();
+            for body in &plan.program().bodies {
+                for block in &body.blocks {
+                    for statement in &block.statements {
+                        if let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Native {op, ..}) = statement {
+                            if !natives.contains(op) {natives.push(*op);}
+                        }
+                    }
+                    if let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(op), ..} = &block.terminator {
+                        if !natives.contains(op) {natives.push(*op);}
+                    }
+                }
+            }
+            let (_program, _owners, _lease) = plan.finish(&natives, Rc::clone(&setup)).unwrap().install(&mut control);
+            assert!(matches!(run_installed(&mut control), Outcome::Done(Ok(crate::value::Value::Record(holder)))
+                if matches!(holder.fields.as_slice(), [crate::value::Value::Record(value)] if value.meaning == token && value.fields.is_empty())),
+                "the actual demanded written default is used by the composite default");
+        }
         let selected = selected_from(&prepared);
         let (member, row) = selected;
         assert!(code.0.catalog.generations.row(member, row).is_none());
         let first_row = target.generations.row(member, row).expect("new target owns its selected row");
         source.withdraw(fixed.accepted().unwrap()).unwrap().unwrap();
-        let replacement = checked(&mut source, "type Replacement: Default {}\nimpl Replacement: Default { default = Self {} }\nfixed: [Replacement; 0] = empty\nliteral: Replacement = Replacement {}");
+        let replacement = checked(&mut source, "type Replacement: Default {}\nimpl Replacement: Default { default = Self {} }\ntype Holder: Default { item: Replacement }\nfixed: [Replacement; 0] = empty\nliteral: Replacement = Replacement {}\nHolder.default");
         let current = &replacement.executable().unwrap().0.catalog;
         let replacement_type = current.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Replacement").unwrap();
         assert_eq!(replacement_type, token, "actual withdrawn Meaning index is reused");
