@@ -1290,6 +1290,7 @@ pub(crate) fn supplied_context(program:&crate::mir::Program,shapes:&[Option<Rc<c
         let invalid=||Reason::Host("invalid supplied callable context".into());let body=program.bodies.get(body_index).ok_or_else(invalid)?;let shape=shapes.get(body_index).and_then(Option::as_ref).ok_or_else(invalid)?;
         if shape.source_node!=body.node||filled>body.arity||meanings.len()!=work.sum(body.hidden.len(),shape.parameters.len())? {return Err(invalid());}
         let tables=program.tables.borrow();work.allocation(1,meanings.len(),meanings.len())?;let mut copied=Forest::default();for ty in meanings {let mut ty=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;copied.0.append(&mut ty.0);}
+        if shape.parameters.is_empty() {return Ok(copied);}
         if let Some(explicit)=invocation.instantiation.as_ref().filter(|explicit|shape.owner==Some(explicit.target)) {apply_instantiation(body,shape,&mut copied,explicit,&tables,&work)?;}
         // The incoming graph projection already owns any validated own-prefix
         // specialization; further supply preserves it like checked_meanings.
