@@ -1512,6 +1512,21 @@ mod tests {
         roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
     }
 
+    #[test]
+    fn original_distinct_own_formals_preserve_one_shared_structured_image() {
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+        let source="pair = left right => (echo left, echo right)\nsame: a -> a -> (a * a) = pair\nvector_same: Vec<a> -> Vec<a> -> (Vec<a> * Vec<a>) = pair\n(same, vector_same, 7, \"s\")";
+        let (machine,values,shapes)=stored_callback_fixture(source,declarations);let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()};let string=ir::Type::Meaning {index:prelude.string.unwrap(),arguments:Vec::new()};let vector=prelude.vec.unwrap();drop(tables);
+        let (Value::Function(same),Value::Function(structured))=(&values[0],&values[1]) else {panic!("original two-formal aliases")};
+        assert_eq!(program.bodies[same.body].hidden.len(),2);assert!(matches!(same.meanings.as_slice(),[ir::Type::Parameter(a),ir::Type::Parameter(b)] if a==b));
+        assert!(matches!(structured.meanings.as_slice(),[ir::Type::Meaning {index:a,arguments:x},ir::Type::Meaning {index:b,arguments:y}] if *a==vector&&a==b&&matches!((x.as_slice(),y.as_slice()),([ir::Type::Parameter(p)],[ir::Type::Parameter(q)]) if p==q)));
+        let callable=|left:ir::Type,right:ir::Type|ir::Type::Function {parameter:Box::new(left.clone()),result:Box::new(ir::Type::Function {parameter:Box::new(right.clone()),result:Box::new(ir::Type::Tuple(vec![left,right]))})};
+        let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        for ty in [&integer,&string] {assert!(proof.compare(&callable(ty.clone(),ty.clone()),program,&shapes,same).unwrap());let vector=ir::Type::Meaning {index:vector,arguments:vec![ty.clone()]};assert!(proof.compare(&callable(vector.clone(),vector),program,&shapes,structured).unwrap());}
+        assert_eq!(proof.settle().unwrap(),crate::types::LengthState::Settled);
+        assert!(!proof.compare(&callable(integer,string),program,&shapes,same).unwrap(),"two original formals mapped to one image cannot diverge in one use");
+    }
+
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
 
     #[test]

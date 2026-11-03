@@ -2320,7 +2320,7 @@ mod prototype_conversion_tests {
     fn number(n:u64)->Type {Type::Number(n.into())}
     fn tables()->ir::Tables {
         let mut tables=ir::Tables::default();
-        tables.meanings.push(ir::Meaning {resource:false,parameter_kinds:vec![true,false],label:"same display text".into(),namespace:0,parameters:vec![0,1],constructors:Vec::new()});
+        for _ in 0..2 {tables.meanings.push(ir::Meaning {resource:false,parameter_kinds:vec![true,false],label:"same display text".into(),namespace:0,parameters:vec![0,1],constructors:Vec::new()});}
         tables.session_meanings.extend([None,None]);tables
     }
     fn root(length:Type)->Type {
@@ -2342,6 +2342,9 @@ mod prototype_conversion_tests {
             let Type::Array {length,..}=&mut **result else {unreachable!()};**length=number(2);
             let actual=Forest(vec![actual]);let right=proof.convert(&actual.0[0],PrototypeNamespace::Image(1),false,&tables)?;
             assert!(proof.equation(&left.0[0],&right.0[0])?);assert_eq!(proof.settle()?,LengthState::Settled);
+            let mut charge=|nodes,edges,work|meter.reserve(Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+            let solved=proof.subst.apply_using(&left.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|proof.limit())?;
+            let projected=proof.projected(&solved.0[0])?;assert!(types_equal(&projected.0[0],&actual.0[0],&meter)?);
             let var=proof.variables.iter().find(|(scope,formal,id,_,_)|(*scope,*formal,*id)==(0,false,0)).unwrap().4;
             let mut charge=|nodes,edges,work|meter.reserve(Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
             let solved=proof.subst.apply_using(&S::Var(var),&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|proof.limit())?;
@@ -2376,5 +2379,26 @@ mod prototype_conversion_tests {
         assert!(!proof.equation(&first.0[0],&second.0[0]).unwrap(),"distinct numeric Session atoms cannot cancel");
         assert!(matches!(proof.convert(&Type::Session(0),PrototypeNamespace::Image(0),false,&tables),Err(RunError::InvalidInputReference {..})),"Session roles remain consistent across equations");
         assert!(matches!(proof.convert(&Type::Unit,PrototypeNamespace::Image(0),true,&tables),Err(RunError::InvalidInputReference {..})),"numeric sums never admit nominal/type terms");
+        let left=proof.convert(&Type::Meaning {index:0,arguments:vec![Type::Unit,number(2)]},PrototypeNamespace::Image(0),false,&tables).unwrap();
+        let right=proof.convert(&Type::Meaning {index:1,arguments:vec![Type::Unit,number(2)]},PrototypeNamespace::Image(0),false,&tables).unwrap();
+        assert!(!proof.equation(&left.0[0],&right.0[0]).unwrap(),"same display label never merges distinct physical nominal identities");
+        let projected=proof.projected(&left.0[0]).unwrap();assert!(matches!(&projected.0[0],Type::Meaning {index:0,arguments} if arguments.len()==2));
     }
+    #[test]
+    fn deep_conversion_projection_and_refusal_cleanup_are_iterative() {
+        extern crate std;
+        std::thread::Builder::new().stack_size(64*1024).spawn(|| {
+            let mut root=Forest(vec![Type::Unit]);for _ in 0..20_000 {let parts=core::mem::take(&mut root.0);root.0.push(Type::Tuple(parts));}
+            let tables=tables();
+            for nodes in [300,30_000] {
+                let limits=RunLimits {nodes,..RunLimits::default()};let mut refused=Prototype::new(Rc::new(RunMeter::new(limits))).unwrap();
+                assert!(matches!(refused.convert(&root.0[0],PrototypeNamespace::Image(0),false,&tables),Err(RunError::LimitExceeded {bound:RunBound::Nodes,..})));assert_eq!(refused.meter.charges().nodes,nodes);drop(refused);
+            }
+            let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let source=proof.convert(&root.0[0],PrototypeNamespace::Image(0),false,&tables).unwrap();
+            let refused=Prototype::new(Rc::new(RunMeter::new(RunLimits {nodes:30_000,..RunLimits::default()}))).unwrap();assert!(matches!(refused.projected(&source.0[0]),Err(RunError::LimitExceeded {bound:RunBound::Nodes,..})));assert_eq!(refused.meter.charges().nodes,30_000);drop(refused);
+            let projected=proof.projected(&source.0[0]).unwrap();
+            assert!(types_equal(&root.0[0],&projected.0[0],&proof.meter).unwrap());drop(projected);drop(source);drop(root);drop(proof);
+        }).unwrap().join().unwrap();
+    }
+
 }
