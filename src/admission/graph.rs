@@ -20,6 +20,7 @@ enum CallResult {
     Body(usize),
     View(usize),
     NativeOutput(usize),
+    MappedOutput(usize),
 }
 
 pub(super) struct CallableRoot<'a> {
@@ -298,6 +299,7 @@ impl<'a> InputRoots<'a> {
             views: Vec::new(),
             guard_entries: Vec::new(),
             outputs: Vec::new(),
+            mapped_outputs: Vec::new(),
             shapes,
             machine: Some(machine),
             prepared,
@@ -320,7 +322,7 @@ impl<'a> InputRoots<'a> {
         let mut progress = true;
         while progress {
             let previous =
-                (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len(), trace.outputs.len());
+                (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len(), trace.outputs.len(), trace.mapped_facts(&meter)?);
             progress = false;
             let mut cursor = 0;
             while cursor < trace.contexts.len() {
@@ -601,7 +603,7 @@ impl<'a> InputRoots<'a> {
             }
             progress |= trace.enter_guard_targets(&meter)?;
             progress |= previous
-                != (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len(), trace.outputs.len());
+                != (trace.contexts.len(), trace.calls.len(), trace.views.len(), trace.guard_entries.len(), trace.outputs.len(), trace.mapped_facts(&meter)?);
         }
         Ok(trace)
     }
@@ -646,6 +648,7 @@ enum ValueSource<'a> {
     },
     View(usize),
     NativeOutput(usize),
+    MappedOutput(usize),
     Dispatch {
         context: usize,
         block: usize,
@@ -664,7 +667,8 @@ impl PartialEq for ValueSource<'_> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::View(a), Self::View(b))
-            | (Self::NativeOutput(a), Self::NativeOutput(b)) => a == b,
+            | (Self::NativeOutput(a), Self::NativeOutput(b))
+            | (Self::MappedOutput(a), Self::MappedOutput(b)) => a == b,
             (
                 Self::Dispatch {
                     context: a,
@@ -802,6 +806,10 @@ enum SourceWork<'a> {
     },
     Done {
         goal: usize,
+    },
+    Readiness {
+        goal: usize,
+        prior: usize,
     },
     SwitchSources {
         sources: usize,
@@ -1166,12 +1174,31 @@ struct NativeOutput<'a> {
     source: ValueSource<'a>,
 }
 
+// A Map result owns a physical layout, not the body it calls for each item.
+#[derive(Clone, Copy, PartialEq)]
+enum MapLayout {
+    Sequence(u64),
+    Record { meaning: usize, constructor: usize },
+}
+struct MappedElement {
+    // None shares the same invocation over every position of a repeated input.
+    index: Option<usize>,
+    results: Vec<CallResult>,
+}
+struct MappedOutput<'a> {
+    call: usize,
+    source: ValueSource<'a>,
+    layout: MapLayout,
+    elements: Vec<MappedElement>,
+}
+
 pub(super) struct Trace<'a> {
     pub(super) contexts: Vec<Context<'a>>,
     pub(super) calls: Vec<Call>,
     views: Vec<CallableView<'a>>,
     guard_entries: Vec<(usize, usize)>,
     outputs: Vec<NativeOutput<'a>>,
+    mapped_outputs: Vec<MappedOutput<'a>>,
     shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
     machine: Option<&'a crate::vm::Machine>,
     prepared: Option<&'a crate::vm::admission::PreparedProgram>,
@@ -1245,6 +1272,180 @@ impl<'a> Trace<'a> {
             }
         }
         Ok(progress)
+    }
+
+    fn emit_completed(
+        &self,
+        result: CallResult,
+        fields: &[usize],
+        goal: usize,
+        pending: &mut Vec<SourceWork<'a>>,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        meter.work(1)?;
+        let target = match result {
+            CallResult::View(index) => {
+                SourceWork::emit(pending, ValueSource::View(index), fields, goal, meter)?;
+                return Ok(true);
+            }
+            CallResult::NativeOutput(index) => {
+                SourceWork::emit(pending, ValueSource::NativeOutput(index), fields, goal, meter)?;
+                return Ok(true);
+            }
+            CallResult::MappedOutput(index) => {
+                SourceWork::emit(pending, ValueSource::MappedOutput(index), fields, goal, meter)?;
+                return Ok(true);
+            }
+            CallResult::Body(target) => target,
+        };
+        let invalid = || RunError::InvalidReference {at: Locator::default()};
+        let entered = self.contexts.get(target).ok_or_else(invalid)?;
+        let mut found = false;
+        for &(body, block) in references {
+            meter.work(1)?;
+            if body != entered.body {continue;}
+            let block_value = program.bodies.get(body).and_then(|body| body.blocks.get(block))
+                .ok_or_else(invalid)?;
+            if matches!(block_value.terminator, crate::mir::Terminator::Return) {
+                found = true;
+                SourceWork::read(pending, target, block, block_value.statements.len(),
+                    crate::mir::Operand::Local(0), fields, goal, meter)?;
+            }
+        }
+        Ok(found)
+    }
+
+    fn mapped_facts(&self, meter: &Rc<RunMeter>) -> Result<usize, RunError> {
+        let mut count = self.mapped_outputs.len();
+        for output in &self.mapped_outputs {
+            meter.work(1)?;
+            count = count.checked_add(output.elements.len())
+                .ok_or_else(|| meter.refuse(RunBound::Nodes))?;
+            for element in &output.elements {
+                meter.work(1)?;
+                count = count.checked_add(element.results.len())
+                    .ok_or_else(|| meter.refuse(RunBound::Edges))?;
+            }
+        }
+        Ok(count)
+    }
+
+    fn create_mapped_output(
+        &mut self,
+        call: usize,
+        source: ValueSource<'a>,
+        layout: MapLayout,
+        invocation: &crate::vm::admission::InvocationShape,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<usize>, RunError> {
+        let invalid = || RunError::InvalidInputReference {at: Locator::default()};
+        let owner = self.calls.get(call).ok_or_else(invalid)?;
+        let input = owner.shape.parameters().get(1).ok_or_else(invalid)?;
+        match source {
+            ValueSource::Value(value) => {
+                let mut roots = InputRoots::collect(value, input, &program.tables.borrow(),
+                    &self.prelude, Rc::clone(meter))?;
+                roots.closure_parts(program, self.shapes, &self.prelude, Rc::clone(meter))?;
+            }
+            ValueSource::Aggregate {context, block, statement, ..} => {
+                let creator = self.contexts.get(context).ok_or_else(invalid)?;
+                let (_, _, ready, _) = crate::vm::admission::aggregate_schema(program, self.shapes,
+                    (creator.body, block, statement), &creator.meanings.0, input,
+                    &self.prelude, Rc::clone(meter))?;
+                if !ready {return Ok(None);}
+            }
+            _ => return Ok(None),
+        }
+        let (record, length) = match layout {
+            MapLayout::Sequence(length) => (None, length),
+            MapLayout::Record {meaning, constructor} => (Some((meaning, constructor)), 1),
+        };
+        let fields = crate::vm::admission::mapped_output_fields(input, owner.shape.result(),
+            invocation, record, length, &self.prelude, &program.tables.borrow(), Rc::clone(meter))?;
+        if fields.is_none() {return Ok(None);}
+        self.mapped_output(call, source, layout, meter).map(Some)
+    }
+
+    fn mapped_output(
+        &mut self,
+        call: usize,
+        source: ValueSource<'a>,
+        layout: MapLayout,
+        meter: &Rc<RunMeter>,
+    ) -> Result<usize, RunError> {
+        for (index, prior) in self.mapped_outputs.iter().enumerate() {
+            meter.work(1)?;
+            if prior.call == call && prior.source == source {
+                if prior.layout != layout {
+                    return Err(RunError::InvalidInputReference {at: Locator::default()});
+                }
+                return Ok(index);
+            }
+        }
+        meter.nodes(2)?;
+        meter.edges(3)?;
+        let index = self.mapped_outputs.len();
+        self.mapped_outputs.push(MappedOutput {call, source, layout, elements: Vec::new()});
+        Ok(index)
+    }
+
+    fn mapped_results(
+        &mut self,
+        output: usize,
+        index: Option<usize>,
+        results: &[CallResult],
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let output = self.mapped_outputs.get_mut(output)
+            .ok_or(RunError::InvalidReference {at: Locator::default()})?;
+        let mut selected = None;
+        for (position, prior) in output.elements.iter().enumerate() {
+            meter.work(1)?;
+            if prior.index == index {selected = Some(position); break;}
+        }
+        let selected = if let Some(selected) = selected {selected} else {
+            meter.nodes(2)?;
+            meter.edges(1)?;
+            output.elements.push(MappedElement {index, results: Vec::new()});
+            output.elements.len() - 1
+        };
+        let element = &mut output.elements[selected];
+        for result in results {
+            meter.work(1)?;
+            meter.work(u64::try_from(element.results.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            if !element.results.contains(result) {
+                meter.edges(1)?;
+                element.results.push(*result);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn mapped_snapshot(&self, meter: &Rc<RunMeter>) -> Result<Vec<MappedOutput<'a>>, RunError> {
+        meter.nodes(1)?;
+        meter.edges(self.mapped_outputs.len())?;
+        let mut outputs = Vec::new();
+        for output in &self.mapped_outputs {
+            meter.work(1)?;
+            meter.nodes(2)?;
+            meter.edges(output.elements.len())?;
+            let mut elements = Vec::new();
+            for element in &output.elements {
+                meter.nodes(2)?;
+                meter.edges(element.results.len())?;
+                meter.work(u64::try_from(element.results.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?)?;
+                elements.push(MappedElement {index: element.index, results: element.results.clone()});
+            }
+            outputs.push(MappedOutput {call: output.call, source: output.source,
+                layout: output.layout, elements});
+        }
+        Ok(outputs)
     }
 
     fn native_base(&self, source: ValueSource<'a>, meter: &Rc<RunMeter>)
@@ -2900,6 +3101,8 @@ impl<'a> Trace<'a> {
         let mut inputs = Vec::new();
         meter.nodes(1)?;
         let mut passthrough = Vec::new();
+        meter.nodes(1)?;
+        let mut mapped = Vec::new();
         for source in collections {
             let original = source;
             let source = self.native_base(source, meter)?;
@@ -2917,14 +3120,30 @@ impl<'a> Trace<'a> {
                         }
                         _ => &[],
                     };
+                    let output = if callback == NativeCallback::Map {
+                        let layout = match value {
+                            Value::Seq(items) => Some(MapLayout::Sequence(u64::try_from(items.len())
+                                .map_err(|_| meter.refuse(RunBound::Edges))?)),
+                            Value::Record(record) if record.constructor == 0 => Some(MapLayout::Record {
+                                meaning: record.meaning, constructor: record.constructor}),
+                            _ => None,
+                        };
+                        if let Some(layout) = layout {
+                            let output = self.create_mapped_output(call, original, layout, &invocation, program, meter)?;
+                            if let Some(output) = output {meter.edges(1)?; mapped.push(output);}
+                            else {ready = false;}
+                            output
+                        } else {None}
+                    } else {None};
                     if primitive {
-                        if !items.is_empty() {meter.edges(1)?; inputs.push(None);}
+                        if !items.is_empty() {meter.edges(1)?; inputs.push((output.map(|output| (output, None)), None));}
                     } else {
-                        for item in items {
+                        for (index, item) in items.iter().enumerate() {
                             meter.work(1)?;
                             meter.nodes(1)?;
                             meter.edges(2)?;
-                            inputs.push(Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(item)])));
+                            inputs.push((output.map(|output| (output, Some(index))),
+                                Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(item)]))));
                         }
                     }
                 }
@@ -2951,20 +3170,40 @@ impl<'a> Trace<'a> {
                     }
                     ready &= known;
                     if !known {continue;}
+                    let repeated = matches!(value, Rvalue::Repeat {..});
+                    let layout = match value {
+                        Rvalue::Array(parts) => Some(MapLayout::Sequence(u64::try_from(parts.len())
+                            .map_err(|_| meter.refuse(RunBound::Edges))?)),
+                        Rvalue::Repeat {length, ..} => crate::vm::admission::repeat_length(length,
+                            &owner.meanings.0, meter)?.map(MapLayout::Sequence),
+                        Rvalue::Construct {meaning, constructor, ..} | Rvalue::Wrap {meaning, constructor, ..}
+                            => Some(MapLayout::Record {meaning: *meaning, constructor: *constructor}),
+                        _ => None,
+                    };
+                    let output = if callback == NativeCallback::Map {
+                        if let Some(layout) = layout {
+                            let output = self.create_mapped_output(call, original, layout, &invocation, program, meter)?;
+                            if let Some(output) = output {meter.edges(1)?; mapped.push(output);}
+                            else {ready = false;}
+                            output
+                        } else {ready = false; None}
+                    } else {None};
                     if primitive {
-                        if !operands.is_empty() {meter.edges(1)?; inputs.push(None);}
+                        if !operands.is_empty() {meter.edges(1)?; inputs.push((output.map(|output| (output, None)), None));}
                     } else {
-                        for operand in operands {
+                        for (index, operand) in operands.iter().enumerate() {
                             meter.work(1)?;
                             meter.nodes(1)?;
                             meter.edges(1)?;
-                            inputs.push(Some(ArgumentSource::Operand(OperandUse {
-                                context: creator, block, before: statement, operand: *operand,
-                                fields: Vec::new(),
-                            })));
+                            inputs.push((output.map(|output| (output, (!repeated).then_some(index))),
+                                Some(ArgumentSource::Operand(OperandUse {
+                                    context: creator, block, before: statement, operand: *operand,
+                                    fields: Vec::new(),
+                                }))));
                         }
                     }
                 }
+                ValueSource::MappedOutput(_) => ready = false,
                 _ => (),
             }
         }
@@ -2976,18 +3215,25 @@ impl<'a> Trace<'a> {
             meter.edges(1)?;
             completed.push(CallResult::NativeOutput(output));
         }
-        for input in inputs {
+        for output in mapped {
+            meter.edges(1)?;
+            completed.push(CallResult::MappedOutput(output));
+        }
+        for (output, input) in inputs {
             meter.nodes(1)?;
             meter.edges(functions.len())?;
             meter.work(u64::try_from(functions.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
             let (entered, callback_results, complete) = self.apply_sources(program, references,
                 context, &invocation, &[input], functions.clone(), meter)?;
+            if let Some((output, index)) = output {
+                self.mapped_results(output, index, &callback_results, meter)?;
+            }
             if callback == NativeCallback::Then {
                 meter.edges(callback_results.len())?;
                 meter.work(u64::try_from(callback_results.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
                 completed.extend(callback_results);
             }
-            // Map/Filter outputs need their own layout/selection provenance.
+            // Filter's selection provenance remains distinct from callback returns.
             ready &= complete && functions_ready && !functions.is_empty();
             meter.edges(entered.len())?;
             meter.work(u64::try_from(entered.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
@@ -3127,6 +3373,35 @@ impl<'a> Trace<'a> {
                                 Rc::clone(meter),
                             )?,
                         ));
+                        if let ValueSource::MappedOutput(index) = source {
+                            let output = self.mapped_outputs.get(index).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            let owner = self.calls.get(output.call).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            if !crate::vm::admission::types_equal(owner.shape.result(), expected, meter)? {
+                                return Err(RunError::InvalidInputReference {at: Locator::default()});
+                            }
+                            complete &= owner.complete;
+                            let invocation = crate::vm::admission::native_callback_shape(program,
+                                &owner.shape, crate::vm::admission::NativeCallback::Map, Rc::clone(meter))?;
+                            let (record, length) = match output.layout {
+                                MapLayout::Sequence(length) => (None, length),
+                                MapLayout::Record {meaning, constructor} => (Some((meaning, constructor)), 1),
+                            };
+                            let fields = crate::vm::admission::mapped_output_fields(
+                                owner.shape.parameters().get(1).ok_or(RunError::InvalidReference {at: Locator::default()})?,
+                                expected, &invocation, record, length, &self.prelude,
+                                &program.tables.borrow(), Rc::clone(meter))?;
+                            let Some(fields) = fields else {complete = false; continue;};
+                            if length == 0 {continue;}
+                            if output.elements.is_empty() {complete = false;}
+                            for element in &output.elements {
+                                meter.work(1)?;
+                                meter.nodes(2)?;
+                                meter.edges(2)?;
+                                pending.push((crate::vm::admission::copy_type(&fields.0[0], Rc::clone(meter))?,
+                                    alloc::vec![element.index.unwrap_or(0)], Some(source)));
+                            }
+                            continue;
+                        }
                         let native = if let ValueSource::NativeOutput(index) = source {
                             meter.work(1)?;
                             let output = *self.outputs.get(index).ok_or(RunError::InvalidReference {at: Locator::default()})?;
@@ -3674,6 +3949,10 @@ impl<'a> Trace<'a> {
                     results[goal].done = true;
                     continue;
                 }
+                SourceWork::Readiness {goal, prior} => {
+                    results[goal].complete &= results[prior].done && results[prior].complete;
+                    continue;
+                }
                 SourceWork::Receiver {
                     mut view,
                     count,
@@ -3986,6 +4265,13 @@ impl<'a> Trace<'a> {
                             ValueSource::Value(value) => {
                                 crate::vm::admission::switch_value_key(value)
                             }
+                            ValueSource::MappedOutput(index) => {
+                                let output = self.mapped_outputs.get(index).ok_or_else(invalid)?;
+                                match output.layout {
+                                    MapLayout::Sequence(_) => None,
+                                    MapLayout::Record {constructor, ..} => Some(constructor),
+                                }
+                            }
                             ValueSource::Aggregate {
                                 context,
                                 block,
@@ -4083,6 +4369,37 @@ impl<'a> Trace<'a> {
                     });
                     SourceWork::reserve(0, meter)?;
                     pending.push(SourceWork::Done { goal: owner });
+                    if let ValueSource::MappedOutput(index) = source {
+                        let output = self.mapped_outputs.get(index).ok_or_else(invalid)?;
+                        let call = self.calls.get(output.call).ok_or_else(invalid)?;
+                        results[owner].complete &= call.complete;
+                        let invocation = crate::vm::admission::native_callback_shape(program,
+                            &call.shape, crate::vm::admission::NativeCallback::Map, Rc::clone(meter))?;
+                        let primitive = primitive_type(invocation.result(), &self.prelude);
+                        SourceWork::reserve(0, meter)?;
+                        pending.push(SourceWork::Preflight {source: output.source, goal: owner});
+                        if !matches!(output.layout, MapLayout::Sequence(0)) && output.elements.is_empty() {
+                            results[owner].complete = false;
+                        }
+                        for element in &output.elements {
+                            meter.work(1)?;
+                            meter.nodes(2)?;
+                            meter.edges(1)?;
+                            let child = results.len();
+                            results.push(SourceResult {values: Vec::new(),
+                                complete: !element.results.is_empty(), done: false});
+                            SourceWork::reserve(0, meter)?;
+                            pending.push(SourceWork::PreflightSources {sources: child, goal: owner,
+                                allow_empty: primitive});
+                            SourceWork::reserve(0, meter)?;
+                            pending.push(SourceWork::Done {goal: child});
+                            for result in &element.results {
+                                results[child].complete &= self.emit_completed(*result, &[], child,
+                                    &mut pending, program, references, meter)?;
+                            }
+                        }
+                        continue;
+                    }
                     if let ValueSource::Value(value) = source {
                         crate::vm::admission::preflight_value(
                             program,
@@ -4325,9 +4642,51 @@ impl<'a> Trace<'a> {
                 }
                 SourceWork::Emit {
                     mut source,
-                    fields,
+                    mut fields,
                     goal,
                 } => {
+                    if let ValueSource::MappedOutput(index) = source {
+                        let output = self.mapped_outputs.get(index).ok_or_else(invalid)?;
+                        results[goal].complete &= self.calls.get(output.call).ok_or_else(invalid)?.complete;
+                        if let Some(field) = fields.pop() {
+                            let valid = match output.layout {
+                                MapLayout::Sequence(length) => u64::try_from(field).is_ok_and(|field| field < length),
+                                MapLayout::Record {..} => field == 0,
+                            };
+                            if !valid {results[goal].complete = false; continue;}
+                            let mut found = false;
+                            for element in &output.elements {
+                                meter.work(1)?;
+                                if element.index.is_some_and(|index| index != field) {continue;}
+                                for result in &element.results {
+                                    found = true;
+                                    results[goal].complete &= self.emit_completed(*result, &fields,
+                                        goal, &mut pending, program, references, meter)?;
+                                }
+                            }
+                            if !found {results[goal].complete = false;}
+                            continue;
+                        }
+                        // Publishing the known layout does not certify unknown
+                        // callback returns; resolve their original result sources.
+                        meter.nodes(2)?;
+                        let ready = results.len();
+                        let empty = matches!(output.layout, MapLayout::Sequence(0));
+                        results.push(SourceResult {values: Vec::new(),
+                            complete: empty || !output.elements.is_empty(), done: false});
+                        SourceWork::reserve(0, meter)?;
+                        pending.push(SourceWork::Readiness {goal, prior: ready});
+                        SourceWork::reserve(0, meter)?;
+                        pending.push(SourceWork::Done {goal: ready});
+                        for element in &output.elements {
+                            meter.work(1)?;
+                            if element.results.is_empty() {results[ready].complete = false;}
+                            for result in &element.results {
+                                results[ready].complete &= self.emit_completed(*result, &[], ready,
+                                    &mut pending, program, references, meter)?;
+                            }
+                        }
+                    }
                     if !fields.is_empty() {
                         if let ValueSource::NativeOutput(index) = source {
                             let output = self.outputs.get(index).ok_or_else(invalid)?;
@@ -5288,60 +5647,8 @@ impl<'a> Trace<'a> {
                                     for result in &call.results {
                                         targets = true;
                                         meter.work(1)?;
-                                        let target = match *result {
-                                            CallResult::View(view) => {
-                                                SourceWork::emit(
-                                                    &mut pending,
-                                                    ValueSource::View(view),
-                                                    &item.fields,
-                                                    goal,
-                                                    meter,
-                                                )?;
-                                                continue;
-                                            }
-                                            CallResult::NativeOutput(output) => {
-                                                SourceWork::emit(&mut pending, ValueSource::NativeOutput(output),
-                                                    &item.fields, goal, meter)?;
-                                                continue;
-                                            }
-                                            CallResult::Body(target) => target,
-                                        };
-                                        let entered = self
-                                            .contexts
-                                            .get(target)
-                                            .ok_or_else(invalid)?;
-                                        for &(body_index, returned) in
-                                            references
-                                        {
-                                            meter.work(1)?;
-                                            if body_index != entered.body {
-                                                continue;
-                                            }
-                                            let returned_block = program
-                                                .bodies
-                                                .get(body_index)
-                                                .and_then(|body| {
-                                                    body.blocks.get(returned)
-                                                })
-                                                .ok_or_else(invalid)?;
-                                            if matches!(
-                                                returned_block.terminator,
-                                                Terminator::Return
-                                            ) {
-                                                SourceWork::read(
-                                                    &mut pending,
-                                                    target,
-                                                    returned,
-                                                    returned_block
-                                                        .statements
-                                                        .len(),
-                                                    Operand::Local(0),
-                                                    &item.fields,
-                                                    goal,
-                                                    meter,
-                                                )?;
-                                            }
-                                        }
+                                        results[goal].complete &= self.emit_completed(*result,
+                                            &item.fields, goal, &mut pending, program, references, meter)?;
                                     }
                                 }
                                 if !targets {
@@ -5444,6 +5751,7 @@ fn borrowed_values<'a>(
         views: Vec::new(),
         guard_entries: Vec::new(),
         outputs: Vec::new(),
+            mapped_outputs: Vec::new(),
         shapes: &[],
         machine: None,
         prepared: None,
@@ -10710,6 +11018,7 @@ mod tests {
                     .collect(),
                 guard_entries: trace.guard_entries.clone(),
                 outputs: trace.outputs.clone(),
+                mapped_outputs: trace.mapped_snapshot(&setup).unwrap(),
                 views: trace
                     .views
                     .iter()
@@ -11656,6 +11965,7 @@ mod tests {
             views: Vec::new(),
             guard_entries: Vec::new(),
             outputs: Vec::new(),
+            mapped_outputs: Vec::new(),
             shapes: &shapes,
             machine: Some(&machine),
             prepared: None,
