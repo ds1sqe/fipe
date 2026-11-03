@@ -80,37 +80,37 @@ fn predicate_references(
     tables:&ir::Tables,
     work:&super::resource::Work,
 )->Result<(),crate::value::Reason> {
-    visit_predicate_tests(predicate,tables,work,&mut |_,_|Ok(()))
+    visit_predicate_tests(predicate,tables,work,&mut |_,_,_|Ok(()))
 }
 
 fn visit_predicate_tests(
     predicate:&ir::Predicate,
     tables:&ir::Tables,
     work:&super::resource::Work,
-    visit:&mut impl FnMut(usize,&[Type])->Result<(),crate::value::Reason>,
+    visit:&mut impl FnMut(usize,&[Type],bool)->Result<(),crate::value::Reason>,
 )->Result<(),crate::value::Reason> {
     use crate::value::Reason;
     work.edges(1)?;
-    let mut pending=alloc::vec![predicate];
-    while let Some(predicate)=pending.pop() {
+    let mut pending=alloc::vec![(predicate,true)];
+    while let Some((predicate,direct))=pending.pop() {
         work.nodes(1)?;
         work.proof(1)?;
         match predicate {
             ir::Predicate::All(parts)|ir::Predicate::Any(parts)=>{
                 work.edges(parts.len())?;
                 work.proof(u64::try_from(parts.len()).map_err(|_|work.overflow())?)?;
-                pending.extend(parts);
+                pending.extend(parts.iter().map(|predicate|(predicate,direct)));
             },
             ir::Predicate::Function {parameter,result}=>{
                 work.edges(2)?;work.proof(2)?;
-                pending.push(parameter);pending.push(result);
+                pending.push((parameter,false));pending.push((result,false));
             },
-            ir::Predicate::Not(inner)=>{work.edges(1)?;pending.push(inner);},
+            ir::Predicate::Not(inner)=>{work.edges(1)?;pending.push((inner,direct));},
             ir::Predicate::Test {index,meanings}=>{
                 let test=tables.tests.get(*index).ok_or_else(||Reason::Host("invalid guard test".into()))?;
                 if test.parameters.len()!=meanings.len() {return Err(Reason::Host("invalid guard witnesses".into()));}
                 for ty in meanings {type_references(ty,tables,work)?;}
-                visit(*index,meanings)?;
+                visit(*index,meanings,direct)?;
             },
             ir::Predicate::Nonzero {..}=>(),
         }
@@ -125,7 +125,7 @@ pub(crate) fn guard_test_contexts(
     shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
     guard:&crate::value::Guard,
     meter:Rc<RunMeter>,
-    mut visit:impl FnMut(usize,Forest)->Result<(),RunBound>,
+    mut visit:impl FnMut(usize,Forest,bool)->Result<(),RunBound>,
 )->Result<(),crate::admission::RunError> {
     use crate::{admission::{Locator,RunError},value::Reason};
     let work=super::resource::Work::bounded(Rc::clone(&meter));
@@ -133,7 +133,7 @@ pub(crate) fn guard_test_contexts(
         let invalid=||Reason::Host("invalid guard test context".into());
         let tables=program.tables.borrow();
         if tables.entries.get(guard.entry).is_none() {return Err(invalid());}
-        visit_predicate_tests(&guard.predicate,&tables,&work,&mut |index,arguments| {
+        visit_predicate_tests(&guard.predicate,&tables,&work,&mut |index,arguments,direct| {
             let test=tables.tests.get(index).ok_or_else(invalid)?;
             let body_index=program.tests.get(index).and_then(|body|*body).ok_or_else(invalid)?;
             let body=program.bodies.get(body_index).ok_or_else(invalid)?;
@@ -146,7 +146,7 @@ pub(crate) fn guard_test_contexts(
                 // These are test-local binders, not the creator's witness keys.
                 work.nodes(1)?;meanings.0.push(Type::Parameter(*parameter));
             }
-            visit(body_index,meanings).map_err(|bound|{meter.refuse(bound);Reason::Budget})
+            visit(body_index,meanings,direct).map_err(|bound|{meter.refuse(bound);Reason::Budget})
         })
     })();
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidInputReference {at:Locator::default()},|bound|RunError::LimitExceeded {bound,at:Locator::default()}))
@@ -1913,7 +1913,7 @@ mod generic_guard_context_tests {
             let fuel=machine.charged();let mut found=0;
             for guard in &closure.guards {
                 let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut projected=None;
-                guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::clone(&meter),|body,meanings| {
+                guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::clone(&meter),|body,meanings,_direct| {
                     assert!(projected.is_none());projected=Some((body,meanings));Ok(())
                 }).unwrap();
                 let Some((body,meanings))=projected else {continue};found+=1;
@@ -1932,10 +1932,10 @@ mod generic_guard_context_tests {
                 assert!(matches!(actual.result(),Type::Meaning {index,..} if Some(*index)==prelude.bool));
                 assert!(matches!(actual.witnesses(),[Type::Meaning {index,..}] if *index==expected));
                 let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-                guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::new(RunMeter::new(exact)),|_,_|Ok(())).unwrap();
+                guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::new(RunMeter::new(exact)),|_,_,_|Ok(())).unwrap();
                 for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
                     let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                    assert!(matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::new(RunMeter::new(limits)),|_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+                    assert!(matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound));
                 }
             }
             assert!(found>0);assert_eq!(machine.charged(),fuel);

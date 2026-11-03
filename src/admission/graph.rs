@@ -149,9 +149,16 @@ impl<'a> InputRoots<'a> {
                 if let Some(ValueSource::Value(Value::Function(closure)))=trace.contexts[cursor].origin {
                     for guard in &closure.guards {
                         meter.work(1)?;
-                        crate::vm::admission::guard_test_contexts(program,shapes,guard,Rc::clone(&meter),|body,meanings| {
+                        crate::vm::admission::guard_test_contexts(program,shapes,guard,Rc::clone(&meter),|body,meanings,direct| {
+                            let mut arguments=Vec::new();
+                            if direct {
+                                if let Some(source)=trace.contexts[cursor].arguments.get(guard.spot).and_then(Option::as_ref) {
+                                    let source=source.copied(&meter)?;
+                                    meter.nodes(1)?;meter.edges(1)?;arguments.push(Some(source));
+                                }
+                            }
                             meter.nodes(1)?;
-                            trace.insert(body,Rc::new(meanings),None,Vec::new(),&meter)?;
+                            trace.insert(body,Rc::new(meanings),None,arguments,&meter)?;
                             Ok(())
                         })?;
                     }
@@ -200,7 +207,10 @@ impl<'a> InputRoots<'a> {
                                         meter.work(1)?;
                                         let Value::Function(inner)=root.value else {unreachable!("typed callable")};
                                         let full=core::ptr::eq(root.value,value)&&program.bodies[inner.body].arity==inner.filled.len().checked_add(args.len()).ok_or_else(||meter.refuse(super::RunBound::Edges))?;
-                                        let arguments=if full {call_sources(&trace,program,&references,cursor,(block,current.statements.len()),args,shape.parameters(),inner.filled.len(),&meter)?} else {Vec::new()};
+                                        let mut arguments=if full {call_sources(&trace,program,&references,cursor,(block,current.statements.len()),args,shape.parameters(),inner.filled.len(),&meter)?} else {Vec::new()};
+                                        meter.edges(inner.filled.len())?;meter.work(u64::try_from(inner.filled.len()).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
+                                        if arguments.len()<inner.filled.len() {arguments.resize_with(inner.filled.len(),||None);}
+                                        for (slot,value) in arguments.iter_mut().zip(&inner.filled) {meter.nodes(1)?;meter.edges(1)?;*slot=Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)]));}
                                         let origin=(!inner.captures.is_empty()||!inner.guards.is_empty()).then_some(ValueSource::Value(root.value));
                                         let target=trace.insert(inner.body,root.meanings.expect("validated closure context"),origin,arguments,&meter)?;
                                         if full {meter.edges(1)?;targets.push(target);}
@@ -260,6 +270,14 @@ struct OperandUse {
 enum ArgumentSource<'a> {
     Operand(OperandUse),
     Sources(Vec<ValueSource<'a>>),
+}
+
+impl ArgumentSource<'_> {
+    fn copied(&self,meter:&Rc<RunMeter>)->Result<Self,super::RunBound> {
+        let extent=match self {Self::Operand(value)=>value.fields.len(),Self::Sources(values)=>values.len()};
+        meter.nodes(1)?;meter.edges(extent)?;meter.work(u64::try_from(extent).map_err(|_|meter.refuse(super::RunBound::Work))?)?;
+        Ok(match self {Self::Operand(value)=>Self::Operand(value.clone()),Self::Sources(values)=>Self::Sources(values.to_vec())})
+    }
 }
 
 enum SourceWork<'a> {
@@ -1209,16 +1227,16 @@ mod tests {
         let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         for guard in &guarded.guards {
             let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut count=0;
-            crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::clone(&meter),|body,meanings| {
+            crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::clone(&meter),|body,meanings,_direct| {
                 assert!(program.tests.iter().flatten().any(|test|*test==body));
                 assert_eq!(meanings.0.len(),program.bodies[body].hidden.len()+shapes[body].as_ref().unwrap().parameters.len());
                 count+=1;Ok(())
             }).unwrap();
             assert!(count>0);let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-            crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::new(RunMeter::new(exact)),|_,_|Ok(())).unwrap();
+            crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::new(RunMeter::new(exact)),|_,_,_|Ok(())).unwrap();
             for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
                 let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                assert!(matches!(crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::new(RunMeter::new(limits)),|_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+                assert!(matches!(crate::vm::admission::guard_test_contexts(program,&shapes,guard,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
             }
         }
         let fuel=machine.charged();let trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
