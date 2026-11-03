@@ -1384,4 +1384,20 @@ mod tests {
         assert_eq!(machine.charged(),fuel);
     }
 
+    #[test]
+    fn retained_numeric_callback_preserves_original_sum_specialization() {
+        let (machine,values,shapes)=stored_callback_fixture("fixed: () -> [Integer; 2] = _ => [1, 2]\nmake: (() -> [Integer; n + 1]) -> () -> [Integer; n + 1] = callback => { saved = callback\n_ => saved () }\ncallback = make fixed\nchecked = callback ()\n(callback, checked, 7, \"s\")",crate::decl::Declarations::new());
+        assert!(matches!(&values[1],Value::Seq(values) if matches!(values.as_slice(),[Value::Int(1),Value::Int(2)])),"original VM executes the genuine numeric specialization");
+        let Value::Function(parent)=&values[0] else {panic!("original retained array callback")};assert_eq!(parent.captures.len(),1);
+        let Value::Function(child)=&parent.captures[0] else {panic!("original fixed array callback")};
+        let program=machine.program().unwrap();let required=&shapes[parent.body].as_ref().unwrap().captures.0[0];
+        let actual=crate::vm::admission::closure_callable(program,&shapes,child,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(required,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Sum(parts) if parts.iter().any(|ty|matches!(ty,ir::Type::Parameter(_)))&&parts.iter().any(|ty|matches!(ty,ir::Type::Number(n) if n.to_u64()==Some(1)))))));
+        assert!(matches!(&actual.0[0],ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(2)))));
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);
+        let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        let fuel=machine.charged();roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert_eq!(machine.charged(),fuel);
+    }
+
 }
