@@ -3162,6 +3162,7 @@ pub(super) mod tests {
         let mut tables = ir::Tables {
             meanings: vec![
                 ir::Meaning {
+                    parameter_kinds: Vec::new(),
                     resource: false,
                     label: "Integer".into(),
                     namespace: 0,
@@ -3169,6 +3170,7 @@ pub(super) mod tests {
                     constructors: Vec::new(),
                 },
                 ir::Meaning {
+                    parameter_kinds: Vec::new(),
                     resource: false,
                     label: "Box".into(),
                     namespace: 0,

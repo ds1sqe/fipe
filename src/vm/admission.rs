@@ -57,7 +57,7 @@ fn type_references(
         match ty {
             Type::Meaning {index,arguments}=>{
                 let meaning=tables.meanings.get(*index).ok_or_else(invalid)?;
-                if arguments.len()!=meaning.parameters.len() {return Err(invalid());}
+                if arguments.len()!=meaning.parameters.len()||meaning.parameter_kinds.len()!=meaning.parameters.len() {return Err(invalid());}
             },
             Type::Session(index)=>{
                 let fixed=tables.session_meanings.get(*index).ok_or_else(invalid)?;

@@ -161,6 +161,7 @@ fn raw_tables_require_explicit_prelude_identity() {
     let mut tables = ir::Tables::default();
     tables.namespaces.push("prelude".into());
     tables.meanings.push(ir::Meaning {
+        parameter_kinds: Vec::new(),
         resource: false,
         namespace: 0,
         label: "Bool".into(),

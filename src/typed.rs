@@ -707,6 +707,8 @@ pub(crate) struct DeclaredConstructor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shape {
     pub resource: bool,
+    /// Original declaration binder roles: true for a type, false for a number.
+    pub parameter_kinds: Vec<bool>,
     pub ty: Type,
     pub bases: Vec<Type>,
     pub constructors: Vec<ConstructorShape>,
@@ -1624,6 +1626,7 @@ mod teardown_tests {
                         module: Rc::clone(&module),
                         shape: Shape {
                             resource: false,
+                            parameter_kinds: Vec::new(),
                             ty: deep(),
                             bases: vec![deep()],
                             constructors: vec![ConstructorShape {

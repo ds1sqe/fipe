@@ -1355,6 +1355,7 @@ mod copy_work_tests {
         });
         tables.meanings = vec![
             ir::Meaning {
+                parameter_kinds: Vec::new(),
                 resource: false,
                 label: "Integer".into(),
                 namespace: 0,
@@ -1362,6 +1363,7 @@ mod copy_work_tests {
                 constructors: Vec::new(),
             },
             ir::Meaning {
+                parameter_kinds: Vec::new(),
                 resource: false,
                 label: "Box".into(),
                 namespace: 0,

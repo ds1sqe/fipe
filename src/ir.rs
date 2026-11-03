@@ -204,6 +204,8 @@ impl Type {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Meaning {
     pub resource: bool,
+    /// Original declaration roles, aligned with parameters; never display-derived.
+    pub parameter_kinds: Vec<bool>,
     pub label: String,
     pub namespace: usize,
     pub parameters: Vec<usize>,

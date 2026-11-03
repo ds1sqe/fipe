@@ -676,7 +676,8 @@ impl Session {
             .map_or_else(Vec::new, |typed| typed.checks.clone());
         let accepted = match (&resolved, &typed) {
             (Some(resolved), Some(typed))
-                if pending.accept && diagnostics.len() == files =>
+                if pending.accept && diagnostics.len() == files
+                    && context.is_none_or(|context|!context.is_failed()) =>
             {
                 let checked = (&module, resolved, typed);
                 Some(self.accept(pending, checked, settled.clone(), journal))
@@ -713,6 +714,16 @@ impl Session {
         let lines = self.frame.lines.len();
         let empty = crate::check::lower::Index::default();
         let reader = self.index.as_ref().unwrap_or(&empty);
+        if let Some(context)=context {
+            let charged=(|| {
+                for shape in &typed.shapes {context.meter().work(1)?;context.meter().edges(shape.parameter_kinds.len())?;}
+                Ok::<_,crate::admission::RunBound>(())
+            })();
+            if let Err(bound)=charged {
+                context.failed(crate::admission::PrepareError::LimitExceeded {bound});
+                return Err(Vec::new());
+            }
+        }
         let Some(prepared) = reader.prepare(
             (module, resolve::Origin::Line(lines)),
             resolved.clone(),
@@ -723,6 +734,12 @@ impl Session {
         ) else {
             return Ok(None);
         };
+        if let Some(context)=context {
+            if let Err(bound)=crate::check::lower::Index::precharge_shape_roles(&prepared,context.meter()) {
+                context.failed(crate::admission::PrepareError::LimitExceeded {bound});
+                return Err(Vec::new());
+            }
+        }
         let index = self.index.get_or_insert_with(Default::default);
         index.capture_instantiations(context.map(crate::admission::producer::CompileContext::shared_meter));
         let mut query;

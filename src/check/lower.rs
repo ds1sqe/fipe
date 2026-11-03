@@ -117,6 +117,7 @@ impl Index {
         let namespace = self.namespace(&name.origin);
         let index = self.store.push_meaning(ir::Meaning {
             resource: false,
+            parameter_kinds: Vec::new(),
             label: name.name.clone(),
             namespace,
             parameters: Vec::new(),
@@ -295,6 +296,19 @@ impl Index {
         node
     }
 
+    pub(crate) fn precharge_shape_roles(prepared:&Prepared<'_>,meter:&crate::admission::RunMeter)->Result<(),crate::admission::RunBound> {
+        for source in &prepared.sources {
+            meter.work(1)?;
+            for shape in &source.typed.shapes {
+                meter.work(1)?;
+                // Shape retention and physical Meaning completion each copy roles.
+                let copies=shape.parameter_kinds.len().checked_mul(2).ok_or_else(||meter.refuse(crate::admission::RunBound::Edges))?;
+                meter.edges(copies)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn shapes(&mut self, home: &Origin, shapes: &[Shape]) {
         for shape in shapes {
             if let Type::Named { name, .. } = &shape.ty {
@@ -316,6 +330,8 @@ impl Index {
             if !self.store.tables().meanings[index].constructors.is_empty() {
                 continue;
             }
+            assert_eq!(shape.parameter_kinds.len(),arguments.len(),"checked declaration roles");
+            let parameter_kinds=shape.parameter_kinds.clone();
             let parameters = arguments
                 .iter()
                 .map(|ty| {
@@ -344,6 +360,7 @@ impl Index {
             let mut meaning = self.store.meaning_mut(index);
             meaning.resource = shape.resource;
             meaning.parameters = parameters;
+            meaning.parameter_kinds = parameter_kinds;
             meaning.constructors = constructors;
         }
     }
@@ -988,7 +1005,7 @@ mod shape_completion_tests {
     fn declarations() -> Declarations {
         let mut declarations = Declarations::new();
         declarations
-            .module("layout", "pub type Empty<T>\npub value: Empty<Integer>")
+            .module("layout", "pub type Empty<T,n>\npub value: Empty<Integer,3>")
             .unwrap();
         declarations
     }
@@ -1027,13 +1044,15 @@ mod shape_completion_tests {
         let before = index.tables().meanings.clone();
         let stored = index.store.shapes().get(&key).unwrap().clone();
         assert_eq!(stored.0, first_home);
+        assert_eq!(stored.1.parameter_kinds,[true,false]);
         let meaning = index.meanings[&key];
         assert!(before[meaning].constructors.is_empty());
-        assert_eq!(before[meaning].parameters.len(), 1);
+        assert_eq!(before[meaning].parameter_kinds,[true,false]);
+        assert_eq!(before[meaning].parameters.len(), 2);
         let Type::Named { arguments, .. } = &stored.1.ty else {
             panic!("checked generic shape");
         };
-        assert!(matches!(arguments.as_slice(), [Type::Var(_)]));
+        assert!(matches!(arguments.as_slice(), [Type::Var(_),Type::Var(_)]));
         index.shapes(&Origin::Line(1), &second);
         assert_eq!(index.tables().meanings, before);
         assert_eq!(index.store.shapes().get(&key), Some(&stored));
@@ -1052,7 +1071,8 @@ mod shape_completion_tests {
         let before = tables.borrow().meanings.clone();
         assert!(before.iter().any(|meaning| {
             meaning.label == "Empty"
-                && meaning.parameters.len() == 1
+                && meaning.parameters.len() == 2
+                && meaning.parameter_kinds==[true,false]
                 && meaning.constructors.is_empty()
         }));
         let Outcome::Done(second) = session.line("layout.value") else {
@@ -1081,8 +1101,9 @@ mod shape_completion_tests {
                 index.tables().meanings[meaning],
                 before.meanings[meaning]
             );
-            assert_eq!(index.tables().meanings[meaning].parameters.len(), 1);
+            assert_eq!(index.tables().meanings[meaning].parameters.len(), 2);
             assert!(index.store.shapes().contains_key(&key));
+            assert_eq!(index.tables().meanings[meaning].parameter_kinds,[true,false]);
             if keep_then_undo {
                 let journal = index.commit();
                 index.withdraw(journal);
@@ -1095,7 +1116,7 @@ mod shape_completion_tests {
         }
         index.shapes(&home, &shapes);
         assert_eq!(index.meanings[&key], meaning);
-        assert_eq!(index.tables().meanings[meaning].parameters.len(), 1);
+        assert_eq!(index.tables().meanings[meaning].parameters.len(), 2);
         assert!(index.tables().meanings[meaning].constructors.is_empty());
         assert_eq!(index.store.shapes()[&key].0, home);
     }
@@ -1110,7 +1131,8 @@ mod shape_completion_tests {
             index.shapes(&Origin::Line(line), &shapes);
             assert!(index.store.shapes().contains_key(&key));
             let meaning = index.meanings[&key];
-            assert_eq!(index.tables().meanings[meaning].parameters.len(), 1);
+            assert_eq!(index.tables().meanings[meaning].parameter_kinds,[true,false]);
+            assert_eq!(index.tables().meanings[meaning].parameters.len(), 2);
             if keep_then_undo {
                 let journal = index.commit();
                 index.withdraw(journal);
@@ -1124,8 +1146,27 @@ mod shape_completion_tests {
         index.shapes(&Origin::Line(2), &shapes);
         assert_eq!(index.store.shapes()[&key].0, Origin::Line(2));
         let meaning = index.meanings[&key];
-        assert_eq!(index.tables().meanings[meaning].parameters.len(), 1);
+        assert_eq!(index.tables().meanings[meaning].parameters.len(), 2);
     }
+    #[test]
+    fn prepared_role_copy_reservations_have_exact_independent_boundaries() {
+        let declarations=declarations();let module=parse(lex("use layout\nlayout.value")).unwrap();
+        let resolved=crate::resolve::resolve(&module,&declarations,&[]).unwrap();
+        let typed=crate::infer::infer(&module,&resolved,&declarations,&[]).unwrap();
+        let index=Index::default();let cache=crate::infer::files::FileCache::default();
+        let prepared=index.prepare((&module,Origin::This),resolved,typed,&declarations,&[],&cache).unwrap();
+        let meter=crate::admission::RunMeter::new(crate::admission::RunLimits::default());
+        Index::precharge_shape_roles(&prepared,&meter).unwrap();let used=meter.charges();
+        assert!(used.edges>=4&&used.work>used.edges);
+        let exact=crate::admission::RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
+        Index::precharge_shape_roles(&prepared,&crate::admission::RunMeter::new(exact)).unwrap();
+        for bound in [crate::admission::RunBound::Edges,crate::admission::RunBound::Work] {
+            let mut limits=exact;match bound {crate::admission::RunBound::Edges=>limits.edges-=1,crate::admission::RunBound::Work=>limits.work-=1,_=>unreachable!()}
+            assert_eq!(Index::precharge_shape_roles(&prepared,&crate::admission::RunMeter::new(limits)),Err(bound));
+        }
+        assert!(index.tables().meanings.is_empty(),"reservation cannot publish source layouts");
+    }
+
 }
 
 #[cfg(test)]
