@@ -5476,8 +5476,13 @@ mod tests {
             "downstream extraction enters the actual unchanged error callback");
         let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
         let (returned, ready) = trace.return_fields(program, &references, main, &[0], &meter).unwrap();
+        let owners = returned.iter().filter_map(|source| match source {
+            ValueSource::NativeOutput(index) => Some(trace.outputs[*index].call),
+            _ => None,
+        }).collect::<Vec<_>>();
         assert!(ready && !returned.is_empty(),
-            "the actual Err result is known independently of the later scalar Host reply");
+            "known Err readiness={ready}, sources={}, owners={owners:?}, expected owner={native_index}, main blocks={:?}",
+            returned.len(), program.bodies[program.main].blocks);
         assert!(returned.iter().all(|source| matches!(source, ValueSource::NativeOutput(index)
             if trace.outputs[*index].call == native_index)),
             "whole return retains the owning native result schema");
