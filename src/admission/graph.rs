@@ -3431,6 +3431,127 @@ impl<'a> Trace<'a> {
         )?;
         Ok((result.values, result.complete))
     }
+    // A reaching Store initializes the slot before this call. Follow only
+    // established execution edges; unresolved effects cannot preserve its value.
+    fn call_preserves_global(
+        &self,
+        program: &crate::mir::Program,
+        references: &[(usize, usize)],
+        call: usize,
+        definition: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        use crate::mir::{Callee, Rvalue, Statement, Terminator};
+        let invalid = || RunError::InvalidReference { at: Locator::default() };
+        fn push(queue: &mut Vec<usize>, context: usize, meter: &RunMeter)
+            -> Result<(), RunError> {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            queue.push(context);
+            Ok(())
+        }
+        meter.nodes(2)?;
+        let mut queue = Vec::new();
+        let mut seen = Vec::new();
+        let first = self.calls.get(call).ok_or_else(invalid)?;
+        meter.nodes(1)?;
+        meter.edges(1)?;
+        let mut calls = alloc::vec![call];
+        loop {
+            while let Some(index) = calls.pop() {
+                meter.work(1)?;
+                let call = self.calls.get(index).ok_or_else(invalid)?;
+                let block = program.bodies.get(call.site.0)
+                    .and_then(|body| body.blocks.get(call.site.1)).ok_or_else(invalid)?;
+                let Terminator::Call {callee, ..} = &block.terminator else {
+                    return Err(invalid());
+                };
+                if matches!(callee, Callee::Host(_)) { continue; }
+                if !matches!(callee, Callee::Body(_) | Callee::Value(_) | Callee::Dispatch {..})
+                    || !call.complete || (call.targets.is_empty() && call.results.is_empty()) {
+                    return Ok(false);
+                }
+                for &target in &call.targets {
+                    meter.work(1)?;
+                    push(&mut queue, target, meter)?;
+                }
+            }
+            // Selected admission jobs may execute before the body itself.
+            for &(owner, target) in &self.guard_entries {
+                meter.work(1)?;
+                if owner == first.context && seen.is_empty() {
+                    push(&mut queue, target, meter)?;
+                }
+            }
+            let Some(context) = queue.pop() else { return Ok(true); };
+            meter.work(u64::try_from(seen.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+            if seen.contains(&context) { continue; }
+            meter.nodes(1)?;
+            seen.push(context);
+            let body = self.contexts.get(context).ok_or_else(invalid)?.body;
+            for &(owner, target) in &self.guard_entries {
+                meter.work(1)?;
+                if owner == context { push(&mut queue, target, meter)?; }
+            }
+            for &(current, block_index) in references {
+                meter.work(1)?;
+                if current != body { continue; }
+                let block = program.bodies.get(body).and_then(|body| body.blocks.get(block_index))
+                    .ok_or_else(invalid)?;
+                for statement in &block.statements {
+                    meter.work(1)?;
+                    match statement {
+                        Statement::Store {definition: written, ..} if *written == definition => return Ok(false),
+                        Statement::Assign(_, Rvalue::Native {..}) => return Ok(false),
+                        _ => (),
+                    }
+                }
+                if let Some((prepared, machine)) = self.prepared.zip(self.machine) {
+                    let mut ready = true;
+                    prepared.visit_global_entries(machine, (body, block_index), meter, |target, _| {
+                        // This specific slot was initialized by the reaching Store.
+                        if program.globals.get(definition) == Some(&Some(target)) { return Ok(()); }
+                        let mut found = false;
+                        for (index, candidate) in self.contexts.iter().enumerate() {
+                            meter.work(1)?;
+                            if candidate.body == target {
+                                found = true;
+                                push(&mut queue, index, meter)?;
+                            }
+                        }
+                        ready &= found;
+                        Ok(())
+                    })?;
+                    if !ready { return Ok(false); }
+                } else {
+                    // Without a prepared source owner, lazy initializer effects
+                    // have not been authenticated for this prospective execution.
+                    for global in &program.globals {
+                        meter.work(1)?;
+                        if global.is_some() { return Ok(false); }
+                    }
+                }
+                match &block.terminator {
+                    Terminator::Call {..} => {
+                        let mut found = false;
+                        for (index, call) in self.calls.iter().enumerate() {
+                            meter.work(1)?;
+                            if call.context == context && call.site == (body, block_index) {
+                                found = true;
+                                meter.nodes(1)?;
+                                meter.edges(1)?;
+                                calls.push(index);
+                            }
+                        }
+                        if !found { return Ok(false); }
+                    }
+                    Terminator::Test {..} => return Ok(false),
+                    _ => (),
+                }
+            }
+        }
+    }
+
     fn source_work(
         &mut self,
         program: &'a crate::mir::Program,
@@ -4584,6 +4705,43 @@ impl<'a> Trace<'a> {
                     if let Some((before, value)) = stored {
                         SourceWork::read(&mut pending, item.context, item.block,
                             before, value, &item.fields, goal, meter)?;
+                        continue;
+                    }
+                    if item.block != 0 {
+                        let mut found = false;
+                        for &(current, predecessor) in references {
+                            meter.work(1)?;
+                            if current != context.body { continue; }
+                            let prior = body.blocks.get(predecessor).ok_or_else(invalid)?;
+                            let reaches = match &prior.terminator {
+                                Terminator::Goto(target) | Terminator::Call {target, ..} => *target == item.block,
+                                Terminator::Switch {cases, otherwise, ..} => {
+                                    meter.work(u64::try_from(cases.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                                    *otherwise == Some(item.block) || cases.iter().any(|(_, target)| *target == item.block)
+                                }
+                                Terminator::Test {pass, fail, ..} => *pass == item.block || *fail == item.block,
+                                _ => false,
+                            };
+                            if !reaches { continue; }
+                            found = true;
+                            if matches!(prior.terminator, Terminator::Call {..}) {
+                                let mut safe = false;
+                                for (call, value) in self.calls.iter().enumerate() {
+                                    meter.work(1)?;
+                                    if value.context == item.context && value.site == (context.body, predecessor) {
+                                        safe = self.call_preserves_global(program, references, call, index, meter)?;
+                                        break;
+                                    }
+                                }
+                                if !safe { results[goal].complete = false; continue; }
+                            } else if matches!(prior.terminator, Terminator::Test {..}) {
+                                results[goal].complete = false;
+                                continue;
+                            }
+                            SourceWork::read(&mut pending, item.context, predecessor,
+                                prior.statements.len(), item.operand, &item.fields, goal, meter)?;
+                        }
+                        if !found { results[goal].complete = false; }
                         continue;
                     }
                     let value = self
