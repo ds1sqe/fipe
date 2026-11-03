@@ -6273,7 +6273,7 @@ mod tests {
         let [Value::Function(callback)] = mapped.as_slice() else {panic!("actual mapped callback");};
         assert!(matches!(callback.captures.as_slice(), [Value::Int(7)]));
         let saved = Rc::clone(saved);
-        let original = Rc::clone(control.program().unwrap());
+        let original_node = control.program().unwrap().bodies[saved.body].node;
         let Outcome::Done(Ok(Value::Tuple(values))) = control.reply(&code.0.program,
             crate::embed::Reply::Value(Ok(Value::Int(7)))) else {panic!("original receiver completion");};
         assert_eq!(values[1], Value::Int(7));
@@ -6283,7 +6283,7 @@ mod tests {
         let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None,
             true, Rc::clone(&meter)).unwrap();
         let program = prepared.program();
-        assert_eq!(program.bodies[saved.body].node, original.bodies[saved.body].node);
+        assert_eq!(program.bodies[saved.body].node, original_node);
         let references = crate::vm::admission::program_generation_references(program,
             prepared.shapes(), &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
