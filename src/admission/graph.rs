@@ -9377,6 +9377,120 @@ mod tests {
     }
 
     #[test]
+    fn partial_views_preserve_consumed_scalar_witnesses() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub kind: a -> Integer").unwrap();
+        let source = "hold: a -> (() -> Integer) -> Integer = value callback => { host.kind value\ncallback () }\napply_one = fn value => fn value\nwrapper = _ => { left = apply_one hold 7\nright = apply_one hold \"s\"\nleft (_ => 7) + right (_ => 7) }\n";
+        let (machine, values, shapes) = stored_callback_fixture(
+            &alloc::format!("{source}(wrapper, 7, \"s\")"), declarations.clone());
+        let module = crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();
+        let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
+        let executed = crate::compile::compile(&unit);
+        let mut control = Machine::new(None);
+        control.begin(&executed);
+        let mut kinds = Vec::new();
+        let mut partials = [false; 2];
+        let mut done = false;
+        for _ in 0..10_000 {
+            let stop = control.next_stop();
+            let joined = control.program().unwrap();
+            for frame in control.frames() {
+                let crate::vm::Frame::Body(frame) = frame else {continue;};
+                for value in &frame.locals {
+                    let Value::Function(partial) = value else {continue;};
+                    if partial.filled.len() != 1 || joined.bodies[partial.body].arity != 2 {continue;}
+                    let kind = match &partial.filled[0] {
+                        Value::Int(7) => 0,
+                        Value::Text(value) if value.as_str() == "s" => 1,
+                        _ => continue,
+                    };
+                    let ir::Type::Parameter(parameter) = joined.bodies[partial.body].locals[1].ty
+                    else {panic!("consumed generic formal");};
+                    let slot = joined.bodies[partial.body].hidden.iter()
+                        .position(|hidden| *hidden == parameter).expect("Host reads consumed witness");
+                    let tables = joined.tables.borrow();
+                    let prelude = Prelude::new(&tables);
+                    assert_eq!(partial.meanings[slot], ir::Type::Meaning {
+                        index: if kind == 0 {prelude.integer.unwrap()} else {prelude.string.unwrap()},
+                        arguments: Vec::new(),
+                    });
+                    partials[kind] = true;
+                }
+            }
+            match stop {
+                crate::vm::Stop::Request(crate::embed::Request::Call {declaration, arguments, ..}) => {
+                    assert_eq!(joined.tables.borrow().declarations[declaration].label, "kind");
+                    let kind = match arguments.as_slice() {
+                        [Value::Int(7)] => 0,
+                        [Value::Text(value)] if value.as_str() == "s" => 1,
+                        _ => panic!("original consumed scalar input"),
+                    };
+                    kinds.push(kind);
+                    control.answer(crate::embed::Reply::Value(Ok(Value::Int(0))));
+                },
+                crate::vm::Stop::Done(result) => {
+                    assert!(matches!(result, Ok(Value::Int(14)))); done = true; break;
+                },
+                crate::vm::Stop::Before(_) | crate::vm::Stop::After(_, _) => (),
+                _ => panic!("original consumed witness execution"),
+            }
+        }
+        assert!(done && partials == [true, true]);
+        assert_eq!(kinds, [0, 1]);
+        let program = machine.program().unwrap();
+        let tables = program.tables.borrow();
+        let prelude = Prelude::new(&tables);
+        let expected = ir::Type::Function {parameter: Box::new(ir::Type::Unit),
+            result: Box::new(ir::Type::Meaning {index: prelude.integer.unwrap(), arguments: Vec::new()})};
+        let mut roots = InputRoots::collect(&values[0], &expected, &tables, &prelude,
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        drop(tables);
+        roots.closure_parts(program, &shapes, &prelude,
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let bodies = roots.callables.iter().map(|root| {
+            let Value::Function(closure) = root.value else {unreachable!()}; closure.body
+        }).collect::<Vec<_>>();
+        let references = crate::vm::admission::program_references(program, &shapes, &bodies,
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        roots.callables.truncate(1);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let fuel = machine.charged();
+        let trace = roots.calls(program, &shapes, &references, &machine, Rc::clone(&meter)).unwrap();
+        let mut projected = [false; 2];
+        for call in &trace.calls {
+            let crate::mir::Terminator::Call {callee: crate::mir::Callee::Value(_), args, dest, ..} =
+                &program.bodies[call.site.0].blocks[call.site.1].terminator else {continue;};
+            if args.len() != 1 || !matches!(program.bodies[call.site.0].locals[*dest].ty, ir::Type::Function {..}) {continue;}
+            assert!(program.bodies[call.site.0].blocks.iter().flat_map(|block| &block.statements)
+                .all(|statement| !matches!(statement, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {..}))));
+            let tables = program.tables.borrow();
+            let ir::Kind::Call {open, ..} = &tables.nodes[*program.bodies[call.site.0].blocks[call.site.1].nodes.last().unwrap()].kind
+            else {panic!("original dynamic supply");};
+            assert!(open.is_empty());
+            assert!(call.complete && call.targets.is_empty());
+            for result in &call.results {
+                let CallResult::View(index) = result else {panic!("underapplication completes as a view");};
+                let view = &trace.views[*index];
+                assert_eq!(view.supplied, 1);
+                let body = trace.view_body(view, program).unwrap();
+                let ir::Type::Parameter(parameter) = program.bodies[body].locals[1].ty
+                else {panic!("consumed generic formal");};
+                let slot = program.bodies[body].hidden.iter().position(|hidden| *hidden == parameter).unwrap();
+                match &view.meanings[slot] {
+                    ir::Type::Meaning {index, arguments} if arguments.is_empty() && *index == prelude.integer.unwrap() => projected[0] = true,
+                    ir::Type::Meaning {index, arguments} if arguments.is_empty() && *index == prelude.string.unwrap() => projected[1] = true,
+                    other => panic!("lost consumed witness: {other:?}"),
+                }
+                assert!(matches!(&program.bodies[body].locals[2].ty, ir::Type::Function {parameter, result}
+                    if **parameter == ir::Type::Unit && matches!(**result, ir::Type::Meaning {index, ..} if index == prelude.integer.unwrap())));
+            }
+        }
+        assert_eq!(projected, [true, true]);
+        check_graph_quotas(&roots, program, &shapes, &references, &machine, meter.charges(), trace.calls.len());
+        assert_eq!(machine.charged(), fuel);
+    }
+
+    #[test]
     fn dynamic_partial_completed_result_is_a_view_before_the_host_reply() {
         completed_callable_result_before_host_reply(false);
     }
