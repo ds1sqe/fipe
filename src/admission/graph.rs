@@ -6955,28 +6955,6 @@ mod tests {
             program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
                 if program.tables.borrow().declarations[index].label == "map")).unwrap();
-        let call = &trace.calls[native];
-        let crate::mir::Terminator::Call {args, ..} = &program.bodies[call.site.0].blocks[call.site.1].terminator else {unreachable!()};
-        let query = |operand| OperandUse {context: call.context, block: call.site.1,
-            before: program.bodies[call.site.0].blocks[call.site.1].statements.len(),
-            operand, fields: Vec::new()};
-        let function_query = query(args[0]);
-        let collection_query = query(args[1]);
-        let (functions, functions_ready) = trace.sources(program, &references, function_query, &meter).unwrap();
-        let (collections, collections_ready) = trace.sources(program, &references, collection_query, &meter).unwrap();
-        let kinds = |sources: &[ValueSource<'_>]| sources.iter().map(|source| match source {
-            ValueSource::Aggregate {kind, context, block, statement} => alloc::format!("aggregate{}@({},{},{})", *kind as usize, trace.contexts[*context].body, block, statement),
-            ValueSource::Closure {context, block, statement} => alloc::format!("closure@({},{},{})", trace.contexts[*context].body, block, statement),
-            ValueSource::View(index) => alloc::format!("view{index}"),
-            ValueSource::MappedOutput(index) => alloc::format!("mapped{index}"),
-            ValueSource::DefaultLeaf(source) => alloc::format!("default{} {:?}", source.call, source.evidence),
-            ValueSource::NativeOutput(index) => alloc::format!("native{index}"),
-            ValueSource::Dispatch {body, ..} => alloc::format!("dispatch{body}"),
-            ValueSource::Value(Value::Seq(values)) => alloc::format!("borrowed seq {}", values.len()),
-            ValueSource::Value(Value::Record(value)) => alloc::format!("borrowed record {}/{}", value.meaning, value.constructor),
-            ValueSource::Value(_) => alloc::string::String::from("borrowed"),
-        }).collect::<Vec<_>>();
-        let calls = trace.calls.iter().map(|call| (call.site, call.complete, call.targets.len(), call.results.len())).collect::<Vec<_>>();
         let (default, evidence) = trace.calls.iter().enumerate().find_map(|(index, call)|
             call.results.iter().find_map(|result| if let CallResult::DefaultLeaf(source) = result {
                 Some((index, source.evidence))
@@ -7019,9 +6997,7 @@ mod tests {
             assert!(machine.program().is_none());
             assert_eq!(machine.charged(), 0);
         }
-        assert!(trace.calls[native].complete,
-            "functions_ready={functions_ready} {:?}; collections_ready={collections_ready} {:?}; calls={calls:?}; main={:?}",
-            kinds(&functions), kinds(&collections), program.bodies[program.main].blocks);
+        assert!(trace.calls[native].complete);
         let output = trace.calls[native].results.iter().find_map(|result|
             if let CallResult::MappedOutput(index) = result {Some(*index)} else {None}).unwrap();
         assert!(matches!(trace.mapped_outputs[output].layout, MapLayout::Sequence(2)));

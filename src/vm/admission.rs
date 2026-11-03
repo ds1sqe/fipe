@@ -5284,7 +5284,7 @@ mod generation_reference_tests {
             super::super::resource::children(ty, &mut pending, &setup).unwrap();
         }
         assert!(observed, "actual old main result contains the unresolved witness");
-        let fixed = checked(&mut source, "type Token { value: Integer }\nfixed: [Token; 0] = empty");
+        let fixed = checked(&mut source, "type Token: Default {}\nfixed: [Token; 0] = empty\nliteral: Token = Token {}");
         let target = &fixed.executable().unwrap().0.catalog;
         let token = target.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Token").unwrap();
         assert!(code.0.catalog.generations.get(Space::Meaning, token).is_none());
@@ -5331,6 +5331,57 @@ mod generation_reference_tests {
                     Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
             }
         }
+        // The type/route classifier is not call-owned evidence. Project the
+        // surviving old body's actual Session result, then select in the target.
+        let mut installed = crate::vm::Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let ready = prepare_program(&installed, code, &[], None, true, Rc::clone(&setup)).unwrap()
+            .finish(&[], Rc::clone(&setup)).unwrap();
+        let (old_program, owners, _lease) = ready.install(&mut installed);
+        assert!(matches!(run_installed(&mut installed), Outcome::Done(Ok(crate::value::Value::Seq(values))) if values.is_empty()));
+        let kept_body = old_program.main;
+        let selected_from = |prepared: &PreparedProgram| {
+            let program = prepared.program();
+            let body = &program.bodies[kept_body];
+            let shape = prepared.shapes()[kept_body].as_ref().unwrap();
+            assert!(body.hidden.is_empty() && shape.parameters.is_empty());
+            let proof = Rc::new(RunMeter::new(RunLimits::default()));
+            let actual = project_context(&body.locals[0].ty, body, shape, &[],
+                &program.tables.borrow(), &super::super::resource::Work::bounded(Rc::clone(&proof))).unwrap();
+            let Type::Array {element, ..} = &actual.0[0] else {panic!("actual weak-result array");};
+            classify_default_leaf(program, prepared.shapes(), (kept_body, 0), element,
+                prepared.prelude(), proof, Some(prepared)).unwrap().unwrap()
+        };
+        let prepared = prepare_program(&installed, fixed.executable().unwrap(), &owners,
+            Some(&code.0.catalog), false, Rc::clone(&setup)).unwrap();
+        assert!(Rc::ptr_eq(&prepared.owners()[kept_body], &code.0.catalog));
+        program_generation_references(prepared.program(), prepared.shapes(), &[kept_body],
+            ReferenceOrigins::Bodies(prepared.owners()), target, Rc::clone(&setup)).unwrap();
+        let selected = selected_from(&prepared);
+        let (member, row) = selected.selected.expect("actual newly selected Default row");
+        assert!(code.0.catalog.generations.row(member, row).is_none());
+        let first_row = target.generations.row(member, row).expect("new target owns its selected row");
+        assert!(matches!(selected.leaf, DefaultLeaf::Record {meaning, constructor: 0} if meaning == token));
+        source.withdraw(fixed.accepted().unwrap()).unwrap().unwrap();
+        let replacement = checked(&mut source, "type Replacement: Default {}\nfixed: [Replacement; 0] = empty\nliteral: Replacement = Replacement {}");
+        let current = &replacement.executable().unwrap().0.catalog;
+        let replacement_type = current.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Replacement").unwrap();
+        assert_eq!(replacement_type, token, "actual withdrawn Meaning index is reused");
+        let next = prepare_program(&installed, replacement.executable().unwrap(), &owners,
+            Some(&code.0.catalog), false, Rc::clone(&setup)).unwrap();
+        program_generation_references(next.program(), next.shapes(), &[kept_body],
+            ReferenceOrigins::Bodies(next.owners()), current, Rc::clone(&setup)).unwrap();
+        let fresh_selected = selected_from(&next);
+        assert_eq!(fresh_selected.selected, Some((member, row)), "actual selected row index is reused");
+        assert_ne!(current.generations.row(member, row), Some(first_row));
+        assert_ne!(target.generations.get(Space::Meaning, token), current.generations.get(Space::Meaning, token));
+        assert_eq!(selected_from(&prepared), selected, "held proof snapshot keeps its original row/type authority");
+        assert!(!Rc::ptr_eq(&prepared.program().tables, &next.program().tables));
+        assert_eq!(prepared.program().tables.borrow().meanings[token].label, "Token");
+        assert_eq!(next.program().tables.borrow().meanings[token].label, "Replacement");
+        assert!(matches!(fixed.executable().unwrap().in_latest(Rc::clone(&setup)), Err(RunError::StaleContext {..})),
+            "withdrawn literal source cannot be rebased onto reused numeric indices");
+        assert!(core::ptr::eq(installed.program().unwrap(), old_program.as_ref()));
         let mut other = new_source();
         let old = checked(&mut other, "[empty] = [[]]\nempty");
         let old_code = old.executable().unwrap();
