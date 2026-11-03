@@ -574,6 +574,16 @@ mod tests {
         (machine,values,shapes)
     }
 
+    fn stored_checked_callback_fixture(source:&str,declarations:crate::decl::Declarations)->(Machine,Rc<Vec<Value>>,Vec<Option<Rc<crate::compile::admission::BodyShape>>>) {
+        let executable=Executable::check_source(source,declarations,Vec::new(),crate::check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
+        let code=&executable.0;let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut machine=Machine::new(None);let mut shapes=Vec::new();
+        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
+            crate::vm::admission::install_meter(machine,Rc::clone(&meter));crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,&meter)?;
+            shapes.resize_with(program.bodies.len(),||None);for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&code.shapes[original]));}}Ok::<_,crate::admission::PrepareError>(())
+        }).unwrap();
+        let Outcome::Done(Ok(Value::Tuple(values)))=outcome else {panic!("checked original source factory")};(machine,values,shapes)
+    }
+
     #[test]
     fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
         let executable=Executable::check_source(
@@ -1552,7 +1562,7 @@ mod tests {
     #[test]
     fn original_creator_arguments_preserve_a_valid_retained_numeric_sum() {
         extern crate std;
-        let source="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, 7, \"s\")";
+        let source=CREATOR_NUMERIC_SOURCE;
         let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());
         assert!(matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])),"original creator use resolves n=2,m=3 and executes");
         let Value::Function(parent)=&values[0] else {panic!("actual returned callback")};assert!(matches!(parent.captures.as_slice(),[Value::Function(_)]),"unused source arrays do not become value captures");
@@ -1562,6 +1572,19 @@ mod tests {
         let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let mut roots=InputRoots::collect(&values[0],&ir::Type::Parameter(usize::MAX),&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();
         roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
     }
+
+    #[test]
+    fn checked_creator_arguments_keep_the_original_numeric_witnesses() {
+        let (machine,values,shapes)=stored_checked_callback_fixture(CREATOR_NUMERIC_SOURCE,crate::decl::Declarations::new());
+        assert!(matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])));
+        let Value::Function(parent)=&values[0] else {panic!("checked retained callback")};assert!(matches!(parent.captures.as_slice(),[Value::Function(_)]));
+        assert!(matches!(parent.meanings.as_slice(),[ir::Type::Number(n),ir::Type::Number(m)] if n.to_u64()==Some(2)&&m.to_u64()==Some(3)),"actual checked creator use retains exact n=2,m=3");
+        let program=machine.program().unwrap();let meter=Rc::new(RunMeter::new(RunLimits::default()));let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::clone(&meter)).unwrap();let mut exact=false;
+        crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::clone(&meter),|_,ty|{exact=matches!(&ty.0[0],ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5))));Ok(())}).unwrap();assert!(exact);
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let mut roots=InputRoots::collect(&values[0],&ir::Type::Parameter(usize::MAX),&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
+    }
+
+    const CREATOR_NUMERIC_SOURCE:&str="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, 7, \"s\")";
 
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
 
@@ -1583,16 +1606,7 @@ mod tests {
     #[test]
     fn checked_alias_images_preserve_the_existing_formal_and_creator_layout() {
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
-        let executable=Executable::check_source(ALIAS_SCOPE_SOURCE,declarations,Vec::new(),crate::check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
-        let code=&executable.0;let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut machine=Machine::new(None);let mut shapes=Vec::new();
-        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
-            crate::vm::admission::install_meter(machine,Rc::clone(&meter));
-            crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,&meter)?;
-            shapes.resize_with(program.bodies.len(),||None);
-            for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&code.shapes[original]));}}
-            Ok::<_,crate::admission::PrepareError>(())
-        }).unwrap();
-        let Outcome::Done(Ok(Value::Tuple(values)))=outcome else {panic!("checked source factory outcome: {outcome:?}")};
+        let (machine,values,shapes)=stored_checked_callback_fixture(ALIAS_SCOPE_SOURCE,declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();
         let definition=tables.definitions.iter().position(|definition|definition.label=="origin").unwrap();let own=&tables.definitions[definition].parameters;
         let (Value::Function(alias),Value::Function(vector),Value::Function(first),Value::Function(second))=(&values[0],&values[1],&values[2],&values[3]) else {panic!("checked stored source callbacks")};
