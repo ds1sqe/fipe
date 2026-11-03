@@ -12,6 +12,18 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 
+pub(super) fn switch_key(value: &Value) -> Option<usize> {
+    match value {
+        Value::Record(record) => Some(record.constructor),
+        Value::Packed(packed) => Some(match packed.source_type() {
+            ir::Type::Meaning {index, ..} => *index,
+            _ => usize::MAX,
+        }),
+        Value::Int(number) => Some(usize::try_from(*number).unwrap_or(usize::MAX)),
+        _ => None,
+    }
+}
+
 impl Machine {
     /// One step of the top frame.
     pub(super) fn step(
@@ -272,19 +284,10 @@ impl Machine {
                 cases,
                 otherwise,
             } => {
-                let key = match self
-                    .operand(program, *value)
-                    .map_err(|reason| Self::fault(program, node, reason))?
-                {
-                    Value::Record(record) => record.constructor,
-                    Value::Packed(packed) => match packed.source_type() {
-                        ir::Type::Meaning { index, .. } => *index,
-                        _ => usize::MAX,
-                    },
-                    Value::Int(number) => {
-                        usize::try_from(number).unwrap_or(usize::MAX)
-                    }
-                    other => unreachable!("a switch on {other:?}"),
+                let key = {
+                    let value = self.operand(program, *value)
+                        .map_err(|reason| Self::fault(program, node, reason))?;
+                    switch_key(&value).unwrap_or_else(|| unreachable!("a switch on {value:?}"))
                 };
                 let block = cases
                     .iter()

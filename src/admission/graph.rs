@@ -967,6 +967,14 @@ enum SourceWork<'a> {
     Done {
         goal: usize,
     },
+    SwitchSources {
+        sources: usize,
+        goal: usize,
+        context: usize,
+        block: usize,
+        target: usize,
+        fields: Vec<usize>,
+    },
     Preflight {
         source: ValueSource<'a>,
         goal: usize,
@@ -2833,6 +2841,8 @@ impl<'a> Trace<'a> {
         let mut visited: Vec<(usize, OperandUse, bool)> = Vec::new();
         let mut preflight: Vec<(ValueSource<'a>, usize)> = Vec::new();
         let mut receivers: Vec<(usize, usize, usize)> = Vec::new();
+        meter.nodes(1)?;
+        let mut switch_inputs: Vec<(OperandUse, usize)> = Vec::new();
         SourceWork::reserve(0, meter)?;
         pending.push(SourceWork::Done { goal: 0 });
         let extent = if let SourceWork::Read { value, .. } = &initial {
@@ -3132,6 +3142,34 @@ impl<'a> Trace<'a> {
                         argument,
                         meter,
                     )?;
+                    continue;
+                }
+                SourceWork::SwitchSources {sources, goal, context, block, target, fields} => {
+                    let mut complete = results[goal].complete && results[sources].done && results[sources].complete;
+                    let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                    let Some(Terminator::Switch {cases, otherwise, ..}) = program.bodies.get(parent.body)
+                        .and_then(|body| body.blocks.get(block)).map(|block| &block.terminator)
+                        else {return Err(invalid());};
+                    for source in &results[sources].values {
+                        meter.work(1)?;
+                        let key = match *source {
+                            ValueSource::Value(value) => crate::vm::admission::switch_value_key(value),
+                            ValueSource::Aggregate {context, block, statement, ..} => {
+                                let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                                crate::vm::admission::switch_aggregate_key(program, self.shapes,
+                                    (parent.body, block, statement), &parent.meanings.0, Rc::clone(meter))?
+                            }
+                            _ => None,
+                        };
+                        if let Some(key) = key {
+                            meter.work(u64::try_from(cases.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                            let selected = cases.iter().find(|(case, _)| *case == key)
+                                .map(|(_, block)| *block).or(*otherwise);
+                            if selected != Some(target) {continue;}
+                        } else {complete = false;}
+                        SourceWork::emit(&mut pending, *source, &fields, goal, meter)?;
+                    }
+                    results[goal].complete = complete;
                     continue;
                 }
                 SourceWork::PreflightSources {sources, goal, allow_empty} => {
@@ -4151,6 +4189,32 @@ impl<'a> Trace<'a> {
                             };
                             if !reaches {
                                 continue;
+                            }
+                            if let Terminator::Switch {value, ..} = &prior.terminator {
+                                if *value == item.operand {
+                                    let query = OperandUse {context: item.context, block: predecessor,
+                                        before: prior.statements.len(), operand: item.operand, fields: Vec::new()};
+                                    meter.work(u64::try_from(switch_inputs.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                                    let prior = switch_inputs.iter().find_map(|(input, result)| (input == &query).then_some(*result));
+                                    let sources = if let Some(prior) = prior {prior} else {
+                                        meter.nodes(2)?;
+                                        meter.edges(2)?;
+                                        let sources = results.len();
+                                        results.push(SourceResult {values: Vec::new(), complete: true, done: false});
+                                        switch_inputs.push((query.clone(), sources));
+                                        sources
+                                    };
+                                    SourceWork::reserve(item.fields.len(), meter)?;
+                                    pending.push(SourceWork::SwitchSources {sources, goal, context: item.context,
+                                        block: predecessor, target: item.block, fields: item.fields.clone()});
+                                    if prior.is_none() {
+                                        SourceWork::reserve(0, meter)?;
+                                        pending.push(SourceWork::Done {goal: sources});
+                                        SourceWork::reserve(0, meter)?;
+                                        pending.push(SourceWork::Read {value: query, goal: sources});
+                                    }
+                                    continue;
+                                }
                             }
                             if matches!(prior.terminator,Terminator::Call {dest,..} if dest==local)
                             {

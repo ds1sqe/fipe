@@ -1646,6 +1646,40 @@ fn record_parts(value: &crate::mir::Rvalue) -> Option<(usize, usize, &[crate::mi
     }
 }
 
+pub(crate) fn switch_value_key(value: &crate::value::Value) -> Option<usize> {
+    super::step::switch_key(value)
+}
+pub(crate) fn switch_aggregate_key(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize, usize),
+    meanings: &[Type],
+    meter: Rc<RunMeter>,
+) -> Result<Option<usize>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    let invalid = || RunError::InvalidReference {at};
+    meter.work(1)?;
+    let body = program.bodies.get(site.0).ok_or_else(invalid)?;
+    let Some(crate::mir::Statement::Assign(_, value)) = body.blocks.get(site.1)
+        .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
+    if let Some((_, constructor, _)) = record_parts(value) {return Ok(Some(constructor));}
+    if let crate::mir::Rvalue::Pack {tag, ..} = value {
+        let work = super::resource::Work::bounded(Rc::clone(&meter));
+        let shape = shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
+        if shape.source_node != body.node || meanings.len() < body.hidden.len() {return Err(invalid());}
+        let source = super::resource::materialize(tag, &body.hidden, &meanings[..body.hidden.len()],
+            &program.tables.borrow(), &work, &mut Ok)
+            .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
+        return Ok(match &source.0[0] {
+            Type::Meaning {index, ..} => Some(*index),
+            Type::Parameter(_) | Type::Session(_) => None,
+            _ => Some(usize::MAX),
+        });
+    }
+    Ok(None)
+}
+
 pub(crate) fn repeat_length(length: &crate::mir::Length, meanings: &[Type], meter: &RunMeter)
     -> Result<Option<u64>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
@@ -1777,10 +1811,6 @@ pub(crate) fn constructed_fields(
             body, shape, creator_meanings, &tables, &work)?;
         let Type::Meaning {index, arguments} = &actual.0[0] else {return Err(invalid());};
         if *index != meaning || !super::resource::equal_current(&actual.0[0], expected, &work)? {
-            #[cfg(test)] {
-                extern crate std;
-                std::eprintln!("constructed field mismatch site={site:?} local={local} meaning={meaning} constructor={constructor} actual={:?} expected={expected:?}", actual.0);
-            }
             return Err(invalid());
         }
         let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
