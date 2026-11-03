@@ -1132,6 +1132,23 @@ fn specialize_meanings(
     let pattern=project_context(callable,body,shape,&meanings.0,tables,work)?;
     let mut bindings=alloc::vec::Vec::new();
     if !super::resource::matches(&pattern.0[0],actual,&mut bindings,work)? {
+        #[cfg(test)] {
+            extern crate std;
+            for (label,root) in [("pattern",&pattern.0[0]),("actual",actual)] {
+                let mut pending=alloc::vec![root];
+                for _ in 0..24 {
+                    let Some(ty)=pending.pop() else {break};
+                    match ty {
+                        Type::Number(n)=>std::println!("numeric shape {label}: Number {:?}",n.to_u64()),
+                        Type::Parameter(id)=>std::println!("numeric shape {label}: Parameter {id}"),
+                        Type::Array {element,length}|Type::Function {parameter:element,result:length}=>{std::println!("numeric shape {label}: {:?}",core::mem::discriminant(ty));pending.extend([&**length,&**element]);},
+                        Type::Sum(parts)|Type::Tuple(parts)=>{std::println!("numeric shape {label}: {:?} children={}",core::mem::discriminant(ty),parts.len());pending.extend(parts.iter().take(4).rev());},
+                        Type::Meaning {index,arguments}=>{std::println!("numeric shape {label}: Meaning {index}");pending.extend(arguments.iter().take(4).rev());},
+                        _=>std::println!("numeric shape {label}: {:?}",core::mem::discriminant(ty)),
+                    }
+                }
+            }
+        }
         return Err(Reason::Host("checked callable shape mismatch".into()));
     }
     let mut projected=Forest::default();

@@ -574,14 +574,14 @@ mod tests {
         (machine,values,shapes)
     }
 
-    fn stored_checked_callback_fixture(source:&str,declarations:crate::decl::Declarations)->(Machine,Rc<Vec<Value>>,Vec<Option<Rc<crate::compile::admission::BodyShape>>>) {
+    fn stored_checked_callback_fixture(source:&str,declarations:crate::decl::Declarations)->(Executable,Machine,Rc<Vec<Value>>,Vec<Option<Rc<crate::compile::admission::BodyShape>>>) {
         let executable=Executable::check_source(source,declarations,Vec::new(),crate::check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
         let code=&executable.0;let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut machine=Machine::new(None);let mut shapes=Vec::new();
         let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
             crate::vm::admission::install_meter(machine,Rc::clone(&meter));crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,&meter)?;
             shapes.resize_with(program.bodies.len(),||None);for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&code.shapes[original]));}}Ok::<_,crate::admission::PrepareError>(())
         }).unwrap();
-        let values=match outcome {Outcome::Done(Ok(Value::Tuple(values)))=>values,Outcome::Done(Err(fault))=>panic!("checked original source factory reason={:?}",fault.reason),Outcome::Done(Ok(_))=>panic!("checked factory returned another value kind"),Outcome::Request(_)=>panic!("checked factory unexpectedly suspended")};(machine,values,shapes)
+        let values=match outcome {Outcome::Done(Ok(Value::Tuple(values)))=>values,Outcome::Done(Err(fault))=>panic!("checked original source factory reason={:?}",fault.reason),Outcome::Done(Ok(_))=>panic!("checked factory returned another value kind"),Outcome::Request(_)=>panic!("checked factory unexpectedly suspended")};(executable,machine,values,shapes)
     }
 
     #[test]
@@ -1575,7 +1575,7 @@ mod tests {
 
     #[test]
     fn checked_creator_arguments_keep_the_original_numeric_witnesses() {
-        let (machine,values,shapes)=stored_checked_callback_fixture(CREATOR_NUMERIC_SOURCE,crate::decl::Declarations::new());
+        let (_executable,machine,values,shapes)=stored_checked_callback_fixture(CREATOR_NUMERIC_SOURCE,crate::decl::Declarations::new());
         assert!(matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])));
         let Value::Function(parent)=&values[0] else {panic!("checked retained callback")};assert!(matches!(parent.captures.as_slice(),[Value::Function(_)]));
         assert!(matches!(parent.meanings.as_slice(),[ir::Type::Number(n),ir::Type::Number(m)] if n.to_u64()==Some(2)&&m.to_u64()==Some(3)),"actual checked creator use retains exact n=2,m=3");
@@ -1606,7 +1606,7 @@ mod tests {
     #[test]
     fn checked_alias_images_preserve_the_existing_formal_and_creator_layout() {
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
-        let (machine,values,shapes)=stored_checked_callback_fixture(ALIAS_SCOPE_SOURCE,declarations);
+        let (_executable,machine,values,shapes)=stored_checked_callback_fixture(ALIAS_SCOPE_SOURCE,declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();
         let definition=tables.definitions.iter().position(|definition|definition.label=="origin").unwrap();let own=&tables.definitions[definition].parameters;
         let (Value::Function(alias),Value::Function(vector),Value::Function(first),Value::Function(second))=(&values[0],&values[1],&values[2],&values[3]) else {panic!("checked stored source callbacks")};
