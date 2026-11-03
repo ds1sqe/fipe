@@ -700,9 +700,18 @@ mod dag_tests {
     }
 }
 
+struct KeptProgram {
+    program: Option<Rc<crate::mir::Program>>,
+    catalog: Rc<crate::admission::producer::Catalog>,
+}
+impl Drop for KeptProgram {
+    fn drop(&mut self) {super::release_program(&mut self.program);}
+}
+
 /// Scratch code and its authentic owners. This is private preparation, not an
 /// execution permit: the runtime owner still proves lineage and graph/profile gates.
 pub(crate) struct PreparedProgram {
+    kept: Option<KeptProgram>,
     joined: super::merge::Prepared,
     shapes: alloc::vec::Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
     owners: alloc::vec::Vec<Rc<crate::admission::producer::Catalog>>,
@@ -718,6 +727,37 @@ impl PreparedProgram {
     pub(crate) fn shapes(&self) -> &[Option<Rc<crate::compile::admission::BodyShape>>] {&self.shapes}
     pub(crate) fn owners(&self) -> &[Rc<crate::admission::producer::Catalog>] {&self.owners}
     pub(crate) fn prelude(&self) -> &crate::value::Prelude {&self.prelude}
+    pub(crate) fn retained_prelude(&self, meter: &RunMeter) -> Result<Rc<crate::value::Prelude>, crate::admission::RunError> {
+        meter.edges(1)?;
+        Ok(Rc::clone(&self.prelude))
+    }
+    pub(crate) fn known_global<'a>(
+        &self,
+        machine: &'a super::Machine,
+        program: &crate::mir::Program,
+        definition: usize,
+        meter: &RunMeter,
+    ) -> Result<Option<&'a crate::value::Value>, crate::admission::RunError> {
+        use crate::admission::{Locator, RunError};
+        meter.work(1)?;
+        let invalid = || RunError::InvalidReference {at: Locator::default()};
+        if !core::ptr::eq(program, self.program()) {return Err(invalid());}
+        if self.code.0.catalog.generations.get(Space::Definition, definition).is_none() {
+            return Err(invalid());
+        }
+        let Some(kept) = &self.kept else {return Ok(None);};
+        if !machine.program.as_ref().zip(kept.program.as_ref())
+            .is_some_and(|(current, original)| Rc::ptr_eq(current, original)) {
+            return Err(RunError::StaleContext {at: Locator::default()});
+        }
+        meter.work(1)?;
+        let original = kept.catalog.generations.get(Space::Definition, definition);
+        if original.is_none() {return Ok(None);}
+        if original != self.code.0.catalog.generations.get(Space::Definition, definition) {
+            return Err(RunError::StaleContext {at: Locator::default()});
+        }
+        Ok(machine.globals.get(definition).and_then(Option::as_ref))
+    }
     pub(crate) fn finish(self, selected: &[usize], meter: Rc<RunMeter>)
         -> Result<ReadyProgram, crate::admission::RunError> {
         use crate::admission::{Locator, RunError};
@@ -739,7 +779,7 @@ impl ReadyProgram {
     pub(crate) fn install(self, machine: &mut super::Machine)
         -> (Rc<crate::mir::Program>, alloc::vec::Vec<Rc<crate::admission::producer::Catalog>>,
             crate::admission::producer::Executable) {
-        let PreparedProgram {joined, shapes, owners, code, prelude} = self.prepared;
+        let PreparedProgram {kept: _kept, joined, shapes, owners, code, prelude} = self.prepared;
         let (program, _, fresh) = joined.into_parts();
         if fresh {
             machine.truncate_globals(0);
@@ -760,6 +800,7 @@ pub(crate) fn prepare_program(
     machine: &super::Machine,
     code: &crate::admission::producer::Executable,
     kept_owners: &[Rc<crate::admission::producer::Catalog>],
+    kept_catalog: Option<&Rc<crate::admission::producer::Catalog>>,
     fresh: bool,
     meter: Rc<RunMeter>,
 ) -> Result<PreparedProgram, crate::admission::RunError> {
@@ -769,6 +810,17 @@ pub(crate) fn prepare_program(
     if !fresh && (machine.admission_shapes.len() != kept || kept_owners.len() != kept) {
         return Err(RunError::StaleContext {at: Locator::default()});
     }
+    let kept_program = if fresh {None} else {
+        meter.work(1)?;
+        meter.edges(2)?;
+        let program = machine.program.as_ref().ok_or_else(invalid)?;
+        let catalog = kept_catalog.ok_or_else(invalid)?;
+        if !Rc::ptr_eq(&program.tables, &catalog.tables)
+            || machine.globals.len() > catalog.tables.borrow().definitions.len() {
+            return Err(RunError::StaleContext {at: Locator::default()});
+        }
+        Some(KeptProgram {program: Some(Rc::clone(program)), catalog: Rc::clone(catalog)})
+    };
     let joined = super::merge::prepare(machine.program.as_deref(), &code.0.program,
         fresh, Rc::clone(&meter))?;
     let program = joined.program();
@@ -810,7 +862,14 @@ pub(crate) fn prepare_program(
     let prelude = checked_prelude(&tables, &meter)?;
     drop(tables);
     meter.edges(1)?;
-    Ok(PreparedProgram {joined, shapes, owners, code: code.clone(), prelude})
+    Ok(PreparedProgram {kept: kept_program, joined, shapes, owners, code: code.clone(), prelude})
+}
+
+/// Continue only the program already installed by the accepted scratch owner.
+pub(crate) fn run_installed(machine: &mut super::Machine)
+    -> crate::embed::Outcome<Result<crate::value::Value, super::Fault>> {
+    let program = machine.joined();
+    machine.advance(&program)
 }
 
 pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) {
@@ -3498,7 +3557,7 @@ mod prepared_program_tests {
         let code = report.into_executable().unwrap();
         let machine = Machine::new(None);
         let measure = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(&machine, &code, &[], true, Rc::clone(&measure)).unwrap();
+        let prepared = prepare_program(&machine, &code, &[], None, true, Rc::clone(&measure)).unwrap();
         let mut selected = Vec::new();
         // This fixture uses only canonical intrinsics; runtime selection is a
         // separate graph gate, not this cache/installation primitive control.
@@ -3530,7 +3589,7 @@ mod prepared_program_tests {
             let expected = finish_echoes(&mut ordinary, &code.0.program, outcome, false);
             let mut checked = Machine::new(budget);
             let proof = Rc::new(RunMeter::new(exact));
-            let ready = prepare_program(&checked, &code, &[], true, Rc::clone(&proof)).unwrap()
+            let ready = prepare_program(&checked, &code, &[], None, true, Rc::clone(&proof)).unwrap()
                 .finish(&selected, Rc::clone(&proof)).unwrap();
             assert_eq!(proof.charges(), used);
             let planned_main = ready.prepared.program().main;

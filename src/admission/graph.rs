@@ -263,6 +263,27 @@ impl<'a> InputRoots<'a> {
         machine: &'a crate::vm::Machine,
         meter: Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
+        self.calls_using(program, shapes, references, machine, None, meter)
+    }
+    pub(super) fn calls_prepared(
+        &self,
+        prepared: &'a crate::vm::admission::PreparedProgram,
+        references: &[(usize, usize)],
+        machine: &'a crate::vm::Machine,
+        meter: Rc<RunMeter>,
+    ) -> Result<Trace<'a>, RunError> {
+        self.calls_using(prepared.program(), prepared.shapes(), references,
+            machine, Some(prepared), meter)
+    }
+    fn calls_using(
+        &self,
+        program: &'a crate::mir::Program,
+        shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
+        references: &[(usize, usize)],
+        machine: &'a crate::vm::Machine,
+        prepared: Option<&'a crate::vm::admission::PreparedProgram>,
+        meter: Rc<RunMeter>,
+    ) -> Result<Trace<'a>, RunError> {
         meter.nodes(1)?;
         meter.edges(references.len())?;
         meter.work(
@@ -276,10 +297,13 @@ impl<'a> InputRoots<'a> {
             views: Vec::new(),
             shapes,
             machine: Some(machine),
-            prelude: crate::vm::admission::checked_prelude(
-                &program.tables.borrow(),
-                &meter,
-            )?,
+            prepared,
+            prelude: match prepared {
+                Some(prepared) => prepared.retained_prelude(&meter)?,
+                None => crate::vm::admission::checked_prelude(
+                    &program.tables.borrow(), &meter,
+                )?,
+            },
         };
         for root in &self.callables {
             meter.work(1)?;
@@ -1298,6 +1322,7 @@ pub(super) struct Trace<'a> {
     views: Vec<CallableView<'a>>,
     shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
     machine: Option<&'a crate::vm::Machine>,
+    prepared: Option<&'a crate::vm::admission::PreparedProgram>,
     prelude: Rc<Prelude>,
 }
 pub(super) struct Context<'a> {
@@ -3681,9 +3706,10 @@ impl<'a> Trace<'a> {
                     let value = self
                         .machine
                         .map(|machine| {
-                            crate::vm::admission::known_global(
-                                machine, program, index, meter,
-                            )
+                            match self.prepared {
+                                Some(prepared) => prepared.known_global(machine, program, index, meter),
+                                None => crate::vm::admission::known_global(machine, program, index, meter),
+                            }
                         })
                         .transpose()?
                         .flatten();
@@ -4159,6 +4185,7 @@ fn borrowed_values<'a>(
         views: Vec::new(),
         shapes: &[],
         machine: None,
+        prepared: None,
         prelude: crate::vm::admission::checked_prelude(
             &program.tables.borrow(),
             meter,
@@ -4200,6 +4227,92 @@ mod tests {
         vm::Machine,
     };
     use alloc::{boxed::Box, vec};
+
+    #[test]
+    fn prepared_graph_borrows_only_surviving_initialized_globals() {
+        use crate::admission::producer::{CheckedSession, CheckedReport};
+        use crate::vm::admission::{prepare_program, run_installed, ReferenceOrigins};
+        fn checked(source: &mut CheckedSession, text: &str) -> CheckedReport {
+            let Outcome::Done(result) = source.line(text) else {panic!("original source publication");};
+            let report = result.unwrap();
+            assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+            report
+        }
+        let mut source = CheckedSession::new(crate::decl::Declarations::new(),
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let first = checked(&mut source, "identity: Integer -> Integer = n => n\nfactory: () -> (Integer -> Integer) = _ => identity\nsaved: Integer -> Integer = factory ()\nwrapper: () -> Integer = _ => saved 7\n(wrapper, ())");
+        let code = first.executable().unwrap();
+        let installed_catalog = Rc::clone(&code.0.catalog);
+        let mut machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let ready = prepare_program(&machine, code, &[], None, true, Rc::clone(&setup)).unwrap()
+            .finish(&[], Rc::clone(&setup)).unwrap();
+        let (installed, owners, lease) = ready.install(&mut machine);
+        let Outcome::Done(Ok(Value::Tuple(values))) = run_installed(&mut machine) else {
+            panic!("original initialized callback and retained wrapper");
+        };
+        let Value::Function(wrapper) = &values[0] else {panic!("actual retained wrapper");};
+        let saved = installed_catalog.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == "saved").unwrap();
+        let saved_value = machine.globals().find(|(index, _)| *index == saved).unwrap().1;
+        let Value::Function(saved_closure) = saved_value else {panic!("initialized callable global");};
+        assert!(installed.bodies[wrapper.body].blocks.iter().any(|block|
+            block.statements.iter().any(|statement| matches!(statement,
+                crate::mir::Statement::Assign(_, crate::mir::Rvalue::Use(crate::mir::Operand::Global(index)))
+                    if *index == saved)) || matches!(&block.terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Value(crate::mir::Operand::Global(index)), ..}
+                    if *index == saved)), "actual retained code reads initialized saved global");
+        let next = checked(&mut source, "fresh = ()\n()");
+        let next_code = next.executable().unwrap();
+        let fresh = next_code.0.catalog.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == "fresh").unwrap();
+        assert!(fresh >= installed_catalog.tables.borrow().definitions.len());
+        let prepared = prepare_program(&machine, next_code, &owners, Some(&installed_catalog),
+            false, Rc::clone(&setup)).unwrap();
+        let program = prepared.program();
+        let lookup = Rc::new(RunMeter::new(RunLimits::default()));
+        assert!(core::ptr::eq(prepared.known_global(&machine, program, saved, &lookup).unwrap().unwrap(), saved_value));
+        assert!(prepared.known_global(&machine, program, fresh, &lookup).unwrap().is_none(),
+            "new definitions have no prior initialized value");
+        assert!(matches!(crate::vm::admission::known_global(&machine, program, saved, &lookup),
+            Err(RunError::InvalidReference {..})), "ordinary lookup still requires exact current program");
+        assert!(matches!(prepared.known_global(&machine, &installed, saved, &lookup),
+            Err(RunError::InvalidReference {..})), "a different program cannot borrow this prepared proof");
+        let fresh_prepared = prepare_program(&machine, next_code, &[], None, true, Rc::clone(&setup)).unwrap();
+        assert!(fresh_prepared.known_global(&machine, fresh_prepared.program(), saved, &lookup).unwrap().is_none());
+        let integer = prepared.prelude().integer.unwrap();
+        let expected = ir::Type::Function {parameter: Box::new(ir::Type::Tuple(Vec::new())),
+            result: Box::new(ir::Type::Meaning {index: integer, arguments: Vec::new()})};
+        let mut roots = InputRoots::collect(&values[0], &expected, &program.tables.borrow(),
+            prepared.prelude(), Rc::clone(&setup)).unwrap();
+        roots.closure_parts(program, prepared.shapes(), prepared.prelude(), Rc::clone(&setup)).unwrap();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[wrapper.body], ReferenceOrigins::Bodies(prepared.owners()), &next_code.0.catalog,
+            Rc::clone(&setup)).unwrap();
+        let fuel = machine.charged();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        assert!(trace.calls.iter().any(|call| call.complete && call.targets.iter()
+            .any(|context| trace.contexts[*context].body == saved_closure.body)),
+            "actual old callback is validated and reached through prospective globals");
+        let used = meter.charges();
+        drop(trace);
+        for limits in [RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work},
+            RunLimits {nodes: 0, ..RunLimits::default()}, RunLimits {edges: 0, ..RunLimits::default()},
+            RunLimits {work: 0, ..RunLimits::default()},
+            RunLimits {nodes: used.nodes - 1, ..RunLimits::default()},
+            RunLimits {edges: used.edges - 1, ..RunLimits::default()},
+            RunLimits {work: used.work - 1, ..RunLimits::default()}] {
+            let exact = limits.nodes == used.nodes && limits.edges == used.edges && limits.work == used.work;
+            let proof = Rc::new(RunMeter::new(limits));
+            let result = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&proof));
+            if exact {assert!(result.is_ok());} else {assert!(matches!(result, Err(RunError::LimitExceeded {..})));}
+            assert_eq!(machine.charged(), fuel);
+            assert!(core::ptr::eq(machine.program().unwrap(), &*installed));
+            assert!(core::ptr::eq(machine.globals().find(|(index, _)| *index == saved).unwrap().1, saved_value));
+        }
+        drop(lease);
+    }
 
     fn stored_callback_fixture(
         source: &str,
@@ -7870,6 +7983,7 @@ mod tests {
                     .collect(),
                 shapes: trace.shapes,
                 machine: trace.machine,
+                prepared: trace.prepared,
                 prelude: Rc::clone(&trace.prelude),
             }
         };
@@ -8806,6 +8920,7 @@ mod tests {
             views: Vec::new(),
             shapes: &shapes,
             machine: Some(&machine),
+            prepared: None,
             prelude: crate::vm::admission::checked_prelude(
                 &program.tables.borrow(),
                 &meter,
