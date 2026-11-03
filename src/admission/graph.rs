@@ -2000,6 +2000,8 @@ mod tests {
             "nonprefix wrappers retain Admit Fields0/1 directly in captures");
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
+        let meaning = tables.meanings.iter().position(|meaning|
+            meaning.label == "M" && tables.namespaces[meaning.namespace] == "methods").unwrap();
         let expected = ir::Type::Function {
             parameter: Box::new(ir::Type::Unit),
             result: Box::new(ir::Type::Meaning {
@@ -2023,7 +2025,7 @@ mod tests {
         let constructors = program.bodies[wrapper.body].blocks.iter().enumerate()
             .flat_map(|(block, value)| value.statements.iter().enumerate()
                 .filter_map(move |(statement, value)| matches!(value,
-                    crate::mir::Statement::Assign(_, crate::mir::Rvalue::Construct {..}))
+                    crate::mir::Statement::Assign(_, crate::mir::Rvalue::Construct {meaning: actual, ..}) if *actual == meaning)
                     .then_some((block, statement)))).collect::<Vec<_>>();
         assert_eq!(constructors.len(), depth + 1);
         let (block, statement) = *constructors.last().unwrap();
