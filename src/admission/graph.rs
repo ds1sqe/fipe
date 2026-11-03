@@ -1652,6 +1652,31 @@ mod tests {
     fn original_packed_generic_numeric_callback_preserves_its_valid_creator_use() {packed_numeric_creator(true);}
 
     #[test]
+    fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
+        let source="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [Integer; n] -> [Integer; m] -> ((() -> [Integer; n + m]) | ()) -> () -> ((() -> [Integer; n + m]) | ()) = left right callback => { saved = callback\n_ => saved }\nleft: [Integer; 2] = [1, 2]\nright: [Integer; 3] = [3, 4, 5]\nretained = make left right five\n(retained, five, [1, 2], [3, 4, 5], 7, \"s\")";
+        let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());let Value::Function(parent)=&values[0] else {panic!("original numeric packed creator")};let [packed @ Value::Packed(schema)]=parent.captures.as_slice() else {panic!("original immutable packed callback")};
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
+        let array=|length|ir::Type::Array {element:Box::new(ir::Type::Meaning {index:integer,arguments:Vec::new()}),length:Box::new(length)};
+        let callable=|length|ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(array(length))};
+        let p=usize::MAX-1;let q=usize::MAX-2;let a=usize::MAX-3;let double=callable(ir::Type::Sum(vec![ir::Type::Parameter(p),ir::Type::Parameter(p)]));let sum=callable(ir::Type::Sum(vec![ir::Type::Parameter(p),ir::Type::Parameter(q)]));
+        assert!(matches!(schema.source_type(),ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5)))));
+        // The values and bodies are genuine; only these alternative equations
+        // are mechanical, isolating scheduler fairness and late discovery.
+        let fuel=machine.charged();
+        for sibling in [false,true] {
+            let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut proof=crate::vm::admission::Prototype::new(Rc::clone(&meter)).unwrap();
+            proof.retain(packed,&ir::Type::Packed(vec![double.clone(),sum.clone()]),&tables).unwrap();
+            if sibling {proof.retain(&values[2],&array(ir::Type::Parameter(p)),&tables).unwrap();proof.retain(&values[3],&array(ir::Type::Parameter(q)),&tables).unwrap();}
+            assert!(proof.validate(program,&shapes,&prelude).unwrap(),"later finite choice must survive the impossible first numeric branch and sibling constraints");
+        }
+        for (value,valid) in [(&values[1],true),(&values[4],false)] {
+            let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();proof.retain(packed,&ir::Type::Packed(vec![ir::Type::Parameter(a),ir::Type::Unit]),&tables).unwrap();proof.retain(value,&ir::Type::Parameter(a),&tables).unwrap();
+            assert_eq!(proof.validate(program,&shapes,&prelude).unwrap(),valid,"the branch exposes a concrete callback obligation in the sibling");
+        }
+        let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();proof.retain(packed,&ir::Type::Packed(vec![callable(ir::Type::Parameter(p)),callable(ir::Type::Parameter(q))]),&tables).unwrap();proof.retain(&values[2],&array(ir::Type::Parameter(p)),&tables).unwrap();proof.retain(&values[3],&array(ir::Type::Parameter(q)),&tables).unwrap();assert!(!proof.validate(program,&shapes,&prelude).unwrap(),"neither alternative may evade the retained length2/3 equations");assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
     fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
         extern crate std;
         let source="identity = x => x\nmake: a -> () -> ((a | ()) * (a | ())) = value => { first: (a | ()) = value\nsecond: (a | ()) = value\n_ => (first, second) }\nobserve = retained => (retained, retained ())\nobserved = observe (make identity)\nother = make identity\n(observed, other, 7, \"s\")";
