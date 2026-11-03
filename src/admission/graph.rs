@@ -7090,6 +7090,64 @@ mod tests {
     }
 
     #[test]
+    fn inactive_map_from_an_actual_default_leaf_preserves_constructor_and_owner() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let code = Executable::check_source(
+            "use host\ntype Input { value: Maybe<Integer> }\nmapper: Integer -> String = value => { host.echo value\n\"unused\" }\ninput = Input\nmapped: Maybe<String> = input.value | map mapper\nmapped",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let definition = |label: &str| code.0.program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == label).unwrap();
+        let input = definition("input");
+        let mapper = definition("mapper");
+        let mut control = Machine::new(None);
+        let outcome = control.run(&code.0.program);
+        let Outcome::Done(Ok(Value::Record(mapped))) = outcome else {
+            panic!("original Nothing input must skip mapper and Host: {outcome:?}");
+        };
+        assert_eq!(mapped.constructor, 1);
+        assert!(mapped.fields.is_empty());
+        let Value::Record(input) = control.globals().find(|(index, _)| *index == input).unwrap().1 else {panic!("actual Input");};
+        assert!(matches!(input.fields.as_slice(), [Value::Record(value)] if Rc::ptr_eq(value, &mapped)));
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program,
+            prepared.shapes(), &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(
+            &prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let native = trace.calls.iter().position(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == "map")).unwrap();
+        assert!(trace.calls.iter().any(|call| call.results.iter().any(|result|
+            matches!(result, CallResult::DefaultLeaf(source) if matches!(source.evidence.leaf,
+                crate::vm::admission::DefaultLeaf::Record {constructor: 1, ..})))),
+            "the actual input originates at an authenticated no-child Default call");
+        let mapper = program.definitions[mapper].unwrap();
+        assert!(trace.contexts.iter().any(|context| context.body == mapper));
+        assert!(trace.contexts.iter().filter(|context| context.body == mapper)
+            .all(|context| context.entered_by.is_none()));
+        assert!(trace.calls[native].targets.is_empty());
+        assert!(trace.calls[native].complete, "known Nothing leaf input is complete without invoking mapper");
+        let output = trace.calls[native].results.iter().find_map(|result|
+            if let CallResult::NativeOutput(index) = result {Some(*index)} else {None}).unwrap();
+        assert!(matches!(trace.outputs[output].source, ValueSource::DefaultLeaf(_)),
+            "native passthrough retains the actual Default producer owner");
+        let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+        let (returned, ready) = trace.return_fields(program, &references, main, &[], &meter).unwrap();
+        assert!(ready && returned.iter().any(|source| matches!(source,
+            ValueSource::NativeOutput(index) if *index == output)));
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
     fn inactive_map_preserves_error_callback_output_and_downstream_authority() {
         inactive_native_callback_output(false, false);
     }
