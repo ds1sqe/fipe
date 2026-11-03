@@ -522,11 +522,7 @@ impl<'a> Trace<'a> {
                             match context.arguments.get(local-1).and_then(Option::as_ref) {
                                 Some(ArgumentSource::Operand(source))=>SourceWork::read(&mut pending,source.context,source.block,source.before,source.operand,&item.fields,goal,meter)?,
                                 Some(ArgumentSource::Sources(sources))=>{for source in sources {meter.work(1)?;SourceWork::emit(&mut pending,*source,&item.fields,goal,meter)?;}},
-                                None=>{
-                                    if let Some(ValueSource::Value(Value::Function(closure)))=context.origin {
-                                        if let Some(value)=closure.filled.get(local-1) {SourceWork::emit(&mut pending,ValueSource::Value(value),&item.fields,goal,meter)?;} else {results[goal].complete=false;}
-                                    } else {results[goal].complete=false;}
-                                },
+                                None=>results[goal].complete=false,
                             }
                         }
                     }
@@ -541,7 +537,12 @@ impl<'a> Trace<'a> {
 
 #[cfg(test)]
 fn borrowed_values<'a>(program:&'a crate::mir::Program,body_index:usize,site:(usize,usize),operand:crate::mir::Operand,fields:&[usize],origin:Option<&'a Value>,references:&[(usize,usize)],meter:&Rc<RunMeter>)->Result<Vec<&'a Value>,RunError> {
-    let trace=Trace {contexts:alloc::vec![Context {body:body_index,meanings:Rc::new(Forest::default()),origin:origin.map(ValueSource::Value),arguments:Vec::new()}],calls:Vec::new()};
+    let mut arguments=Vec::new();
+    if let Some(Value::Function(closure))=origin {
+        meter.nodes(1)?;meter.edges(closure.filled.len())?;
+        for value in &closure.filled {meter.nodes(1)?;meter.edges(1)?;arguments.push(Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(value)])));}
+    }
+    let trace=Trace {contexts:alloc::vec![Context {body:body_index,meanings:Rc::new(Forest::default()),origin:origin.map(ValueSource::Value),arguments}],calls:Vec::new()};
     let (sources,_complete)=trace.sources(program,references,OperandUse {context:0,block:site.0,before:site.1,operand,fields:fields.to_vec()},meter)?;
     Ok(sources.into_iter().filter_map(|source|if let ValueSource::Value(value)=source {Some(value)}else{None}).collect())
 }
@@ -1271,6 +1272,30 @@ mod tests {
         let called=trace.calls.iter().find(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")).expect("original pure Test reaches the callback in its actual filled carrier");
         assert!(matches!(called.shape.parameters(),[ir::Type::Meaning {index,..}] if *index==integer));
         assert!(matches!(called.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.bool));
+        assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
+    fn borrowed_full_calls_keep_filled_and_new_callback_sources_distinct() {
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub first: Integer -> Integer\npub second: Integer -> Integer").unwrap();
+        let (machine,values,shapes)=stored_callback_fixture("make = _ => { combine = left right n => { value = left n\nright value }\npartial = combine (x => first x)\nn => partial (x => second x) n }\n(make (), 7, \"s\")",declarations);
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
+        let scalar=||ir::Type::Meaning {index:integer,arguments:Vec::new()};
+        let expected=ir::Type::Function {parameter:Box::new(scalar()),result:Box::new(scalar())};
+        let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
+        let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        roots.callables.truncate(1);let fuel=machine.charged();
+        let mut trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let (context,filled)=trace.contexts.iter().enumerate().find_map(|(index,context)|match context.origin {Some(ValueSource::Value(Value::Function(closure))) if closure.filled.len()==1&&program.bodies[context.body].arity==3=>Some((index,&closure.filled[0])),_=>None}).expect("actual full invocation of a previously filled callback");
+        assert!(matches!(&trace.contexts[context].arguments[0],Some(ArgumentSource::Sources(sources)) if matches!(sources.as_slice(),[ValueSource::Value(value)] if core::ptr::eq(*value,filled))));
+        assert!(trace.contexts[context].arguments.get(1).is_some_and(Option::is_some),"new callback has its own source");
+        for label in ["first","second"] {assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label==label)),"{label}");}
+        // An absent/replaced source may not fall back to the old filled alias.
+        trace.contexts[context].arguments[0]=None;
+        let (sources,complete)=trace.sources(program,&references,OperandUse {context,block:0,before:0,operand:crate::mir::Operand::Local(1),fields:Vec::new()},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(sources.is_empty()&&!complete);
         assert_eq!(machine.charged(),fuel);
     }
 
