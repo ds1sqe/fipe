@@ -1578,13 +1578,36 @@ mod tests {
         let (_executable,machine,values,shapes)=stored_checked_callback_fixture(CREATOR_NUMERIC_SOURCE,crate::decl::Declarations::new());
         assert!(matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])));
         let Value::Function(parent)=&values[0] else {panic!("checked retained callback")};assert!(matches!(parent.captures.as_slice(),[Value::Function(_)]));
-        assert!(matches!(parent.meanings.as_slice(),[ir::Type::Number(n),ir::Type::Number(m)] if n.to_u64()==Some(2)&&m.to_u64()==Some(3)),"actual checked creator use retains exact n=2,m=3");
-        let program=machine.program().unwrap();let meter=Rc::new(RunMeter::new(RunLimits::default()));let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::clone(&meter)).unwrap();let mut exact=false;
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let make=tables.definitions.iter().find(|definition|definition.label=="make").unwrap();
+        let ir::Type::Function {parameter:left,result}= &make.ty else {panic!("original make signature")};let ir::Type::Function {parameter:right,..}=&**result else {panic!("original second parameter")};
+        let (ir::Type::Array {length:n,..},ir::Type::Array {length:m,..})=(&**left,&**right) else {panic!("original numeric argument places")};
+        let (ir::Type::Parameter(n),ir::Type::Parameter(m))=(&**n,&**m) else {panic!("original number binder IDs")};assert_ne!(n,m);
+        let body=&program.bodies[parent.body];let shape=shapes[parent.body].as_ref().unwrap();
+        for (id,expected) in [(*n,2),(*m,3)] {let position=body.hidden.iter().chain(&shape.parameters).position(|known|*known==id).expect("original retained number binder");assert!(matches!(&parent.meanings[position],ir::Type::Number(value) if value.to_u64()==Some(expected)),"actual creator numeric binding preserves original ID, not vector order");}drop(tables);
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::clone(&meter)).unwrap();let mut exact=false;
         crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::clone(&meter),|_,ty|{exact=matches!(&ty.0[0],ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5))));Ok(())}).unwrap();assert!(exact);
-        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let mut roots=InputRoots::collect(&values[0],&ir::Type::Parameter(usize::MAX),&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let mut roots=InputRoots::collect(&values[0],&ir::Type::Parameter(usize::MAX),&tables,&prelude,Rc::clone(&meter)).unwrap();let integer=prelude.integer.unwrap();drop(tables);let fuel=machine.charged();roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
+        let expected=ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(ir::Type::Array {element:Box::new(ir::Type::Meaning {index:integer,arguments:Vec::new()}),length:Box::new(ir::Type::Sum(vec![ir::Type::Number(2.into()),ir::Type::Number(3.into())]))})};
+        let mut typed=InputRoots::collect(&values[0],&expected,&program.tables.borrow(),&prelude,Rc::clone(&meter)).unwrap();typed.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();
+        let mut wrong=parent.as_ref().clone();wrong.captures[0]=values[2].clone();let wrong=Value::Function(Rc::new(wrong));
+        for expected in [ir::Type::Parameter(usize::MAX),expected] {let mut invalid=InputRoots::collect(&wrong,&expected,&program.tables.borrow(),&prelude,Rc::clone(&meter)).unwrap();assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)),Err(RunError::InvalidInputReference {..})),"preserved n2/m3 and actual expected5 cannot accept four");}
+        assert_eq!(machine.charged(),fuel);
     }
 
-    const CREATOR_NUMERIC_SOURCE:&str="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, 7, \"s\")";
+    #[test]
+    fn checked_retained_array_validation_uses_its_normalized_numeric_length() {
+        let source="make: [Integer; n] -> [Integer; m] -> [Integer; n + m] -> () -> [Integer; n + m] = left right values => { saved = values\n_ => saved }\nretained = make [1, 2] [3, 4, 5] [1, 2, 3, 4, 5]\nactual = retained ()\n(retained, actual, [1, 2, 3, 4], 7, \"s\")";
+        let (_executable,machine,values,shapes)=stored_checked_callback_fixture(source,crate::decl::Declarations::new());
+        assert!(matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])));
+        let Value::Function(parent)=&values[0] else {panic!("checked retained array")};assert!(matches!(parent.captures.as_slice(),[Value::Seq(parts)] if parts.len()==5));
+        let program=machine.program().unwrap();let meter=Rc::new(RunMeter::new(RunLimits::default()));let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::clone(&meter)).unwrap();let mut normalized=false;
+        crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::clone(&meter),|_,ty|{normalized=matches!(&ty.0[0],ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5)));Ok(())}).unwrap();assert!(normalized);
+        let mut wrong=parent.as_ref().clone();wrong.captures[0]=values[2].clone();let wrong=Value::Function(Rc::new(wrong));let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);
+        let mut valid=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::clone(&meter)).unwrap();let mut invalid=InputRoots::collect(&wrong,&expected,&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();
+        valid.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)),Err(RunError::InvalidInputReference {..})),"a known numeric length5 does not admit an actual array4");assert_eq!(machine.charged(),fuel);
+    }
+
+    const CREATOR_NUMERIC_SOURCE:&str="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nfour: () -> [Integer; 4] = _ => [1, 2, 3, 4]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, four, 7, \"s\")";
 
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
 
