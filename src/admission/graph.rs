@@ -312,39 +312,7 @@ impl<'a> InputRoots<'a> {
                 Ok(())
             })?;
         }
-        for root in &self.callables {
-            meter.work(1)?;
-            let Value::Function(closure) = root.value else {
-                unreachable!("collected callable")
-            };
-            let meanings =
-                root.meanings.as_ref().ok_or(RunError::InvalidReference {
-                    at: Locator {
-                        body: Some(closure.body),
-                        ..Locator::default()
-                    },
-                })?;
-            let origin = (!closure.captures.is_empty()
-                || !closure.guards.is_empty())
-            .then_some(ValueSource::Value(root.value));
-            meter.nodes(1)?;
-            meter.edges(closure.filled.len())?;
-            let mut arguments = Vec::new();
-            for value in &closure.filled {
-                meter.nodes(1)?;
-                meter.edges(1)?;
-                arguments.push(Some(ArgumentSource::Sources(alloc::vec![
-                    ValueSource::Value(value)
-                ])));
-            }
-            trace.insert(
-                closure.body,
-                Rc::clone(meanings),
-                origin,
-                arguments,
-                &meter,
-            )?;
-        }
+        trace.retain_roots(self, &meter)?;
         let mut progress = true;
         while progress {
             let previous =
@@ -1349,6 +1317,42 @@ pub(super) struct Context<'a> {
     arguments: Vec<Option<ArgumentSource<'a>>>,
 }
 impl<'a> Trace<'a> {
+    fn retain_roots(&mut self, roots: &InputRoots<'a>, meter: &Rc<RunMeter>) -> Result<(), RunError> {
+        for root in &roots.callables {
+            meter.work(1)?;
+            let Value::Function(closure) = root.value else {
+                unreachable!("collected callable")
+            };
+            let meanings =
+                root.meanings.as_ref().ok_or(RunError::InvalidReference {
+                    at: Locator {
+                        body: Some(closure.body),
+                        ..Locator::default()
+                    },
+                })?;
+            let origin = (!closure.captures.is_empty()
+                || !closure.guards.is_empty())
+            .then_some(ValueSource::Value(root.value));
+            meter.nodes(1)?;
+            meter.edges(closure.filled.len())?;
+            let mut arguments = Vec::new();
+            for value in &closure.filled {
+                meter.nodes(1)?;
+                meter.edges(1)?;
+                arguments.push(Some(ArgumentSource::Sources(alloc::vec![
+                    ValueSource::Value(value)
+                ])));
+            }
+            self.insert(
+                closure.body,
+                Rc::clone(meanings),
+                origin,
+                arguments,
+                &meter,
+            )?;
+        }
+        Ok(())
+    }
     fn source_base(
         &self,
         source: ValueSource<'a>,
@@ -2617,30 +2621,10 @@ impl<'a> Trace<'a> {
             &owner.meanings.0, Rc::clone(meter))?;
         meter.nodes(2)?;
         meter.edges(1)?;
-        let mut pending = alloc::vec![(&ty.0[0], Vec::new())];
-        while let Some((ty, fields)) = pending.pop() {
+        let mut pending = alloc::vec![(ty, Vec::new(), None)];
+        while let Some((ty, fields, anchor)) = pending.pop() {
             meter.work(1)?;
-            match ty {
-                ir::Type::Function {..} => {
-                    let shape = crate::vm::admission::callable_expectation(ty, Rc::clone(meter))?;
-                    let (sources, _complete) = self.return_fields(program, references, context, &fields, meter)?;
-                    for source in sources {
-                        meter.work(1)?;
-                        let view = self.prepare_view(source, program, &shape, meter)?;
-                        let body = self.view_body(&view, program)?;
-                        meter.nodes(1)?;
-                        meter.edges(view.arguments.len())?;
-                        let mut arguments = Vec::new();
-                        for argument in &view.arguments {
-                            meter.work(1)?;
-                            arguments.push(argument.as_ref().map(|source| source.copied(meter)).transpose()?);
-                        }
-                        meter.edges(1)?;
-                        let meanings = Rc::clone(&view.meanings);
-                        let view = self.insert_view(view, meter)?;
-                        self.insert(body, meanings, Some(ValueSource::View(view)), arguments, meter)?;
-                    }
-                }
+            match &ty.0[0] {
                 ir::Type::Tuple(parts) => {
                     for (field, ty) in parts.iter().enumerate() {
                         let length = fields.len().checked_add(1).ok_or_else(|| meter.refuse(RunBound::Edges))?;
@@ -2650,10 +2634,53 @@ impl<'a> Trace<'a> {
                         let mut path = Vec::with_capacity(length);
                         path.push(field);
                         path.extend_from_slice(&fields);
-                        pending.push((ty, path));
+                        pending.push((crate::vm::admission::copy_type(ty, Rc::clone(meter))?, path, anchor));
                     }
                 }
-                _ => (),
+                expected => {
+                    let (sources, _complete) = if let Some(source) = anchor {
+                        meter.edges(fields.len())?;
+                        meter.work(u64::try_from(fields.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                        let result = self.source_work(program, references, SourceWork::Emit {
+                            source, fields: fields.to_vec(), goal: 0}, meter)?;
+                        (result.values, result.complete)
+                    } else {self.return_fields(program, references, context, &fields, meter)?};
+                    for source in sources {
+                        meter.work(1)?;
+                        if matches!(expected, ir::Type::Function {..}) {
+                            let shape = crate::vm::admission::callable_expectation(expected, Rc::clone(meter))?;
+                            let view = self.prepare_view(source, program, &shape, meter)?;
+                            let body = self.view_body(&view, program)?;
+                            meter.nodes(1)?;
+                            meter.edges(view.arguments.len())?;
+                            let mut arguments = Vec::new();
+                            for argument in &view.arguments {
+                                meter.work(1)?;
+                                arguments.push(argument.as_ref().map(|source| source.copied(meter)).transpose()?);
+                            }
+                            meter.edges(1)?;
+                            let meanings = Rc::clone(&view.meanings);
+                            let view = self.insert_view(view, meter)?;
+                            self.insert(body, meanings, Some(ValueSource::View(view)), arguments, meter)?;
+                        } else if let ValueSource::Construct {context: creator, block, statement} = source {
+                            if !matches!(expected, ir::Type::Meaning {..}) {continue;}
+                            let creator = self.contexts.get(creator).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            let mut fields = crate::vm::admission::constructed_fields(program, self.shapes,
+                                (creator.body, block, statement), &creator.meanings.0, expected, Rc::clone(meter))?;
+                            for field in (0..fields.0.len()).rev() {
+                                meter.nodes(2)?;
+                                meter.edges(3)?;
+                                let ty = Forest(alloc::vec![fields.0.pop().expect("actual constructor field")]);
+                                pending.push((ty, alloc::vec![field], Some(source)));
+                            }
+                        } else if let ValueSource::Value(value) = source {
+                            let mut roots = InputRoots::collect(value, expected, &program.tables.borrow(),
+                                &self.prelude, Rc::clone(meter))?;
+                            roots.closure_parts(program, self.shapes, &self.prelude, Rc::clone(meter))?;
+                            self.retain_roots(&roots, meter)?;
+                        }
+                    }
+                }
             }
         }
         Ok(())

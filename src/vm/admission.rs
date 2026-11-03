@@ -1638,6 +1638,50 @@ pub(crate) fn preflight_value(
     )
 }
 
+pub(crate) fn constructed_fields(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize, usize),
+    creator_meanings: &[Type],
+    expected: &Type,
+    meter: Rc<RunMeter>,
+) -> Result<Forest, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    let invalid = || crate::value::Reason::Host("invalid constructed field source".into());
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        work.nodes(1)?;
+        work.proof(1)?;
+        let body = program.bodies.get(site.0).ok_or_else(invalid)?;
+        let shape = shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
+        let Some(crate::mir::Statement::Assign(local, crate::mir::Rvalue::Construct {
+            meaning, constructor, fields})) = body.blocks.get(site.1)
+                .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
+        let tables = program.tables.borrow();
+        let actual = project_context(&body.locals.get(*local).ok_or_else(invalid)?.ty,
+            body, shape, creator_meanings, &tables, &work)?;
+        let Type::Meaning {index, arguments} = &actual.0[0] else {return Err(invalid());};
+        if index != meaning || !super::resource::equal_current(&actual.0[0], expected, &work)? {
+            return Err(invalid());
+        }
+        let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
+        let variant = meaning.constructors.get(*constructor).ok_or_else(invalid)?;
+        if meaning.resource || variant.fields.len() != fields.len() {return Err(invalid());}
+        work.edges(fields.len())?;
+        let mut result = Forest::default();
+        for field in &variant.fields {
+            work.proof(1)?;
+            let mut ty = super::resource::materialize(&field.ty, &meaning.parameters, arguments,
+                &tables, &work, &mut Ok)?;
+            result.0.append(&mut ty.0);
+        }
+        normalize_projected(&mut result, &tables, &work)?;
+        Ok::<_, crate::value::Reason>(result)
+    })();
+    result.map_err(|_| meter.exhausted().map_or(RunError::InvalidInputReference {at}, Into::into))
+}
+
 pub(crate) fn constructed_receiver(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
