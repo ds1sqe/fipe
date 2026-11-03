@@ -950,6 +950,90 @@ pub(super) fn project_frame(
     project_context(ty,body,shape,&frame.meanings,&program.tables.borrow(),work)
 }
 
+/// Canonicalize only positions whose original type establishes number kind.
+/// Standalone witnesses and contextual alternatives keep their original role.
+fn normalize_projected(types:&mut Forest,tables:&ir::Tables,work:&super::resource::Work)->Result<(),crate::value::Reason> {
+    use crate::value::Reason;
+    let work=work.independent();
+    work.allocation(1,types.0.len(),types.0.len())?;
+    let mut pending=types.0.iter_mut().map(|ty|(ty,false)).collect::<alloc::vec::Vec<_>>();
+    while let Some((ty,number))=pending.pop() {
+        work.proof(1)?;
+        if number {
+            if matches!(ty,Type::Sum(_)) {
+                work.allocation(1,1,1)?;
+                let mut owned=Forest(alloc::vec![core::mem::replace(ty,Type::Unit)]);
+                normalize_number(&mut owned,&work)?;
+                *ty=owned.0.pop().expect("normalized number");
+            } else if !matches!(ty,Type::Number(_)|Type::Parameter(_)|Type::Session(_)) {
+                return Err(Reason::Host("invalid projected number kind".into()));
+            }
+            continue;
+        }
+        match ty {
+            Type::Array {element,length}=>{work.allocation(0,2,2)?;pending.push((element,false));pending.push((length,true));},
+            Type::Function {parameter,result}=>{work.allocation(0,2,2)?;pending.push((parameter,false));pending.push((result,false));},
+            Type::Meaning {index,arguments}=>{
+                work.proof(1)?;
+                let meaning=tables.meanings.get(*index).ok_or_else(||Reason::Host("invalid projected meaning".into()))?;
+                if meaning.parameter_kinds.len()!=arguments.len()||meaning.parameters.len()!=arguments.len() {return Err(Reason::Host("invalid projected number roles".into()));}
+                work.allocation(0,arguments.len(),arguments.len())?;
+                for (part,is_type) in arguments.iter_mut().zip(&meaning.parameter_kinds) {pending.push((part,!is_type));}
+            },
+            Type::Tuple(parts)|Type::Packed(parts)|Type::All(parts)|Type::Sum(parts)=>{
+                work.allocation(0,parts.len(),parts.len())?;pending.extend(parts.iter_mut().map(|part|(part,false)));
+            },
+            Type::Not(inner)=>{work.allocation(0,1,1)?;pending.push((inner,false));},
+            _=>(),
+        }
+    }
+    Ok(())
+}
+
+fn normalize_number(owned:&mut Forest,work:&super::resource::Work)->Result<(),crate::value::Reason> {
+    use crate::{types::{SourceTypes,Type as S,TypeWork},value::Reason};
+    work.allocation(2,1,1)?;
+    let mut source=SourceTypes::default();
+    while let Some(ty)=owned.0.last() {
+        work.proof(1)?;
+        match ty {
+            Type::Sum(parts)=>{work.allocation(0,parts.len(),parts.len())?;},
+            Type::Number(_)=>work.allocation(0,1,1)?,
+            Type::Parameter(_)|Type::Session(_)=>work.allocation(1,work.sum(core::mem::size_of::<usize>()*2,2)?,core::mem::size_of::<usize>()*2+2)?,
+            _=>return Err(Reason::Host("invalid numeric expression".into())),
+        }
+        match owned.0.pop().expect("numeric term") {
+            Type::Sum(parts)=>owned.0.extend(parts),
+            Type::Number(n)=>source.0.push(S::Number(n)),
+            Type::Parameter(id)=>source.0.push(S::Rigid(alloc::format!("p{id:0width$x}",width=core::mem::size_of::<usize>()*2))),
+            Type::Session(id)=>source.0.push(S::Rigid(alloc::format!("s{id:0width$x}",width=core::mem::size_of::<usize>()*2))),
+            _=>unreachable!("validated numeric term"),
+        }
+    }
+    let mut charge=|nodes,edges,amount|work.allocation(nodes,edges,usize::try_from(amount).map_err(|_|())?).map_err(|_|());
+    let mut policy=if work.is_bounded() {TypeWork::bounded(&mut charge)}else{TypeWork::ordinary()};
+    let mut result=crate::types::normalize_sum(source,&mut policy).map_err(|_|work.overflow())?;
+    let summed=matches!(result.0.first(),Some(S::Sum(_)));
+    if summed {let S::Sum(parts)=result.0.pop().expect("sum") else {unreachable!()};result.0=parts;}
+    work.allocation(1,result.0.len(),result.0.len())?;
+    while let Some(term)=result.0.last() {
+        work.proof(1)?;
+        if let S::Rigid(name)=term {work.proof(u64::try_from(name.len()).map_err(|_|work.overflow())?)?;}
+        let term=match result.0.pop().expect("canonical term") {
+            S::Number(n)=>Type::Number(n),
+            S::Rigid(name)=>{
+                let id=usize::from_str_radix(&name[1..],16).map_err(|_|Reason::Host("invalid numeric identity".into()))?;
+                match name.as_bytes()[0] {b'p'=>Type::Parameter(id),b's'=>Type::Session(id),_=>return Err(Reason::Host("invalid numeric identity".into()))}
+            },
+            _=>return Err(Reason::Host("invalid canonical numeric expression".into())),
+        };
+        owned.0.push(term);
+    }
+    work.proof(u64::try_from(owned.0.len()).map_err(|_|work.overflow())?)?;owned.0.reverse();
+    if summed {work.allocation(1,1,1)?;let parts=core::mem::take(&mut owned.0);owned.0.push(Type::Sum(parts));}
+    Ok(())
+}
+
 fn project_context(
     ty:&Type,
     body:&crate::mir::Body,
@@ -963,8 +1047,8 @@ fn project_context(
         return Err(Reason::Host("invalid checked witness layout".into()));
     }
     let prefix=super::resource::materialize(ty,&body.hidden,&meanings[..body.hidden.len()],tables,work,&mut Ok)?;
-    if shape.parameters.is_empty() {return Ok(prefix);}
-    super::resource::materialize(&prefix.0[0],&shape.parameters,&meanings[body.hidden.len()..],tables,work,&mut Ok)
+    let mut projected=if shape.parameters.is_empty() {prefix}else{super::resource::materialize(&prefix.0[0],&shape.parameters,&meanings[body.hidden.len()..],tables,work,&mut Ok)?};
+    normalize_projected(&mut projected,tables,work)?;Ok(projected)
 
 }
 
@@ -1130,25 +1214,9 @@ fn specialize_meanings(
         callable=result;
     }
     let pattern=project_context(callable,body,shape,&meanings.0,tables,work)?;
+    let mut actual=super::resource::materialize(actual,&[],&[],tables,&work.independent(),&mut Ok)?;normalize_projected(&mut actual,tables,work)?;
     let mut bindings=alloc::vec::Vec::new();
-    if !super::resource::matches(&pattern.0[0],actual,&mut bindings,work)? {
-        #[cfg(test)] {
-            extern crate std;
-            for (label,root) in [("pattern",&pattern.0[0]),("actual",actual)] {
-                let mut pending=alloc::vec![root];
-                for _ in 0..24 {
-                    let Some(ty)=pending.pop() else {break};
-                    match ty {
-                        Type::Number(n)=>std::println!("numeric shape {label}: Number {:?}",n.to_u64()),
-                        Type::Parameter(id)=>std::println!("numeric shape {label}: Parameter {id}"),
-                        Type::Array {element,length}|Type::Function {parameter:element,result:length}=>{std::println!("numeric shape {label}: {:?}",core::mem::discriminant(ty));pending.extend([&**length,&**element]);},
-                        Type::Sum(parts)|Type::Tuple(parts)=>{std::println!("numeric shape {label}: {:?} children={}",core::mem::discriminant(ty),parts.len());pending.extend(parts.iter().take(4).rev());},
-                        Type::Meaning {index,arguments}=>{std::println!("numeric shape {label}: Meaning {index}");pending.extend(arguments.iter().take(4).rev());},
-                        _=>std::println!("numeric shape {label}: {:?}",core::mem::discriminant(ty)),
-                    }
-                }
-            }
-        }
+    if !super::resource::matches(&pattern.0[0],&actual.0[0],&mut bindings,work)? {
         return Err(Reason::Host("checked callable shape mismatch".into()));
     }
     let mut projected=Forest::default();

@@ -91,7 +91,7 @@ pub(crate) struct TypeWork<'a> {
     charge:Option<&'a mut dyn FnMut(usize,usize,u64)->Result<(),()>>,
 }
 impl<'a> TypeWork<'a> {
-    fn ordinary()->Self {Self {charge:None}}
+    pub(crate) fn ordinary()->Self {Self {charge:None}}
     pub(crate) fn bounded(charge:&'a mut dyn FnMut(usize,usize,u64)->Result<(),()>)->Self {Self {charge:Some(charge)}}
     fn reserve(&mut self,nodes:usize,edges:usize,work:u64)->Result<(),TypeLimit> {
         self.charge.as_mut().map_or(Ok(()),|charge|charge(nodes,edges,work).map_err(|()|TypeLimit))
@@ -153,7 +153,7 @@ fn sum_terms(root:&Type,work:&mut TypeWork<'_>)->Result<(SourceTypes,crate::toke
     Ok((names,constant))
 }
 
-fn normalize_sum(mut pending:SourceTypes,work:&mut TypeWork<'_>)->Result<SourceTypes,TypeLimit> {
+pub(crate) fn normalize_sum(mut pending:SourceTypes,work:&mut TypeWork<'_>)->Result<SourceTypes,TypeLimit> {
     work.reserve(1,0,0)?;
     let mut terms=SourceTypes::default();let mut constant=crate::token::Magnitude::default();
     while let Some(part)=pending.0.last() {
