@@ -1463,7 +1463,7 @@ mod tests {
     fn dynamic_partial_completed_result_is_a_view_before_the_host_reply() {
         let mut declarations=crate::decl::Declarations::new();declarations.module("host","pub items: () -> Vec<Integer>\npub after: () -> Integer\npub relay: a -> a").unwrap();
         let source="use host\nstep = { (b, Nothing) x => (b, Just x), (b, Just p) x => (if p <= x { b } else { False }, Just x) }\nis_sorted: Ord a => Vec<a> -> Bool = xs => { (b, _) = xs | fold (True, Nothing) step\n b }\ntype Sorted<T: Ord>: Vec<T> where is_sorted self\nkeep: Ord a => Integer -> Sorted<a> -> Integer = n xs => host.after ()\napply_one = fn x y => {\n partial = fn x\n next = host.relay partial\n next y\n}\ngo = xs => apply_one keep 7 xs\n";
-        let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(go, 7, \"s\")"),declarations.clone());
+        let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}wrapper: Vec<Integer> -> Integer = xs => go xs\n(wrapper, 7, \"s\")"),declarations.clone());
         let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}go (host.items ())"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);let mut outcome=control.run(&executed);let mut order=Vec::new();
         loop {match outcome {
             Outcome::Request(crate::embed::Request::Call {declaration,arguments,..})=>{let label=control.program().unwrap().tables.borrow().declarations[declaration].label.clone();order.push(label.clone());let value=match label.as_str() {
