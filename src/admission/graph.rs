@@ -977,7 +977,7 @@ impl<'a> Trace<'a> {
             }
         }
         if !results[0].done {return Err(invalid());}
-        Ok((core::mem::take(&mut results[0].values),results[0].complete))
+        Ok(results.swap_remove(0))
     }
 
 }
