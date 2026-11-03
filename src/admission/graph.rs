@@ -5945,11 +5945,22 @@ mod tests {
 
     #[test]
     fn active_map_output_retains_the_actual_mapper_returned_callback() {
+        active_map_output(false);
+    }
+    #[test]
+    fn active_map_keeps_distinct_nonprimitive_elements_and_callback_captures() {
+        active_map_output(true);
+    }
+    fn active_map_output(distinct: bool) {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        declarations.module("host", "pub echo: Integer -> Integer\npub other: Integer -> Integer").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let text = "use host\nmapper: Integer -> (() -> Integer) = value => (_ => host.echo value)\nmapped: [() -> Integer; 1] = [7] | map mapper\n(mapped, (mapped | { [callback] => callback (), _ => 0 }))";
+        let text = if distinct {
+            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\nmapper: (() -> Integer) -> (() -> Integer) = callback => (_ => callback ())\nmapped: [() -> Integer; 2] = [left, right] | map mapper\n(mapped, (mapped | { [a, b] => (a (), b ()), _ => (0, 0) }))"
+        } else {
+            "use host\nmapper: Integer -> (() -> Integer) = value => (_ => host.echo value)\nmapped: [() -> Integer; 1] = [7] | map mapper\n(mapped, (mapped | { [callback] => callback (), _ => 0 }))"
+        };
         let Outcome::Done(report) = source.line(text) else {panic!("original source publication");};
         let report = report.unwrap();
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
@@ -5965,23 +5976,42 @@ mod tests {
         };
         assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "echo");
         assert_eq!(arguments, [Value::Int(7)]);
-        let Outcome::Done(Ok(Value::Tuple(values))) = control.reply(&code.0.program,
-            crate::embed::Reply::Value(Ok(Value::Int(7)))) else {panic!("original callback completion");};
-        assert_eq!(values[1], Value::Int(7));
+        let mut outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(7))));
+        if distinct {
+            let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+                panic!("original second element callback: {outcome:?}");
+            };
+            assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "other");
+            assert_eq!(arguments, [Value::Int(9)]);
+            outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(9))));
+        }
+        let Outcome::Done(Ok(Value::Tuple(values))) = outcome else {panic!("original callback completion");};
+        if distinct {
+            assert!(matches!(&values[1], Value::Tuple(values) if values.as_slice() == [Value::Int(7), Value::Int(9)]));
+        } else {assert_eq!(values[1], Value::Int(7));}
         let Value::Seq(returned) = &values[0] else {panic!("actual mapped sequence");};
         let Value::Seq(stored) = control.globals().find(|(index, _)| *index == mapped).unwrap().1
             else {panic!("actual stored mapped sequence");};
         assert!(Rc::ptr_eq(returned, stored));
-        let [Value::Function(callback)] = returned.as_slice() else {panic!("actual sole returned closure");};
-        assert!(matches!(callback.captures.as_slice(), [Value::Int(7)]));
-        assert!(callback.filled.is_empty());
+        assert_eq!(returned.len(), if distinct {2} else {1});
+        let Value::Function(callback) = &returned[0] else {panic!("actual mapped closure");};
         let original = control.program().unwrap();
+        for (index, value) in returned.iter().enumerate() {
+            let Value::Function(value) = value else {panic!("actual mapped closure");};
+            assert_eq!(value.body, callback.body);
+            assert!(value.filled.is_empty());
+            if distinct {
+                let target = original.definitions[definition(if index == 0 {"left"} else {"right"})].unwrap();
+                assert!(matches!(value.captures.as_slice(), [Value::Function(captured)] if captured.body == target));
+                if index == 1 {assert!(!Rc::ptr_eq(value, callback));}
+            } else {assert!(matches!(value.captures.as_slice(), [Value::Int(7)]));}
+        }
         let mapper_body = original.definitions[mapper].unwrap();
         assert!(original.bodies[mapper_body].blocks.iter().any(|block|
             block.statements.iter().any(|statement| matches!(statement,
                 crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {body, captures, ..})
                     if *body == callback.body && captures.as_slice() == [crate::mir::Operand::Local(1)]))),
-            "the mapper emits the exact callback with its original scalar capture");
+            "the mapper emits the exact callback with its original parameter capture");
         let machine = Machine::new(None);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None,
@@ -6003,6 +6033,38 @@ mod tests {
         assert!(trace.calls[native].targets.iter().any(|target| trace.contexts[*target].body == mapper_body));
         assert!(trace.contexts.iter().any(|context| context.body == callback.body && context.entered_by.is_some()),
             "downstream sequence extraction enters the actual mapper-returned callback");
+        if distinct {
+            let output = trace.calls[native].results.iter().find_map(|result|
+                if let CallResult::MappedOutput(index) = result {Some(*index)} else {None}).unwrap();
+            assert!(matches!(trace.mapped_outputs[output].layout, MapLayout::Sequence(2)));
+            assert_eq!(trace.mapped_outputs[output].elements.iter().map(|element| element.index)
+                .collect::<Vec<_>>(), [Some(0), Some(1)]);
+            for field in 0..2 {
+                let projected = trace.source_work(program, &references, SourceWork::Emit {
+                    source: ValueSource::MappedOutput(output), fields: alloc::vec![field], goal: 0,
+                }, &meter).unwrap();
+                assert!(projected.complete && !projected.values.is_empty());
+                let expected = program.definitions[definition(if field == 0 {"left"} else {"right"})].unwrap();
+                for source in projected.values {
+                    let view = trace.view_state(source, program, prepared.shapes(), &meter).unwrap().unwrap();
+                    let ValueSource::Closure {context, block, statement} = view.source else {
+                        panic!("actual mapper-created callback source");
+                    };
+                    let creator = trace.contexts[context].body;
+                    let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {captures, ..}) =
+                        &program.bodies[creator].blocks[block].statements[statement] else {unreachable!()};
+                    let (captures, ready) = trace.sources(program, &references, OperandUse {
+                        context, block, before: statement, operand: captures[0], fields: Vec::new(),
+                    }, &meter).unwrap();
+                    assert!(ready && !captures.is_empty());
+                    for capture in captures {
+                        let view = trace.view_state(capture, program, prepared.shapes(), &meter).unwrap().unwrap();
+                        assert_eq!(trace.view_body(&view, program).unwrap(), expected,
+                            "element projection preserves its own original callback capture");
+                    }
+                }
+            }
+        }
         let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
         let (returned, complete) = trace.return_fields(program, &references, main, &[0], &meter).unwrap();
         assert!(complete && !returned.is_empty(), "known mapped collection result is ready independently of its later Host reply");
