@@ -992,10 +992,20 @@ impl Subst {
         &self,numeric:&[Var],rigids:&[&str],work:&mut TypeWork<'_>,
         mut check:impl FnMut(&Self,&mut TypeWork<'_>)->Result<bool,TypeLimit>,
     )->Result<LengthState,TypeLimit> {
+        let mut position=0u64;
+        loop {if let Some(result)=self.consistency_step_using(numeric,rigids,position,work,&mut check)? {return Ok(result);}position=position.checked_add(1).ok_or(TypeLimit)?;}
+    }
+
+    /// One finite enumeration position. None yields without claiming refusal.
+    /// Replayed positions use the same immutable problem and pure physical check.
+    pub(crate) fn consistency_step_using(
+        &self,numeric:&[Var],rigids:&[&str],position:u64,work:&mut TypeWork<'_>,
+        mut check:impl FnMut(&Self,&mut TypeWork<'_>)->Result<bool,TypeLimit>,
+    )->Result<Option<LengthState>,TypeLimit> {
         let mut base=self.copied_using(work)?;
         let state=base.settle_using(work)?;
-        if state==LengthState::Inconsistent {return Ok(state);}
-        if state==LengthState::Settled&&check(&base,work)? {return Ok(state);}
+        if state==LengthState::Inconsistent {return Ok(Some(state));}
+        if position==0&&state==LengthState::Settled&&check(&base,work)? {return Ok(Some(state));}
         work.reserve(2,0,0)?;
         let mut variables=Vec::new();let mut atoms:Vec<String>=Vec::new();
         for atom in rigids {
@@ -1011,7 +1021,9 @@ impl Subst {
             Self::numeric_atoms(applied,&mut atoms,work)?;
         }
         for (left,right) in &base.lengths.0 {for root in [left,right] {Self::numeric_atoms(base.apply_using(root,work)?,&mut atoms,work)?;}}
-        if variables.is_empty() {return Ok(if state==LengthState::Settled&&atoms.is_empty() {LengthState::Inconsistent}else{LengthState::Ambiguous});}
+        if variables.is_empty() {return Ok(Some(if state==LengthState::Settled&&atoms.is_empty() {LengthState::Inconsistent}else{LengthState::Ambiguous}));}
+        if position==0 {return Ok(None);}
+        let mut remaining=position-1;
         let stride=atoms.len().checked_add(2).ok_or(TypeLimit)?;
         let width=variables.len().checked_mul(stride).ok_or(TypeLimit)?;
         work.extent(1,width,width)?;let mut digits=alloc::vec![0usize;width];let mut shell=0usize;
@@ -1022,7 +1034,7 @@ impl Subst {
                 if row[0]==0 {if row[1..].iter().any(|digit|*digit!=0) {canonical=false;break;}}
                 else {assigned=true;on_shell|=row[1..].contains(&shell);}
             }
-            if canonical&&assigned&&on_shell {
+            if remaining==0&&canonical&&assigned&&on_shell {
                 let mut trial=base.copied_using(work)?;let mut valid=true;
                 for (var,row) in variables.iter().zip(digits.chunks_exact(stride)) {
                     work.reserve(0,0,1)?;if row[0]==0 {continue;}
@@ -1035,8 +1047,9 @@ impl Subst {
                     let candidate=normalize_sum(terms,work)?;
                     if !trial.unify_using(&Type::Var(*var),&candidate.0[0],work)? {valid=false;break;}
                 }
-                if valid&&trial.settle_using(work)?==LengthState::Settled&&check(&trial,work)? {return Ok(LengthState::Settled);}
+                if valid&&trial.settle_using(work)?==LengthState::Settled&&check(&trial,work)? {return Ok(Some(LengthState::Settled));}
             }
+            if remaining==0 {return Ok(None);}remaining-=1;
             // Each shell visits every partial assignment with coefficients at
             // most shell, then advances; no variable or rigid sum is starved.
             // Width>=2 and >=2(s+1) states per shell cost >=2(S+1)(S+2)
@@ -1597,6 +1610,16 @@ mod consistency_query_tests {
         assert_eq!(query(3,generous()).0.unwrap(),LengthState::Inconsistent);
         for kind in [1,2] {assert!(query(kind,Cost {work:20_000,..generous()}).0.is_err(),"a failed candidate is not an inconsistency certificate or success");}
     }
+    #[test]
+    fn finite_numeric_steps_yield_without_starving_another_problem() {
+        let mut endless=Subst::default();let n=endless.fresh();endless.unify(&sum(&Type::Var(n),&Type::Var(n)),&number(1)).unwrap();
+        let mut ready=Subst::default();let m=ready.fresh();ready.unify(&Type::Var(m),&number(1)).unwrap();let before=endless.clone();
+        let mut left=100_000u64;let mut charge=|_:usize,_:usize,amount:u64|{left=left.checked_sub(amount).ok_or(())?;Ok(())};let mut work=TypeWork::bounded(&mut charge);
+        assert_eq!(endless.consistency_step_using(&[n],&[],0,&mut work,|_,_|Ok(true)).unwrap(),None,"Pending is neither mismatch nor quota");
+        assert_eq!(ready.consistency_step_using(&[m],&[],0,&mut work,|_,_|Ok(true)).unwrap(),Some(LengthState::Settled),"later branch gets its finite turn");
+        for position in [1,2,3,4] {assert_eq!(endless.consistency_step_using(&[n],&[],position,&mut work,|_,_|Ok(true)).unwrap(),None);assert_eq!(endless,before);}
+    }
+
     #[test]
     fn deep_trial_copy_and_failure_cleanup_keep_the_original_owner_iterative() {
         extern crate std;
