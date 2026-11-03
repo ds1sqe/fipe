@@ -1711,6 +1711,29 @@ pub(crate) fn default_leaf_output(
     classify_default_leaf(program, shapes, site, &actual.0[0], prelude, meter, prepared)
 }
 
+pub(crate) fn native_default_output(
+    program: &crate::mir::Program,
+    site: (usize, usize),
+    shape: &InvocationShape,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    meter.work(1)?;
+    let Some(crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), args, ..}) =
+        program.bodies.get(site.0).and_then(|body| body.blocks.get(site.1)).map(|block| &block.terminator)
+        else {return Err(RunError::InvalidReference {at});};
+    if !native_default(program, *declaration, Rc::clone(&meter))? {return Ok(None);}
+    if !args.is_empty() || !shape.parameters().is_empty()
+        || !matches!(shape.result(), Type::Meaning {index, arguments}
+            if [prelude.vec, prelude.deque].contains(&Some(*index)) && arguments.len() == 1) {
+        return Err(RunError::IncompatibleIntrinsic {declaration: *declaration, at});
+    }
+    // Literal Native calls retain their original catalog correspondence obligation.
+    Ok(Some(DefaultLeafEvidence {leaf: DefaultLeaf::Sequence, selected: None, intrinsic: None}))
+}
+
 pub(crate) fn pending_shape(
     machine: &super::Machine,
 ) -> Option<(&[Type], &Type, &[Type])> {

@@ -829,6 +829,36 @@ mod authority_tests {
     }
 
     #[test]
+    fn native_empty_default_rejects_a_custom_incompatible_result_schema() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.prelude = crate::decl::Namespace::parse("prelude", "pub default: ()").unwrap();
+        let mut producer = CheckedSession::new(declarations, crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let report = checked(&mut producer, "default");
+        let code = report.executable().unwrap();
+        let profile = Rc::new(Profile::new((*code.0.catalog.interface).clone(),
+            Vec::<super::super::profile::Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
+        let owner = CheckedMachine::new(profile, None);
+        let proof = meter();
+        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let program = prepared.program();
+        let declaration = program.bodies.iter().flat_map(|body| &body.blocks).find_map(|block| {
+            let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..} = block.terminator
+                else {return None;};
+            crate::vm::admission::native_default(program, index, Rc::clone(&proof)).unwrap().then_some(index)
+        }).expect("custom declaration still selects the original empty-sequence opcode");
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&proof)).unwrap();
+        let result = super::super::graph::InputRoots {callables: Vec::new()}
+            .calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof));
+        assert!(matches!(result, Err(RunError::IncompatibleIntrinsic {declaration: actual, ..}) if actual == declaration),
+            "a recognized label cannot certify an empty Seq as Unit");
+        assert!(owner.machine.program().is_none());
+        assert_eq!(owner.machine.charged(), 0);
+    }
+
+    #[test]
     fn native_only_callback_arguments_retain_their_actual_host_binding() {
         use super::super::profile::{Entry, Transport};
         let mut declarations = crate::decl::Declarations::new();

@@ -626,6 +626,11 @@ impl<'a> InputRoots<'a> {
                                 &meter,
                             )?;
                         }
+                        if let Some(evidence) = crate::vm::admission::native_default_output(
+                            program, (body, block), &shape, &trace.prelude, Rc::clone(&meter))? {
+                            meter.edges(1)?;
+                            completed.push(CallResult::DefaultLeaf(DefaultSource {call, evidence}));
+                        }
                         if let Some(callback) =
                             crate::vm::admission::native_callback(
                                 program,
@@ -1554,6 +1559,15 @@ impl<'a> Trace<'a> {
                 if !ready {
                     return Ok(None);
                 }
+            }
+            ValueSource::DefaultLeaf(source) => {
+                let producer = self.calls.get(source.call).ok_or_else(invalid)?;
+                if source.evidence.leaf != crate::vm::admission::DefaultLeaf::Sequence
+                    || layout != MapLayout::Sequence(0)
+                    || !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
+                    return Err(invalid());
+                }
+                if !producer.complete {return Ok(None);}
             }
             ValueSource::MappedOutput(index) => {
                 let prior =
@@ -3750,6 +3764,13 @@ impl<'a> Trace<'a> {
                         crate::vm::admission::DefaultLeaf::Record {constructor, ..} if constructor != 0) && payload {
                         meter.edges(1)?;
                         passthrough.push(original);
+                    } else if source.evidence.leaf == crate::vm::admission::DefaultLeaf::Sequence
+                        && callback == NativeCallback::Map {
+                        if let Some(output) = self.create_mapped_output(call, original,
+                            MapLayout::Sequence(0), &invocation, program, meter)? {
+                            meter.edges(1)?;
+                            mapped.push(output);
+                        } else {ready = false;}
                     } else {ready = false;}
                 }
                 _ => (),
@@ -4489,7 +4510,7 @@ impl<'a> Trace<'a> {
                 if matches!(callee, Callee::Host(_)) {
                     continue;
                 }
-                if matches!(callee, Callee::Derived {kind: ir::Derived::Default, ..}) && call.complete {
+                if matches!(callee, Callee::Derived {kind: ir::Derived::Default, ..} | Callee::Native(_)) && call.complete {
                     let mut closed = !call.results.is_empty();
                     for result in &call.results {
                         meter.work(1)?;
@@ -7142,6 +7163,50 @@ mod tests {
             }
         }
         assert!(found);
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn native_empty_default_retains_ready_whole_mapped_output_and_producer() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let code = Executable::check_source(
+            "use host\nmapper: Integer -> Integer = value => host.echo value\ninput: Vec<Integer> = Vec.default\ninput | map mapper",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(
+            &prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let producer = trace.calls.iter().enumerate().find_map(|(index, call)| {
+            let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..} =
+                program.bodies[call.site.0].blocks[call.site.1].terminator else {return None;};
+            crate::vm::admission::native_default(program, declaration, Rc::clone(&meter)).unwrap()
+                .then_some(index)
+        }).unwrap();
+        assert!(trace.calls[producer].complete);
+        assert!(trace.calls[producer].results.iter().any(|result| matches!(result,
+            CallResult::DefaultLeaf(source) if source.call == producer
+                && source.evidence.leaf == crate::vm::admission::DefaultLeaf::Sequence)));
+        let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+        let (returned, ready) = trace.return_fields(program, &references, main, &[], &meter).unwrap();
+        assert!(ready && !returned.is_empty());
+        for source in returned {
+            let ValueSource::MappedOutput(index) = source else {panic!("actual empty mapped container");};
+            let output = &trace.mapped_outputs[index];
+            assert!(output.layout == MapLayout::Sequence(0));
+            assert!(output.elements.is_empty());
+            assert!(trace.calls[output.call].complete && trace.calls[output.call].targets.is_empty());
+            assert!(matches!(output.source, ValueSource::DefaultLeaf(source) if source.call == producer));
+            assert!(trace.preflight_source(source, program, &references, &meter).unwrap());
+        }
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
