@@ -2813,7 +2813,7 @@ mod proof_replay_tests {
                 let mut proof=Prototype::new(Rc::clone(&meter))?;
                 let result=proof.search(|proof,prefix,position,_| {
                     let array=|length|Type::Array {element:Box::new(Type::Unit),length:Box::new(length)};
-                    let sum=|id,other,constant|Type::Sum(vec![Type::Parameter(id),Type::Parameter(other),Type::Parameter(id),Type::Number(constant.into())]);
+                    let sum=|id,other,constant:u64|Type::Sum(vec![Type::Parameter(id),Type::Parameter(other),Type::Parameter(id),Type::Number(constant.into())]);
                     let (left_type,right_type)=if case<3 {(array(sum(7,8,3u64)),array(if reverse {Type::Sum(vec![Type::Parameter(8),Type::Parameter(7),Type::Number((if case==2 {4u64}else{3}).into()),Type::Parameter(7)])}else{sum(7,8,if case==2 {4}else{3})}))}else{(array(Type::Parameter(7)),array(Type::Parameter(8)))};
                     let left=proof.source_schema(&left_type,1,&tables)?;let right=proof.source_schema(&right_type,if case==1||case==5 {1}else{2},&tables)?;
                     let n=proof.variable(1,false,7,true)?;let m=proof.variable(if case==1||case==5 {1}else{2},false,if case<3 {7}else{8},true)?;
@@ -2838,6 +2838,21 @@ mod proof_replay_tests {
                 let (result,_,exhausted)=run(case,reverse,limits);if quota==amount {assert_eq!(result,Ok(true));assert_eq!(exhausted,None);}else{assert!(matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));assert_eq!(exhausted,Some(bound));}
             }}
         }}
+    }
+    #[test]
+    fn numeric_source_partitions_do_not_starve_later_alignments() {
+        use alloc::boxed::Box;
+        let tables=ir::Tables::default();let prelude=crate::value::Prelude::new(&tables);let value=Value::Unit;
+        let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let mut pending_first=false;let mut aligned=false;
+        assert!(proof.search(|proof,prefix,position,_| {
+            let array=|id|Type::Array {element:Box::new(Type::Unit),length:Box::new(Type::Parameter(id))};
+            let left=proof.source_schema(&array(7),1,&tables)?;let right=proof.source_schema(&array(8),2,&tables)?;
+            let n=proof.variable(1,false,7,true)?;let m=proof.variable(2,false,8,true)?;let q=proof.variable(3,false,9,true)?;
+            assert!(proof.equation(&S::Sum(vec![S::Var(q),S::Var(q)]),&S::Sum(vec![S::Var(n),S::Var(m)]))?);
+            let schemas=vec![(&value,1,left),(&value,2,right)];
+            let step=match proof.freeze_sources(&schemas,prefix)? {ProofStep::Compatible=>proof.consistent_values_step(Vec::new(),&tables,&prelude,&schemas,position)?,step=>step};
+            pending_first|=prefix==[0]&&step==ProofStep::NumericPending;aligned|=prefix==[1]&&step==ProofStep::Compatible;Ok(step)
+        }).unwrap());assert!(pending_first&&aligned);assert!(proof.variables.is_empty());assert_eq!(proof.subst,crate::types::Subst::default());
     }
     #[test]
     fn source_alignment_preserves_scopes_injectivity_and_abstract_structure() {
