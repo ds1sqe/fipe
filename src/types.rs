@@ -90,8 +90,9 @@ impl Drop for SourceTypes {
 pub(crate) struct TypeWork<'a> {
     charge:Option<&'a mut dyn FnMut(usize,usize,u64)->Result<(),()>>,
 }
-impl TypeWork<'_> {
+impl<'a> TypeWork<'a> {
     fn ordinary()->Self {Self {charge:None}}
+    pub(crate) fn bounded(charge:&'a mut dyn FnMut(usize,usize,u64)->Result<(),()>)->Self {Self {charge:Some(charge)}}
     fn reserve(&mut self,nodes:usize,edges:usize,work:u64)->Result<(),TypeLimit> {
         self.charge.as_mut().map_or(Ok(()),|charge|charge(nodes,edges,work).map_err(|()|TypeLimit))
     }
@@ -101,6 +102,56 @@ impl TypeWork<'_> {
 }
 #[derive(Debug)]
 pub(crate) struct TypeLimit;
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum LengthState {Settled,Ambiguous,Inconsistent}
+
+#[derive(Debug)]
+enum SolveFailure {Limit(TypeLimit),Mismatch(Box<Mismatch>)}
+impl From<TypeLimit> for SolveFailure {fn from(limit:TypeLimit)->Self {Self::Limit(limit)}}
+
+fn different(expected:&Type,actual:&Type,work:&mut TypeWork<'_>)->Result<(),SolveFailure> {
+    let mut expected=copy_type(expected,None,false,work)?;let mut actual=copy_type(actual,None,false,work)?;
+    work.reserve(1,0,1)?;
+    Err(SolveFailure::Mismatch(Box::new(Mismatch::Different {expected:expected.0.pop().expect("expected type"),actual:actual.0.pop().expect("actual type")})))
+}
+fn occurs(var:Var,mut ty:SourceTypes,work:&mut TypeWork<'_>)->Result<(),SolveFailure> {
+    work.reserve(1,0,1)?;
+    Err(SolveFailure::Mismatch(Box::new(Mismatch::Occurs {variable:var,ty:ty.0.pop().expect("occurring type")})))
+}
+fn discard_mismatch(mismatch:&mut Mismatch) {
+    match mismatch {Mismatch::Different {expected,actual}=>{SourceTypes::drain(expected);SourceTypes::drain(actual);},Mismatch::Occurs {ty,..}=>SourceTypes::drain(ty),Mismatch::DepthLimit=>()}
+}
+
+fn take_children(owner:&mut SourceTypes) {
+    match owner.0.pop().expect("parent type") {
+        Type::Named {arguments,..}|Type::Tuple(arguments)|Type::Either(arguments)=>owner.0=arguments,
+        Type::Function {parameter,result}=>owner.0.extend([*parameter,*result]),
+        Type::Array {element,length}=>owner.0.extend([*element,*length]),
+        _=>unreachable!("matched structural source type"),
+    }
+}
+
+fn magnitude_work(left:&crate::token::Magnitude,right:&crate::token::Magnitude,work:&mut TypeWork<'_>)->Result<(),TypeLimit> {
+    if work.charge.is_some() {
+        let limbs=left.bit_length().max(right.bit_length()).div_ceil(64).checked_add(1).ok_or(TypeLimit)?;
+        work.extent(1,limbs,limbs.checked_mul(4).ok_or(TypeLimit)?)?;
+    }
+    Ok(())
+}
+fn sum_terms(root:&Type,work:&mut TypeWork<'_>)->Result<(SourceTypes,crate::token::Magnitude),TypeLimit> {
+    let mut pending=copy_type(root,None,false,work)?;
+    if matches!(pending.0.first(),Some(Type::Sum(_))) {let Type::Sum(parts)=pending.0.pop().expect("sum root") else {unreachable!()};pending.0=parts;}
+    work.reserve(1,0,0)?;let mut names=SourceTypes::default();let mut constant=crate::token::Magnitude::default();
+    // Original terms are processed in source/canonical order, not stack order.
+    work.extent(0,0,pending.0.len())?;pending.0.reverse();
+    while let Some(part)=pending.0.last() {
+        work.reserve(0,0,1)?;
+        let added=if let Type::Number(number)=part {magnitude_work(&constant,number,work)?;Some(constant.add(number))}else{work.reserve(0,1,1)?;None};
+        match pending.0.pop().expect("sum term") {Type::Number(_)=>constant=added.expect("constant term"),other=>names.0.push(other)}
+    }
+    Ok((names,constant))
+}
 
 fn normalize_sum(mut pending:SourceTypes,work:&mut TypeWork<'_>)->Result<SourceTypes,TypeLimit> {
     work.reserve(1,0,0)?;
@@ -170,7 +221,8 @@ fn copy_type<'a>(root:&'a Type,subst:Option<&'a Subst>,erase_limits:bool,work:&m
                 let mut parts=SourceTypes(done.0.split_off(done.0.len()-count));
                 let built=match ty {
                     Type::Named {name,..}=>Type::Named {name:name.clone(),arguments:core::mem::take(&mut parts.0)},
-                    Type::Sum(_)=>{let mut normalized=normalize_sum(parts,work)?;done.0.append(&mut normalized.0);continue;},
+                    Type::Sum(_) if subst.is_some()||erase_limits=>{let mut normalized=normalize_sum(parts,work)?;done.0.append(&mut normalized.0);continue;},
+                    Type::Sum(_)=>Type::Sum(core::mem::take(&mut parts.0)),
                     Type::Tuple(_)=>Type::Tuple(core::mem::take(&mut parts.0)),
                     Type::Either(_)=>Type::Either(core::mem::take(&mut parts.0)),
                     Type::Both(_)=>Type::Both(core::mem::take(&mut parts.0)),
@@ -628,7 +680,7 @@ pub enum Mismatch {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Subst {
     bindings: Vec<Option<Type>>,
-    lengths: Vec<(Type, Type)>,
+    lengths: Lengths,
     /// The variables solved since the outermost open mark, oldest first,
     /// so a trial can be undone without a copy of the bindings.
     trail: Vec<Var>,
@@ -642,9 +694,11 @@ impl Drop for Subst {
                 drop(SourceTypes(alloc::vec![ty]));
             }
         }
-        drain_lengths(&mut self.lengths);
     }
 }
+#[derive(Clone,Debug,Default,PartialEq,Eq)]
+struct Lengths(Vec<(Type,Type)>);
+impl Drop for Lengths {fn drop(&mut self) {drain_lengths(&mut self.0);}}
 fn drain_lengths(lengths: &mut Vec<(Type, Type)>) {
     for (left, right) in lengths.drain(..) {
         drop(SourceTypes(alloc::vec![left]));
@@ -656,14 +710,9 @@ fn drain_lengths(lengths: &mut Vec<(Type, Type)>) {
 pub(crate) struct SubstMark {
     count: usize,
     trail: usize,
-    lengths: Vec<(Type, Type)>,
+    lengths: Lengths,
 }
 
-impl Drop for SubstMark {
-    fn drop(&mut self) {
-        drain_lengths(&mut self.lengths);
-    }
-}
 
 impl Subst {
     /// A substitution over `bindings`, one per variable from `Var(0)`.
@@ -671,7 +720,7 @@ impl Subst {
     pub(crate) const fn from_bindings(bindings: Vec<Option<Type>>) -> Self {
         Self {
             bindings,
-            lengths: Vec::new(),
+            lengths: Lengths(Vec::new()),
             trail: Vec::new(),
             marks: 0,
         }
@@ -708,7 +757,6 @@ impl Subst {
         for ty in self.bindings.drain(mark.count..).flatten() {
             drop(SourceTypes(alloc::vec![ty]));
         }
-        drain_lengths(&mut self.lengths);
         self.lengths = core::mem::take(&mut mark.lengths);
         self.marks -= 1;
         if self.marks == 0 {
@@ -757,8 +805,7 @@ impl Subst {
     }
 
     pub fn fresh(&mut self) -> Var {
-        self.bindings.push(None);
-        Var(u32::try_from(self.bindings.len() - 1).unwrap_or(u32::MAX))
+        self.fresh_using(&mut TypeWork::ordinary()).expect("ordinary type operations have no quota")
     }
 
     /// The type with every solved variable replaced, to a fixed point.
@@ -767,86 +814,114 @@ impl Subst {
         copy_type(ty,Some(self),false,&mut TypeWork::ordinary()).expect("ordinary type operations have no quota").0.pop().expect("one applied type")
     }
 
-    fn unify_sum(
-        &mut self,
-        expected: &Type,
-        actual: &Type,
-    ) -> Result<(), Box<Mismatch>> {
-        fn terms(ty: &Type) -> (Vec<Type>, crate::token::Magnitude) {
-            let parts = match ty {
-                Type::Sum(parts) => parts.clone(),
-                other => alloc::vec![other.clone()],
+    fn bind_using(&mut self,var:Var,value:&mut SourceTypes,work:&mut TypeWork<'_>)->Result<(),TypeLimit> {
+        assert!(self.get(var).is_none(),"unification fills only unsolved slots");
+        if self.marks>0 {work.reserve(0,1,1)?;}
+        self.bind(var,value.0.pop().expect("binding type"));Ok(())
+    }
+    pub(crate) fn fresh_using(&mut self,work:&mut TypeWork<'_>)->Result<Var,TypeLimit> {
+        let index=if work.charge.is_some() {u32::try_from(self.bindings.len()).map_err(|_|TypeLimit)?}else{u32::try_from(self.bindings.len()).unwrap_or(u32::MAX)};
+        work.reserve(1,1,1)?;self.bindings.push(None);Ok(Var(index))
+    }
+    pub(crate) fn apply_using(&self,ty:&Type,work:&mut TypeWork<'_>)->Result<SourceTypes,TypeLimit> {copy_type(ty,Some(self),false,work)}
+    /// Add an equation; delayed lengths still require settle_using before proof.
+    pub(crate) fn unify_using(&mut self,expected:&Type,actual:&Type,work:&mut TypeWork<'_>)->Result<bool,TypeLimit> {
+        match self.unify_operation(expected,actual,work) {
+            Ok(())=>Ok(true),Err(SolveFailure::Limit(limit))=>Err(limit),
+            Err(SolveFailure::Mismatch(mut mismatch))=>{discard_mismatch(&mut mismatch);Ok(false)},
+        }
+    }
+    fn unify_operation(&mut self,expected:&Type,actual:&Type,work:&mut TypeWork<'_>)->Result<(),SolveFailure> {
+        work.reserve(1,0,1)?;let mut pending=SourceTypes::default();let mut first=Some((expected,actual));
+        loop {
+            let mut pair=if let Some(pair)=first.take() {Some(pair)}else{None};
+            if pair.is_none() {
+                if pending.0.is_empty() {break;}
+                let count=pending.0.len();pair=Some((&pending.0[count-2],&pending.0[count-1]));
+            }
+            let (left,right)=pair.expect("equation");work.reserve(0,0,1)?;
+            if work.charge.is_none()&&(self.too_deep(left)||self.too_deep(right)) {return Err(SolveFailure::Mismatch(Box::new(Mismatch::DepthLimit)));}
+            let mut expected=copy_type(left,Some(self),false,work)?;let mut actual=copy_type(right,Some(self),false,work)?;
+            if !pending.0.is_empty() {
+                work.reserve(1,2,2)?;let right=pending.0.pop().expect("actual equation");let left=pending.0.pop().expect("expected equation");drop(SourceTypes(alloc::vec![left,right]));
+            }
+            let left=&expected.0[0];let right=&actual.0[0];
+            if equal_types(left,right,work)? {continue;}
+            if matches!(left,Type::Sum(_))||matches!(right,Type::Sum(_)) {self.unify_sum_operation(left,right,work)?;continue;}
+            let count=match (left,right) {
+                (Type::Var(a),Type::Var(b))=>{
+                    work.reserve(1,1,1)?;let mut value=SourceTypes(alloc::vec![Type::Var(*core::cmp::min(a,b))]);self.bind_using(*core::cmp::max(a,b),&mut value,work)?;continue;
+                },
+                (Type::Var(var),other)|(other,Type::Var(var))=>{
+                    if contains_type(other,*var,work)? {return occurs(*var,copy_type(other,None,false,work)?,work);}
+                    let mut value=copy_type(other,None,true,work)?;self.bind_using(*var,&mut value,work)?;continue;
+                },
+                (Type::Limited {..},_)=>{
+                    work.reserve(0,3,3)?;
+                    let Type::Limited {name,meaning}=expected.0.pop().expect("limited expected") else {unreachable!()};expected.0.push(*name);pending.0.push(*meaning);pending.0.push(actual.0.pop().expect("actual type"));continue;
+                },
+                (_,Type::Limited {..})=>{
+                    work.reserve(0,3,3)?;
+                    let Type::Limited {name,meaning}=actual.0.pop().expect("limited actual") else {unreachable!()};actual.0.push(*name);pending.0.push(*meaning);pending.0.push(expected.0.pop().expect("expected type"));continue;
+                },
+                (Type::Tuple(a),Type::Tuple(b))|(Type::Either(a),Type::Either(b)) if a.len()==b.len()=>a.len(),
+                (Type::Named {name:a,arguments:x},Type::Named {name:b,arguments:y})=>{
+                    let origin=|origin:&Origin|match origin {Origin::Host(name)|Origin::File(name)=>name.len(),_=>0};
+                    let extent=a.name.len().max(b.name.len()).checked_add(origin(&a.origin).max(origin(&b.origin))).ok_or(TypeLimit)?;work.extent(0,0,extent)?;
+                    if a!=b||x.len()!=y.len() {return different(left,right,work);}x.len()
+                },
+                (Type::Array {..},Type::Array {..})|(Type::Function {..},Type::Function {..})=>2,
+                _=>return different(left,right,work),
             };
-            let mut names = Vec::new();
-            let mut constant = crate::token::Magnitude::default();
-            for part in parts {
-                if let Type::Number(n) = part {
-                    constant = constant.add(&n);
-                } else {
-                    names.push(part);
-                }
-            }
-            (names, constant)
+            let array=matches!(left,Type::Array {..});
+            let slots=count.checked_mul(4).ok_or(TypeLimit)?;work.extent(2,slots,slots)?;
+            take_children(&mut expected);take_children(&mut actual);
+            if array {expected.0.reverse();actual.0.reverse();}
+            while let (Some(left),Some(right))=(expected.0.pop(),actual.0.pop()) {pending.0.push(left);pending.0.push(right);}
         }
-        let (left_terms, a) = terms(expected);
-        let (right_terms, b) = terms(actual);
-        let (mut left, mut right) = (Vec::new(), Vec::new());
-        let (mut l, mut r) = (
-            left_terms.into_iter().peekable(),
-            right_terms.into_iter().peekable(),
-        );
-        while let (Some(a), Some(b)) = (l.peek(), r.peek()) {
-            match number_order(a, b) {
-                core::cmp::Ordering::Equal => {
-                    l.next();
-                    r.next();
-                }
-                core::cmp::Ordering::Less => left.extend(l.next()),
-                core::cmp::Ordering::Greater => right.extend(r.next()),
+        Ok(())
+    }
+
+    fn unify_sum_operation(&mut self,expected:&Type,actual:&Type,work:&mut TypeWork<'_>)->Result<(),SolveFailure> {
+        let (mut l,a)=sum_terms(expected,work)?;let (mut r,b)=sum_terms(actual,work)?;
+        work.reserve(2,0,0)?;let mut left=SourceTypes::default();let mut right=SourceTypes::default();
+        work.extent(0,0,l.0.len().checked_add(r.0.len()).ok_or(TypeLimit)?)?;l.0.reverse();r.0.reverse();
+        while let (Some(a),Some(b))=(l.0.last(),r.0.last()) {
+            let width=match (a,b) {(Type::Rigid(a),Type::Rigid(b))=>a.len().max(b.len()),_=>1};work.extent(0,0,width)?;
+            match number_order(a,b) {
+                core::cmp::Ordering::Equal=>{work.reserve(1,2,2)?;drop(SourceTypes(alloc::vec![l.0.pop().expect("left canceled term"),r.0.pop().expect("right canceled term")]));},
+                core::cmp::Ordering::Less=>{work.reserve(0,1,1)?;left.0.push(l.0.pop().expect("left term"));},
+                core::cmp::Ordering::Greater=>{work.reserve(0,1,1)?;right.0.push(r.0.pop().expect("right term"));},
             }
         }
-        left.extend(l);
-        right.extend(r);
-        for (names, others, constant, other_constant) in
-            [(&left, &right, &a, &b), (&right, &left, &b, &a)]
-        {
-            if let [Type::Var(var)] = names.as_slice() {
-                if let Some(difference) = other_constant.checked_sub(constant) {
-                    let mut parts = others.clone();
-                    parts.push(Type::Number(difference));
-                    let ty = Type::sum(parts);
-                    if ty.contains(*var) {
-                        return Err(Box::new(Mismatch::Occurs {
-                            variable: *var,
-                            ty,
-                        }));
-                    }
-                    self.bind(*var, ty);
-                    return Ok(());
+        let remaining=l.0.len().checked_add(r.0.len()).ok_or(TypeLimit)?;work.extent(0,remaining,remaining.checked_mul(2).ok_or(TypeLimit)?)?;
+        l.0.reverse();r.0.reverse();left.0.append(&mut l.0);right.0.append(&mut r.0);
+        for (names,others,constant,other_constant) in [(&left,&right,&a,&b),(&right,&left,&b,&a)] {
+            if let [Type::Var(var)]=names.0.as_slice() {
+                magnitude_work(other_constant,constant,work)?;
+                if let Some(difference)=other_constant.checked_sub(constant) {
+                    let extent=others.0.len().checked_add(1).ok_or(TypeLimit)?;work.extent(1,extent,extent)?;
+                    let mut parts=SourceTypes::default();
+                    for ty in &others.0 {let mut copied=copy_type(ty,None,false,work)?;parts.0.append(&mut copied.0);}
+                    work.reserve(1,0,1)?;parts.0.push(Type::Number(difference));let mut ty=normalize_sum(parts,work)?;
+                    if contains_type(&ty.0[0],*var,work)? {return occurs(*var,ty,work);}
+                    self.bind_using(*var,&mut ty,work)?;return Ok(());
                 }
-                if others.is_empty() {
-                    return Err(Box::new(Mismatch::Different {
-                        expected: expected.clone(),
-                        actual: actual.clone(),
-                    }));
-                }
+                if others.0.is_empty() {return different(expected,actual,work);}
             }
         }
-        let unknown =
-            left.iter().chain(&right).any(|t| matches!(t, Type::Var(_)));
+        work.extent(0,0,left.0.len().checked_add(right.0.len()).ok_or(TypeLimit)?)?;
+        let unknown=left.0.iter().chain(&right.0).any(|ty|matches!(ty,Type::Var(_)));
         if unknown {
-            let pair = (expected.clone(), actual.clone());
-            if !self.lengths.contains(&pair) {
-                self.lengths.push(pair);
+            for (left,right) in &self.lengths.0 {
+                work.reserve(0,0,1)?;
+                if equal_types(left,expected,work)?&&equal_types(right,actual,work)? {return Ok(());}
             }
-            Ok(())
-        } else if left.is_empty() && right.is_empty() && a == b {
-            Ok(())
+            let mut left=copy_type(expected,None,false,work)?;let mut right=copy_type(actual,None,false,work)?;
+            work.reserve(1,1,1)?;self.lengths.0.push((left.0.pop().expect("left length"),right.0.pop().expect("right length")));Ok(())
         } else {
-            Err(Box::new(Mismatch::Different {
-                expected: expected.clone(),
-                actual: actual.clone(),
-            }))
+            magnitude_work(&a,&b,work)?;
+            if left.0.is_empty()&&right.0.is_empty()&&a==b {Ok(())}else{different(expected,actual,work)}
         }
     }
 
@@ -856,18 +931,30 @@ impl Subst {
     /// # Errors
     /// A now-known equation has no nonnegative solution.
     pub fn settle_lengths(&mut self) -> Result<bool, Box<Mismatch>> {
-        if self.lengths.is_empty() {
-            return Ok(false);
+        match self.settle_operation(&mut TypeWork::ordinary()) {
+            Ok(ambiguous)=>Ok(ambiguous),Err(SolveFailure::Mismatch(mismatch))=>Err(mismatch),
+            Err(SolveFailure::Limit(_))=>unreachable!("ordinary type operations have no quota"),
         }
+    }
+    pub(crate) fn settle_using(&mut self,work:&mut TypeWork<'_>)->Result<LengthState,TypeLimit> {
+        match self.settle_operation(work) {
+            Ok(false)=>Ok(LengthState::Settled),Ok(true)=>Ok(LengthState::Ambiguous),Err(SolveFailure::Limit(limit))=>Err(limit),
+            Err(SolveFailure::Mismatch(mut mismatch))=>{discard_mismatch(&mut mismatch);Ok(LengthState::Inconsistent)},
+        }
+    }
+    fn settle_operation(&mut self,work:&mut TypeWork<'_>)->Result<bool,SolveFailure> {
+        if self.lengths.0.is_empty() {return Ok(false);}
         loop {
-            let before = self.bindings.clone();
-            let pending = core::mem::take(&mut self.lengths);
-            for (a, b) in pending {
-                self.unify(&a, &b)?;
+            work.extent(0,0,self.bindings.len())?;let before=self.bindings.iter().filter(|binding|binding.is_some()).count();
+            let mut pending=core::mem::take(&mut self.lengths);
+            work.extent(0,0,pending.0.len())?;pending.0.reverse();
+            while let Some((a,b))=pending.0.last() {
+                self.unify_operation(a,b,work)?;
+                work.reserve(1,2,2)?;let (a,b)=pending.0.pop().expect("retried length");drop(SourceTypes(alloc::vec![a,b]));
             }
-            if self.bindings == before {
-                return Ok(!self.lengths.is_empty());
-            }
+            work.extent(0,0,self.bindings.len())?;let after=self.bindings.iter().filter(|binding|binding.is_some()).count();
+            // Unification fills only unsolved slots; no deep snapshot is needed.
+            if after==before {return Ok(!self.lengths.0.is_empty());}
         }
     }
 
@@ -888,103 +975,13 @@ impl Subst {
     ///
     /// # Errors
     /// The first pair that cannot be made equal, after substitution.
-    pub fn unify(
-        &mut self,
-        expected: &Type,
-        actual: &Type,
-    ) -> Result<(), Box<Mismatch>> {
-        if self.too_deep(expected) || self.too_deep(actual) {
-            return Err(Box::new(Mismatch::DepthLimit));
-        }
-        let expected = self.apply(expected);
-        let actual = self.apply(actual);
-        if equal_types(&expected,&actual,&mut TypeWork::ordinary()).expect("ordinary type operations have no quota") {
-            return Ok(());
-        }
-        if matches!(expected, Type::Sum(_)) || matches!(actual, Type::Sum(_)) {
-            return self.unify_sum(&expected, &actual);
-        }
-        match (&expected, &actual) {
-            (Type::Var(a), Type::Var(b)) if a == b => Ok(()),
-            (Type::Var(a), Type::Var(b)) => {
-                // Keep fresh operands attached to the existing variable,
-                // rather than growing a chain for every literal in a sum.
-                self.bind(
-                    *core::cmp::max(a, b),
-                    Type::Var(*core::cmp::min(a, b)),
-                );
-                Ok(())
-            }
-            (Type::Var(var), other) | (other, Type::Var(var)) => {
-                if other.contains(*var) {
-                    return Err(Box::new(Mismatch::Occurs {
-                        variable: *var,
-                        ty: other.clone(),
-                    }));
-                }
-                self.bind(*var, other.without_limits());
-                Ok(())
-            }
-            (Type::Limited { meaning, .. }, other)
-            | (other, Type::Limited { meaning, .. }) => {
-                self.unify(meaning, other)
-            }
-            (Type::Tuple(a), Type::Tuple(b))
-            | (Type::Either(a), Type::Either(b))
-                if a.len() == b.len() =>
-            {
-                for (a, b) in a.iter().zip(b) {
-                    self.unify(a, b)?;
-                }
-                Ok(())
-            }
-            (Type::Unit, Type::Unit) => Ok(()),
-            (Type::Number(a), Type::Number(b)) if a == b => Ok(()),
-            (Type::Rigid(a), Type::Rigid(b)) if a == b => Ok(()),
-            (
-                Type::Named {
-                    name: a,
-                    arguments: x,
-                },
-                Type::Named {
-                    name: b,
-                    arguments: y,
-                },
-            ) if a == b && x.len() == y.len() => {
-                for (x, y) in x.iter().zip(y) {
-                    self.unify(x, y)?;
-                }
-                Ok(())
-            }
-            (
-                Type::Array {
-                    element: a,
-                    length: n,
-                },
-                Type::Array {
-                    element: b,
-                    length: m,
-                },
-            ) => {
-                self.unify(n, m)?;
-                self.unify(a, b)
-            }
-            (
-                Type::Function {
-                    parameter: a,
-                    result: x,
-                },
-                Type::Function {
-                    parameter: b,
-                    result: y,
-                },
-            ) => {
-                self.unify(a, b)?;
-                self.unify(x, y)
-            }
-            _ => Err(Box::new(Mismatch::Different { expected, actual })),
+    pub fn unify(&mut self,expected:&Type,actual:&Type)->Result<(),Box<Mismatch>> {
+        match self.unify_operation(expected,actual,&mut TypeWork::ordinary()) {
+            Ok(())=>Ok(()),Err(SolveFailure::Mismatch(mismatch))=>Err(mismatch),
+            Err(SolveFailure::Limit(_))=>unreachable!("ordinary type operations have no quota"),
         }
     }
+
 }
 
 /// A type in the spec's syntax; its inference variables print as `a`,
@@ -1347,7 +1344,7 @@ mod source_operation_tests {
             let next=(used.0.checked_add(nodes),used.1.checked_add(edges),used.2.checked_add(work));
             match next {(Some(nodes),Some(edges),Some(work)) if nodes<=limits.0&&edges<=limits.1&&work<=limits.2=>{used=(nodes,edges,work);Ok(())},_=>Err(())}
         };
-        let result=copy_type(root,None,false,&mut TypeWork {charge:Some(&mut charge)});(result,used)
+        let subst=Subst::default();let result=copy_type(root,Some(&subst),false,&mut TypeWork {charge:Some(&mut charge)});(result,used)
     }
     #[test]
     fn original_copy_normalization_and_limits_have_independent_boundaries() {
@@ -1379,4 +1376,78 @@ mod source_operation_tests {
             assert!(self::copied(&root.0[0],(used.0-1,used.1,used.2)).0.is_err());drop(root);
         }).unwrap().join().unwrap();
     }
+    #[test]
+    fn original_equation_order_and_limited_diagnostics_are_preserved() {
+        let number=|n:u64|Type::Number(n.into());
+        let mismatch=|left:&Type,right:&Type| {let mut subst=Subst::default();let error=subst.unify(left,right).unwrap_err();let Mismatch::Different {expected,actual}=*error else {panic!("first mismatch")};(expected,actual)};
+        assert_eq!(mismatch(&Type::function(number(1),number(2)),&Type::function(number(3),number(4))),(number(1),number(3)));
+        assert_eq!(mismatch(&Type::Array {element:Box::new(number(1)),length:Box::new(number(2))},&Type::Array {element:Box::new(number(3)),length:Box::new(number(4))}),(number(2),number(4)));
+        assert_eq!(mismatch(&Type::Tuple(alloc::vec![number(1),number(2)]),&Type::Tuple(alloc::vec![number(3),number(4)])),(number(1),number(3)));
+        assert_eq!(mismatch(&Type::named(Origin::This,"Pair",alloc::vec![number(1),number(2)]),&Type::named(Origin::This,"Pair",alloc::vec![number(3),number(4)])),(number(1),number(3)));
+        let limited=Type::Limited {name:Box::new(Type::Rigid("limit".into())),meaning:Box::new(number(2))};
+        assert_eq!(mismatch(&number(1),&limited),(number(2),number(1)),"the original actual-Limited arm reverses the operands");
+        for array in [false,true] {
+            let mut subst=Subst::default();let a=subst.fresh();
+            let (left,right)=if array {(Type::Array {element:Box::new(number(1)),length:Box::new(Type::Var(a))},Type::Array {element:Box::new(number(2)),length:Box::new(number(3))})}else{(Type::function(Type::Var(a),number(1)),Type::function(number(3),number(2)))};
+            assert!(subst.unify(&left,&right).is_err());assert_eq!(subst.apply(&Type::Var(a)),number(3),"earlier binding precedes later failure");
+        }
+        let mut deep=SourceTypes(alloc::vec![number(1)]);for _ in 0..crate::parse::MAX_NESTING+1 {let inner=deep.0.pop().unwrap();deep.0.push(Type::Not(Box::new(inner)));}
+        assert!(matches!(*Subst::default().unify(&deep.0[0],&number(2)).unwrap_err(),Mismatch::DepthLimit));
+    }
+
+    fn solve(kind:usize,limits:(usize,usize,u64))->(Result<(bool,LengthState),TypeLimit>,(usize,usize,u64)) {
+        let mut used=(0usize,0usize,0u64);
+        let mut charge=|nodes:usize,edges:usize,work:u64| {let next=(used.0.checked_add(nodes),used.1.checked_add(edges),used.2.checked_add(work));match next {(Some(n),Some(e),Some(w)) if n<=limits.0&&e<=limits.1&&w<=limits.2=>{used=(n,e,w);Ok(())},_=>Err(())}};
+        let result=(|| {
+            let mut work=TypeWork::bounded(&mut charge);let mut subst=Subst::default();let p=subst.fresh_using(&mut work)?;let q=subst.fresh_using(&mut work)?;let r=subst.fresh_using(&mut work)?;
+            let boolean=||Type::named(Origin::Prelude,"Bool",Vec::new());let vector=|ty|Type::named(Origin::Prelude,"Vec",alloc::vec![ty]);
+            let number=|n:u64|Type::Number(n.into());
+            let (left,right)=match kind {
+                0=>(Type::function(Type::Var(p),boolean()),Type::function(Type::Var(q),Type::Var(q))),
+                1=>(Type::function(Type::Var(p),boolean()),Type::function(Type::Var(q),Type::named(Origin::Prelude,"Integer",Vec::new()))),
+                2=>(Type::function(Type::Var(p),vector(Type::Var(p))),Type::function(vector(Type::Var(q)),Type::Var(q))),
+                3=>(Type::sum(alloc::vec![Type::Var(p),number(1)]),number(2)),
+                4=>(Type::sum(alloc::vec![Type::Var(p),number(2)]),number(1)),
+                5|6=>(Type::sum(alloc::vec![Type::Var(p),Type::Var(q)]),Type::sum(alloc::vec![Type::Var(r),number(1)])),
+                _=>unreachable!(),
+            };
+            let valid=subst.unify_using(&left,&right,&mut work)?;
+            if kind==0 {let value=subst.apply_using(&Type::Var(p),&mut work)?;assert_eq!(value.0[0],boolean());}
+            if kind==3 {let value=subst.apply_using(&Type::Var(p),&mut work)?;assert_eq!(value.0[0],number(1));}
+            if kind==5||kind==6 {
+                assert_eq!(subst.settle_using(&mut work)?,LengthState::Ambiguous);
+                for (var,n) in [(p,if kind==5 {1}else{0}),(q,if kind==5 {2}else{0})] {assert!(subst.unify_using(&Type::Var(var),&number(n),&mut work)?);}
+                if kind==6 {assert!(subst.unify_using(&Type::Var(r),&number(0),&mut work)?);}
+            }
+            Ok((valid,subst.settle_using(&mut work)?))
+        })();(result,used)
+    }
+    #[test]
+    fn shared_solver_occurs_arithmetic_and_delayed_lengths_are_bounded() {
+        for (kind,valid,state) in [(0,true,LengthState::Settled),(1,false,LengthState::Settled),(2,false,LengthState::Settled),(3,true,LengthState::Settled),(4,false,LengthState::Settled),(5,true,LengthState::Settled),(6,true,LengthState::Inconsistent)] {
+            let (result,used)=solve(kind,(usize::MAX,usize::MAX,u64::MAX));assert_eq!(result.unwrap(),(valid,state),"case{kind}");
+            assert_eq!(solve(kind,used).0.unwrap(),(valid,state));
+            for limits in [(0,used.1,used.2),(used.0-1,used.1,used.2),(used.0,0,used.2),(used.0,used.1-1,used.2),(used.0,used.1,0),(used.0,used.1,used.2-1)] {assert!(solve(kind,limits).0.is_err(),"case{kind}");}
+        }
+    }
+
+    #[test]
+    fn shared_solver_magnitudes_and_failed_deep_roots_keep_existing_owners() {
+        let large=crate::token::Magnitude::parse(&"9".repeat(1024),10).unwrap();
+        let right=large.add(&3u64.into());let mut subst=Subst::default();let p=subst.fresh();
+        let left=SourceTypes(alloc::vec![Type::Sum(alloc::vec![Type::Var(p),Type::Number(large)])]);
+        let mut used=0u64;let mut charge=|_:usize,_:usize,work:u64| {used=used.checked_add(work).ok_or(())?;Ok(())};
+        let mut work=TypeWork::bounded(&mut charge);assert!(subst.unify_using(&left.0[0],&Type::Number(right),&mut work).unwrap());
+        assert_eq!(subst.apply_using(&Type::Var(p),&mut work).unwrap().0[0],Type::Number(3u64.into()));assert!(used>1024);
+        std::thread::Builder::new().stack_size(64*1024).spawn(|| {
+            let mut left=SourceTypes(alloc::vec![Type::Unit]);let mut right=SourceTypes(alloc::vec![Type::Number(1u64.into())]);
+            for _ in 0..20_000 {let a=left.0.pop().unwrap();let b=right.0.pop().unwrap();left.0.push(Type::Not(Box::new(a)));right.0.push(Type::Not(Box::new(b)));}
+            let mut subst=Subst::default();let mut charge=|_:usize,_:usize,_:u64|Ok(());let mut work=TypeWork::bounded(&mut charge);
+            assert!(subst.unify_using(&left.0[0],&left.0[0],&mut work).unwrap());
+            assert!(!subst.unify_using(&left.0[0],&right.0[0],&mut work).unwrap(),"bounded detailed mismatch roots retire iteratively");
+            let mut remaining=50usize;let mut charge=|nodes:usize,_:usize,_:u64| {remaining=remaining.checked_sub(nodes).ok_or(())?;Ok(())};let mut work=TypeWork::bounded(&mut charge);
+            assert!(subst.unify_using(&left.0[0],&right.0[0],&mut work).is_err());drop(left);drop(right);drop(subst);
+        }).unwrap().join().unwrap();
+    }
+
 }
