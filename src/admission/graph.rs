@@ -1228,4 +1228,32 @@ mod tests {
         assert_eq!(machine.charged(),fuel);
     }
 
+    #[test]
+    fn direct_guard_tests_keep_the_actual_filled_function_as_self() {
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub positive: Integer -> Bool").unwrap();
+        let (machine,values,shapes)=stored_callback_fixture("type Accept: (Integer -> Bool) where self 7\nkeep: Accept -> Integer -> Integer = callback n => n\npartial = consumer => consumer (x => positive x)\n(partial keep, 7, \"s\")",declarations);
+        let Value::Function(guarded)=&values[0] else {panic!("ordinary retained partial")};
+        assert_eq!(guarded.filled.len(),1);assert!(matches!(&guarded.filled[0],Value::Function(_)));assert!(!guarded.guards.is_empty());
+        let mut direct=false;
+        for guard in &guarded.guards {
+            let mut pending=vec![&guard.predicate];
+            while let Some(predicate)=pending.pop() {
+                match predicate {ir::Predicate::Test {..}=>direct=true,ir::Predicate::All(parts)|ir::Predicate::Any(parts)=>pending.extend(parts),ir::Predicate::Not(inner)=>pending.push(inner),_=>()}
+            }
+        }
+        assert!(direct,"the predicate tests the filled function value, not only a future Function template");
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
+        let expected=ir::Type::Function {parameter:Box::new(ir::Type::Meaning {index:integer,arguments:Vec::new()}),result:Box::new(ir::Type::Meaning {index:integer,arguments:Vec::new()})};
+        let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
+        let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        roots.callables.truncate(1);let fuel=machine.charged();
+        let trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let called=trace.calls.iter().find(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")).expect("original pure Test invokes its actual filled callback");
+        assert!(matches!(called.shape.parameters(),[ir::Type::Meaning {index,..}] if *index==integer));
+        assert!(matches!(called.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.bool));
+        assert_eq!(machine.charged(),fuel);
+    }
+
 }
