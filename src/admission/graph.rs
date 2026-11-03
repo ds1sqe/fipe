@@ -1619,16 +1619,20 @@ mod tests {
         valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"actual n2/m3 and callback length4 are inconsistent together");assert_eq!(machine.charged(),fuel);
     }
 
-    #[test]
-    fn original_packed_numeric_callback_preserves_its_valid_creator_use() {
-        let choice="((() -> [Integer; n + m]) | ())";
-        let source=alloc::format!("five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [Integer; n] -> [Integer; m] -> {choice} -> () -> {choice} = left right callback => {{ saved = callback\n_ => saved }}\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\nknown = five ()\n(retained, actual, known, 7, \"s\")");
+    fn packed_numeric_creator(generic:bool) {
+        let element=if generic {"a"}else{"Integer"};let choice=alloc::format!("((() -> [{element}; n + m]) | ())");
+        let source=alloc::format!("five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [{element}; n] -> [{element}; m] -> {choice} -> () -> {choice} = left right callback => {{ saved = callback\n_ => saved }}\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\nknown = five ()\n(retained, actual, known, 7, \"s\")");
         let (machine,values,shapes)=stored_callback_fixture(&source,crate::decl::Declarations::new());assert!(matches!(&values[2],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])));
         let Value::Function(parent)=&values[0] else {panic!("original packed-value parent")};let [Value::Packed(packed)]=parent.captures.as_slice() else {panic!("actual packed capture")};assert!(matches!(packed.value(),Value::Function(_)));assert!(matches!(packed.source_type(),ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5)))));
         assert!(matches!(&values[1],Value::Packed(actual) if Rc::ptr_eq(actual,packed)),"original execution returns the retained immutable packed value");let program=machine.program().unwrap();let meter=Rc::new(RunMeter::new(RunLimits::default()));let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::clone(&meter)).unwrap();let mut symbolic=false;
         crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::clone(&meter),|_,ty|{symbolic=matches!(&ty.0[0],ir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Sum(parts) if parts.len()==2&&parts.iter().all(|part|matches!(part,ir::Type::Parameter(_))))))));Ok(())}).unwrap();assert!(symbolic,"original retained expected choice still contains the erased n+m");
         let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let mut roots=InputRoots::collect(&values[0],&ir::Type::Parameter(usize::MAX),&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
     }
+
+    #[test]
+    fn original_packed_numeric_callback_preserves_its_valid_creator_use() {packed_numeric_creator(false);}
+    #[test]
+    fn original_packed_generic_numeric_callback_preserves_its_valid_creator_use() {packed_numeric_creator(true);}
 
     const CREATOR_NUMERIC_SOURCE:&str="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nfour: () -> [Integer; 4] = _ => [1, 2, 3, 4]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, four, 7, \"s\")";
 
