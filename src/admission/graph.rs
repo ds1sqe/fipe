@@ -7067,8 +7067,12 @@ mod tests {
         let program = machine.program().unwrap();
         assert_eq!(program.bodies[second.body].arity, 3);
         assert_eq!(second.filled.len(), 1);
-        assert_eq!(second.guards.len(), 1);
-        assert_eq!(second.guards[0].spot, 2);
+        extern crate std;
+        std::eprintln!("REPEATED second guards={:?}", second.guards);
+        let selected = second.guards.iter().filter(|guard| guard.spot == 2
+            && matches!(guard.predicate, ir::Predicate::Function {..})).collect::<Vec<_>>();
+        assert_eq!(selected.len(), 1);
+        let selected = selected[0];
         let raw_state = (raw.meanings.as_ptr(), raw.guards.as_ptr());
         let middle_state = (middle.meanings.as_ptr(), middle.guards.as_ptr());
         let second_state = (second.meanings.as_ptr(), second.guards.as_ptr());
@@ -7098,7 +7102,23 @@ mod tests {
                     let Value::Function(argument) = &binding.captures[1 - layout.callee_capture]
                     else {continue;};
                     if argument.guards.len() == 2 && private.filled.len() == 1 {
-                        assert!(private.guards.is_empty());
+                        let second = joined.tables.borrow().definitions.iter()
+                            .position(|definition| definition.label == "second").unwrap();
+                        let (_, Value::Function(owner)) = control.globals()
+                            .find(|(index, _)| *index == second).unwrap()
+                        else {unreachable!()};
+                        if private.body != owner.body {continue;}
+                        let remaining = owner.guards.iter().filter(|guard|
+                            guard.spot != 2 || !matches!(guard.predicate, ir::Predicate::Function {..}))
+                            .collect::<Vec<_>>();
+                        assert_eq!(private.guards.len(), remaining.len());
+                        for (guard, original) in private.guards.iter().zip(remaining) {
+                            assert_eq!(guard.entry, original.entry);
+                            assert_eq!(guard.spot, original.spot);
+                            assert_eq!(guard.predicate, original.predicate);
+                            assert!(Rc::ptr_eq(&guard.witnesses, &original.witnesses));
+                        }
+                        assert!(!Rc::ptr_eq(private, owner));
                         captured = Some(Rc::clone(argument));
                     }
                 }
@@ -7126,11 +7146,13 @@ mod tests {
                             let (_, Value::Function(owner)) = control.globals()
                                 .find(|(index, _)| *index == second).unwrap()
                             else {unreachable!()};
-                            let ir::Predicate::Function {parameter, ..} = &owner.guards[0].predicate
+                            let selected = owner.guards.iter().find(|guard| guard.spot == 2
+                                && matches!(guard.predicate, ir::Predicate::Function {..})).unwrap();
+                            let ir::Predicate::Function {parameter, ..} = &selected.predicate
                             else {panic!("original Function contract");};
-                            assert_eq!(changed.guards[1].entry, owner.guards[0].entry);
+                            assert_eq!(changed.guards[1].entry, selected.entry);
                             assert_eq!(&changed.guards[1].predicate, &**parameter);
-                            assert!(Rc::ptr_eq(&changed.guards[1].witnesses, &owner.guards[0].witnesses));
+                            assert!(Rc::ptr_eq(&changed.guards[1].witnesses, &selected.witnesses));
                             assert!(changed.guards.iter().all(|guard| guard.spot == 0));
                             Value::Int(7)
                         },
@@ -7198,11 +7220,11 @@ mod tests {
         assert!(guarded.guards[0].path.is_empty());
         assert_eq!(guarded.guards[0].spot, 0);
         assert!(matches!(guarded.guards[1].root, GuardRoot::Retained(value)
-            if core::ptr::eq(value, &second.guards[0])));
+            if core::ptr::eq(value, selected)));
         assert_eq!(guarded.guards[1].path, [false]);
         assert_eq!(guarded.guards[1].spot, 0);
         for (guard, witness) in guarded.guards.iter().zip([
-            &middle.guards[0].witnesses, &second.guards[0].witnesses,
+            &middle.guards[0].witnesses, &selected.witnesses,
         ]) {
             assert!(Rc::ptr_eq(&trace.guard_witnesses(guard.root, program,
                 &Rc::new(RunMeter::new(RunLimits::default()))).unwrap(), witness));
