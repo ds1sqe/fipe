@@ -1346,4 +1346,23 @@ mod tests {
         assert_eq!(machine.charged(),fuel);
     }
 
+    #[test]
+    fn opaque_polymorphic_children_keep_fixed_results_and_valid_use_specialization() {
+        let (machine,values,shapes)=stored_callback_fixture("generic = x => x\nwrong = x => 7\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make generic, wrong, 7, \"s\")",crate::decl::Declarations::new());
+        let Value::Function(parent)=&values[0] else {panic!("original captured polymorphic identity")};assert_eq!(parent.captures.len(),1);
+        let Value::Function(child)=&parent.captures[0] else {panic!("original identity")};
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let boolean=prelude.bool.unwrap();
+        let actual=crate::vm::admission::closure_callable(program,&shapes,child,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(&actual.0[0],ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b)),"genuine raw child still has its own polymorphic scheme");
+        let opaque=ir::Type::Parameter(usize::MAX);let concrete=ir::Type::Function {parameter:Box::new(ir::Type::Meaning {index:boolean,arguments:Vec::new()}),result:Box::new(ir::Type::Meaning {index:boolean,arguments:Vec::new()})};
+        let mut roots=InputRoots::collect(&values[0],&opaque,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut used=InputRoots::collect(&values[0],&concrete,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut malformed=parent.as_ref().clone();malformed.captures[0]=values[1].clone();let malformed=Value::Function(Rc::new(malformed));
+        let mut invalid=InputRoots::collect(&malformed,&opaque,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        let fuel=machine.charged();roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        used.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"unresolved input cannot erase the fixed Bool result");
+        assert_eq!(machine.charged(),fuel);
+    }
+
 }
