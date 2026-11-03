@@ -1418,7 +1418,7 @@ impl Prototype {
             let (known,formal,id,number,var)=self.variables[index];
             if known!=scope||!formal {continue;}
             let work=super::resource::Work::bounded(Rc::clone(&self.meter));
-            let image=project_context(&Type::Parameter(id),body,shape,meanings,&tables,&work).map_err(|_|self.limit())?;
+            let image=project_context(&Type::Parameter(id),body,shape,meanings,&tables,&work).map_err(|_|self.meter.exhausted().map_or_else(||self.invalid(),Into::into))?;
             let image=self.convert(&image.0[0],scope,false,number,&tables)?;
             if !self.equation(&crate::types::Type::Var(var),&image.0[0])? {return Err(self.invalid());}
         }

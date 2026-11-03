@@ -97,7 +97,11 @@ impl<'a> InputRoots<'a> {
                     if !matches!(expected.0.first(),Some(ir::Type::Function {..})) {return Ok(());}
                     if !instantiated&&!crate::vm::admission::concrete_type(&expected.0[0],Rc::clone(&meter))? {
                         let Value::Function(child)=value else {unreachable!("matched Function domain")};
-                        consistent &= prototype.compare(&expected.0[0],program,shapes,child)?;
+                        match prototype.compare(&expected.0[0],program,shapes,child) {
+                            Ok(matches)=>consistent &= matches,
+                            Err(RunError::LimitExceeded {bound,..})=>return Err(bound),
+                            Err(_)=>consistent=false,
+                        }
                         return Ok(());
                     }
                     let mut known=false;
