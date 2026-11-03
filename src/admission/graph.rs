@@ -4436,6 +4436,23 @@ impl<'a> Trace<'a> {
                     }
                 }
                 Operand::Global(index) => {
+                    // A store earlier in this block replaces the live slot before
+                    // this read; retain its original source, including unknowns.
+                    let mut stored = None;
+                    for statement in (0..item.before).rev() {
+                        meter.work(1)?;
+                        if let Statement::Store {definition, value} = &block.statements[statement] {
+                            if *definition == index {
+                                stored = Some((statement, *value));
+                                break;
+                            }
+                        }
+                    }
+                    if let Some((before, value)) = stored {
+                        SourceWork::read(&mut pending, item.context, item.block,
+                            before, value, &item.fields, goal, meter)?;
+                        continue;
+                    }
                     let value = self
                         .machine
                         .map(|machine| match self.prepared {
@@ -6001,7 +6018,7 @@ mod tests {
             assert_eq!(machine.charged(), 0);
         }
         let ready = prepared.finish(&[], Rc::clone(&setup)).unwrap();
-        let (program, _owners, _lease) = ready.install(&mut machine);
+        let (program, owners, lease) = ready.install(&mut machine);
         let Outcome::Request(crate::embed::Request::Call {
             declaration,
             arguments,
@@ -6017,6 +6034,36 @@ mod tests {
                 .reply(&program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
             Outcome::Done(Ok(Value::Int(7)))
         ));
+        if !lazy {
+            let old = machine.globals().find(|(index, _)| *index == definition).unwrap().1;
+            let charged = machine.charged();
+            let repeated = crate::vm::admission::prepare_program(&machine, &lease, &owners,
+                Some(&lease.0.catalog), false, Rc::clone(&setup)).unwrap();
+            let program = repeated.program();
+            let references = crate::vm::admission::program_generation_references(program,
+                repeated.shapes(), &[program.main],
+                crate::vm::admission::ReferenceOrigins::Bodies(repeated.owners()),
+                &lease.0.catalog, Rc::clone(&setup)).unwrap();
+            let mut trace = roots.calls_prepared(&repeated, &references, &machine,
+                Rc::clone(&setup)).unwrap();
+            let context = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+            let (block, statement) = program.bodies[program.main].blocks.iter().enumerate()
+                .find_map(|(block, value)| value.statements.iter().position(|value|
+                    matches!(value, crate::mir::Statement::Store {definition: stored, ..}
+                        if *stored == definition)).map(|statement| (block, statement))).unwrap();
+            let probe = Rc::new(RunMeter::new(RunLimits::default()));
+            let query = |before| OperandUse {context, block, before,
+                operand: crate::mir::Operand::Global(definition), fields: Vec::new()};
+            let (before, complete) = trace.sources(program, &references, query(statement), &probe).unwrap();
+            assert!(complete && before.iter().any(|source|
+                matches!(source, ValueSource::Value(value) if core::ptr::eq(*value, old))),
+                "the original live slot is visible before the new Store");
+            let (after, complete) = trace.sources(program, &references, query(statement + 1), &probe).unwrap();
+            assert!(!complete && after.is_empty(),
+                "the preceding Store's future Host result replaces the old physical value");
+            assert!(core::ptr::eq(machine.globals().find(|(index, _)| *index == definition).unwrap().1, old));
+            assert_eq!(machine.charged(), charged);
+        }
     }
 
     #[test]

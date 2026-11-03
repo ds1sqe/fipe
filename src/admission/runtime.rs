@@ -859,7 +859,6 @@ mod authority_tests {
         native_map_unavailable_input(true);
     }
     fn native_map_unavailable_input(future: bool) {
-        extern crate std;
         use super::super::profile::{Entry, Transport};
             let mut declarations = crate::decl::Declarations::new();
             declarations.module("host", "pub echo: Integer -> Integer\npub items: () -> Vec<Integer>").unwrap();
@@ -900,7 +899,7 @@ mod authority_tests {
                 &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
                 &code.0.catalog, Rc::clone(&setup)).unwrap();
             let roots = super::super::graph::InputRoots {callables: Vec::new()};
-            let mut trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
+            let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
             let callback = program.tables.borrow().definitions.iter()
                 .position(|definition| definition.label == "callback").unwrap();
             let callback = program.definitions[callback].unwrap();
@@ -912,15 +911,6 @@ mod authority_tests {
                 program.bodies[call.site.0].blocks[call.site.1].terminator,
                 crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
                     if program.tables.borrow().declarations[index].label == "map")).unwrap();
-            if trace.calls[native].complete != !future {
-                let owner = &trace.contexts[trace.calls[native].context];
-                let body = &program.bodies[owner.body];
-                std::eprintln!("MAP_READINESS future={future} call={:?} shape={:?}",
-                    trace.calls[native].site, trace.calls[native].shape);
-                for (block, value) in body.blocks.iter().enumerate() {
-                    std::eprintln!("MAP_BODY block={block} statements={:?} terminator={:?}", value.statements, value.terminator);
-                }
-            }
             assert_eq!(trace.calls[native].complete, !future,
                 "a future Host collection stays pending until actual arrival");
             assert!(!owner.prove_calls(&prepared, &trace, meter()).unwrap().hosts.is_empty());
