@@ -7200,6 +7200,12 @@ mod tests {
         assert!(trace.contexts.iter().any(|context| context.body == mapper));
         assert!(trace.contexts.iter().filter(|context| context.body == mapper)
             .all(|context| context.entered_by.is_none()));
+        if chain {
+            let mapper2 = program.definitions[definition("mapper2")].unwrap();
+            assert!(trace.contexts.iter().any(|context| context.body == mapper2));
+            assert!(trace.contexts.iter().filter(|context| context.body == mapper2)
+                .all(|context| context.entered_by.is_none()));
+        }
         assert!(trace.calls[native].targets.is_empty());
         assert!(trace.calls[native].complete, "known Nothing leaf input is complete without invoking mapper");
         let output = trace.calls[native].results.iter().find_map(|result|
