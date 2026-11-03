@@ -4546,6 +4546,114 @@ mod prepared_program_tests {
     use crate::{admission::{Limits, ProducerLimits, RunLimits}, embed::{Outcome, Reply, Request}, value::Value, vm::Machine};
     use alloc::vec::Vec;
 
+    #[test]
+    fn accepted_dynamic_definition_preserves_consumed_generic_witnesses() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub kind: a -> Integer").unwrap();
+        let code = crate::admission::producer::Executable::check_source(
+            "use host\ntype W<T> { value: T }\nimpl W<a> { op: b -> Self -> Integer = value self => host.kind value }\nget = receiver => receiver.op 7\nget (W \"receiver\")",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        assert!(code.0.program.bodies.iter().any(|body| body.blocks.iter().any(|block|
+            matches!(block.terminator, crate::mir::Terminator::Call {
+                callee: crate::mir::Callee::Dispatch {witness: crate::mir::Witness::Value(_), ..}, ..}))),
+            "the original inferred caller performs value dispatch");
+        let mut ordinary = Machine::new(None);
+        let expected = ordinary.run(&code.0.program);
+        assert!(matches!(expected, Outcome::Request(Request::Call {ref arguments, ..})
+            if arguments.as_slice() == [Value::Int(7)]));
+        let mut machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
+        // Cache installation primitive only; selected source/profile proof is
+        // independently exercised by the runtime binding controls.
+        let selected = prepared.program().tables.borrow().declarations.iter().enumerate()
+            .filter_map(|(index, declaration)| (Some(declaration.namespace)
+                == prepared.program().tables.borrow().prelude_namespace).then_some(index))
+            .collect::<Vec<_>>();
+        let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
+        let charges = setup.charges();
+        let (program, _owners, _lease) = ready.install(&mut machine);
+        assert!(machine.admission_meter.is_none());
+        assert_eq!(run_installed(&mut machine), expected);
+        assert_eq!(machine.charged(), ordinary.charged());
+        let (parameters, result, witnesses) = pending_shape(&machine).unwrap();
+        let integer = machine.prelude().integer.unwrap();
+        let is_integer = |ty: &Type| matches!(ty, Type::Meaning {index, arguments}
+            if *index == integer && arguments.is_empty());
+        assert!(matches!(parameters, [parameter] if is_integer(parameter)));
+        assert!(is_integer(result));
+        assert!(witnesses.iter().any(is_integer),
+            "the consumed method parameter remains concrete at its actual Host use");
+        assert_eq!(setup.charges(), charges);
+        let expected = ordinary.reply(&code.0.program, Reply::Value(Ok(Value::Int(9))));
+        assert_eq!(machine.reply(&program, Reply::Value(Ok(Value::Int(9)))), expected);
+        assert!(matches!(expected, Outcome::Done(Ok(Value::Int(9)))));
+        assert_eq!(machine.charged(), ordinary.charged());
+    }
+
+    #[test]
+    fn accepted_sort_keeps_nested_generic_key_and_written_row_shapes() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub compare: a -> a -> Ordering").unwrap();
+        let code = crate::admission::producer::Executable::check_source(
+            "use host\ntype Key<T: Ord>: Ord { value: T }\nimpl Key<a>: Ord { cmp = self other => host.compare self.value other.value }\ntype Outer<T: Ord>: Ord { key: Key<T> }\n[2, 1] | sort --by (n => Outer (Key n))",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let finish = |machine: &mut Machine, program: &crate::mir::Program,
+            mut outcome: Outcome<Result<Value, crate::vm::Fault>>, checked: bool| {
+            let mut calls = 0;
+            loop {
+                match outcome {
+                    Outcome::Request(Request::Call {declaration, arguments, ..}) => {
+                        assert_eq!(program.tables.borrow().declarations[declaration].label, "compare");
+                        let [Value::Int(left), Value::Int(right)] = arguments.as_slice() else {
+                            panic!("original written row compares actual Integer fields");
+                        };
+                        if checked {
+                            let (parameters, result, witnesses) = pending_shape(machine).unwrap();
+                            let prelude = machine.prelude();
+                            assert!(parameters.len() == 2 && parameters.iter().all(|ty|
+                                matches!(ty, Type::Meaning {index, arguments}
+                                    if Some(*index) == prelude.integer && arguments.is_empty())));
+                            assert!(matches!(result, Type::Meaning {index, arguments}
+                                if Some(*index) == prelude.ordering && arguments.is_empty()));
+                            assert!(witnesses.iter().any(|ty| matches!(ty,
+                                Type::Meaning {index, arguments} if Some(*index) == prelude.integer && arguments.is_empty())),
+                                "Sort key and derived outer-field projection preserve the written row's generic witness");
+                        }
+                        calls += 1;
+                        assert!(calls <= 4);
+                        let answer = crate::value::Prelude::new(&program.tables.borrow()).ordering(left.cmp(right));
+                        outcome = machine.reply(program, Reply::Value(Ok(answer)));
+                    }
+                    Outcome::Done(result) => {assert_ne!(calls, 0); break (result, machine.charged(), calls);}
+                    _ => panic!("only the declared original comparison is requested"),
+                }
+            }
+        };
+        let mut ordinary = Machine::new(None);
+        let outcome = ordinary.run(&code.0.program);
+        let expected = finish(&mut ordinary, &code.0.program, outcome, false);
+        assert!(matches!(&expected.0, Ok(Value::Seq(values))
+            if values.as_slice() == [Value::Int(1), Value::Int(2)]));
+        let mut machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
+        let selected = prepared.program().tables.borrow().declarations.iter().enumerate()
+            .filter_map(|(index, declaration)| (Some(declaration.namespace)
+                == prepared.program().tables.borrow().prelude_namespace).then_some(index))
+            .collect::<Vec<_>>();
+        let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
+        let charges = setup.charges();
+        let (program, _owners, _lease) = ready.install(&mut machine);
+        assert!(machine.admission_meter.is_none());
+        let outcome = run_installed(&mut machine);
+        let actual = finish(&mut machine, &program, outcome, true);
+        assert_eq!(actual, expected);
+        assert_eq!(setup.charges(), charges);
+    }
+
     fn finish_echoes(machine: &mut Machine, program: &crate::mir::Program,
         mut outcome: Outcome<Result<Value, crate::vm::Fault>>, checked: bool)
         -> (Result<Value, crate::vm::Fault>, Vec<u64>) {
