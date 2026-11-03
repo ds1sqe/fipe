@@ -316,7 +316,19 @@ enum SourceWork<'a> {
     Done {goal:usize},
     FinishAdmission {goal:usize,callee:usize,value:OperandUse,part:usize,spot:usize},
     FinishAdmitJobs {goal:usize,argument:usize,source:ValueSource<'a>,jobs:Vec<GuardSource<'a>>,part:usize,fields:Vec<usize>},
+    Admit(AdmissionUse<'a>),
+    FinishAdmitCapture {value:AdmissionUse<'a>,sources:usize},
     FinishEntry {goal:usize,sources:usize,context:usize,entry:usize,fields:Vec<usize>},
+}
+struct AdmissionUse<'a> {
+    goal:usize,original:ValueSource<'a>,source:ValueSource<'a>,spot:usize,
+    path:Vec<(usize,usize,usize)>,value:OperandUse,part:usize,
+}
+impl<'a> AdmissionUse<'a> {
+    fn copied(&self,meter:&Rc<RunMeter>)->Result<Self,RunError> {
+        SourceWork::reserve(self.value.fields.len(),meter)?;meter.nodes(1)?;meter.edges(self.path.len())?;
+        Ok(Self {goal:self.goal,original:self.original,source:self.source,spot:self.spot,path:self.path.clone(),value:self.value.clone(),part:self.part})
+    }
 }
 struct SourceResult<'a> {
     values:Vec<ValueSource<'a>>,
@@ -414,6 +426,20 @@ impl<'a> Trace<'a> {
             _=>Err(RunError::InvalidReference {at:Locator::default()}),
         }
     }
+    fn read_capture(&self,pending:&mut Vec<SourceWork<'a>>,source:ValueSource<'a>,index:usize,fields:&[usize],goal:usize,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<bool,RunError> {
+        let invalid=||RunError::InvalidReference {at:Locator::default()};
+        if let ValueSource::View(view)=source {let view=self.views.get(view).ok_or_else(invalid)?;for (slot,value) in &view.captures {meter.work(1)?;if *slot==index {SourceWork::emit(pending,*value,fields,goal,meter)?;return Ok(true);}}}
+        match self.source_base(source)? {
+            ValueSource::Value(Value::Function(closure))=>SourceWork::emit(pending,ValueSource::Value(closure.captures.get(index).ok_or_else(invalid)?),fields,goal,meter)?,
+            ValueSource::Closure {context,block,statement}=>{let parent=self.contexts.get(context).ok_or_else(invalid)?;let Some(crate::mir::Statement::Assign(_,crate::mir::Rvalue::Closure {captures,..}))=program.bodies.get(parent.body).and_then(|body|body.blocks.get(block)).and_then(|block|block.statements.get(statement)) else {return Err(invalid());};SourceWork::read(pending,context,block,statement,*captures.get(index).ok_or_else(invalid)?,fields,goal,meter)?;},
+            _=>return Ok(false),
+        }
+        Ok(true)
+    }
+    fn replace_capture(view:&mut CallableView<'a>,slot:usize,source:ValueSource<'a>,meter:&Rc<RunMeter>)->Result<(),RunBound> {
+        let mut at=0;while at<view.captures.len() {meter.work(1)?;if view.captures[at].0>=slot {break;}at+=1;}
+        if view.captures.get(at).is_some_and(|(index,_)|*index==slot) {view.captures[at].1=source;}else{meter.edges(1)?;meter.work(u64::try_from(view.captures.len()-at).map_err(|_|meter.refuse(RunBound::Work))?)?;view.captures.insert(at,(slot,source));}Ok(())
+    }
     fn guard_predicate<'b>(&self,root:GuardRoot<'a>,path:&[bool],tables:&'b ir::Tables,meter:&Rc<RunMeter>)->Result<&'b ir::Predicate,RunError> where 'a:'b {
         let mut predicate=match root {GuardRoot::Retained(guard)=>&guard.predicate,GuardRoot::Entry {entry,..}|GuardRoot::Receiver {entry,..}=>&tables.entries.get(entry).ok_or(RunError::InvalidReference {at:Locator::default()})?.predicate};
         for result in path {meter.work(1)?;let ir::Predicate::Function {parameter,result:tail}=predicate else {return Err(RunError::InvalidReference {at:Locator::default()})};predicate=if *result {tail}else{parameter};}Ok(predicate)
@@ -502,8 +528,8 @@ impl<'a> Trace<'a> {
         }
         Ok((source,ready))
     }
-    fn admitted_view(&mut self,source:ValueSource<'a>,spot:usize,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<Option<(ValueSource<'a>,Vec<GuardSource<'a>>)>,RunError> {
-        meter.nodes(1)?;let mut jobs=Vec::new();let Some(mut view)=self.view_state(source,program,self.shapes,meter)? else {return Ok(Some((source,jobs)));};let body=self.view_body(&view,program)?;let position=spot.checked_add(view.supplied).ok_or_else(||meter.refuse(RunBound::Edges))?;
+    fn admitted_view(&mut self,source:ValueSource<'a>,view:Option<CallableView<'a>>,spot:usize,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<Option<(ValueSource<'a>,Vec<GuardSource<'a>>)>,RunError> {
+        meter.nodes(1)?;let mut jobs=Vec::new();let Some(mut view)=view else {return Ok(Some((source,jobs)));};let body=self.view_body(&view,program)?;let position=spot.checked_add(view.supplied).ok_or_else(||meter.refuse(RunBound::Edges))?;
         if position>=program.bodies[body].arity {return Ok(Some((source,jobs)));}if program.bodies[body].binding.is_some() {return Ok(None);}
         let Some(entry)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.input_contract) else {return Ok(Some((source,jobs)));};
         for guard in &view.guards {meter.work(1)?;if Self::guard_entry(guard.root)==entry&&guard.spot==position {let mut job=guard.copied(meter)?;job.spot=1;meter.edges(1)?;jobs.push(job);}}
@@ -613,12 +639,28 @@ impl<'a> Trace<'a> {
                 },
                 SourceWork::FinishAdmission {goal,callee,value,part,spot}=>{
                     if !results[callee].done||!results[callee].complete||results[callee].values.is_empty() {results[goal].complete=false;}
-                    let mut forwarded=false;
-                    for index in 0..results[callee].values.len() {
-                        meter.work(1)?;let source=results[callee].values[index];let Some((source,jobs))=self.admitted_view(source,spot,program,meter)? else {results[goal].complete=false;continue;};
-                        if jobs.is_empty() {if part==0 {SourceWork::emit(&mut pending,source,&value.fields,goal,meter)?;}else if !forwarded {SourceWork::read(&mut pending,value.context,value.block,value.before,value.operand,&value.fields,goal,meter)?;forwarded=true;}continue;}
-                        meter.nodes(2)?;meter.edges(1)?;let argument=results.len();results.push(SourceResult {values:Vec::new(),complete:true,done:false});SourceWork::reserve(value.fields.len(),meter)?;pending.push(SourceWork::FinishAdmitJobs {goal,argument,source,jobs,part,fields:value.fields.clone()});SourceWork::reserve(0,meter)?;pending.push(SourceWork::Done {goal:argument});SourceWork::read(&mut pending,value.context,value.block,value.before,value.operand,&[],argument,meter)?;
+                    for index in 0..results[callee].values.len() {meter.work(1)?;let source=results[callee].values[index];SourceWork::reserve(value.fields.len(),meter)?;meter.nodes(1)?;pending.push(SourceWork::Admit(AdmissionUse {goal,original:source,source,spot,path:Vec::new(),value:value.clone(),part}));}
+                    continue;
+                },
+                SourceWork::Admit(mut item)=>{
+                    let goal=item.goal;
+                    let mut view=self.view_state(item.source,program,self.shapes,meter)?;
+                    let binding=if let Some(view)=&view {let body=self.view_body(view,program)?;let position=item.spot.checked_add(view.supplied).ok_or_else(||meter.refuse(RunBound::Edges))?;if position<program.bodies[body].arity {program.bodies[body].binding.as_ref().map(|binding|binding.open.get(position).copied().map(|relative|(relative,binding.callee_capture,position)).ok_or_else(invalid)).transpose()?}else{None}}else{None};
+                    if let Some((relative,capture,position))=binding {
+                            let parent=self.insert_view(view.take().expect("binding has a callable view"),meter)?;meter.work(u64::try_from(item.path.len()).map_err(|_|meter.refuse(RunBound::Work))?)?;
+                            if item.path.contains(&(parent,capture,position)) {results[goal].complete=false;continue;}
+                            meter.edges(1)?;item.path.push((parent,capture,position));item.source=ValueSource::View(parent);item.spot=relative;
+                            meter.nodes(2)?;meter.edges(1)?;let sources=results.len();results.push(SourceResult {values:Vec::new(),complete:true,done:false});SourceWork::reserve(0,meter)?;pending.push(SourceWork::FinishAdmitCapture {value:item,sources});SourceWork::reserve(0,meter)?;pending.push(SourceWork::Done {goal:sources});if !self.read_capture(&mut pending,ValueSource::View(parent),capture,&[],sources,program,meter)? {results[sources].complete=false;}continue;
                     }
+                    let Some((mut source,jobs))=self.admitted_view(item.source,view,item.spot,program,meter)? else {results[goal].complete=false;continue;};
+                    if jobs.is_empty() {if item.part==0 {SourceWork::emit(&mut pending,item.original,&item.value.fields,goal,meter)?;}else{SourceWork::read(&mut pending,item.value.context,item.value.block,item.value.before,item.value.operand,&item.value.fields,goal,meter)?;}continue;}
+                    for (parent,capture,_) in item.path.into_iter().rev() {let mut view=self.view_state(ValueSource::View(parent),program,self.shapes,meter)?.ok_or_else(invalid)?;Self::replace_capture(&mut view,capture,source,meter)?;source=ValueSource::View(self.insert_view(view,meter)?);}
+                    meter.nodes(2)?;meter.edges(1)?;let argument=results.len();results.push(SourceResult {values:Vec::new(),complete:true,done:false});SourceWork::reserve(item.value.fields.len(),meter)?;pending.push(SourceWork::FinishAdmitJobs {goal,argument,source,jobs,part:item.part,fields:item.value.fields});SourceWork::reserve(0,meter)?;pending.push(SourceWork::Done {goal:argument});SourceWork::read(&mut pending,item.value.context,item.value.block,item.value.before,item.value.operand,&[],argument,meter)?;
+                    continue;
+                },
+                SourceWork::FinishAdmitCapture {value,sources}=>{
+                    if !results[sources].done||!results[sources].complete||results[sources].values.is_empty() {results[value.goal].complete=false;}
+                    for source in &results[sources].values {meter.work(1)?;let mut child=value.copied(meter)?;child.source=*source;pending.push(SourceWork::Admit(child));}
                     continue;
                 },
                 SourceWork::FinishAdmitJobs {goal,argument,source,jobs,part,fields}=>{
@@ -645,15 +687,7 @@ impl<'a> Trace<'a> {
             if item.before>block.statements.len() {return Err(invalid());}
             match item.operand {
                 Operand::Const(index)=>SourceWork::emit(&mut pending,ValueSource::Value(program.constants.get(index).ok_or_else(invalid)?),&item.fields,goal,meter)?,
-                Operand::Capture(index)=>match context.origin.map(|source|self.source_base(source)).transpose()? {
-                    Some(ValueSource::Value(Value::Function(closure)))=>SourceWork::emit(&mut pending,ValueSource::Value(closure.captures.get(index).ok_or_else(invalid)?),&item.fields,goal,meter)?,
-                    Some(ValueSource::Closure {context:creator,block,statement})=>{
-                        let parent=self.contexts.get(creator).ok_or_else(invalid)?;
-                        let Some(Statement::Assign(_,Rvalue::Closure {captures,..}))=program.bodies.get(parent.body).and_then(|body|body.blocks.get(block)).and_then(|block|block.statements.get(statement)) else {return Err(invalid())};
-                        SourceWork::read(&mut pending,creator,block,statement,*captures.get(index).ok_or_else(invalid)?,&item.fields,goal,meter)?;
-                    },
-                    _=>results[goal].complete=false,
-                },
+                Operand::Capture(index)=>{if let Some(origin)=context.origin {if !self.read_capture(&mut pending,origin,index,&item.fields,goal,program,meter)? {results[goal].complete=false;}}else{results[goal].complete=false;}},
                 Operand::Global(index)=>{
                     let value=self.machine.map(|machine|crate::vm::admission::known_global(machine,program,index,meter)).transpose()?.flatten();
                     if let Some(value)=value {crate::vm::admission::value_references(value,&program.tables.borrow(),Rc::clone(meter))?;SourceWork::emit(&mut pending,ValueSource::Value(value),&item.fields,goal,meter)?;}else{results[goal].complete=false;}
@@ -1393,6 +1427,24 @@ mod tests {
             }
         }
         assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
+    fn guarded_admit_rebuilds_actual_nested_binding_capture_paths() {
+        fn path<'a>(program:&crate::mir::Program,root:&'a Rc<Closure>)->Vec<&'a Rc<Closure>> {let mut values=Vec::new();let mut current=root;for _ in 0..8 {values.push(current);let Some(binding)=&program.bodies[current.body].binding else {return values;};let Value::Function(child)=&current.captures[binding.callee_capture] else {panic!("original binding captures callable")};current=child;}panic!("bounded original binding fixture");}
+        let mut declarations=crate::decl::Declarations::new();declarations.module("methods","pub type Checked: Integer where self < 10\npub type M { pub n: Integer }\nimpl M { op: (enabled: Bool) -> (a: Integer) -> (b: Integer) -> (n: Checked) -> (self: Self) -> Integer }").unwrap();
+        let source="use methods\nget = m => m.op\nf = get (methods.M 7)\ng = f 2\nh = g 3\napply = consumer argument => { next = consumer argument\nTrue | next }\nwrapper = _ => apply h 7\n";
+        let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(wrapper, 7, \"s\")"),declarations.clone());
+        let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin(&executed);let mut before=None;let mut rebuilt=false;let mut requests=0;let mut done=false;
+        for _ in 0..10_000 {let stop=control.next_stop();let joined=control.program().unwrap();for frame in control.frames() {if let crate::vm::Frame::Body(frame)=frame {
+            if let Some(crate::mir::Statement::Assign(_,crate::mir::Rvalue::Admit {values,spot}))=joined.bodies[frame.body].blocks[frame.block].statements.get(frame.statement) {if let crate::mir::Operand::Local(local)=values[0] {if let Some(Value::Function(callee))=frame.locals.get(local) {let original=path(joined,callee);if original.len()==3 {let mut relative=*spot;for parent in &original[..2] {let binding=joined.bodies[parent.body].binding.as_ref().unwrap();relative=binding.open[relative+parent.filled.len()];}let leaf=original[2];let entry=joined.receiver_contexts[leaf.body].as_ref().unwrap().input_contract.unwrap();let position=relative+leaf.filled.len();if leaf.guards.iter().any(|guard|guard.entry==entry&&guard.spot==position) {before=Some((Rc::clone(callee),entry,position));}}}}}
+            if let Some((original,entry,position))=&before {for value in &frame.locals {let Value::Tuple(parts)=value else {continue;};let [Value::Function(changed),Value::Int(7)]=parts.as_slice() else {continue;};if changed.body!=original.body||Rc::ptr_eq(changed,original) {continue;}let old=path(joined,original);let new=path(joined,changed);if old.len()!=new.len() {continue;}for (a,b) in old.iter().zip(&new) {assert_eq!(a.body,b.body);assert!(!Rc::ptr_eq(a,b));if let Some(binding)=&joined.bodies[a.body].binding {for (index,(a,b)) in a.captures.iter().zip(&b.captures).enumerate() {if index!=binding.callee_capture {assert_eq!(a,b);}}}}let leaf=old.last().unwrap();let changed=new.last().unwrap();let selected=leaf.guards.iter().filter(|guard|guard.entry==*entry&&guard.spot==*position).count();assert_eq!(changed.guards.len()+selected,leaf.guards.len());assert!(changed.guards.iter().all(|guard|guard.entry!=*entry||guard.spot!=*position));rebuilt=true;}}
+        }}match stop {crate::vm::Stop::Request(crate::embed::Request::Call {declaration,..})=>{assert_eq!(joined.tables.borrow().declarations[declaration].label,"op");requests+=1;control.answer(crate::embed::Reply::Value(Ok(Value::Int(7))));},crate::vm::Stop::Done(result)=>{assert!(matches!(result,Ok(Value::Int(7))));done=true;break;},crate::vm::Stop::Before(_)|crate::vm::Stop::After(_,_)=>{},_=>panic!("original op only")}}
+        assert!(done&&rebuilt&&before.is_some());assert_eq!(requests,1);
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let h=tables.definitions.iter().position(|definition|definition.label=="h").unwrap();let (_,Value::Function(h))=machine.globals().find(|(index,_)|*index==h).unwrap() else {panic!("actual retained h")};let original=path(program,h);assert_eq!(original.len(),3);let apply=tables.definitions.iter().position(|definition|definition.label=="apply").and_then(|index|program.definitions[index]).unwrap();let expected=ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()})};let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.callables.truncate(1);let fuel=machine.charged();let mut trace=roots.calls(program,&shapes,&references,&machine,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let context=trace.contexts.iter().position(|context|context.body==apply).unwrap();let (block,statement,tuple)=program.bodies[apply].blocks.iter().enumerate().find_map(|(block,value)|value.statements.iter().enumerate().find_map(|(statement,value)|if let crate::mir::Statement::Assign(local,crate::mir::Rvalue::Admit {..})=value {Some((block,statement,*local))}else{None})).unwrap();let (sources,_complete)=trace.sources(program,&references,OperandUse {context,block,before:statement+1,operand:crate::mir::Operand::Local(tuple),fields:alloc::vec![0]},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let mut source=*sources.iter().find(|source|matches!(source,ValueSource::View(_))).expect("rebuilt binding source");
+        for prior in &original[..2] {let ValueSource::View(index)=source else {panic!("changed parent view")};let view=&trace.views[index];assert_eq!(trace.view_body(view,program).unwrap(),prior.body);let binding=program.bodies[prior.body].binding.as_ref().unwrap();assert_eq!(view.captures.len(),1);assert_eq!(view.captures[0].0,binding.callee_capture);source=view.captures[0].1;}
+        let ValueSource::View(index)=source else {panic!("changed leaf view")};assert!(trace.views[index].guards.len()<original[2].guards.len());assert_eq!(machine.charged(),fuel);
     }
 
     #[test]
