@@ -1289,12 +1289,14 @@ pub(crate) struct Prototype {
     variables:alloc::vec::Vec<(usize,bool,usize,bool,crate::types::Var)>,
     next_scope:usize,
     sessions:alloc::vec::Vec<(usize,bool)>,
+    retained:alloc::vec::Vec<(*const crate::value::Closure,usize)>,
+    images:alloc::vec::Vec<(usize,usize,usize)>,
     meter:Rc<RunMeter>,
 }
 impl Prototype {
     pub(crate) fn new(meter:Rc<RunMeter>)->Result<Self,RunBound> {
-        meter.nodes(4)?;
-        Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,sessions:alloc::vec::Vec::new(),meter})
+        meter.nodes(6)?;
+        Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,sessions:alloc::vec::Vec::new(),retained:alloc::vec::Vec::new(),images:alloc::vec::Vec::new(),meter})
     }
     fn invalid(&self)->crate::admission::RunError {
         crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()}
@@ -1306,6 +1308,13 @@ impl Prototype {
         self.meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(Into::into)
     }
     fn variable(&mut self,scope:usize,formal:bool,id:usize,number:bool)->Result<crate::types::Var,crate::admission::RunError> {
+        let mut scope=scope;
+        if !formal {
+            for &(source,parameter,retained) in &self.images {
+                self.meter.work(1)?;
+                if source==scope&&parameter==id {scope=retained;break;}
+            }
+        }
         for &(known,namespace,parameter,kind,var) in &self.variables {
             self.meter.work(1)?;
             if (known,namespace,parameter)==(scope,formal,id) {
@@ -1406,6 +1415,46 @@ impl Prototype {
         let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
         self.subst.unify_using(left,right,&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())
     }
+    fn retained_images(
+        &mut self,closure:&crate::value::Closure,body:&crate::mir::Body,
+        shape:&crate::compile::admission::BodyShape,meanings:&[Type],scope:usize,tables:&ir::Tables,
+    )->Result<(),crate::admission::RunError> {
+        let mut retained=None;
+        for &(prior,index) in &self.retained {
+            self.meter.work(1)?;
+            if core::ptr::eq(prior,closure) {retained=Some(index);break;}
+        }
+        let retained=if let Some(index)=retained {index}else {
+            let index=self.next_scope;self.next_scope=self.next_scope.checked_add(1).ok_or_else(||self.limit())?;
+            self.meter.edges(1)?;self.retained.push((closure,index));index
+        };
+        let (own,local_hidden)=match shape.owner {
+            Some(ir::InstantiationTarget::Definition(index))=>(tables.definitions.get(index).ok_or_else(||self.invalid())?.parameters.as_slice(),&[][..]),
+            Some(ir::InstantiationTarget::Slot(slot))=>(tables.slots.get(slot).ok_or_else(||self.invalid())?.parameters.as_slice(),&[][..]),
+            None=>match &tables.nodes.get(shape.source_node).ok_or_else(||self.invalid())?.kind {
+                ir::Kind::Function {parameters,hidden,..}=>(parameters.as_slice(),hidden.as_slice()),
+                _=>(&[][..],&[][..]),
+            },
+        };
+        let work=super::resource::Work::bounded(Rc::clone(&self.meter));
+        for id in body.hidden.iter().chain(shape.parameters.iter().take(shape.creator)) {
+            let scans=own.len().checked_add(local_hidden.len()).ok_or_else(||self.limit())?;
+            self.meter.work(u64::try_from(scans).map_err(|_|self.limit())?)?;
+            if own.contains(id)||local_hidden.contains(id) {continue;}
+            let image=project_context(&Type::Parameter(*id),body,shape,meanings,tables,&work).map_err(|_|self.meter.exhausted().map_or_else(||self.invalid(),Into::into))?;
+            self.charge(1,1,1)?;let mut pending=alloc::vec![&image.0[0]];
+            while let Some(part)=pending.pop() {
+                self.meter.work(1)?;
+                if let Type::Parameter(parameter)=part {
+                    let mut known=false;
+                    for &(prior,id,_) in &self.images {self.meter.work(1)?;if prior==scope&&id==*parameter {known=true;break;}}
+                    if !known {self.meter.edges(1)?;self.images.push((scope,*parameter,retained));}
+                }
+                super::resource::children(part,&mut pending,&work).map_err(|_|self.limit())?;
+            }
+        }
+        Ok(())
+    }
     fn view(
         &mut self,program:&crate::mir::Program,
         shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -1414,6 +1463,7 @@ impl Prototype {
         let body=program.bodies.get(closure.body).ok_or_else(||self.invalid())?;
         let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(||self.invalid())?;
         let tables=program.tables.borrow();
+        self.retained_images(closure,body,shape,meanings,scope,&tables)?;
         let mut callable=shape.callable.0.first().ok_or_else(||self.invalid())?;
         for _ in &closure.filled {self.meter.work(1)?;let Type::Function {result,..}=callable else {return Err(self.invalid())};callable=result;}
         let result=self.convert(callable,scope,true,false,&tables)?;

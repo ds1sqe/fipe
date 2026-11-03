@@ -1404,11 +1404,12 @@ mod tests {
     #[test]
     fn retained_partial_callback_keeps_its_actual_filled_result_constraint() {
         extern crate std;
-        let (machine,values,shapes)=stored_callback_fixture("positive: Integer -> Bool = x => x > 0\nhold_value = left right => left\nwrong = hold_value 7\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make positive, wrong, 7, \"s\")",crate::decl::Declarations::new());
+        let (machine,values,shapes)=stored_callback_fixture("positive = left right => right > left\nhold_value = left right => left\npartial_of = callback => callback 7\nwrong = partial_of hold_value\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make (partial_of positive), wrong, 7, \"s\")",crate::decl::Declarations::new());
         let (Value::Function(parent),Value::Function(child))=(&values[0],&values[1]) else {panic!("genuine carrier and partial")};
         let mut retains_integer=false;
         crate::vm::admission::visit_values(&values[1],Rc::new(RunMeter::new(RunLimits::default())),|value| {if matches!(value,Value::Int(7)) {retains_integer=true;}if let Value::Function(closure)=value {std::println!("partial source body={} captures={} filled={}",closure.body,closure.captures.len(),closure.filled.len());}Ok(())}).unwrap();
         assert!(retains_integer,"original retained partial application keeps its supplied Integer");
+        assert!(matches!(child.filled.as_slice(),[Value::Int(7)]),"the original dynamic Value-call stores its supplied slot");
         let program=machine.program().unwrap();let actual=crate::vm::admission::closure_callable(program,&shapes,child,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let ir::Type::Function {result,..}=&actual.0[0] else {panic!("remaining callable")};
         std::println!("partial body={} hidden={:?} result={result:?} meanings={:?}",child.body,program.bodies[child.body].hidden,child.meanings);
@@ -1419,6 +1420,26 @@ mod tests {
         let fuel=machine.charged();valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"the actual filled Integer cannot become a Bool result");
         assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
+    fn retained_alias_scopes_preserve_independent_uses_and_creator_images() {
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+        let (machine,values,shapes)=stored_callback_fixture(ALIAS_SCOPE_SOURCE,declarations);
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);
+        let integer=ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()};let string=ir::Type::Meaning {index:prelude.string.unwrap(),arguments:Vec::new()};let vector=prelude.vec.unwrap();drop(tables);
+        let callable=|parameter:ir::Type,result:ir::Type|ir::Type::Function {parameter:Box::new(parameter),result:Box::new(result)};
+        let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let (Value::Function(alias),Value::Function(vec_alias),Value::Function(first),Value::Function(second))=(&values[0],&values[1],&values[2],&values[3]) else {panic!("original source closures")};
+        for ty in [&integer,&string] {
+            assert!(proof.compare(&callable(ty.clone(),ty.clone()),program,&shapes,alias).unwrap(),"one generic own image can have independent actual uses");
+            let vector=ir::Type::Meaning {index:vector,arguments:vec![ty.clone()]};
+            assert!(proof.compare(&callable(vector.clone(),vector),program,&shapes,vec_alias).unwrap(),"structured own images retain their arguments");
+            assert!(proof.compare(&callable(ty.clone(),ir::Type::Tuple(vec![integer.clone(),ty.clone()])),program,&shapes,first).unwrap(),"captured polymorphic helper does not fix the returned closure's own input");
+        }
+        assert!(proof.compare(&callable(integer.clone(),ir::Type::Tuple(vec![string.clone(),integer.clone()])),program,&shapes,second).unwrap(),"independently created closures do not share a creator solely by numeric spelling");
+        assert_eq!(proof.settle().unwrap(),crate::types::LengthState::Settled);
+        assert!(!proof.compare(&callable(integer.clone(),ir::Type::Tuple(vec![string,integer])),program,&shapes,first).unwrap(),"the same retained view cannot acquire a different creator image");
     }
 
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
