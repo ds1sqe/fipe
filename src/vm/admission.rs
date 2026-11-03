@@ -731,12 +731,25 @@ impl PreparedProgram {
         meter.edges(1)?;
         Ok(Rc::clone(&self.prelude))
     }
+    fn validate_machine(&self, machine: &super::Machine, meter: &RunMeter)
+        -> Result<(), crate::admission::RunError> {
+        if let Some(kept) = &self.kept {
+            meter.work(1)?;
+            if !machine.program.as_ref().zip(kept.program.as_ref())
+                .is_some_and(|(current, original)| Rc::ptr_eq(current, original)) {
+                return Err(crate::admission::RunError::StaleContext {
+                    at: crate::admission::Locator::default()});
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn visit_entries(
         &self,
         machine: &super::Machine,
         meter: &Rc<RunMeter>,
         mut visit: impl FnMut(usize, Forest) -> Result<(), crate::admission::RunError>,
     ) -> Result<(), crate::admission::RunError> {
+        self.validate_machine(machine, meter)?;
         let program = self.program();
         for (module, body) in &program.inits {
             meter.work(1)?;
@@ -815,10 +828,7 @@ impl PreparedProgram {
             return Err(invalid());
         }
         let Some(kept) = &self.kept else {return Ok(None);};
-        if !machine.program.as_ref().zip(kept.program.as_ref())
-            .is_some_and(|(current, original)| Rc::ptr_eq(current, original)) {
-            return Err(RunError::StaleContext {at: Locator::default()});
-        }
+        self.validate_machine(machine, meter)?;
         meter.work(1)?;
         let original = kept.catalog.generations.get(Space::Definition, definition);
         if original.is_none() {return Ok(None);}

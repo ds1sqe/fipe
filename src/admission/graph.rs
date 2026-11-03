@@ -4266,8 +4266,13 @@ mod tests {
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let Outcome::Done(report) = source.line("use host\nlazy = host.echo 7\nlazy") else {
+        let Outcome::Done(first) = source.line("use host\nlazy = host.echo 7") else {
             panic!("original source publication does not execute runtime host code");
+        };
+        let first = first.unwrap();
+        assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
+        let Outcome::Done(report) = source.line("lazy") else {
+            panic!("later source reads the original unset global");
         };
         let report = report.unwrap();
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
@@ -4374,6 +4379,11 @@ mod tests {
             Err(RunError::InvalidReference {..})), "a different program cannot borrow this prepared proof");
         let fresh_prepared = prepare_program(&machine, next_code, &[], None, true, Rc::clone(&setup)).unwrap();
         assert!(fresh_prepared.known_global(&machine, fresh_prepared.program(), saved, &lookup).unwrap().is_none());
+        let foreign = Machine::new(None);
+        let mut visited = false;
+        assert!(matches!(prepared.visit_entries(&foreign, &lookup, |_, _| {visited = true; Ok(())}),
+            Err(RunError::StaleContext {..})));
+        assert!(!visited, "wrong-machine stage flags are never consulted or published");
         let integer = prepared.prelude().integer.unwrap();
         let expected = ir::Type::Function {parameter: Box::new(ir::Type::Unit),
             result: Box::new(ir::Type::Meaning {index: integer, arguments: Vec::new()})};
