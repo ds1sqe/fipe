@@ -1791,7 +1791,7 @@ impl<'a> Prototype<'a> {
             match self.trial_values(trial,&facts,tables,prelude,work,schemas) {Ok(accepted)=>Ok(accepted),Err(error)=>{failure=Some(error);Err(crate::types::TypeLimit)}}
         });
         if let Some(error)=failure {return Err(error);}
-        Ok(match result.map_err(|_|self.limit())? {Some(crate::types::LengthState::Settled)=>ProofStep::Compatible,Some(_)=>ProofStep::Contradiction,None=>ProofStep::NumericPending})
+        Ok(match result.map_err(|_|self.limit())? {Some(crate::types::LengthState::Settled)=>ProofStep::Compatible,Some(crate::types::LengthState::Inconsistent)=>ProofStep::Contradiction,Some(crate::types::LengthState::Ambiguous)|None=>ProofStep::NumericPending})
     }
     pub(crate) fn validate(&mut self,program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],prelude:&crate::value::Prelude)->Result<bool,crate::admission::RunError> {
         self.search(|proof,prefix,position,allowance|proof.validate_branch(program,shapes,prelude,prefix,position,allowance))
@@ -1803,6 +1803,8 @@ impl<'a> Prototype<'a> {
         let mut chosen:alloc::vec::Vec<(&'a crate::value::Value,usize,Forest)>=alloc::vec::Vec::new();
         let mut facts:alloc::vec::Vec<(&'a crate::value::Value,Forest)>=alloc::vec::Vec::new();let mut processed=0;let mut spent=0u64;
         loop {
+            // Each pass walks the fixed finite obligation set, then expands its
+            // finite typed observations. Appended obligations wait for next pass.
             if spent>=allowance {return Ok(ProofStep::Discovering);}spent+=1;
             // Unification can change a variable's representative. Compare old
             // typed facts in the current substitution, avoiding fresh-use churn.

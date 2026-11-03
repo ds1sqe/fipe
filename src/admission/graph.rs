@@ -1629,7 +1629,21 @@ mod tests {
         assert!(matches!(&values[1],Value::Packed(actual) if Rc::ptr_eq(actual,packed)),"original execution returns the retained immutable packed value");let program=machine.program().unwrap();let meter=Rc::new(RunMeter::new(RunLimits::default()));let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::clone(&meter)).unwrap();let mut symbolic=false;
         crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::clone(&meter),|_,ty|{symbolic=matches!(&ty.0[0],ir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Sum(parts) if parts.len()==2&&parts.iter().all(|part|matches!(part,ir::Type::Parameter(_))))))));Ok(())}).unwrap();assert!(symbolic,"original retained expected choice still contains the erased n+m");
         if generic {let capture=&shapes[parent.body].as_ref().unwrap().captures.0[0];assert!(matches!(capture,ir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {element,..} if matches!(&**element,ir::Type::Parameter(_)))))),"original generic expected element a remains erased");}
-        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let mut roots=InputRoots::collect(&values[0],&ir::Type::Parameter(usize::MAX),&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);
+        let collect=||InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let fuel=machine.charged();let original=parent.meanings.clone();let owners=(Rc::strong_count(parent),Rc::strong_count(packed));
+        let meter=Rc::new(RunMeter::new(RunLimits::default()));collect().closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();let used=meter.charges();
+        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
+            let amount=match bound {RunBound::Nodes=>used.nodes as u64,RunBound::Edges=>used.edges as u64,RunBound::Work=>used.work,_=>unreachable!()};
+            for quota in [0,amount-1,amount] {
+                let mut limits=RunLimits::default();match bound {RunBound::Nodes=>limits.nodes=quota as usize,RunBound::Edges=>limits.edges=quota as usize,RunBound::Work=>limits.work=quota,_=>unreachable!()}
+                let meter=Rc::new(RunMeter::new(limits));let result=collect().closure_parts(program,&shapes,&prelude,Rc::clone(&meter));
+                if quota==amount {assert!(result.is_ok());assert_eq!(meter.exhausted(),None);}else{assert!(matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));assert_eq!(meter.exhausted(),Some(bound));}
+                assert_eq!(parent.meanings,original);assert_eq!((Rc::strong_count(parent),Rc::strong_count(packed)),owners);assert_eq!(machine.charged(),fuel);
+            }
+        }
+        let bad=Value::Packed(Rc::new(crate::value::Packed::from_data(packed.source_type().clone(),packed.target_type().clone(),&Value::Int(7)).unwrap()));let mut wrong=parent.as_ref().clone();wrong.captures[0]=bad;let wrong=Value::Function(Rc::new(wrong));
+        let mut invalid=InputRoots::collect(&wrong,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"immutable descriptive source does not admit a wrong actual payload");
     }
 
     #[test]
@@ -1648,6 +1662,8 @@ mod tests {
         assert!(parent.meanings.iter().any(|meaning|crate::value::resource::type_equal(meaning,first.source_type())),"original retained witness carries the whole shared abstract function image");
         let program=machine.program().unwrap();let shape=shapes[parent.body].as_ref().unwrap();std::println!("abstract pack body={} hidden={:?} suffix={:?} creator={} witness={:?} source={:?} other={:?}",parent.body,program.bodies[parent.body].hidden,shape.parameters,shape.creator,parent.meanings,first.source_type(),other.meanings);
         for (index,body) in program.bodies.iter().enumerate() {for block in &body.blocks {for statement in &block.statements {if let crate::mir::Statement::Assign(_,crate::mir::Rvalue::Pack {tag,..})=statement {std::println!("original pack producer body={index} hidden={:?} tag={tag:?}",body.hidden);}}}}
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);let fuel=machine.charged();
+        for value in [&observed[0],&values[1]] {let mut roots=InputRoots::collect(value,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();}assert_eq!(machine.charged(),fuel);
     }
 
     const CREATOR_NUMERIC_SOURCE:&str="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nfour: () -> [Integer; 4] = _ => [1, 2, 3, 4]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, four, 7, \"s\")";
