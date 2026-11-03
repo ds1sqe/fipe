@@ -6977,6 +6977,48 @@ mod tests {
             ValueSource::Value(_) => alloc::string::String::from("borrowed"),
         }).collect::<Vec<_>>();
         let calls = trace.calls.iter().map(|call| (call.site, call.complete, call.targets.len(), call.results.len())).collect::<Vec<_>>();
+        let (default, evidence) = trace.calls.iter().enumerate().find_map(|(index, call)|
+            call.results.iter().find_map(|result| if let CallResult::DefaultLeaf(source) = result {
+                Some((index, source.evidence))
+            } else {None})).expect("actual Derived Default call-owned leaf");
+        let default = &trace.calls[default];
+        let meanings = &trace.contexts[default.context].meanings.0;
+        let proof = Rc::new(RunMeter::new(RunLimits::default()));
+        assert_eq!(crate::vm::admission::default_leaf_output(program, prepared.shapes(),
+            default.site, meanings, &default.shape, prepared.prelude(), Rc::clone(&proof), Some(&prepared))
+            .unwrap(), Some(evidence));
+        let used = proof.charges();
+        assert!(used.nodes > 0 && used.edges > 0 && used.work > 0);
+        let exact = RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work};
+        let fuel = control.charged();
+        let physical = control.program().unwrap() as *const crate::mir::Program;
+        let globals = control.globals().map(|(index, value)| (index, value as *const Value)).collect::<Vec<_>>();
+        for (bound, zero) in [(None, false), (Some(RunBound::Nodes), true),
+            (Some(RunBound::Edges), true), (Some(RunBound::Work), true),
+            (Some(RunBound::Nodes), false), (Some(RunBound::Edges), false), (Some(RunBound::Work), false)] {
+            let mut limits = exact;
+            match bound {
+                Some(RunBound::Nodes) => limits.nodes = if zero {0} else {used.nodes - 1},
+                Some(RunBound::Edges) => limits.edges = if zero {0} else {used.edges - 1},
+                Some(RunBound::Work) => limits.work = if zero {0} else {used.work - 1},
+                _ => (),
+            }
+            let attempt = Rc::new(RunMeter::new(limits));
+            let result = crate::vm::admission::default_leaf_output(program, prepared.shapes(),
+                default.site, meanings, &default.shape, prepared.prelude(), Rc::clone(&attempt), Some(&prepared));
+            if let Some(expected) = bound {
+                assert!(matches!(result, Err(RunError::LimitExceeded {bound, ..}) if bound == expected));
+            } else {
+                assert_eq!(result.unwrap(), Some(evidence));
+                assert_eq!(attempt.charges(), used);
+            }
+            assert_eq!(control.charged(), fuel);
+            assert!(core::ptr::eq(control.program().unwrap(), physical));
+            assert_eq!(control.globals().map(|(index, value)| (index, value as *const Value))
+                .collect::<Vec<_>>(), globals);
+            assert!(machine.program().is_none());
+            assert_eq!(machine.charged(), 0);
+        }
         assert!(trace.calls[native].complete,
             "functions_ready={functions_ready} {:?}; collections_ready={collections_ready} {:?}; calls={calls:?}; main={:?}",
             kinds(&functions), kinds(&collections), program.bodies[program.main].blocks);
