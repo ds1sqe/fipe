@@ -4261,6 +4261,48 @@ mod tests {
     use alloc::{boxed::Box, vec};
 
     #[test]
+    fn prepared_result_tuple_retains_the_actual_emitted_callback_graph() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(declarations,
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let Outcome::Done(report) = source.line("use host\ncallback: () -> Integer = _ => host.echo 7\n(callback, ())") else {
+            panic!("original source publication");
+        };
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let code = report.executable().unwrap();
+        let mut control = Machine::new(None);
+        let Outcome::Done(Ok(Value::Tuple(values))) = control.run(&code.0.program) else {
+            panic!("original main returns a callback without calling host code");
+        };
+        let Value::Function(callback) = &values[0] else {panic!("actual emitted returned callback");};
+        assert!(matches!(values[1], Value::Unit));
+        let machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None, true,
+            Rc::clone(&setup)).unwrap();
+        let program = prepared.program();
+        let definition = program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == "callback").unwrap();
+        let body = program.definitions[definition].unwrap();
+        assert_eq!(program.bodies[body].node, control.program().unwrap().bodies[callback.body].node);
+        assert!(matches!(&program.bodies[program.main].locals[0].ty,
+            ir::Type::Tuple(parts) if matches!(parts.as_slice(), [ir::Type::Function {..}, ir::Type::Unit])));
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&setup)).unwrap();
+        assert!(references.iter().any(|(current, _)| *current == body));
+        let roots = InputRoots {callables: Vec::new()};
+        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+        assert!(trace.contexts.iter().any(|context| context.body == body),
+            "typed returned tuple retains its actual emitted callback as a code root");
+        assert!(trace.calls.iter().any(|call| call.site.0 == body && call.complete));
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
     fn prepared_main_proves_stored_global_code_without_running_it() {
         prepared_main_global_code(false);
     }
