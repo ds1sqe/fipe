@@ -1567,6 +1567,7 @@ mod consistency_query_tests {
             6=>(),
             7=>subst.unify(&sum(&a,&b),&number(5)).unwrap(),
             8=>{let big=Type::Number(crate::token::Magnitude::parse(&"9".repeat(1000),10).unwrap());subst.unify(&sum(&a,&b),&big).unwrap();},
+            9=>subst.unify(&sum(&a,&b),&number(0)).unwrap(),
             _=>unreachable!(),
         }
         let before=subst.clone();let mut cost=Cost::default();let mut rejected_zero=false;
@@ -1581,6 +1582,7 @@ mod consistency_query_tests {
             if kind==0 {for (var,value) in vars.iter().zip([2,3,4]) {let actual=trial.apply_using(&Type::Var(*var),work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.to_u64()==Some(value)));}}
             if kind==5 {for (var,expected) in vars.iter().zip(["R","S","T"]) {let actual=trial.apply_using(&Type::Var(*var),work)?;assert!(matches!(&actual.0[0],Type::Rigid(name) if name==expected));}}
             if kind==8 {let actual=trial.apply_using(&b,work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.bit_length()>3000));}
+            if kind==9 {for var in [n,m] {let actual=trial.apply_using(&Type::Var(var),work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.is_zero()));}}
             Ok(true)
         });
         assert_eq!(subst,before,"query trials never publish bindings or consume delayed equations");(result,cost,rejected_zero)
@@ -1588,7 +1590,7 @@ mod consistency_query_tests {
     fn generous()->Cost {Cost {nodes:2_000_000,edges:8_000_000,work:100_000_000}}
     #[test]
     fn coupled_queries_rigid_residuals_and_failed_physical_trials_are_bounded() {
-        for kind in [0,4,5,6,7,8] {let (result,used,rejected)=query(kind,generous());assert_eq!(result.unwrap(),LengthState::Settled,"kind{kind}");if kind==7 {assert!(rejected,"physical rejection of n0 continues until n2/m3");}
+        for kind in [0,4,5,6,7,8,9] {let (result,used,rejected)=query(kind,generous());assert_eq!(result.unwrap(),LengthState::Settled,"kind{kind}");if kind==7 {assert!(rejected,"physical rejection of n0 continues until n2/m3");}
             assert_eq!(query(kind,used).0.unwrap(),LengthState::Settled);
             for bound in 0..3 {for zero in [false,true] {let mut limit=used;match bound {0=>limit.nodes=if zero {0}else{used.nodes-1},1=>limit.edges=if zero {0}else{used.edges-1},_=>limit.work=if zero {0}else{used.work-1}}assert!(query(kind,limit).0.is_err(),"kind{kind} bound{bound}");}}
         }

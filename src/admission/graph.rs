@@ -92,16 +92,10 @@ impl<'a> InputRoots<'a> {
             crate::vm::admission::visit_closure_parts(program,shapes,closure,&meanings.0,Rc::clone(&meter),|value,ty| {
                 // Opaque retained prototypes are not universal instantiations.
                 // Concrete parts and actual callable expectations remain binding.
-                let mut consistent=true;
+                prototype.retain(value,&ty.0[0],&program.tables.borrow())?;
                 let valid=crate::vm::admission::visit_typed(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter),|value,expected| {
                     if !matches!(expected.0.first(),Some(ir::Type::Function {..})) {return Ok(());}
                     if !instantiated&&!crate::vm::admission::concrete_type(&expected.0[0],Rc::clone(&meter))? {
-                        let Value::Function(child)=value else {unreachable!("matched Function domain")};
-                        match prototype.compare(&expected.0[0],program,shapes,child) {
-                            Ok(matches)=>consistent &= matches,
-                            Err(RunError::LimitExceeded {bound,..})=>return Err(bound),
-                            Err(_)=>consistent=false,
-                        }
                         return Ok(());
                     }
                     let mut known=false;
@@ -114,7 +108,7 @@ impl<'a> InputRoots<'a> {
                     if !known {meter.nodes(1)?;meter.edges(1)?;self.callables.push(CallableRoot {value,expected:Some(expected),meanings:None});}
                     Ok(())
                 })?;
-                if !valid||!consistent {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
+                if !valid {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
                 Ok(())
             })?;
             if prototype.settle()?==crate::types::LengthState::Inconsistent||!prototype.validate(program,shapes,prelude)? {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
@@ -1605,6 +1599,24 @@ mod tests {
         let mut wrong=parent.as_ref().clone();wrong.captures[0]=values[2].clone();let wrong=Value::Function(Rc::new(wrong));let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);
         let mut valid=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::clone(&meter)).unwrap();let mut invalid=InputRoots::collect(&wrong,&expected,&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();
         valid.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)),Err(RunError::InvalidInputReference {..})),"a known numeric length5 does not admit an actual array4");assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
+    fn original_parent_array_lengths_share_one_numeric_constraint() {
+        let source="make: [Integer; n] -> [Integer; n] -> () -> ([Integer; n] * [Integer; n]) = left right => { saved_left = left\nsaved_right = right\n_ => (saved_left, saved_right) }\nretained = make [1, 2] [3, 4]\nactual = retained ()\n(retained, actual, [5, 6, 7], 7, \"s\")";
+        let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());let Value::Function(parent)=&values[0] else {panic!("original shared-length parent")};assert!(matches!(parent.captures.as_slice(),[Value::Seq(a),Value::Seq(b)] if a.len()==2&&b.len()==2));assert!(matches!(&values[1],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Seq(a),Value::Seq(b)] if matches!(a.as_slice(),[Value::Int(1),Value::Int(2)])&&matches!(b.as_slice(),[Value::Int(3),Value::Int(4)]))));
+        let mut wrong=parent.as_ref().clone();wrong.captures[0]=values[2].clone();let wrong=Value::Function(Rc::new(wrong));let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);
+        let mut valid=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let mut invalid=InputRoots::collect(&wrong,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);let fuel=machine.charged();
+        valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"one typed n cannot be both an actual length2 and length3");assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
+    fn original_parent_arrays_and_callback_join_one_retained_sum_proof() {
+        let source="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nfour: () -> [Integer; 4] = _ => [1, 2, 3, 4]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> ([Integer; n] * [Integer; m] * [Integer; n + m]) = left right callback => { saved_left = left\nsaved_right = right\nsaved_callback = callback\n_ => (saved_left, saved_right, saved_callback ()) }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, four, 7, \"s\")";
+        let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());let Value::Function(parent)=&values[0] else {panic!("original retained parent")};assert_eq!(parent.captures.len(),3);assert_eq!(parent.captures.iter().filter(|value|matches!(value,Value::Seq(_))).count(),2);let callback=parent.captures.iter().position(|value|matches!(value,Value::Function(_))).unwrap();assert!(matches!(&values[1],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Seq(a),Value::Seq(b),Value::Seq(c)] if a.len()==2&&b.len()==3&&matches!(c.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)]))));
+        let mut wrong=parent.as_ref().clone();wrong.captures[callback]=values[2].clone();let wrong=Value::Function(Rc::new(wrong));let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);
+        let mut valid=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let mut invalid=InputRoots::collect(&wrong,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);let fuel=machine.charged();
+        valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"actual n2/m3 and callback length4 are inconsistent together");assert_eq!(machine.charged(),fuel);
     }
 
     const CREATOR_NUMERIC_SOURCE:&str="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nfour: () -> [Integer; 4] = _ => [1, 2, 3, 4]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> [Integer; n + m] = left right callback => { saved = callback\n_ => saved () }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, four, 7, \"s\")";
