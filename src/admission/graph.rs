@@ -1283,7 +1283,10 @@ mod tests {
         let scalar=||ir::Type::Meaning {index:integer,arguments:Vec::new()};
         let expected=ir::Type::Function {parameter:Box::new(scalar()),result:Box::new(scalar())};
         let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
-        roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        if let Err(error)=roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))) {
+            let detail=roots.callables.iter().map(|root| {let Value::Function(closure)=root.value else {unreachable!()};let shape=shapes[closure.body].as_ref().unwrap();(closure.body,closure.filled.len(),closure.captures.len(),&closure.meanings,&root.expected,shape.parameters.as_slice(),&shape.callable,&shape.captures)}).collect::<Vec<_>>();
+            panic!("{error:?}; original small fixture contexts={detail:?}");
+        }
         let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();
         let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         roots.callables.truncate(1);let fuel=machine.charged();
