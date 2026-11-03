@@ -4655,6 +4655,114 @@ mod prepared_program_tests {
         assert_eq!(setup.charges(), charges);
     }
 
+    #[test]
+    fn accepted_excess_application_specializes_the_returned_callable_own_parameter() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub kind: a -> Integer").unwrap();
+        let code = crate::admission::producer::Executable::check_source(
+            "use host\ngeneric: b -> Integer = value => host.kind value\nfactory: a -> (b -> Integer) = saved => generic\napply2 = fn x y => fn x y\napply2 factory \"prefix\" 7",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let definition = |name: &str| code.0.program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == name).unwrap();
+        let factory = definition("factory");
+        let generic = definition("generic");
+        let drive = |machine: &mut Machine, checked: bool| {
+            let mut factory_seen = false;
+            let mut returned_seen = false;
+            let mut excess_seen = false;
+            let mut requests = 0;
+            for _ in 0..10_000 {
+                let stop = machine.next_stop();
+                let program = machine.program().unwrap();
+                let factory = program.definitions[factory].unwrap();
+                let generic = program.definitions[generic].unwrap();
+                assert_ne!(factory, generic);
+                assert_eq!(program.bodies[factory].arity, 1);
+                assert_eq!(program.bodies[generic].arity, 1);
+                let integer = machine.prelude().integer.unwrap();
+                let is_integer = |ty: &Type| matches!(ty, Type::Meaning {index, arguments}
+                    if *index == integer && arguments.is_empty());
+                for frame in &machine.frames {
+                    match frame {
+                        super::super::Frame::Body(frame) if frame.body == factory => factory_seen = true,
+                        super::super::Frame::Body(frame) if frame.body == generic => {
+                            returned_seen = true;
+                            assert_eq!(frame.locals[1], Value::Int(7));
+                            let Type::Parameter(parameter) = program.bodies[generic].locals[1].ty else {
+                                panic!("returned generic has an actual own formal parameter");
+                            };
+                            assert!(!program.bodies[generic].hidden.contains(&parameter),
+                                "the witness under test is checked suffix, not a captured creator prefix");
+                            if checked {
+                                let shape = machine.admission_shapes[generic].as_ref().unwrap();
+                                let suffix = shape.parameters.iter().position(|id| *id == parameter).unwrap();
+                                let witness = frame.meanings.get(program.bodies[generic].hidden.len() + suffix)
+                                    .expect("returned callable retains its own checked projection");
+                                assert!(is_integer(witness), "returned own parameter={witness:?}");
+                            }
+                        }
+                        super::super::Frame::Native(frame) => {
+                            if matches!(&frame.pending, super::super::pending::Pending::Apply {rest: Some(rest), ..}
+                                if rest.as_slice() == [Value::Int(7)]) {
+                                excess_seen = true;
+                                if checked {
+                                    let shape = frame.result.as_ref().expect("actual excess continuation shape");
+                                    assert!(matches!(shape.parameters(), [parameter] if is_integer(parameter)));
+                                    assert!(is_integer(shape.result()));
+                                    assert!(shape.instantiation.is_none(),
+                                        "factory instantiation must not retarget the independent returned callable");
+                                }
+                            }
+                        }
+                        _ => (),
+                    }
+                }
+                match stop {
+                    super::super::Stop::Request(Request::Call {declaration, arguments, ..}) => {
+                        assert_eq!(program.tables.borrow().declarations[declaration].label, "kind");
+                        assert_eq!(arguments, [Value::Int(7)]);
+                        requests += 1;
+                        if checked {
+                            let (parameters, result, witnesses) = pending_shape(machine).unwrap();
+                            assert!(matches!(parameters, [parameter] if is_integer(parameter)));
+                            assert!(is_integer(result));
+                            assert!(witnesses.iter().any(is_integer));
+                        }
+                        machine.answer(Reply::Value(Ok(Value::Int(9))));
+                    }
+                    super::super::Stop::Done(result) => {
+                        assert!(factory_seen && returned_seen && excess_seen);
+                        assert_eq!(requests, 1);
+                        assert!(matches!(result, Ok(Value::Int(9))));
+                        return (result, machine.charged());
+                    }
+                    super::super::Stop::Before(_) | super::super::Stop::After(_, _) => (),
+                    _ => panic!("only original kind is requested"),
+                }
+            }
+            panic!("finite original excess execution");
+        };
+        let mut ordinary = Machine::new(None);
+        ordinary.begin(&code.0.program);
+        let expected = drive(&mut ordinary, false);
+        let mut machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
+        let selected = prepared.program().tables.borrow().declarations.iter().enumerate()
+            .filter_map(|(index, declaration)| (Some(declaration.namespace)
+                == prepared.program().tables.borrow().prelude_namespace).then_some(index))
+            .collect::<Vec<_>>();
+        let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
+        let charges = setup.charges();
+        let (_program, _owners, _lease) = ready.install(&mut machine);
+        assert!(machine.admission_meter.is_none());
+        // Same post-install step mode as original begin, without joining twice.
+        machine.stepping = true;
+        assert_eq!(drive(&mut machine, true), expected);
+        assert_eq!(setup.charges(), charges);
+    }
+
     fn finish_echoes(machine: &mut Machine, program: &crate::mir::Program,
         mut outcome: Outcome<Result<Value, crate::vm::Fault>>, checked: bool)
         -> (Result<Value, crate::vm::Fault>, Vec<u64>) {
