@@ -1327,10 +1327,34 @@ mod tests {
     }
 
     #[test]
-    fn neutral_admit_projection_keeps_exact_candidates_and_does_not_widen_arguments() {
+    fn neutral_admit_projection_keeps_exact_candidates_and_does_not_widen_arguments() {admit_projection(false);}
+
+    #[test]
+    fn guarded_admit_keeps_the_original_selected_guard_and_argument_transform() {admit_projection(true);}
+
+    fn admit_projection(guarded_supported:bool) {
         let mut declarations=crate::decl::Declarations::new();
         declarations.module("host","pub type Positive: Integer where self > 0\npub type M { pub n: Integer }\nimpl M { op: ((Positive -> Integer) -> Integer) -> (self: Self) -> Integer }\npub echo: Integer -> Integer").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("use host\nget_op = m => m.op\nguarded = get_op (host.M 7)\nchoose = plain guarded argument flag => { selected = if flag { plain } else { guarded }\nselected argument }\n(choose (f => host.echo 7) guarded (x => host.echo 7), 7, \"s\")",declarations);
+        let prefix="use host\nget_op = m => m.op\nguarded = get_op (host.M 7)\nchoose = plain guarded argument flag => { selected = if flag { plain } else { guarded }\nselected argument }\n";let application="choose (f => host.echo 7) guarded (x => host.echo 7)";
+        let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{prefix}({application}, 7, \"s\")"),declarations.clone());
+        if guarded_supported {
+            let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{prefix}{application} False"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin(&executed);let mut before=None;let mut transformed=false;let mut requests=0;let mut done=false;
+            for _ in 0..10_000 {
+                let stop=control.next_stop();let joined=control.program().unwrap();
+                for frame in control.frames() {if let crate::vm::Frame::Body(frame)=frame {
+                    if let Some(crate::mir::Statement::Assign(_,crate::mir::Rvalue::Admit {values,spot}))=joined.bodies[frame.body].blocks[frame.block].statements.get(frame.statement) {
+                        let read=|operand|match operand {crate::mir::Operand::Local(index)=>frame.locals.get(index),crate::mir::Operand::Capture(index)=>frame.captures.get(index),crate::mir::Operand::Const(index)=>joined.constants.get(index),_=>None};
+                        if let (Some(Value::Function(callee)),Some(Value::Function(argument)))=(read(values[0]),read(values[1])) {if let Some(entry)=joined.receiver_contexts[callee.body].as_ref().and_then(|context|context.input_contract) {let position=spot+callee.filled.len();if callee.guards.iter().any(|guard|guard.entry==entry&&guard.spot==position) {before=Some((Rc::clone(callee),Rc::clone(argument),entry,position));}}}
+                    }
+                    if let Some((callee,argument,entry,position))=&before {for value in &frame.locals {let Value::Tuple(parts)=value else {continue;};let [Value::Function(after),Value::Function(admitted)]=parts.as_slice() else {continue;};if after.body!=callee.body||admitted.body!=argument.body||Rc::ptr_eq(after,callee)||Rc::ptr_eq(admitted,argument) {continue;}let selected=callee.guards.iter().filter(|guard|guard.entry==*entry&&guard.spot==*position).collect::<Vec<_>>();if after.guards.len()+selected.len()==callee.guards.len()&&after.guards.iter().all(|guard|guard.entry!=*entry||guard.spot!=*position)&&admitted.guards.len()>argument.guards.len()&&selected.iter().any(|original|admitted.guards.last().is_some_and(|guard|guard.entry==original.entry&&Rc::ptr_eq(&guard.witnesses,&original.witnesses))) {transformed=true;}}}
+                }}
+                match stop {
+                    crate::vm::Stop::Request(crate::embed::Request::Call {declaration,arguments,..})=>{assert_eq!(joined.tables.borrow().declarations[declaration].label,"op");assert!(arguments.iter().any(|value|matches!(value,Value::Function(closure) if !closure.guards.is_empty())));requests+=1;control.answer(crate::embed::Reply::Value(Ok(Value::Int(7))));},
+                    crate::vm::Stop::Done(result)=>{assert!(matches!(result,Ok(Value::Int(7))));done=true;break;},crate::vm::Stop::Before(_)|crate::vm::Stop::After(_,_)=>{},_=>panic!("only original declared op is requested"),
+                }
+            }
+            assert!(done&&before.is_some()&&transformed,"original selected receiver guard must move from private callee to argument before op");assert_eq!(requests,1);
+        }
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();
         let expected=ir::Type::Function {parameter:Box::new(ir::Type::Meaning {index:prelude.bool.unwrap(),arguments:Vec::new()}),result:Box::new(ir::Type::Meaning {index:integer,arguments:Vec::new()})};
         let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
@@ -1349,6 +1373,7 @@ mod tests {
         let (block,statement,tuple)=program.bodies[body].blocks.iter().enumerate().find_map(|(block,current)|current.statements.iter().enumerate().find_map(|(statement,operation)|if let crate::mir::Statement::Assign(tuple,crate::mir::Rvalue::Admit {..})=operation {Some((block,statement,*tuple))}else{None})).unwrap();
         for (fields,part) in [(vec![0],0),(vec![1],1)] {
             let (sources,complete)=trace.sources(program,&references,OperandUse {context,block,before:statement+1,operand:crate::mir::Operand::Local(tuple),fields},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            if guarded_supported {assert!(complete,"qualified guarded Admit must preserve complete original callee/argument transformations");continue;}
             assert!(!complete,"non-neutral alternative remains an authentic guard obligation");
             if part==0 {assert!(!sources.is_empty());assert!(sources.iter().all(|source|matches!(source,ValueSource::Value(value) if core::ptr::eq(*value,plain))),"a neutral proof cannot reintroduce the guarded candidate");}
             else {assert!(sources.is_empty(),"one neutral candidate cannot prove unchanged argument identity for every alternative");}
