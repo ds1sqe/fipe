@@ -807,7 +807,7 @@ mod authority_tests {
         let mut producer = CheckedSession::new(crate::decl::Declarations::new(),
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let report = checked(&mut producer,
-            "type Input { values: Vec<Integer> }\ninput = Input\ninput.values");
+            "type Input<T> { value: T }\nmake: Default a => () -> Input<a> = _ => Input\ninput: Input<Vec<Integer>> = make ()\ninput.value");
         let code = report.executable().unwrap();
         let mut control = crate::vm::Machine::new(None);
         assert!(matches!(control.run(&code.0.program), Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()));

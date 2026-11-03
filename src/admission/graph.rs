@@ -7188,7 +7188,7 @@ mod tests {
     #[test]
     fn retained_raw_derived_default_keeps_selected_intrinsic_obligation_pending() {
         let (machine, values, shapes) = stored_callback_fixture(
-            "type Input { values: Vec<Integer> }\nwrapper: () -> Vec<Integer> = _ => { input = Input\ninput.values }\n(wrapper, ())",
+            "type Input<T> { value: T }\nmake: Default a => () -> Input<a> = _ => Input\nwrapper: () -> Vec<Integer> = _ => { input: Input<Vec<Integer>> = make ()\ninput.value }\n(wrapper, ())",
             crate::decl::Declarations::new());
         let Value::Function(function) = &values[0] else {panic!("actual retained wrapper");};
         let program = machine.program().unwrap();
