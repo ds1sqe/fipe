@@ -37,25 +37,25 @@ fn assemble(mut completed: Build, ctx: &Ctx<'_>) -> Result<Value,Reason> {
     })
 }
 
+pub(super) fn selection(
+    tables: &ir::Tables,
+    prelude: &crate::value::Prelude,
+    member: Option<usize>,
+    ty: &ir::Type,
+    work: &super::resource::Work,
+) -> Result<Option<(usize, super::resource::Selection)>, Reason> {
+    let Some(member) = member else {return Ok(None);};
+    super::dispatch::select_for(tables, prelude, member, Some(ty), None, work)
+        .map(|selected| selected.map(|selected| (member, selected)))
+}
+
 /// The written `default` row of a meaning: its definition and meanings.
 fn written(
     ctx: &Ctx<'_>,
     ty: &ir::Type,
 ) -> Result<Option<super::calls::Invoke>, Reason> {
-    let Some(member) = ctx.natives.members.default else {
-        return Ok(None);
-    };
-    let Some(selected) = super::dispatch::select_for(
-        ctx.tables,
-        ctx.prelude,
-        member,
-        Some(ty),
-        None,
-        ctx.work,
-    )?
-    else {
-        return Ok(None);
-    };
+    let Some((member, selected)) = selection(ctx.tables, ctx.prelude,
+        ctx.natives.members.default, ty, ctx.work)? else {return Ok(None);};
     super::pending::supplied_target(
         ctx,
         &ctx.tables.dispatch[member].rows[selected.row],

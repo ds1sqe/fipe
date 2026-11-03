@@ -23,6 +23,13 @@ enum CallResult {
     View(usize),
     NativeOutput(usize),
     MappedOutput(usize),
+    DefaultLeaf(DefaultSource),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct DefaultSource {
+    call: usize,
+    evidence: crate::vm::admission::DefaultLeafEvidence,
 }
 
 pub(super) struct CallableRoot<'a> {
@@ -580,6 +587,16 @@ impl<'a> InputRoots<'a> {
                         completed = results;
                         complete &= ready;
                     }
+                    if matches!(callee, crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}) {
+                        if let Some(evidence) = crate::vm::admission::default_leaf_output(program,
+                            shapes, (body, block), &meanings.0, &shape, &prelude, Rc::clone(&meter), prepared)? {
+                            // A selected intrinsic still needs its actual profile/cache
+                            // correspondence before this call can become complete.
+                            complete &= evidence.intrinsic.is_none();
+                            meter.edges(1)?;
+                            completed.push(CallResult::DefaultLeaf(DefaultSource {call, evidence}));
+                        } else {complete = false;}
+                    }
                     if let crate::mir::Callee::Native(declaration) = callee {
                         if args.len() != shape.parameters().len() {
                             return Err(RunError::InvalidContract {
@@ -742,6 +759,7 @@ enum ValueSource<'a> {
     View(usize),
     NativeOutput(usize),
     MappedOutput(usize),
+    DefaultLeaf(DefaultSource),
     Dispatch {
         context: usize,
         block: usize,
@@ -762,6 +780,7 @@ impl PartialEq for ValueSource<'_> {
             (Self::View(a), Self::View(b))
             | (Self::NativeOutput(a), Self::NativeOutput(b))
             | (Self::MappedOutput(a), Self::MappedOutput(b)) => a == b,
+            (Self::DefaultLeaf(a), Self::DefaultLeaf(b)) => a == b,
             (
                 Self::Dispatch {
                     context: a,
@@ -1430,6 +1449,10 @@ impl<'a> Trace<'a> {
                     goal,
                     meter,
                 )?;
+                return Ok(true);
+            }
+            CallResult::DefaultLeaf(source) => {
+                SourceWork::emit(pending, ValueSource::DefaultLeaf(source), fields, goal, meter)?;
                 return Ok(true);
             }
             CallResult::Body(target) => target,
@@ -3700,6 +3723,7 @@ impl<'a> Trace<'a> {
                         }
                     }
                 }
+                ValueSource::DefaultLeaf(_) => ready = false,
                 _ => (),
             }
         }
@@ -3899,6 +3923,14 @@ impl<'a> Trace<'a> {
                                 Rc::clone(meter),
                             )?,
                         ));
+                        if let ValueSource::DefaultLeaf(source) = source {
+                            let owner = self.calls.get(source.call).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            if !crate::vm::admission::types_equal(owner.shape.result(), expected, meter)? {
+                                return Err(RunError::InvalidInputReference {at: Locator::default()});
+                            }
+                            complete &= owner.complete;
+                            continue;
+                        }
                         if let ValueSource::MappedOutput(index) = source {
                             let output = self.mapped_outputs.get(index).ok_or(
                                 RunError::InvalidReference {
@@ -4870,6 +4902,13 @@ impl<'a> Trace<'a> {
                             ValueSource::Value(value) => {
                                 crate::vm::admission::switch_value_key(value)
                             }
+                            ValueSource::DefaultLeaf(source) => {
+                                match source.evidence.leaf {
+                                    crate::vm::admission::DefaultLeaf::Record {constructor, ..} => Some(constructor),
+                                    crate::vm::admission::DefaultLeaf::Integer => Some(0),
+                                    _ => None,
+                                }
+                            }
                             ValueSource::MappedOutput(index) => {
                                 let output = self
                                     .mapped_outputs
@@ -4979,6 +5018,10 @@ impl<'a> Trace<'a> {
                     });
                     SourceWork::reserve(0, meter)?;
                     pending.push(SourceWork::Done { goal: owner });
+                    if let ValueSource::DefaultLeaf(source) = source {
+                        results[owner].complete &= self.calls.get(source.call).ok_or_else(invalid)?.complete;
+                        continue;
+                    }
                     if let ValueSource::MappedOutput(index) = source {
                         let output = self
                             .mapped_outputs
@@ -5284,6 +5327,10 @@ impl<'a> Trace<'a> {
                     mut fields,
                     goal,
                 } => {
+                    if let ValueSource::DefaultLeaf(source) = source {
+                        results[goal].complete &= self.calls.get(source.call).ok_or_else(invalid)?.complete;
+                        if !fields.is_empty() {results[goal].complete = false; continue;}
+                    }
                     if let ValueSource::MappedOutput(index) = source {
                         let output = self
                             .mapped_outputs
@@ -6924,6 +6971,7 @@ mod tests {
             ValueSource::Closure {context, block, statement} => alloc::format!("closure@({},{},{})", trace.contexts[*context].body, block, statement),
             ValueSource::View(index) => alloc::format!("view{index}"),
             ValueSource::MappedOutput(index) => alloc::format!("mapped{index}"),
+            ValueSource::DefaultLeaf(source) => alloc::format!("default{} {:?}", source.call, source.evidence),
             ValueSource::NativeOutput(index) => alloc::format!("native{index}"),
             ValueSource::Dispatch {body, ..} => alloc::format!("dispatch{body}"),
             ValueSource::Value(Value::Seq(values)) => alloc::format!("borrowed seq {}", values.len()),

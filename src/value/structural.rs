@@ -313,6 +313,39 @@ fn show_impl<'a>(
     Ok(out)
 }
 
+/// The leaf constructed by structural defaulting, after VM row selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DefaultLeaf {
+    Unit,
+    Integer,
+    F32,
+    F64,
+    Text,
+    Sequence,
+    Record { meaning: usize, constructor: usize },
+}
+
+pub(crate) fn default_leaf(ty: &ir::Type, tables: &ir::Tables, prelude: &Prelude)
+    -> Option<DefaultLeaf> {
+    let index = match ty {
+        ir::Type::Unit => return Some(DefaultLeaf::Unit),
+        ir::Type::Meaning {index, ..} => *index,
+        _ => return None,
+    };
+    Some(if Some(index) == prelude.integer {DefaultLeaf::Integer}
+        else if Some(index) == prelude.f32 {DefaultLeaf::F32}
+        else if Some(index) == prelude.f64 {DefaultLeaf::F64}
+        else if Some(index) == prelude.string {DefaultLeaf::Text}
+        else if [prelude.vec, prelude.deque].contains(&Some(index)) {DefaultLeaf::Sequence}
+        else if [prelude.maybe, prelude.bool].contains(&Some(index)) {
+            DefaultLeaf::Record {meaning: index, constructor: 1}
+        } else {
+            let [constructor] = tables.meanings.get(index)?.constructors.as_slice() else {return None;};
+            if !constructor.fields.is_empty() {return None;}
+            DefaultLeaf::Record {meaning: index, constructor: 0}
+        })
+}
+
 /// The default of a type: `0`, `0.0`, `""`, `[]`, `Nothing`, `False`,
 /// `()`, a tuple or array of defaults, a record of its fields' defaults.
 ///
@@ -324,8 +357,21 @@ pub fn default(
     tables: &ir::Tables,
     prelude: &Prelude,
 ) -> Result<Value, Reason> {
+    if let Some(leaf) = default_leaf(ty, tables, prelude) {
+        return Ok(match leaf {
+            DefaultLeaf::Unit => Value::Unit,
+            DefaultLeaf::Integer => Value::Int(0),
+            DefaultLeaf::F32 => Value::F32(0.0),
+            DefaultLeaf::F64 => Value::F64(0.0),
+            DefaultLeaf::Text => Value::text(""),
+            DefaultLeaf::Sequence => Value::seq(Vec::new()),
+            DefaultLeaf::Record {meaning, constructor} => Value::Record(Rc::new(Record {
+                meaning, constructor, fields: Vec::new(),
+            })),
+        });
+    }
     match ty {
-        ir::Type::Unit => Ok(Value::Unit),
+        ir::Type::Unit => unreachable!("classified default leaf"),
         ir::Type::Tuple(parts) => Ok(Value::Tuple(Rc::new(
             parts
                 .iter()
@@ -345,27 +391,6 @@ pub fn default(
         }
         ir::Type::Meaning { index, arguments } => {
             let index = *index;
-            if Some(index) == prelude.integer {
-                return Ok(Value::Int(0));
-            }
-            if Some(index) == prelude.f32 {
-                return Ok(Value::F32(0.0));
-            }
-            if Some(index) == prelude.f64 {
-                return Ok(Value::F64(0.0));
-            }
-            if Some(index) == prelude.string {
-                return Ok(Value::text(""));
-            }
-            if Some(index) == prelude.vec || Some(index) == prelude.deque {
-                return Ok(Value::seq(Vec::new()));
-            }
-            if Some(index) == prelude.maybe {
-                return Ok(prelude.nothing());
-            }
-            if Some(index) == prelude.bool {
-                return Ok(prelude.bool(false));
-            }
             let meaning = &tables.meanings[index];
             let [constructor] = meaning.constructors.as_slice() else {
                 return Err(Reason::Message(alloc::format!(

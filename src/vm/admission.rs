@@ -1509,21 +1509,29 @@ pub(crate) fn call_context(
 
 pub(crate) use super::natives::Callback as NativeCallback;
 
-pub(crate) fn native_callback(
+fn checked_native(
     program: &crate::mir::Program,
     declaration: usize,
     meter: Rc<RunMeter>,
-) -> Result<Option<NativeCallback>, crate::admission::RunError> {
+) -> Result<super::natives::Native, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {member: Some(declaration), ..Locator::default()};
     let native = super::Natives::checked_one(&program.tables.borrow(), declaration,
         &super::resource::Work::bounded(Rc::clone(&meter)));
-    native.map(super::natives::Native::callback).map_err(|error| match error {
+    native.map_err(|error| match error {
         super::natives::CheckedNativeError::InvalidReference(_) => RunError::InvalidReference {at},
         super::natives::CheckedNativeError::Unknown(_) => RunError::IncompatibleIntrinsic {declaration, at},
         super::natives::CheckedNativeError::Work(_) => meter.exhausted().map_or(
             RunError::InvalidContract {at}, |bound| RunError::LimitExceeded {bound, at}),
     })
+}
+
+pub(crate) fn native_callback(
+    program: &crate::mir::Program,
+    declaration: usize,
+    meter: Rc<RunMeter>,
+) -> Result<Option<NativeCallback>, crate::admission::RunError> {
+    checked_native(program, declaration, meter).map(super::natives::Native::callback)
 }
 
 pub(crate) fn native_callback_shape(
@@ -1540,6 +1548,158 @@ pub(crate) fn native_callback_shape(
         &super::resource::Work::bounded(Rc::clone(&meter)))
         .map_err(|_| meter.exhausted().map_or(RunError::InvalidContract {at},
             |bound| RunError::LimitExceeded {bound, at}))
+}
+
+pub(crate) use crate::value::structural::DefaultLeaf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DefaultLeafEvidence {
+    pub(crate) leaf: DefaultLeaf,
+    pub(crate) selected: Option<(usize, usize)>,
+    pub(crate) intrinsic: Option<usize>,
+}
+
+fn selected_row_references(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    selected: (usize, usize),
+    target: Option<&crate::admission::producer::Catalog>,
+    meter: &Rc<RunMeter>,
+) -> Result<(), crate::value::Reason> {
+    let work = super::resource::Work::bounded(Rc::clone(meter));
+    work.nodes(3)?;
+    let scan = References {program, shapes, work: &work,
+        at: crate::admission::Locator {body: Some(site.0), block: Some(site.1),
+            member: Some(selected.0), ..crate::admission::Locator::default()},
+        pending: alloc::vec::Vec::new(), seen: alloc::vec::Vec::new(), constants: alloc::vec::Vec::new(),
+        generations: target.map(|target| GenerationReferences {
+            origins: ReferenceOrigins::Uniform(target), target}), stale: core::cell::Cell::new(false)};
+    let tables = program.tables.borrow();
+    scan.check(site.0, Space::Dispatch, selected.0)?;
+    scan.row(site.0, selected.0, selected.1)?;
+    let row = tables.dispatch.get(selected.0).and_then(|member| member.rows.get(selected.1))
+        .ok_or_else(References::invalid)?;
+    scan.ty(site.0, &row.receiver, &tables)?;
+    scan.ty(site.0, &row.ty, &tables)?;
+    if let Some(argument) = &row.argument {scan.ty(site.0, argument, &tables)?;}
+    if let Some(entry) = row.input_contract {
+        scan.check(site.0, Space::Entry, entry)?;
+        let entry = tables.entries.get(entry).ok_or_else(References::invalid)?;
+        scan.predicate(site.0, &entry.predicate, &tables)?;
+    }
+    match &row.target {
+        ir::Implementation::Definition {index, meanings} => {
+            scan.check(site.0, Space::Definition, *index)?;
+            if tables.definitions.get(*index).is_none() {return Err(References::invalid());}
+            for ty in meanings {work.proof(1)?; scan.ty(site.0, ty, &tables)?;}
+        }
+        ir::Implementation::Declared(index) => {
+            scan.check(site.0, Space::Declaration, *index)?;
+            if tables.declarations.get(*index).is_none() {return Err(References::invalid());}
+        }
+        ir::Implementation::Derived {ty, ..} => scan.ty(site.0, ty, &tables)?,
+        ir::Implementation::Field(_) => (),
+    }
+    Ok(())
+}
+
+fn classify_default_leaf(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    ty: &Type,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+    prepared: Option<&PreparedProgram>,
+) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    if let Some(prepared) = prepared {
+        if !core::ptr::eq(program, prepared.program())
+            || !Rc::ptr_eq(&program.tables, &prepared.code.0.catalog.tables) {
+            return Err(RunError::InvalidReference {at});
+        }
+    }
+    let target = prepared.map(|prepared| prepared.code.0.catalog.as_ref());
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let mut native_failure = None;
+    let result = (|| {
+        let invalid = || crate::value::Reason::Host("invalid default leaf source".into());
+        let tables = program.tables.borrow();
+        let mut selected = None;
+        let mut intrinsic = None;
+        if let Type::Meaning {index, ..} = ty {
+            let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
+            let member = super::natives::default_member(&tables, &work)?;
+            if let Some((member, selection)) = super::defaults::selection(
+                &tables, prelude, member, ty, &work)? {
+                let row = tables.dispatch.get(member).and_then(|member| member.rows.get(selection.row))
+                    .ok_or_else(invalid)?;
+                selected = Some((member, selection.row));
+                selected_row_references(program, shapes, site, (member, selection.row), target, &meter)?;
+                work.allocation(1, 1, 1)?;
+                let projected = Forest(alloc::vec![super::resource::substitute_bindings(
+                    &row.ty, &selection.bindings, &tables, &work)?]);
+                if !super::resource::equal_current(&projected.0[0], ty, &work)? {return Err(invalid());}
+                let route = super::pending::supplied_route(&row.target, |op| {
+                    let declaration = tables.declarations.get(op).ok_or_else(invalid)?;
+                    if Some(declaration.namespace) != tables.prelude_namespace {return Ok(false);}
+                    match checked_native(program, op, Rc::clone(&meter)) {
+                        Ok(_) => {intrinsic = Some(op); Ok(true)}
+                        Err(error) => {native_failure = Some(error); Err(invalid())}
+                    }
+                })?;
+                if route != super::pending::SuppliedRoute::Structural {return Ok(None);}
+            }
+            // The VM rejects intrinsic single-constructor resource defaults;
+            // structural::default alone is not that admission prerequisite.
+            if meaning.resource {return Ok(None);}
+        }
+        let Some(leaf) = crate::value::structural::default_leaf(ty, &tables, prelude)
+            else {return Ok(None);};
+        if let DefaultLeaf::Record {meaning, constructor} = leaf {
+            let Type::Meaning {index, arguments} = ty else {return Err(invalid());};
+            if *index != meaning {return Err(invalid());}
+            let _fields = record_field_types(&tables, meaning, arguments, constructor, 0, &work)?;
+        }
+        Ok(Some(DefaultLeafEvidence {leaf, selected, intrinsic}))
+    })();
+    result.map_err(|_: crate::value::Reason| native_failure.unwrap_or_else(|| meter.exhausted().map_or(
+        RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at})))
+}
+
+pub(crate) fn default_leaf_output(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    meanings: &[Type],
+    shape: &InvocationShape,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+    prepared: Option<&PreparedProgram>,
+) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    if prepared.is_some_and(|prepared| !core::ptr::eq(program, prepared.program())) {
+        return Err(RunError::InvalidReference {at});
+    }
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let actual = (|| {
+        let invalid = || crate::value::Reason::Host("invalid derived default source".into());
+        let body = program.bodies.get(site.0).ok_or_else(invalid)?;
+        let metadata = shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
+        let Some(crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {
+            kind: ir::Derived::Default, ty}, args, ..}) = body.blocks.get(site.1).map(|block| &block.terminator)
+            else {return Err(invalid());};
+        if !args.is_empty() || !shape.parameters().is_empty() {return Err(invalid());}
+        let tables = program.tables.borrow();
+        let actual = project_context(ty, body, metadata, meanings, &tables, &work)?;
+        if !super::resource::equal_current(&actual.0[0], shape.result(), &work)? {return Err(invalid());}
+        Ok(actual)
+    })().map_err(|_: crate::value::Reason| meter.exhausted().map_or(
+        RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at}))?;
+    classify_default_leaf(program, shapes, site, &actual.0[0], prelude, meter, prepared)
 }
 
 pub(crate) fn pending_shape(
@@ -5186,5 +5346,83 @@ mod generation_reference_tests {
         assert!(matches!(program_generation_references(&old_code.0.program, &shapes,
             &[old_code.0.program.main], ReferenceOrigins::Uniform(&old_code.0.catalog), current,
             Rc::new(RunMeter::new(RunLimits::default()))), Err(RunError::StaleContext {..})));
+    }
+}
+
+#[cfg(test)]
+mod default_leaf_authority_tests {
+    use super::*;
+    use crate::{admission::{Limits, ProducerLimits, RunLimits}, embed::{Outcome, Reply, Request},
+        value::{Value, Record}, vm::Machine};
+    use alloc::vec::Vec;
+
+    #[test]
+    fn actual_external_default_override_and_resource_schema_cannot_issue_intrinsic_leaf() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub type Token<T>: Default { Only }\nimpl Token<a>: Default { default: Self }").unwrap();
+        let code = crate::admission::producer::Executable::check_source(
+            "use host\ntype Holder: Default { xs: [host.Token<Integer>; 0] }\ntype Plain: Default { OnlyPlain }\n(Holder.default, Plain.default)",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let mut ordinary = Machine::new(None);
+        let outcome = ordinary.run(&code.0.program);
+        assert!(matches!(outcome, Outcome::Request(Request::Call {arguments, ..}) if arguments.is_empty()));
+        let mut checked = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let ready = prepare_program(&checked, &code, &[], None, true, Rc::clone(&setup)).unwrap()
+            .finish(&[], Rc::clone(&setup)).unwrap();
+        let (_installed, _owners, _lease) = ready.install(&mut checked);
+        let outcome = run_installed(&mut checked);
+        let Outcome::Request(Request::Call {declaration, arguments, ..}) = outcome else {
+            panic!("original selected external default executes before zero array result");
+        };
+        assert!(arguments.is_empty());
+        assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "default");
+        let (parameters, result, witnesses) = pending_shape(&checked).unwrap();
+        assert!(parameters.is_empty());
+        assert_eq!(witnesses.len(), 1);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let actual = copy_type(result, Rc::clone(&meter)).unwrap();
+        let Type::Meaning {index: token, arguments} = &actual.0[0] else {panic!("actual Token result");};
+        assert!(matches!(arguments.as_slice(), [Type::Meaning {index, ..}]
+            if Some(*index) == crate::value::Prelude::new(&code.0.program.tables.borrow()).integer));
+        let token = *token;
+        let fresh = Machine::new(None);
+        let prepared = prepare_program(&fresh, &code, &[], None, true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        assert!(matches!(crate::value::structural::default_leaf(&actual.0[0],
+            &program.tables.borrow(), prepared.prelude()), Some(DefaultLeaf::Record {meaning, constructor: 0}) if meaning == token),
+            "the nominal leaf alone would incorrectly bypass this actual written override");
+        let site = program.bodies.iter().enumerate().find_map(|(body, value)|
+            value.blocks.iter().enumerate().find_map(|(block, value)| matches!(value.terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}, ..})
+                .then_some((body, block)))).expect("original composite Derived Default call");
+        assert!(classify_default_leaf(program, prepared.shapes(), site, &actual.0[0],
+            prepared.prelude(), Rc::clone(&meter), Some(&prepared)).unwrap().is_none(),
+            "the actual nonnative Declared route cannot yield intrinsic leaf evidence");
+        let plain = program.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Plain").unwrap();
+        let plain_type = Type::Meaning {index: plain, arguments: Vec::new()};
+        let accepted = classify_default_leaf(program, prepared.shapes(), site, &plain_type,
+            prepared.prelude(), Rc::clone(&meter), Some(&prepared)).unwrap().unwrap();
+        assert!(matches!(accepted.leaf, DefaultLeaf::Record {meaning, constructor: 0} if meaning == plain));
+        assert!(accepted.selected.is_some() && accepted.intrinsic.is_none());
+        // Mechanical resource-schema corruption isolates the VM's resource
+        // prerequisite; it is not a source-valid resource-default Executable.
+        program.tables.borrow_mut().meanings[plain].resource = true;
+        let refused = classify_default_leaf(program, prepared.shapes(), site, &plain_type,
+            prepared.prelude(), Rc::clone(&meter), Some(&prepared));
+        program.tables.borrow_mut().meanings[plain].resource = false;
+        assert!(refused.unwrap().is_none());
+        let reply = Value::Record(Rc::new(Record {meaning: token, constructor: 0, fields: Vec::new()}));
+        for (machine, program) in [(&mut ordinary, &code.0.program), (&mut checked, _installed.as_ref())] {
+            let Outcome::Done(Ok(Value::Tuple(values))) = machine.reply(program,
+                Reply::Value(Ok(reply.clone()))) else {panic!("one external default then original completion");};
+            assert!(matches!(&values[0], Value::Record(holder) if matches!(holder.fields.as_slice(),
+                [Value::Seq(values)] if values.is_empty())));
+            assert!(matches!(&values[1], Value::Record(value) if value.meaning == plain && value.fields.is_empty()));
+        }
+        assert_eq!(ordinary.charged(), checked.charged());
+        assert!(fresh.program().is_none());
+        assert_eq!(fresh.charged(), 0);
     }
 }

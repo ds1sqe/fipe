@@ -769,6 +769,20 @@ pub(super) fn written_presence(
 }
 
 /// Invoke a checked row using its caller's actual result, not cached Declaration.ty.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SuppliedRoute { Definition, Declared, Structural }
+
+pub(super) fn supplied_route(
+    target: &ir::Implementation,
+    mut native: impl FnMut(usize) -> Result<bool, Reason>,
+) -> Result<SuppliedRoute, Reason> {
+    Ok(match target {
+        ir::Implementation::Definition {..} => SuppliedRoute::Definition,
+        ir::Implementation::Declared(op) if !native(*op)? => SuppliedRoute::Declared,
+        _ => SuppliedRoute::Structural,
+    })
+}
+
 pub(super) fn supplied_target(
     ctx: &Ctx<'_>,
     row: &ir::DispatchRow,
@@ -778,6 +792,7 @@ pub(super) fn supplied_target(
     location:(usize,usize),
 ) -> Result<Option<Invoke>, Reason> {
     let mut args = crate::value::resource::Values(args);
+    let route = supplied_route(&row.target, |op| Ok(ctx.natives.get(op).is_some()))?;
     match &row.target {
         ir::Implementation::Definition { index, meanings } => {
             let shape=super::admission::InvocationShape::row(location,row,bindings,args.0.len(),result,ctx.has_checked_context(),ctx.tables,ctx.work)?;
@@ -796,7 +811,7 @@ pub(super) fn supplied_target(
                 core::mem::take(&mut copied.0),
             ).with_shape(shape)))
         }
-        ir::Implementation::Declared(op) if ctx.natives.get(*op).is_none() => {
+        ir::Implementation::Declared(op) if route == SuppliedRoute::Declared => {
             let result = result.ok_or_else(|| {
                 Reason::Message("missing actual supplied member result".into())
             })?;
