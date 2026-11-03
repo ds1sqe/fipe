@@ -214,7 +214,7 @@ impl<'a> InputRoots<'a> {
                                     view.arguments=arguments;let input=program.receiver_contexts.get(target).and_then(Option::as_ref).and_then(|context|context.input_contract);let old=view.supplied;let partial=supplied<arity;
                                     if !trace.guard_arguments(&mut view,program,&references,input,old,supplied,partial,&meter)? {continue;}meter.nodes(1)?;
                                     if partial {view.supplied=supplied;view.meanings=Rc::new(meanings);let index=trace.insert_view(view,&meter)?;meter.edges(1)?;completed.push(CallResult::View(index));}
-                                    else {let beyond=view.guards.iter().any(|guard|guard.spot>=arity);meter.work(u64::try_from(view.guards.len()).map_err(|_|meter.refuse(RunBound::Work))?)?;let target=trace.insert(target,Rc::new(meanings),Some(source),view.arguments,&meter)?;meter.edges(1)?;targets.push(target);if !beyond {meter.edges(1)?;completed.push(CallResult::Body(target));}}
+                                    else {meter.work(u64::try_from(view.guards.len()).map_err(|_|meter.refuse(RunBound::Work))?)?;let beyond=view.guards.iter().any(|guard|guard.spot>=arity);let target=trace.insert(target,Rc::new(meanings),Some(source),view.arguments,&meter)?;meter.edges(1)?;targets.push(target);if !beyond {meter.edges(1)?;completed.push(CallResult::Body(target));}}
                                 }
                                 continue;
                             }
