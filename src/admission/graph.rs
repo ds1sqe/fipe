@@ -1527,6 +1527,17 @@ mod tests {
         assert!(!proof.compare(&callable(integer,string),program,&shapes,same).unwrap(),"two original formals mapped to one image cannot diverge in one use");
     }
 
+    #[test]
+    fn original_numeric_ambiguity_is_distinct_from_inconsistency_and_later_resolution() {
+        let ambiguous="same: [a; n + m] -> [a; n + m] = xs => xs\nsame [1, 2, 3, 4, 5]";
+        let module=crate::parse::parse(crate::lex::lex(ambiguous)).unwrap();let errors=match crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()) {Err(errors)=>errors,Ok(_)=>panic!("the original checker accepted an unresolved numeric use")};
+        assert!(errors.iter().any(|error|matches!(error,crate::check::Error::Type(crate::infer::Error {reason:crate::infer::Reason::Ambiguous {class},..}) if class=="length")),"{errors:?}");
+        let impossible="need: [Integer; n + 1] -> () = _ => ()\nneed []";let module=crate::parse::parse(crate::lex::lex(impossible)).unwrap();let errors=match crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()) {Err(errors)=>errors,Ok(_)=>panic!("a nonnegative length plus1 cannot be0")};
+        assert!(errors.iter().any(|error|matches!(error,crate::check::Error::Type(_))));assert!(!errors.iter().any(|error|matches!(error,crate::check::Error::Type(crate::infer::Error {reason:crate::infer::Reason::Ambiguous {..},..}))),"inconsistent is not unresolved");
+        let (_,values,_)=stored_callback_fixture("same: [a; n + m] -> [a; n] -> [a; n + m] = xs _ => xs\n(same [1, 2, 3, 4, 5] [1, 2], 7, \"s\")",crate::decl::Declarations::new());
+        assert!(matches!(&values[0],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])),"later sibling n=2 discharges the valid n+m=5 use");
+    }
+
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
 
     #[test]
