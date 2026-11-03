@@ -1907,6 +1907,136 @@ mod tests {
     }
 
     #[test]
+    fn nonprefix_binding_fields_retain_actual_admit_projection_chains() {
+        let depth = 3;
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.commands("pub echo: Integer -> Integer").unwrap();
+        declarations.module("methods", "pub type Positive: Integer where self > 0\npub type M { pub callback: Bool -> Integer }\nimpl M { op: (enabled: Bool) -> (callback: Positive -> Integer) -> (self: Self) -> Integer }").unwrap();
+        let mut source = alloc::string::String::from(
+            "use methods\nget = receiver => receiver.op\nwrapper = _ => {\nm0 = methods.M (_ => 0)\n",
+        );
+        for index in 0..=depth {
+            source.push_str(&alloc::format!(
+                "f{index} = get m{index}\ng{index} = f{index} (n => echo n)\n",
+            ));
+            if index < depth {
+                source.push_str(&alloc::format!(
+                    "m{} = methods.M g{index}\n", index + 1,
+                ));
+            }
+        }
+        source.push_str(&alloc::format!("True | g{depth}\n}}\n"));
+        let module = crate::parse::parse(crate::lex::lex(
+            &alloc::format!("{source}wrapper ()"),
+        )).unwrap();
+        let unit = crate::check::check(&module, &declarations, &[],
+            crate::check::Options::default()).unwrap();
+        let executed = crate::compile::compile(&unit);
+        let mut control = Machine::new(None);
+        let Outcome::Request(crate::embed::Request::Call {
+            declaration, arguments, ..
+        }) = control.run(&executed) else { panic!("original final operation"); };
+        assert_eq!(control.program().unwrap().tables.borrow()
+            .declarations[declaration].label, "op");
+        let [_, Value::Function(callback), Value::Record(receiver)] = arguments.as_slice()
+        else { panic!("original bound callback and receiver"); };
+        assert!(!callback.guards.is_empty());
+        let mut receiver = receiver.as_ref();
+        let joined = control.program().unwrap();
+        for _ in 0..depth {
+            let [Value::Function(binding)] = receiver.fields.as_slice()
+            else { panic!("original nested binding field"); };
+            let layout = joined.bodies[binding.body].binding.as_ref().unwrap();
+            let Value::Function(callee) = &binding.captures[layout.callee_capture]
+            else { panic!("original private callee capture"); };
+            let [Value::Record(previous)] = callee.filled.as_slice()
+            else { panic!("original filled receiver"); };
+            receiver = previous;
+        }
+        assert!(matches!(control.reply(&executed,
+            crate::embed::Reply::Value(Ok(Value::Int(7)))),
+            Outcome::Done(Ok(Value::Int(7)))));
+
+        let (machine, values, shapes) = stored_callback_fixture(
+            &alloc::format!("{source}(wrapper, 7, \"s\")"), declarations,
+        );
+        let program = machine.program().unwrap();
+        let Value::Function(wrapper) = &values[0] else { unreachable!() };
+        fn projection(block: &crate::mir::Block, mut before: usize,
+            mut operand: crate::mir::Operand) -> Option<(usize, usize)> {
+            loop {
+                let crate::mir::Operand::Local(local) = operand else { return None; };
+                let (index, value) = block.statements[..before].iter().enumerate()
+                    .rev().find_map(|(index, statement)| match statement {
+                        crate::mir::Statement::Assign(target, value) if *target == local => Some((index, value)),
+                        _ => None,
+                    })?;
+                match value {
+                    crate::mir::Rvalue::Use(value) => {operand = *value; before = index;},
+                    crate::mir::Rvalue::Field(crate::mir::Operand::Local(tuple), part) => {
+                        let admitted = block.statements[..index].iter().rev()
+                            .any(|statement| matches!(statement,
+                                crate::mir::Statement::Assign(target, crate::mir::Rvalue::Admit {..}) if target == tuple));
+                        return admitted.then_some((*tuple, *part));
+                    },
+                    _ => return None,
+                }
+            }
+        }
+        let mut linked = 0;
+        for block in &program.bodies[wrapper.body].blocks {
+            for (statement, value) in block.statements.iter().enumerate() {
+                let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {body, captures, ..}) = value
+                else { continue; };
+                let Some(binding) = &program.bodies[*body].binding else { continue; };
+                let Some((tuple, 0)) = projection(block, statement,
+                    captures[binding.callee_capture]) else { continue; };
+                assert!(captures.iter().any(|capture|
+                    projection(block, statement, *capture) == Some((tuple, 1))));
+                linked += 1;
+            }
+        }
+        assert_eq!(linked, depth + 1,
+            "nonprefix wrappers retain Admit Fields0/1 directly in captures");
+        let tables = program.tables.borrow();
+        let prelude = Prelude::new(&tables);
+        let expected = ir::Type::Function {
+            parameter: Box::new(ir::Type::Unit),
+            result: Box::new(ir::Type::Meaning {
+                index: prelude.integer.unwrap(), arguments: Vec::new(),
+            }),
+        };
+        let mut roots = InputRoots::collect(&values[0], &expected, &tables,
+            &prelude, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        drop(tables);
+        roots.closure_parts(program, &shapes, &prelude,
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let references = crate::vm::admission::program_references(program, &shapes,
+            &[wrapper.body], Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        roots.callables.truncate(1);
+        let fuel = machine.charged();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut trace = roots.calls(program, &shapes, &references, &machine,
+            Rc::clone(&meter)).unwrap();
+        let context = trace.contexts.iter().position(|context|
+            context.body == wrapper.body).unwrap();
+        let constructors = program.bodies[wrapper.body].blocks.iter().enumerate()
+            .flat_map(|(block, value)| value.statements.iter().enumerate()
+                .filter_map(move |(statement, value)| matches!(value,
+                    crate::mir::Statement::Assign(_, crate::mir::Rvalue::Construct {..}))
+                    .then_some((block, statement)))).collect::<Vec<_>>();
+        assert_eq!(constructors.len(), depth + 1);
+        let (block, statement) = *constructors.last().unwrap();
+        assert!(trace.preflight_source(ValueSource::Construct {
+            context, block, statement,
+        }, program, &references,
+            &Rc::new(RunMeter::new(RunLimits::default()))).unwrap());
+        check_graph_quotas(&roots, program, &shapes, &references, &machine,
+            meter.charges(), trace.calls.len());
+        assert_eq!(machine.charged(), fuel);
+    }
+
+    #[test]
     fn packed_receiver_choices_keep_each_selected_row_and_payload_correlated() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("methods", "pub type Shape where self.op: Integer -> Integer\npub type M: Shape { pub n: Integer }\npub type N: Shape { pub n: Integer }\nimpl M: Shape { op: Integer -> (self: Self) -> Integer }\nimpl N: Shape { op: Integer -> (self: Self) -> Integer }").unwrap();
