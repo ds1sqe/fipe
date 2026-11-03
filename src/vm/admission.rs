@@ -1074,6 +1074,58 @@ impl super::Machine {
     }
 }
 
+/// Preserve the original operation priority for both witness projection and
+/// source-contract selection at the same physical invocation site.
+fn selected_call_use<'a>(
+    requirements: &'a crate::admission::Requirements,
+    site: (usize, usize),
+    work: &super::resource::Work,
+) -> Result<Option<(usize, &'a [(usize, Type)], Option<(usize, usize)>)>, crate::value::Reason> {
+    let operations = requirements.body_operations(site.0).unwrap_or(&[]);
+    for priority in 0..3 {
+        for operation in operations {
+            work.pay(1)?;
+            let bindings = match &operation.operation {
+                crate::admission::Operation::Call {block} if priority == 0 && *block == site.1 => Some(&[][..]),
+                crate::admission::Operation::SelectedRow {block, bindings, ..} if priority == 1 && *block == site.1 => Some(bindings.as_slice()),
+                crate::admission::Operation::ReceiverAdapter {..} if priority == 2 => Some(&[][..]),
+                _ => None,
+            };
+            if let Some(bindings) = bindings {
+                let adapter = match operation.operation {
+                    crate::admission::Operation::ReceiverAdapter {dispatch, row} => Some((dispatch, row)),
+                    _ => None,
+                };
+                return Ok(Some((operation.usage, bindings, adapter)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn call_contract(
+    program: &crate::mir::Program,
+    site: (usize, usize),
+    meter: Rc<RunMeter>,
+) -> Result<Option<(&crate::admission::Use, &crate::admission::SourceContract)>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    let invalid = || RunError::InvalidReference {at};
+    meter.work(1)?;
+    if !program.bodies.get(site.0).and_then(|body| body.blocks.get(site.1))
+        .is_some_and(|block| matches!(block.terminator, crate::mir::Terminator::Call {..})) {
+        return Err(invalid());
+    }
+    let Some(requirements) = &program.host_contracts else {return Ok(None);};
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let selected = selected_call_use(requirements, site, &work)
+        .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
+    let Some((index, _, _)) = selected else {return Ok(None);};
+    let usage = requirements.uses().get(index).ok_or_else(invalid)?;
+    let source = requirements.sources().get(usage.source).ok_or_else(invalid)?;
+    Ok(Some((usage, source)))
+}
+
 fn invocation_context(
     program:&crate::mir::Program,
     site:(usize,usize),
@@ -1114,30 +1166,7 @@ fn invocation_context(
             let mut shape=InvocationShape {types,arity,instantiation};
             if witnesses.is_empty() {
                 if let Some(requirements) = &program.host_contracts {
-                    let operations =
-                        requirements.body_operations(site.0).unwrap_or(&[]);
-                    let mut selected = None;
-                    // The actual source call precedes its selected-row prototype;
-                    // receiver adapters retain that row's original source use.
-                    'source: for priority in 0..3 {
-                        for operation in operations {
-                            work.pay(1)?;
-                            let bindings = match &operation.operation {
-                                crate::admission::Operation::Call { block } if priority == 0 && *block == site.1 => Some(&[][..]),
-                                crate::admission::Operation::SelectedRow { block, bindings, .. } if priority == 1 && *block == site.1 => Some(bindings.as_slice()),
-                                crate::admission::Operation::ReceiverAdapter { .. } if priority == 2 => Some(&[][..]),
-                                crate::admission::Operation::Source { .. } | crate::admission::Operation::Call { .. } | crate::admission::Operation::SelectedRow { .. } | crate::admission::Operation::DynamicRow { .. } | crate::admission::Operation::WalkedRow { .. } | crate::admission::Operation::ReceiverAdapter { .. } => None,
-                            };
-                            if let Some(bindings) = bindings {
-                                let adapter=match operation.operation {
-                                    crate::admission::Operation::ReceiverAdapter {dispatch,row}=>Some((dispatch,row)),
-                                    _=>None,
-                                };
-                                selected = Some((operation.usage, bindings,adapter));
-                                break 'source;
-                            }
-                        }
-                    }
+                    let selected = selected_call_use(requirements, site, work)?;
                     if let Some((selected, bindings,adapter)) = selected {
                         let usage = requirements
                             .uses()

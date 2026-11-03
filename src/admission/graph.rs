@@ -4262,11 +4262,21 @@ mod tests {
 
     #[test]
     fn prepared_main_proves_stored_global_code_without_running_it() {
+        prepared_main_global_code(false);
+    }
+    #[test]
+    fn prepared_main_proves_named_impl_lazy_global_without_running_it() {
+        prepared_main_global_code(true);
+    }
+    fn prepared_main_global_code(lazy: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let Outcome::Done(report) = source.line("use host\nlazy = host.echo 7\nlazy") else {
+        let text = if lazy {
+            "use host\ntype P { x: Integer }\nimpl P { origin = Self (host.echo 7) }\nP.origin.x"
+        } else {"use host\nlazy = host.echo 7\nlazy"};
+        let Outcome::Done(report) = source.line(text) else {
             panic!("original source publication does not execute runtime host code");
         };
         let report = report.unwrap();
@@ -4277,13 +4287,21 @@ mod tests {
         let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None, true,
             Rc::clone(&setup)).unwrap();
         let program = prepared.program();
-        let lazy = program.tables.borrow().definitions.iter()
-            .position(|definition| definition.label == "lazy").unwrap();
-        assert!(program.globals[lazy].is_none(), "original stored global has no lazy initializer body");
-        assert!(program.bodies[program.main].blocks.iter().any(|block|
-            block.statements.iter().any(|statement| matches!(statement,
-                crate::mir::Statement::Store {definition, ..} if *definition == lazy))),
-            "actual main stores this global after computing its source");
+        let definition = program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == if lazy {"origin"} else {"lazy"}).unwrap();
+        let initializer = program.globals[definition];
+        if lazy {
+            let initializer = initializer.expect("actual named impl value has no line store and retains its lazy body");
+            assert_ne!(program.main, initializer);
+            assert_eq!(program.bodies[initializer].arity, 0);
+            assert!(program.bodies[initializer].hidden.is_empty());
+        } else {
+            assert!(initializer.is_none(), "original stored global has no lazy initializer body");
+            assert!(program.bodies[program.main].blocks.iter().any(|block|
+                block.statements.iter().any(|statement| matches!(statement,
+                    crate::mir::Statement::Store {definition: stored, ..} if *stored == definition))),
+                "actual main stores this global after computing its source");
+        }
         let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
             &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, Rc::clone(&setup)).unwrap();
@@ -4291,13 +4309,25 @@ mod tests {
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
         assert!(trace.contexts.iter().any(|context| context.body == program.main));
+        if let Some(initializer) = initializer {
+            assert!(trace.contexts.iter().any(|context| context.body == initializer));
+        }
         let tables = program.tables.borrow();
         let echo = tables.declarations.iter().position(|declaration| declaration.label == "echo").unwrap();
-        assert!(trace.calls.iter().any(|call| call.complete && matches!(
+        let call = trace.calls.iter().find(|call| call.complete && matches!(
             &program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(declaration), ..}
                 | crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
-                    if *declaration == echo)), "the actual main computing the stored value joins the graph");
+                    if *declaration == echo)).expect("the actual computing body joins the graph");
+        let (_, contract) = crate::vm::admission::call_contract(program, call.site,
+            Rc::clone(&setup)).unwrap().expect("original selected source use");
+        assert_eq!(contract.member.name, "echo");
+        assert!(contract.member.provider);
+        let integer = prepared.prelude().integer.unwrap();
+        assert!(matches!(call.shape.parameters(), [ir::Type::Meaning {index, arguments}]
+            if *index == integer && arguments.is_empty()));
+        assert!(matches!(call.shape.result(), ir::Type::Meaning {index, arguments}
+            if *index == integer && arguments.is_empty()));
         drop(tables);
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
@@ -4314,7 +4344,7 @@ mod tests {
             assert!(machine.program().is_none());
             assert_eq!(machine.charged(), 0);
         }
-        let ready = prepared.finish(&[echo], Rc::clone(&setup)).unwrap();
+        let ready = prepared.finish(&[], Rc::clone(&setup)).unwrap();
         let (program, _owners, _lease) = ready.install(&mut machine);
         let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) =
             crate::vm::admission::run_installed(&mut machine) else {panic!("original main executes only after installation");};
