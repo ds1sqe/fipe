@@ -2772,6 +2772,19 @@ mod proof_replay_tests {
     use crate::{admission::{Locator,RunError,RunLimits},types::{SourceTypes,Type as S},value::{Closure,Value}};
     use alloc::{vec,vec::Vec};
     #[test]
+    fn numeric_source_alignment_preserves_repeated_symbolic_lengths() {
+        // Mechanical equation isolates source alignment; the graph test supplies
+        // the genuine source creation and retained layout.
+        let tables=ir::Tables::default();let prelude=crate::value::Prelude::new(&tables);let value=Value::Unit;
+        let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let array=||Type::Array {element:alloc::boxed::Box::new(Type::Unit),length:alloc::boxed::Box::new(Type::Sum(vec![Type::Parameter(7),Type::Parameter(7)]))};
+        let original=Type::Function {parameter:alloc::boxed::Box::new(array()),result:alloc::boxed::Box::new(array())};
+        let left=proof.source_schema(&original,1,&tables).unwrap();let right=proof.source_schema(&original,2,&tables).unwrap();
+        assert!(proof.equation(&left.0[0],&right.0[0]).unwrap());
+        let schemas=vec![(&value,1,left),(&value,2,right)];assert!(proof.freeze_sources(&schemas).unwrap());
+        assert!(matches!(proof.consistent_values_step(Vec::new(),&tables,&prelude,&schemas,0).unwrap(),ProofStep::Compatible),"alpha-equivalent numeric sources admit one shared requirement");
+    }
+    #[test]
     fn source_alignment_preserves_scopes_injectivity_and_abstract_structure() {
         let tables=ir::Tables::default();let value=Value::Unit;
         for case in 0..5 {

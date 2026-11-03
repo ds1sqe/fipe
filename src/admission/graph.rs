@@ -1719,6 +1719,23 @@ mod tests {
     }
 
     #[test]
+    fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
+        let source="twice: [(); n + n] -> [(); n + n] = value => value\nmake: a -> () -> (a | ()) = value => { saved: (a | ()) = value\n_ => saved }\nretain: (() -> (a | ())) -> (() -> (a | ())) -> () -> ((a | ()) * (a | ())) = first second => { saved_first = first\nsaved_second = second\n_ => (saved_first (), saved_second ()) }\ntogether = value => retain (make value) (make value)\nretained = together twice\nactual = retained ()\n(retained, actual, 7, \"s\")";
+        let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());let Value::Function(parent)=&values[0] else {panic!("original shared caller parent")};let [Value::Function(first),Value::Function(second)]=parent.captures.as_slice() else {panic!("two actually retained child creators")};assert!(!Rc::ptr_eq(first,second));assert_eq!(first.body,second.body);
+        let ([Value::Packed(a)],[Value::Packed(b)])=(first.captures.as_slice(),second.captures.as_slice()) else {panic!("original child packed values")};assert!(crate::value::resource::type_equal(a.source_type(),b.source_type()));assert_eq!(first.meanings,second.meanings);for packed in [a,b] {
+            let ir::Type::Function {parameter,result}=packed.source_type() else {panic!("original numeric callback source")};
+            assert!(crate::value::resource::type_equal(parameter,result));
+            let ir::Type::Array {element,length}=&**parameter else {panic!("original symbolic array parameter: {parameter:?}")};assert!(matches!(&**element,ir::Type::Unit));
+            assert!(matches!(&**length,ir::Type::Sum(parts) if matches!(parts.as_slice(),[ir::Type::Parameter(a),ir::Type::Parameter(b)] if a==b)),"original source retains doubled abstract numeric parameter: {length:?}");
+        }assert!(matches!((a.value(),b.value()),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b)),"one actual caller value was packed twice");assert!(matches!(&values[1],Value::Tuple(parts) if parts.len()==2));
+        let program=machine.program().unwrap();assert!(program.bodies[parent.body].hidden.is_empty());assert!(parent.meanings.is_empty());assert_eq!(shapes[parent.body].as_ref().unwrap().creator,1);
+        for child in [first,second] {assert_eq!(program.bodies[child.body].hidden.len(),1);assert_eq!(child.meanings.len(),1);assert!(crate::value::resource::type_equal(&child.meanings[0],a.source_type()));}
+        let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let mut binder=None;let mut count=0;
+        crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::new(RunMeter::new(RunLimits::default())),|_,ty| {let ir::Type::Function {parameter,result}=&ty.0[0] else {panic!("original parent callable capture")};assert!(matches!(&**parameter,ir::Type::Unit));let ir::Type::Packed(parts)=&**result else {panic!("original child choice")};let [ir::Type::Parameter(id),ir::Type::Unit]=parts.as_slice() else {panic!("original shared requirement")};if let Some(prior)=binder {assert_eq!(prior,*id);}else{binder=Some(*id);}count+=1;Ok(())}).unwrap();assert_eq!(count,2);
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);let fuel=machine.charged();let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
     fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
         let source="identity = x => x\nmake: a -> () -> ((a | ()) * (a | ())) = value => { first: (a | ()) = value\nsecond: (a | ()) = value\n_ => (first, second) }\nobserve = retained => (retained, retained ())\nobserved = observe (make identity)\nother = make identity\n(observed, other, 7, \"s\")";
         let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());let Value::Tuple(observed)=&values[0] else {panic!("one original observed instance")};let (Value::Function(parent),Value::Function(other))=(&observed[0],&values[1]) else {panic!("original generic creators")};
