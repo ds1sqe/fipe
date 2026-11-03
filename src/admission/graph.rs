@@ -5265,6 +5265,82 @@ mod tests {
     }
 
     #[test]
+    fn inactive_map_preserves_error_callback_output_and_downstream_authority() {
+        inactive_native_callback_output(false);
+    }
+    #[test]
+    fn inactive_then_preserves_error_callback_output_and_downstream_authority() {
+        inactive_native_callback_output(true);
+    }
+    fn inactive_native_callback_output(then: bool) {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(declarations,
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let mapper = if then {
+            "mapper: Integer -> Result<String, () -> Integer> = value => Ok \"unused\""
+        } else {"mapper: Integer -> String = value => \"unused\""};
+        let operation = if then {"Result.then mapper input"} else {"input | map mapper"};
+        let text = alloc::format!("use host\nerror: () -> Integer = _ => host.echo 7\n{mapper}\ninput: Result<Integer, () -> Integer> = Err error\nmapped: Result<String, () -> Integer> = {operation}\n(mapped, (mapped | {{ Err callback => callback (), Ok _ => 0 }}))");
+        let Outcome::Done(report) = source.line(&text) else {panic!("original source publication");};
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let code = report.executable().unwrap();
+        let definition = |name: &str| code.0.program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == name).unwrap();
+        let error = definition("error");
+        let mapper = definition("mapper");
+        let input = definition("input");
+        let mapped = definition("mapped");
+        let mut control = Machine::new(None);
+        let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = control.run(&code.0.program) else {
+            panic!("original downstream error callback executes");
+        };
+        assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "echo");
+        assert_eq!(arguments, [Value::Int(7)]);
+        let Outcome::Done(Ok(Value::Tuple(values))) = control.reply(&code.0.program,
+            crate::embed::Reply::Value(Ok(Value::Int(7)))) else {panic!("original callback completion");};
+        assert_eq!(values[1], Value::Int(7));
+        let globals = |index| control.globals().find(|(definition, _)| *definition == index).unwrap().1;
+        let (Value::Record(original), Value::Record(result), Value::Record(returned)) =
+            (globals(input), globals(mapped), &values[0]) else {panic!("actual Result records");};
+        assert_eq!(result.constructor, 1);
+        assert!(Rc::ptr_eq(original, result) && Rc::ptr_eq(result, returned),
+            "inactive native returns the original physical Err record");
+        assert!(matches!(result.fields.as_slice(), [Value::Function(callback)]
+            if callback.body == control.program().unwrap().definitions[error].unwrap()));
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program,
+            prepared.shapes(), &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let roots = InputRoots {callables: Vec::new()};
+        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let native = trace.calls.iter().find(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == if then {"then"} else {"map"})).unwrap();
+        assert!(matches!(native.shape.parameters().get(1), Some(ir::Type::Meaning {arguments, ..})
+            if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().integer)));
+        assert!(matches!(native.shape.result(), ir::Type::Meaning {arguments, ..}
+            if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().string)),
+            "only the unused success branch changes type");
+        let mapper = program.definitions[mapper].unwrap();
+        assert!(trace.contexts.iter().any(|context| context.body == mapper));
+        assert!(trace.contexts.iter().filter(|context| context.body == mapper)
+            .all(|context| context.entered_by.is_none()));
+        assert!(trace.contexts.iter().any(|context| context.body == program.definitions[error].unwrap()
+            && context.entered_by.is_some()),
+            "downstream extraction enters the actual unchanged error callback");
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
     fn prepared_result_tuple_retains_the_actual_emitted_callback_graph() {
         prepared_result_callback(0);
     }

@@ -2330,6 +2330,32 @@ pub(crate) fn packed_source_link(
     })
 }
 
+/// Materialize only the actual constructor fields. Callers separately retain
+/// the authority for the schema being projected (source or native result).
+fn record_field_types(
+    tables: &ir::Tables,
+    meaning: usize,
+    arguments: &[Type],
+    constructor: usize,
+    count: usize,
+    work: &super::resource::Work,
+) -> Result<Forest, crate::value::Reason> {
+    let invalid = || crate::value::Reason::Host("invalid selected record fields".into());
+    let meaning = tables.meanings.get(meaning).ok_or_else(invalid)?;
+    let variant = meaning.constructors.get(constructor).ok_or_else(invalid)?;
+    if meaning.resource || variant.fields.len() != count {return Err(invalid());}
+    work.edges(count)?;
+    let mut result = Forest::default();
+    for field in &variant.fields {
+        work.proof(1)?;
+        let mut ty = super::resource::materialize(&field.ty, &meaning.parameters,
+            arguments, tables, work, &mut Ok)?;
+        result.0.append(&mut ty.0);
+    }
+    normalize_projected(&mut result, tables, work)?;
+    Ok(result)
+}
+
 pub(crate) fn constructed_fields(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -2382,28 +2408,7 @@ pub(crate) fn constructed_fields(
         {
             return Err(invalid());
         }
-        let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
-        let variant =
-            meaning.constructors.get(constructor).ok_or_else(invalid)?;
-        if meaning.resource || variant.fields.len() != fields.len() {
-            return Err(invalid());
-        }
-        work.edges(fields.len())?;
-        let mut result = Forest::default();
-        for field in &variant.fields {
-            work.proof(1)?;
-            let mut ty = super::resource::materialize(
-                &field.ty,
-                &meaning.parameters,
-                arguments,
-                &tables,
-                &work,
-                &mut Ok,
-            )?;
-            result.0.append(&mut ty.0);
-        }
-        normalize_projected(&mut result, &tables, &work)?;
-        Ok::<_, crate::value::Reason>(result)
+        record_field_types(&tables, *index, arguments, constructor, fields.len(), &work)
     })();
     result.map_err(|_| {
         meter
