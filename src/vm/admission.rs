@@ -3318,8 +3318,11 @@ mod prepared_program_tests {
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let text = alloc::format!("use host\nitems: [Integer; 512] = [{}]\nitems | map host.echo",
             core::iter::repeat_n("7", 512).collect::<Vec<_>>().join(", "));
-        let Outcome::Done(Ok(report)) = source.line(&text)
-        else {panic!("original repeated callback source");};
+        let report = match source.line(&text) {
+            Outcome::Done(report) => report.expect("original repeated callback preparation"),
+            Outcome::Request(Request::File {stem}) => panic!("unexpected source file: {stem}"),
+            Outcome::Request(Request::Call {declaration, ..}) => panic!("unexpected compile Host call: {declaration}"),
+        };
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
         let code = report.into_executable().unwrap();
         let machine = Machine::new(None);
