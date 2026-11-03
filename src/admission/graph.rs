@@ -5641,7 +5641,7 @@ mod tests {
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let mut source = crate::admission::producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-        let text = "use host\nmapper: Integer -> (() -> Integer) = value => (_ => host.echo value)\nmapped: Vec<() -> Integer> = [7] | map mapper\n(mapped, (mapped | { [callback] => callback (), _ => 0 }))";
+        let text = "use host\nmapper: Integer -> (() -> Integer) = value => (_ => host.echo value)\nmapped: [() -> Integer; 1] = [7] | map mapper\n(mapped, (mapped | { [callback] => callback (), _ => 0 }))";
         let Outcome::Done(report) = source.line(text) else {panic!("original source publication");};
         let report = report.unwrap();
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
