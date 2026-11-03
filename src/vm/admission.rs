@@ -5284,7 +5284,7 @@ mod generation_reference_tests {
             super::super::resource::children(ty, &mut pending, &setup).unwrap();
         }
         assert!(observed, "actual old main result contains the unresolved witness");
-        let fixed = checked(&mut source, "type Token: Default {}\nfixed: [Token; 0] = empty\nliteral: Token = Token {}");
+        let fixed = checked(&mut source, "type Token: Default {}\nimpl Token: Default { default = Self {} }\nfixed: [Token; 0] = empty\nliteral: Token = Token {}");
         let target = &fixed.executable().unwrap().0.catalog;
         let token = target.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Token").unwrap();
         assert!(code.0.catalog.generations.get(Space::Meaning, token).is_none());
@@ -5349,8 +5349,17 @@ mod generation_reference_tests {
             let actual = project_context(&body.locals[0].ty, body, shape, &[],
                 &program.tables.borrow(), &super::super::resource::Work::bounded(Rc::clone(&proof))).unwrap();
             let Type::Array {element, ..} = &actual.0[0] else {panic!("actual weak-result array");};
-            classify_default_leaf(program, prepared.shapes(), (kept_body, 0), element,
-                prepared.prelude(), proof, Some(prepared)).unwrap().unwrap()
+            assert!(classify_default_leaf(program, prepared.shapes(), (kept_body, 0), element,
+                prepared.prelude(), Rc::clone(&proof), Some(prepared)).unwrap().is_none(),
+                "the actual newly selected written route remains nonintrinsic");
+            let work = super::super::resource::Work::bounded(proof);
+            let tables = program.tables.borrow();
+            let member = super::super::natives::default_member(&tables, &work).unwrap();
+            let (member, selected) = super::super::defaults::selection(&tables,
+                prepared.prelude(), member, element, &work).unwrap().expect("actual written Default selection");
+            assert!(matches!(tables.dispatch[member].rows[selected.row].target,
+                ir::Implementation::Definition {..}));
+            (member, selected.row)
         };
         let prepared = prepare_program(&installed, fixed.executable().unwrap(), &owners,
             Some(&code.0.catalog), false, Rc::clone(&setup)).unwrap();
@@ -5358,12 +5367,11 @@ mod generation_reference_tests {
         program_generation_references(prepared.program(), prepared.shapes(), &[kept_body],
             ReferenceOrigins::Bodies(prepared.owners()), target, Rc::clone(&setup)).unwrap();
         let selected = selected_from(&prepared);
-        let (member, row) = selected.selected.expect("actual newly selected Default row");
+        let (member, row) = selected;
         assert!(code.0.catalog.generations.row(member, row).is_none());
         let first_row = target.generations.row(member, row).expect("new target owns its selected row");
-        assert!(matches!(selected.leaf, DefaultLeaf::Record {meaning, constructor: 0} if meaning == token));
         source.withdraw(fixed.accepted().unwrap()).unwrap().unwrap();
-        let replacement = checked(&mut source, "type Replacement: Default {}\nfixed: [Replacement; 0] = empty\nliteral: Replacement = Replacement {}");
+        let replacement = checked(&mut source, "type Replacement: Default {}\nimpl Replacement: Default { default = Self {} }\nfixed: [Replacement; 0] = empty\nliteral: Replacement = Replacement {}");
         let current = &replacement.executable().unwrap().0.catalog;
         let replacement_type = current.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Replacement").unwrap();
         assert_eq!(replacement_type, token, "actual withdrawn Meaning index is reused");
@@ -5372,7 +5380,7 @@ mod generation_reference_tests {
         program_generation_references(next.program(), next.shapes(), &[kept_body],
             ReferenceOrigins::Bodies(next.owners()), current, Rc::clone(&setup)).unwrap();
         let fresh_selected = selected_from(&next);
-        assert_eq!(fresh_selected.selected, Some((member, row)), "actual selected row index is reused");
+        assert_eq!(fresh_selected, (member, row), "actual selected row index is reused");
         assert_ne!(current.generations.row(member, row), Some(first_row));
         assert_ne!(target.generations.get(Space::Meaning, token), current.generations.get(Space::Meaning, token));
         assert_eq!(selected_from(&prepared), selected, "held proof snapshot keeps its original row/type authority");
