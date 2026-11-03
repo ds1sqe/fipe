@@ -123,6 +123,7 @@ impl Machine {
         returned: Option<Value>,
     ) -> Result<Flow, Fault> {
         let work = self.resource_work();
+        let checked = self.has_checked_context();
         let (node, step) = {
             let natives = self.natives();
             let prelude = self.prelude();
@@ -140,7 +141,7 @@ impl Machine {
                     .result
                     .as_ref()
                     .map(super::admission::InvocationShape::result),
-                shape: frame.result.as_ref(),
+                shape: if checked {frame.result.as_ref()} else {None},
                 work: &work,
             };
             let step = frame.pending.step(&ctx, returned);

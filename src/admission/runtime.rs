@@ -790,8 +790,9 @@ mod authority_tests {
             "use host\ncallback: a -> a = value => host.echo value\n[7] | map callback");
         let code = report.executable().unwrap();
         let mut control = crate::vm::Machine::new(None);
-        let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = control.run(&code.0.program) else {
-            panic!("original map enters its actual callback");
+        let outcome = control.run(&code.0.program);
+        let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+            panic!("original map enters its actual callback: {outcome:?}");
         };
         assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "echo");
         assert_eq!(arguments, [Value::Int(7)]);

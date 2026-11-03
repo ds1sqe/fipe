@@ -32,6 +32,7 @@ pub(super) struct Ctx<'a> {
     pub(super) globals: &'a [Option<Value>],
     /// The type of the call's destination, witnesses in place.
     pub(super) result: Option<&'a ir::Type>,
+    /// Full checked invocation, distinct from an ordinary result-only hint.
     pub(super) shape: Option<&'a super::admission::InvocationShape>,
     pub(super) work: &'a super::resource::Work,
 }
