@@ -14,18 +14,25 @@ pub(crate) fn visit_typed<'a>(
     tables: &ir::Tables,
     prelude: &crate::value::Prelude,
     meter: Rc<RunMeter>,
-    mut visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
+    visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
 ) -> Result<bool, crate::admission::RunError> {
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    super::fits::admitted(value,ty,tables,prelude,&work,|value,ty| {
-        visit(value,ty).map_err(|bound| {
-            meter.refuse(bound);
-            crate::value::Reason::Budget
-        })
-    }).map_err(|_| meter.exhausted().map_or(
-        crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},
-        crate::admission::RunError::from,
-    ))
+    inspect_typed(value,ty,tables,prelude,meter,visit,|_,_,_|Ok(None)).map(|(valid,_)|valid)
+}
+
+pub(crate) fn inspect_typed<'a>(
+    value:&'a crate::value::Value,ty:&Type,tables:&ir::Tables,prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
+    mut visit:impl FnMut(&'a crate::value::Value,Forest)->Result<(),RunBound>,
+    mut packed:impl FnMut(&'a crate::value::Value,&[Type],&crate::value::Packed)->Result<Option<(Forest,bool)>,crate::admission::RunError>,
+)->Result<(bool,bool),crate::admission::RunError> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));let mut failure=None;
+    let result=super::fits::inspect(value,ty,tables,prelude,&work,|value,ty|visit(value,ty).map_err(|bound|{meter.refuse(bound);crate::value::Reason::Budget}),|value,parts,source| {
+        match packed(value,parts,source) {
+            Ok(Some((source,defer)))=>Ok(Some(super::fits::PackedExpectation {source,defer})),Ok(None)=>Ok(None),
+            Err(error)=>{failure=Some(error);Err(crate::value::Reason::Budget)},
+        }
+    });
+    if let Some(error)=failure {return Err(error);}
+    result.map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},crate::admission::RunError::from))
 }
 
 pub(crate) fn visit_values<'a>(
@@ -2574,5 +2581,29 @@ mod numeric_projection_tests {
             let mut numeric=Forest(vec![sum()]);for _ in 0..20_000 {let parts=core::mem::take(&mut numeric.0);numeric.0.push(Type::Sum(parts));}let length=numeric.0.pop().unwrap();numeric.0.push(Type::Array {element:Box::new(Type::Unit),length:Box::new(length)});
             let meter=Rc::new(RunMeter::new(RunLimits {work:30_000,..RunLimits::default()}));assert!(normalize_projected(&mut numeric,&ir::Tables::default(),&super::super::resource::Work::bounded(Rc::clone(&meter))).is_err());assert_eq!(meter.exhausted(),Some(RunBound::Work));drop(numeric);
         }).unwrap().join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod packed_inspection_tests {
+    use super::*;
+    use crate::{admission::{Locator,RunError,RunLimits},value::{Closure,Packed,Value}};
+    use alloc::{boxed::Box,vec,vec::Vec};
+    fn callable(length:Type)->Type {Type::Function {parameter:Box::new(Type::Unit),result:Box::new(Type::Array {element:Box::new(Type::Unit),length:Box::new(length)})}}
+    #[test]
+    fn deferred_domain_inspection_never_omits_strict_membership_or_payload() {
+        let source=callable(Type::Number(5.into()));let symbolic=Type::Packed(vec![callable(Type::Sum(vec![Type::Parameter(0),Type::Parameter(1)])),Type::Unit]);
+        // Mechanical walker probe only: body reference certification is separate.
+        let payload=Value::Function(Rc::new(Closure {body:0,captures:Vec::new(),meanings:Vec::new(),filled:Vec::new(),guards:Vec::new()}));let packed=Value::Packed(Rc::new(Packed::from_data(source.clone(),symbolic.clone(),&payload).unwrap()));
+        let tables=ir::Tables::default();let prelude=crate::value::Prelude::new(&tables);let meter=Rc::new(RunMeter::new(RunLimits::default()));
+        assert!(!visit_typed(&packed,&symbolic,&tables,&prelude,Rc::clone(&meter),|_,_|Ok(())).unwrap());
+        for (defer,exact,expected) in [(false,false,(false,false)),(true,false,(true,true)),(true,true,(true,false))] {
+            let ty=if exact {Type::Packed(vec![source.clone(),Type::Unit])}else{symbolic.clone()};let mut seen=0;
+            let actual=inspect_typed(&packed,&ty,&tables,&prelude,Rc::clone(&meter),|value,ty|{if matches!(value,Value::Function(_)) {seen+=1;assert!(matches!(&ty.0[0],Type::Function {result,..} if matches!(&**result,Type::Array {length,..} if matches!(&**length,Type::Number(n) if n.to_u64()==Some(5)))));}Ok(())},|_,_,packed|Ok(Some((copy_type(packed.source_type(),Rc::clone(&meter)).map_err(RunError::from)?,defer)))).unwrap();
+            assert_eq!(actual,expected);assert_eq!(seen,usize::from(expected.0));
+        }
+        let wrong=Value::Packed(Rc::new(Packed::from_data(source,symbolic.clone(),&Value::Int(7)).unwrap()));
+        assert_eq!(inspect_typed(&wrong,&symbolic,&tables,&prelude,Rc::clone(&meter),|_,_|Ok(()),|_,_,packed|Ok(Some((copy_type(packed.source_type(),Rc::clone(&meter)).map_err(RunError::from)?,true)))).unwrap(),(false,true),"a descriptive source never certifies a wrong payload");
+        let invalid=RunError::InvalidInputReference {at:Locator::default()};assert!(matches!(inspect_typed(&packed,&symbolic,&tables,&prelude,Rc::clone(&meter),|_,_|Ok(()),|_,_,_|Err(invalid.clone())),Err(RunError::InvalidInputReference {..})));assert_eq!(meter.exhausted(),None,"nonquota policy failure is not fabricated budget exhaustion");
     }
 }

@@ -58,7 +58,7 @@ fn fit(
     meter: &super::resource::Work,
     mode: Mode,
 ) -> Result<bool, crate::value::Reason> {
-    visit(value, ty, tables, prelude, meter, mode, |_, _| Ok(()))
+    visit(value, ty, tables, prelude, meter, mode, |_, _| Ok(()), |_,_,_|Ok(None)).map(|(valid,_)|valid)
 }
 
 /// Transfer each admitted expected type to the visitor after its children have
@@ -71,7 +71,22 @@ pub(super) fn admitted<'a>(
     meter: &super::resource::Work,
     visit: impl FnMut(&'a Value, crate::value::resource::Forest) -> Result<(), crate::value::Reason>,
 ) -> Result<bool, crate::value::Reason> {
-    self::visit(value, ty, tables, prelude, meter, Mode::Source, visit)
+    self::visit(value, ty, tables, prelude, meter, Mode::Source, visit, |_,_,_|Ok(None)).map(|(valid,_)|valid)
+}
+
+/// A proof-owned source projection; deferred membership still needs a certificate.
+pub(super) struct PackedExpectation {
+    pub(super) source:crate::value::resource::Forest,
+    pub(super) defer:bool,
+}
+/// Inspect domains with scoped Packed evidence. The second result flags an
+/// unresolved membership obligation, never successful admission.
+pub(super) fn inspect<'a>(
+    value:&'a Value,ty:&ir::Type,tables:&ir::Tables,prelude:&Prelude,meter:&super::resource::Work,
+    visit:impl FnMut(&'a Value,crate::value::resource::Forest)->Result<(),crate::value::Reason>,
+    packed:impl FnMut(&'a Value,&[ir::Type],&crate::value::Packed)->Result<Option<PackedExpectation>,crate::value::Reason>,
+)->Result<(bool,bool),crate::value::Reason> {
+    self::visit(value,ty,tables,prelude,meter,Mode::Source,visit,packed)
 }
 
 fn visit<'a>(
@@ -82,7 +97,8 @@ fn visit<'a>(
     meter: &super::resource::Work,
     mode: Mode,
     mut visit: impl FnMut(&'a Value, crate::value::resource::Forest) -> Result<(), crate::value::Reason>,
-) -> Result<bool, crate::value::Reason> {
+    mut packed:impl FnMut(&'a Value,&[ir::Type],&crate::value::Packed)->Result<Option<PackedExpectation>,crate::value::Reason>,
+) -> Result<(bool,bool), crate::value::Reason> {
     use crate::value::resource::Forest;
     let ordinary = meter.independent();
     let paid = if tables.has_resources && !matches!(mode, Mode::Ordinary) {
@@ -113,6 +129,7 @@ fn visit<'a>(
     let mut pending =
         vec![(value, materialize(ty, &[], &[], syntax, paid, &mut Ok)?)];
     let mut seen: Vec<((u8, usize), Forest)> = Vec::new();
+    let mut deferred=false;
     while let Some((value, owned)) = pending.pop() {
         paid.nodes(1)?;
         paid.pay(1)?;
@@ -138,13 +155,13 @@ fn visit<'a>(
                 materialize(ty, &[], &[], syntax, paid, &mut Ok)?,
             ));
         }
-        let valid = context.part(value, ty, &mut pending)?;
+        let valid = context.part(value, ty, &mut pending,&mut packed,&mut deferred)?;
         if !valid {
-            return Ok(false);
+            return Ok((false,deferred));
         }
         visit(value, owned)?;
     }
-    Ok(true)
+    Ok((true,deferred))
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +187,8 @@ impl Fit<'_> {
         value: &'a Value,
         ty: &ir::Type,
         pending: &mut Vec<(&'a Value, crate::value::resource::Forest)>,
+        packed_policy:&mut impl FnMut(&'a Value,&[ir::Type],&crate::value::Packed)->Result<Option<PackedExpectation>,crate::value::Reason>,
+        deferred:&mut bool,
     ) -> Result<bool, crate::value::Reason> {
         let Self { paid, syntax, .. } = *self;
         let mut queue =
@@ -215,11 +234,13 @@ impl Fit<'_> {
                 }
             }
             (ir::Type::Packed(parts), Value::Packed(packed)) => {
+                let projected=packed_policy(value,parts,packed)?;
+                let source=if let Some(projected)=&projected {if projected.source.0.len()!=1 {return Err(crate::value::Reason::Host("invalid packed proof source".into()));}&projected.source.0[0]}else{packed.source_type()};
                 let mut part = None;
                 for candidate in parts {
                     if super::resource::equal_current(
                         candidate,
-                        packed.source_type(),
+                        source,
                         paid,
                     )? {
                         part = Some(candidate);
@@ -229,9 +250,9 @@ impl Fit<'_> {
                 if let Some(part) = part {
                     queue(packed.value(), part)?;
                     true
-                } else {
-                    false
-                }
+                } else if projected.as_ref().is_some_and(|projection|projection.defer) {
+                    queue(packed.value(),source)?;*deferred=true;true
+                } else {false}
             }
             (ir::Type::Meaning { index, arguments }, value) => {
                 return self.nominal(value, ty, (*index, arguments), pending);
