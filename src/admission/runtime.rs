@@ -826,14 +826,15 @@ mod authority_tests {
     }
 
     #[test]
-    fn derived_default_binds_and_installs_its_actual_selected_native() {
+    fn derived_composite_default_binds_its_actual_selected_native_child() {
         let mut producer = CheckedSession::new(crate::decl::Declarations::new(),
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let report = checked(&mut producer,
-            "type Input<T> { sample: T, value: T }\nmake: Default a => a -> Input<a> = sample => Input sample\ninput: Input<Vec<Integer>> = make []\ninput.value");
+            "type Holder: Default { value: Vec<Integer> }\nHolder.default");
         let code = report.executable().unwrap();
         let mut control = crate::vm::Machine::new(None);
-        assert!(matches!(control.run(&code.0.program), Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()));
+        assert!(matches!(control.run(&code.0.program), Outcome::Done(Ok(Value::Record(value)))
+                if matches!(value.fields.as_slice(), [Value::Seq(values)] if values.is_empty())));
         let profile = Rc::new(Profile::new((*code.0.catalog.interface).clone(),
             Vec::<super::super::profile::Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
         let mut owner = CheckedMachine::new(profile, None);
@@ -851,7 +852,7 @@ mod authority_tests {
                 return None;
             }
             trace.default_intrinsic(index, &proof).unwrap().map(|declaration| (index, call, declaration))
-        }).expect("an actual Derived Default selects the Prelude Vec native row");
+        }).expect("the actual composite Derived Default retains its selected Vec native child");
         assert!(call.complete);
         assert!(trace.contexts.iter().all(|context| !matches!(context.entered_by,
             Some(super::super::graph::EnteredBy::Call(index)) if index == call_index)));
@@ -867,7 +868,8 @@ mod authority_tests {
         let (_program, bodies, code) = ready.install(&mut owner.machine);
         owner.installed = Some(Installed {catalog: Rc::clone(&code.0.catalog), bodies, code});
         assert!(matches!(crate::vm::admission::run_installed(&mut owner.machine),
-            Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()));
+            Outcome::Done(Ok(Value::Record(value)))
+                if matches!(value.fields.as_slice(), [Value::Seq(values)] if values.is_empty())));
         assert_eq!(owner.machine.charged(), control.charged());
     }
 
