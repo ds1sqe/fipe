@@ -581,7 +581,7 @@ mod tests {
             crate::vm::admission::install_meter(machine,Rc::clone(&meter));crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,&meter)?;
             shapes.resize_with(program.bodies.len(),||None);for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&code.shapes[original]));}}Ok::<_,crate::admission::PrepareError>(())
         }).unwrap();
-        let Outcome::Done(Ok(Value::Tuple(values)))=outcome else {panic!("checked original source factory")};(machine,values,shapes)
+        let values=match outcome {Outcome::Done(Ok(Value::Tuple(values)))=>values,Outcome::Done(Err(fault))=>panic!("checked original source factory reason={:?}",fault.reason),Outcome::Done(Ok(_))=>panic!("checked factory returned another value kind"),Outcome::Request(_)=>panic!("checked factory unexpectedly suspended")};(machine,values,shapes)
     }
 
     #[test]
