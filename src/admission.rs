@@ -678,17 +678,22 @@ mod tests {
     #[test]
     fn bounded_requirements_copy_preserves_original_generic_uses() {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub echo: a -> a").unwrap();
+        declarations.module("host", "pub echo: a -> a\npub type R<T> { pub items: Vec<T>, checked: Integer = (helper items) }\nhelper: Vec<a> -> Integer = xs => 0\nimpl R<T> { build: Vec<T> -> Self = xs => R { items: xs } }\npub read: R<a> -> Integer").unwrap();
         let mut session = producer::CheckedSession::new(declarations,
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let crate::embed::Outcome::Done(report) = session.line(
-            "use host\nleft = host.echo 7\nright = host.echo \"s\"\n(left, right)")
+            "use host\nmake = xs => host.R.build xs\nleft = host.echo 7\nright = host.echo \"s\"\n(left, right, host.read (make [1]), host.read (make [\"s\"]))")
         else {panic!("original source check completes without a source file request");};
         let report = report.unwrap();
         assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
         let executable = report.executable().unwrap();
         let original = executable.0.program.host_contracts.as_ref().unwrap();
         assert!(original.uses.len() >= 2);
+        assert!(!original.checked.is_empty(), "actual supplied default has checked ownership");
+        assert!(!original.row_identities.is_empty(), "actual method use retains row identity");
+        assert!(original.operations.iter().flatten().any(|record|
+            matches!(record.operation, Operation::SelectedRow {..} | Operation::DynamicRow {..}
+                | Operation::ReceiverAdapter {..})), "actual method operation is copied");
         let tables = executable.0.program.tables.borrow();
         let prelude = crate::value::Prelude::new(&tables);
         for index in [prelude.integer.unwrap(), prelude.string.unwrap()] {
