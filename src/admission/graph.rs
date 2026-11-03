@@ -1286,7 +1286,10 @@ mod tests {
         let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         roots.callables.truncate(1);let fuel=machine.charged();
         let mut trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let (context,filled)=trace.contexts.iter().enumerate().find_map(|(index,context)|match context.origin {Some(ValueSource::Value(Value::Function(closure))) if closure.filled.len()==1&&program.bodies[context.body].arity==3=>Some((index,&closure.filled[0])),_=>None}).expect("actual full invocation of a previously filled callback");
+        let Value::Function(outer)=&values[0] else {panic!("original outer")};
+        let partial=outer.captures.iter().find_map(|value|match value {Value::Function(closure) if closure.filled.len()==1=>Some(closure),_=>None}).expect("original captured partial");
+        assert_eq!(program.bodies[partial.body].arity,3);let filled=&partial.filled[0];
+        let context=trace.contexts.iter().position(|context|context.body==partial.body&&context.arguments.get(1).is_some_and(Option::is_some)).expect("actual full invocation has the new callback source");
         assert!(matches!(&trace.contexts[context].arguments[0],Some(ArgumentSource::Sources(sources)) if matches!(sources.as_slice(),[ValueSource::Value(value)] if core::ptr::eq(*value,filled))));
         assert!(trace.contexts[context].arguments.get(1).is_some_and(Option::is_some),"new callback has its own source");
         for label in ["left_host","right_host"] {assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label==label)),"{label}");}
@@ -1294,6 +1297,22 @@ mod tests {
         trace.contexts[context].arguments[0]=None;
         let (sources,complete)=trace.sources(program,&references,OperandUse {context,block:0,before:0,operand:crate::mir::Operand::Local(1),fields:Vec::new()},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         assert!(sources.is_empty()&&!complete);
+        assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
+    fn opaque_parents_keep_concrete_callback_constraints() {
+        let (machine,values,shapes)=stored_callback_fixture("positive: Integer -> Bool = x => x > 0\nwrong: Integer -> Integer = x => x + 1\nmake: (Integer -> Bool) -> Integer -> Bool = callback => { saved = callback\nn => saved n }\n(make positive, wrong, 7, \"s\")",crate::decl::Declarations::new());
+        let (Value::Function(parent),Value::Function(_))=(&values[0],&values[1]) else {panic!("original callbacks")};
+        assert_eq!(parent.captures.len(),1);assert!(matches!(&parent.captures[0],Value::Function(_)));
+        let mut malformed=parent.as_ref().clone();malformed.captures[0]=values[1].clone();let malformed=Value::Function(Rc::new(malformed));
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);
+        let expected=ir::Type::Parameter(usize::MAX);
+        let mut valid=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut invalid=InputRoots::collect(&malformed,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        assert!(valid.callables.iter().all(|root|root.expected.is_none()));
+        let fuel=machine.charged();valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"opaque parent still requires its concrete Integer -> Bool capture");
         assert_eq!(machine.charged(),fuel);
     }
 
