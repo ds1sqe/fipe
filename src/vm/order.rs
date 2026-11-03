@@ -5,7 +5,7 @@
 use super::{
     calls::Invoke,
     immediate::seq,
-    natives::{Ctx, Step},
+    natives::{Callback, Ctx, Step},
     pending::Pending,
     walk::Walk,
 };
@@ -110,7 +110,7 @@ impl Sort {
             }
             if self.keys.len() < count {
                 let item = self.items[self.keys.len()].clone();
-                return ctx.call_function(self.by.clone(),alloc::vec![item],0);
+                return ctx.call_function(self.by.clone(),alloc::vec![item],Callback::Sort);
             }
             self.open(0);
         } else if let Some(answer) = returned {

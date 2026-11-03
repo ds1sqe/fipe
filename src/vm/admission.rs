@@ -1469,6 +1469,41 @@ pub(crate) fn call_context(
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
 
+pub(crate) use super::natives::Callback as NativeCallback;
+
+pub(crate) fn native_callback(
+    program: &crate::mir::Program,
+    declaration: usize,
+    meter: Rc<RunMeter>,
+) -> Result<Option<NativeCallback>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {member: Some(declaration), ..Locator::default()};
+    let native = super::Natives::checked_one(&program.tables.borrow(), declaration,
+        &super::resource::Work::bounded(Rc::clone(&meter)));
+    native.map(super::natives::Native::callback).map_err(|error| match error {
+        super::natives::CheckedNativeError::InvalidReference(_) => RunError::InvalidReference {at},
+        super::natives::CheckedNativeError::Unknown(_) => RunError::IncompatibleIntrinsic {declaration, at},
+        super::natives::CheckedNativeError::Work(_) => meter.exhausted().map_or(
+            RunError::InvalidContract {at}, |bound| RunError::LimitExceeded {bound, at}),
+    })
+}
+
+pub(crate) fn native_callback_shape(
+    program: &crate::mir::Program,
+    shape: &InvocationShape,
+    callback: NativeCallback,
+    meter: Rc<RunMeter>,
+) -> Result<InvocationShape, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator::default();
+    let callable = shape.parameters().get(callback.parameter())
+        .ok_or(RunError::InvalidContract {at})?;
+    InvocationShape::from_callable(callable, callback.arity(), &program.tables.borrow(),
+        &super::resource::Work::bounded(Rc::clone(&meter)))
+        .map_err(|_| meter.exhausted().map_or(RunError::InvalidContract {at},
+            |bound| RunError::LimitExceeded {bound, at}))
+}
+
 pub(crate) fn pending_shape(
     machine: &super::Machine,
 ) -> Option<(&[Type], &Type, &[Type])> {

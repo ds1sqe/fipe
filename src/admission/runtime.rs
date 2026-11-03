@@ -806,6 +806,16 @@ mod authority_tests {
             &code.0.catalog, Rc::clone(&proof)).unwrap();
         let roots = super::super::graph::InputRoots {callables: Vec::new()};
         let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
+        let native = trace.calls.iter().position(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == "map")).unwrap();
+        let callback = program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == "callback").unwrap();
+        let callback = program.definitions[callback].unwrap();
+        assert!(trace.contexts.iter().any(|context| context.body == callback
+            && context.entered_by == Some(super::super::graph::EnteredBy::Call(native))),
+            "actual nonempty Map inputs enter their callback through the owning native call");
         let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
         assert_eq!(bindings.hosts.len(), 1);
         assert!(bindings.deferred.is_empty());
@@ -838,6 +848,69 @@ mod authority_tests {
         assert_eq!(owner.machine.charged(), control.charged());
         assert_eq!(proof.charges(), proof_used,
             "native shape capture preserves ordinary fuel without spending accepted proof quota");
+    }
+
+    #[test]
+    fn native_map_empty_and_future_inputs_do_not_invent_callback_entry() {
+        use super::super::profile::{Entry, Transport};
+        for future in [false, true] {
+            let mut declarations = crate::decl::Declarations::new();
+            declarations.module("host", "pub echo: Integer -> Integer\npub items: () -> Vec<Integer>").unwrap();
+            let interface = super::super::Interface::check(&declarations, &[], Limits::default()).unwrap();
+            let entries = interface.members().iter().enumerate().filter_map(|(selector, source)| {
+                (source.member.origin == crate::resolve::Origin::Host("host".into())).then(||
+                    Entry::new(selector, Transport::Value, |_: &mut (), _| ()))
+            }).collect();
+            let owner = CheckedMachine::new(Rc::new(Profile::new(interface, entries,
+                ProfileLimits::default()).unwrap()), None);
+            let mut producer = CheckedSession::new(declarations, crate::check::Options::default(),
+                Limits::default(), ProducerLimits::default()).unwrap();
+            let tail = if future {"(host.items ()) | map callback"}
+                else {"items: [Integer; 0] = []\nitems | map callback"};
+            let report = checked(&mut producer, &alloc::format!(
+                "use host\ncallback: Integer -> Integer = value => host.echo value\n{tail}"));
+            let code = report.executable().unwrap();
+            let mut control = crate::vm::Machine::new(None);
+            let outcome = control.run(&code.0.program);
+            if future {
+                let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+                    panic!("original collection arrival: {outcome:?}");
+                };
+                assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "items");
+                assert_eq!(arguments, [Value::Unit]);
+                assert!(matches!(control.reply(&code.0.program,
+                    crate::embed::Reply::Value(Ok(Value::Seq(Rc::new(alloc::vec![Value::Int(7)]))))),
+                    Outcome::Request(crate::embed::Request::Call {arguments, ..}) if arguments == [Value::Int(7)]));
+                assert!(matches!(control.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
+                    Outcome::Done(Ok(Value::Seq(values))) if values.as_slice() == [Value::Int(7)]));
+            } else {
+                assert!(matches!(outcome, Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()));
+            }
+            let setup = meter();
+            let prepared = owner.prepare_code(code, Rc::clone(&setup)).unwrap();
+            let program = prepared.program();
+            let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+                &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+                &code.0.catalog, Rc::clone(&setup)).unwrap();
+            let roots = super::super::graph::InputRoots {callables: Vec::new()};
+            let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
+            let callback = program.tables.borrow().definitions.iter()
+                .position(|definition| definition.label == "callback").unwrap();
+            let callback = program.definitions[callback].unwrap();
+            assert!(trace.contexts.iter().any(|context| context.body == callback));
+            assert!(trace.contexts.iter().filter(|context| context.body == callback)
+                .all(|context| context.entered_by.is_none()),
+                "empty and future collections retain callback code without inventing an element");
+            let native = trace.calls.iter().find(|call| matches!(
+                program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                    if program.tables.borrow().declarations[index].label == "map")).unwrap();
+            assert_eq!(native.complete, !future,
+                "a future Host collection stays pending until actual arrival");
+            assert!(!owner.prove_calls(&prepared, &trace, meter()).unwrap().hosts.is_empty());
+            assert!(owner.machine.program().is_none());
+            assert_eq!(owner.machine.charged(), 0);
+        }
     }
 
     #[test]

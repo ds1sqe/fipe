@@ -13,7 +13,7 @@ pub(super) struct Call {
     pub(super) shape: Rc<crate::vm::admission::InvocationShape>,
     targets: Vec<usize>,
     results: Vec<CallResult>,
-    complete: bool,
+    pub(super) complete: bool,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum CallResult {
@@ -525,7 +525,7 @@ impl<'a> InputRoots<'a> {
                         completed = results;
                         complete &= ready;
                     }
-                    if matches!(callee, crate::mir::Callee::Native(_)) {
+                    if let crate::mir::Callee::Native(declaration) = callee {
                         if args.len() != shape.parameters().len() {
                             return Err(RunError::InvalidContract {at: Locator {
                                 body: Some(body), block: Some(block), ..Locator::default()
@@ -539,6 +539,14 @@ impl<'a> InputRoots<'a> {
                                     context: cursor, block, before: current.statements.len(),
                                     operand: *operand, fields: Vec::new(),
                                 }), &meter)?;
+                        }
+                        if let Some(callback) = crate::vm::admission::native_callback(
+                            program, *declaration, Rc::clone(&meter))? {
+                            let (entered, ready) = trace.native_callback_targets(
+                                program, &references, cursor, (block, current.statements.len()),
+                                args, &shape, callback, &meter)?;
+                            complete &= ready;
+                            targets = entered;
                         }
                     }
                     if trace.calls[call].complete != complete {
@@ -946,6 +954,12 @@ impl<'a> SourceWork<'a> {
 
 /// Only authentic primitive scalar and Unit places omit value provenance.
 /// Other types, including containers and opaque parameters, retain their source.
+fn primitive_type(ty: &ir::Type, prelude: &Prelude) -> bool {
+    matches!(ty, ir::Type::Unit)
+        || matches!(ty, ir::Type::Meaning {index, arguments} if arguments.is_empty()
+            && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
+}
+
 fn call_sources<'a>(
     trace: &mut Trace<'a>,
     program: &'a crate::mir::Program,
@@ -975,9 +989,7 @@ fn call_sources<'a>(
     let mut result = Vec::new();
     result.resize_with(filled, || None);
     for (operand, ty) in args.iter().zip(types) {
-        let scalar = matches!(ty, ir::Type::Unit)
-            || matches!(ty,ir::Type::Meaning {index,arguments} if arguments.is_empty()&&[prelude.bool,prelude.integer,prelude.f32,prelude.f64,prelude.string].contains(&Some(*index)));
-        if scalar {
+        if primitive_type(ty, &prelude) {
             result.push(None);
         } else {
             let query = OperandUse {
@@ -2771,6 +2783,106 @@ impl<'a> Trace<'a> {
             }
         }
         Ok((targets, completed, complete))
+    }
+
+    fn native_callback_targets(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        site: (usize, usize),
+        args: &[crate::mir::Operand],
+        shape: &Rc<crate::vm::admission::InvocationShape>,
+        callback: crate::vm::admission::NativeCallback,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<usize>, bool), RunError> {
+        use crate::{mir::{Rvalue, Statement}, vm::admission::NativeCallback};
+        // Other callback families retain their code above but need their own
+        // original accumulator/selection paths before entry can be certified.
+        if callback != NativeCallback::Map {return Ok((Vec::new(), false));}
+        let invalid = || RunError::InvalidReference {at: Locator::default()};
+        let function = *args.get(callback.parameter()).ok_or_else(invalid)?;
+        let collection = *args.get(1).ok_or_else(invalid)?;
+        let query = |operand| OperandUse {
+            context, block: site.0, before: site.1, operand, fields: Vec::new(),
+        };
+        let (functions, functions_ready) = self.sources(program, references, query(function), meter)?;
+        let (collections, mut ready) = self.sources(program, references, query(collection), meter)?;
+        meter.nodes(2)?;
+        let invocation = Rc::new(crate::vm::admission::native_callback_shape(
+            program, shape, callback, Rc::clone(meter))?);
+        let primitive = primitive_type(&invocation.parameters()[0], &self.prelude);
+        let mut inputs = Vec::new();
+        for source in collections {
+            meter.work(1)?;
+            match source {
+                ValueSource::Value(value) => {
+                    let items: &[Value] = match value {
+                        Value::Seq(items) => items,
+                        Value::Record(record) if record.constructor == 0 =>
+                            record.fields.get(..1).ok_or_else(invalid)?,
+                        _ => &[],
+                    };
+                    if primitive {
+                        if !items.is_empty() {meter.edges(1)?; inputs.push(None);}
+                    } else {
+                        for item in items {
+                            meter.work(1)?;
+                            meter.nodes(1)?;
+                            meter.edges(2)?;
+                            inputs.push(Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(item)])));
+                        }
+                    }
+                }
+                ValueSource::Aggregate {kind, context: creator, block, statement} => {
+                    let owner = self.contexts.get(creator).ok_or_else(invalid)?;
+                    let Some(Statement::Assign(_, value)) = program.bodies.get(owner.body)
+                        .and_then(|body| body.blocks.get(block))
+                        .and_then(|block| block.statements.get(statement)) else {return Err(invalid());};
+                    if AggregateKind::of(value) != Some(kind) {return Err(invalid());}
+                    let (mut operands, known) = crate::vm::admission::aggregate_operands(
+                        value, &owner.meanings.0, meter)?;
+                    match value {
+                        Rvalue::Array(_) | Rvalue::Repeat {..} => (),
+                        Rvalue::Construct {constructor: 0, ..} | Rvalue::Wrap {constructor: 0, ..} => {
+                            operands = operands.get(..1).ok_or_else(invalid)?;
+                        }
+                        _ => continue,
+                    }
+                    ready &= known;
+                    if !known {continue;}
+                    if primitive {
+                        if !operands.is_empty() {meter.edges(1)?; inputs.push(None);}
+                    } else {
+                        for operand in operands {
+                            meter.work(1)?;
+                            meter.nodes(1)?;
+                            meter.edges(1)?;
+                            inputs.push(Some(ArgumentSource::Operand(OperandUse {
+                                context: creator, block, before: statement, operand: *operand,
+                                fields: Vec::new(),
+                            })));
+                        }
+                    }
+                }
+                _ => (), // Map returns other actual physical kinds unchanged.
+            }
+        }
+        meter.nodes(1)?;
+        let mut targets = Vec::new();
+        for input in inputs {
+            meter.nodes(1)?;
+            meter.edges(functions.len())?;
+            meter.work(u64::try_from(functions.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+            let (entered, _callback_results, complete) = self.apply_sources(program, references,
+                context, &invocation, &[input], functions.clone(), meter)?;
+            // A callback return is not the completed result of the native Map.
+            ready &= complete && functions_ready && !functions.is_empty();
+            meter.edges(entered.len())?;
+            meter.work(u64::try_from(entered.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+            targets.extend(entered);
+        }
+        Ok((targets, ready))
     }
 
     fn retain_returned_functions(

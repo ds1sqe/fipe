@@ -23,6 +23,25 @@ pub(super) enum Step {
     Start(super::pending::Pending),
 }
 
+/// Original callback families share their invocation slot and supplied arity
+/// with admission; selection remains owned by the actual Native enum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Callback {
+    Map,
+    Then,
+    Fold,
+    Filter,
+    Sort,
+}
+impl Callback {
+    pub(crate) const fn parameter(self) -> usize {
+        match self {Self::Fold => 1, _ => 0}
+    }
+    pub(crate) const fn arity(self) -> usize {
+        match self {Self::Fold => 2, _ => 1}
+    }
+}
+
 /// What a native reads besides its arguments.
 pub(super) struct Ctx<'a> {
     pub(super) program: &'a mir::Program,
@@ -38,11 +57,12 @@ pub(super) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    pub(super) fn call_function(&self,function:Value,args:Vec<Value>,parameter:usize)->Step {
+    pub(super) fn call_function(&self,function:Value,args:Vec<Value>,callback:Callback)->Step {
         let mut args=crate::value::resource::Values(args);
+        debug_assert_eq!(args.0.len(), callback.arity());
         let shape=if self.work.is_bounded() || self.shape.is_some() {
             let result=(|| {
-                let callable=self.shape.and_then(|shape|shape.parameters().get(parameter))
+                let callable=self.shape.and_then(|shape|shape.parameters().get(callback.parameter()))
                     .ok_or_else(||Reason::Host("missing native callback shape".into()))?;
                 super::admission::InvocationShape::from_callable(callable,args.0.len(),self.tables,&self.work.independent())
             })();
@@ -204,29 +224,8 @@ impl Natives {
             .map_err(CheckedNativeError::Work)?;
         let mut table = alloc::vec![None; tables.declarations.len()];
         for &index in used {
-            work.pay(1).map_err(CheckedNativeError::Work)?;
-            let declaration = tables
-                .declarations
-                .get(index)
-                .filter(|declaration| {
-                    Some(declaration.namespace) == tables.prelude_namespace
-                })
-                .ok_or(CheckedNativeError::InvalidReference(index))?;
-            let mut ty = &declaration.ty;
-            while let ir::Type::Function { result, .. } = ty {
-                work.nodes(1).map_err(CheckedNativeError::Work)?;
-                ty = result;
-            }
-            let kind = checked_of_type(ty, tables)
-                .ok_or(CheckedNativeError::InvalidReference(index))?;
-            work.pay(
-                u64::try_from(declaration.label.len()).unwrap_or(u64::MAX),
-            )
-            .map_err(CheckedNativeError::Work)?;
-            table[index] = Some(
-                by_label(&declaration.label, kind)
-                    .ok_or(CheckedNativeError::Unknown(index))?,
-            );
+            let native = Self::checked_one(tables, index, work)?;
+            table[index] = Some(native);
         }
         work.pay(
             u64::try_from(tables.dispatch.len())
@@ -239,6 +238,33 @@ impl Natives {
             members: members(tables),
             checked: true,
         })
+    }
+
+    pub(super) fn checked_one(
+        tables: &ir::Tables,
+        index: usize,
+        work: &super::resource::Work,
+    ) -> Result<Native, CheckedNativeError> {
+        work.pay(1).map_err(CheckedNativeError::Work)?;
+        let declaration = tables
+            .declarations
+            .get(index)
+            .filter(|declaration| {
+                Some(declaration.namespace) == tables.prelude_namespace
+            })
+            .ok_or(CheckedNativeError::InvalidReference(index))?;
+        let mut ty = &declaration.ty;
+        while let ir::Type::Function { result, .. } = ty {
+            work.nodes(1).map_err(CheckedNativeError::Work)?;
+            ty = result;
+        }
+        let kind = checked_of_type(ty, tables)
+            .ok_or(CheckedNativeError::InvalidReference(index))?;
+        work.pay(
+            u64::try_from(declaration.label.len()).unwrap_or(u64::MAX),
+        )
+        .map_err(CheckedNativeError::Work)?;
+        by_label(&declaration.label, kind).ok_or(CheckedNativeError::Unknown(index))
     }
 
     /// The natives for every declaration of the prelude's namespace.
@@ -393,6 +419,19 @@ fn choose(declaration: &ir::Declaration, tables: &ir::Tables) -> Native {
     by_label(&declaration.label, of).unwrap_or_else(|| {
         unreachable!("no native for the prelude's {}", declaration.label)
     })
+}
+
+impl Native {
+    pub(super) const fn callback(self) -> Option<Callback> {
+        match self {
+            Self::Map => Some(Callback::Map),
+            Self::Then => Some(Callback::Then),
+            Self::Fold => Some(Callback::Fold),
+            Self::Filter => Some(Callback::Filter),
+            Self::Sort => Some(Callback::Sort),
+            _ => None,
+        }
+    }
 }
 
 impl Natives {

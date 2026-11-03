@@ -4,7 +4,7 @@ use super::{
     calls::Invoke,
     immediate::{is_float, seq},
     natives::of_type,
-    natives::{Ctx, Of, Step},
+    natives::{Callback, Ctx, Of, Step},
     predicates::Run,
     walk::Walk,
 };
@@ -430,7 +430,7 @@ impl Pending {
                 }
                 match (call.take(), returned.0.pop()) {
                 (Some((function, payload)), None) => {
-                    ctx.call_function(function,alloc::vec![payload],0)
+                    ctx.call_function(function,alloc::vec![payload],Callback::Then)
                 }
                 (None, Some(value)) => Step::Done(value),
                 _ => unreachable!("a then calls once"),
@@ -446,7 +446,7 @@ impl Pending {
                 if map.index < map.items.len() {
                     let item = map.items[map.index].clone();
                     map.index += 1;
-                    return ctx.call_function(map.function.clone(),alloc::vec![item],0);
+                    return ctx.call_function(map.function.clone(),alloc::vec![item],Callback::Map);
                 }
                 let out = core::mem::take(&mut map.out);
                 Step::Done(match map.wrap {
@@ -473,7 +473,7 @@ impl Pending {
                 if fold.index < fold.items.len() {
                     let item = fold.items[fold.index].clone();
                     fold.index += 1;
-                    return ctx.call_function(fold.function.clone(),alloc::vec![fold.acc.clone(),item],1);
+                    return ctx.call_function(fold.function.clone(),alloc::vec![fold.acc.clone(),item],Callback::Fold);
                 }
                 Step::Done(core::mem::replace(&mut fold.acc, Value::Unit))
             }
@@ -491,7 +491,7 @@ impl Pending {
                     let item = filter.items[filter.index].clone();
                     filter.index += 1;
                     filter.current = Some(item.clone());
-                    return ctx.call_function(filter.function.clone(),alloc::vec![item],0);
+                    return ctx.call_function(filter.function.clone(),alloc::vec![item],Callback::Filter);
                 }
                 Step::Done(Value::seq(core::mem::take(&mut filter.out)))
             }
