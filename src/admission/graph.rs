@@ -95,7 +95,7 @@ impl<'a> InputRoots<'a> {
                 // Opaque retained prototypes are not universal instantiations.
                 // Concrete parts and actual callable expectations remain binding.
                 prototype.retain(value,&ty.0[0],&program.tables.borrow())?;
-                let valid=crate::vm::admission::visit_typed(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter),|value,expected| {
+                let valid=crate::vm::admission::inspect_typed(value,&ty.0[0],&program.tables.borrow(),prelude,Rc::clone(&meter),|value,expected| {
                     if !matches!(expected.0.first(),Some(ir::Type::Function {..})) {return Ok(());}
                     if !instantiated&&!crate::vm::admission::concrete_type(&expected.0[0],Rc::clone(&meter))? {
                         return Ok(());
@@ -109,8 +109,8 @@ impl<'a> InputRoots<'a> {
                     }
                     if !known {meter.nodes(1)?;meter.edges(1)?;self.callables.push(CallableRoot {value,expected:Some(expected),meanings:None});}
                     Ok(())
-                })?;
-                if !valid {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
+                },|_,_,packed|Ok(Some((crate::vm::admission::copy_type(packed.source_type(),Rc::clone(&meter))?,true))))?;
+                if !valid.0 {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
                 Ok(())
             })?;
             if prototype.settle()?==crate::types::LengthState::Inconsistent||!prototype.validate(program,shapes,prelude)? {return Err(RunError::InvalidInputReference {at:Locator {body:Some(closure.body),..Locator::default()}});}
