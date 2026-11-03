@@ -1333,7 +1333,7 @@ mod tests {
 
     #[test]
     fn opaque_callback_parts_share_the_original_parent_binder() {
-        let (machine,values,shapes)=stored_callback_fixture("integer_id: Integer -> Integer = x => x\nstring_id: String -> String = x => x\nmake: (a -> a) -> (a -> a) -> a -> (a, a) = left right => { first_callback = left\nsecond_callback = right\nn => (first_callback n, second_callback n) }\n(make integer_id integer_id, string_id, 7, \"s\")",crate::decl::Declarations::new());
+        let (machine,values,shapes)=stored_callback_fixture("integer_id: Integer -> Integer = x => x\nstring_id: String -> String = x => x\nmake: (a -> a) -> (a -> a) -> a -> (a * a) = left right => { first_callback = left\nsecond_callback = right\nn => (first_callback n, second_callback n) }\n(make integer_id integer_id, string_id, 7, \"s\")",crate::decl::Declarations::new());
         let Value::Function(parent)=&values[0] else {panic!("original two-callback capture")};assert_eq!(parent.captures.len(),2);
         let parameters=shapes[parent.body].as_ref().unwrap().captures.0.iter().map(|ty|match ty {ir::Type::Function {parameter,result}=>match (&**parameter,&**result) {(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b=>*a,_=>panic!("original shared generic capture")},_=>panic!("captured callable")}).collect::<Vec<_>>();
         assert_eq!(parameters[0],parameters[1]);
