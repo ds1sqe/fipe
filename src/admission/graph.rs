@@ -7086,6 +7086,8 @@ mod tests {
         control.begin(&executed);
         let mut first_copy = None;
         let mut captured = None;
+        let mut published = None;
+        let mut rebuilt = false;
         let mut order = Vec::new();
         let mut done = false;
         for _ in 0..10_000 {
@@ -7111,15 +7113,36 @@ mod tests {
                         let remaining = owner.guards.iter().filter(|guard|
                             guard.spot != 2 || !matches!(guard.predicate, ir::Predicate::Function {..}))
                             .collect::<Vec<_>>();
-                        assert_eq!(private.guards.len(), remaining.len());
-                        for (guard, original) in private.guards.iter().zip(remaining) {
-                            assert_eq!(guard.entry, original.entry);
-                            assert_eq!(guard.spot, original.spot);
-                            assert_eq!(guard.predicate, original.predicate);
-                            assert!(Rc::ptr_eq(&guard.witnesses, &original.witnesses));
+                        assert!(joined.bodies[frame.body].blocks.iter()
+                            .flat_map(|block| &block.statements).any(|statement|
+                                matches!(statement, crate::mir::Statement::Assign(_,
+                                    crate::mir::Rvalue::Closure {body, ..}) if *body == binding.body)),
+                            "observe the actual wrapper's published binding and private call copy");
+                        if private.guards.len() == remaining.len() {
+                            for (guard, original) in private.guards.iter().zip(remaining) {
+                                assert_eq!(guard.entry, original.entry);
+                                assert_eq!(guard.spot, original.spot);
+                                assert_eq!(guard.predicate, original.predicate);
+                                assert!(Rc::ptr_eq(&guard.witnesses, &original.witnesses));
+                            }
+                            assert!(!Rc::ptr_eq(private, owner));
+                            if published.is_none() {
+                                published = Some(Rc::clone(binding));
+                                captured = Some(Rc::clone(argument));
+                            }
+                        } else {
+                            assert!(private.guards.is_empty());
+                            let original: &Rc<Closure> = published.as_ref()
+                                .expect("callback-only binding was published before Bool supply");
+                            assert!(!Rc::ptr_eq(binding, original));
+                            let Value::Function(previous) = &original.captures[layout.callee_capture]
+                            else {unreachable!()};
+                            assert_eq!(previous.guards.len(), 1);
+                            assert_eq!(previous.guards[0].spot, 1);
+                            assert!(!Rc::ptr_eq(private, previous));
+                            assert!(Rc::ptr_eq(argument, captured.as_ref().unwrap()));
+                            rebuilt = true;
                         }
-                        assert!(!Rc::ptr_eq(private, owner));
-                        captured = Some(Rc::clone(argument));
                     }
                 }
             }
@@ -7168,7 +7191,7 @@ mod tests {
                 _ => panic!("original declared requests only"),
             }
         }
-        assert!(done && captured.is_some());
+        assert!(done && published.is_some() && captured.is_some() && rebuilt);
         assert_eq!(order, ["first", "recall", "second"]);
         let fuel = machine.charged();
         let tables = program.tables.borrow();
