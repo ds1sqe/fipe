@@ -4281,7 +4281,7 @@ mod tests {
         let fresh_prepared = prepare_program(&machine, next_code, &[], None, true, Rc::clone(&setup)).unwrap();
         assert!(fresh_prepared.known_global(&machine, fresh_prepared.program(), saved, &lookup).unwrap().is_none());
         let integer = prepared.prelude().integer.unwrap();
-        let expected = ir::Type::Function {parameter: Box::new(ir::Type::Tuple(Vec::new())),
+        let expected = ir::Type::Function {parameter: Box::new(ir::Type::Unit),
             result: Box::new(ir::Type::Meaning {index: integer, arguments: Vec::new()})};
         let mut roots = InputRoots::collect(&values[0], &expected, &program.tables.borrow(),
             prepared.prelude(), Rc::clone(&setup)).unwrap();
