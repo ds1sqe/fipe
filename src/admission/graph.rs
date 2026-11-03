@@ -779,7 +779,11 @@ impl<'a> InputRoots<'a> {
                     }
                 }
                 if prepared.is_some() {
-                    trace.retain_returned_functions(program, &references, cursor, &meter)?;
+                    let complete = trace.retain_returned_functions(program, &references, cursor, &meter)?;
+                    if trace.contexts[cursor].returned_complete != complete {
+                        trace.contexts[cursor].returned_complete = complete;
+                        progress = true;
+                    }
                 }
                 if !present {
                     return Err(RunError::InvalidReference {
@@ -1326,6 +1330,7 @@ pub(super) struct Trace<'a> {
     prelude: Rc<Prelude>,
 }
 pub(super) struct Context<'a> {
+    pub(super) returned_complete: bool,
     pub(super) body: usize,
     pub(super) meanings: Rc<Forest>,
     origin: Option<ValueSource<'a>>,
@@ -2616,6 +2621,7 @@ impl<'a> Trace<'a> {
         meter.nodes(1)?;
         meter.edges(1)?;
         self.contexts.push(Context {
+            returned_complete: false,
             body,
             meanings,
             origin,
@@ -2630,7 +2636,7 @@ impl<'a> Trace<'a> {
         references: &[(usize, usize)],
         context: usize,
         meter: &Rc<RunMeter>,
-    ) -> Result<(), RunError> {
+    ) -> Result<bool, RunError> {
         let owner = self.contexts.get(context).ok_or(RunError::InvalidReference {at: Locator::default()})?;
         let ty = crate::vm::admission::local_context(program, self.shapes, owner.body, 0,
             &owner.meanings.0, Rc::clone(meter))?;
@@ -2639,6 +2645,7 @@ impl<'a> Trace<'a> {
         let mut pending = alloc::vec![(ty, Vec::new(), None)];
         meter.nodes(1)?;
         let mut visited: Vec<(ValueSource<'a>, Forest)> = Vec::new();
+        let mut complete = true;
         while let Some((ty, fields, anchor)) = pending.pop() {
             meter.work(1)?;
             match &ty.0[0] {
@@ -2655,13 +2662,14 @@ impl<'a> Trace<'a> {
                     }
                 }
                 expected => {
-                    let (sources, _complete) = if let Some(source) = anchor {
+                    let (sources, ready) = if let Some(source) = anchor {
                         meter.edges(fields.len())?;
                         meter.work(u64::try_from(fields.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
                         let result = self.source_work(program, references, SourceWork::Emit {
                             source, fields: fields.to_vec(), goal: 0}, meter)?;
                         (result.values, result.complete)
                     } else {self.return_fields(program, references, context, &fields, meter)?};
+                    complete &= ready;
                     for source in sources {
                         meter.work(1)?;
                         let mut known = false;
@@ -2697,16 +2705,23 @@ impl<'a> Trace<'a> {
                             if !matches!(value, Some(crate::mir::Statement::Assign(_, value)) if AggregateKind::of(value) == Some(kind)) {
                                 return Err(RunError::InvalidReference {at: Locator::default()});
                             }
-                            let (mut fields, operands, _ready) = crate::vm::admission::aggregate_schema(program, self.shapes,
+                            let (mut fields, operands, ready, identity_layer) = crate::vm::admission::aggregate_schema(program, self.shapes,
                                 (parent.body, block, statement), &parent.meanings.0, expected, &self.prelude, Rc::clone(meter))?;
+                            complete &= ready;
                             if fields.0.len() != operands.len() {return Err(RunError::InvalidReference {at: Locator::default()});}
                             for field in (0..fields.0.len()).rev() {
                                 meter.nodes(1)?;
                                 meter.edges(1)?;
                                 let ty = Forest(alloc::vec![fields.0.pop().expect("actual aggregate member")]);
-                                let (members, _complete) = self.sources(program, references, OperandUse {
+                                let (members, ready) = self.sources(program, references, OperandUse {
                                     context: creator, block, before: statement, operand: operands[field], fields: Vec::new()}, meter)?;
+                                complete &= ready;
                                 for member in members {
+                                    if kind == AggregateKind::Pack {
+                                        let valid = self.packed_payload_link(program, &ty.0[0], member,
+                                            identity_layer, meter)?;
+                                        if !valid {return Err(RunError::InvalidInputReference {at: Locator::default()});}
+                                    }
                                     meter.nodes(1)?;
                                     meter.edges(1)?;
                                     pending.push((crate::vm::admission::copy_type(&ty.0[0], Rc::clone(meter))?, Vec::new(), Some(member)));
@@ -2722,7 +2737,33 @@ impl<'a> Trace<'a> {
                 }
             }
         }
-        Ok(())
+        Ok(complete)
+    }
+
+    fn packed_payload_link(
+        &self,
+        program: &crate::mir::Program,
+        source: &ir::Type,
+        payload: ValueSource<'_>,
+        identity_layer: bool,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        meter.work(1)?;
+        match payload {
+            ValueSource::Aggregate {kind: AggregateKind::Pack, context, block, statement} => {
+                let invalid = || RunError::InvalidReference {at: Locator::default()};
+                let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                let Some(crate::mir::Statement::Assign(local, crate::mir::Rvalue::Pack {..})) = program.bodies
+                    .get(parent.body).and_then(|body| body.blocks.get(block))
+                    .and_then(|block| block.statements.get(statement)) else {return Err(invalid());};
+                let target = crate::vm::admission::local_context(program, self.shapes, parent.body,
+                    *local, &parent.meanings.0, Rc::clone(meter))?;
+                crate::vm::admission::types_equal(source, &target.0[0], meter).map_err(Into::into)
+            }
+            ValueSource::Value(Value::Packed(inner)) => crate::vm::admission::packed_source_link(
+                program, source, inner, Rc::clone(meter)),
+            _ => Ok(!identity_layer),
+        }
     }
 
     fn return_sources(
@@ -4373,6 +4414,7 @@ fn borrowed_values<'a>(
     }
     let mut trace = Trace {
         contexts: alloc::vec![Context {
+            returned_complete: false,
             body: body_index,
             meanings: Rc::new(Forest::default()),
             origin: origin.map(ValueSource::Value),
@@ -4568,6 +4610,57 @@ mod tests {
             if exact {assert!(result.is_ok());} else {assert!(matches!(result, Err(RunError::LimitExceeded {..})));}
             assert!(machine.program().is_none());
             assert_eq!(machine.charged(), 0);
+        }
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn emitted_nested_packs_preserve_links_and_reject_wrong_known_layers() {
+        let text = "make: a -> () -> (a | ()) = value => { saved: (a | ()) = value\n_ => saved }\n((make 7), (make \"s\"))";
+        let code = Executable::check_source(text, crate::decl::Declarations::new(), Vec::new(),
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let mut control = Machine::new(None);
+        let Outcome::Done(Ok(Value::Tuple(values))) = control.run(&code.0.program) else {panic!("original factory values");};
+        let mut payloads = Vec::new();
+        for value in values.iter() {
+            let Value::Function(closure) = value else {panic!("actual retained factory function");};
+            let packed = closure.captures.iter().find_map(|value| if let Value::Packed(packed) = value {Some(packed)} else {None})
+                .expect("original saved Packed capture");
+            payloads.push(packed);
+        }
+        assert_eq!(payloads.len(), 2);
+        let machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()), &code.0.catalog,
+            Rc::clone(&setup)).unwrap();
+        let roots = InputRoots {callables: Vec::new()};
+        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+        let mut layers = Vec::new();
+        for (context, parent) in trace.contexts.iter().enumerate() {
+            for (block, body) in program.bodies[parent.body].blocks.iter().enumerate() {
+                for (statement, value) in body.statements.iter().enumerate() {
+                    if !matches!(value, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Pack {..})) {continue;}
+                    layers.push(ValueSource::Aggregate {kind: AggregateKind::Pack, context, block, statement});
+                }
+            }
+        }
+        let wrong = Value::Unit;
+        for (index, payload) in payloads.iter().enumerate() {
+            let source = payload.target_type();
+            assert!(trace.packed_payload_link(program, source,
+                ValueSource::Value(&Value::Packed(Rc::clone(payload))), true, &setup).unwrap());
+            let wrong_layer = &payloads[1 - index];
+            assert!(!trace.packed_payload_link(program, source,
+                ValueSource::Value(&Value::Packed(Rc::clone(wrong_layer))), true, &setup).unwrap());
+            assert!(!trace.packed_payload_link(program, source, ValueSource::Value(&wrong), true, &setup).unwrap());
+            assert!(layers.iter().any(|layer| trace.packed_payload_link(program, source, *layer, true, &setup).unwrap()),
+                "an actual emitted target links to this source schema");
+            assert!(layers.iter().any(|layer| !trace.packed_payload_link(program, source, *layer, true, &setup).unwrap()),
+                "another genuine creator schema cannot substitute for this layer");
         }
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
@@ -8520,6 +8613,7 @@ mod tests {
                     .contexts
                     .iter()
                     .map(|context| Context {
+                        returned_complete: context.returned_complete,
                         body: context.body,
                         meanings: Rc::clone(&context.meanings),
                         origin: context.origin,
@@ -9483,6 +9577,7 @@ mod tests {
         .unwrap();
         let mut trace = Trace {
             contexts: vec![Context {
+                returned_complete: false,
                 body: probe.body,
                 meanings: Rc::new(meanings),
                 origin: None,

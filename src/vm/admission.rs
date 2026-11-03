@@ -1723,7 +1723,7 @@ pub(crate) fn aggregate_schema<'a>(
     expected: &Type,
     prelude: &crate::value::Prelude,
     meter: Rc<RunMeter>,
-) -> Result<(Forest, &'a [crate::mir::Operand], bool), crate::admission::RunError> {
+) -> Result<(Forest, &'a [crate::mir::Operand], bool, bool), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
     let invalid = || crate::value::Reason::Host("invalid aggregate source schema".into());
@@ -1734,20 +1734,18 @@ pub(crate) fn aggregate_schema<'a>(
     let (operands, ready) = aggregate_operands(value, creator_meanings, &meter)?;
     if record_parts(value).is_some() {
         return constructed_fields(program, shapes, site, creator_meanings, expected, meter)
-            .map(|fields| (fields, operands, ready));
+            .map(|fields| (fields, operands, ready, false));
     }
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let result = (|| {
         let tables = program.tables.borrow();
         let actual = project_context(&body.locals.get(*local).ok_or_else(invalid)?.ty,
             body, shape, creator_meanings, &tables, &work)?;
-        if !super::resource::equal_current(&actual.0[0], expected, &work)? {
-            #[cfg(test)] {extern crate std; std::eprintln!("aggregate target mismatch site={site:?} meanings={creator_meanings:?} actual={:?} expected={expected:?}", actual.0);}
-            return Err(invalid());
-        }
+        if !super::resource::equal_current(&actual.0[0], expected, &work)? {return Err(invalid());}
         work.nodes(1)?;
         work.edges(operands.len())?;
         let mut types = Forest::default();
+        let mut identity_layer = false;
         match value {
             crate::mir::Rvalue::Tuple(parts) => {
                 let Type::Tuple(fields) = &actual.0[0] else {return Err(invalid());};
@@ -1778,18 +1776,30 @@ pub(crate) fn aggregate_schema<'a>(
                         if super::resource::equal_current(part, &source.0[0], &work)? {found = true; break;}
                     }
                     if !found {
-                        #[cfg(test)] {extern crate std; std::eprintln!("aggregate Pack membership mismatch site={site:?} source={:?} target={:?}", source.0, actual.0);}
-                        return Err(invalid());
+                        if !super::resource::equal_current(&source.0[0], &actual.0[0], &work)? {return Err(invalid());}
+                        identity_layer = true;
                     }
                 }
                 types.0.append(&mut source.0);
             }
             _ => return Err(invalid()),
         }
-        Ok::<_, crate::value::Reason>(types)
+        Ok::<_, crate::value::Reason>((types, identity_layer))
     })();
-    result.map(|types| (types, operands, ready)).map_err(|_| meter.exhausted()
+    result.map(|(types, identity_layer)| (types, operands, ready, identity_layer)).map_err(|_| meter.exhausted()
         .map_or(RunError::InvalidInputReference {at}, Into::into))
+}
+
+pub(crate) fn packed_source_link(program: &crate::mir::Program, source: &Type,
+    inner: &crate::value::Packed, meter: Rc<RunMeter>) -> Result<bool, crate::admission::RunError> {
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let tables = program.tables.borrow();
+    let result = (|| {
+        let bindings = super::resource::capture_bindings(&[source], &tables, &work)?;
+        super::resource::source_link(source, &bindings, inner, &work)
+    })();
+    result.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
+        crate::admission::RunError::InvalidInputReference {at: crate::admission::Locator::default()}, Into::into))
 }
 
 pub(crate) fn constructed_fields(
