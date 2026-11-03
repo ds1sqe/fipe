@@ -5636,6 +5636,73 @@ mod tests {
     }
 
     #[test]
+    fn active_map_output_retains_the_actual_mapper_returned_callback() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(declarations,
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let text = "use host\nmapper: Integer -> (() -> Integer) = value => (_ => host.echo value)\nmapped: Vec<() -> Integer> = [7] | map mapper\n(mapped, (mapped | { [callback] => callback (), _ => 0 }))";
+        let Outcome::Done(report) = source.line(text) else {panic!("original source publication");};
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let code = report.executable().unwrap();
+        let definition = |name: &str| code.0.program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == name).unwrap();
+        let mapper = definition("mapper");
+        let mapped = definition("mapped");
+        let mut control = Machine::new(None);
+        let outcome = control.run(&code.0.program);
+        let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+            panic!("original downstream mapped callback: {outcome:?}");
+        };
+        assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "echo");
+        assert_eq!(arguments, [Value::Int(7)]);
+        let Outcome::Done(Ok(Value::Tuple(values))) = control.reply(&code.0.program,
+            crate::embed::Reply::Value(Ok(Value::Int(7)))) else {panic!("original callback completion");};
+        assert_eq!(values[1], Value::Int(7));
+        let Value::Seq(returned) = &values[0] else {panic!("actual mapped sequence");};
+        let Value::Seq(stored) = control.globals().find(|(index, _)| *index == mapped).unwrap().1
+            else {panic!("actual stored mapped sequence");};
+        assert!(Rc::ptr_eq(returned, stored));
+        let [Value::Function(callback)] = returned.as_slice() else {panic!("actual sole returned closure");};
+        assert!(matches!(callback.captures.as_slice(), [Value::Int(7)]));
+        assert!(callback.filled.is_empty());
+        let original = control.program().unwrap();
+        let mapper_body = original.definitions[mapper].unwrap();
+        assert!(original.bodies[mapper_body].blocks.iter().any(|block|
+            block.statements.iter().any(|statement| matches!(statement,
+                crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {body, captures, ..})
+                    if *body == callback.body && captures.as_slice() == [crate::mir::Operand::Local(1)]))),
+            "the mapper emits the exact callback with its original scalar capture");
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        assert_eq!(program.definitions[mapper], Some(mapper_body));
+        assert_eq!(program.bodies[callback.body].node, original.bodies[callback.body].node);
+        let references = crate::vm::admission::program_generation_references(program,
+            prepared.shapes(), &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let roots = InputRoots {callables: Vec::new()};
+        let mut trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let native = trace.calls.iter().position(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == "map")).unwrap();
+        assert!(trace.calls[native].complete);
+        assert!(trace.calls[native].targets.iter().any(|target| trace.contexts[*target].body == mapper_body));
+        assert!(trace.contexts.iter().any(|context| context.body == callback.body && context.entered_by.is_some()),
+            "downstream sequence extraction enters the actual mapper-returned callback");
+        let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+        let (returned, complete) = trace.return_fields(program, &references, main, &[0], &meter).unwrap();
+        assert!(complete && !returned.is_empty(), "known mapped collection result is ready independently of its later Host reply");
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
     fn inactive_map_preserves_error_callback_output_and_downstream_authority() {
         inactive_native_callback_output(false, false);
     }
