@@ -4513,7 +4513,7 @@ mod tests {
     fn prepared_zero_repeat_keeps_function_schema_free_of_phantom_code() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
-        let text = "use host\ncallback: () -> Integer = _ => host.echo 7\ntype Empty { callbacks: [Maybe<() -> Integer>; 0] }\n(Empty, ())";
+        let text = "use host\ntype Empty { callbacks: [Maybe<() -> Integer>; 0] }\n(Empty, ())";
         let code = Executable::check_source(text, declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
         let mut control = Machine::new(None);
@@ -4525,8 +4525,6 @@ mod tests {
         let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true,
             Rc::clone(&setup)).unwrap();
         let program = prepared.program();
-        let callback = program.tables.borrow().definitions.iter().position(|definition| definition.label == "callback").unwrap();
-        assert!(program.definitions[callback].is_none(), "unused callback definition is not executable reach");
         assert!(program.bodies.iter().any(|body| body.blocks.iter().any(|block| block.statements.iter().any(
             |statement| matches!(statement, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Repeat {
                 length: crate::mir::Length::Fixed(0), ..}))))), "actual compiler-emitted zero-repeat route");

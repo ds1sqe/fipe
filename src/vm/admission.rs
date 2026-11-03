@@ -1777,6 +1777,10 @@ pub(crate) fn constructed_fields(
             body, shape, creator_meanings, &tables, &work)?;
         let Type::Meaning {index, arguments} = &actual.0[0] else {return Err(invalid());};
         if *index != meaning || !super::resource::equal_current(&actual.0[0], expected, &work)? {
+            #[cfg(test)] {
+                extern crate std;
+                std::eprintln!("constructed field mismatch site={site:?} local={local} meaning={meaning} constructor={constructor} actual={:?} expected={expected:?}", actual.0);
+            }
             return Err(invalid());
         }
         let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
