@@ -4387,6 +4387,18 @@ mod tests {
     fn prepared_result_recursive_constructor_sources_retain_known_callbacks() {
         prepared_result_callback(3);
     }
+    #[test]
+    fn prepared_result_array_retains_actual_callback_elements() {
+        prepared_result_callback(4);
+    }
+    #[test]
+    fn prepared_result_vector_uses_actual_unknown_length_elements() {
+        prepared_result_callback(5);
+    }
+    #[test]
+    fn prepared_result_packed_retains_actual_callback_payload() {
+        prepared_result_callback(6);
+    }
     fn prepared_result_callback(layout: usize) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
@@ -4397,6 +4409,9 @@ mod tests {
             1 => "type Holder<T> { callback: T }\n(Holder callback, ())",
             2 => "type Choice { Pick(callback: () -> Integer), Other(n: Integer) }\nwrap: Bool -> Choice = flag => if flag { Pick callback } else { Other 7 }\n((True | wrap), (False | wrap), ())",
             3 => "type Node { End(callback: () -> Integer), Next(child: Node) }\nmake: Bool -> Node = flag => if flag { End callback } else { Next (True | make) }\n((False | make), ())",
+            4 => "([callback], ())",
+            5 => "make: () -> Vec<() -> Integer> = _ => [callback]\n((make ()), ())",
+            6 => "inject: ((() -> Integer) | ()) -> ((() -> Integer) | ()) = value => value\n((inject callback), ())",
             _ => unreachable!(),
         };
         let text = alloc::format!("use host\ncallback: () -> Integer = _ => host.echo 7\n{tail}");
@@ -4417,6 +4432,16 @@ mod tests {
                     && matches!(left.fields.as_slice(), [Value::Function(_)])
                     && matches!(right.fields.as_slice(), [Value::Int(7)])),
                 "original variant constructors have distinct actual field domains");
+        }
+        if layout == 4 || layout == 5 {
+            assert!(matches!(&values[0], Value::Seq(elements)
+                if matches!(elements.as_slice(), [Value::Function(_)])), "original sequence has one actual callable element");
+        }
+        if layout == 6 {
+            assert!(matches!(&values[0], Value::Packed(packed)
+                if matches!(packed.source_type(), ir::Type::Function {..})
+                    && matches!(packed.value(), Value::Function(_))),
+                "original immutable Packed schema describes its actual callable payload");
         }
         let machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
@@ -4442,6 +4467,17 @@ mod tests {
                 ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Meaning {arguments, ..}
                     if matches!(arguments.as_slice(), [ir::Type::Function {..}]))),
                 "generic type argument is not itself a runtime field");
+        }
+        if layout == 4 {
+            assert!(matches!(&program.bodies[program.main].locals[0].ty,
+                ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Array {element, ..}
+                    if matches!(&**element, ir::Type::Function {..}))));
+        }
+        if layout == 5 {
+            assert!(matches!(&program.bodies[program.main].locals[0].ty,
+                ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Meaning {index, arguments}
+                    if Some(*index) == prepared.prelude().vec && matches!(arguments.as_slice(), [ir::Type::Function {..}]))),
+                "vector type gives an element schema, not an instance count");
         }
         let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
             &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
