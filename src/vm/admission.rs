@@ -777,6 +777,9 @@ impl PreparedProgram {
     pub(crate) fn prelude(&self) -> &crate::value::Prelude {
         &self.prelude
     }
+    pub(crate) fn target_catalog(&self) -> &crate::admission::producer::Catalog {
+        &self.code.0.catalog
+    }
     pub(crate) fn intrinsics(&self) -> &crate::admission::Interface {
         &self.code.0.owner.intrinsics
     }
@@ -1708,7 +1711,13 @@ pub(crate) fn default_leaf_output(
         Ok(actual)
     })().map_err(|_: crate::value::Reason| meter.exhausted().map_or(
         RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at}))?;
-    classify_default_leaf(program, shapes, site, &actual.0[0], prelude, meter, prepared)
+    let evidence = classify_default_leaf(program, shapes, site, &actual.0[0], prelude, Rc::clone(&meter), prepared)?;
+    if let (Some(evidence), Some(prepared)) = (&evidence, prepared) {
+        if let Some(declaration) = evidence.intrinsic {
+            prepared.target_catalog().prove_intrinsic(declaration, prepared.intrinsics(), meter, at)?;
+        }
+    }
+    Ok(evidence)
 }
 
 pub(crate) fn native_default_output(

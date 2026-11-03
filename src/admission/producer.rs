@@ -1540,6 +1540,37 @@ pub(crate) struct Catalog {
     pub(crate) revision: u64,
     source: String,
 }
+impl Catalog {
+    pub(crate) fn prove_intrinsic(
+        &self,
+        declaration: usize,
+        target: &super::Interface,
+        meter: Rc<RunMeter>,
+        at: super::Locator,
+    ) -> Result<(), super::RunError> {
+        use super::{RunBound, RunError};
+        let invalid = || RunError::InvalidContract {at};
+        let tables = self.tables.borrow();
+        let original = tables.declarations.get(declaration).ok_or_else(invalid)?;
+        if Some(original.namespace) != tables.prelude_namespace {return Err(invalid());}
+        meter.work(1)?;
+        let required = self.prelude_selectors.get(original.index).copied().flatten()
+            .ok_or_else(invalid)?;
+        crate::infer::interface::corresponding(target, &self.interface, required,
+            super::Limits {modules: usize::MAX, members: usize::MAX, nodes: usize::MAX, work: u64::MAX},
+            Rc::clone(&meter)).map_err(|error| {
+                if let Some(bound) = meter.exhausted() {return RunError::LimitExceeded {bound, at};}
+                match error {
+                    super::Error::MissingMember {..} => RunError::MissingIntrinsic {declaration, at},
+                    super::Error::IncompatibleInterface {..} => RunError::IncompatibleIntrinsic {declaration, at},
+                    _ => invalid(),
+                }
+            })?;
+        meter.work(u64::try_from(original.label.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+        if !crate::vm::Natives::known(&original.label) {return Err(RunError::MissingIntrinsic {declaration, at});}
+        Ok(())
+    }
+}
 impl Drop for Catalog {
     fn drop(&mut self) {
         drop(TableCopy(core::mem::take(&mut *self.tables.borrow_mut())));

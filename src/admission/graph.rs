@@ -588,9 +588,9 @@ impl<'a> InputRoots<'a> {
                     if matches!(callee, crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}) {
                         if let Some(evidence) = crate::vm::admission::default_leaf_output(program,
                             shapes, (body, block), &meanings.0, &shape, &trace.prelude, Rc::clone(&meter), prepared)? {
-                            // A selected intrinsic still needs its actual profile/cache
-                            // correspondence before this call can become complete.
-                            complete &= evidence.intrinsic.is_none();
+                            // Prepared output validation binds newly selected intrinsics
+                            // against the target catalog; raw queries keep that obligation.
+                            complete &= evidence.intrinsic.is_none() || prepared.is_some();
                             meter.edges(1)?;
                             completed.push(CallResult::DefaultLeaf(DefaultSource {call, evidence}));
                         } else {complete = false;}
@@ -1336,6 +1336,23 @@ pub(super) struct Context<'a> {
     arguments: Vec<Option<ArgumentSource<'a>>>,
 }
 impl<'a> Trace<'a> {
+    pub(super) fn default_intrinsic(&self, index: usize, meter: &RunMeter) -> Result<Option<usize>, RunError> {
+        let invalid = || RunError::InvalidReference {at: Locator::default()};
+        let call = self.calls.get(index).ok_or_else(invalid)?;
+        let mut selected = None;
+        for result in &call.results {
+            meter.work(1)?;
+            if let CallResult::DefaultLeaf(source) = result {
+                if source.call != index {return Err(invalid());}
+                if let Some(declaration) = source.evidence.intrinsic {
+                    if selected.is_some_and(|prior| prior != declaration) {return Err(invalid());}
+                    selected = Some(declaration);
+                }
+            }
+        }
+        Ok(selected)
+    }
+
     /// Activation is monotone and independent of context canonicalization. An
     /// existing retained context must still progress when a real edge enters it.
     fn enter(

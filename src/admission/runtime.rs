@@ -152,7 +152,7 @@ impl<H, R> CheckedMachine<'_, H, R> {
             natives: Vec::new(),
             deferred: Vec::new(),
         };
-        for call in &trace.calls {
+        for (call_index, call) in trace.calls.iter().enumerate() {
             meter.work(1)?;
             let at = Locator {
                 body: Some(call.site.0),
@@ -169,26 +169,28 @@ impl<H, R> CheckedMachine<'_, H, R> {
             else {
                 return Err(invalid());
             };
-            let declaration = match callee {
-                crate::mir::Callee::Host(declaration)
-                | crate::mir::Callee::Native(declaration) => *declaration,
+            let (declaration, catalog) = match callee {
+                crate::mir::Callee::Host(declaration) | crate::mir::Callee::Native(declaration) =>
+                    (*declaration, prepared.owners().get(call.site.0).ok_or_else(invalid)?.as_ref()),
+                crate::mir::Callee::Derived {kind: crate::ir::Derived::Default, ..} => {
+                    let Some(declaration) = trace.default_intrinsic(call_index, &meter)? else {continue;};
+                    (declaration, prepared.target_catalog())
+                }
                 _ => continue,
             };
-            let original =
-                tables.declarations.get(declaration).ok_or_else(invalid)?;
-            let catalog =
-                prepared.owners().get(call.site.0).ok_or_else(invalid)?;
-            let intrinsic =
-                Some(original.namespace) == tables.prelude_namespace;
-            let required = if intrinsic {
-                meter.work(1)?;
-                catalog
-                    .prelude_selectors
-                    .get(original.index)
-                    .copied()
-                    .flatten()
-                    .ok_or_else(invalid)?
-            } else {
+            let original = tables.declarations.get(declaration).ok_or_else(invalid)?;
+            let intrinsic = Some(original.namespace) == tables.prelude_namespace;
+            if intrinsic {
+                catalog.prove_intrinsic(declaration, prepared.intrinsics(), Rc::clone(&meter), at)?;
+                meter.work(u64::try_from(result.natives.len())
+                    .map_err(|_| meter.refuse(super::RunBound::Work))?)?;
+                if !result.natives.contains(&declaration) {
+                    meter.edges(1)?;
+                    result.natives.push(declaration);
+                }
+                continue;
+            }
+            let required = {
                 let (_, source) = crate::vm::admission::call_contract(
                     program,
                     call.site,
@@ -217,11 +219,7 @@ impl<H, R> CheckedMachine<'_, H, R> {
                 }
                 source_selector(&catalog.interface, source, &meter, at)?
             };
-            let target = if intrinsic {
-                prepared.intrinsics()
-            } else {
-                self.profile.interface()
-            };
+            let target = self.profile.interface();
             let selector = crate::infer::interface::corresponding(
                 target,
                 &catalog.interface,
@@ -239,12 +237,6 @@ impl<H, R> CheckedMachine<'_, H, R> {
                     return RunError::LimitExceeded { bound, at };
                 }
                 match error {
-                    super::Error::MissingMember { .. } if intrinsic => {
-                        RunError::MissingIntrinsic { declaration, at }
-                    }
-                    super::Error::IncompatibleInterface { .. } if intrinsic => {
-                        RunError::IncompatibleIntrinsic { declaration, at }
-                    }
                     super::Error::MissingMember { .. } => {
                         RunError::MissingMember { required, at }
                     }
@@ -254,24 +246,6 @@ impl<H, R> CheckedMachine<'_, H, R> {
                     _ => invalid(),
                 }
             })?;
-            if intrinsic {
-                meter.work(
-                    u64::try_from(original.label.len())
-                        .map_err(|_| meter.refuse(super::RunBound::Work))?,
-                )?;
-                if !crate::vm::Natives::known(&original.label) {
-                    return Err(RunError::MissingIntrinsic { declaration, at });
-                }
-                meter.work(
-                    u64::try_from(result.natives.len())
-                        .map_err(|_| meter.refuse(super::RunBound::Work))?,
-                )?;
-                if !result.natives.contains(&declaration) {
-                    meter.edges(1)?;
-                    result.natives.push(declaration);
-                }
-                continue;
-            }
             let entry = self
                 .profile
                 .entry(selector, &meter)?
@@ -824,6 +798,46 @@ mod authority_tests {
         assert!(matches!(missing.prove_calls(&prepared, &trace, meter()), Err(RunError::MissingMember {..})),
             "empty execution does not erase the retained mapper's actual binding requirement");
         assert!(default.0.complete && map.0.complete, "known native default output makes the empty Map ready");
+        assert!(owner.machine.program().is_none());
+        assert_eq!(owner.machine.charged(), 0);
+    }
+
+    #[test]
+    fn derived_default_binds_and_installs_its_actual_selected_native() {
+        let mut producer = CheckedSession::new(crate::decl::Declarations::new(),
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let report = checked(&mut producer,
+            "type Input { values: Vec<Integer> }\ninput = Input\ninput.values");
+        let code = report.executable().unwrap();
+        let mut control = crate::vm::Machine::new(None);
+        assert!(matches!(control.run(&code.0.program), Outcome::Done(Ok(Value::Seq(values))) if values.is_empty()));
+        let profile = Rc::new(Profile::new((*code.0.catalog.interface).clone(),
+            Vec::<super::super::profile::Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
+        let owner = CheckedMachine::new(profile, None);
+        let proof = meter();
+        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&proof)).unwrap();
+        let trace = super::super::graph::InputRoots {callables: Vec::new()}
+            .calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
+        let (call, declaration) = trace.calls.iter().enumerate().find_map(|(index, call)| {
+            if !matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default, ..}, ..}) {
+                return None;
+            }
+            trace.default_intrinsic(index, &proof).unwrap().map(|declaration| (call, declaration))
+        }).expect("an actual Derived Default selects the Prelude Vec native row");
+        assert!(call.complete);
+        assert!(call.targets.is_empty());
+        assert!(crate::vm::admission::native_default(program, declaration, Rc::clone(&proof)).unwrap());
+        let Bindings {natives, deferred, hosts} = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        assert!(hosts.is_empty() && deferred.is_empty());
+        assert!(natives.contains(&declaration), "selected row is installed rather than only classified");
+        drop(deferred);
+        drop(trace);
+        assert!(prepared.finish(&natives, meter()).is_ok());
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
     }
