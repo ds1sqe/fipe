@@ -859,6 +859,7 @@ mod authority_tests {
         native_map_unavailable_input(true);
     }
     fn native_map_unavailable_input(future: bool) {
+        extern crate std;
         use super::super::profile::{Entry, Transport};
             let mut declarations = crate::decl::Declarations::new();
             declarations.module("host", "pub echo: Integer -> Integer\npub items: () -> Vec<Integer>").unwrap();
