@@ -542,11 +542,12 @@ impl<'a> InputRoots<'a> {
                         }
                         if let Some(callback) = crate::vm::admission::native_callback(
                             program, *declaration, Rc::clone(&meter))? {
-                            let (entered, ready) = trace.native_callback_targets(
+                            let (entered, results, ready) = trace.native_callback_application(
                                 program, &references, cursor, (block, current.statements.len()),
                                 args, &shape, callback, &meter)?;
                             complete &= ready;
                             targets = entered;
+                            completed = results;
                         }
                     }
                     if trace.calls[call].complete != complete {
@@ -2785,7 +2786,7 @@ impl<'a> Trace<'a> {
         Ok((targets, completed, complete))
     }
 
-    fn native_callback_targets(
+    fn native_callback_application(
         &mut self,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
@@ -2795,11 +2796,14 @@ impl<'a> Trace<'a> {
         shape: &Rc<crate::vm::admission::InvocationShape>,
         callback: crate::vm::admission::NativeCallback,
         meter: &Rc<RunMeter>,
-    ) -> Result<(Vec<usize>, bool), RunError> {
+    ) -> Result<(Vec<usize>, Vec<CallResult>, bool), RunError> {
         use crate::{mir::{Rvalue, Statement}, vm::admission::NativeCallback};
-        // Other callback families retain their code above but need their own
-        // original accumulator/selection paths before entry can be certified.
-        if callback != NativeCallback::Map {return Ok((Vec::new(), false));}
+        // Fold's accumulator and Sort's comparison Walk need their own sources.
+        if matches!(callback, NativeCallback::Fold | NativeCallback::Sort) {
+            return Ok((Vec::new(), Vec::new(), false));
+        }
+        let sequence = matches!(callback, NativeCallback::Map | NativeCallback::Filter);
+        let payload = matches!(callback, NativeCallback::Map | NativeCallback::Then);
         let invalid = || RunError::InvalidReference {at: Locator::default()};
         let function = *args.get(callback.parameter()).ok_or_else(invalid)?;
         let collection = *args.get(1).ok_or_else(invalid)?;
@@ -2818,8 +2822,8 @@ impl<'a> Trace<'a> {
             match source {
                 ValueSource::Value(value) => {
                     let items: &[Value] = match value {
-                        Value::Seq(items) => items,
-                        Value::Record(record) if record.constructor == 0 =>
+                        Value::Seq(items) if sequence => items,
+                        Value::Record(record) if payload && record.constructor == 0 =>
                             record.fields.get(..1).ok_or_else(invalid)?,
                         _ => &[],
                     };
@@ -2843,8 +2847,8 @@ impl<'a> Trace<'a> {
                     let (mut operands, known) = crate::vm::admission::aggregate_operands(
                         value, &owner.meanings.0, meter)?;
                     match value {
-                        Rvalue::Array(_) | Rvalue::Repeat {..} => (),
-                        Rvalue::Construct {constructor: 0, ..} | Rvalue::Wrap {constructor: 0, ..} => {
+                        Rvalue::Array(_) | Rvalue::Repeat {..} if sequence => (),
+                        Rvalue::Construct {constructor: 0, ..} | Rvalue::Wrap {constructor: 0, ..} if payload => {
                             operands = operands.get(..1).ok_or_else(invalid)?;
                         }
                         _ => continue,
@@ -2865,24 +2869,30 @@ impl<'a> Trace<'a> {
                         }
                     }
                 }
-                _ => (), // Map returns other actual physical kinds unchanged.
+                _ => (),
             }
         }
-        meter.nodes(1)?;
+        meter.nodes(2)?;
         let mut targets = Vec::new();
+        let mut completed = Vec::new();
         for input in inputs {
             meter.nodes(1)?;
             meter.edges(functions.len())?;
             meter.work(u64::try_from(functions.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
-            let (entered, _callback_results, complete) = self.apply_sources(program, references,
+            let (entered, callback_results, complete) = self.apply_sources(program, references,
                 context, &invocation, &[input], functions.clone(), meter)?;
-            // A callback return is not the completed result of the native Map.
+            if callback == NativeCallback::Then {
+                meter.edges(callback_results.len())?;
+                meter.work(u64::try_from(callback_results.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                completed.extend(callback_results);
+            }
+            // Map/Filter outputs need their own layout/selection provenance.
             ready &= complete && functions_ready && !functions.is_empty();
             meter.edges(entered.len())?;
             meter.work(u64::try_from(entered.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
             targets.extend(entered);
         }
-        Ok((targets, ready))
+        Ok((targets, completed, ready))
     }
 
     fn retain_returned_functions(
@@ -5162,6 +5172,94 @@ mod tests {
         assert_eq!(trace.contexts.len(), count);
         assert!(trace.calls.iter().filter(|call| call.context == leaf)
             .all(|call| trace.contexts[call.context].entered_by.is_some()));
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn then_active_payload_enters_callback_and_keeps_completed_result() {
+        native_selected_callback(true, true);
+    }
+    #[test]
+    fn then_inactive_constructor_keeps_callback_unentered() {
+        native_selected_callback(true, false);
+    }
+    #[test]
+    fn filter_actual_elements_enter_callback_without_return_aliasing() {
+        native_selected_callback(false, true);
+    }
+    #[test]
+    fn filter_empty_sequence_keeps_callback_unentered() {
+        native_selected_callback(false, false);
+    }
+    fn native_selected_callback(then: bool, active: bool) {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer\npub keep: Integer -> Bool").unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(declarations,
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let callback = if then {
+            "callback: Integer -> Maybe<Integer> = value => Just (host.echo value)"
+        } else {
+            "callback: Integer -> Bool = value => host.keep value"
+        };
+        let input = if then {
+            if active {"input: Maybe<Integer> = Just 7"} else {"input: Maybe<Integer> = Nothing"}
+        } else if active {"input: [Integer; 1] = [7]"} else {"input: [Integer; 0] = []"};
+        let call = if then {"Maybe.then callback input"} else {"input | filter callback"};
+        let Outcome::Done(report) = source.line(&alloc::format!("use host\n{callback}\n{input}\n{call}")) else {
+            panic!("original callback source publication");
+        };
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let code = report.executable().unwrap();
+        let mut control = Machine::new(None);
+        let mut outcome = control.run(&code.0.program);
+        if active {
+            let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+                panic!("original active callback: {outcome:?}");
+            };
+            assert_eq!(code.0.program.tables.borrow().declarations[declaration].label,
+                if then {"echo"} else {"keep"});
+            assert_eq!(arguments, [Value::Int(7)]);
+            let answer = if then {Value::Int(7)} else {Prelude::new(&code.0.program.tables.borrow()).bool(true)};
+            outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(answer)));
+        }
+        if then {
+            assert!(matches!(outcome, Outcome::Done(Ok(Value::Record(record)))
+                if record.constructor == usize::from(!active)
+                    && record.fields.len() == usize::from(active)));
+        } else {
+            assert!(matches!(outcome, Outcome::Done(Ok(Value::Seq(values)))
+                if values.len() == usize::from(active)
+                    && values.first().is_none_or(|value| *value == Value::Int(7))));
+        }
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program,
+            prepared.shapes(), &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let roots = InputRoots {callables: Vec::new()};
+        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let native = trace.calls.iter().position(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == if then {"then"} else {"filter"}))
+            .expect("the original selected operation reaches its actual native implementation");
+        let callback = program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == "callback").unwrap();
+        let callback = program.definitions[callback].unwrap();
+        assert!(trace.contexts.iter().any(|context| context.body == callback));
+        let call = &trace.calls[native];
+        assert!(call.complete);
+        assert_eq!(call.targets.iter().any(|target| trace.contexts[*target].body == callback), active);
+        assert_eq!(trace.contexts.iter().any(|context| context.body == callback
+            && context.entered_by == Some(EnteredBy::Call(native))), active);
+        assert_eq!(!call.results.is_empty(), then && active,
+            "only active Then's callback return is the completed native result");
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
