@@ -1521,7 +1521,7 @@ mod tests {
     fn filled_outer_and_returned_callables_keep_distinct_remainder_and_guard_offsets() {excess_application_result(true);}
 
     fn excess_application_result(filled:bool) {
-        let source=if filled {"identity_tail: a -> b -> b = a b => b\npartial_of = fn x => fn x\nk: Integer -> () -> U8 -> U8 = seed _ => partial_of identity_tail seed\nouter = partial_of k 7\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 outer () n\n"}else{"k: U8 -> U8 -> U8 = x => (y => y)\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 k 1 n\n"};
+        let source=if filled {"identity_tail: Integer -> U8 -> U8 = a b => b\npartial_inner: (Integer -> U8 -> U8) -> Integer -> U8 -> U8 = fn x => fn x\npartial_outer: (Integer -> () -> U8 -> U8) -> Integer -> () -> U8 -> U8 = fn x => fn x\nk: Integer -> () -> U8 -> U8 = seed _ => partial_inner identity_tail seed\nouter = partial_outer k 7\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 outer () n\n"}else{"k: U8 -> U8 -> U8 = x => (y => y)\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 k 1 n\n"};
         let declarations=crate::decl::Declarations::new();
         let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(wrapper, 7, \"s\")"),declarations.clone());
         let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper 7"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);assert!(matches!(control.run(&executed),Outcome::Done(Ok(Value::Int(7)))));
