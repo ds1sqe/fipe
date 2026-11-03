@@ -4389,6 +4389,10 @@ mod tests {
     fn prepared_result_packed_retains_actual_callback_payload() {
         prepared_result_callback(6);
     }
+    #[test]
+    fn prepared_result_outcome_wrap_retains_actual_callback_field() {
+        prepared_result_callback(7);
+    }
     fn prepared_result_callback(layout: usize) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
@@ -4402,6 +4406,7 @@ mod tests {
             4 => "([callback], ())",
             5 => "make: () -> Vec<() -> Integer> = _ => [callback]\n((make ()), ())",
             6 => "inject: ((() -> Integer) | ()) -> ((() -> Integer) | ()) = value => value\n((inject callback), ())",
+            7 => "((Just () |: (_ => callback)), ())",
             _ => unreachable!(),
         };
         let text = alloc::format!("use host\ncallback: () -> Integer = _ => host.echo 7\n{tail}");
@@ -4469,6 +4474,13 @@ mod tests {
                     if Some(*index) == prepared.prelude().vec && matches!(arguments.as_slice(), [ir::Type::Function {..}]))),
                 "vector type gives an element schema, not an instance count");
         }
+        if layout == 7 {
+            assert!(program.bodies.iter().any(|body| body.blocks.iter().any(|block|
+                block.statements.iter().any(|statement| matches!(statement,
+                    crate::mir::Statement::Assign(_, crate::mir::Rvalue::Wrap {meaning, constructor: 0, ..})
+                        if Some(*meaning) == prepared.prelude().maybe)))),
+                "original outcome rebuild emits the one-field Wrap route");
+        }
         let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
             &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, Rc::clone(&setup)).unwrap();
@@ -4493,6 +4505,39 @@ mod tests {
             assert!(machine.program().is_none());
             assert_eq!(machine.charged(), 0);
         }
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn prepared_zero_repeat_keeps_function_schema_free_of_phantom_code() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let text = "use host\ncallback: () -> Integer = _ => host.echo 7\ntype Empty { callbacks: [Maybe<() -> Integer>; 0] }\n(Empty, ())";
+        let code = Executable::check_source(text, declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let mut control = Machine::new(None);
+        let Outcome::Done(Ok(Value::Tuple(values))) = control.run(&code.0.program) else {panic!("original zero-repeat result");};
+        assert!(matches!(&values[0], Value::Record(record) if matches!(record.fields.as_slice(),
+            [Value::Seq(elements)] if elements.is_empty())), "the original stored result has no function values");
+        let machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true,
+            Rc::clone(&setup)).unwrap();
+        let program = prepared.program();
+        let callback = program.tables.borrow().definitions.iter().position(|definition| definition.label == "callback").unwrap();
+        assert!(program.definitions[callback].is_none(), "unused callback definition is not executable reach");
+        assert!(program.bodies.iter().any(|body| body.blocks.iter().any(|block| block.statements.iter().any(
+            |statement| matches!(statement, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Repeat {
+                length: crate::mir::Length::Fixed(0), ..}))))), "actual compiler-emitted zero-repeat route");
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&setup)).unwrap();
+        let roots = InputRoots {callables: Vec::new()};
+        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&setup)).unwrap();
+        assert!(!trace.calls.iter().any(|call| matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(_), ..})),
+            "a function element schema and zero repetitions do not identify callback code");
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
