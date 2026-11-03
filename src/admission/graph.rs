@@ -488,15 +488,76 @@ impl<'a> Trace<'a> {
         if let ValueSource::Closure {context,block,statement}=source {if let Some(entry)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.input_contract) {self.append_guards(&mut view,GuardRoot::Receiver {context,block,statement,entry},&[],program,meter)?;}}
         Ok(Some(view))
     }
-    fn dispatch_view(&mut self,context:usize,block:usize,member:usize,row:usize,body:usize,meanings:Forest,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<ValueSource<'a>,RunError> {
+    fn dispatch_view(&mut self,context:usize,block:usize,member:usize,row:usize,body:usize,meanings:Forest,receiver:Option<ValueSource<'a>>,program:&'a crate::mir::Program,meter:&Rc<RunMeter>)->Result<ValueSource<'a>,RunError> {
         meter.nodes(1)?;let raw=Rc::new(meanings);let entry=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.input_contract);let projected=crate::vm::admission::protocol_body_context(program,body,&raw.0,Rc::clone(meter))?;let source=ValueSource::Dispatch {context,block,member,row,body};
-        let owner=self.insert_view(CallableView {source,meanings:raw,supplied:0,arguments:Vec::new(),guards:Vec::new(),captures:Vec::new()},meter)?;meter.nodes(1)?;let mut view=CallableView {source,meanings:Rc::new(projected),supplied:0,arguments:Vec::new(),guards:Vec::new(),captures:Vec::new()};if let Some(entry)=entry {self.append_guards(&mut view,GuardRoot::Dispatched {view:owner,entry},&[],program,meter)?;}Ok(ValueSource::View(self.insert_view(view,meter)?))
+        let owner=self.insert_view(CallableView {source,meanings:raw,supplied:0,arguments:Vec::new(),guards:Vec::new(),captures:Vec::new()},meter)?;meter.nodes(1)?;let mut arguments=Vec::new();if let Some(receiver)=receiver {meter.nodes(2)?;meter.edges(2)?;arguments.push(Some(ArgumentSource::Sources(alloc::vec![receiver])));}let mut view=CallableView {source,meanings:Rc::new(projected),supplied:0,arguments,guards:Vec::new(),captures:Vec::new()};if let Some(entry)=entry {self.append_guards(&mut view,GuardRoot::Dispatched {view:owner,entry},&[],program,meter)?;}Ok(ValueSource::View(self.insert_view(view,meter)?))
     }
-    fn dispatch_sources(&mut self,context:usize,block:usize,shape:&crate::vm::admission::InvocationShape,program:&'a crate::mir::Program,references:&[(usize,usize)],meter:&Rc<RunMeter>)->Result<(Vec<ValueSource<'a>>,bool),RunError> {
-        let caller=self.contexts.get(context).ok_or(RunError::InvalidReference {at:Locator::default()})?;let body=caller.body;let meanings=Rc::clone(&caller.meanings);let current=program.bodies.get(body).and_then(|body|body.blocks.get(block)).ok_or(RunError::InvalidReference {at:Locator::default()})?;let crate::mir::Terminator::Call {callee:crate::mir::Callee::Dispatch {witness:crate::mir::Witness::Value(operand),..},..}=&current.terminator else {return Ok((Vec::new(),false));};let (sources,ready)=self.sources(program,references,OperandUse {context,block,before:current.statements.len(),operand:*operand,fields:Vec::new()},meter)?;let mut complete=ready;let mut missing=sources.is_empty();meter.nodes(1)?;let mut result=Vec::new();
-        for source in sources {meter.work(1)?;let ValueSource::Value(value)=source else {missing=true;complete=false;continue;};if let Some((member,row,target,types))=crate::vm::admission::dispatched_adapter_context(program,self.shapes,(body,block),&meanings.0,shape,Some(value),&self.prelude,Rc::clone(meter))? {let source=self.dispatch_view(context,block,member,row,target,types,program,meter)?;meter.edges(1)?;result.push(source);}else{complete=false;}}
-        if missing {if let Some((member,row,target,types))=crate::vm::admission::dispatched_adapter_context(program,self.shapes,(body,block),&meanings.0,shape,None,&self.prelude,Rc::clone(meter))? {let source=self.dispatch_view(context,block,member,row,target,types,program,meter)?;meter.edges(1)?;result.push(source);}}
-        Ok((result,complete))
+    fn dispatch_sources(
+        &mut self, context: usize, block: usize,
+        shape: &crate::vm::admission::InvocationShape,
+        program: &'a crate::mir::Program, references: &[(usize, usize)],
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<ValueSource<'a>>, bool), RunError> {
+        let invalid = || RunError::InvalidReference {at: Locator::default()};
+        let caller = self.contexts.get(context).ok_or_else(invalid)?;
+        let body = caller.body;
+        let meanings = Rc::clone(&caller.meanings);
+        let current = program.bodies.get(body).and_then(|body| body.blocks.get(block))
+            .ok_or_else(invalid)?;
+        let crate::mir::Terminator::Call {
+            callee: crate::mir::Callee::Dispatch {
+                witness: crate::mir::Witness::Value(operand), ..
+            }, ..
+        } = &current.terminator else {return Ok((Vec::new(), false));};
+        let (sources, ready) = self.sources(program, references, OperandUse {
+            context, block, before: current.statements.len(),
+            operand: *operand, fields: Vec::new(),
+        }, meter)?;
+        let mut complete = ready && !sources.is_empty();
+        let mut missing = sources.is_empty();
+        meter.nodes(1)?;
+        let mut result = Vec::new();
+        for source in sources {
+            meter.work(1)?;
+            let value = match source {
+                ValueSource::Value(value) => Some(value),
+                ValueSource::Construct {..} => None,
+                _ => {missing = true; complete = false; continue;}
+            };
+            let Some((member, row, target, types)) =
+                crate::vm::admission::dispatched_adapter_context(
+                    program, self.shapes, (body, block), &meanings.0, shape,
+                    value, &self.prelude, Rc::clone(meter),
+                )?
+            else {complete = false; continue;};
+            if let ValueSource::Construct {context, block, statement} = source {
+                let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                if !crate::vm::admission::constructed_receiver(
+                    program, self.shapes, (parent.body, block, statement),
+                    &parent.meanings.0, target, &types.0, Rc::clone(meter),
+                )? {complete = false; continue;}
+                complete &= self.preflight_source(source, program, references, meter)?;
+            }
+            let source = self.dispatch_view(context, block, member, row, target,
+                types, Some(source), program, meter)?;
+            meter.edges(1)?;
+            result.push(source);
+        }
+        if missing {
+            complete = false;
+            if let Some((member, row, target, types)) =
+                crate::vm::admission::dispatched_adapter_context(
+                    program, self.shapes, (body, block), &meanings.0, shape,
+                    None, &self.prelude, Rc::clone(meter),
+                )?
+            {
+                let source = self.dispatch_view(context, block, member, row,
+                    target, types, None, program, meter)?;
+                meter.edges(1)?;
+                result.push(source);
+            }
+        }
+        Ok((result, complete))
     }
     fn prepare_view(&mut self,source:ValueSource<'a>,program:&'a crate::mir::Program,shape:&crate::vm::admission::InvocationShape,meter:&Rc<RunMeter>)->Result<CallableView<'a>,RunError> {
         let mut view=self.view_state(source,program,self.shapes,meter)?.ok_or(RunError::InvalidInputReference {at:Locator::default()})?;
