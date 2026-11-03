@@ -1338,7 +1338,7 @@ mod tests {
         let prefix="use host\nget_op = m => m.op\nguarded = get_op (host.M 7)\nchoose = plain guarded argument flag => { selected = if flag { plain } else { guarded }\nselected argument }\n";let application="choose (f => host.echo 7) guarded (x => host.echo 7)";
         let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{prefix}({application}, 7, \"s\")"),declarations.clone());
         if guarded_supported {
-            let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{prefix}{application} False"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin(&executed);let mut before=None;let mut transformed=false;let mut requests=0;let mut done=false;
+            let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{prefix}{application}"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin_with_input(&executed,Prelude::new(&executed.tables.borrow()).bool(false)).unwrap();let mut before=None;let mut transformed=false;let mut requests=0;let mut done=false;
             for _ in 0..10_000 {
                 let stop=control.next_stop();let joined=control.program().unwrap();
                 for frame in control.frames() {if let crate::vm::Frame::Body(frame)=frame {
