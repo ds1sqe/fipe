@@ -1223,6 +1223,14 @@ pub(crate) fn emitted_body_context(
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
 
+/// Borrow a value only from this unchanged physical program's current state.
+/// A prospective join must establish its own mapping before using this seam.
+pub(crate) fn known_global<'a>(machine:&'a super::Machine,program:&crate::mir::Program,index:usize,meter:&Rc<RunMeter>)->Result<Option<&'a crate::value::Value>,crate::admission::RunError> {
+    meter.work(1)?;
+    if !machine.program().is_some_and(|current|core::ptr::eq(current,program))||index>=program.tables.borrow().definitions.len() {return Err(crate::admission::RunError::InvalidReference {at:crate::admission::Locator::default()});}
+    Ok(machine.globals.get(index).and_then(Option::as_ref))
+}
+
 pub(crate) fn remaining_invocation(shape:&InvocationShape,applied:usize,tables:&ir::Tables,meter:Rc<RunMeter>)->Result<InvocationShape,crate::admission::RunError> {
     shape.remainder(applied,tables,&super::resource::Work::bounded(Rc::clone(&meter))).map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},Into::into))
 }
