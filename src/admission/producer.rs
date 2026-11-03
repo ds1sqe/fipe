@@ -4121,7 +4121,7 @@ mod nominal_role_tests {
         assert!(session.withdraw(&ticket).unwrap().is_some(),"original Last and accepted ticket survive exact precharge refusal");
     }
     #[test]
-    fn nominal_roles_follow_the_original_nonempty_join_mapping() {
+    fn nominal_roles_follow_shared_table_meanings_across_body_join() {
         let mut source=crate::session::Session::new(crate::decl::Declarations::new());let mut machine=crate::vm::Machine::new(None);
         let Outcome::Done(first)=source.line("type Earlier<n> { value: Integer }\nx: Earlier<2> = Earlier 7\nx") else {panic!("original first source")};assert!(first.diagnostics.is_empty(),"{:?}",first.diagnostics);
         let first=crate::compile::admission::compile(first.unit.as_ref().unwrap(),Rc::new(RunMeter::new(ProducerLimits::default()))).unwrap();
@@ -4129,9 +4129,11 @@ mod nominal_role_tests {
         let (earlier,roles)={let tables=machine.program().unwrap().tables.borrow();let index=tables.meanings.iter().position(|meaning|meaning.label=="Earlier").unwrap();(index,tables.meanings[index].parameter_kinds.clone())};assert_eq!(roles,[false]);
         let Outcome::Done(second)=source.line("type Ring<T,n> { value: T }\ny: Ring<Integer,3> = Ring 8\ny") else {panic!("original second source")};assert!(second.diagnostics.is_empty(),"{:?}",second.diagnostics);
         let second=crate::compile::admission::compile(second.unit.as_ref().unwrap(),Rc::new(RunMeter::new(ProducerLimits::default()))).unwrap();
+        let original_tables=Rc::clone(&first.program.tables);
+        assert!(Rc::ptr_eq(&original_tables,&second.program.tables),"genuine source lines share the original table owner");
         let mut remapped=false;
-        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&second.program,|fresh,program,mapping| {
-            assert!(!fresh,"genuine source lines share their original table owner");
+        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&second.program,|_,program,mapping| {
+            assert!(Rc::ptr_eq(&original_tables,&program.tables));
             remapped=mapping.iter().enumerate().any(|(original,physical)|physical.is_some_and(|physical|physical!=original));
             let tables=program.tables.borrow();assert_eq!(tables.meanings[earlier].parameter_kinds,roles);
             assert!(tables.meanings.iter().any(|meaning|meaning.label=="Ring"&&meaning.parameter_kinds==[true,false]));Ok::<_,super::super::PrepareError>(())
