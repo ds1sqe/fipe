@@ -3441,31 +3441,38 @@ impl<'a> Trace<'a> {
     ) -> Result<bool, RunError> {
         if let Some((prepared, machine)) = self.prepared.zip(self.machine) {
             let mut ready = true;
-            prepared.visit_global_entries(machine, site, meter, |target, _| {
-                // Prospective live state does not establish a reaching Store.
-                if program.globals.get(definition) == Some(&Some(target)) {
-                    ready = false;
-                    return Ok(());
-                }
-                let mut found = false;
-                for (index, candidate) in self.contexts.iter().enumerate() {
-                    meter.work(1)?;
-                    if candidate.body == target {
-                        found = true;
-                        meter.nodes(1)?;
-                        meter.edges(1)?;
-                        pending.push(index);
+            prepared.visit_global_entries(
+                machine,
+                site,
+                meter,
+                |target, _| {
+                    // Prospective live state does not establish a reaching Store.
+                    if program.globals.get(definition) == Some(&Some(target)) {
+                        ready = false;
+                        return Ok(());
                     }
-                }
-                ready &= found;
-                Ok(())
-            })?;
+                    let mut found = false;
+                    for (index, candidate) in self.contexts.iter().enumerate() {
+                        meter.work(1)?;
+                        if candidate.body == target {
+                            found = true;
+                            meter.nodes(1)?;
+                            meter.edges(1)?;
+                            pending.push(index);
+                        }
+                    }
+                    ready &= found;
+                    Ok(())
+                },
+            )?;
             Ok(ready)
         } else {
             // No authenticated prospective initializer owner is available.
             for global in &program.globals {
                 meter.work(1)?;
-                if global.is_some() { return Ok(false); }
+                if global.is_some() {
+                    return Ok(false);
+                }
             }
             Ok(true)
         }
@@ -3482,9 +3489,14 @@ impl<'a> Trace<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         use crate::mir::{Callee, Rvalue, Statement, Terminator};
-        let invalid = || RunError::InvalidReference { at: Locator::default() };
-        fn push(queue: &mut Vec<usize>, context: usize, meter: &RunMeter)
-            -> Result<(), RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        fn push(
+            queue: &mut Vec<usize>,
+            context: usize,
+            meter: &RunMeter,
+        ) -> Result<(), RunError> {
             meter.nodes(1)?;
             meter.edges(1)?;
             queue.push(context);
@@ -3500,23 +3512,39 @@ impl<'a> Trace<'a> {
         // Selected admission jobs may execute before the body itself.
         for &(owner, target) in &self.guard_entries {
             meter.work(1)?;
-            if owner == first.context { push(&mut queue, target, meter)?; }
+            if owner == first.context {
+                push(&mut queue, target, meter)?;
+            }
         }
         loop {
             while let Some(index) = calls.pop() {
                 meter.work(1)?;
                 let call = self.calls.get(index).ok_or_else(invalid)?;
-                let block = program.bodies.get(call.site.0)
-                    .and_then(|body| body.blocks.get(call.site.1)).ok_or_else(invalid)?;
-                let Terminator::Call {callee, ..} = &block.terminator else {
+                let block = program
+                    .bodies
+                    .get(call.site.0)
+                    .and_then(|body| body.blocks.get(call.site.1))
+                    .ok_or_else(invalid)?;
+                let Terminator::Call { callee, .. } = &block.terminator else {
                     return Err(invalid());
                 };
                 // Arguments can trigger a lazy initializer before body entry.
-                if !self.preserved_global_initializers(program, call.site,
-                    definition, &mut queue, meter)? { return Ok(false); }
-                if matches!(callee, Callee::Host(_)) { continue; }
-                if !matches!(callee, Callee::Body(_) | Callee::Value(_) | Callee::Dispatch {..})
-                    || !call.complete || (call.targets.is_empty() && call.results.is_empty()) {
+                if !self.preserved_global_initializers(
+                    program, call.site, definition, &mut queue, meter,
+                )? {
+                    return Ok(false);
+                }
+                if matches!(callee, Callee::Host(_)) {
+                    continue;
+                }
+                if !matches!(
+                    callee,
+                    Callee::Body(_)
+                        | Callee::Value(_)
+                        | Callee::Dispatch { .. }
+                ) || !call.complete
+                    || (call.targets.is_empty() && call.results.is_empty())
+                {
                     return Ok(false);
                 }
                 for &target in &call.targets {
@@ -3524,49 +3552,78 @@ impl<'a> Trace<'a> {
                     push(&mut queue, target, meter)?;
                 }
             }
-            let Some(context) = queue.pop() else { return Ok(true); };
-            meter.work(u64::try_from(seen.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
-            if seen.contains(&context) { continue; }
+            let Some(context) = queue.pop() else {
+                return Ok(true);
+            };
+            meter.work(
+                u64::try_from(seen.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            if seen.contains(&context) {
+                continue;
+            }
             meter.nodes(1)?;
             seen.push(context);
             let body = self.contexts.get(context).ok_or_else(invalid)?.body;
             for &(owner, target) in &self.guard_entries {
                 meter.work(1)?;
-                if owner == context { push(&mut queue, target, meter)?; }
+                if owner == context {
+                    push(&mut queue, target, meter)?;
+                }
             }
             for &(current, block_index) in references {
                 meter.work(1)?;
-                if current != body { continue; }
-                let block = program.bodies.get(body).and_then(|body| body.blocks.get(block_index))
+                if current != body {
+                    continue;
+                }
+                let block = program
+                    .bodies
+                    .get(body)
+                    .and_then(|body| body.blocks.get(block_index))
                     .ok_or_else(invalid)?;
                 for statement in &block.statements {
                     meter.work(1)?;
                     match statement {
-                        Statement::Store {definition: written, ..} if *written == definition => return Ok(false),
-                        Statement::Assign(_, Rvalue::Native {..}) => return Ok(false),
+                        Statement::Store {
+                            definition: written,
+                            ..
+                        } if *written == definition => return Ok(false),
+                        Statement::Assign(_, Rvalue::Native { .. }) => {
+                            return Ok(false)
+                        }
                         _ => (),
                     }
                 }
-                if !matches!(block.terminator, Terminator::Call {..})
-                    && !self.preserved_global_initializers(program, (body, block_index),
-                        definition, &mut queue, meter)? {
+                if !matches!(block.terminator, Terminator::Call { .. })
+                    && !self.preserved_global_initializers(
+                        program,
+                        (body, block_index),
+                        definition,
+                        &mut queue,
+                        meter,
+                    )?
+                {
                     return Ok(false);
                 }
                 match &block.terminator {
-                    Terminator::Call {..} => {
+                    Terminator::Call { .. } => {
                         let mut found = false;
                         for (index, call) in self.calls.iter().enumerate() {
                             meter.work(1)?;
-                            if call.context == context && call.site == (body, block_index) {
+                            if call.context == context
+                                && call.site == (body, block_index)
+                            {
                                 found = true;
                                 meter.nodes(1)?;
                                 meter.edges(1)?;
                                 calls.push(index);
                             }
                         }
-                        if !found { return Ok(false); }
+                        if !found {
+                            return Ok(false);
+                        }
                     }
-                    Terminator::Test {..} => return Ok(false),
+                    Terminator::Test { .. } => return Ok(false),
                     _ => (),
                 }
             }
@@ -5715,8 +5772,10 @@ mod tests {
         assert!(matches!(borrowed, Value::Record(record) if matches!(record.fields.as_slice(),
             [Value::Function(callback)] if callback.body == program.definitions[error].unwrap())),
             "the borrowed callback uses this prepared program's physical body mapping");
+        let output_meter = Rc::new(RunMeter::new(RunLimits::default()));
         let borrowed_output = trace.insert_native_output(native_index, ValueSource::Value(borrowed),
-            program, &meter).unwrap();
+            program, &output_meter).unwrap();
+        let output_charges = output_meter.charges();
         assert!(matches!(trace.outputs[borrowed_output].source, ValueSource::Value(value)
             if core::ptr::eq(value, borrowed)));
         let field = trace.source_work(program, &references, SourceWork::Emit {
@@ -5736,6 +5795,35 @@ mod tests {
             input_type, &wrong.0[0], &program.tables.borrow(), Rc::clone(&meter)),
             Err(RunError::InvalidInputReference {..})),
             "a changed actually retained field cannot use phantom-argument relaxation");
+        let exact = RunLimits {nodes: output_charges.nodes, edges: output_charges.edges,
+            members: output_charges.members, work: output_charges.work};
+        let charged = control.charged();
+        for (bound, zero) in [(None, false), (Some(RunBound::Nodes), true),
+            (Some(RunBound::Edges), true), (Some(RunBound::Work), true),
+            (Some(RunBound::Nodes), false), (Some(RunBound::Edges), false),
+            (Some(RunBound::Work), false)] {
+            // Reset only this flat scratch node; parent source facts are unchanged.
+            trace.outputs.truncate(borrowed_output);
+            let mut limits = exact;
+            match bound {
+                Some(RunBound::Nodes) => limits.nodes = if zero {0} else {exact.nodes - 1},
+                Some(RunBound::Edges) => limits.edges = if zero {0} else {exact.edges - 1},
+                Some(RunBound::Work) => limits.work = if zero {0} else {exact.work - 1},
+                _ => (),
+            }
+            let attempt = Rc::new(RunMeter::new(limits));
+            let result = trace.insert_native_output(native_index, ValueSource::Value(borrowed),
+                program, &attempt);
+            if let Some(expected) = bound {
+                assert!(matches!(result, Err(RunError::LimitExceeded {bound, ..}) if bound == expected));
+                assert_eq!(trace.outputs.len(), borrowed_output);
+            } else {
+                assert_eq!(result.unwrap(), borrowed_output);
+                assert_eq!(attempt.charges(), output_charges);
+            }
+            assert!(core::ptr::eq(globals(input), borrowed));
+            assert_eq!(control.charged(), charged);
+        }
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
     }
