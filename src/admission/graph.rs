@@ -308,7 +308,8 @@ impl<'a> InputRoots<'a> {
         if let Some(prepared) = prepared {
             prepared.visit_entries(machine, &meter, |body, meanings| {
                 meter.nodes(1)?;
-                trace.insert(body, Rc::new(meanings), None, Vec::new(), &meter)?;
+                let context = trace.insert(body, Rc::new(meanings), None, Vec::new(), &meter)?;
+                trace.enter(context, EnteredBy::Run, &meter)?;
                 Ok(())
             })?;
         }
@@ -405,7 +406,10 @@ impl<'a> InputRoots<'a> {
                     if let Some(prepared) = prepared {
                         prepared.visit_global_entries(machine, (body, block), &meter, |body, meanings| {
                             meter.nodes(1)?;
-                            trace.insert(body, Rc::new(meanings), None, Vec::new(), &meter)?;
+                            let target = trace.insert(body, Rc::new(meanings), None, Vec::new(), &meter)?;
+                            if trace.contexts[cursor].entered_by.is_some() {
+                                progress |= trace.enter(target, EnteredBy::Global(cursor), &meter)?;
+                            }
                             Ok(())
                         })?;
                     }
@@ -777,6 +781,7 @@ impl<'a> InputRoots<'a> {
                             progress = true;
                         }
                     }
+                    progress |= trace.enter_call_targets(call, &meter)?;
                 }
                 if prepared.is_some() {
                     let complete = trace.retain_returned_functions(program, &references, cursor, &meter)?;
@@ -1349,7 +1354,15 @@ pub(super) struct Trace<'a> {
     prepared: Option<&'a crate::vm::admission::PreparedProgram>,
     prelude: Rc<Prelude>,
 }
+/// A witness of possible entry in this run. Retaining code creates no witness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EnteredBy {
+    Run,
+    Global(usize),
+    Call(usize),
+}
 pub(super) struct Context<'a> {
+    pub(super) entered_by: Option<EnteredBy>,
     pub(super) returned_complete: bool,
     pub(super) body: usize,
     pub(super) meanings: Rc<Forest>,
@@ -1357,6 +1370,36 @@ pub(super) struct Context<'a> {
     arguments: Vec<Option<ArgumentSource<'a>>>,
 }
 impl<'a> Trace<'a> {
+    /// Activation is monotone and independent of context canonicalization. An
+    /// existing retained context must still progress when a real edge enters it.
+    fn enter(&mut self, context: usize, by: EnteredBy, meter: &Rc<RunMeter>)
+        -> Result<bool, RunError> {
+        meter.work(1)?;
+        let owner = self.contexts.get_mut(context).ok_or(RunError::InvalidReference {
+            at: Locator::default(),
+        })?;
+        if owner.entered_by.is_some() {return Ok(false);}
+        meter.edges(1)?;
+        owner.entered_by = Some(by);
+        Ok(true)
+    }
+
+    fn enter_call_targets(&mut self, call: usize, meter: &Rc<RunMeter>)
+        -> Result<bool, RunError> {
+        meter.work(1)?;
+        let owner = self.calls.get(call).ok_or(RunError::InvalidReference {
+            at: Locator::default(),
+        })?;
+        if self.contexts[owner.context].entered_by.is_none() {return Ok(false);}
+        let mut progress = false;
+        for index in 0..self.calls[call].targets.len() {
+            meter.work(1)?;
+            let target = self.calls[call].targets[index];
+            progress |= self.enter(target, EnteredBy::Call(call), meter)?;
+        }
+        Ok(progress)
+    }
+
     fn retain_roots(
         &mut self,
         roots: &InputRoots<'a>,
@@ -2645,6 +2688,7 @@ impl<'a> Trace<'a> {
         meter.nodes(1)?;
         meter.edges(1)?;
         self.contexts.push(Context {
+            entered_by: None,
             returned_complete: false,
             body,
             meanings,
@@ -4786,6 +4830,7 @@ fn borrowed_values<'a>(
     }
     let mut trace = Trace {
         contexts: alloc::vec![Context {
+            entered_by: None,
             returned_complete: false,
             body: body_index,
             meanings: Rc::new(Forest::default()),
@@ -4838,6 +4883,58 @@ mod tests {
         vm::Machine,
     };
     use alloc::{boxed::Box, vec};
+
+    #[test]
+    fn actual_call_edges_activate_existing_contexts_without_reentering_retained_code() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(
+            declarations, crate::check::Options::default(), Limits::default(),
+            ProducerLimits::default()).unwrap();
+        let Outcome::Done(report) = source.line("use host\nleaf: Integer -> Integer = value => host.echo value\nrelay: Integer -> Integer = value => leaf value\n(relay, (relay 7))") else {
+            panic!("original source publication");
+        };
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let code = report.executable().unwrap();
+        let machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None,
+            true, Rc::clone(&setup)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program,
+            prepared.shapes(), &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&setup)).unwrap();
+        let roots = InputRoots {callables: Vec::new()};
+        let mut trace = roots.calls_prepared(&prepared, &references, &machine,
+            Rc::clone(&setup)).unwrap();
+        let relay = program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == "relay").unwrap();
+        let body = program.definitions[relay].unwrap();
+        let call = trace.calls.iter().position(|call| call.site.0 == body
+            && !call.targets.is_empty()).expect("original relay calls the leaf body");
+        let relay = trace.calls[call].context;
+        assert!(trace.contexts[relay].entered_by.is_some());
+        let leaf = trace.calls[call].targets[0];
+        assert!(trace.calls.iter().any(|call| call.context == leaf
+            && matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(_), ..})),
+            "the recorded downstream body owns the actual Host obligation");
+        // Withhold only activation, preserving the complete, canonical retained
+        // graph. A newly entering edge must not need a new Context to propagate.
+        trace.contexts[leaf].entered_by = None;
+        let count = trace.contexts.len();
+        let proof = Rc::new(RunMeter::new(RunLimits::default()));
+        assert!(trace.enter_call_targets(call, &proof).unwrap());
+        assert_eq!(trace.contexts[leaf].entered_by, Some(EnteredBy::Call(call)));
+        assert!(!trace.enter_call_targets(call, &proof).unwrap());
+        assert_eq!(trace.contexts.len(), count);
+        assert!(trace.calls.iter().filter(|call| call.context == leaf)
+            .all(|call| trace.contexts[call.context].entered_by.is_some()));
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
 
     #[test]
     fn prepared_result_tuple_retains_the_actual_emitted_callback_graph() {
@@ -5026,6 +5123,9 @@ mod tests {
             .unwrap();
         assert!(trace.contexts.iter().any(|context| context.body == body),
             "typed returned structure retains its actual emitted callback as a code root");
+        assert!(trace.contexts.iter().filter(|context| context.body == body)
+            .all(|context| context.entered_by.is_none()),
+            "returning a callable retains requirements without entering its body");
         assert!(trace
             .calls
             .iter()
@@ -9588,6 +9688,7 @@ mod tests {
                     .contexts
                     .iter()
                     .map(|context| Context {
+                        entered_by: context.entered_by,
                         returned_complete: context.returned_complete,
                         body: context.body,
                         meanings: Rc::clone(&context.meanings),
@@ -10552,6 +10653,7 @@ mod tests {
         .unwrap();
         let mut trace = Trace {
             contexts: vec![Context {
+                entered_by: None,
                 returned_complete: false,
                 body: probe.body,
                 meanings: Rc::new(meanings),

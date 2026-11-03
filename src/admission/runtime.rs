@@ -55,7 +55,11 @@ impl From<RunBound> for RunError {
     }
 }
 
-use super::{producer::{Catalog, Executable}, profile::Profile, RunMeter};
+use super::{
+    producer::{Catalog, Executable},
+    profile::Profile,
+    RunMeter,
+};
 use alloc::{rc::Rc, vec::Vec};
 
 /// Original VM state and the authentic owners of its installed body map.
@@ -71,30 +75,58 @@ struct Installed {
     bodies: Vec<Rc<Catalog>>,
 }
 impl<'binding, H, R> CheckedMachine<'binding, H, R> {
-    pub(crate) fn new(profile: Rc<Profile<'binding, H, R>>, fuel: Option<u64>) -> Self {
-        Self {machine: crate::vm::Machine::new(fuel), profile, installed: None}
+    pub(crate) fn new(
+        profile: Rc<Profile<'binding, H, R>>,
+        fuel: Option<u64>,
+    ) -> Self {
+        Self {
+            machine: crate::vm::Machine::new(fuel),
+            profile,
+            installed: None,
+        }
     }
 
     /// Authenticate source and index reuse before the original scratch join.
     /// Graph/profile/event proof must still accept before this plan is installed.
-    fn prepare_code(&self, code: &Executable, meter: Rc<RunMeter>)
-        -> Result<crate::vm::admission::PreparedProgram, RunError> {
+    fn prepare_code(
+        &self,
+        code: &Executable,
+        meter: Rc<RunMeter>,
+    ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
         let code = code.in_latest(Rc::clone(&meter))?;
         meter.work(1)?;
-        let kept = self.installed.as_ref().filter(|installed|
-            Rc::ptr_eq(&installed.code.0.owner, &code.0.owner));
+        let kept = self.installed.as_ref().filter(|installed| {
+            Rc::ptr_eq(&installed.code.0.owner, &code.0.owner)
+        });
         if let Some(installed) = kept {
-            let program = self.machine.program().ok_or(RunError::StaleContext {at: Locator::default()})?;
-            validate_join_keys(program, &code.0.program, &installed.catalog, &code.0.catalog, &meter)?;
+            let program =
+                self.machine.program().ok_or(RunError::StaleContext {
+                    at: Locator::default(),
+                })?;
+            validate_join_keys(
+                program,
+                &code.0.program,
+                &installed.catalog,
+                &code.0.catalog,
+                &meter,
+            )?;
         }
-        crate::vm::admission::prepare_program(&self.machine, &code,
+        crate::vm::admission::prepare_program(
+            &self.machine,
+            &code,
             kept.map_or(&[], |installed| installed.bodies.as_slice()),
-            kept.map(|installed| &installed.catalog), kept.is_none(), meter)
+            kept.map(|installed| &installed.catalog),
+            kept.is_none(),
+            meter,
+        )
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TransportPlace {Parameter(usize), Result}
+enum TransportPlace {
+    Parameter(usize),
+    Result,
+}
 struct DeferredTransport<'trace> {
     call: &'trace super::graph::Call,
     place: TransportPlace,
@@ -115,98 +147,211 @@ impl<H, R> CheckedMachine<'_, H, R> {
         let program = prepared.program();
         let tables = program.tables.borrow();
         meter.nodes(3)?;
-        let mut result = Bindings {hosts: Vec::new(), natives: Vec::new(), deferred: Vec::new()};
+        let mut result = Bindings {
+            hosts: Vec::new(),
+            natives: Vec::new(),
+            deferred: Vec::new(),
+        };
         for call in &trace.calls {
             meter.work(1)?;
-            let at = Locator {body: Some(call.site.0), block: Some(call.site.1), ..Locator::default()};
-            let invalid = || RunError::InvalidContract {at};
-            let block = program.bodies.get(call.site.0).and_then(|body| body.blocks.get(call.site.1))
+            let at = Locator {
+                body: Some(call.site.0),
+                block: Some(call.site.1),
+                ..Locator::default()
+            };
+            let invalid = || RunError::InvalidContract { at };
+            let block = program
+                .bodies
+                .get(call.site.0)
+                .and_then(|body| body.blocks.get(call.site.1))
                 .ok_or_else(invalid)?;
-            let crate::mir::Terminator::Call {callee, ..} = &block.terminator else {return Err(invalid());};
+            let crate::mir::Terminator::Call { callee, .. } = &block.terminator
+            else {
+                return Err(invalid());
+            };
             let declaration = match callee {
-                crate::mir::Callee::Host(declaration) | crate::mir::Callee::Native(declaration) => *declaration,
+                crate::mir::Callee::Host(declaration)
+                | crate::mir::Callee::Native(declaration) => *declaration,
                 _ => continue,
             };
-            let original = tables.declarations.get(declaration).ok_or_else(invalid)?;
-            let catalog = prepared.owners().get(call.site.0).ok_or_else(invalid)?;
-            let intrinsic = Some(original.namespace) == tables.prelude_namespace;
+            let original =
+                tables.declarations.get(declaration).ok_or_else(invalid)?;
+            let catalog =
+                prepared.owners().get(call.site.0).ok_or_else(invalid)?;
+            let intrinsic =
+                Some(original.namespace) == tables.prelude_namespace;
             let required = if intrinsic {
                 meter.work(1)?;
-                catalog.prelude_selectors.get(original.index).copied().flatten().ok_or_else(invalid)?
+                catalog
+                    .prelude_selectors
+                    .get(original.index)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(invalid)?
             } else {
-                let (_, source) = crate::vm::admission::call_contract(program, call.site, Rc::clone(&meter))?
-                    .ok_or_else(invalid)?;
+                let (_, source) = crate::vm::admission::call_contract(
+                    program,
+                    call.site,
+                    Rc::clone(&meter),
+                )?
+                .ok_or_else(invalid)?;
                 let mut authentic = false;
                 for target in &tables.host_targets {
                     meter.work(1)?;
                     if target.site == source.member.declaration
-                        && same_origin(&target.origin, &source.member.origin, &meter)? {
-                        if !matches!(target.target, crate::ir::Implementation::Declared(index) if index == declaration) {
+                        && same_origin(
+                            &target.origin,
+                            &source.member.origin,
+                            &meter,
+                        )?
+                    {
+                        if !matches!(target.target, crate::ir::Implementation::Declared(index) if index == declaration)
+                        {
                             return Err(invalid());
                         }
                         authentic = true;
                     }
                 }
-                if !authentic {return Err(invalid());}
+                if !authentic {
+                    return Err(invalid());
+                }
                 source_selector(&catalog.interface, source, &meter, at)?
             };
-            let target = if intrinsic {prepared.intrinsics()} else {self.profile.interface()};
-            let selector = crate::infer::interface::corresponding(target, &catalog.interface, required,
-                super::Limits {modules: usize::MAX, members: usize::MAX, nodes: usize::MAX, work: u64::MAX},
-                Rc::clone(&meter)).map_err(|error| {
-                    if let Some(bound) = meter.exhausted() {return RunError::LimitExceeded {bound, at};}
-                    match error {
-                        super::Error::MissingMember {..} if intrinsic => RunError::MissingIntrinsic {declaration, at},
-                        super::Error::IncompatibleInterface {..} if intrinsic => RunError::IncompatibleIntrinsic {declaration, at},
-                        super::Error::MissingMember {..} => RunError::MissingMember {required, at},
-                        super::Error::IncompatibleInterface {..} => RunError::IncompatibleInterface {required, at},
-                        _ => invalid(),
-                    }
-                })?;
-            if intrinsic {
-                meter.work(u64::try_from(original.label.len()).map_err(|_| meter.refuse(super::RunBound::Work))?)?;
-                if !crate::vm::Natives::known(&original.label) {
-                    return Err(RunError::MissingIntrinsic {declaration, at});
+            let target = if intrinsic {
+                prepared.intrinsics()
+            } else {
+                self.profile.interface()
+            };
+            let selector = crate::infer::interface::corresponding(
+                target,
+                &catalog.interface,
+                required,
+                super::Limits {
+                    modules: usize::MAX,
+                    members: usize::MAX,
+                    nodes: usize::MAX,
+                    work: u64::MAX,
+                },
+                Rc::clone(&meter),
+            )
+            .map_err(|error| {
+                if let Some(bound) = meter.exhausted() {
+                    return RunError::LimitExceeded { bound, at };
                 }
-                meter.work(u64::try_from(result.natives.len()).map_err(|_| meter.refuse(super::RunBound::Work))?)?;
-                if !result.natives.contains(&declaration) {meter.edges(1)?; result.natives.push(declaration);}
+                match error {
+                    super::Error::MissingMember { .. } if intrinsic => {
+                        RunError::MissingIntrinsic { declaration, at }
+                    }
+                    super::Error::IncompatibleInterface { .. } if intrinsic => {
+                        RunError::IncompatibleIntrinsic { declaration, at }
+                    }
+                    super::Error::MissingMember { .. } => {
+                        RunError::MissingMember { required, at }
+                    }
+                    super::Error::IncompatibleInterface { .. } => {
+                        RunError::IncompatibleInterface { required, at }
+                    }
+                    _ => invalid(),
+                }
+            })?;
+            if intrinsic {
+                meter.work(
+                    u64::try_from(original.label.len())
+                        .map_err(|_| meter.refuse(super::RunBound::Work))?,
+                )?;
+                if !crate::vm::Natives::known(&original.label) {
+                    return Err(RunError::MissingIntrinsic { declaration, at });
+                }
+                meter.work(
+                    u64::try_from(result.natives.len())
+                        .map_err(|_| meter.refuse(super::RunBound::Work))?,
+                )?;
+                if !result.natives.contains(&declaration) {
+                    meter.edges(1)?;
+                    result.natives.push(declaration);
+                }
                 continue;
             }
-            let entry = self.profile.entry(selector, &meter)?.ok_or(RunError::MissingMember {required, at})?;
+            let entry = self
+                .profile
+                .entry(selector, &meter)?
+                .ok_or(RunError::MissingMember { required, at })?;
             if entry.transport() == super::profile::Transport::Scalar {
-                for (position, ty) in call.shape.parameters().iter().chain(core::iter::once(call.shape.result())).enumerate() {
+                for (position, ty) in call
+                    .shape
+                    .parameters()
+                    .iter()
+                    .chain(core::iter::once(call.shape.result()))
+                    .enumerate()
+                {
                     meter.nodes(1)?;
                     meter.work(1)?;
                     let prelude = prepared.prelude();
-                    if matches!(ty, crate::ir::Type::Parameter(_) | crate::ir::Type::Session(_)) {
+                    if matches!(
+                        ty,
+                        crate::ir::Type::Parameter(_)
+                            | crate::ir::Type::Session(_)
+                    ) {
                         meter.nodes(1)?;
                         meter.edges(1)?;
-                        let place = if position == call.shape.parameters().len() {TransportPlace::Result}
-                            else {TransportPlace::Parameter(position)};
-                        result.deferred.push(DeferredTransport {call, place});
+                        let place = if position == call.shape.parameters().len()
+                        {
+                            TransportPlace::Result
+                        } else {
+                            TransportPlace::Parameter(position)
+                        };
+                        result.deferred.push(DeferredTransport { call, place });
                     } else if !matches!(ty, crate::ir::Type::Unit)
                         && !matches!(ty, crate::ir::Type::Meaning {index, arguments}
-                            if arguments.is_empty() && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index))) {
-                        return Err(RunError::UnsupportedTransport {required, at});
+                            if arguments.is_empty() && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
+                    {
+                        return Err(RunError::UnsupportedTransport {
+                            required,
+                            at,
+                        });
                     }
                 }
             }
-            meter.work(u64::try_from(result.hosts.len()).map_err(|_| meter.refuse(super::RunBound::Work))?)?;
-            if let Some((_, prior)) = result.hosts.iter().find(|(original, _)| *original == declaration) {
-                if *prior != selector {return Err(invalid());}
-            } else {meter.edges(1)?; result.hosts.push((declaration, selector));}
+            meter.work(
+                u64::try_from(result.hosts.len())
+                    .map_err(|_| meter.refuse(super::RunBound::Work))?,
+            )?;
+            if let Some((_, prior)) = result
+                .hosts
+                .iter()
+                .find(|(original, _)| *original == declaration)
+            {
+                if *prior != selector {
+                    return Err(invalid());
+                }
+            } else {
+                meter.edges(1)?;
+                result.hosts.push((declaration, selector));
+            }
         }
         Ok(result)
     }
 }
 
-fn same_origin(left: &crate::resolve::Origin, right: &crate::resolve::Origin, meter: &RunMeter)
-    -> Result<bool, RunError> {
+fn same_origin(
+    left: &crate::resolve::Origin,
+    right: &crate::resolve::Origin,
+    meter: &RunMeter,
+) -> Result<bool, RunError> {
     fn bytes(origin: &crate::resolve::Origin) -> usize {
-        match origin {crate::resolve::Origin::Host(name) | crate::resolve::Origin::File(name) => name.len(), _ => 0}
+        match origin {
+            crate::resolve::Origin::Host(name)
+            | crate::resolve::Origin::File(name) => name.len(),
+            _ => 0,
+        }
     }
-    let length = bytes(left).checked_add(bytes(right)).ok_or_else(|| meter.refuse(super::RunBound::Work))?;
-    meter.work(u64::try_from(length).map_err(|_| meter.refuse(super::RunBound::Work))?)?;
+    let length = bytes(left)
+        .checked_add(bytes(right))
+        .ok_or_else(|| meter.refuse(super::RunBound::Work))?;
+    meter.work(
+        u64::try_from(length)
+            .map_err(|_| meter.refuse(super::RunBound::Work))?,
+    )?;
     Ok(left == right)
 }
 
@@ -220,11 +365,18 @@ fn source_selector(
     for (index, candidate) in interface.members().iter().enumerate() {
         meter.work(1)?;
         if candidate.member.declaration == source.member.declaration
-            && same_origin(&candidate.member.origin, &source.member.origin, meter)? {
-            if selected.replace(index).is_some() {return Err(RunError::InvalidContract {at});}
+            && same_origin(
+                &candidate.member.origin,
+                &source.member.origin,
+                meter,
+            )?
+        {
+            if selected.replace(index).is_some() {
+                return Err(RunError::InvalidContract { at });
+            }
         }
     }
-    selected.ok_or(RunError::InvalidContract {at})
+    selected.ok_or(RunError::InvalidContract { at })
 }
 
 /// Original Joining deduplicates only overlapping populated indexed entries.
@@ -238,19 +390,37 @@ fn validate_join_keys(
 ) -> Result<(), RunError> {
     use super::producer::Space;
     for (space, old, new) in [
-        (Space::Definition, kept.definitions.as_slice(), incoming.definitions.as_slice()),
-        (Space::Definition, kept.globals.as_slice(), incoming.globals.as_slice()),
-        (Space::Test, kept.tests.as_slice(), incoming.tests.as_slice()),
+        (
+            Space::Definition,
+            kept.definitions.as_slice(),
+            incoming.definitions.as_slice(),
+        ),
+        (
+            Space::Definition,
+            kept.globals.as_slice(),
+            incoming.globals.as_slice(),
+        ),
+        (
+            Space::Test,
+            kept.tests.as_slice(),
+            incoming.tests.as_slice(),
+        ),
     ] {
         for (index, (old, new)) in old.iter().zip(new).enumerate() {
             meter.work(1)?;
             if let (Some(old), Some(new)) = (old, new) {
                 if *old >= kept.bodies.len() || *new >= incoming.bodies.len() {
-                    return Err(RunError::InvalidReference {at: Locator::default()});
+                    return Err(RunError::InvalidReference {
+                        at: Locator::default(),
+                    });
                 }
                 let original = origin.generations.get(space, index);
-                if original.is_none() || original != target.generations.get(space, index) {
-                    return Err(RunError::StaleContext {at: Locator::default()});
+                if original.is_none()
+                    || original != target.generations.get(space, index)
+                {
+                    return Err(RunError::StaleContext {
+                        at: Locator::default(),
+                    });
                 }
             }
         }
@@ -261,54 +431,130 @@ fn validate_join_keys(
 #[cfg(test)]
 mod authority_tests {
     use super::*;
-    use crate::{admission::{producer::{CheckedReport, CheckedSession}, Limits, ProducerLimits, ProfileLimits, RunLimits}, embed::Outcome, value::Value};
+    use crate::{
+        admission::{
+            producer::{CheckedReport, CheckedSession},
+            Limits, ProducerLimits, ProfileLimits, RunLimits,
+        },
+        embed::Outcome,
+        value::Value,
+    };
 
     fn source() -> CheckedSession {
-        CheckedSession::new(crate::decl::Declarations::new(), crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap()
+        CheckedSession::new(
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap()
     }
     fn checked(source: &mut CheckedSession, text: &str) -> CheckedReport {
-        let Outcome::Done(report) = source.line(text) else {panic!("original source publication");};
+        let Outcome::Done(report) = source.line(text) else {
+            panic!("original source publication");
+        };
         let report = report.unwrap();
-        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         report
     }
-    fn meter() -> Rc<RunMeter> {Rc::new(RunMeter::new(RunLimits::default()))}
+    fn meter() -> Rc<RunMeter> {
+        Rc::new(RunMeter::new(RunLimits::default()))
+    }
 
     #[test]
     fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.prelude = crate::decl::Namespace::parse("prelude", "pub mystery: a -> a\npub log: a -> a").unwrap();
-        let mut producer = CheckedSession::new(declarations, crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap();
+        declarations.prelude = crate::decl::Namespace::parse(
+            "prelude",
+            "pub mystery: a -> a\npub log: a -> a",
+        )
+        .unwrap();
+        let mut producer = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let report = checked(&mut producer, "log ()");
         let code = report.executable().unwrap();
-        let profile = Rc::new(Profile::new((*code.0.catalog.interface).clone(),
-            Vec::<super::super::profile::Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
+        let profile = Rc::new(
+            Profile::new(
+                (*code.0.catalog.interface).clone(),
+                Vec::<super::super::profile::Entry<'_, (), ()>>::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
         let owner = CheckedMachine::new(profile, None);
         let setup = meter();
         let prepared = owner.prepare_code(code, Rc::clone(&setup)).unwrap();
         let program = prepared.program();
-        let declaration = program.tables.borrow().declarations.iter().position(|declaration| declaration.label == "log").unwrap();
+        let declaration = program
+            .tables
+            .borrow()
+            .declarations
+            .iter()
+            .position(|declaration| declaration.label == "log")
+            .unwrap();
         let ordinal = program.tables.borrow().declarations[declaration].index;
         assert_eq!(ordinal, 1);
         let selector = code.0.catalog.prelude_selectors[ordinal].unwrap();
-        assert_eq!(code.0.catalog.interface.members()[selector].member.name, "log");
-        assert_ne!(crate::check::lower::declaration_names(&crate::decl::Declarations::new().prelude.module)
-            .nth(ordinal).unwrap().segments.last().unwrap().as_str(), "log");
-        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &code.0.catalog, Rc::clone(&setup)).unwrap();
-        let roots = super::super::graph::InputRoots {callables: Vec::new()};
-        let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
-        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&setup)).unwrap();
+        assert_eq!(
+            code.0.catalog.interface.members()[selector].member.name,
+            "log"
+        );
+        assert_ne!(
+            crate::check::lower::declaration_names(
+                &crate::decl::Declarations::new().prelude.module
+            )
+            .nth(ordinal)
+            .unwrap()
+            .segments
+            .last()
+            .unwrap()
+            .as_str(),
+            "log"
+        );
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        let roots = super::super::graph::InputRoots {
+            callables: Vec::new(),
+        };
+        let trace = roots
+            .calls_prepared(
+                &prepared,
+                &references,
+                &owner.machine,
+                Rc::clone(&setup),
+            )
+            .unwrap();
+        let bindings = owner
+            .prove_calls(&prepared, &trace, Rc::clone(&setup))
+            .unwrap();
         assert!(bindings.hosts.is_empty());
         assert_eq!(bindings.natives, [declaration]);
-        let Bindings {natives, deferred, ..} = bindings;
+        let Bindings {
+            natives, deferred, ..
+        } = bindings;
         assert!(deferred.is_empty());
         drop(deferred);
         drop(trace);
-        assert!(prepared.finish(&natives, meter()).is_ok(), "unused mystery is not selected for native construction");
+        assert!(
+            prepared.finish(&natives, meter()).is_ok(),
+            "unused mystery is not selected for native construction"
+        );
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
     }
@@ -316,75 +562,209 @@ mod authority_tests {
     #[test]
     fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
         use super::super::profile::{Entry, Transport};
-        fn profile(declaration: &str, installed: bool, transport: Transport) -> Rc<Profile<'static, usize, usize>> {
+        fn profile(
+            declaration: &str,
+            installed: bool,
+            transport: Transport,
+        ) -> Rc<Profile<'static, usize, usize>> {
             let mut declarations = crate::decl::Declarations::new();
             declarations.module("host", declaration).unwrap();
-            let interface = super::super::Interface::check(&declarations, &[], Limits::default()).unwrap();
-            let selector = interface.members().iter().position(|source| source.member.name == "echo");
+            let interface = super::super::Interface::check(
+                &declarations,
+                &[],
+                Limits::default(),
+            )
+            .unwrap();
+            let selector = interface
+                .members()
+                .iter()
+                .position(|source| source.member.name == "echo");
             let mut entries = Vec::new();
             if installed {
-                entries.push(Entry::new(selector.unwrap(), transport, |count: &mut usize, _| {*count += 1; *count}));
+                entries.push(Entry::new(
+                    selector.unwrap(),
+                    transport,
+                    |count: &mut usize, _| {
+                        *count += 1;
+                        *count
+                    },
+                ));
             }
-            Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+            Rc::new(
+                Profile::new(interface, entries, ProfileLimits::default())
+                    .unwrap(),
+            )
         }
-        let available = profile("pub echo: a -> a\npub unused: () -> Integer", true, Transport::Scalar);
-        let empty = profile("pub echo: a -> a\npub unused: () -> Integer", false, Transport::Value);
-        let incompatible = profile("pub echo: Integer -> Integer", true, Transport::Value);
+        let available = profile(
+            "pub echo: a -> a\npub unused: () -> Integer",
+            true,
+            Transport::Scalar,
+        );
+        let empty = profile(
+            "pub echo: a -> a\npub unused: () -> Integer",
+            false,
+            Transport::Value,
+        );
+        let incompatible =
+            profile("pub echo: Integer -> Integer", true, Transport::Value);
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub unused: () -> Integer\npub echo: a -> a").unwrap();
-        let mut producer = CheckedSession::new(declarations, crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap();
-        let report = checked(&mut producer, "use host\n((host.echo 7), (host.echo \"text\"))");
+        declarations
+            .module("host", "pub unused: () -> Integer\npub echo: a -> a")
+            .unwrap();
+        let mut producer = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let report = checked(
+            &mut producer,
+            "use host\n((host.echo 7), (host.echo \"text\"))",
+        );
         let mut owner = CheckedMachine::new(Rc::clone(&available), None);
         let setup = meter();
-        let prepared = owner.prepare_code(report.executable().unwrap(), Rc::clone(&setup)).unwrap();
+        let prepared = owner
+            .prepare_code(report.executable().unwrap(), Rc::clone(&setup))
+            .unwrap();
         let program = prepared.program();
-        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &report.executable().unwrap().0.catalog, Rc::clone(&setup)).unwrap();
-        let roots = super::super::graph::InputRoots {callables: Vec::new()};
-        let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &report.executable().unwrap().0.catalog,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        let roots = super::super::graph::InputRoots {
+            callables: Vec::new(),
+        };
+        let trace = roots
+            .calls_prepared(
+                &prepared,
+                &references,
+                &owner.machine,
+                Rc::clone(&setup),
+            )
+            .unwrap();
         let proof = meter();
-        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        let bindings = owner
+            .prove_calls(&prepared, &trace, Rc::clone(&proof))
+            .unwrap();
         assert_eq!(bindings.hosts.len(), 1);
         assert!(bindings.natives.is_empty());
         let (declaration, selector) = bindings.hosts[0];
-        assert_eq!(available.interface().members()[selector].member.name, "echo");
-        let original = source_selector(&report.executable().unwrap().0.catalog.interface,
-            &available.interface().members()[selector], &setup, Locator::default());
+        assert_eq!(
+            available.interface().members()[selector].member.name,
+            "echo"
+        );
+        let original = source_selector(
+            &report.executable().unwrap().0.catalog.interface,
+            &available.interface().members()[selector],
+            &setup,
+            Locator::default(),
+        );
         assert!(original.is_err(), "source sites are local; cross-profile identity uses original corresponding");
-        assert_eq!(program.tables.borrow().declarations[declaration].label, "echo");
+        assert_eq!(
+            program.tables.borrow().declarations[declaration].label,
+            "echo"
+        );
         let used = proof.charges();
-        for limits in [RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work},
-            RunLimits {nodes: 0, ..RunLimits::default()}, RunLimits {edges: 0, ..RunLimits::default()},
-            RunLimits {members: 0, ..RunLimits::default()}, RunLimits {work: 0, ..RunLimits::default()},
-            RunLimits {nodes: used.nodes - 1, ..RunLimits::default()},
-            RunLimits {edges: used.edges - 1, ..RunLimits::default()},
-            RunLimits {members: used.members - 1, ..RunLimits::default()},
-            RunLimits {work: used.work - 1, ..RunLimits::default()}] {
-            let exact = limits.nodes == used.nodes && limits.edges == used.edges && limits.members == used.members && limits.work == used.work;
-            let result = owner.prove_calls(&prepared, &trace, Rc::new(RunMeter::new(limits)));
-            if exact {assert!(result.is_ok());} else {assert!(matches!(result, Err(RunError::LimitExceeded {..})));}
+        for limits in [
+            RunLimits {
+                nodes: used.nodes,
+                edges: used.edges,
+                members: used.members,
+                work: used.work,
+            },
+            RunLimits {
+                nodes: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                members: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: 0,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                nodes: used.nodes - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                edges: used.edges - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                members: used.members - 1,
+                ..RunLimits::default()
+            },
+            RunLimits {
+                work: used.work - 1,
+                ..RunLimits::default()
+            },
+        ] {
+            let exact = limits.nodes == used.nodes
+                && limits.edges == used.edges
+                && limits.members == used.members
+                && limits.work == used.work;
+            let result = owner.prove_calls(
+                &prepared,
+                &trace,
+                Rc::new(RunMeter::new(limits)),
+            );
+            if exact {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(RunError::LimitExceeded { .. })));
+            }
         }
         drop(trace);
         owner.profile = empty;
-        let trace = roots.calls_prepared(&prepared, &references, &owner.machine, meter()).unwrap();
-        assert!(matches!(owner.prove_calls(&prepared, &trace, meter()), Err(RunError::MissingMember {..})));
+        let trace = roots
+            .calls_prepared(&prepared, &references, &owner.machine, meter())
+            .unwrap();
+        assert!(matches!(
+            owner.prove_calls(&prepared, &trace, meter()),
+            Err(RunError::MissingMember { .. })
+        ));
         drop(trace);
         owner.profile = incompatible;
-        let trace = roots.calls_prepared(&prepared, &references, &owner.machine, meter()).unwrap();
-        assert!(matches!(owner.prove_calls(&prepared, &trace, meter()), Err(RunError::IncompatibleInterface {..})));
+        let trace = roots
+            .calls_prepared(&prepared, &references, &owner.machine, meter())
+            .unwrap();
+        assert!(matches!(
+            owner.prove_calls(&prepared, &trace, meter()),
+            Err(RunError::IncompatibleInterface { .. })
+        ));
         drop(trace);
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
         let array = checked(&mut producer, "host.echo [7, 8]");
         owner.profile = available;
-        let prepared = owner.prepare_code(array.executable().unwrap(), meter()).unwrap();
+        let prepared = owner
+            .prepare_code(array.executable().unwrap(), meter())
+            .unwrap();
         let program = prepared.program();
-        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
-            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &array.executable().unwrap().0.catalog, meter()).unwrap();
-        let trace = roots.calls_prepared(&prepared, &references, &owner.machine, meter()).unwrap();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &array.executable().unwrap().0.catalog,
+            meter(),
+        )
+        .unwrap();
+        let trace = roots
+            .calls_prepared(&prepared, &references, &owner.machine, meter())
+            .unwrap();
         assert!(matches!(owner.prove_calls(&prepared, &trace, meter()), Err(RunError::UnsupportedTransport {..})),
             "generic source compatibility does not erase the actual array transport");
         assert!(owner.machine.program().is_none());
@@ -424,10 +804,24 @@ mod authority_tests {
                 assert_eq!(bindings.hosts.len(), 1);
                 assert_eq!(bindings.deferred.len(), expected);
                 if expected == 2 {
+                    assert!(bindings.deferred.iter().all(|obligation|
+                        trace.contexts[obligation.call.context].entered_by.is_none()),
+                        "retaining a generic callable does not enter its Host call");
                     assert_eq!(bindings.deferred[0].place, TransportPlace::Parameter(0));
                     assert_eq!(bindings.deferred[1].place, TransportPlace::Result);
                     assert!(core::ptr::eq(bindings.deferred[0].call, bindings.deferred[1].call));
                     assert!(trace.calls.iter().any(|call| core::ptr::eq(call, bindings.deferred[0].call)));
+                } else {
+                    let mut invoked = 0;
+                    for call in &trace.calls {
+                        if matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                            crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(_), ..}) {
+                            assert!(trace.contexts[call.context].entered_by.is_some(),
+                                "the actual relay invocation activates its concrete Host obligation");
+                            invoked += 1;
+                        }
+                    }
+                    assert_ne!(invoked, 0);
                 }
             }
             assert!(owner.machine.program().is_none());
@@ -446,43 +840,109 @@ mod authority_tests {
     #[test]
     fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
         let mut producer = source();
-        let first = checked(&mut producer, "f: Integer -> Integer = value => value\n(f, ())");
+        let first = checked(
+            &mut producer,
+            "f: Integer -> Integer = value => value\n(f, ())",
+        );
         let code = first.executable().unwrap();
-        let profile = Rc::new(Profile::new((*code.0.catalog.interface).clone(),
-            Vec::<super::super::profile::Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
+        let profile = Rc::new(
+            Profile::new(
+                (*code.0.catalog.interface).clone(),
+                Vec::<super::super::profile::Entry<'_, (), ()>>::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
         let mut machine = CheckedMachine::new(profile, None);
         let prepared = machine.prepare_code(code, meter()).unwrap();
-        let f = prepared.program().tables.borrow().definitions.iter()
-            .position(|definition| definition.label == "f").unwrap();
+        let f = prepared
+            .program()
+            .tables
+            .borrow()
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "f")
+            .unwrap();
         let old_body = prepared.program().definitions[f].unwrap();
         let ready = prepared.finish(&[], meter()).unwrap();
         let (program, bodies, code) = ready.install(&mut machine.machine);
-        machine.installed = Some(Installed {catalog: Rc::clone(&code.0.catalog), bodies, code});
-        assert!(matches!(crate::vm::admission::run_installed(&mut machine.machine), Outcome::Done(Ok(Value::Tuple(_)))));
-        let second = checked(&mut producer, "g: Integer -> Integer = value => value\n(f, g, ())");
-        let prepared = machine.prepare_code(second.executable().unwrap(), meter()).unwrap();
+        machine.installed = Some(Installed {
+            catalog: Rc::clone(&code.0.catalog),
+            bodies,
+            code,
+        });
+        assert!(matches!(
+            crate::vm::admission::run_installed(&mut machine.machine),
+            Outcome::Done(Ok(Value::Tuple(_)))
+        ));
+        let second = checked(
+            &mut producer,
+            "g: Integer -> Integer = value => value\n(f, g, ())",
+        );
+        let prepared = machine
+            .prepare_code(second.executable().unwrap(), meter())
+            .unwrap();
         assert_eq!(prepared.program().definitions[f], Some(old_body));
-        assert!(Rc::ptr_eq(&prepared.owners()[old_body], &machine.installed.as_ref().unwrap().bodies[old_body]));
-        let g = prepared.program().tables.borrow().definitions.iter()
-            .position(|definition| definition.label == "g").unwrap();
+        assert!(Rc::ptr_eq(
+            &prepared.owners()[old_body],
+            &machine.installed.as_ref().unwrap().bodies[old_body]
+        ));
+        let g = prepared
+            .program()
+            .tables
+            .borrow()
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "g")
+            .unwrap();
         let ready = prepared.finish(&[], meter()).unwrap();
         let (_new_program, bodies, code) = ready.install(&mut machine.machine);
-        machine.installed = Some(Installed {catalog: Rc::clone(&code.0.catalog), bodies, code});
-        assert!(matches!(crate::vm::admission::run_installed(&mut machine.machine), Outcome::Done(Ok(Value::Tuple(_)))));
+        machine.installed = Some(Installed {
+            catalog: Rc::clone(&code.0.catalog),
+            bodies,
+            code,
+        });
+        assert!(matches!(
+            crate::vm::admission::run_installed(&mut machine.machine),
+            Outcome::Done(Ok(Value::Tuple(_)))
+        ));
         let accepted = second.accepted().unwrap().clone();
         let withdrawal = producer.withdraw(&accepted).unwrap().unwrap();
-        let replaced = checked(&mut producer, "g: Integer -> Integer = value => 7\n(f, g, ())");
-        assert_ne!(withdrawal.catalog.generations.get(super::super::producer::Space::Definition, g),
-            machine.installed.as_ref().unwrap().catalog.generations.get(super::super::producer::Space::Definition, g));
-        let before = machine.machine.program().unwrap() as *const crate::mir::Program;
+        let replaced = checked(
+            &mut producer,
+            "g: Integer -> Integer = value => 7\n(f, g, ())",
+        );
+        assert_ne!(
+            withdrawal
+                .catalog
+                .generations
+                .get(super::super::producer::Space::Definition, g),
+            machine
+                .installed
+                .as_ref()
+                .unwrap()
+                .catalog
+                .generations
+                .get(super::super::producer::Space::Definition, g)
+        );
+        let before =
+            machine.machine.program().unwrap() as *const crate::mir::Program;
         let fuel = machine.machine.charged();
-        assert!(matches!(machine.prepare_code(replaced.executable().unwrap(), meter()), Err(RunError::StaleContext {..})),
-            "source withdrawal alone cannot authorize live indexed body reuse");
+        assert!(
+            matches!(
+                machine.prepare_code(replaced.executable().unwrap(), meter()),
+                Err(RunError::StaleContext { .. })
+            ),
+            "source withdrawal alone cannot authorize live indexed body reuse"
+        );
         assert_eq!(machine.machine.program().unwrap() as *const _, before);
         assert_eq!(machine.machine.charged(), fuel);
         let mut other = source();
-        let foreign = checked(&mut other, "f: Integer -> Integer = value => 7\n(f, ())");
-        let prepared = machine.prepare_code(foreign.executable().unwrap(), meter()).unwrap();
+        let foreign =
+            checked(&mut other, "f: Integer -> Integer = value => 7\n(f, ())");
+        let prepared = machine
+            .prepare_code(foreign.executable().unwrap(), meter())
+            .unwrap();
         assert!(prepared.owners().iter().all(|owner| Rc::ptr_eq(owner, &foreign.executable().unwrap().0.catalog)),
             "foreign producer preparation is fresh rather than an index correspondence");
         assert_eq!(machine.machine.program().unwrap() as *const _, before);
