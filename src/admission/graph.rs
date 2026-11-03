@@ -9476,7 +9476,7 @@ mod tests {
                 let ir::Type::Parameter(parameter) = program.bodies[body].locals[1].ty
                 else {panic!("consumed generic formal");};
                 let slot = program.bodies[body].hidden.iter().position(|hidden| *hidden == parameter).unwrap();
-                match &view.meanings[slot] {
+                match &view.meanings.0[slot] {
                     ir::Type::Meaning {index, arguments} if arguments.is_empty() && *index == prelude.integer.unwrap() => projected[0] = true,
                     ir::Type::Meaning {index, arguments} if arguments.is_empty() && *index == prelude.string.unwrap() => projected[1] = true,
                     other => panic!("lost consumed witness: {other:?}"),
