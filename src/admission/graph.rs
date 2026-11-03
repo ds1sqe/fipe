@@ -1400,4 +1400,23 @@ mod tests {
         assert_eq!(machine.charged(),fuel);
     }
 
+    #[test]
+    fn original_alias_images_and_independent_creators_keep_formal_scope_evidence() {
+        extern crate std;
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
+        let (machine,values,shapes)=stored_callback_fixture("origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")",declarations);
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let definition=tables.definitions.iter().position(|definition|definition.label=="origin").unwrap();let own=&tables.definitions[definition].parameters;
+        let (Value::Function(alias),Value::Function(vector),Value::Function(first),Value::Function(second))=(&values[0],&values[1],&values[2],&values[3]) else {panic!("actual stored source callbacks")};
+        let hidden=&program.bodies[alias.body].hidden;let position=hidden.iter().position(|id|own.contains(id)).expect("original hidden own formal");let formal=hidden[position];
+        let ir::Type::Parameter(image)=alias.meanings[position] else {panic!("original generic alias image: {:?}",alias.meanings)};
+        assert_ne!(formal,image,"the genuine alias renames original Q to effective Y");
+        assert_eq!(alias.body,vector.body);assert!(matches!(&vector.meanings[position],ir::Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[ir::Type::Parameter(_)])),"a structured original image survives unchanged");
+        assert_eq!(first.body,second.body);assert!(!Rc::ptr_eq(first,second));
+        assert!(first.captures.iter().any(|value|matches!(value,Value::Int(7))));assert!(second.captures.iter().any(|value|matches!(value,Value::Text(text) if text.as_str()=="s")));
+        for (label,closure) in [("alias",alias),("vector",vector),("first",first),("second",second)] {
+            let shape=shapes[closure.body].as_ref().unwrap();
+            std::println!("{label}:body={} owner={:?} hidden={:?} suffix={:?} creator={} images={:?}",closure.body,shape.owner,program.bodies[closure.body].hidden,shape.parameters,shape.creator,closure.meanings);
+        }
+    }
+
 }
