@@ -1566,28 +1566,18 @@ impl<'a> Prototype<'a> {
     fn source_schema(&mut self,root:&Type,scope:usize,tables:&ir::Tables)->Result<crate::types::SourceTypes,crate::admission::RunError> {
         self.convert(root,PrototypeNamespace::Image(scope),false,tables)
     }
-    fn freeze_sources(&mut self,schemas:&[(&'a crate::value::Value,usize,crate::types::SourceTypes)])->Result<bool,crate::admission::RunError> {
+    fn freeze_sources(&mut self,schemas:&[(&'a crate::value::Value,usize,crate::types::SourceTypes)],prefix:&[usize])->Result<ProofStep,crate::admission::RunError> {
         use crate::types::{Type as S,Var};
-        self.charge(2,0,1)?;let mut classes:alloc::vec::Vec<(usize,Var,Var,bool)>=alloc::vec::Vec::new();let mut pending=alloc::vec::Vec::new();
+        self.charge(2,0,1)?;let mut sources:alloc::vec::Vec<(usize,Var,bool)>=alloc::vec::Vec::new();let mut pending=alloc::vec::Vec::new();
         for (_,_,source) in schemas {
             self.meter.edges(1)?;pending.push(&source.0[0]);
             while let Some(part)=pending.pop() {
                 self.meter.work(1)?;
                 match part {
                     S::Var(var)=>{
+                        let mut known=false;for &(_,prior,_) in &sources {self.meter.work(1)?;if prior==*var {known=true;break;}}if known {continue;}
                         let mut origin=None;for &(scope,formal,_,number,prior) in &self.variables {self.meter.work(1)?;if prior==*var&&!formal {origin=Some((scope,number));break;}}
-                        let (origin,number)=origin.ok_or_else(||self.invalid())?;
-                        let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-                        let applied=self.subst.apply_using(part,&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
-                        let S::Var(representative)=&applied.0[0] else {return Ok(false)};
-                        let mut known=false;
-                        for &(prior,source,class,kind) in &classes {
-                            self.meter.work(1)?;
-                            if class==*representative&&kind!=number {return Ok(false);}
-                            if prior==origin&&source!=*var&&class==*representative {return Ok(false);}
-                            if source==*var {known=true;}
-                        }
-                        if !known {self.meter.edges(1)?;classes.push((origin,*var,*representative,number));}
+                        let (origin,number)=origin.ok_or_else(||self.invalid())?;self.meter.edges(1)?;sources.push((origin,*var,number));
                     },
                     S::Array {element,length}|S::Function {parameter:element,result:length}=>{self.charge(0,2,2)?;pending.push(length);pending.push(element);},
                     S::Tuple(parts)|S::Either(parts)|S::Sum(parts)|S::Named {arguments:parts,..}=>{self.charge(0,parts.len(),u64::try_from(parts.len()).map_err(|_|self.limit())?)?;pending.extend(parts.iter().rev());},
@@ -1596,12 +1586,40 @@ impl<'a> Prototype<'a> {
                 }
             }
         }
-        for (index,&(_,_,representative,_)) in classes.iter().enumerate() {
-            let mut known=false;for &(_,_,prior,_) in &classes[..index] {self.meter.work(1)?;if prior==representative {known=true;break;}}
-            if known {continue;}
-            self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",representative.0));if !self.equation(&S::Var(representative),&rigid)? {return Ok(false);}
+        self.meter.nodes(1)?;let mut classes:alloc::vec::Vec<(usize,Var,Var)>=alloc::vec::Vec::new();
+        for &(origin,var,number) in &sources {
+            self.meter.work(1)?;if number {continue;}
+            let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
+            let applied=self.subst.apply_using(&S::Var(var),&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
+            let S::Var(representative)=&applied.0[0] else {return Ok(ProofStep::Contradiction)};
+            for &(prior,_,class) in &classes {self.meter.work(1)?;if prior==origin&&class==*representative {return Ok(ProofStep::Contradiction);}}
+            self.meter.edges(1)?;classes.push((origin,var,*representative));
         }
-        Ok(true)
+        for (index,&(_,source,representative)) in classes.iter().enumerate() {
+            let mut known=false;for &(_,_,prior) in &classes[..index] {self.meter.work(1)?;if prior==representative {known=true;break;}}if known {continue;}
+            self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",source.0));if !self.equation(&S::Var(representative),&rigid)? {return Ok(ProofStep::Contradiction);}
+        }
+        // Original numeric variables can already denote sums. Assign their
+        // identities, leaving the original equations to prove those sums.
+        self.meter.nodes(2)?;let mut groups:alloc::vec::Vec<Var>=alloc::vec::Vec::new();let mut assigned=alloc::vec::Vec::new();let mut cursor=0;
+        for &(origin,var,number) in &sources {
+            self.meter.work(1)?;if !number {continue;}
+            self.meter.nodes(1)?;let mut options=alloc::vec::Vec::new();
+            for group in 0..groups.len() {
+                self.meter.work(1)?;let mut occupied=false;
+                for &(prior,prior_group) in &assigned {self.meter.work(1)?;if prior==origin&&prior_group==group {occupied=true;break;}}
+                if !occupied {self.meter.edges(1)?;options.push(group);}
+            }
+            let choice=if options.is_empty() {0}else {
+                let count=options.len().checked_add(1).ok_or_else(||self.limit())?;
+                let Some(&choice)=prefix.get(cursor) else {return Ok(ProofStep::Choice(count))};cursor+=1;
+                if choice>=count {return Ok(ProofStep::Contradiction);}choice
+            };
+            let group=if choice==0 {self.meter.edges(1)?;let group=groups.len();groups.push(var);group}else{options[choice-1]};
+            self.meter.edges(1)?;assigned.push((origin,group));
+            self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",groups[group].0));if !self.equation(&S::Var(var),&rigid)? {return Ok(ProofStep::Contradiction);}
+        }
+        Ok(ProofStep::Compatible)
     }
     fn equation(&mut self,left:&crate::types::Type,right:&crate::types::Type)->Result<bool,crate::admission::RunError> {
         let meter=Rc::clone(&self.meter);
@@ -1887,7 +1905,7 @@ impl<'a> Prototype<'a> {
                 let mut known=false;for (prior,ty) in &facts {self.meter.work(1)?;if core::ptr::eq(*prior,value)&&types_equal(&ty.0[0],&expected.0[0],&self.meter)? {known=true;break;}}
                 if !known {self.meter.edges(1)?;facts.push((value,expected));}
             }
-            if processed==facts.len() {if !self.freeze_sources(&schemas)? {return Ok(ProofStep::Contradiction);}return self.consistent_values_step(facts,&tables,prelude,&schemas,position);}
+            if processed==facts.len() {match self.freeze_sources(&schemas,&prefix[chosen.len()..])? {ProofStep::Compatible=>return self.consistent_values_step(facts,&tables,prelude,&schemas,position),step=>return Ok(step)}}
             while processed<facts.len() {
                 self.meter.work(1)?;
                 let value=facts[processed].0;let expected=&facts[processed].1;
@@ -2779,10 +2797,47 @@ mod proof_replay_tests {
         let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let array=||Type::Array {element:alloc::boxed::Box::new(Type::Unit),length:alloc::boxed::Box::new(Type::Sum(vec![Type::Parameter(7),Type::Parameter(7)]))};
         let original=Type::Function {parameter:alloc::boxed::Box::new(array()),result:alloc::boxed::Box::new(array())};
-        let left=proof.source_schema(&original,1,&tables).unwrap();let right=proof.source_schema(&original,2,&tables).unwrap();
-        assert!(proof.equation(&left.0[0],&right.0[0]).unwrap());
-        let schemas=vec![(&value,1,left),(&value,2,right)];assert!(proof.freeze_sources(&schemas).unwrap());
-        assert!(matches!(proof.consistent_values_step(Vec::new(),&tables,&prelude,&schemas,0).unwrap(),ProofStep::Compatible),"alpha-equivalent numeric sources admit one shared requirement");
+        assert!(proof.search(|proof,prefix,position,_| {
+            let left=proof.source_schema(&original,1,&tables)?;let right=proof.source_schema(&original,2,&tables)?;
+            assert!(proof.equation(&left.0[0],&right.0[0])?);
+            let schemas=vec![(&value,1,left),(&value,2,right)];
+            match proof.freeze_sources(&schemas,prefix)? {ProofStep::Compatible=>proof.consistent_values_step(Vec::new(),&tables,&prelude,&schemas,position),step=>Ok(step)}
+        }).unwrap(),"alpha-equivalent numeric sources admit one shared requirement");
+    }
+    #[test]
+    fn numeric_source_alignment_handles_sums_roles_and_quota_replay() {
+        use alloc::boxed::Box;
+        fn run(case:usize,reverse:bool,limits:RunLimits)->(Result<bool,RunError>,crate::admission::Charges,Option<RunBound>) {
+            let tables=ir::Tables::default();let prelude=crate::value::Prelude::new(&tables);let value=Value::Unit;let meter=Rc::new(RunMeter::new(limits));
+            let result=(|| {
+                let mut proof=Prototype::new(Rc::clone(&meter))?;
+                let result=proof.search(|proof,prefix,position,_| {
+                    let array=|length|Type::Array {element:Box::new(Type::Unit),length:Box::new(length)};
+                    let sum=|id,other,constant|Type::Sum(vec![Type::Parameter(id),Type::Parameter(other),Type::Parameter(id),Type::Number(constant.into())]);
+                    let (left_type,right_type)=if case<3 {(array(sum(7,8,3u64)),array(if reverse {Type::Sum(vec![Type::Parameter(8),Type::Parameter(7),Type::Number((if case==2 {4u64}else{3}).into()),Type::Parameter(7)])}else{sum(7,8,if case==2 {4}else{3})}))}else{(array(Type::Parameter(7)),array(Type::Parameter(8)))};
+                    let left=proof.source_schema(&left_type,1,&tables)?;let right=proof.source_schema(&right_type,if case==1||case==5 {1}else{2},&tables)?;
+                    let n=proof.variable(1,false,7,true)?;let m=proof.variable(if case==1||case==5 {1}else{2},false,if case<3 {7}else{8},true)?;
+                    if case<3 {assert!(proof.equation(&left.0[0],&right.0[0])?);}
+                    else if case==3||case==4 {
+                        let extra=proof.variable(9,false,99,true)?;assert!(proof.equation(&S::Var(n),&S::Sum(vec![S::Var(m),S::Var(extra)]))?);
+                        if case==4 {assert!(proof.equation(&S::Var(extra),&S::Number(1.into()))?);}
+                    }else if case==6 {assert!(proof.equation(&S::Var(n),&S::Rigid("session0".into()))?);}
+                    else {assert!(proof.equation(&S::Var(n),&S::Var(m))?);}
+                    let mut schemas=if reverse {vec![(&value,2,right),(&value,1,left)]}else{vec![(&value,1,left),(&value,2,right)]};
+                    if case==7 {let other=proof.source_schema(&Type::Parameter(77),3,&tables)?;assert!(proof.equation(&S::Var(n),&other.0[0])?);schemas.push((&value,3,other));}
+                    match proof.freeze_sources(&schemas,prefix)? {ProofStep::Compatible=>proof.consistent_values_step(Vec::new(),&tables,&prelude,&schemas,position),step=>Ok(step)}
+                });
+                assert!(proof.variables.is_empty());assert_eq!(proof.subst,crate::types::Subst::default());result
+            })();(result,meter.charges(),meter.exhausted())
+        }
+        for case in 0..8 {for reverse in [false,true] {
+            let (result,used,exhausted)=run(case,reverse,RunLimits::default());assert_eq!(result,Ok(matches!(case,0|1|3)),"case {case}, reverse {reverse}");assert_eq!(exhausted,None);
+            if case!=3 {continue;}
+            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {let amount=match bound {RunBound::Nodes=>used.nodes as u64,RunBound::Edges=>used.edges as u64,RunBound::Work=>used.work,_=>unreachable!()};for quota in [0,amount-1,amount] {
+                let mut limits=RunLimits::default();match bound {RunBound::Nodes=>limits.nodes=quota as usize,RunBound::Edges=>limits.edges=quota as usize,RunBound::Work=>limits.work=quota,_=>unreachable!()}
+                let (result,_,exhausted)=run(case,reverse,limits);if quota==amount {assert_eq!(result,Ok(true));assert_eq!(exhausted,None);}else{assert!(matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));assert_eq!(exhausted,Some(bound));}
+            }}
+        }}
     }
     #[test]
     fn source_alignment_preserves_scopes_injectivity_and_abstract_structure() {
@@ -2794,7 +2849,7 @@ mod proof_replay_tests {
             if case==2 {assert!(proof.equation(&first.0[0],&S::Unit).unwrap());}
             if case==3 {assert!(proof.equation(&first.0[0],&S::Tuple(vec![S::Unit])).unwrap());}
             let second=proof.source_schema(&Type::Parameter(8),1,&tables).unwrap();if case==4 {assert!(proof.equation(&first.0[0],&second.0[0]).unwrap());}
-            let schemas=vec![(&value,1,first),(&value,2,shared),(&value,3,other),(&value,1,second)];assert_eq!(proof.freeze_sources(&schemas).unwrap(),case<2);
+            let schemas=vec![(&value,1,first),(&value,2,shared),(&value,3,other),(&value,1,second)];assert_eq!(proof.freeze_sources(&schemas,&[]).unwrap()==ProofStep::Compatible,case<2);
             assert!(matches!(proof.convert(&Type::Parameter(7),PrototypeNamespace::Image(2),true,&tables),Err(RunError::InvalidInputReference {..})));assert_eq!(proof.meter.exhausted(),None);
         }
     }
@@ -2805,7 +2860,7 @@ mod proof_replay_tests {
             if prefix.is_empty() {return Ok(ProofStep::Choice(2));}
             let source=proof.source_schema(&Type::Parameter(7),0,&tables)?;
             if prefix==[0] {assert!(proof.equation(&source.0[0],&S::Unit)?);}
-            if proof.freeze_sources(&[(&value,0,source)])? {saw_success=true;Ok(ProofStep::Compatible)}else{saw_conflict=true;Ok(ProofStep::Contradiction)}
+            if proof.freeze_sources(&[(&value,0,source)],&[])?==ProofStep::Compatible {saw_success=true;Ok(ProofStep::Compatible)}else{saw_conflict=true;Ok(ProofStep::Contradiction)}
         }).unwrap());assert!(saw_conflict&&saw_success);assert!(proof.variables.is_empty());assert_eq!(proof.meter.exhausted(),None);
     }
     #[test]
