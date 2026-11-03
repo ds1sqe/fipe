@@ -538,8 +538,6 @@ impl<'a> Trace<'a> {
         Ok(self.contexts.len()-1)
     }
 
-    /// A single source worklist keeps complete callee sets before forwarding
-    /// neutral admission arguments. Unsupported transformations remain incomplete.
     fn return_sources(&mut self,program:&'a crate::mir::Program,references:&[(usize,usize)],context:usize,meter:&Rc<RunMeter>)->Result<(Vec<ValueSource<'a>>,bool),RunError> {
         let body=self.contexts.get(context).ok_or(RunError::InvalidReference {at:Locator::default()})?.body;
         let mut values=Vec::new();let mut complete=true;let mut found=false;
@@ -553,6 +551,8 @@ impl<'a> Trace<'a> {
         }
         Ok((values,complete&&found))
     }
+    /// A single source worklist keeps complete callee sets before forwarding
+    /// neutral admission arguments. Unsupported transformations remain incomplete.
     fn sources(&mut self,program:&'a crate::mir::Program,references:&[(usize,usize)],query:OperandUse,meter:&Rc<RunMeter>)->Result<(Vec<ValueSource<'a>>,bool),RunError> {
         use crate::mir::{Operand,Rvalue,Statement,Terminator};
         let invalid=||RunError::InvalidReference {at:Locator::default()};
@@ -1515,15 +1515,20 @@ mod tests {
     }
 
     #[test]
-    fn excess_application_exposes_only_the_final_body_result() {
-        let source="k: U8 -> U8 -> U8 = x => (y => y)\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 k 1 n\n";
+    fn excess_application_exposes_only_the_final_body_result() {excess_application_result(false);}
+
+    #[test]
+    fn filled_outer_and_returned_callables_keep_distinct_remainder_and_guard_offsets() {excess_application_result(true);}
+
+    fn excess_application_result(filled:bool) {
+        let source=if filled {"identity_tail: a -> b -> b = a b => b\npartial_of = fn x => fn x\nk: Integer -> () -> U8 -> U8 = seed _ => partial_of identity_tail seed\nouter = partial_of k 7\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 outer () n\n"}else{"k: U8 -> U8 -> U8 = x => (y => y)\napply2 = g a b => g a b\nwrapper: U8 -> U8 = n => apply2 k 1 n\n"};
         let declarations=crate::decl::Declarations::new();
         let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(wrapper, 7, \"s\")"),declarations.clone());
         let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper 7"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);assert!(matches!(control.run(&executed),Outcome::Done(Ok(Value::Int(7)))));
-        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();let definition=|name|tables.definitions.iter().position(|definition|definition.label==name).and_then(|index|program.definitions[index]).unwrap();let apply=definition("apply2");let first=definition("k");assert_eq!(program.bodies[first].arity,1);
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let integer=prelude.integer.unwrap();let definition=|name|tables.definitions.iter().position(|definition|definition.label==name).and_then(|index|program.definitions[index]).unwrap();let apply=definition("apply2");let first=definition("k");assert_eq!(program.bodies[first].arity,if filled {2}else{1});
         let block=program.bodies[apply].blocks.iter().position(|block|block.nodes.last().is_some_and(|node|source.get(tables.nodes[*node].span.start..tables.nodes[*node].span.end)==Some("g a b"))).unwrap();let crate::mir::Terminator::Call {callee:crate::mir::Callee::Value(_),args,..}=&program.bodies[apply].blocks[block].terminator else {panic!("original dynamic excess application")};assert_eq!(args.len(),2);
         let scalar=||ir::Type::Meaning {index:integer,arguments:Vec::new()};let expected=ir::Type::Function {parameter:Box::new(scalar()),result:Box::new(scalar())};let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.callables.truncate(1);let fuel=machine.charged();let trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let call=trace.calls.iter().find(|call|call.site==(apply,block)).expect("actual two-argument dynamic call");assert!(call.targets.iter().any(|target|trace.contexts[*target].body==first));assert!(!call.results.is_empty());assert!(call.results.iter().all(|result|matches!(result,CallResult::Body(target) if trace.contexts[*target].body!=first)),"the intermediate callable return is not the completed excess-call result");assert_eq!(machine.charged(),fuel);
+        let call=trace.calls.iter().find(|call|call.site==(apply,block)).expect("actual two-argument dynamic call");assert!(call.targets.iter().any(|target|trace.contexts[*target].body==first));if filled {let owner=call.targets.iter().find_map(|target|{let context=&trace.contexts[*target];if context.body==first {if let Some(ValueSource::View(view))=context.origin {Some(&trace.views[view])}else{None}}else{None}}).unwrap();assert_eq!(owner.supplied,1,"actual outer callable is already filled");let returned=call.targets.iter().find_map(|target|{let context=&trace.contexts[*target];if context.body!=first {if let Some(ValueSource::View(view))=context.origin {Some(&trace.views[view])}else{None}}else{None}}).unwrap();assert_eq!(returned.supplied,1,"actual returned callable is independently already filled");assert!(returned.guards.iter().any(|guard|guard.spot==1),"outer spot2 subtracts raw arity2 then adds returned filled1");}assert!(!call.results.is_empty());assert!(call.results.iter().all(|result|matches!(result,CallResult::Body(target) if trace.contexts[*target].body!=first)),"the intermediate callable return is not the completed excess-call result");assert_eq!(machine.charged(),fuel);
     }
 
     #[test]
