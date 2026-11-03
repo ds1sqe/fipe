@@ -1223,6 +1223,13 @@ pub(crate) fn emitted_body_context(
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
 
+pub(crate) fn primitive_local(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],body_index:usize,local:usize,meanings:&[Type],prelude:&crate::value::Prelude,meter:Rc<RunMeter>)->Result<bool,crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason};let at=Locator {body:Some(body_index),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {let invalid=||Reason::Host("invalid projected parameter place".into());let body=program.bodies.get(body_index).ok_or_else(invalid)?;if local==0||local>body.arity {return Ok(false);}let Some(shape)=shapes.get(body_index).and_then(Option::as_ref) else {return Ok(false);};let ty=&body.locals.get(local).ok_or_else(invalid)?.ty;let projected=project_context(ty,body,shape,meanings,&program.tables.borrow(),&work)?;
+        Ok(matches!(projected.0[0],Type::Unit)||matches!(&projected.0[0],Type::Meaning {index,arguments} if arguments.is_empty()&&[prelude.bool,prelude.integer,prelude.f32,prelude.f64,prelude.string].contains(&Some(*index))))
+    })();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},Into::into))
+}
+
 pub(crate) fn receiver_openings<'a>(program:&crate::mir::Program,body:usize,meanings:&[Type],values:&[&'a crate::value::Value],meter:Rc<RunMeter>)->Result<Option<alloc::vec::Vec<(usize,&'a crate::value::Value)>>,crate::admission::RunError> {
     use crate::{admission::{RunError,Locator},value::Reason};let invalid=||RunError::InvalidInputReference {at:Locator {body:Some(body),..Locator::default()}};
     let context=program.receiver_contexts.get(body).and_then(Option::as_ref).ok_or_else(invalid)?;let ty=meanings.get(context.receiver_meaning).ok_or_else(invalid)?;let tables=program.tables.borrow();let work=super::resource::Work::bounded(Rc::clone(&meter));
