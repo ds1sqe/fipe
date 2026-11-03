@@ -1535,6 +1535,7 @@ impl Generations {
 pub(crate) struct Catalog {
     pub(crate) tables: Rc<RefCell<ir::Tables>>,
     pub(crate) interface: Rc<super::Interface>,
+    pub(crate) prelude_selectors: Vec<Option<usize>>,
     pub(crate) generations: Generations,
     pub(crate) revision: u64,
     source: String,
@@ -1686,6 +1687,42 @@ pub struct CheckedWithdrawal {
     pub(crate) catalog: Rc<Catalog>,
     pub(crate) original: session::Withdrawn,
 }
+fn charge_prelude_declarations(declarations: &crate::decl::Declarations, meter: &RunMeter)
+    -> Result<(), super::PrepareError> {
+    for entry in &declarations.prelude.module.entries {
+        meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+        if let crate::ast::Entry::Item(crate::ast::Item {
+            kind: crate::ast::ItemKind::Impl {members, ..}, ..}) = entry {
+            meter.work(u64::try_from(members.len()).map_err(|_| super::PrepareError::LimitExceeded {
+                bound: meter.refuse(RunBound::Work)})?)
+                .map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+        }
+    }
+    Ok(())
+}
+fn prelude_selector_at(interface: &super::Interface, site: crate::token::Span, meter: &RunMeter)
+    -> Result<Option<usize>, super::PrepareError> {
+    let mut selected = None;
+    for (index, source) in interface.members().iter().enumerate() {
+        meter.work(1).map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+        if source.member.origin == crate::resolve::Origin::Prelude && source.member.declaration == site {
+            if selected.replace(index).is_some() {return Err(super::PrepareError::InvalidSource {site});}
+        }
+    }
+    Ok(selected)
+}
+fn capture_prelude_selectors(declarations: &crate::decl::Declarations, interface: &super::Interface,
+    meter: &RunMeter) -> Result<Vec<Option<usize>>, super::PrepareError> {
+    charge_prelude_declarations(declarations, meter)?;
+    meter.nodes(1).map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+    let mut selected = Vec::new();
+    for name in crate::check::lower::declaration_names(&declarations.prelude.module) {
+        meter.edges(1).map_err(|bound| super::PrepareError::LimitExceeded {bound})?;
+        selected.push(prelude_selector_at(interface, name.span, meter)?);
+    }
+    Ok(selected)
+}
+
 struct LastPublished {
     revision: u64,
     original: session::Accepted,
@@ -1991,7 +2028,9 @@ impl CheckedSession {
                 .map_err(|bound| super::PrepareError::LimitExceeded {
                     bound,
                 })?;
+            let prelude_selectors = capture_prelude_selectors(self.source.admission_declarations(), &interface, &meter)?;
             let catalog = Rc::new(Catalog {
+                prelude_selectors,
                 tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))),
                 interface,
                 generations,
@@ -2054,7 +2093,9 @@ impl CheckedSession {
             &meter,
         )
         .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let prelude_selectors = capture_prelude_selectors(self.source.admission_declarations(), &interface, &meter)?;
         let catalog = Rc::new(Catalog {
+            prelude_selectors,
             tables: Rc::new(RefCell::new(core::mem::take(
                 &mut preview.tables.0,
             ))),
@@ -2426,47 +2467,12 @@ impl CompileContext {
         interface: &super::Interface,
         declaration: &ir::Declaration,
     ) -> Result<usize, super::PrepareError> {
-        for entry in &declarations.prelude.module.entries {
-            self.meter.work(1).map_err(|bound| {
-                super::PrepareError::LimitExceeded { bound }
-            })?;
-            if let crate::ast::Entry::Item(crate::ast::Item {
-                kind: crate::ast::ItemKind::Impl { members, .. },
-                ..
-            }) = entry
-            {
-                self.meter
-                    .work(u64::try_from(members.len()).unwrap_or(u64::MAX))
-                    .map_err(|bound| super::PrepareError::LimitExceeded {
-                        bound,
-                    })?;
-            }
-        }
-        let original = crate::check::lower::declaration_names(
-            &declarations.prelude.module,
-        )
-        .nth(declaration.index)
-        .ok_or(super::PrepareError::InvalidSource {
-            site: crate::token::Span::default(),
-        })?;
-        let mut selected = None;
-        for (index, source) in interface.members().iter().enumerate() {
-            self.meter.work(1).map_err(|bound| {
-                super::PrepareError::LimitExceeded { bound }
-            })?;
-            if source.member.origin == crate::resolve::Origin::Prelude
-                && source.member.declaration == original.span
-            {
-                if selected.replace(index).is_some() {
-                    return Err(super::PrepareError::InvalidSource {
-                        site: original.span,
-                    });
-                }
-            }
-        }
-        selected.ok_or(super::PrepareError::InvalidSource {
-            site: original.span,
-        })
+        charge_prelude_declarations(declarations, &self.meter)?;
+        let original = crate::check::lower::declaration_names(&declarations.prelude.module)
+            .nth(declaration.index).ok_or(super::PrepareError::InvalidSource {
+                site: crate::token::Span::default()})?;
+        prelude_selector_at(interface, original.span, &self.meter)?
+            .ok_or(super::PrepareError::InvalidSource {site: original.span})
     }
     fn compatible_declaration(
         &self,

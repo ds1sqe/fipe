@@ -727,6 +727,7 @@ impl PreparedProgram {
     pub(crate) fn shapes(&self) -> &[Option<Rc<crate::compile::admission::BodyShape>>] {&self.shapes}
     pub(crate) fn owners(&self) -> &[Rc<crate::admission::producer::Catalog>] {&self.owners}
     pub(crate) fn prelude(&self) -> &crate::value::Prelude {&self.prelude}
+    pub(crate) fn intrinsics(&self) -> &crate::admission::Interface {&self.code.0.owner.intrinsics}
     pub(crate) fn retained_prelude(&self, meter: &RunMeter) -> Result<Rc<crate::value::Prelude>, crate::admission::RunError> {
         meter.edges(1)?;
         Ok(Rc::clone(&self.prelude))
