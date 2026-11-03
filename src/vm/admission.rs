@@ -151,6 +151,15 @@ pub(crate) fn guard_test_contexts(
     guard:&crate::value::Guard,
     reach:TestReach,
     meter:Rc<RunMeter>,
+    visit:impl FnMut(usize,Forest,bool)->Result<(),RunBound>,
+)->Result<(),crate::admission::RunError> {
+    test_contexts(program,shapes,guard.entry,&guard.predicate,&guard.witnesses,reach,meter,visit)
+}
+
+pub(crate) fn test_contexts(
+    program:&crate::mir::Program,
+    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
+    entry:usize,predicate:&ir::Predicate,witnesses:&Rc<[(usize,Rc<crate::value::Meaning>)]>,reach:TestReach,meter:Rc<RunMeter>,
     mut visit:impl FnMut(usize,Forest,bool)->Result<(),RunBound>,
 )->Result<(),crate::admission::RunError> {
     use crate::{admission::{Locator,RunError},value::Reason};
@@ -158,14 +167,14 @@ pub(crate) fn guard_test_contexts(
     let result=(|| {
         let invalid=||Reason::Host("invalid guard test context".into());
         let tables=program.tables.borrow();
-        if tables.entries.get(guard.entry).is_none() {return Err(invalid());}
-        visit_predicate_tests(&guard.predicate,&tables,&work,&mut |index,arguments,direct| {
+        if tables.entries.get(entry).is_none() {return Err(invalid());}
+        visit_predicate_tests(predicate,&tables,&work,&mut |index,arguments,direct| {
             let test=tables.tests.get(index).ok_or_else(invalid)?;
             let body_index=program.tests.get(index).and_then(|body|*body).ok_or_else(invalid)?;
             let body=program.bodies.get(body_index).ok_or_else(invalid)?;
             let shape=shapes.get(body_index).and_then(Option::as_ref).ok_or_else(invalid)?;
             if body.node!=test.body || shape.source_node!=body.node || body.arity!=1 || body.captures!=0 || body.hidden.as_slice()!=test.parameters.as_slice() {return Err(invalid());}
-            let mut meanings=super::resource::predicate_meanings(arguments,&guard.witnesses,&tables,&work)?;
+            let mut meanings=super::resource::predicate_meanings(arguments,witnesses,&tables,&work)?;
             if meanings.0.len()!=body.hidden.len() {return Err(invalid());}
             work.edges(shape.parameters.len())?;
             for parameter in &shape.parameters {
@@ -179,6 +188,11 @@ pub(crate) fn guard_test_contexts(
         })
     })();
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidInputReference {at:Locator::default()},|bound|RunError::LimitExceeded {bound,at:Locator::default()}))
+}
+
+pub(crate) fn entry_witnesses(program:&crate::mir::Program,body_index:usize,meanings:&[Type],predicate:&ir::Predicate,meter:Rc<RunMeter>)->Result<Rc<[(usize,Rc<crate::value::Meaning>)]>,crate::admission::RunError> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));let body=program.bodies.get(body_index).ok_or(crate::admission::RunError::InvalidReference {at:crate::admission::Locator::default()})?;
+    super::resource::capture_predicate(predicate,true,&body.hidden,meanings,&program.tables.borrow(),&work).map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidReference {at:crate::admission::Locator::default()},Into::into))
 }
 
 /// Check transparent value references in the selected physical table context.
@@ -1157,7 +1171,7 @@ pub(crate) fn emitted_body_context(
     site:(usize,usize),
     creation:Option<usize>,
     caller_meanings:&[Type],
-    invocation:&InvocationShape,
+    invocation:Option<&InvocationShape>,
     meter:Rc<RunMeter>,
 )->Result<(usize,Forest),crate::admission::RunError> {
     use crate::{admission::{RunError,Locator},value::Reason};
@@ -1200,14 +1214,27 @@ pub(crate) fn emitted_body_context(
                 explicit=Some(project_record(record,&tables,&work,&mut |ty|project_context(ty,caller,caller_shape,caller_meanings,&tables,&work))?);
             }
         }
-        if let Some(explicit)=explicit.as_ref().or(invocation.instantiation.as_ref()).filter(|explicit|shape.owner==Some(explicit.target)) {
+        if let Some(explicit)=explicit.as_ref().or(invocation.and_then(|invocation|invocation.instantiation.as_ref())).filter(|explicit|shape.owner==Some(explicit.target)) {
             apply_instantiation(body,shape,&mut projected,explicit,&tables,&work)?;
         }
-        let actual=invocation.callable(&work,&tables)?;
-        specialize_meanings(body,shape,&mut projected,&actual.0[0],0,&tables,0,&work)?;
+        if let Some(invocation)=invocation {let actual=invocation.callable(&work,&tables)?;specialize_meanings(body,shape,&mut projected,&actual.0[0],0,&tables,0,&work)?;}
         Ok((index,projected))
     })();
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
+}
+
+pub(crate) fn supplied_context(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],body_index:usize,meanings:&[Type],filled:usize,invocation:&InvocationShape,meter:Rc<RunMeter>)->Result<Forest,crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason};
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {
+        let invalid=||Reason::Host("invalid supplied callable context".into());let body=program.bodies.get(body_index).ok_or_else(invalid)?;let shape=shapes.get(body_index).and_then(Option::as_ref).ok_or_else(invalid)?;
+        if shape.source_node!=body.node||filled>body.arity||meanings.len()!=work.sum(body.hidden.len(),shape.parameters.len())? {return Err(invalid());}
+        let tables=program.tables.borrow();work.allocation(1,meanings.len(),meanings.len())?;let mut copied=Forest::default();for ty in meanings {let mut ty=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;copied.0.append(&mut ty.0);}
+        if let Some(explicit)=invocation.instantiation.as_ref().filter(|explicit|shape.owner==Some(explicit.target)) {apply_instantiation(body,shape,&mut copied,explicit,&tables,&work)?;}
+        // The incoming graph projection already owns any validated own-prefix
+        // specialization; further supply preserves it like checked_meanings.
+        let actual=invocation.callable(&work,&tables)?;specialize_meanings(body,shape,&mut copied,&actual.0[0],filled,&tables,body.hidden.len(),&work)?;Ok(copied)
+    })();result.map_err(|_:Reason|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:Locator {body:Some(body_index),..Locator::default()}},Into::into))
 }
 
 fn specialize_meanings(
