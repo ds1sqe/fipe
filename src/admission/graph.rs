@@ -7186,7 +7186,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_raw_composite_default_keeps_unresolved_child_obligations_pending() {
+    fn retained_expanded_record_default_keeps_its_literal_child_source() {
         let (machine, values, shapes) = stored_callback_fixture(
             "type Holder: Default { value: Vec<Integer> }\nwrapper: () -> Holder = _ => Holder.default\n(wrapper, ())",
             crate::decl::Declarations::new());
@@ -7205,11 +7205,14 @@ mod tests {
             &[function.body], Rc::clone(&meter)).unwrap();
         let fuel = machine.charged();
         let trace = roots.calls(program, &shapes, &references, &machine, Rc::clone(&meter)).unwrap();
-        let call = trace.calls.iter().find(|call| matches!(
-            program.bodies[call.site.0].blocks[call.site.1].terminator,
-            crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}, ..}))
-            .expect("actual composite Derived Default");
-        assert!(!call.complete, "unresolved current child obligations cannot be certified by a raw graph");
+        let (index, call) = trace.calls.iter().enumerate().find(|(_, call)| {
+            let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..} =
+                program.bodies[call.site.0].blocks[call.site.1].terminator else {return false;};
+            crate::vm::admission::native_default(program, declaration, Rc::clone(&meter)).unwrap()
+        }).expect("the original record expansion emits a literal native child");
+        assert!(call.complete);
+        assert!(call.results.iter().any(|result| matches!(result, CallResult::DefaultLeaf(source)
+            if source.call == index && source.evidence.leaf == crate::vm::admission::DefaultLeaf::Sequence)));
         assert!(call.targets.is_empty());
         assert_eq!(machine.charged(), fuel);
     }

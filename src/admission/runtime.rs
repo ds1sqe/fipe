@@ -826,7 +826,7 @@ mod authority_tests {
     }
 
     #[test]
-    fn derived_composite_default_binds_its_actual_selected_native_child() {
+    fn expanded_record_default_binds_its_actual_literal_native_child() {
         let mut producer = CheckedSession::new(crate::decl::Declarations::new(),
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let report = checked(&mut producer,
@@ -846,13 +846,18 @@ mod authority_tests {
             &code.0.catalog, Rc::clone(&proof)).unwrap();
         let trace = super::super::graph::InputRoots {callables: Vec::new()}
             .calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
+        let holder = program.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Holder").unwrap();
+        assert!(program.bodies.iter().flat_map(|body| &body.blocks).flat_map(|block| &block.statements)
+            .any(|statement| matches!(statement, crate::mir::Statement::Assign(_, crate::mir::Rvalue::Construct {meaning, ..}) if *meaning == holder)),
+            "the original checker expands the record default into its actual constructor");
         let (call_index, call, declaration) = trace.calls.iter().enumerate().find_map(|(index, call)| {
-            if !matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
-                crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default, ..}, ..}) {
-                return None;
-            }
-            trace.default_intrinsic(index, &proof).unwrap().map(|declaration| (index, call, declaration))
-        }).expect("the actual composite Derived Default retains its selected Vec native child");
+            let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..} =
+                program.bodies[call.site.0].blocks[call.site.1].terminator else {return None;};
+            crate::vm::admission::native_default(program, declaration, Rc::clone(&proof)).unwrap()
+                .then_some((index, call, declaration))
+        }).expect("the expanded record default emits its literal Native Default child");
+        assert_eq!(trace.default_intrinsic(call_index, &proof).unwrap(), None,
+            "a literal child uses its body catalog rather than a synthetic selected-row owner");
         assert!(call.complete);
         assert!(trace.contexts.iter().all(|context| !matches!(context.entered_by,
             Some(super::super::graph::EnteredBy::Call(index)) if index == call_index)));
