@@ -2224,6 +2224,103 @@ mod tests {
     }
 
     #[test]
+    fn packed_receiver_choices_keep_each_selected_row_and_payload_correlated() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("methods", "pub type Shape where self.op: Integer -> Integer\npub type M: Shape { pub n: Integer }\npub type N: Shape { pub n: Integer }\nimpl M: Shape { op: Integer -> (self: Self) -> Integer }\nimpl N: Shape { op: Integer -> (self: Self) -> Integer }").unwrap();
+        let source = "use methods\nleft: methods.Shape = methods.M 7\nright: methods.Shape = methods.N 9\nget = receiver => receiver.op\nwrapper = flag => { receiver = if flag { left } else { right }\ncallable = get receiver\ncallable 13 }\n";
+        let module = crate::parse::parse(crate::lex::lex(
+            &alloc::format!("{source}wrapper"),
+        )).unwrap();
+        let unit = crate::check::check(&module, &declarations, &[],
+            crate::check::Options::default()).unwrap();
+        let executed = crate::compile::compile(&unit);
+        for (flag, label, number) in [(true, "M", 7), (false, "N", 9)] {
+            let mut control = Machine::new(None);
+            let input = Prelude::new(&executed.tables.borrow()).bool(flag);
+            let Outcome::Request(crate::embed::Request::Call {
+                declaration, arguments, ..
+            }) = control.run_with_input(&executed, input).unwrap()
+            else { panic!("original selected operation"); };
+            let [Value::Int(13), Value::Record(receiver)] = arguments.as_slice()
+            else { panic!("original receiver opening"); };
+            let joined = control.program().unwrap();
+            let tables = joined.tables.borrow();
+            assert_eq!(tables.meanings[receiver.meaning].label, label);
+            assert!(matches!(receiver.fields.as_slice(), [Value::Int(n)] if *n == number));
+            assert!(tables.dispatch.iter().flat_map(|member| &member.rows)
+                .any(|row| matches!(row.target, ir::Implementation::Declared(index)
+                    if index == declaration)
+                    && matches!(row.receiver, ir::Type::Meaning {index, ..}
+                        if index == receiver.meaning)));
+            drop(tables);
+            assert!(matches!(control.reply(&executed,
+                crate::embed::Reply::Value(Ok(Value::Int(number)))),
+                Outcome::Done(Ok(Value::Int(n))) if n == number));
+        }
+        let (machine, values, shapes) = stored_callback_fixture(
+            &alloc::format!("{source}(wrapper, 7, \"s\")"), declarations,
+        );
+        let program = machine.program().unwrap();
+        let tables = program.tables.borrow();
+        let prelude = Prelude::new(&tables);
+        let expected = ir::Type::Function {
+            parameter: Box::new(ir::Type::Meaning {
+                index: prelude.bool.unwrap(), arguments: Vec::new(),
+            }),
+            result: Box::new(ir::Type::Meaning {
+                index: prelude.integer.unwrap(), arguments: Vec::new(),
+            }),
+        };
+        let mut roots = InputRoots::collect(&values[0], &expected, &tables,
+            &prelude, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        drop(tables);
+        roots.closure_parts(program, &shapes, &prelude,
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let Value::Function(wrapper) = &values[0] else { unreachable!() };
+        let references = crate::vm::admission::program_references(program,
+            &shapes, &[wrapper.body],
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        roots.callables.truncate(1);
+        let fuel = machine.charged();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let trace = roots.calls(program, &shapes, &references, &machine,
+            Rc::clone(&meter)).unwrap();
+        let full = trace.calls.iter().find(|call| call.site.0 == wrapper.body
+            && matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {
+                    callee: crate::mir::Callee::Value(_), ..
+                })).unwrap();
+        assert!(full.complete);
+        assert_eq!(full.targets.len(), 2);
+        assert_eq!(full.results.len(), 2);
+        assert!(full.results.iter().all(|result| matches!(result, CallResult::Body(_))));
+        let tables = program.tables.borrow();
+        let mut rows = Vec::new();
+        for target in &full.targets {
+            let context = &trace.contexts[*target];
+            let adapter = program.receiver_adapters.iter()
+                .find(|adapter| adapter.body == context.body).unwrap();
+            let row = &tables.dispatch[adapter.member].rows[adapter.row];
+            let ir::Type::Meaning {index, ..} = row.receiver else { unreachable!() };
+            let Some(Some(ArgumentSource::Sources(sources))) = context.arguments.first()
+            else { panic!("entered receiver source"); };
+            let [ValueSource::Value(Value::Record(record))] = sources.as_slice()
+            else { panic!("exactly one opened receiver belongs to each row"); };
+            assert_eq!(record.meaning, index);
+            assert!(machine.globals().any(|(_, value)| matches!(value,
+                Value::Packed(packed) if core::ptr::eq(packed.value(),
+                    match sources[0] { ValueSource::Value(value) => value,
+                        _ => unreachable!() }))));
+            rows.push((adapter.member, adapter.row));
+        }
+        assert_ne!(rows[0], rows[1]);
+        drop(tables);
+        check_graph_quotas(&roots, program, &shapes, &references, &machine,
+            meter.charges(), trace.calls.len());
+        assert_eq!(machine.charged(), fuel);
+    }
+
+    #[test]
     fn dynamic_adapter_preserves_full_member_argument_order() {dynamic_adapter_full_call(false,false);}
 
     #[test]
