@@ -1261,6 +1261,17 @@ pub(crate) fn primitive_local(program:&crate::mir::Program,shapes:&[Option<Rc<cr
     })();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},Into::into))
 }
 
+pub(crate) fn preflight_value(program:&crate::mir::Program,value:&crate::value::Value,meter:Rc<RunMeter>)->Result<(),crate::admission::RunError> {
+    let work=super::resource::Work::bounded(Rc::clone(&meter));super::dispatch::preflight(value,&program.tables.borrow(),&work).map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},Into::into))
+}
+
+pub(crate) fn constructed_receiver(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],site:(usize,usize,usize),creator_meanings:&[Type],target:usize,meanings:&[Type],meter:Rc<RunMeter>)->Result<bool,crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason};let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {let invalid=||Reason::Host("invalid constructed receiver source".into());let creator=program.bodies.get(site.0).ok_or_else(invalid)?;let shape=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;if shape.source_node!=creator.node {return Err(invalid());}let Some(crate::mir::Statement::Assign(local,crate::mir::Rvalue::Construct {meaning,constructor,fields}))=creator.blocks.get(site.1).and_then(|block|block.statements.get(site.2)) else {return Err(invalid());};let tables=program.tables.borrow();let declared=tables.meanings.get(*meaning).ok_or_else(invalid)?;if declared.resource {return Ok(false);}let variant=declared.constructors.get(*constructor).ok_or_else(invalid)?;if variant.fields.len()!=fields.len() {return Err(invalid());}work.proof(u64::try_from(fields.len()).map_err(|_|work.overflow())?)?;
+        let actual=project_context(&creator.locals.get(*local).ok_or_else(invalid)?.ty,creator,shape,creator_meanings,&tables,&work)?;if !matches!(&actual.0[0],Type::Meaning {index,..} if *index==*meaning) {return Err(invalid());}let receiver=program.receiver_contexts.get(target).and_then(Option::as_ref).ok_or_else(invalid)?;work.allocation(1,1,0)?;let expected=super::resource::substitute_bindings(meanings.get(receiver.receiver_meaning).ok_or_else(invalid)?,&[],&tables,&work)?;let expected=Forest(alloc::vec![expected]);super::resource::equal_current(&actual.0[0],&expected.0[0],&work)
+    })();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},Into::into))
+}
+
 pub(crate) fn receiver_openings<'a>(program:&crate::mir::Program,body:usize,meanings:&[Type],values:&[&'a crate::value::Value],meter:Rc<RunMeter>)->Result<Option<alloc::vec::Vec<(usize,&'a crate::value::Value)>>,crate::admission::RunError> {
     use crate::{admission::{RunError,Locator},value::Reason};let invalid=||RunError::InvalidInputReference {at:Locator {body:Some(body),..Locator::default()}};
     let context=program.receiver_contexts.get(body).and_then(Option::as_ref).ok_or_else(invalid)?;let ty=meanings.get(context.receiver_meaning).ok_or_else(invalid)?;let tables=program.tables.borrow();let work=super::resource::Work::bounded(Rc::clone(&meter));

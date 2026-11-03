@@ -214,7 +214,7 @@ fn open_for<'a>(
     Ok(Some((value, false)))
 }
 /// Preflight both metadata roots of each actual layer before any priority return.
-fn preflight(
+pub(super) fn preflight(
     value: &Value,
     tables: &ir::Tables,
     work: &Work,
