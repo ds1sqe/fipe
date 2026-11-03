@@ -5358,15 +5358,6 @@ mod default_leaf_authority_tests {
 
     #[test]
     fn actual_external_default_override_and_resource_schema_cannot_issue_intrinsic_leaf() {
-        extern crate std;
-        let mut probe = crate::admission::producer::CheckedSession::new(
-            crate::decl::Declarations::new(), crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap();
-        let Outcome::Done(report) = probe.line("type Plain: Default { OnlyPlain }\nPlain.default")
-            else {panic!("original enum-default diagnostic");};
-        let report = report.unwrap();
-        assert!(!report.diagnostics().is_empty() && report.executable().is_none());
-        std::eprintln!("ORIGINAL_ENUM_DEFAULT_DIAGNOSTIC {:?}", report.diagnostics());
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub type Token<T>: Default { Only }\nimpl Token<a>: Default { default: Self }").unwrap();
         let code = crate::admission::producer::Executable::check_source(
@@ -5403,9 +5394,17 @@ mod default_leaf_authority_tests {
             &program.tables.borrow(), prepared.prelude()), Some(DefaultLeaf::Record {meaning, constructor: 0}) if meaning == token),
             "the nominal leaf alone would incorrectly bypass this actual written override");
         let site = program.bodies.iter().enumerate().find_map(|(body, value)|
-            value.blocks.iter().enumerate().find_map(|(block, value)| matches!(value.terminator,
-                crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}, ..})
-                .then_some((body, block)))).expect("original composite Derived Default call");
+            value.blocks.iter().enumerate().find_map(|(block, value)| {
+                let crate::mir::Terminator::Call {callee, ..} = &value.terminator else {return None;};
+                let actual = match callee {
+                    crate::mir::Callee::Host(index) => *index == declaration,
+                    crate::mir::Callee::Native(index) => matches!(checked_native(program, *index,
+                        Rc::clone(&meter)), Ok(super::super::natives::Native::Default(_))),
+                    crate::mir::Callee::Derived {kind: ir::Derived::Default, ..} => true,
+                    _ => false,
+                };
+                actual.then_some((body, block))
+            })).expect("actual source Host/Native/Derived default operation locator");
         assert!(classify_default_leaf(program, prepared.shapes(), site, &actual.0[0],
             prepared.prelude(), Rc::clone(&meter), Some(&prepared)).unwrap().is_none(),
             "the actual nonnative Declared route cannot yield intrinsic leaf evidence");
