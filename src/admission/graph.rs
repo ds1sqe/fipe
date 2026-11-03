@@ -7265,11 +7265,11 @@ mod tests {
         else {unreachable!()};
         let original_callee = captures[binding.callee_capture];
         let original_argument = captures[capture];
-        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let query_meter = Rc::new(RunMeter::new(RunLimits::default()));
         let (before, complete) = trace.sources(program, &references, OperandUse {
             context: creator, block, before: statement,
             operand: original_callee, fields: Vec::new(),
-        }, &meter).unwrap();
+        }, &query_meter).unwrap();
         assert!(complete);
         let [ValueSource::View(before)] = before.as_slice()
         else {panic!("original private callee before Bool supply");};
@@ -7281,7 +7281,7 @@ mod tests {
         let (after, complete) = trace.sources(program, &references, OperandUse {
             context, block: 0, before: 0,
             operand: crate::mir::Operand::Capture(binding.callee_capture), fields: Vec::new(),
-        }, &meter).unwrap();
+        }, &query_meter).unwrap();
         assert!(complete);
         let [ValueSource::View(after)] = after.as_slice()
         else {panic!("rebuilt private callee after Bool supply");};
@@ -7291,9 +7291,9 @@ mod tests {
         let (original, complete) = trace.sources(program, &references, OperandUse {
             context: creator, block, before: statement,
             operand: original_argument, fields: Vec::new(),
-        }, &meter).unwrap();
+        }, &query_meter).unwrap();
         assert!(complete);
-        assert_eq!(original, sources, "parent rebuild preserves transformed callback identity");
+        assert!(original == sources, "parent rebuild preserves transformed callback identity");
         check_graph_quotas(&roots, program, &shapes, &references, &machine,
             meter.charges(), trace.calls.len());
         assert_eq!((raw.meanings.as_ptr(), raw.guards.as_ptr()), raw_state);
