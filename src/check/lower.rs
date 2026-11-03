@@ -1157,7 +1157,7 @@ mod shape_completion_tests {
         let prepared=index.prepare((&module,Origin::This),resolved,typed,&declarations,&[],&cache).unwrap();
         let meter=crate::admission::RunMeter::new(crate::admission::RunLimits::default());
         Index::precharge_shape_roles(&prepared,&meter).unwrap();let used=meter.charges();
-        assert!(used.edges>=4&&used.work>used.edges);
+        assert!(used.edges>=4&&used.work>u64::try_from(used.edges).unwrap());
         let exact=crate::admission::RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
         Index::precharge_shape_roles(&prepared,&crate::admission::RunMeter::new(exact)).unwrap();
         for bound in [crate::admission::RunBound::Edges,crate::admission::RunBound::Work] {

@@ -4115,7 +4115,7 @@ mod nominal_role_tests {
         assert!(context.is_failed());assert!(raw.accepted.is_none());assert!(raw.unit.is_none());
         assert_eq!(context.meter().exhausted(),Some(RunBound::Edges));
         assert_eq!(session.source.source(),before_source);assert_eq!(session.source.lines().count(),before_lines);
-        assert_eq!(&*session.source.admission_tables().unwrap(),&before.0);
+        assert_eq!(&*session.source.admission_tables().unwrap(),&before);
         assert!(Rc::ptr_eq(session.owner.published.borrow().latest.as_ref().unwrap(),&code.0.catalog));
         assert_eq!(session.owner.published.borrow().next_revision,before_revision);assert_eq!(session.owner.published.borrow().next_generation,before_generation);
         assert!(session.withdraw(&ticket).unwrap().is_some(),"original Last and accepted ticket survive exact precharge refusal");
