@@ -1365,4 +1365,23 @@ mod tests {
         assert_eq!(machine.charged(),fuel);
     }
 
+    #[test]
+    fn opaque_crossed_parent_and_child_binders_require_finite_consistency() {
+        let mut declarations=crate::decl::Declarations::new();declarations.commands("pub wrap: a -> Vec<a>\npub unwrap: Vec<a> -> a").unwrap();
+        let (machine,values,shapes)=stored_callback_fixture("make: (a -> Vec<a>) -> a -> Vec<a> = callback => { saved = callback\nn => saved n }\n(make (x => wrap x), (xs => unwrap xs), 7, \"s\")",declarations);
+        let Value::Function(parent)=&values[0] else {panic!("original generic carrier")};assert_eq!(parent.captures.len(),1);
+        let Value::Function(child)=&values[1] else {panic!("original generic reverse callback")};
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let vector=prelude.vec.unwrap();
+        let required=&shapes[parent.body].as_ref().unwrap().captures.0[0];
+        assert!(matches!(required,ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Meaning {index,arguments}) if *index==vector&&matches!(arguments.as_slice(),[ir::Type::Parameter(b)] if a==b))));
+        let actual=crate::vm::admission::closure_callable(program,&shapes,child,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(&actual.0[0],ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Meaning {index,arguments},ir::Type::Parameter(b)) if *index==vector&&matches!(arguments.as_slice(),[ir::Type::Parameter(a)] if a==b))));
+        let mut malformed=parent.as_ref().clone();malformed.captures[0]=values[1].clone();let malformed=Value::Function(Rc::new(malformed));let expected=ir::Type::Parameter(usize::MAX);
+        let mut valid=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut invalid=InputRoots::collect(&malformed,&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        let fuel=machine.charged();valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"P = Vec<Q>, Q = Vec<P> has no finite scoped type solution");
+        assert_eq!(machine.charged(),fuel);
+    }
+
 }
