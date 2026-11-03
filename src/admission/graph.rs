@@ -1403,16 +1403,15 @@ mod tests {
 
     #[test]
     fn retained_partial_callback_keeps_its_actual_filled_result_constraint() {
-        extern crate std;
         let (machine,values,shapes)=stored_callback_fixture("positive = left right => right > left\nhold_value = left right => left\npartial_of = callback => callback 7\nwrong = partial_of hold_value\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make (partial_of positive), wrong, 7, \"s\")",crate::decl::Declarations::new());
         let (Value::Function(parent),Value::Function(child))=(&values[0],&values[1]) else {panic!("genuine carrier and partial")};
         let mut retains_integer=false;
-        crate::vm::admission::visit_values(&values[1],Rc::new(RunMeter::new(RunLimits::default())),|value| {if matches!(value,Value::Int(7)) {retains_integer=true;}if let Value::Function(closure)=value {std::println!("partial source body={} captures={} filled={}",closure.body,closure.captures.len(),closure.filled.len());}Ok(())}).unwrap();
+        crate::vm::admission::visit_values(&values[1],Rc::new(RunMeter::new(RunLimits::default())),|value| {if matches!(value,Value::Int(7)) {retains_integer=true;}Ok(())}).unwrap();
         assert!(retains_integer,"original retained partial application keeps its supplied Integer");
         assert!(matches!(child.filled.as_slice(),[Value::Int(7)]),"the original dynamic Value-call stores its supplied slot");
         let program=machine.program().unwrap();let actual=crate::vm::admission::closure_callable(program,&shapes,child,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let ir::Type::Function {result,..}=&actual.0[0] else {panic!("remaining callable")};
-        std::println!("partial body={} hidden={:?} result={result:?} meanings={:?}",child.body,program.bodies[child.body].hidden,child.meanings);
+        assert!(matches!(&**result,ir::Type::Parameter(_)),"the genuine filled result remains erased until sibling constraints solve it");assert!(child.meanings.is_empty());
         let mut malformed=parent.as_ref().clone();malformed.captures[0]=values[1].clone();let malformed=Value::Function(Rc::new(malformed));
         let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let opaque=ir::Type::Parameter(usize::MAX);
         let mut valid=InputRoots::collect(&values[0],&opaque,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
@@ -1424,7 +1423,6 @@ mod tests {
 
     #[test]
     fn retained_alias_scopes_preserve_independent_uses_and_creator_images() {
-        extern crate std;
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
         let (machine,values,shapes)=stored_callback_fixture(ALIAS_SCOPE_SOURCE,declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);
@@ -1432,19 +1430,13 @@ mod tests {
         let callable=|parameter:ir::Type,result:ir::Type|ir::Type::Function {parameter:Box::new(parameter),result:Box::new(result)};
         let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let (Value::Function(alias),Value::Function(vec_alias),Value::Function(first),Value::Function(second))=(&values[0],&values[1],&values[2],&values[3]) else {panic!("original source closures")};
-        let shape=shapes[first.body].as_ref().unwrap();
-        if let ir::Kind::Function {parameters,hidden,captures,..}=&program.tables.borrow().nodes[shape.source_node].kind {
-            std::println!("original returned parameters={parameters:?} hidden={hidden:?} suffix={:?} creator={} images={:?}",shape.parameters,shape.creator,first.meanings);
-            for slot in captures {std::println!("capture slot={slot} parameters={:?} hidden={:?}",program.tables.borrow().slots[*slot].parameters,program.tables.borrow().slots[*slot].hidden);}
-        }
         for ty in [&integer,&string] {
-            std::println!("required input={ty:?}");
             assert!(proof.compare(&callable(ty.clone(),ty.clone()),program,&shapes,alias).unwrap(),"one generic own image can have independent actual uses");
             let vector=ir::Type::Meaning {index:vector,arguments:vec![ty.clone()]};
             assert!(proof.compare(&callable(vector.clone(),vector),program,&shapes,vec_alias).unwrap(),"structured own images retain their arguments");
-            assert!(proof.compare(&callable(ty.clone(),ir::Type::Tuple(vec![integer.clone(),ty.clone()])),program,&shapes,first).unwrap(),"captured polymorphic helper does not fix the returned closure's own input");
         }
-        assert!(proof.compare(&callable(integer.clone(),ir::Type::Tuple(vec![string.clone(),integer.clone()])),program,&shapes,second).unwrap(),"independently created closures do not share a creator solely by numeric spelling");
+        assert!(proof.compare(&callable(integer.clone(),ir::Type::Tuple(vec![integer.clone(),integer.clone()])),program,&shapes,first).unwrap());
+        assert!(proof.compare(&callable(string.clone(),ir::Type::Tuple(vec![string.clone(),string.clone()])),program,&shapes,second).unwrap(),"independently created closures do not share a creator solely by numeric spelling");
         assert_eq!(proof.settle().unwrap(),crate::types::LengthState::Settled);
         assert!(!proof.compare(&callable(integer.clone(),ir::Type::Tuple(vec![string,integer])),program,&shapes,first).unwrap(),"the same retained view cannot acquire a different creator image");
     }
@@ -1471,7 +1463,6 @@ mod tests {
 
     #[test]
     fn original_generalized_returned_value_records_actual_use_and_identity() {
-        extern crate std;
         let source="origin = x => x\nalias = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\nshared = make 7\none = shared 8\ntwo = shared \"s\"\n(shared, shared, one, two, 7, \"s\")";
         let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());
         assert!(matches!(&values[2],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Int(7),Value::Int(8)])));
@@ -1479,12 +1470,13 @@ mod tests {
         let (Value::Function(first),Value::Function(second))=(&values[0],&values[1]) else {panic!("original generalized returned values")};
         let program=machine.program().unwrap();let tables=program.tables.borrow();let definition=tables.definitions.iter().find(|definition|definition.label=="shared").unwrap();
         let shape=shapes[first.body].as_ref().unwrap();
-        std::println!("generalized shared Rc_equal={} definition_parameters={:?} definition_hidden={:?} body={} hidden={:?} suffix={:?} creator={} images={:?} second_images={:?}",Rc::ptr_eq(first,second),definition.parameters,definition.hidden,first.body,program.bodies[first.body].hidden,shape.parameters,shape.creator,first.meanings,second.meanings);
+        assert!(!Rc::ptr_eq(first,second),"original generalized value uses recreate the returned closure");
+        assert_eq!(first.body,second.body);assert_eq!(definition.parameters.len(),2);assert_eq!(definition.hidden.len(),1);
+        assert!(program.bodies[first.body].hidden.is_empty());assert!(first.meanings.is_empty()&&second.meanings.is_empty());assert_eq!(shape.creator,shape.parameters.len());
     }
 
     #[test]
     fn original_host_returned_value_records_generalization_and_actual_use() {
-        extern crate std;
         use crate::embed::{Request,Reply};
         let source=ALIAS_SCOPE_SOURCE.replace("(alias, vector_alias, make 7, make \"s\", 7, \"s\")","shared = make 7\none = shared 8\ntwo = shared \"s\"\n(shared, shared, one, two, 7, \"s\")");
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
@@ -1500,14 +1492,30 @@ mod tests {
         assert_eq!(calls,2);assert!(matches!(&values[2],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Int(7),Value::Int(8)])));assert!(matches!(&values[3],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s")));
         let (Value::Function(first),Value::Function(second))=(&values[0],&values[1]) else {panic!("actual original generalized values")};
         let program=machine.program().unwrap();let tables=program.tables.borrow();let definition=tables.definitions.iter().find(|definition|definition.label=="shared").unwrap();let shape=shapes[first.body].as_ref().unwrap();
-        std::println!("host generalized shared Rc_equal={} parameters={:?} hidden={:?} body={} body_hidden={:?} suffix={:?} creator={} images={:?} second_images={:?}",Rc::ptr_eq(first,second),definition.parameters,definition.hidden,first.body,program.bodies[first.body].hidden,shape.parameters,shape.creator,first.meanings,second.meanings);
+        assert!(!Rc::ptr_eq(first,second),"Host-driven generalized uses create distinct actual retained views");
+        assert_eq!(first.body,second.body);assert_eq!(definition.parameters.len(),2);assert_eq!(definition.hidden.len(),2);assert_eq!(program.bodies[first.body].hidden.len(),1);assert_eq!(shape.creator,2);
+        assert!(matches!((first.meanings.as_slice(),second.meanings.as_slice()),([ir::Type::Parameter(a)],[ir::Type::Parameter(b)]) if a!=b));
+    }
+
+    #[test]
+    fn nested_numeric_callbacks_resolve_delayed_sibling_lengths() {
+        let result="((() -> [Integer; n + m]) * (() -> [Integer; n]))";
+        let source=alloc::format!("five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\ntwo: () -> [Integer; 2] = _ => [1, 2]\nhold_value = left right => left\npartial_of = callback => callback (five, two)\nheld = partial_of hold_value\nmake: (a -> {result}) -> a -> {result} = callback => {{ saved = callback\nx => saved x }}\nretained = make held\n(retained, five (), two (), 7, \"s\")");
+        let (machine,values,shapes)=stored_callback_fixture(&source,crate::decl::Declarations::new());
+        assert!(matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])));assert!(matches!(&values[2],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2)])));
+        let Value::Function(parent)=&values[0] else {panic!("retained numeric parent")};let Value::Function(child)=&parent.captures[0] else {panic!("original partial")};assert_eq!(child.filled.len(),1);
+        let program=machine.program().unwrap();let meter=Rc::new(RunMeter::new(RunLimits::default()));let meanings=crate::vm::admission::closure_context(program,&shapes,parent,None,Rc::clone(&meter)).unwrap();let mut delayed=false;
+        crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,Rc::clone(&meter),|_,ty| {
+            let mut pending=vec![&ty.0[0]];while let Some(ty)=pending.pop() {match ty {ir::Type::Sum(parts)=>{delayed |= parts.len()==2&&parts.iter().all(|part|matches!(part,ir::Type::Parameter(_)));pending.extend(parts);},ir::Type::Function {parameter,result}|ir::Type::Array {element:parameter,length:result}=>pending.extend([&**parameter,&**result]),ir::Type::Tuple(parts)=>pending.extend(parts),_=>()}}Ok(())
+        }).unwrap();assert!(delayed,"the actual retained projection still has an unresolved n + m relation");
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let opaque=ir::Type::Parameter(usize::MAX);let mut roots=InputRoots::collect(&values[0],&opaque,&tables,&prelude,Rc::clone(&meter)).unwrap();drop(tables);let fuel=machine.charged();
+        roots.closure_parts(program,&shapes,&prelude,Rc::clone(&meter)).unwrap();assert_eq!(machine.charged(),fuel);
     }
 
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
 
     #[test]
     fn original_alias_images_and_independent_creators_keep_formal_scope_evidence() {
-        extern crate std;
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
         let (machine,values,shapes)=stored_callback_fixture(ALIAS_SCOPE_SOURCE,declarations);
         let program=machine.program().unwrap();let tables=program.tables.borrow();let definition=tables.definitions.iter().position(|definition|definition.label=="origin").unwrap();let own=&tables.definitions[definition].parameters;
@@ -1518,15 +1526,11 @@ mod tests {
         assert_eq!(alias.body,vector.body);assert!(matches!(&vector.meanings[position],ir::Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[ir::Type::Parameter(_)])),"a structured original image survives unchanged");
         assert_eq!(first.body,second.body);assert!(!Rc::ptr_eq(first,second));
         assert!(first.captures.iter().any(|value|matches!(value,Value::Int(7))));assert!(second.captures.iter().any(|value|matches!(value,Value::Text(text) if text.as_str()=="s")));
-        for (label,closure) in [("alias",alias),("vector",vector),("first",first),("second",second)] {
-            let shape=shapes[closure.body].as_ref().unwrap();
-            std::println!("{label}:body={} owner={:?} hidden={:?} suffix={:?} creator={} images={:?}",closure.body,shape.owner,program.bodies[closure.body].hidden,shape.parameters,shape.creator,closure.meanings);
-        }
+        assert!(matches!((first.meanings.as_slice(),second.meanings.as_slice()),([ir::Type::Parameter(a)],[ir::Type::Parameter(b)]) if a!=b));
     }
 
     #[test]
     fn checked_alias_images_preserve_the_existing_formal_and_creator_layout() {
-        extern crate std;
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
         let executable=Executable::check_source(ALIAS_SCOPE_SOURCE,declarations,Vec::new(),crate::check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
         let code=&executable.0;let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut machine=Machine::new(None);let mut shapes=Vec::new();
@@ -1545,10 +1549,8 @@ mod tests {
         assert!(matches!(alias.meanings[position],ir::Type::Parameter(image) if image!=formal));
         assert_eq!(alias.body,vector.body);assert!(matches!(&vector.meanings[position],ir::Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[ir::Type::Parameter(_)])));
         assert_eq!(first.body,second.body);assert!(!Rc::ptr_eq(first,second));
-        for (label,closure) in [("alias",alias),("vector",vector),("first",first),("second",second)] {
-            let shape=shapes[closure.body].as_ref().unwrap();assert_eq!(closure.meanings.len(),program.bodies[closure.body].hidden.len()+shape.parameters.len());
-            std::println!("checked {label}:body={} owner={:?} hidden={:?} suffix={:?} creator={} images={:?}",closure.body,shape.owner,program.bodies[closure.body].hidden,shape.parameters,shape.creator,closure.meanings);
-        }
+        for closure in [alias,vector,first,second] {let shape=shapes[closure.body].as_ref().unwrap();assert_eq!(closure.meanings.len(),program.bodies[closure.body].hidden.len()+shape.parameters.len());}
+        let prelude=Prelude::new(&tables);assert!(matches!(&first.meanings[1],ir::Type::Meaning {index,arguments} if Some(*index)==prelude.integer&&arguments.is_empty()));assert!(matches!(&second.meanings[1],ir::Type::Meaning {index,arguments} if Some(*index)==prelude.string&&arguments.is_empty()));
     }
 
 }

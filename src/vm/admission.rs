@@ -1334,9 +1334,9 @@ impl<'a> Prototype<'a> {
     }
     fn nominal(&self,tag:&str,index:Option<usize>,arguments:&mut crate::types::SourceTypes)->Result<crate::types::Type,crate::admission::RunError> {
         // These private symbols encode physical table identity, never labels.
-        self.charge(1,32,32)?;
-        let name=if let Some(index)=index {alloc::format!("{tag}{index}")}else{tag.into()};
-        Ok(crate::types::Type::Named {name:crate::types::TypeName {origin:crate::resolve::Origin::This,name},arguments:core::mem::take(&mut arguments.0)})
+        self.charge(1,tag.len(),u64::try_from(tag.len()).map_err(|_|self.limit())?)?;
+        let origin=index.map_or(crate::resolve::Origin::This,crate::resolve::Origin::Line);
+        Ok(crate::types::Type::Named {name:crate::types::TypeName {origin,name:tag.into()},arguments:core::mem::take(&mut arguments.0)})
     }
     fn convert(&mut self,root:&Type,namespace:PrototypeNamespace,number:bool,tables:&ir::Tables)->Result<crate::types::SourceTypes,crate::admission::RunError> {
         use crate::types::{SourceTypes,Type as S};
@@ -1552,11 +1552,12 @@ impl<'a> Prototype<'a> {
                         S::Tuple(_)=>Type::Tuple(core::mem::take(&mut parts.0)),S::Either(_)=>Type::Packed(core::mem::take(&mut parts.0)),S::Sum(_)=>Type::Sum(core::mem::take(&mut parts.0)),
                         S::Named {name,..}=>{
                             self.meter.work(u64::try_from(name.name.len()).map_err(|_|self.limit())?)?;
-                            if name.origin!=crate::resolve::Origin::This {return Err(self.invalid());}
-                            match name.name.as_str() {
-                                "all"=>Type::All(core::mem::take(&mut parts.0)),"alternatives"=>Type::Sum(core::mem::take(&mut parts.0)),
-                                "not" if parts.0.len()==1=>{self.charge(1,1,1)?;Type::Not(alloc::boxed::Box::new(parts.0.pop().expect("not operand")))},
-                                name=>{let index=name.strip_prefix("meaning").and_then(|id|id.parse().ok()).ok_or_else(||self.invalid())?;Type::Meaning {index,arguments:core::mem::take(&mut parts.0)}},
+                            match (&name.origin,name.name.as_str()) {
+                                (crate::resolve::Origin::This,"all")=>Type::All(core::mem::take(&mut parts.0)),
+                                (crate::resolve::Origin::This,"alternatives")=>Type::Sum(core::mem::take(&mut parts.0)),
+                                (crate::resolve::Origin::This,"not") if parts.0.len()==1=>{self.charge(1,1,1)?;Type::Not(alloc::boxed::Box::new(parts.0.pop().expect("not operand")))},
+                                (crate::resolve::Origin::Line(index),"meaning")=>Type::Meaning {index:*index,arguments:core::mem::take(&mut parts.0)},
+                                _=>return Err(self.invalid()),
                             }
                         },
                         _=>unreachable!("scheduled source constructor"),
