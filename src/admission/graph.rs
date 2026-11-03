@@ -1697,13 +1697,22 @@ mod tests {
     }
 
     #[test]
+    fn original_independent_packed_creators_align_without_shared_payload_identity() {
+        for reverse in [false,true] {
+            let (first,second)=if reverse {("second_identity","first_identity")}else{("first_identity","second_identity")};
+            let source=alloc::format!("first_identity = value => value\nsecond_identity = value => value\nmake: a -> () -> (a | ()) = value => {{ saved: (a | ()) = value\n_ => saved }}\nretain: (() -> (a | ())) -> (() -> (a | ())) -> () -> ((a | ()) * (a | ())) = first second => {{ saved_first = first\nsaved_second = second\n_ => (saved_first (), saved_second ()) }}\nretained = retain (make {first}) (make {second})\nactual = retained ()\n(retained, actual, 7, \"s\")");
+            let (machine,values,shapes)=stored_callback_fixture(&source,crate::decl::Declarations::new());let Value::Function(parent)=&values[0] else {panic!("original independent creator parent")};let [Value::Function(first),Value::Function(second)]=parent.captures.as_slice() else {panic!("two independently created child values")};assert!(!Rc::ptr_eq(first,second));let ([Value::Packed(a)],[Value::Packed(b)])=(first.captures.as_slice(),second.captures.as_slice()) else {panic!("actual independent packed captures")};let (Value::Function(a),Value::Function(b))=(a.value(),b.value()) else {panic!("actual independent callback payloads")};assert!(!Rc::ptr_eq(a,b));assert_ne!(a.body,b.body);assert!(matches!(&values[1],Value::Tuple(parts) if parts.len()==2));
+            let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let fuel=machine.charged();let mut roots=InputRoots::collect(&values[0],&ir::Type::Parameter(usize::MAX),&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert_eq!(machine.charged(),fuel);
+        }
+    }
+
+    #[test]
     fn original_distinct_packed_creators_preserve_their_shared_caller_image() {
         let source="identity = value => value\nmake: a -> () -> (a | ()) = value => { saved: (a | ()) = value\n_ => saved }\nretain: (() -> (a | ())) -> (() -> (a | ())) -> () -> ((a | ()) * (a | ())) = first second => { saved_first = first\nsaved_second = second\n_ => (saved_first (), saved_second ()) }\ntogether = value => retain (make value) (make value)\nretained = together identity\nactual = retained ()\n(retained, actual, 7, \"s\")";
         let (machine,values,shapes)=stored_callback_fixture(source,crate::decl::Declarations::new());let Value::Function(parent)=&values[0] else {panic!("original shared caller parent")};let [Value::Function(first),Value::Function(second)]=parent.captures.as_slice() else {panic!("two actually retained child creators")};assert!(!Rc::ptr_eq(first,second));assert_eq!(first.body,second.body);
         let ([Value::Packed(a)],[Value::Packed(b)])=(first.captures.as_slice(),second.captures.as_slice()) else {panic!("original child packed values")};assert!(crate::value::resource::type_equal(a.source_type(),b.source_type()));assert_eq!(first.meanings,second.meanings);assert!(matches!(a.source_type(),ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b)));assert!(matches!((a.value(),b.value()),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b)),"one actual caller value was packed twice");assert!(matches!(&values[1],Value::Tuple(parts) if parts.len()==2));
-        extern crate std;
-        let program=machine.program().unwrap();
-        for closure in [parent,first,second] {let shape=shapes[closure.body].as_ref().unwrap();std::println!("shared original body={} hidden={:?} suffix={:?} creator={} actual={:?}",closure.body,program.bodies[closure.body].hidden,shape.parameters,shape.creator,closure.meanings);let meanings=crate::vm::admission::closure_context(program,&shapes,closure,None,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();crate::vm::admission::visit_closure_parts(program,&shapes,closure,&meanings.0,Rc::new(RunMeter::new(RunLimits::default())),|_,ty|{std::println!("shared original projected part={:?}",ty.0);Ok(())}).unwrap();}
+        let program=machine.program().unwrap();assert!(program.bodies[parent.body].hidden.is_empty());assert!(parent.meanings.is_empty());assert_eq!(shapes[parent.body].as_ref().unwrap().creator,1);
+        for child in [first,second] {assert_eq!(program.bodies[child.body].hidden.len(),1);assert!(matches!(child.meanings.as_slice(),[ir::Type::Function {parameter,result}] if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b)));}
         let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let expected=ir::Type::Parameter(usize::MAX);let fuel=machine.charged();let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert_eq!(machine.charged(),fuel);
     }
 
@@ -1726,6 +1735,21 @@ mod tests {
         for shared in [false,true] {
             let mut proof=crate::vm::admission::Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(proof.compare(&required(usize::MAX-1),program,&shapes,parent).unwrap());assert!(proof.compare(&required(if shared {usize::MAX-1}else{usize::MAX-2}),program,&shapes,&renamed).unwrap());
             assert!(proof.validate(program,&shapes,&prelude).unwrap(),"independent alpha-equivalent views may align through a shared requirement without claiming shared history");
+        }
+        for reverse in [false,true] {
+            let run=|limits| {
+                let meter=Rc::new(RunMeter::new(limits));
+                let result=(|| {
+                    let mut proof=crate::vm::admission::Prototype::new(Rc::clone(&meter))?;let left=usize::MAX-1;let right=usize::MAX-2;
+                    let callback=ir::Type::Function {parameter:Box::new(ir::Type::Parameter(left)),result:Box::new(ir::Type::Parameter(right))};
+                    if reverse {proof.retain(first.value(),&callback,&tables)?;}
+                    for (child,id) in if reverse {[(&renamed,right),(parent.as_ref(),left)]}else{[(parent.as_ref(),left),(&renamed,right)]} {assert!(proof.compare(&required(id),program,&shapes,child)?);}
+                    if !reverse {proof.retain(first.value(),&callback,&tables)?;}
+                    proof.validate(program,&shapes,&prelude)
+                })();(result,meter.charges(),meter.exhausted())
+            };
+            let (result,used,exhausted)=run(RunLimits::default());assert_eq!(result,Ok(true));assert_eq!(exhausted,None);
+            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {let amount=match bound {RunBound::Nodes=>used.nodes as u64,RunBound::Edges=>used.edges as u64,RunBound::Work=>used.work,_=>unreachable!()};for quota in [0,amount-1,amount] {let mut limits=RunLimits::default();match bound {RunBound::Nodes=>limits.nodes=quota as usize,RunBound::Edges=>limits.edges=quota as usize,RunBound::Work=>limits.work=quota,_=>unreachable!()}let (result,_,exhausted)=run(limits);if quota==amount {assert_eq!(result,Ok(true));assert_eq!(exhausted,None);}else{assert!(matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));assert_eq!(exhausted,Some(bound));}assert_eq!(machine.charged(),fuel);}}
         }
     }
 
