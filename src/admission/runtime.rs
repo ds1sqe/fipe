@@ -851,9 +851,15 @@ mod authority_tests {
     }
 
     #[test]
-    fn native_map_empty_and_future_inputs_do_not_invent_callback_entry() {
+    fn native_map_empty_inputs_do_not_invent_callback_entry() {
+        native_map_unavailable_input(false);
+    }
+    #[test]
+    fn native_map_future_inputs_stay_pending_until_actual_arrival() {
+        native_map_unavailable_input(true);
+    }
+    fn native_map_unavailable_input(future: bool) {
         use super::super::profile::{Entry, Transport};
-        for future in [false, true] {
             let mut declarations = crate::decl::Declarations::new();
             declarations.module("host", "pub echo: Integer -> Integer\npub items: () -> Vec<Integer>").unwrap();
             let interface = super::super::Interface::check(&declarations, &[], Limits::default()).unwrap();
@@ -893,7 +899,7 @@ mod authority_tests {
                 &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
                 &code.0.catalog, Rc::clone(&setup)).unwrap();
             let roots = super::super::graph::InputRoots {callables: Vec::new()};
-            let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
+            let mut trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
             let callback = program.tables.borrow().definitions.iter()
                 .position(|definition| definition.label == "callback").unwrap();
             let callback = program.definitions[callback].unwrap();
@@ -901,16 +907,24 @@ mod authority_tests {
             assert!(trace.contexts.iter().filter(|context| context.body == callback)
                 .all(|context| context.entered_by.is_none()),
                 "empty and future collections retain callback code without inventing an element");
-            let native = trace.calls.iter().find(|call| matches!(
+            let native = trace.calls.iter().position(|call| matches!(
                 program.bodies[call.site.0].blocks[call.site.1].terminator,
                 crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
                     if program.tables.borrow().declarations[index].label == "map")).unwrap();
-            assert_eq!(native.complete, !future,
+            if trace.calls[native].complete != !future {
+                let owner = &trace.contexts[trace.calls[native].context];
+                let body = &program.bodies[owner.body];
+                std::eprintln!("MAP_READINESS future={future} call={:?} shape={:?}",
+                    trace.calls[native].site, trace.calls[native].shape);
+                for (block, value) in body.blocks.iter().enumerate() {
+                    std::eprintln!("MAP_BODY block={block} statements={:?} terminator={:?}", value.statements, value.terminator);
+                }
+            }
+            assert_eq!(trace.calls[native].complete, !future,
                 "a future Host collection stays pending until actual arrival");
             assert!(!owner.prove_calls(&prepared, &trace, meter()).unwrap().hosts.is_empty());
             assert!(owner.machine.program().is_none());
             assert_eq!(owner.machine.charged(), 0);
-        }
     }
 
     #[test]
