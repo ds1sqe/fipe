@@ -1432,17 +1432,13 @@ mod tests {
     }
 
     #[test]
-    fn higher_order_guard_tests_keep_the_actual_supplied_carrier_as_self() {higher_order_guard_case(false);}
-    #[test]
-    fn partial_guarded_views_return_without_entering_and_keep_the_filled_carrier() {higher_order_guard_case(true);}
-    fn higher_order_guard_case(partial:bool) {
+    fn higher_order_guard_tests_keep_the_actual_supplied_carrier_as_self() {
         let mut declarations=crate::decl::Declarations::new();declarations.commands("pub positive: Integer -> Bool").unwrap();
-        let source=if partial {"type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nf: CheckedBox -> U8 -> U8 = box n => n\nid = x => x\nh2 = g x => g x\nk = box => h2 (id f) box\nwrapper = _ => { partial = k (Box (n => positive n))\npartial 7 }\n"}else{"type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nf: CheckedBox -> U8 = box => 7\nid = x => x\nh2 = g x => g x\nk = box => h2 (id f) box\nwrapper = _ => k (Box (n => positive n))\n"};
+        let source="type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nf: CheckedBox -> U8 = box => 7\nid = x => x\nh2 = g x => g x\nk = box => h2 (id f) box\nwrapper = _ => k (Box (n => positive n))\n";
         let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(wrapper, 7, \"s\")"),declarations.clone());
-        let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin(&executed);let mut calls=0;let mut carrier_seen=false;let mut guarded_seen=false;let mut partial_seen=false;let mut done=false;
+        let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}wrapper ()"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);control.begin(&executed);let mut calls=0;let mut carrier_seen=false;let mut guarded_seen=false;let mut done=false;
         for _ in 0..10_000 {
             let stop=control.next_stop();
-            if let crate::vm::Stop::After(_,Value::Function(closure))=&stop {partial_seen|=closure.filled.len()==1&&control.program().unwrap().bodies[closure.body].arity==2&&matches!(closure.filled.as_slice(),[Value::Record(_)]);}
             if let Some(joined)=control.program() {for frame in control.frames() {if let crate::vm::Frame::Body(frame)=frame {
                 carrier_seen|=joined.tests.iter().flatten().any(|body|*body==frame.body)&&matches!(frame.locals.get(1),Some(Value::Record(record)) if matches!(record.fields.as_slice(),[Value::Function(_)]));
                 guarded_seen|=frame.locals.iter().any(|value|matches!(value,Value::Function(closure) if !closure.guards.is_empty()));
@@ -1454,14 +1450,32 @@ mod tests {
                 _=>panic!("only original positive requests are allowed"),
             }
         }
-        assert!(done,"finite original stepped qualifier");if partial {assert!(partial_seen,"original dynamic application really stores the carrier in a partial closure");}
+        assert!(done,"finite original stepped qualifier");
         assert_eq!(calls,1);assert!(carrier_seen,"original Test receives actual Box");assert!(guarded_seen,"original Function Enter guards an actual supplied callable");
         let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let k=tables.definitions.iter().position(|definition|definition.label=="k").unwrap();let k=program.definitions[k].unwrap();assert!(program.bodies[k].blocks.iter().flat_map(|block|&block.statements).any(|statement|matches!(statement,crate::mir::Statement::Enter {entry,..} if matches!(tables.entries[*entry].predicate,ir::Predicate::Function {..}))),"original reachable k body performs Function Enter");
         let expected=ir::Type::Function {parameter:Box::new(ir::Type::Unit),result:Box::new(ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()})};let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.callables.truncate(1);let fuel=machine.charged();let mut trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        if partial {assert!(trace.calls.iter().any(|call|call.targets.is_empty()&&call.results.iter().any(|result|matches!(result,CallResult::View(index) if trace.views[*index].supplied==1))),"partial result is a view, never an entered raw body target");}
         let test=trace.contexts.iter().enumerate().find(|(_,context)|program.tests.iter().flatten().any(|body|*body==context.body)&&context.arguments.first().is_some_and(Option::is_some)).expect("actual higher-order Test context retains its supplied self source");let (sources,complete)=trace.sources(program,&references,OperandUse {context:test.0,block:0,before:0,operand:crate::mir::Operand::Local(1),fields:vec![0]},&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();assert!(complete&&!sources.is_empty(),"actual Test self field reaches its original callback source");
         assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")),"higher-order Test reaches actual carrier callback");assert_eq!(machine.charged(),fuel);
+    }
+
+    #[test]
+    fn dynamic_partial_completed_result_is_a_view_before_the_host_reply() {
+        let mut declarations=crate::decl::Declarations::new();declarations.module("host","pub items: () -> Vec<Integer>\npub after: () -> Integer\npub relay: a -> a").unwrap();
+        let source="use host\nstep = { (b, Nothing) x => (b, Just x), (b, Just p) x => (if p <= x { b } else { False }, Just x) }\nis_sorted: Ord a => Vec<a> -> Bool = xs => { (b, _) = xs | fold (True, Nothing) step\n b }\ntype Sorted<T: Ord>: Vec<T> where is_sorted self\nkeep: Ord a => Integer -> Sorted<a> -> Integer = n xs => host.after ()\napply_one = fn x y => {\n partial = fn x\n next = host.relay partial\n next y\n}\ngo = xs => apply_one keep 7 xs\n";
+        let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}(go, 7, \"s\")"),declarations.clone());
+        let module=crate::parse::parse(crate::lex::lex(&alloc::format!("{source}go (host.items ())"))).unwrap();let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();let executed=crate::compile::compile(&unit);let mut control=Machine::new(None);let mut outcome=control.run(&executed);let mut order=Vec::new();
+        loop {match outcome {
+            Outcome::Request(crate::embed::Request::Call {declaration,arguments,..})=>{let label=control.program().unwrap().tables.borrow().declarations[declaration].label.clone();order.push(label.clone());let value=match label.as_str() {
+                "items"=>{assert!(matches!(arguments.as_slice(),[Value::Unit]));Value::Seq(Rc::new(vec![Value::Int(1),Value::Int(2)]))},
+                "relay"=>{let [Value::Function(partial)]=arguments.as_slice() else {panic!("actual dynamic partial at relay")};assert_eq!(control.program().unwrap().bodies[partial.body].arity,2);assert!(matches!(partial.filled.as_slice(),[Value::Int(7)]));assert!(partial.guards.iter().any(|guard|guard.spot==1));arguments[0].clone()},
+                "after"=>{assert!(matches!(arguments.as_slice(),[Value::Unit]));Value::Int(7)},_=>panic!("unexpected original host call")};outcome=control.reply(&executed,crate::embed::Reply::Value(Ok(value)));},
+            Outcome::Done(result)=>{assert!(matches!(result,Ok(Value::Int(7))));break;},_=>panic!("only declared source requests"),
+        }}assert_eq!(order,["items","relay","after"]);
+        let program=machine.program().unwrap();let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let apply=tables.definitions.iter().position(|definition|definition.label=="apply_one").unwrap();let apply=program.definitions[apply].unwrap();assert_eq!(program.bodies[apply].arity,3);assert!(!program.bodies[apply].blocks.iter().flat_map(|block|&block.statements).any(|statement|matches!(statement,crate::mir::Statement::Assign(_,crate::mir::Rvalue::Closure {..}))));
+        let (partial_block,_)=program.bodies[apply].blocks.iter().enumerate().find(|(_,block)|block.nodes.last().is_some_and(|node|source.get(tables.nodes[*node].span.start..tables.nodes[*node].span.end)==Some("fn x"))).unwrap();let block=&program.bodies[apply].blocks[partial_block];let crate::mir::Terminator::Call {callee:crate::mir::Callee::Value(_),args,dest,..}=&block.terminator else {panic!("original dynamic fn x")};assert_eq!(args.len(),1);assert!(matches!(program.bodies[apply].locals[*dest].ty,ir::Type::Function {..}));let ir::Kind::Call {open,..}=&tables.nodes[*block.nodes.last().unwrap()].kind else {panic!("original closed supply")};assert!(open.is_empty());
+        let expected=ir::Type::Function {parameter:Box::new(ir::Type::Meaning {index:prelude.vec.unwrap(),arguments:vec![ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()}]}),result:Box::new(ir::Type::Meaning {index:prelude.integer.unwrap(),arguments:Vec::new()})};let mut roots=InputRoots::collect(&values[0],&expected,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let bodies=roots.callables.iter().map(|root|{let Value::Function(closure)=root.value else {unreachable!()};closure.body}).collect::<Vec<_>>();let references=crate::vm::admission::program_references(program,&shapes,&bodies,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();roots.callables.truncate(1);let fuel=machine.charged();let mut trace=roots.calls(program,&shapes,&references,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let call=trace.calls.iter().find(|call|call.site==(apply,partial_block)).expect("actual partial call context");assert!(call.targets.is_empty());assert!(call.results.iter().any(|result|matches!(result,CallResult::View(index) if trace.views[*index].supplied==1)),"completed underapplication must return its guarded view before relay reply");assert_eq!(machine.charged(),fuel);
     }
 
     #[test]
