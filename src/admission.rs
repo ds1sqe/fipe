@@ -637,32 +637,137 @@ impl Requirements {
     }
     /// Rows follow the prospective catalog; source/call records keep fixed code provenance.
     pub(crate) fn retain_rows(&mut self, tables: &ir::Tables) {
-        self.row_identities.retain(|&(dispatch, row), identity| {
-            tables.dispatch.get(dispatch).and_then(|d| d.rows.get(row))
-                == Some(identity)
-        });
-        let live =
-            |dispatch, row| self.row_identities.contains_key(&(dispatch, row));
-        self.rows.retain(|row| live(row.dispatch, row.row));
-        for (operations, uses) in
-            self.operations.iter_mut().zip(&mut self.bodies)
-        {
-            operations.retain(|record| match record.operation {
-                Operation::SelectedRow { dispatch, row, .. }
-                | Operation::DynamicRow { dispatch, row, .. }
-                | Operation::WalkedRow { dispatch, row, .. }
-                | Operation::ReceiverAdapter { dispatch, row } => {
-                    live(dispatch, row)
+        self.retain_rows_using(tables, None)
+            .expect("ordinary row retention has no proof limit");
+    }
+
+    fn row_equal(
+        left: &ir::DispatchRow,
+        right: &ir::DispatchRow,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunBound> {
+        meter.work(1)?;
+        if left.input_contract != right.input_contract
+            || left.declared_arity != right.declared_arity
+            || left.receiver_spot != right.receiver_spot
+            || !crate::vm::admission::types_equal(&left.ty, &right.ty, meter)?
+            || !crate::vm::admission::types_equal(&left.receiver, &right.receiver, meter)?
+        { return Ok(false); }
+        match (&left.argument, &right.argument) {
+            (Some(left), Some(right)) => {
+                if !crate::vm::admission::types_equal(left, right, meter)? {return Ok(false);}
+            },
+            (None, None) => (),
+            _ => return Ok(false),
+        }
+        Ok(match (&left.target, &right.target) {
+            (ir::Implementation::Field(left), ir::Implementation::Field(right))
+            | (ir::Implementation::Declared(left), ir::Implementation::Declared(right)) => left == right,
+            (ir::Implementation::Definition {index: left, meanings: a},
+                ir::Implementation::Definition {index: right, meanings: b}) => {
+                if left != right || a.len() != b.len() {return Ok(false);}
+                meter.work(u64::try_from(a.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                for (a, b) in a.iter().zip(b) {
+                    if !crate::vm::admission::types_equal(a, b, meter)? {return Ok(false);}
                 }
-                Operation::Source { .. } | Operation::Call { .. } => true,
+                true
+            },
+            (ir::Implementation::Derived {kind: left, ty: a},
+                ir::Implementation::Derived {kind: right, ty: b}) => {
+                left == right && crate::vm::admission::types_equal(a, b, meter)?
+            },
+            _ => false,
+        })
+    }
+
+    fn retain_rows_using(
+        &mut self,
+        tables: &ir::Tables,
+        meter: Option<&Rc<RunMeter>>,
+    ) -> Result<(), RunError> {
+        if let Some(meter) = meter {
+            meter.work(u64::try_from(self.row_identities.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+        }
+        let mut failure = None;
+        self.row_identities.retain(|&(dispatch, row), identity| {
+            if failure.is_some() {return true;}
+            let actual = tables.dispatch.get(dispatch).and_then(|d| d.rows.get(row));
+            let equal = if let Some(meter) = meter {
+                let equal = match actual {
+                    Some(actual) => Self::row_equal(identity, actual, meter),
+                    None => Ok(false),
+                };
+                match equal {
+                    Ok(false) => {
+                        // This structural walk pays for retiring the owned nested row.
+                        match Self::row_equal(identity, identity, meter) {
+                            Ok(_) => {producer::drain_row(identity); false},
+                            Err(bound) => {failure = Some(bound); true},
+                        }
+                    },
+                    Ok(true) => true,
+                    Err(bound) => {failure = Some(bound); true},
+                }
+            } else {actual == Some(identity)};
+            equal
+        });
+        if let Some(bound) = failure {return Err(bound.into());}
+        let live = |dispatch, row| self.row_identities.contains_key(&(dispatch, row));
+        let lookup_work = |count: usize| -> Result<(), RunBound> {
+            if let Some(meter) = meter {
+                let cost = self.row_identities.len().checked_add(1)
+                    .and_then(|width| width.checked_mul(2))
+                    .and_then(|width| count.checked_mul(width))
+                    .and_then(|cost| u64::try_from(cost).ok())
+                    .ok_or_else(|| meter.refuse(RunBound::Work))?;
+                meter.work(cost)?;
+            }
+            Ok(())
+        };
+        lookup_work(self.rows.len())?;
+        self.rows.retain(|row| live(row.dispatch, row.row));
+        if let Some(meter) = meter {
+            meter.work(u64::try_from(self.operations.len().min(self.bodies.len()))
+                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+        }
+        for (operations, uses) in self.operations.iter_mut().zip(&mut self.bodies) {
+            lookup_work(operations.len())?;
+            if let Some(meter) = meter {
+                meter.edges(operations.len())?;
+                meter.work(u64::try_from(uses.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?)?;
+                let comparisons = operations.len().checked_mul(operations.len())
+                    .and_then(|count| u64::try_from(count).ok())
+                    .ok_or_else(|| meter.refuse(RunBound::Work))?;
+                meter.work(comparisons)?;
+            }
+            operations.retain_mut(|record| {
+                if failure.is_some() {return true;}
+                let keep = match record.operation {
+                    Operation::SelectedRow {dispatch, row, ..}
+                    | Operation::DynamicRow {dispatch, row, ..}
+                    | Operation::WalkedRow {dispatch, row, ..}
+                    | Operation::ReceiverAdapter {dispatch, row} => live(dispatch, row),
+                    Operation::Source {..} | Operation::Call {..} => true,
+                };
+                if !keep {
+                    if let Some(meter) = meter {
+                        match record.operation.same(&record.operation, Some(meter)) {
+                            Ok(_) => producer::drain_operation(&mut record.operation),
+                            Err(bound) => {failure = Some(bound); return true;},
+                        }
+                    }
+                }
+                keep
             });
+            if let Some(bound) = failure {return Err(bound.into());}
             uses.clear();
             for record in operations {
-                if !uses.contains(&record.usage) {
-                    uses.push(record.usage);
-                }
+                if !uses.contains(&record.usage) {uses.push(record.usage);}
             }
         }
+        Ok(())
     }
 
     pub(crate) fn empty() -> Rc<Self> {
@@ -746,7 +851,8 @@ mod tests {
     fn changed_row_target_invalidates_every_row_context() {
         let old = ir::DispatchRow {
             input_contract: None,
-            ty: ir::Type::Unit,
+            ty: ir::Type::Function {parameter: alloc::boxed::Box::new(ir::Type::Parameter(7)),
+                result: alloc::boxed::Box::new(ir::Type::Tuple(vec![ir::Type::Unit]))},
             declared_arity: Some(0),
             receiver: ir::Type::Unit,
             receiver_spot: None,
@@ -781,8 +887,10 @@ mod tests {
                     block: 0,
                     dispatch: 0,
                     row: 0,
-                    receiver: ir::Type::Unit,
-                    bindings: Vec::new(),
+                    receiver: ir::Type::Tuple(vec![ir::Type::Parameter(7)]),
+                    bindings: vec![(7, ir::Type::Function {
+                        parameter: alloc::boxed::Box::new(ir::Type::Unit),
+                        result: alloc::boxed::Box::new(ir::Type::Unit)})],
                 },
             },
             BodyOperation {
@@ -816,10 +924,42 @@ mod tests {
             6,
             "live target retains contexts"
         );
+        let copier = producer::Copier {meter: Rc::new(RunMeter::new(RunLimits::default()))};
+        let original = captured.copied(&copier).unwrap();
         tables.dispatch[0].rows[0].target = ir::Implementation::Declared(1);
         captured.retain_rows(&tables);
         assert!(captured.rows().is_empty());
         assert_eq!(captured.body_operations(0).unwrap(), fixed);
         assert_eq!(captured.body_uses(0).unwrap(), [0]);
+
+        let mut bounded = original.copied(&copier).unwrap();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        bounded.retain_rows_using(&tables, Some(&meter)).unwrap();
+        assert!(bounded.rows().is_empty());
+        assert_eq!(bounded.body_operations(0).unwrap(), fixed);
+        assert_eq!(bounded.body_uses(0).unwrap(), [0]);
+        let used = meter.charges();
+        let exact = RunLimits {nodes: used.nodes, edges: used.edges,
+            members: used.members, work: used.work};
+        original.copied(&copier).unwrap().retain_rows_using(&tables,
+            Some(&Rc::new(RunMeter::new(exact)))).unwrap();
+        for (bound, amount) in [(RunBound::Nodes, used.nodes as u64),
+            (RunBound::Edges, used.edges as u64), (RunBound::Work, used.work)] {
+            assert!(amount > 0);
+            for remaining in [0, amount - 1] {
+                let mut limits = exact;
+                match bound {
+                    RunBound::Nodes => limits.nodes = remaining as usize,
+                    RunBound::Edges => limits.edges = remaining as usize,
+                    RunBound::Work => limits.work = remaining,
+                    _ => unreachable!(),
+                }
+                assert!(matches!(original.copied(&copier).unwrap().retain_rows_using(
+                    &tables, Some(&Rc::new(RunMeter::new(limits)))),
+                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+                assert_eq!(original.rows.len(), 1);
+                assert_eq!(original.operations[0].len(), 6);
+            }
+        }
     }
 }
