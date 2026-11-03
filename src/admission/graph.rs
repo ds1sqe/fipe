@@ -1401,6 +1401,24 @@ mod tests {
         assert_eq!(machine.charged(),fuel);
     }
 
+    #[test]
+    fn retained_partial_callback_keeps_its_actual_filled_result_constraint() {
+        extern crate std;
+        let (machine,values,shapes)=stored_callback_fixture("positive: Integer -> Bool = x => x > 0\nhold_value = left right => left\nwrong = hold_value 7\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make positive, wrong, 7, \"s\")",crate::decl::Declarations::new());
+        let (Value::Function(parent),Value::Function(child))=(&values[0],&values[1]) else {panic!("genuine carrier and partial")};
+        assert!(matches!(child.filled.as_slice(),[Value::Int(7)]));
+        let program=machine.program().unwrap();let actual=crate::vm::admission::closure_callable(program,&shapes,child,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let ir::Type::Function {result,..}=&actual.0[0] else {panic!("remaining callable")};
+        std::println!("partial body={} hidden={:?} result={result:?} meanings={:?}",child.body,program.bodies[child.body].hidden,child.meanings);
+        let mut malformed=parent.as_ref().clone();malformed.captures[0]=values[1].clone();let malformed=Value::Function(Rc::new(malformed));
+        let tables=program.tables.borrow();let prelude=Prelude::new(&tables);let opaque=ir::Type::Parameter(usize::MAX);
+        let mut valid=InputRoots::collect(&values[0],&opaque,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let mut invalid=InputRoots::collect(&malformed,&opaque,&tables,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
+        let fuel=machine.charged();valid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        assert!(matches!(invalid.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})),"the actual filled Integer cannot become a Bool result");
+        assert_eq!(machine.charged(),fuel);
+    }
+
     const ALIAS_SCOPE_SOURCE:&str="origin = x => echo x\nalias = origin\nvector_alias: Vec<a> -> Vec<a> = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\n(alias, vector_alias, make 7, make \"s\", 7, \"s\")";
 
     #[test]
