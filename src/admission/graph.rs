@@ -1814,6 +1814,14 @@ impl<'a> Trace<'a> {
                         Rc::clone(meter),
                     )?;
             }
+            ValueSource::DefaultLeaf(source) => {
+                let producer = self.calls.get(source.call).ok_or_else(invalid)?;
+                if !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
+                    return Err(invalid());
+                }
+                crate::vm::admission::native_record_output_leaf(source.evidence.leaf, input,
+                    current.shape.result(), &program.tables.borrow(), Rc::clone(meter))?;
+            }
             _ => return Err(invalid()),
         }
         meter.nodes(1)?;
@@ -3721,7 +3729,29 @@ impl<'a> Trace<'a> {
                         }
                     }
                 }
-                ValueSource::DefaultLeaf(_) => ready = false,
+                ValueSource::DefaultLeaf(source) => {
+                    let producer = self.calls.get(source.call).ok_or_else(invalid)?;
+                    ready &= producer.complete;
+                    let current_input = shape.parameters().get(1).ok_or_else(invalid)?;
+                    let original_input = if let ValueSource::NativeOutput(index) = original {
+                        let prior = self.outputs.get(index).ok_or_else(invalid)?;
+                        let owner = self.calls.get(prior.call).ok_or_else(invalid)?;
+                        ready &= owner.complete;
+                        if !crate::vm::admission::types_equal(owner.shape.result(), current_input, meter)? {
+                            return Err(invalid());
+                        }
+                        self.calls.get(prior.origin).and_then(|call| call.shape.parameters().get(1))
+                            .ok_or_else(invalid)?
+                    } else {current_input};
+                    if !crate::vm::admission::types_equal(producer.shape.result(), original_input, meter)? {
+                        return Err(invalid());
+                    }
+                    if matches!(source.evidence.leaf,
+                        crate::vm::admission::DefaultLeaf::Record {constructor, ..} if constructor != 0) && payload {
+                        meter.edges(1)?;
+                        passthrough.push(original);
+                    } else {ready = false;}
+                }
                 _ => (),
             }
         }
@@ -4027,12 +4057,25 @@ impl<'a> Trace<'a> {
                                     at: Locator::default(),
                                 });
                             }
+                            complete &= owner.complete;
                             Some(output)
                         } else {
                             None
                         };
                         let source =
                             native.map_or(source, |output| output.source);
+                        if let (Some(native), ValueSource::DefaultLeaf(source)) = (native, source) {
+                            let producer = self.calls.get(source.call).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            let first = self.calls.get(native.origin).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            let input = first.shape.parameters().get(1).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                            if !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
+                                return Err(RunError::InvalidInputReference {at: Locator::default()});
+                            }
+                            complete &= producer.complete;
+                            crate::vm::admission::native_record_output_leaf(source.evidence.leaf,
+                                input, expected, &program.tables.borrow(), Rc::clone(meter))?;
+                            continue;
+                        }
                         if matches!(expected, ir::Type::Function { .. }) {
                             let shape =
                                 crate::vm::admission::callable_expectation(
@@ -4446,6 +4489,16 @@ impl<'a> Trace<'a> {
                 if matches!(callee, Callee::Host(_)) {
                     continue;
                 }
+                if matches!(callee, Callee::Derived {kind: ir::Derived::Default, ..}) && call.complete {
+                    let mut closed = !call.results.is_empty();
+                    for result in &call.results {
+                        meter.work(1)?;
+                        closed &= matches!(result, CallResult::DefaultLeaf(source)
+                            if source.call == index && source.evidence.intrinsic.is_none());
+                    }
+                    if closed {continue;}
+                }
+
                 if !matches!(
                     callee,
                     Callee::Body(_)
@@ -4987,6 +5040,10 @@ impl<'a> Trace<'a> {
                     continue;
                 }
                 SourceWork::Preflight { source, goal } => {
+                    if let ValueSource::NativeOutput(index) = source {
+                        let output = self.outputs.get(index).ok_or_else(invalid)?;
+                        results[goal].complete &= self.calls.get(output.call).ok_or_else(invalid)?.complete;
+                    }
                     let source = self.native_base(source, meter)?;
                     meter.work(
                         u64::try_from(preflight.len())
@@ -7091,10 +7148,20 @@ mod tests {
 
     #[test]
     fn inactive_map_from_an_actual_default_leaf_preserves_constructor_and_owner() {
+        inactive_default_leaf(false);
+    }
+    #[test]
+    fn inactive_default_leaf_chain_preserves_first_input_and_latest_result() {
+        inactive_default_leaf(true);
+    }
+    fn inactive_default_leaf(chain: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
-        let code = Executable::check_source(
-            "use host\ntype Input { value: Maybe<Integer> }\nmapper: Integer -> String = value => { _ = host.echo value\n\"unused\" }\ninput = Input\nmapped: Maybe<String> = input.value | map mapper\nmapped",
+        let final_mapping = if chain {
+            "intermediate: Maybe<String> = input.value | map mapper\nmapper2: String -> Maybe<Bool> = _ => Nothing\nmapped: Maybe<Bool> = Maybe.then mapper2 intermediate"
+        } else {"mapped: Maybe<String> = input.value | map mapper"};
+        let text = alloc::format!("use host\ntype Input {{ value: Maybe<Integer> }}\nmapper: Integer -> String = value => {{ _ = host.echo value\n\"unused\" }}\ninput = Input\n{final_mapping}\nmapped");
+        let code = Executable::check_source(&text,
             declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
         let definition = |label: &str| code.0.program.tables.borrow().definitions.iter()
@@ -7124,7 +7191,7 @@ mod tests {
         let native = trace.calls.iter().position(|call| matches!(
             program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
-                if program.tables.borrow().declarations[index].label == "map")).unwrap();
+                if program.tables.borrow().declarations[index].label == if chain {"then"} else {"map"})).unwrap();
         assert!(trace.calls.iter().any(|call| call.results.iter().any(|result|
             matches!(result, CallResult::DefaultLeaf(source) if matches!(source.evidence.leaf,
                 crate::vm::admission::DefaultLeaf::Record {constructor: 1, ..})))),
@@ -7139,6 +7206,8 @@ mod tests {
             if let CallResult::NativeOutput(index) = result {Some(*index)} else {None}).unwrap();
         assert!(matches!(trace.outputs[output].source, ValueSource::DefaultLeaf(_)),
             "native passthrough retains the actual Default producer owner");
+        if chain {assert_ne!(trace.outputs[output].origin, trace.outputs[output].call);}
+
         let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
         let (returned, ready) = trace.return_fields(program, &references, main, &[], &meter).unwrap();
         assert!(ready && returned.iter().any(|source| matches!(source,

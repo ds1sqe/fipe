@@ -2749,6 +2749,28 @@ pub(crate) fn mapped_output_fields(
     })
 }
 
+pub(crate) fn native_record_output_leaf(
+    leaf: DefaultLeaf,
+    input: &Type,
+    result: &Type,
+    tables: &ir::Tables,
+    meter: Rc<RunMeter>,
+) -> Result<(), crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let checked = (|| {
+        let invalid = || crate::value::Reason::Host("invalid native leaf record output".into());
+        let DefaultLeaf::Record {meaning, constructor} = leaf else {return Err(invalid());};
+        let Type::Meaning {index, arguments} = input else {return Err(invalid());};
+        if *index != meaning {return Err(invalid());}
+        let source = record_field_types(tables, meaning, arguments, constructor, 0, &work)?;
+        let _output = unchanged_record_fields(tables, &source, result, meaning, constructor, 0, &work)?;
+        Ok(())
+    })();
+    checked.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
+        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
+}
+
 pub(crate) fn native_record_output_value(
     value: &crate::value::Value,
     input: &Type,
