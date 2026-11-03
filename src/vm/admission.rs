@@ -731,6 +731,75 @@ impl PreparedProgram {
         meter.edges(1)?;
         Ok(Rc::clone(&self.prelude))
     }
+    pub(crate) fn visit_entries(
+        &self,
+        machine: &super::Machine,
+        meter: &Rc<RunMeter>,
+        mut visit: impl FnMut(usize, Forest) -> Result<(), crate::admission::RunError>,
+    ) -> Result<(), crate::admission::RunError> {
+        let program = self.program();
+        for (module, body) in &program.inits {
+            meter.work(1)?;
+            if self.joined.fresh || !machine.initialized.get(*module).copied().unwrap_or(false) {
+                visit(*body, initial_body_context(program, &self.shapes, *body, meter)?)?;
+            }
+        }
+        meter.work(1)?;
+        visit(program.main, initial_body_context(program, &self.shapes, program.main, meter)?)
+    }
+    pub(crate) fn global_context(
+        &self,
+        machine: &super::Machine,
+        definition: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<(usize, Forest)>, crate::admission::RunError> {
+        if self.known_global(machine, self.program(), definition, meter)?.is_some() {
+            return Ok(None);
+        }
+        let Some(body) = self.program().globals.get(definition).copied().flatten() else {
+            return Ok(None);
+        };
+        Ok(Some((body, initial_body_context(self.program(), &self.shapes, body, meter)?)))
+    }
+    pub(crate) fn visit_global_entries(
+        &self,
+        machine: &super::Machine,
+        site: (usize, usize),
+        meter: &Rc<RunMeter>,
+        mut visit: impl FnMut(usize, Forest) -> Result<(), crate::admission::RunError>,
+    ) -> Result<(), crate::admission::RunError> {
+        use crate::admission::{Locator, RunError};
+        let invalid = || RunError::InvalidReference {at: Locator {
+            body: Some(site.0), block: Some(site.1), ..Locator::default()}};
+        let block = self.program().bodies.get(site.0).and_then(|body| body.blocks.get(site.1))
+            .ok_or_else(invalid)?;
+        meter.work(u64::try_from(block.statements.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+        meter.work(1)?;
+        let mut failure = None;
+        let mut operand = |operand: &crate::mir::Operand| {
+            let result = (|| {
+                meter.work(1)?;
+                if let crate::mir::Operand::Global(definition) = operand {
+                    if let Some((body, meanings)) = self.global_context(machine, *definition, meter)? {
+                        visit(body, meanings)?;
+                    }
+                }
+                Ok::<_, RunError>(())
+            })();
+            match result {
+                Ok(()) => Ok(None),
+                Err(error) => {failure = Some(error); Err(crate::value::Reason::Budget)},
+            }
+        };
+        let result = (|| {
+            for statement in &block.statements {
+                super::globals::in_statement(statement, &mut operand)?;
+            }
+            super::globals::in_terminator(&block.terminator, &mut operand)?;
+            Ok::<_, crate::value::Reason>(())
+        })();
+        result.map_err(|_| failure.unwrap_or_else(invalid))
+    }
     pub(crate) fn known_global<'a>(
         &self,
         machine: &'a super::Machine,
@@ -1370,6 +1439,31 @@ fn extend_parameters(
         if capture_creator&&position<shape.creator {let mut ty=project(&Type::Parameter(*parameter))?;projected.0.append(&mut ty.0);}else{work.nodes(1)?;projected.0.push(Type::Parameter(*parameter));}
     }
     Ok(())
+}
+
+/// Original stage and lazy-global entry starts with no captures, arguments or
+/// hidden prefix. Only the checked symbolic suffix is added, as at enter_next.
+fn initial_body_context(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    index: usize,
+    meter: &Rc<RunMeter>,
+) -> Result<Forest, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let at = Locator {body: Some(index), ..Locator::default()};
+    let invalid = || RunError::InvalidReference {at};
+    meter.nodes(1)?;
+    meter.work(1)?;
+    let body = program.bodies.get(index).ok_or_else(invalid)?;
+    let shape = shapes.get(index).and_then(Option::as_ref).ok_or_else(invalid)?;
+    if body.node != shape.source_node || body.arity != 0 || body.captures != 0 || !body.hidden.is_empty() {
+        return Err(invalid());
+    }
+    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let mut meanings = Forest::default();
+    extend_parameters(&mut meanings, shape, false, &work, |_| unreachable!("no creator frame"))
+        .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
+    Ok(meanings)
 }
 
 pub(crate) fn emitted_body_context(

@@ -305,6 +305,13 @@ impl<'a> InputRoots<'a> {
                 )?,
             },
         };
+        if let Some(prepared) = prepared {
+            prepared.visit_entries(machine, &meter, |body, meanings| {
+                meter.nodes(1)?;
+                trace.insert(body, Rc::new(meanings), None, Vec::new(), &meter)?;
+                Ok(())
+            })?;
+        }
         for root in &self.callables {
             meter.work(1)?;
             let Value::Function(closure) = root.value else {
@@ -427,6 +434,13 @@ impl<'a> InputRoots<'a> {
                                 ..Locator::default()
                             },
                         })?;
+                    if let Some(prepared) = prepared {
+                        prepared.visit_global_entries(machine, (body, block), &meter, |body, meanings| {
+                            meter.nodes(1)?;
+                            trace.insert(body, Rc::new(meanings), None, Vec::new(), &meter)?;
+                            Ok(())
+                        })?;
+                    }
                     let crate::mir::Terminator::Call { callee, args, .. } =
                         &current.terminator
                     else {
@@ -3726,6 +3740,24 @@ impl<'a> Trace<'a> {
                             goal,
                             meter,
                         )?;
+                    } else if let Some((target, meanings)) = self.prepared.zip(self.machine)
+                        .map(|(prepared, machine)| prepared.global_context(machine, index, meter))
+                        .transpose()?.flatten() {
+                        meter.nodes(1)?;
+                        let target = self.insert(target, Rc::new(meanings), None, Vec::new(), meter)?;
+                        let mut found = false;
+                        for &(body_index, returned) in references {
+                            meter.work(1)?;
+                            if body_index != self.contexts[target].body {continue;}
+                            let returned_block = program.bodies.get(body_index)
+                                .and_then(|body| body.blocks.get(returned)).ok_or_else(invalid)?;
+                            if matches!(returned_block.terminator, Terminator::Return) {
+                                found = true;
+                                SourceWork::read(&mut pending, target, returned, returned_block.statements.len(),
+                                    Operand::Local(0), &item.fields, goal, meter)?;
+                            }
+                        }
+                        results[goal].complete &= found;
                     } else {
                         results[goal].complete = false;
                     }
@@ -4227,6 +4259,68 @@ mod tests {
         vm::Machine,
     };
     use alloc::{boxed::Box, vec};
+
+    #[test]
+    fn prepared_main_proves_lazy_global_code_without_running_it() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(declarations,
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let Outcome::Done(report) = source.line("use host\nlazy = host.echo 7\nlazy") else {
+            panic!("original source publication does not execute runtime host code");
+        };
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let code = report.executable().unwrap();
+        let mut machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None, true,
+            Rc::clone(&setup)).unwrap();
+        let program = prepared.program();
+        let lazy = program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == "lazy").unwrap();
+        let initializer = program.globals[lazy].expect("actual lazy global body");
+        assert_ne!(program.main, initializer);
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&setup)).unwrap();
+        let roots = InputRoots {callables: Vec::new()};
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let trace = roots.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        assert!(trace.contexts.iter().any(|context| context.body == program.main));
+        assert!(trace.contexts.iter().any(|context| context.body == initializer));
+        let tables = program.tables.borrow();
+        let echo = tables.declarations.iter().position(|declaration| declaration.label == "echo").unwrap();
+        assert!(trace.calls.iter().any(|call| call.complete && matches!(
+            &program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(declaration), ..}
+                | crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
+                    if *declaration == echo)), "the actual pending initializer requirement joins the graph");
+        drop(tables);
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+        let used = meter.charges();
+        drop(trace);
+        for limits in [RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work},
+            RunLimits {nodes: used.nodes - 1, ..RunLimits::default()},
+            RunLimits {edges: used.edges - 1, ..RunLimits::default()},
+            RunLimits {work: used.work - 1, ..RunLimits::default()}] {
+            let exact = limits.nodes == used.nodes && limits.edges == used.edges && limits.work == used.work;
+            let result = roots.calls_prepared(&prepared, &references, &machine,
+                Rc::new(RunMeter::new(limits)));
+            if exact {assert!(result.is_ok());} else {assert!(matches!(result, Err(RunError::LimitExceeded {..})));}
+            assert!(machine.program().is_none());
+            assert_eq!(machine.charged(), 0);
+        }
+        let ready = prepared.finish(&[echo], Rc::clone(&setup)).unwrap();
+        let (program, _owners, _lease) = ready.install(&mut machine);
+        let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) =
+            crate::vm::admission::run_installed(&mut machine) else {panic!("original initializer executes only after installation");};
+        assert_eq!(declaration, echo);
+        assert!(matches!(arguments.as_slice(), [Value::Int(7)]));
+        assert!(matches!(machine.reply(&program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
+            Outcome::Done(Ok(Value::Int(7)))));
+    }
 
     #[test]
     fn prepared_graph_borrows_only_surviving_initialized_globals() {
