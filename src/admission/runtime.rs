@@ -864,7 +864,7 @@ mod authority_tests {
         assert!(crate::vm::admission::native_default(program, declaration, Rc::clone(&proof)).unwrap());
         let Bindings {natives, deferred, hosts} = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
         assert!(hosts.is_empty() && deferred.is_empty());
-        assert!(natives.contains(&declaration), "selected row is installed rather than only classified");
+        assert!(natives.contains(&declaration), "the literal declaration is installed rather than only classified");
         drop(deferred);
         drop(trace);
         assert!(owner.machine.program().is_none());

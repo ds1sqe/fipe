@@ -6840,6 +6840,69 @@ mod tests {
     }
 
     #[test]
+    fn active_filter_output_retains_original_callable_elements_and_predicate_effects() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub keep: () -> Bool\npub echo: Integer -> Integer\npub other: Integer -> Integer").unwrap();
+        let code = Executable::check_source(
+            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\npredicate: (() -> Integer) -> Bool = _ => host.keep ()\nfiltered: Vec<() -> Integer> = [left, right] | filter predicate\n(filtered, (filtered | { [a, b] => (a (), b ()), _ => (0, 0) }))",
+            declarations, Vec::new(), crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
+        let definition = |label: &str| code.0.program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == label).unwrap();
+        let mut control = Machine::new(None);
+        let mut outcome = control.run(&code.0.program);
+        for (label, argument, answer) in [
+            ("keep", Value::Unit, Prelude::new(&code.0.program.tables.borrow()).bool(true)),
+            ("keep", Value::Unit, Prelude::new(&code.0.program.tables.borrow()).bool(true)),
+            ("echo", Value::Int(7), Value::Int(7)),
+            ("other", Value::Int(9), Value::Int(9)),
+        ] {
+            let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+                panic!("original Filter predicate and downstream callback request order: {outcome:?}");
+            };
+            assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, label);
+            assert_eq!(arguments, [argument]);
+            outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(answer)));
+        }
+        let Outcome::Done(Ok(Value::Tuple(values))) = outcome else {panic!("original Filter completion");};
+        assert!(matches!(&values[1], Value::Tuple(values) if values.as_slice() == [Value::Int(7), Value::Int(9)]));
+        let Value::Seq(filtered) = &values[0] else {panic!("original filtered sequence");};
+        assert_eq!(filtered.len(), 2);
+        for (index, label) in ["left", "right"].iter().enumerate() {
+            let original = control.globals().find(|(slot, _)| *slot == definition(label)).unwrap().1;
+            assert!(matches!((&filtered[index], original), (Value::Function(value), Value::Function(original))
+                if Rc::ptr_eq(value, original)), "Filter retains each original element rather than predicate Bool data");
+        }
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(
+            &prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let native = trace.calls.iter().position(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == "filter")).unwrap();
+        assert!(trace.calls[native].complete);
+        let predicate = program.definitions[definition("predicate")].unwrap();
+        assert!(trace.calls[native].targets.iter().any(|index| trace.contexts[*index].body == predicate));
+        for label in ["left", "right"] {
+            let body = program.definitions[definition(label)].unwrap();
+            assert!(trace.contexts.iter().any(|context| context.body == body && context.entered_by.is_some()),
+                "downstream Filter extraction must enter each possible original element");
+        }
+        let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+        let (returned, ready) = trace.return_fields(program, &references, main, &[0], &meter).unwrap();
+        assert!(ready && !returned.is_empty(), "the retained filtered container is known independently of downstream Host replies");
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
     fn active_map_output_retains_the_actual_mapper_returned_callback() {
         active_map_output(false, false);
     }
