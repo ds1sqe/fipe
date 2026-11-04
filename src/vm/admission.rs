@@ -2827,27 +2827,62 @@ pub(crate) fn filtered_output_element(
     use crate::admission::{Locator, RunError};
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let checked = (|| {
-        let invalid = || crate::value::Reason::Host("invalid filtered output schema".into());
-        let Some(input) = sequence_element(input, input_extent, prelude, &work)? else {return Ok(None);};
-        let Type::Meaning {index, arguments} = result else {return Err(invalid());};
-        if ![prelude.vec, prelude.deque].contains(&Some(*index)) || arguments.len() != 1 {
+        let invalid = || {
+            crate::value::Reason::Host("invalid filtered output schema".into())
+        };
+        let Some(input) =
+            sequence_element(input, input_extent, prelude, &work)?
+        else {
+            return Ok(None);
+        };
+        let Type::Meaning { index, arguments } = result else {
+            return Err(invalid());
+        };
+        if ![prelude.vec, prelude.deque].contains(&Some(*index))
+            || arguments.len() != 1
+        {
             return Err(invalid());
         }
-        let mut input = super::resource::materialize(input, &[], &[], tables, &work, &mut Ok)?;
-        let mut output = super::resource::materialize(&arguments[0], &[], &[], tables, &work, &mut Ok)?;
+        let mut input = super::resource::materialize(
+            input,
+            &[],
+            &[],
+            tables,
+            &work,
+            &mut Ok,
+        )?;
+        let mut output = super::resource::materialize(
+            &arguments[0],
+            &[],
+            &[],
+            tables,
+            &work,
+            &mut Ok,
+        )?;
         normalize_projected(&mut input, tables, &work)?;
         normalize_projected(&mut output, tables, &work)?;
         if !super::resource::equal_current(&input.0[0], &output.0[0], &work)?
             || predicate.parameters().len() != 1
-            || !super::resource::equal_current(&input.0[0], &predicate.parameters()[0], &work)?
+            || !super::resource::equal_current(
+                &input.0[0],
+                &predicate.parameters()[0],
+                &work,
+            )?
             || !matches!(predicate.result(), Type::Meaning {index, arguments}
-                if Some(*index) == prelude.bool && arguments.is_empty()) {
+                if Some(*index) == prelude.bool && arguments.is_empty())
+        {
             return Err(invalid());
         }
         Ok(Some(output))
     })();
-    checked.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
+    checked.map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidInputReference {
+                at: Locator::default(),
+            },
+            Into::into,
+        )
+    })
 }
 
 pub(crate) fn native_record_output_leaf(
