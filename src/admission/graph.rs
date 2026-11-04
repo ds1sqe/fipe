@@ -7429,26 +7429,60 @@ mod tests {
 
     #[test]
     fn map_after_filter_retains_variable_length_original_element_authority() {
-        selection_chain(true);
+        selection_chain(true, SelectionCase::All);
     }
     #[test]
     fn second_filter_retains_prior_selection_owner_and_original_elements() {
-        selection_chain(false);
+        selection_chain(false, SelectionCase::All);
     }
-    fn selection_chain(map: bool) {
+    #[test]
+    fn map_after_compacted_filter_keeps_the_original_right_capture() {
+        selection_chain(true, SelectionCase::FirstCompacted);
+    }
+    #[test]
+    fn second_filter_can_remove_an_additional_original_element() {
+        selection_chain(false, SelectionCase::SecondCompacted);
+    }
+    #[test]
+    fn map_after_known_empty_filter_keeps_its_mapper_unentered() {
+        selection_chain(true, SelectionCase::EmptyInput);
+    }
+    #[test]
+    fn second_filter_after_known_empty_input_keeps_both_predicates_unentered() {
+        selection_chain(false, SelectionCase::EmptyInput);
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum SelectionCase {All, FirstCompacted, SecondCompacted, EmptyInput}
+    fn selection_chain(map: bool, case: SelectionCase) {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub echo: Integer -> Integer\npub other: Integer -> Integer").unwrap();
+        declarations.module("host", "pub echo: Integer -> Integer\npub other: Integer -> Integer\npub keep: () -> Bool").unwrap();
+        let empty = case == SelectionCase::EmptyInput;
+        let compacted = matches!(case, SelectionCase::FirstCompacted | SelectionCase::SecondCompacted);
+        let predicate = if case == SelectionCase::FirstCompacted {"host.keep ()"} else {"True"};
+        let predicate2 = if case == SelectionCase::SecondCompacted {"host.keep ()"} else {"True"};
+        let input = if empty {"[]"} else {"[left, right]"};
         let tail = if map {
-            "mapper: (() -> Integer) -> (() -> Integer) = callback => (_ => callback ())\noutput: Vec<() -> Integer> = filtered | map mapper"
+            alloc::string::String::from("mapper: (() -> Integer) -> (() -> Integer) = callback => (_ => callback ())\noutput: Vec<() -> Integer> = filtered | map mapper")
         } else {
-            "predicate2: (() -> Integer) -> Bool = _ => True\noutput: Vec<() -> Integer> = filtered | filter predicate2"
+            alloc::format!("predicate2: (() -> Integer) -> Bool = _ => {predicate2}\noutput: Vec<() -> Integer> = filtered | filter predicate2")
         };
-        let text = alloc::format!("use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\npredicate: (() -> Integer) -> Bool = _ => True\noriginal: Vec<() -> Integer> = [left, right]\nfiltered: Vec<() -> Integer> = original | filter predicate\n{tail}\n(original, filtered, output, (output | {{ [a, b] => (a (), b ()), _ => (0, 0) }}))");
+        let answer = if empty {"(0, 0)"} else {"output | { [a, b] => (a (), b ()), [a] => (0, a ()), _ => (0, 0) }"};
+        let text = alloc::format!("use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\npredicate: (() -> Integer) -> Bool = _ => {predicate}\noriginal: Vec<() -> Integer> = {input}\nfiltered: Vec<() -> Integer> = original | filter predicate\n{tail}\n(original, filtered, output, ({answer}))");
         let code = Executable::check_source(&text, declarations, Vec::new(),
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let mut control = Machine::new(None);
         let mut outcome = control.run(&code.0.program);
-        for (label, number) in [("echo", 7), ("other", 9)] {
+        if compacted {
+            for answer in [false, true] {
+                let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {panic!("actual selection predicate request");};
+                assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "keep");
+                assert_eq!(arguments, [Value::Unit]);
+                let answer = Prelude::new(&code.0.program.tables.borrow()).bool(answer);
+                outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(answer)));
+            }
+        }
+        let requests: &[(&str, i64)] = if empty {&[]} else if compacted {&[("other", 9)]} else {&[("echo", 7), ("other", 9)]};
+        for &(label, number) in requests {
             let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
                 panic!("original chained selection invokes its actual element: {outcome:?}");
             };
@@ -7457,18 +7491,23 @@ mod tests {
             outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(number))));
         }
         let Outcome::Done(Ok(Value::Tuple(values))) = outcome else {panic!("original selection chain completion");};
-        assert!(matches!(&values[3], Value::Tuple(values) if values.as_slice() == [Value::Int(7), Value::Int(9)]));
+        assert!(matches!(&values[3], Value::Tuple(values) if values.as_slice() == [Value::Int(if compacted || empty {0} else {7}), Value::Int(if empty {0} else {9})]));
         let (Value::Seq(original), Value::Seq(filtered), Value::Seq(output)) = (&values[0], &values[1], &values[2])
             else {panic!("actual source, selected and final sequences");};
-        assert_eq!((original.len(), filtered.len(), output.len()), (2, 2, 2));
-        for index in 0..2 {
-            let (Value::Function(original), Value::Function(filtered), Value::Function(output)) =
-                (&original[index], &filtered[index], &output[index]) else {panic!("original callable elements");};
-            assert!(Rc::ptr_eq(original, filtered));
+        assert_eq!(original.len(), if empty {0} else {2});
+        assert_eq!(filtered.len(), if empty {0} else if case == SelectionCase::FirstCompacted {1} else {2});
+        assert_eq!(output.len(), if empty {0} else if compacted {1} else {2});
+        for (index, value) in filtered.iter().enumerate() {
+            let original = &original[if case == SelectionCase::FirstCompacted {index + 1} else {index}];
+            assert!(matches!((original, value), (Value::Function(original), Value::Function(value)) if Rc::ptr_eq(original, value)));
+        }
+        for (index, value) in output.iter().enumerate() {
+            let filtered = &filtered[if case == SelectionCase::SecondCompacted {index + 1} else {index}];
+            let (Value::Function(filtered), Value::Function(value)) = (filtered, value) else {panic!("actual final callable");};
             if map {
-                assert!(!Rc::ptr_eq(filtered, output));
-                assert!(matches!(output.captures.as_slice(), [Value::Function(value)] if Rc::ptr_eq(value, filtered)));
-            } else {assert!(Rc::ptr_eq(filtered, output));}
+                assert!(!Rc::ptr_eq(filtered, value));
+                assert!(matches!(value.captures.as_slice(), [Value::Function(value)] if Rc::ptr_eq(value, filtered)));
+            } else {assert!(Rc::ptr_eq(filtered, value));}
         }
         let machine = Machine::new(None);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
@@ -7494,18 +7533,18 @@ mod tests {
         let output_source = if map {
             let index = trace.calls[tail].results.iter().find_map(|result|
                 if let CallResult::MappedOutput(index) = result {Some(*index)} else {None}).unwrap();
-            assert!(trace.mapped_outputs[index].layout == MapLayout::SequenceSelection(2),
+            assert!(trace.mapped_outputs[index].layout == MapLayout::SequenceSelection(if empty {0} else {2}),
                 "Map preserves an upper bound rather than inventing an exact output length");
             assert!(matches!(trace.mapped_outputs[index].source, ValueSource::NativeOutput(index) if index == prior));
             ValueSource::MappedOutput(index)
         } else {
             let index = trace.calls[tail].results.iter().find_map(|result|
                 if let CallResult::NativeOutput(index) = result {Some(*index)} else {None}).unwrap();
-            assert!(trace.outputs[index].kind == NativeOutputKind::FilterSequence {input_extent: 2});
+            assert!(trace.outputs[index].kind == NativeOutputKind::FilterSequence {input_extent: if empty {0} else {2}});
             assert!(matches!(trace.outputs[index].source, ValueSource::NativeOutput(index) if index == prior));
             ValueSource::NativeOutput(index)
         };
-        for field in 0..2 {
+        for field in 0..if empty {0} else {2} {
             let projected = trace.source_work(program, &references, SourceWork::Emit {
                 source: output_source, fields: alloc::vec![field], goal: 0,
             }, &meter).unwrap();
@@ -7546,7 +7585,7 @@ mod tests {
         let pending = trace.source_work(program, &references, SourceWork::Emit {
             source: output_source, fields: alloc::vec![0], goal: 0,
         }, &meter).unwrap();
-        assert!(!pending.complete && !pending.values.is_empty(),
+        assert!(!pending.complete && (empty || !pending.values.is_empty()),
             "a pending prior selection preserves known results without certifying a later independent mapper");
         let pending_whole = trace.source_work(program, &references, SourceWork::Emit {
             source: output_source, fields: Vec::new(), goal: 0,
@@ -7558,7 +7597,15 @@ mod tests {
         for label in ["left", "right"] {
             let definition = program.tables.borrow().definitions.iter().position(|definition| definition.label == label).unwrap();
             let body = program.definitions[definition].unwrap();
-            assert!(trace.contexts.iter().any(|context| context.body == body && context.entered_by.is_some()));
+            assert_eq!(trace.contexts.iter().any(|context| context.body == body && context.entered_by.is_some()), !empty);
+        }
+        if empty {
+            for label in ["predicate", if map {"mapper"} else {"predicate2"}] {
+                let definition = program.tables.borrow().definitions.iter().position(|definition| definition.label == label).unwrap();
+                let body = program.definitions[definition].unwrap();
+                assert!(trace.contexts.iter().any(|context| context.body == body));
+                assert!(trace.contexts.iter().filter(|context| context.body == body).all(|context| context.entered_by.is_none()));
+            }
         }
         let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
         let (returned, ready) = trace.return_fields(program, &references, main, &[2], &meter).unwrap();
