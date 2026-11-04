@@ -952,9 +952,8 @@ mod authority_tests {
         let declaration = child.intrinsic.expect("the selected original child requires its actual native cache entry");
         assert!(matches!(program.tables.borrow().dispatch[member].rows[row.row].target,
             crate::ir::Implementation::Declared(index) if index == declaration));
-        let string = prepared.prelude().string.unwrap();
-        let wrong = crate::ir::Type::Meaning {index: prepared.prelude().vec.unwrap(), arguments: alloc::vec![
-            crate::ir::Type::Meaning {index: string, arguments: Vec::new()}]};
+        let wrong = crate::ir::Type::Meaning {index: prepared.prelude().vec.unwrap(),
+            arguments: alloc::vec![crate::ir::Type::Unit]};
         let mut original = crate::value::resource::Forest(alloc::vec![core::mem::replace(
             &mut program.tables.borrow_mut().dispatch[member].rows[row.row].ty, wrong)]);
         let refused = crate::vm::admission::default_part_plan(program, prepared.shapes(), root,
