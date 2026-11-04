@@ -2663,6 +2663,49 @@ fn unchanged_record_fields(
     Ok(fields)
 }
 
+fn sequence_element<'a>(
+    ty: &'a Type,
+    length: u64,
+    prelude: &crate::value::Prelude,
+    work: &super::resource::Work,
+) -> Result<Option<&'a Type>, crate::value::Reason> {
+    work.proof(1)?;
+    match ty {
+        Type::Array {
+            element,
+            length: expected,
+        } => match &**expected {
+            Type::Number(number) => {
+                work.proof(
+                    u64::try_from(number.bit_length().div_ceil(64))
+                        .map_err(|_| work.overflow())?,
+                )?;
+                if number.to_u64() != Some(length) {
+                    return Err(crate::value::Reason::Host(
+                        "invalid mapped array extent".into(),
+                    ));
+                }
+                Ok(Some(element))
+            }
+            Type::Parameter(_) | Type::Session(_) | Type::Sum(_) => {
+                Ok(None)
+            }
+            _ => Err(crate::value::Reason::Host(
+                "invalid mapped array length".into(),
+            )),
+        },
+        Type::Meaning { index, arguments }
+            if [prelude.vec, prelude.deque].contains(&Some(*index))
+                && arguments.len() == 1 =>
+        {
+            Ok(Some(&arguments[0]))
+        }
+        _ => Err(crate::value::Reason::Host(
+            "invalid mapped sequence schema".into(),
+        )),
+    }
+}
+
 /// Project only the runtime fields created by the selected Map operation.
 pub(crate) fn mapped_output_fields(
     input: &Type,
@@ -2680,48 +2723,6 @@ pub(crate) fn mapped_output_fields(
         let invalid = || {
             crate::value::Reason::Host("invalid mapped output layout".into())
         };
-        fn sequence<'a>(
-            ty: &'a Type,
-            length: u64,
-            prelude: &crate::value::Prelude,
-            work: &super::resource::Work,
-        ) -> Result<Option<&'a Type>, crate::value::Reason> {
-            work.proof(1)?;
-            match ty {
-                Type::Array {
-                    element,
-                    length: expected,
-                } => match &**expected {
-                    Type::Number(number) => {
-                        work.proof(
-                            u64::try_from(number.bit_length().div_ceil(64))
-                                .map_err(|_| work.overflow())?,
-                        )?;
-                        if number.to_u64() != Some(length) {
-                            return Err(crate::value::Reason::Host(
-                                "invalid mapped array extent".into(),
-                            ));
-                        }
-                        Ok(Some(element))
-                    }
-                    Type::Parameter(_) | Type::Session(_) | Type::Sum(_) => {
-                        Ok(None)
-                    }
-                    _ => Err(crate::value::Reason::Host(
-                        "invalid mapped array length".into(),
-                    )),
-                },
-                Type::Meaning { index, arguments }
-                    if [prelude.vec, prelude.deque].contains(&Some(*index))
-                        && arguments.len() == 1 =>
-                {
-                    Ok(Some(&arguments[0]))
-                }
-                _ => Err(crate::value::Reason::Host(
-                    "invalid mapped sequence schema".into(),
-                )),
-            }
-        }
         let (mut input_fields, mut output_fields) =
             if let Some((meaning, constructor)) = record {
                 if constructor != 0 {
@@ -2759,11 +2760,11 @@ pub(crate) fn mapped_output_fields(
                     )?,
                 )
             } else {
-                let Some(input) = sequence(input, length, prelude, &work)?
+                let Some(input) = sequence_element(input, length, prelude, &work)?
                 else {
                     return Ok(None);
                 };
-                let Some(output) = sequence(result, length, prelude, &work)?
+                let Some(output) = sequence_element(result, length, prelude, &work)?
                 else {
                     return Ok(None);
                 };
@@ -2812,6 +2813,41 @@ pub(crate) fn mapped_output_fields(
             Into::into,
         )
     })
+}
+
+pub(crate) fn filtered_output_element(
+    input: &Type,
+    result: &Type,
+    predicate: &InvocationShape,
+    input_extent: u64,
+    prelude: &crate::value::Prelude,
+    tables: &ir::Tables,
+    meter: Rc<RunMeter>,
+) -> Result<Option<Forest>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let checked = (|| {
+        let invalid = || crate::value::Reason::Host("invalid filtered output schema".into());
+        let Some(input) = sequence_element(input, input_extent, prelude, &work)? else {return Ok(None);};
+        let Type::Meaning {index, arguments} = result else {return Err(invalid());};
+        if ![prelude.vec, prelude.deque].contains(&Some(*index)) || arguments.len() != 1 {
+            return Err(invalid());
+        }
+        let mut input = super::resource::materialize(input, &[], &[], tables, &work, &mut Ok)?;
+        let mut output = super::resource::materialize(&arguments[0], &[], &[], tables, &work, &mut Ok)?;
+        normalize_projected(&mut input, tables, &work)?;
+        normalize_projected(&mut output, tables, &work)?;
+        if !super::resource::equal_current(&input.0[0], &output.0[0], &work)?
+            || predicate.parameters().len() != 1
+            || !super::resource::equal_current(&input.0[0], &predicate.parameters()[0], &work)?
+            || !matches!(predicate.result(), Type::Meaning {index, arguments}
+                if Some(*index) == prelude.bool && arguments.is_empty()) {
+            return Err(invalid());
+        }
+        Ok(Some(output))
+    })();
+    checked.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
+        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
 }
 
 pub(crate) fn native_record_output_leaf(

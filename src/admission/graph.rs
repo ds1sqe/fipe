@@ -1280,13 +1280,19 @@ impl<'a> CallableView<'a> {
     }
 }
 
-/// A field-preserving native result keeps its latest declared result owner and
-/// the first strict input schema; the actual source is flat and unchanged.
+#[derive(Clone, Copy, PartialEq)]
+enum NativeOutputKind {
+    RecordPassthrough,
+    FilterSequence { input_extent: u64 },
+}
+
+/// The native call owns its result schema and relation to the original input.
 #[derive(Clone, Copy)]
 struct NativeOutput<'a> {
     call: usize,
     origin: usize,
     source: ValueSource<'a>,
+    kind: NativeOutputKind,
 }
 
 // A Map result owns a physical layout, not the body it calls for each item.
@@ -1749,6 +1755,7 @@ impl<'a> Trace<'a> {
                 self.outputs.get(index).ok_or(RunError::InvalidReference {
                     at: Locator::default(),
                 })?;
+            if matches!(output.kind, NativeOutputKind::FilterSequence {..}) {return Ok(source);}
             if matches!(output.source, ValueSource::NativeOutput(_)) {
                 return Err(RunError::InvalidReference {
                     at: Locator::default(),
@@ -1758,6 +1765,69 @@ impl<'a> Trace<'a> {
         } else {
             Ok(source)
         }
+    }
+
+    fn insert_filtered_output(
+        &mut self,
+        call: usize,
+        source: ValueSource<'a>,
+        input_extent: u64,
+        predicate: &crate::vm::admission::InvocationShape,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<usize>, RunError> {
+        let invalid = || RunError::InvalidInputReference {at: Locator::default()};
+        let owner = self.calls.get(call).ok_or_else(invalid)?;
+        let input = owner.shape.parameters().get(1).ok_or_else(invalid)?;
+        match source {
+            ValueSource::Value(value @ Value::Seq(values)) => {
+                if u64::try_from(values.len()).map_err(|_| meter.refuse(RunBound::Edges))? != input_extent {
+                    return Err(invalid());
+                }
+                let mut roots = InputRoots::collect(value, input, &program.tables.borrow(),
+                    &self.prelude, Rc::clone(meter))?;
+                roots.closure_parts(program, self.shapes, &self.prelude, Rc::clone(meter))?;
+            }
+            ValueSource::Aggregate {context, block, statement, kind: AggregateKind::Array | AggregateKind::Repeat} => {
+                let creator = self.contexts.get(context).ok_or_else(invalid)?;
+                let (_, _, ready, _) = crate::vm::admission::aggregate_schema(program, self.shapes,
+                    (creator.body, block, statement), &creator.meanings.0, input,
+                    &self.prelude, Rc::clone(meter))?;
+                if !ready {return Ok(None);}
+            }
+            ValueSource::MappedOutput(index) => {
+                let prior = self.mapped_outputs.get(index).ok_or_else(invalid)?;
+                let producer = self.calls.get(prior.call).ok_or_else(invalid)?;
+                if prior.layout != MapLayout::Sequence(input_extent)
+                    || !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
+                    return Err(invalid());
+                }
+                if !producer.complete {return Ok(None);}
+            }
+            ValueSource::DefaultLeaf(source) => {
+                let producer = self.calls.get(source.call).ok_or_else(invalid)?;
+                if source.evidence.leaf != crate::vm::admission::DefaultLeaf::Sequence || input_extent != 0
+                    || !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
+                    return Err(invalid());
+                }
+                if !producer.complete {return Ok(None);}
+            }
+            _ => return Ok(None),
+        }
+        if crate::vm::admission::filtered_output_element(input, owner.shape.result(), predicate,
+            input_extent, &self.prelude, &program.tables.borrow(), Rc::clone(meter))?.is_none() {
+            return Ok(None);
+        }
+        let kind = NativeOutputKind::FilterSequence {input_extent};
+        for (index, prior) in self.outputs.iter().enumerate() {
+            meter.work(1)?;
+            if prior.call == call && prior.source == source && prior.kind == kind {return Ok(Some(index));}
+        }
+        meter.nodes(1)?;
+        meter.edges(4)?;
+        let index = self.outputs.len();
+        self.outputs.push(NativeOutput {call, origin: call, source, kind});
+        Ok(Some(index))
     }
 
     fn insert_native_output(
@@ -1777,6 +1847,7 @@ impl<'a> Trace<'a> {
             meter.work(1)?;
             let prior = self.outputs.get(index).ok_or_else(invalid)?;
             let owner = self.calls.get(prior.call).ok_or_else(invalid)?;
+            if prior.kind != NativeOutputKind::RecordPassthrough {return Err(invalid());}
             if !crate::vm::admission::types_equal(
                 owner.shape.result(),
                 input,
@@ -1796,6 +1867,7 @@ impl<'a> Trace<'a> {
             if prior.call == call
                 && prior.origin == origin
                 && prior.source == source
+                && prior.kind == NativeOutputKind::RecordPassthrough
             {
                 return Ok(index);
             }
@@ -1863,6 +1935,7 @@ impl<'a> Trace<'a> {
             call,
             origin,
             source,
+            kind: NativeOutputKind::RecordPassthrough,
         });
         Ok(index)
     }
@@ -3454,6 +3527,8 @@ impl<'a> Trace<'a> {
         let mut passthrough = Vec::new();
         meter.nodes(1)?;
         let mut mapped = Vec::new();
+        meter.nodes(1)?;
+        let mut filtered = Vec::new();
         for source in collections {
             let original = source;
             let source = self.native_base(source, meter)?;
@@ -3476,6 +3551,15 @@ impl<'a> Trace<'a> {
                         }
                         _ => &[],
                     };
+                    if callback == NativeCallback::Filter {
+                        if let Value::Seq(items) = value {
+                            let extent = u64::try_from(items.len()).map_err(|_| meter.refuse(RunBound::Edges))?;
+                            if let Some(output) = self.insert_filtered_output(call, original, extent, &invocation, program, meter)? {
+                                meter.edges(1)?;
+                                filtered.push(output);
+                            } else {ready = false;}
+                        } else {ready = false;}
+                    }
                     let output = if callback == NativeCallback::Map {
                         let layout = match value {
                             Value::Seq(items) => Some(MapLayout::Sequence(
@@ -3617,6 +3701,14 @@ impl<'a> Trace<'a> {
                         }),
                         _ => None,
                     };
+                    if callback == NativeCallback::Filter {
+                        if let Some(MapLayout::Sequence(extent)) = layout {
+                            if let Some(output) = self.insert_filtered_output(call, original, extent, &invocation, program, meter)? {
+                                meter.edges(1)?;
+                                filtered.push(output);
+                            } else {ready = false;}
+                        } else {ready = false;}
+                    }
                     let output = if callback == NativeCallback::Map {
                         if let Some(layout) = layout {
                             let output = self.create_mapped_output(
@@ -3704,6 +3796,12 @@ impl<'a> Trace<'a> {
                         .iter()
                         .map(|element| element.index)
                         .collect::<Vec<_>>();
+                    if callback == NativeCallback::Filter {
+                        if let Some(output) = self.insert_filtered_output(call, original, count, &invocation, program, meter)? {
+                            meter.edges(1)?;
+                            filtered.push(output);
+                        } else {ready = false;}
+                    }
                     let output = if callback == NativeCallback::Map {
                         let output = self.create_mapped_output(
                             call,
@@ -3789,8 +3887,15 @@ impl<'a> Trace<'a> {
                             meter.edges(1)?;
                             mapped.push(output);
                         } else {ready = false;}
+                    } else if source.evidence.leaf == crate::vm::admission::DefaultLeaf::Sequence
+                        && callback == NativeCallback::Filter {
+                        if let Some(output) = self.insert_filtered_output(call, original, 0, &invocation, program, meter)? {
+                            meter.edges(1)?;
+                            filtered.push(output);
+                        } else {ready = false;}
                     } else {ready = false;}
                 }
+                ValueSource::NativeOutput(_) => {ready = false;}
                 _ => (),
             }
         }
@@ -3800,6 +3905,10 @@ impl<'a> Trace<'a> {
         for source in passthrough {
             let output =
                 self.insert_native_output(call, source, program, meter)?;
+            meter.edges(1)?;
+            completed.push(CallResult::NativeOutput(output));
+        }
+        for output in filtered {
             meter.edges(1)?;
             completed.push(CallResult::NativeOutput(output));
         }
@@ -4101,6 +4210,23 @@ impl<'a> Trace<'a> {
                         } else {
                             None
                         };
+                        if let Some(output) = native {
+                            if let NativeOutputKind::FilterSequence {input_extent} = output.kind {
+                                let owner = self.calls.get(output.call).ok_or(RunError::InvalidReference {at: Locator::default()})?;
+                                let invocation = crate::vm::admission::native_callback_shape(program, &owner.shape,
+                                    crate::vm::admission::NativeCallback::Filter, Rc::clone(meter))?;
+                                let fields = crate::vm::admission::filtered_output_element(
+                                    owner.shape.parameters().get(1).ok_or(RunError::InvalidReference {at: Locator::default()})?,
+                                    expected, &invocation, input_extent, &self.prelude, &program.tables.borrow(), Rc::clone(meter))?;
+                                let Some(fields) = fields else {complete = false; continue;};
+                                if input_extent != 0 {
+                                    meter.nodes(1)?;
+                                    meter.edges(2)?;
+                                    pending.push((fields, alloc::vec![0], Some(source)));
+                                }
+                                continue;
+                            }
+                        }
                         let source =
                             native.map_or(source, |output| output.source);
                         if let (Some(native), ValueSource::DefaultLeaf(source)) = (native, source) {
@@ -5112,6 +5238,15 @@ impl<'a> Trace<'a> {
                     });
                     SourceWork::reserve(0, meter)?;
                     pending.push(SourceWork::Done { goal: owner });
+                    if let ValueSource::NativeOutput(index) = source {
+                        let output = self.outputs.get(index).ok_or_else(invalid)?;
+                        if matches!(output.kind, NativeOutputKind::FilterSequence {..}) {
+                            results[owner].complete &= self.calls.get(output.call).ok_or_else(invalid)?.complete;
+                            SourceWork::reserve(0, meter)?;
+                            pending.push(SourceWork::Preflight {source: output.source, goal: owner});
+                            continue;
+                        }
+                    }
                     if let ValueSource::DefaultLeaf(source) = source {
                         results[owner].complete &= self.calls.get(source.call).ok_or_else(invalid)?.complete;
                         continue;
@@ -5421,6 +5556,10 @@ impl<'a> Trace<'a> {
                     mut fields,
                     goal,
                 } => {
+                    if let ValueSource::NativeOutput(index) = source {
+                        let output = self.outputs.get(index).ok_or_else(invalid)?;
+                        results[goal].complete &= self.calls.get(output.call).ok_or_else(invalid)?.complete;
+                    }
                     if let ValueSource::DefaultLeaf(source) = source {
                         results[goal].complete &= self.calls.get(source.call).ok_or_else(invalid)?.complete;
                         if !fields.is_empty() {results[goal].complete = false; continue;}
@@ -5514,13 +5653,22 @@ impl<'a> Trace<'a> {
                         if let ValueSource::NativeOutput(index) = source {
                             let output =
                                 self.outputs.get(index).ok_or_else(invalid)?;
-                            SourceWork::emit(
-                                &mut pending,
-                                output.source,
-                                &fields,
-                                goal,
-                                meter,
-                            )?;
+                            if let NativeOutputKind::FilterSequence {input_extent} = output.kind {
+                                let field = u64::try_from(fields.pop().ok_or_else(invalid)?)
+                                    .map_err(|_| meter.refuse(RunBound::Work))?;
+                                if field >= input_extent {
+                                    results[goal].complete = false;
+                                } else {
+                                    for index in field..input_extent {
+                                        meter.work(1)?;
+                                        fields.push(usize::try_from(index).map_err(|_| meter.refuse(RunBound::Work))?);
+                                        SourceWork::emit(&mut pending, output.source, &fields, goal, meter)?;
+                                        fields.pop();
+                                    }
+                                }
+                            } else {
+                                SourceWork::emit(&mut pending, output.source, &fields, goal, meter)?;
+                            }
                             continue;
                         }
                     }
@@ -6833,7 +6981,10 @@ mod tests {
                 matches!(result, CallResult::NativeOutput(_)) != active),
                 "active Then completes callback returns; inactive Then preserves the input source");
         } else {
-            assert!(call.results.is_empty(), "Filter output selection remains separate from callback returns");
+            assert!(!call.results.is_empty());
+            assert!(call.results.iter().all(|result| matches!(result, CallResult::NativeOutput(index)
+                if matches!(trace.outputs[*index].kind, NativeOutputKind::FilterSequence {..}))),
+                "Filter output retains original input elements independently of predicate Bool returns");
         }
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
