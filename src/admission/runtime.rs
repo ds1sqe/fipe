@@ -1020,9 +1020,9 @@ mod authority_tests {
         let prelude = crate::value::Prelude::new(&tables);
         let integer = prelude.integer.unwrap();
         let string = prelude.string.unwrap();
-        let initializer = tables.definitions.iter().enumerate().find_map(|(index, definition)| {
+        let (definition, initializer) = tables.definitions.iter().enumerate().find_map(|(index, definition)| {
             if definition.label != "default" || code.0.program.definitions[index].is_some() {return None;}
-            code.0.program.globals[index].filter(|body| !code.0.program.bodies[*body].hidden.is_empty())
+            code.0.program.globals[index].filter(|body| !code.0.program.bodies[*body].hidden.is_empty()).map(|body| (index, body))
         }).expect("actual generic written value has an unset initializer with hidden meanings");
         assert_eq!(code.0.program.bodies[initializer].hidden.len(), 1);
         drop(tables);
@@ -1089,6 +1089,9 @@ mod authority_tests {
         let proof = meter();
         let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
         let program = prepared.program();
+        let mapped_initializer = program.globals[definition].expect("the exact accepted mapping retains the initializer definition");
+        assert_eq!(program.bodies[mapped_initializer].node, code.0.program.bodies[initializer].node);
+        assert_eq!(program.bodies[mapped_initializer].hidden.len(), 1);
         let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
             &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, Rc::clone(&proof)).unwrap();
@@ -1096,7 +1099,7 @@ mod authority_tests {
             .calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
         let (index, call) = trace.calls.iter().enumerate().find(|(_, call)| call.site == root).unwrap();
         assert!(call.complete, "each original written value initializer has its selected specialization");
-        let entered = trace.contexts.iter().filter(|context| context.body == initializer
+        let entered = trace.contexts.iter().filter(|context| context.body == mapped_initializer
             && context.entered_by == Some(super::super::graph::EnteredBy::Call(index))).collect::<Vec<_>>();
         assert_eq!(entered.len(), 2, "written siblings remain separate root-owned initializer occurrences");
         for expected in [integer, string] {

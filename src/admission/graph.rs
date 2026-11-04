@@ -8414,6 +8414,89 @@ mod tests {
     }
 
     #[test]
+    fn actual_composite_default_written_siblings_keep_distinct_callback_creators() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+        let code = Executable::check_source(
+            "use host\ntype Token: Default { callback: () -> Integer }\nimpl Token: Default { default = { seed = 7\nSelf { callback: _ => host.echo seed } } }\ntype Holder: Default { left: Token, right: Token }\nvalue: Holder = Holder\nfresh = value.default\n(fresh, (fresh.left.callback (), fresh.right.callback ()))",
+            declarations, Vec::new(), crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let mut control = Machine::new(None);
+        let mut outcome = control.run(&code.0.program);
+        for _ in 0..2 {
+            let Outcome::Request(crate::embed::Request::Call {declaration, arguments, environment}) = outcome else {
+                panic!("ordinary written sibling callback: {outcome:?}");
+            };
+            assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "echo");
+            assert_eq!(arguments, [Value::Int(7)]);
+            assert!(environment.is_empty());
+            outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(7))));
+        }
+        let Outcome::Done(Ok(Value::Tuple(returned))) = outcome else {panic!("both original callbacks complete");};
+        assert!(matches!(&returned[1], Value::Tuple(values) if values.as_slice() == [Value::Int(7), Value::Int(7)]));
+        let Value::Record(holder) = &returned[0] else {panic!("actual Holder result");};
+        let callback = |field: usize| {
+            let Value::Record(token) = &holder.fields[field] else {panic!("actual written Token");};
+            let Value::Function(callback) = &token.fields[0] else {panic!("actual written callback");};
+            callback
+        };
+        let left = callback(0);
+        let right = callback(1);
+        assert_eq!(left.body, right.body);
+        assert_eq!(left.captures.as_slice(), [Value::Int(7)]);
+        assert_eq!(right.captures.as_slice(), [Value::Int(7)]);
+        assert!(!Rc::ptr_eq(left, right), "same-typed written siblings create separate original closures");
+        let fuel = control.charged();
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let root = trace.defaults.iter().enumerate().find_map(|(index, part)|
+            (part.parent.is_none() && matches!(&part.schema.0[0], ir::Type::Meaning {index, ..}
+                if program.tables.borrow().meanings[*index].label == "Holder")).then_some(index)).unwrap();
+        assert!(trace.defaults[root].complete && trace.defaults[root].source_complete);
+        let children = trace.defaults[root].children.clone();
+        assert_eq!(children.len(), 2);
+        assert!(crate::vm::admission::types_equal(&trace.defaults[children[0]].schema.0[0],
+            &trace.defaults[children[1]].schema.0[0], &meter).unwrap());
+        let left_context = trace.defaults[children[0]].context.unwrap();
+        let right_context = trace.defaults[children[1]].context.unwrap();
+        assert_ne!(left_context, right_context);
+        assert_eq!(trace.contexts[left_context].body, trace.contexts[right_context].body);
+        let call = trace.defaults[root].call;
+        for context in [left_context, right_context] {
+            assert_eq!(trace.contexts[context].entered_by, Some(EnteredBy::Call(call)));
+            assert!(trace.calls[call].targets.contains(&context));
+        }
+        for (field, creator) in [(0, left_context), (1, right_context)] {
+            let projected = trace.source_work(program, &references, SourceWork::Emit {
+                source: ValueSource::DefaultPart(root), fields: alloc::vec![0, field], goal: 0,
+            }, &meter).unwrap();
+            assert!(projected.complete && !projected.values.is_empty());
+            for source in projected.values {
+                let view = trace.view_state(source, program, prepared.shapes(), &meter).unwrap().unwrap();
+                let ValueSource::Closure {context, block, statement} = view.source else {panic!("actual written callback creator");};
+                assert_eq!(context, creator, "each field resolves only its own initializer occurrence");
+                assert_eq!(trace.view_body(&view, program).unwrap(), left.body);
+                let body = trace.contexts[context].body;
+                let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {captures, ..}) =
+                    &program.bodies[body].blocks[block].statements[statement] else {unreachable!()};
+                assert_eq!(captures.len(), 1);
+                let (captured, ready) = trace.sources(program, &references, OperandUse {default: None,
+                    context, block, before: statement, operand: captures[0], fields: Vec::new()}, &meter).unwrap();
+                assert!(ready && !captured.is_empty());
+                assert!(captured.iter().all(|source| matches!(source, ValueSource::Value(Value::Int(7)))));
+            }
+        }
+        assert_eq!(control.charged(), fuel);
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
     fn actual_composite_default_children_keep_native_consumers_and_proof_bounds() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer\npub keep: Integer -> Bool").unwrap();
