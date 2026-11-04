@@ -129,6 +129,7 @@ enum TransportPlace {
 }
 struct DeferredTransport<'trace> {
     call: &'trace super::graph::Call,
+    shape: &'trace crate::vm::admission::InvocationShape,
     place: TransportPlace,
 }
 struct Bindings<'trace> {
@@ -152,8 +153,15 @@ impl<H, R> CheckedMachine<'_, H, R> {
             natives: Vec::new(),
             deferred: Vec::new(),
         };
-        for (call_index, call) in trace.calls.iter().enumerate() {
+        let count = trace.calls.len().checked_add(trace.default_operations()).ok_or_else(|| meter.refuse(super::RunBound::Work))?;
+        for operation in 0..count {
             meter.work(1)?;
+            let (call_index, selected) = if operation < trace.calls.len() {(operation, None)} else {
+                let Some((call, declaration, shape)) = trace.default_operation(operation - trace.calls.len(), &meter)? else {continue;};
+                (call, Some((declaration, shape)))
+            };
+            let call = &trace.calls[call_index];
+            let shape = selected.map_or(call.shape.as_ref(), |(_, shape)| shape);
             let at = Locator {
                 body: Some(call.site.0),
                 block: Some(call.site.1),
@@ -171,7 +179,7 @@ impl<H, R> CheckedMachine<'_, H, R> {
             };
             let (declaration, catalog) = match callee {
                 crate::mir::Callee::Host(declaration)
-                | crate::mir::Callee::Native(declaration) => (
+                | crate::mir::Callee::Native(declaration) if selected.is_none() => (
                     *declaration,
                     prepared
                         .owners()
@@ -183,11 +191,7 @@ impl<H, R> CheckedMachine<'_, H, R> {
                     kind: crate::ir::Derived::Default,
                     ..
                 } => {
-                    let Some(declaration) =
-                        trace.default_intrinsic(call_index, &meter)?
-                    else {
-                        continue;
-                    };
+                    let Some((declaration, _)) = selected else {continue;};
                     (declaration, prepared.target_catalog())
                 }
                 _ => continue,
@@ -213,7 +217,21 @@ impl<H, R> CheckedMachine<'_, H, R> {
                 }
                 continue;
             }
-            let required = {
+            let required = if selected.is_some() {
+                let mut selector = None;
+                for target in &tables.host_targets {
+                    meter.work(1)?;
+                    if !matches!(target.target, crate::ir::Implementation::Declared(index) if index == declaration) {continue;}
+                    for (index, candidate) in catalog.interface.members().iter().enumerate() {
+                        meter.work(1)?;
+                        if candidate.member.declaration == target.site && same_origin(&candidate.member.origin, &target.origin, &meter)? {
+                            if selector.is_some_and(|prior| prior != index) {return Err(invalid());}
+                            selector = Some(index);
+                        }
+                    }
+                }
+                selector.ok_or_else(invalid)?
+            } else {
                 let (_, source) = crate::vm::admission::call_contract(
                     program,
                     call.site,
@@ -274,11 +292,10 @@ impl<H, R> CheckedMachine<'_, H, R> {
                 .entry(selector, &meter)?
                 .ok_or(RunError::MissingMember { required, at })?;
             if entry.transport() == super::profile::Transport::Scalar {
-                for (position, ty) in call
-                    .shape
+                for (position, ty) in shape
                     .parameters()
                     .iter()
-                    .chain(core::iter::once(call.shape.result()))
+                    .chain(core::iter::once(shape.result()))
                     .enumerate()
                 {
                     meter.nodes(1)?;
@@ -291,13 +308,13 @@ impl<H, R> CheckedMachine<'_, H, R> {
                     ) {
                         meter.nodes(1)?;
                         meter.edges(1)?;
-                        let place = if position == call.shape.parameters().len()
+                        let place = if position == shape.parameters().len()
                         {
                             TransportPlace::Result
                         } else {
                             TransportPlace::Parameter(position)
                         };
-                        result.deferred.push(DeferredTransport { call, place });
+                        result.deferred.push(DeferredTransport { call, shape, place });
                     } else if !matches!(ty, crate::ir::Type::Unit)
                         && !matches!(ty, crate::ir::Type::Meaning {index, arguments}
                             if arguments.is_empty() && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
@@ -883,11 +900,11 @@ mod authority_tests {
         let mut producer = CheckedSession::new(crate::decl::Declarations::new(),
             crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let report = checked(&mut producer,
-            "type Holder: Default { value: Vec<Integer> }\nvalue: Holder = Holder\nvalue.default");
+            "type Holder: Default { value: Vec<Integer>, queue: Deque<Integer> }\nvalue: Holder = Holder\nvalue.default");
         let code = report.executable().unwrap();
         let holder = code.0.program.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Holder").unwrap();
         let expected = |value: &Value| matches!(value, Value::Record(value)
-            if value.meaning == holder && matches!(value.fields.as_slice(), [Value::Seq(values)] if values.is_empty()));
+            if value.meaning == holder && matches!(value.fields.as_slice(), [Value::Seq(values), Value::Seq(queue)] if values.is_empty() && queue.is_empty()));
         let mut control = crate::vm::Machine::new(None);
         let outcome = control.run(&code.0.program);
         assert!(matches!(&outcome, Outcome::Done(Ok(value)) if expected(value)),
@@ -943,7 +960,7 @@ mod authority_tests {
         let plan = crate::vm::admission::default_part_plan(program, prepared.shapes(), root,
             call.shape.result(), prepared.prelude(), Rc::clone(&proof), Some(&prepared)).unwrap().unwrap();
         assert!(matches!(plan.kind, crate::vm::admission::DefaultPartKind::Record {meaning, constructor: 0} if meaning == holder));
-        assert_eq!(plan.parts.0.len(), 1);
+        assert_eq!(plan.parts.0.len(), 2);
         let child = crate::vm::admission::default_part_plan(program, prepared.shapes(), root,
             &plan.parts.0[0], prepared.prelude(), Rc::clone(&proof), Some(&prepared)).unwrap().unwrap();
         assert!(matches!(child.kind, crate::vm::admission::DefaultPartKind::Leaf(crate::vm::admission::DefaultLeaf::Sequence)));
@@ -964,13 +981,27 @@ mod authority_tests {
         assert!(matches!(refused, Err(RunError::InvalidInputReference {..})),
             "mechanically incompatible known row result still refuses while result-only generics may instantiate");
         assert!(call.complete, "the authentic record Walk needs its selected native child proof");
-        let selected = trace.default_intrinsic(index, &proof).unwrap()
-            .expect("the child requirement is owned by the actual root rather than a fabricated MIR Call");
+        let mut selected = Vec::new();
+        for part in 0..trace.default_operations() {
+            if let Some((owner, declaration, _)) = trace.default_operation(part, &proof).unwrap() {
+                if owner == index {selected.push(declaration);}
+            }
+        }
+        assert_eq!(selected.len(), 2, "all actual child occurrences retain their own native requirements");
+        assert_ne!(selected[0], selected[1], "Vec and Deque require distinct installed native entries");
         let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
-        assert!(bindings.natives.contains(&selected));
+        assert!(selected.iter().all(|selected| bindings.natives.contains(selected)));
         assert!(bindings.hosts.is_empty() && bindings.deferred.is_empty());
+        let Bindings {natives, deferred, ..} = bindings;
+        drop(deferred);
+        drop(trace);
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
+        let ready = prepared.finish(&natives, meter()).unwrap();
+        let mut installed = crate::vm::Machine::new(None);
+        let (_program, _bodies, _code) = ready.install(&mut installed);
+        assert!(matches!(crate::vm::admission::run_installed(&mut installed), Outcome::Done(Ok(value)) if expected(&value)));
+        assert_eq!(installed.charged(), control.charged());
     }
 
     #[test]

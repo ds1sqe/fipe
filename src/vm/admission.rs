@@ -1750,7 +1750,7 @@ fn classify_default_leaf(
     } else {None})
 }
 
-pub(crate) fn default_leaf_output(
+pub(crate) fn default_output_type(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
@@ -1759,7 +1759,7 @@ pub(crate) fn default_leaf_output(
     prelude: &crate::value::Prelude,
     meter: Rc<RunMeter>,
     prepared: Option<&PreparedProgram>,
-) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
+) -> Result<Forest, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
     if prepared.is_some_and(|prepared| !core::ptr::eq(program, prepared.program())) {
@@ -1780,8 +1780,81 @@ pub(crate) fn default_leaf_output(
         Ok(actual)
     })().map_err(|_: crate::value::Reason| meter.exhausted().map_or(
         RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at}))?;
-    let evidence = classify_default_leaf(program, shapes, site, &actual.0[0], prelude, Rc::clone(&meter), prepared)?;
-    Ok(evidence)
+    Ok(actual)
+}
+
+pub(crate) fn default_leaf_output(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    meanings: &[Type],
+    shape: &InvocationShape,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+    prepared: Option<&PreparedProgram>,
+) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
+    let actual = default_output_type(program, shapes, site, meanings, shape, prelude, Rc::clone(&meter), prepared)?;
+    classify_default_leaf(program, shapes, site, &actual.0[0], prelude, meter, prepared)
+}
+
+pub(crate) enum DefaultTarget {
+    Definition {body: usize, meanings: Forest, invocation: InvocationShape},
+    Declared {declaration: usize, invocation: InvocationShape},
+    Global {definition: usize, context: Option<(usize, Forest)>, invocation: InvocationShape},
+    Function {body: usize, meanings: Forest, invocation: InvocationShape},
+}
+
+pub(crate) fn default_target(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    selected: &(usize, crate::compile::dispatch::Selected),
+    result: &Type,
+    meter: Rc<RunMeter>,
+) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let target = (|| {
+        let invalid = || crate::value::Reason::Host("invalid selected default target".into());
+        let tables = program.tables.borrow();
+        let (member, selection) = selected;
+        let row = tables.dispatch.get(*member).and_then(|member| member.rows.get(selection.row)).ok_or_else(invalid)?;
+        match &row.target {
+            ir::Implementation::Definition {index, meanings} => {
+                let definition_index = *index;
+                let invocation = InvocationShape::row((*member, selection.row), row, &selection.bindings,
+                    0, Some(result), true, &tables, &work)?.ok_or_else(invalid)?;
+                let direct = program.definitions.get(*index).copied().flatten();
+                let Some(body) = direct.or_else(|| program.globals.get(*index).copied().flatten()) else {
+                    return Ok(Some(DefaultTarget::Global {definition: definition_index, context: None, invocation}));
+                };
+                let definition = program.bodies.get(body).ok_or_else(invalid)?;
+                let metadata = shapes.get(body).and_then(Option::as_ref).ok_or_else(invalid)?;
+                if definition.captures != 0 || meanings.len() != definition.hidden.len() {return Err(invalid());}
+                work.allocation(1, work.sum(meanings.len(), metadata.parameters.len())?, meanings.len())?;
+                let mut projected = Forest::default();
+                for ty in meanings {
+                    projected.0.push(super::resource::substitute_bindings(ty, &selection.bindings, &tables, &work)?);
+                }
+                for parameter in &metadata.parameters {work.nodes(1)?; projected.0.push(Type::Parameter(*parameter));}
+                drop(tables);
+                let projected = supplied_context(program, shapes, body, &projected.0, 0, &invocation,
+                    Rc::clone(&meter)).map_err(|_| invalid())?;
+                Ok(Some(if direct.is_none() {
+                    DefaultTarget::Global {definition: definition_index, context: Some((body, projected)), invocation}
+                } else if definition.arity == 0 {DefaultTarget::Definition {body, meanings: projected, invocation}}
+                else {DefaultTarget::Function {body, meanings: projected, invocation}}))
+            }
+            ir::Implementation::Declared(declaration) => {
+                let mut actual = super::resource::materialize(result, &[], &[], &tables, &work, &mut Ok)?;
+                let invocation = InvocationShape::selected(row, &selection.bindings, 0,
+                    actual.0.pop().ok_or_else(invalid)?, &tables, &work)?;
+                Ok(Some(DefaultTarget::Declared {declaration: *declaration, invocation}))
+            }
+            _ => Ok(None),
+        }
+    })();
+    target.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
+        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
 }
 
 pub(crate) fn native_default_output(
