@@ -4357,9 +4357,9 @@ impl<'a> Trace<'a> {
                         ready = false;
                         continue;
                     }
-                    if !crate::vm::admission::types_equal(producer_type,
+                    if !crate::vm::admission::types_equal(producer.shape.result(),
                         shape.parameters().get(1).ok_or_else(invalid)?, meter)? {return Err(invalid());}
-                    ready &= producer_ready;
+                    ready &= producer.complete;
                     let output = if callback == NativeCallback::Map {
                         let output = self.create_mapped_output(call, original,
                             MapLayout::SequenceSelection(input_extent), &invocation, program, meter)?;
