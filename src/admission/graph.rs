@@ -8401,6 +8401,22 @@ mod tests {
                 program.bodies[call.site.0].blocks[call.site.1].terminator,
                 crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
                     if program.tables.borrow().declarations[declaration].label == label)).unwrap();
+            if !call.complete {
+                let crate::mir::Terminator::Call {args, ..} = &program.bodies[call.site.0].blocks[call.site.1].terminator else {unreachable!()};
+                let context = call.context;
+                let site = call.site;
+                let before = program.bodies[site.0].blocks[site.1].statements.len();
+                for (position, operand) in args.iter().enumerate() {
+                    let (sources, ready) = trace.sources(program, &references, OperandUse {default: None,
+                        context, block: site.1, before, operand: *operand, fields: Vec::new()}, &setup).unwrap();
+                    println!("default child native {label}: argument{position} ready={ready} sources={}", sources.len());
+                }
+                println!("default child main MIR: {:?}", program.bodies[program.main].blocks);
+            }
+            let call = trace.calls.iter().find(|call| matches!(
+                program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
+                    if program.tables.borrow().declarations[declaration].label == label)).unwrap();
             assert!(call.complete && call.targets.is_empty(), "known root child drives {label} without callback entry");
             assert!(!call.results.is_empty());
         }
