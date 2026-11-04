@@ -1667,8 +1667,7 @@ pub(crate) fn default_part_plan(
                     .ok_or_else(invalid)?;
                 selected_row_references(program, shapes, site, (member, selection.row), target, &meter)?;
                 let projected = super::resource::materialize(&row.ty, &[], &[], &tables, &work, &mut Ok)?;
-                work.allocation(1, selection.bindings.len(),
-                    u64::try_from(selection.bindings.len()).map_err(|_| work.overflow())?)?;
+                work.allocation(1, selection.bindings.len(), selection.bindings.len())?;
                 let mut bindings = selection.bindings.iter().map(|(parameter, ty)| (*parameter, ty)).collect();
                 if !super::resource::matches(&projected.0[0], ty, &mut bindings, &work)? {
                     return Err(invalid());
