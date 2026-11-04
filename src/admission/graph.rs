@@ -8418,7 +8418,7 @@ mod tests {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let code = Executable::check_source(
-            "use host\ntype Token: Default { callback: () -> Integer }\nimpl Token: Default { default = { seed = 7\nSelf { callback: _ => host.echo seed } } }\ntype Holder: Default { left: Token, right: Token }\nvalue: Holder = Holder\nfresh = value.default\n(fresh, (fresh.left.callback (), fresh.right.callback ()))",
+            "use host\ntype Token: Default { callback: () -> Integer }\nimpl Token: Default { default = { seed = 7\nSelf { callback: (_ => host.echo seed) } } }\ntype Holder: Default { left: Token, right: Token }\nvalue: Holder = Holder\nfresh = value.default\n(fresh, (fresh.left.callback (), fresh.right.callback ()))",
             declarations, Vec::new(), crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let mut control = Machine::new(None);
         let mut outcome = control.run(&code.0.program);
