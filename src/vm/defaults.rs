@@ -66,27 +66,38 @@ fn written(
     )
 }
 
-fn copy_parts<'a>(
+pub(super) fn array_length(length: &ir::Type) -> Option<usize> {
+    let ir::Type::Number(length) = length else {return None;};
+    Some(usize::try_from(length.to_u64().unwrap_or(0)).unwrap_or(0))
+}
+
+pub(super) fn parts<'a>(
     parts: impl Iterator<Item = &'a ir::Type>,
+    parameters: &[usize],
+    arguments: &[ir::Type],
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+) -> Result<crate::value::resource::Forest, Reason> {
+    let mut copied = crate::value::resource::Forest::default();
+    for ty in parts {
+        work.edges(1)?;
+        let ordinary = work.independent();
+        let paid = if tables.has_resources {work} else {&ordinary};
+        let mut result = super::resource::materialize(
+            ty, parameters, arguments, tables, paid, &mut Ok,
+        )?;
+        copied.0.push(result.0.pop().expect("default type"));
+    }
+    Ok(copied)
+}
+
+fn copy_parts<'a>(
+    values: impl Iterator<Item = &'a ir::Type>,
     parameters: &[usize],
     arguments: &[ir::Type],
     ctx: &Ctx<'_>,
 ) -> Result<Vec<ir::Type>, Reason> {
-    let mut copied = crate::value::resource::Forest::default();
-    for ty in parts {
-        ctx.work.edges(1)?;
-        let ordinary = ctx.work.independent();
-        let paid = if ctx.tables.has_resources {
-            ctx.work
-        } else {
-            &ordinary
-        };
-        let mut result = super::resource::materialize(
-            ty, parameters, arguments, ctx.tables, paid, &mut Ok,
-        )?;
-        let ty = result.0.pop().expect("default type");
-        copied.0.push(ty);
-    }
+    let mut copied = parts(values, parameters, arguments, ctx.tables, ctx.work)?;
     Ok(core::mem::take(&mut copied.0))
 }
 
@@ -221,13 +232,11 @@ pub(super) fn default_step(
                 });
             },
             ir::Type::Array { element, length } => {
-                let ir::Type::Number(length) = &**length else {
+                let Some(length) = array_length(length) else {
                     return Step::Fault(Reason::Message(String::from(
                         "an array length is a number",
                     )));
                 };
-                let length =
-                    usize::try_from(length.to_u64().unwrap_or(0)).unwrap_or(0);
                 if let Err(reason)=ctx.work.allocation(2,1,1) {return Step::Fault(reason);}
                 work.push(Build {
                     shape: Shape::Array(length),

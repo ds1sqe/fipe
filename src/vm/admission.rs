@@ -1616,7 +1616,24 @@ fn selected_row_references(
     Ok(())
 }
 
-fn classify_default_leaf(
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum DefaultPartKind {
+    Leaf(DefaultLeaf),
+    Tuple,
+    Array(usize),
+    Record {meaning: usize, constructor: usize},
+    Written,
+    Pending,
+}
+
+pub(crate) struct DefaultPartPlan {
+    pub(crate) kind: DefaultPartKind,
+    pub(crate) selected: Option<(usize, crate::compile::dispatch::Selected)>,
+    pub(crate) intrinsic: Option<usize>,
+    pub(crate) parts: Forest,
+}
+
+pub(crate) fn default_part_plan(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
@@ -1624,7 +1641,7 @@ fn classify_default_leaf(
     prelude: &crate::value::Prelude,
     meter: Rc<RunMeter>,
     prepared: Option<&PreparedProgram>,
-) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
+) -> Result<Option<DefaultPartPlan>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
     if let Some(prepared) = prepared {
@@ -1648,7 +1665,6 @@ fn classify_default_leaf(
                 &tables, prelude, member, ty, &work)? {
                 let row = tables.dispatch.get(member).and_then(|member| member.rows.get(selection.row))
                     .ok_or_else(invalid)?;
-                selected = Some((member, selection.row));
                 selected_row_references(program, shapes, site, (member, selection.row), target, &meter)?;
                 work.allocation(1, 1, 1)?;
                 let projected = Forest(alloc::vec![super::resource::substitute_bindings(
@@ -1662,23 +1678,74 @@ fn classify_default_leaf(
                         Err(error) => {native_failure = Some(error); Err(invalid())}
                     }
                 })?;
-                if route != super::pending::SuppliedRoute::Structural {return Ok(None);}
+                selected = Some((member, selection));
+                if route != super::pending::SuppliedRoute::Structural {
+                    return Ok(Some(DefaultPartPlan {kind: DefaultPartKind::Written, selected, intrinsic, parts: Forest::default()}));
+                }
             }
             // The VM rejects intrinsic single-constructor resource defaults;
             // structural::default alone is not that admission prerequisite.
-            if meaning.resource {return Ok(None);}
+            if meaning.resource {
+                return Ok(Some(DefaultPartPlan {kind: DefaultPartKind::Pending, selected, intrinsic, parts: Forest::default()}));
+            }
         }
-        let Some(leaf) = crate::value::structural::default_leaf(ty, &tables, prelude)
-            else {return Ok(None);};
-        if let DefaultLeaf::Record {meaning, constructor} = leaf {
-            let Type::Meaning {index, arguments} = ty else {return Err(invalid());};
-            if *index != meaning {return Err(invalid());}
-            let _fields = record_field_types(&tables, meaning, arguments, constructor, 0, &work)?;
-        }
-        Ok(Some(DefaultLeafEvidence {leaf, selected, intrinsic}))
+        let (kind, parts) = if let Some(leaf) = crate::value::structural::default_leaf(ty, &tables, prelude) {
+            if let DefaultLeaf::Record {meaning, constructor} = leaf {
+                let Type::Meaning {index, arguments} = ty else {return Err(invalid());};
+                if *index != meaning {return Err(invalid());}
+                let _fields = record_field_types(&tables, meaning, arguments, constructor, 0, &work)?;
+            }
+            (DefaultPartKind::Leaf(leaf), Forest::default())
+        } else {
+            work.nodes(1)?;
+            match ty {
+                Type::Tuple(parts) => (DefaultPartKind::Tuple,
+                    super::defaults::parts(parts.iter(), &[], &[], &tables, &work)?),
+                Type::Array {element, length} => {
+                    let Type::Number(number) = &**length else {
+                        return Ok(Some(DefaultPartPlan {kind: DefaultPartKind::Pending, selected, intrinsic, parts: Forest::default()}));
+                    };
+                    work.proof(u64::try_from(number.bit_length().div_ceil(64)).map_err(|_| work.overflow())?)?;
+                    let length = super::defaults::array_length(length).ok_or_else(invalid)?;
+                    (DefaultPartKind::Array(length), super::defaults::parts(core::iter::once(element.as_ref()),
+                        &[], &[], &tables, &work)?)
+                }
+                Type::Meaning {index, arguments} => {
+                    let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
+                    let [constructor] = meaning.constructors.as_slice() else {
+                        return Ok(Some(DefaultPartPlan {kind: DefaultPartKind::Pending, selected, intrinsic, parts: Forest::default()}));
+                    };
+                    (DefaultPartKind::Record {meaning: *index, constructor: 0}, super::defaults::parts(
+                        constructor.fields.iter().map(|field| &field.ty), &meaning.parameters, arguments, &tables, &work)?)
+                }
+                _ => return Ok(None),
+            }
+        };
+        Ok(Some(DefaultPartPlan {kind, selected, intrinsic, parts}))
     })();
-    result.map_err(|_: crate::value::Reason| native_failure.unwrap_or_else(|| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at})))
+    let plan = result.map_err(|_: crate::value::Reason| native_failure.unwrap_or_else(|| meter.exhausted().map_or(
+        RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at})))?;
+    if let (Some(plan), Some(prepared)) = (&plan, prepared) {
+        if let Some(declaration) = plan.intrinsic {
+            prepared.target_catalog().prove_intrinsic(declaration, prepared.intrinsics(), Rc::clone(&meter), at)?;
+        }
+    }
+    Ok(plan)
+}
+
+fn classify_default_leaf(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    ty: &Type,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+    prepared: Option<&PreparedProgram>,
+) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
+    let Some(plan) = default_part_plan(program, shapes, site, ty, prelude, meter, prepared)? else {return Ok(None);};
+    Ok(if let DefaultPartKind::Leaf(leaf) = plan.kind {
+        Some(DefaultLeafEvidence {leaf, selected: plan.selected.as_ref().map(|(member, row)| (*member, row.row)), intrinsic: plan.intrinsic})
+    } else {None})
 }
 
 pub(crate) fn default_leaf_output(
@@ -1712,11 +1779,6 @@ pub(crate) fn default_leaf_output(
     })().map_err(|_: crate::value::Reason| meter.exhausted().map_or(
         RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at}))?;
     let evidence = classify_default_leaf(program, shapes, site, &actual.0[0], prelude, Rc::clone(&meter), prepared)?;
-    if let (Some(evidence), Some(prepared)) = (&evidence, prepared) {
-        if let Some(declaration) = evidence.intrinsic {
-            prepared.target_catalog().prove_intrinsic(declaration, prepared.intrinsics(), meter, at)?;
-        }
-    }
     Ok(evidence)
 }
 

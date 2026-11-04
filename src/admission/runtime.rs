@@ -940,6 +940,18 @@ mod authority_tests {
         let (index, call) = trace.calls.iter().enumerate().find(|(_, call)| call.site == root)
             .expect("proof visits the actual stepped root Call");
         assert!(matches!(call.shape.result(), crate::ir::Type::Meaning {index, ..} if *index == holder));
+        let plan = crate::vm::admission::default_part_plan(program, prepared.shapes(), root,
+            call.shape.result(), prepared.prelude(), Rc::clone(&proof), Some(&prepared)).unwrap().unwrap();
+        assert!(matches!(plan.kind, crate::vm::admission::DefaultPartKind::Record {meaning, constructor: 0} if meaning == holder));
+        assert_eq!(plan.parts.0.len(), 1);
+        let child = crate::vm::admission::default_part_plan(program, prepared.shapes(), root,
+            &plan.parts.0[0], prepared.prelude(), Rc::clone(&proof), Some(&prepared)).unwrap().unwrap();
+        assert!(matches!(child.kind, crate::vm::admission::DefaultPartKind::Leaf(crate::vm::admission::DefaultLeaf::Sequence)));
+        assert!(child.parts.0.is_empty());
+        let (member, row) = child.selected.expect("the actual Vec child selects its original row");
+        let declaration = child.intrinsic.expect("the selected original child requires its actual native cache entry");
+        assert!(matches!(program.tables.borrow().dispatch[member].rows[row.row].target,
+            crate::ir::Implementation::Declared(index) if index == declaration));
         assert!(call.complete, "the authentic record Walk needs its selected native child proof");
         let selected = trace.default_intrinsic(index, &proof).unwrap()
             .expect("the child requirement is owned by the actual root rather than a fabricated MIR Call");
