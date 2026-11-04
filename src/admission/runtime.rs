@@ -1008,7 +1008,7 @@ mod authority_tests {
     fn actual_composite_default_specializes_each_generic_written_value_initializer() {
         let mut producer = source();
         let report = checked(&mut producer,
-            "type Token<a>: Default { value: Bool }\nimpl Token<a>: Default { default = Self True }\ntype Holder: Default { left: Token<Integer>, right: Token<String> }\nvalue: Holder = Holder\nvalue.default");
+            "type Token<T>: Default { value: Bool }\nimpl Token<a>: Default { default = Self { value: True } }\ntype Holder: Default { left: Token<Integer>, right: Token<String> }\nvalue: Holder = Holder\nvalue.default");
         let code = report.executable().unwrap();
         let tables = code.0.program.tables.borrow();
         let holder = tables.meanings.iter().position(|meaning| meaning.label == "Holder").unwrap();

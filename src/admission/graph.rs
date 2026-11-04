@@ -8355,6 +8355,102 @@ mod tests {
     }
 
     #[test]
+    fn actual_composite_default_children_keep_native_consumers_and_proof_bounds() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer\npub keep: Integer -> Bool").unwrap();
+        let code = Executable::check_source(
+            "use host\ntype Holder: Default { xs: Vec<Integer>, none: Maybe<Integer> }\nmapper: Integer -> String = n => { _ = host.echo n\n\"unused\" }\npredicate: Integer -> Bool = n => host.keep n\ncontinuation: Integer -> Maybe<Bool> = n => { _ = host.echo n\nNothing }\nvalue: Holder = Holder\nfresh = value.default\nmapped = fresh.xs | map mapper\nfiltered = fresh.xs | filter predicate\nchained = Maybe.then continuation fresh.none\n(mapped, filtered, chained)",
+            declarations, Vec::new(), crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let definition = |label: &str| code.0.program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == label).unwrap();
+        let mut control = Machine::new(None);
+        let outcome = control.run(&code.0.program);
+        let Outcome::Done(Ok(Value::Tuple(returned))) = outcome else {
+            panic!("original empty/inactive children never enter their Host-bearing callbacks: {outcome:?}");
+        };
+        assert!(matches!(returned.as_slice(), [Value::Seq(a), Value::Seq(b), Value::Record(c)]
+            if a.is_empty() && b.is_empty() && c.constructor == 1 && c.fields.is_empty()));
+        let Value::Record(fresh) = control.globals().find(|(index, _)| *index == definition("fresh")).unwrap().1 else {panic!("actual root result");};
+        assert!(matches!((&fresh.fields[1], &returned[2]), (Value::Record(a), Value::Record(b)) if Rc::ptr_eq(a, b)));
+        let original_fuel = control.charged();
+        let machine = Machine::new(None);
+        let setup = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&setup)).unwrap();
+        let measured = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(&prepared, &references, &machine, Rc::clone(&measured)).unwrap();
+        let used = measured.charges();
+        let root = trace.calls.iter().enumerate().find_map(|(index, call)| {
+            matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default,
+                    ty: ir::Type::Meaning {index, ..}}, ..} if program.tables.borrow().meanings[*index].label == "Holder")
+                .then_some(index)
+        }).expect("actual main contains the source value-member Derived root");
+        assert!(trace.calls[root].complete);
+        assert!(trace.contexts[trace.calls[root].context].entered_by.is_some());
+        for label in ["mapper", "predicate", "continuation"] {
+            let body = program.definitions[definition(label)].unwrap();
+            assert!(trace.contexts.iter().any(|context| context.body == body));
+            assert!(trace.contexts.iter().filter(|context| context.body == body).all(|context| context.entered_by.is_none()));
+        }
+        for label in ["map", "filter", "then"] {
+            let call = trace.calls.iter().find(|call| matches!(
+                program.bodies[call.site.0].blocks[call.site.1].terminator,
+                crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
+                    if program.tables.borrow().declarations[declaration].label == label)).unwrap();
+            assert!(call.complete && call.targets.is_empty(), "known root child drives {label} without callback entry");
+            assert!(!call.results.is_empty());
+        }
+        let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+        for field in 0..3 {
+            let (sources, ready) = trace.return_fields(program, &references, main, &[field], &setup).unwrap();
+            assert!(ready && !sources.is_empty());
+            for source in sources {
+                assert!(trace.preflight_source(source, program, &references, &setup).unwrap());
+                let leaf = match source {
+                    ValueSource::MappedOutput(index) => trace.mapped_outputs[index].source,
+                    ValueSource::NativeOutput(index) => trace.outputs[index].source,
+                    _ => panic!("actual selected native result owner"),
+                };
+                let ValueSource::DefaultLeaf(leaf) = leaf else {panic!("original child producer");};
+                assert_eq!(leaf.call, root);
+                let part = leaf.part.expect("child schema belongs to its occurrence, not the whole Holder result");
+                assert!(trace.defaults[part].parent.is_some());
+            }
+        }
+        trace.calls[root].complete = false;
+        let (known, ready) = trace.return_fields(program, &references, main, &[0], &setup).unwrap();
+        assert!(!known.is_empty() && !ready, "known child sources survive a pending producing root");
+        for source in known {assert!(!trace.preflight_source(source, program, &references, &setup).unwrap());}
+        trace.calls[root].complete = true;
+        let exact = RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work};
+        let proof = Rc::new(RunMeter::new(exact));
+        let exact_trace = InputRoots {callables: Vec::new()}.calls_prepared(&prepared, &references, &machine, Rc::clone(&proof)).unwrap();
+        assert_eq!(proof.charges(), used);
+        assert_eq!(exact_trace.calls.len(), trace.calls.len());
+        drop(exact_trace);
+        for (limits, bound) in [
+            (RunLimits {nodes: 0, ..exact}, RunBound::Nodes),
+            (RunLimits {nodes: exact.nodes - 1, ..exact}, RunBound::Nodes),
+            (RunLimits {edges: 0, ..exact}, RunBound::Edges),
+            (RunLimits {edges: exact.edges - 1, ..exact}, RunBound::Edges),
+            (RunLimits {members: 0, ..exact}, RunBound::Members),
+            (RunLimits {members: exact.members - 1, ..exact}, RunBound::Members),
+            (RunLimits {work: 0, ..exact}, RunBound::Work),
+            (RunLimits {work: exact.work - 1, ..exact}, RunBound::Work),
+        ] {
+            assert!(matches!(InputRoots {callables: Vec::new()}.calls_prepared(&prepared, &references, &machine,
+                Rc::new(RunMeter::new(limits))), Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+            assert!(machine.program().is_none());
+            assert_eq!(machine.charged(), 0);
+            assert_eq!(control.charged(), original_fuel);
+        }
+    }
+
+    #[test]
     fn native_empty_default_retains_ready_whole_mapped_output_and_producer() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
