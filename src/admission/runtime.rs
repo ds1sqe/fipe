@@ -879,6 +879,78 @@ mod authority_tests {
     }
 
     #[test]
+    fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
+        let mut producer = CheckedSession::new(crate::decl::Declarations::new(),
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let report = checked(&mut producer,
+            "type Holder: Default { value: Vec<Integer> }\nvalue: Holder = Holder\nvalue.default");
+        let code = report.executable().unwrap();
+        let holder = code.0.program.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Holder").unwrap();
+        let expected = |value: &Value| matches!(value, Value::Record(value)
+            if value.meaning == holder && matches!(value.fields.as_slice(), [Value::Seq(values)] if values.is_empty()));
+        let mut control = crate::vm::Machine::new(None);
+        let outcome = control.run(&code.0.program);
+        assert!(matches!(&outcome, Outcome::Done(Ok(value)) if expected(value)),
+            "original value-member default completes its real record Walk: {outcome:?}");
+        let mut stepped = crate::vm::Machine::new(None);
+        stepped.begin(&code.0.program);
+        let mut root = None;
+        let mut done = false;
+        for _ in 0..4096 {
+            match stepped.next_stop() {
+                crate::vm::Stop::Before(_) => {
+                    let program = stepped.program().unwrap();
+                    for frame in stepped.frames() {
+                        let crate::vm::Frame::Body(frame) = frame else {continue;};
+                        if frame.body != program.main {continue;}
+                        let block = &program.bodies[frame.body].blocks[frame.block];
+                        if frame.statement == block.statements.len()
+                            && matches!(&block.terminator, crate::mir::Terminator::Call {
+                                callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default,
+                                    ty: crate::ir::Type::Meaning {index, ..}}, args, ..}
+                                    if *index == holder && args.is_empty()) {
+                            root = Some((frame.body, frame.block));
+                        }
+                    }
+                }
+                crate::vm::Stop::Done(result) => {
+                    assert!(matches!(result, Ok(value) if expected(&value)));
+                    done = true;
+                    break;
+                }
+                crate::vm::Stop::After(_, _) => (),
+                other => panic!("original composite Default has no provider effects: {other:?}"),
+            }
+        }
+        let root = root.expect("actual stepped root Derived Default of Holder, distinct from its literal initializer child");
+        assert!(done);
+        assert_eq!(stepped.charged(), control.charged());
+        let profile = Rc::new(Profile::new((*code.0.catalog.interface).clone(),
+            Vec::<super::super::profile::Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
+        let owner = CheckedMachine::new(profile, None);
+        let proof = meter();
+        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let program = prepared.program();
+        assert_eq!(program.bodies[root.0].node, stepped.program().unwrap().bodies[root.0].node);
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&proof)).unwrap();
+        let trace = super::super::graph::InputRoots {callables: Vec::new()}
+            .calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
+        let (index, call) = trace.calls.iter().enumerate().find(|(_, call)| call.site == root)
+            .expect("proof visits the actual stepped root Call");
+        assert!(matches!(call.shape.result(), crate::ir::Type::Meaning {index, ..} if *index == holder));
+        assert!(call.complete, "the authentic record Walk needs its selected native child proof");
+        let selected = trace.default_intrinsic(index, &proof).unwrap()
+            .expect("the child requirement is owned by the actual root rather than a fabricated MIR Call");
+        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        assert!(bindings.natives.contains(&selected));
+        assert!(bindings.hosts.is_empty() && bindings.deferred.is_empty());
+        assert!(owner.machine.program().is_none());
+        assert_eq!(owner.machine.charged(), 0);
+    }
+
+    #[test]
     fn native_empty_default_rejects_a_custom_incompatible_result_schema() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.prelude = crate::decl::Namespace::parse("prelude", "pub default: ()").unwrap();
