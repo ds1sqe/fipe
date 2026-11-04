@@ -6851,7 +6851,7 @@ mod tests {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub keep: () -> Bool\npub echo: Integer -> Integer\npub other: Integer -> Integer").unwrap();
         let code = Executable::check_source(
-            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\npredicate: (() -> Integer) -> Bool = _ => host.keep ()\nfiltered: Vec<() -> Integer> = [left, right] | filter predicate\n(filtered, (filtered | { [a, b] => (a (), b ()), [a] => (0, a ()), _ => (0, 0) }))",
+            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\npredicate: (() -> Integer) -> Bool = _ => host.keep ()\noriginal: Vec<() -> Integer> = [left, right]\nfiltered: Vec<() -> Integer> = original | filter predicate\n(filtered, (filtered | { [a, b] => (a (), b ()), [a] => (0, a ()), _ => (0, 0) }))",
             declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
         let definition = |label: &str| code.0.program.tables.borrow().definitions.iter()
@@ -6876,10 +6876,12 @@ mod tests {
             if values.as_slice() == [Value::Int(if compact {0} else {7}), Value::Int(9)]));
         let Value::Seq(filtered) = &values[0] else {panic!("original filtered sequence");};
         assert_eq!(filtered.len(), if compact {1} else {2});
-        let expected: &[&str] = if compact {&["right"]} else {&["left", "right"]};
-        for (index, label) in expected.iter().enumerate() {
-            let original = control.globals().find(|(slot, _)| *slot == definition(label)).unwrap().1;
-            assert!(matches!((&filtered[index], original), (Value::Function(value), Value::Function(original))
+        let Value::Seq(original) = control.globals().find(|(slot, _)| *slot == definition("original"))
+            .expect("the actual input sequence is stored before Filter").1 else {panic!("original input Seq");};
+        assert_eq!(original.len(), 2);
+        for (index, value) in filtered.iter().enumerate() {
+            let original = &original[if compact {1} else {index}];
+            assert!(matches!((value, original), (Value::Function(value), Value::Function(original))
                 if Rc::ptr_eq(value, original)), "Filter retains each original element rather than predicate Bool data");
         }
         let machine = Machine::new(None);
