@@ -1192,6 +1192,11 @@ pub(crate) fn run_installed(
     machine.advance(&program)
 }
 
+#[cfg(test)]
+pub(crate) fn begin_installed(machine: &mut super::Machine) {
+    machine.stepping = true;
+}
+
 pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) {
     machine.admission_meter = Some(meter);
 }
