@@ -1006,9 +1006,13 @@ mod authority_tests {
 
     #[test]
     fn actual_composite_default_specializes_each_generic_written_value_initializer() {
-        let mut producer = source();
+        use crate::{embed::{Reply, Request}, value::Record};
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub make: () -> a").unwrap();
+        let mut producer = CheckedSession::new(declarations, crate::check::Options::default(),
+            Limits::default(), ProducerLimits::default()).unwrap();
         let report = checked(&mut producer,
-            "type Token<T>: Default { value: Bool }\nimpl Token<a>: Default { default = Self { value: True } }\ntype Holder: Default { left: Token<Integer>, right: Token<String> }\nvalue: Holder = Holder\nvalue.default");
+            "use host\ntype Token<T>: Default { value: T }\nimpl Token<a>: Default { default = host.make () }\ntype Holder: Default { left: Token<Integer>, right: Token<String> }\nvalue: Holder = Holder\nvalue.default");
         let code = report.executable().unwrap();
         let tables = code.0.program.tables.borrow();
         let holder = tables.meanings.iter().position(|meaning| meaning.label == "Holder").unwrap();
@@ -1023,14 +1027,24 @@ mod authority_tests {
         assert_eq!(code.0.program.bodies[initializer].hidden.len(), 1);
         drop(tables);
         let expected = |value: &Value| matches!(value, Value::Record(record) if record.meaning == holder
-            && record.fields.len() == 2 && record.fields.iter().all(|field| matches!(field,
-                Value::Record(record) if record.meaning == token && record.fields == [prelude.bool(true)])));
+            && matches!(record.fields.as_slice(), [Value::Record(left), Value::Record(right)]
+                if left.meaning == token && right.meaning == token && left.fields == [Value::Int(7)]
+                    && right.fields == [Value::text("right")]));
+        let reply = |position: usize| Value::Record(Rc::new(Record {meaning: token, constructor: 0,
+            fields: alloc::vec![if position % 2 == 0 {Value::Int(7)} else {Value::text("right")}]}));
         let mut control = crate::vm::Machine::new(None);
-        assert!(matches!(control.run(&code.0.program), Outcome::Done(Ok(value)) if expected(&value)));
+        let mut outcome = control.run(&code.0.program);
+        for position in 0..4 {
+            assert!(matches!(outcome, Outcome::Request(Request::Call {ref arguments, ..}) if arguments == &[Value::Unit]));
+            outcome = control.reply(&code.0.program, Reply::Value(Ok(reply(position))));
+        }
+        assert!(matches!(outcome, Outcome::Done(Ok(value)) if expected(&value)));
         let mut stepped = crate::vm::Machine::new(None);
         stepped.begin(&code.0.program);
         let mut root = None;
         let mut done = false;
+        let mut requests = 0;
+        let mut root_requests = 0;
         for _ in 0..8192 {
             match stepped.next_stop() {
                 crate::vm::Stop::Before(_) => {
@@ -1045,6 +1059,14 @@ mod authority_tests {
                                     if *index == holder && args.is_empty()) {root = Some((frame.body, frame.block));}
                     }
                 }
+                crate::vm::Stop::Request(Request::Call {declaration, arguments, environment}) => {
+                    assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "make");
+                    assert_eq!(arguments, [Value::Unit]);
+                    assert!(environment.is_empty());
+                    root_requests += usize::from(root.is_some());
+                    stepped.answer(Reply::Value(Ok(reply(requests))));
+                    requests += 1;
+                }
                 crate::vm::Stop::Done(result) => {
                     assert!(matches!(result, Ok(value) if expected(&value)));
                     done = true;
@@ -1055,10 +1077,14 @@ mod authority_tests {
             }
         }
         assert!(done);
+        assert_eq!(requests, 4);
+        assert_eq!(root_requests, 2, "both distinct generic written children execute after the actual root");
         assert_eq!(stepped.charged(), control.charged());
         let root = root.expect("ordinary execution reaches the composite root Derived Call");
+        let selector = code.0.catalog.interface.members().iter().position(|source| source.member.name == "make").unwrap();
         let profile = Rc::new(Profile::new((*code.0.catalog.interface).clone(),
-            Vec::<super::super::profile::Entry<'_, (), ()>>::new(), ProfileLimits::default()).unwrap());
+            alloc::vec![super::super::profile::Entry::new(selector, super::super::profile::Transport::Value,
+                |_: &mut (), _| ())], ProfileLimits::default()).unwrap());
         let owner = CheckedMachine::new(profile, None);
         let proof = meter();
         let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
@@ -1079,7 +1105,8 @@ mod authority_tests {
         }
         assert!(!Rc::ptr_eq(&entered[0].meanings, &entered[1].meanings));
         let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
-        assert!(bindings.hosts.is_empty() && bindings.deferred.is_empty());
+        assert!(bindings.hosts.iter().any(|(_, actual)| *actual == selector));
+        assert!(bindings.deferred.is_empty());
         let Bindings {natives, deferred, ..} = bindings;
         drop(deferred);
         drop(trace);
@@ -1088,7 +1115,18 @@ mod authority_tests {
         let ready = prepared.finish(&natives, meter()).unwrap();
         let mut installed = crate::vm::Machine::new(None);
         let (_program, _bodies, _code) = ready.install(&mut installed);
-        assert!(matches!(crate::vm::admission::run_installed(&mut installed), Outcome::Done(Ok(value)) if expected(&value)));
+        let mut outcome = crate::vm::admission::run_installed(&mut installed);
+        for position in 0..4 {
+            assert!(matches!(outcome, Outcome::Request(Request::Call {ref arguments, ..}) if arguments == &[Value::Unit]));
+            let (_, result, witnesses) = crate::vm::admission::pending_shape(&installed).unwrap();
+            let actual = if position % 2 == 0 {integer} else {string};
+            assert!(matches!(result, crate::ir::Type::Meaning {index, arguments} if *index == token
+                && matches!(arguments.as_slice(), [crate::ir::Type::Meaning {index, ..}] if *index == actual)));
+            assert!(witnesses.iter().any(|ty| matches!(ty, crate::ir::Type::Meaning {index, arguments}
+                if *index == token && matches!(arguments.as_slice(), [crate::ir::Type::Meaning {index, ..}] if *index == actual))));
+            outcome = installed.reply(&_program, Reply::Value(Ok(reply(position))));
+        }
+        assert!(matches!(outcome, Outcome::Done(Ok(value)) if expected(&value)));
         assert_eq!(installed.charged(), control.charged());
     }
 

@@ -8356,6 +8356,7 @@ mod tests {
 
     #[test]
     fn actual_composite_default_children_keep_native_consumers_and_proof_bounds() {
+        extern crate std;
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer\npub keep: Integer -> Bool").unwrap();
         let code = Executable::check_source(
@@ -8409,9 +8410,9 @@ mod tests {
                 for (position, operand) in args.iter().enumerate() {
                     let (sources, ready) = trace.sources(program, &references, OperandUse {default: None,
                         context, block: site.1, before, operand: *operand, fields: Vec::new()}, &setup).unwrap();
-                    println!("default child native {label}: argument{position} ready={ready} sources={}", sources.len());
+                    std::println!("default child native {label}: argument{position} ready={ready} sources={}", sources.len());
                 }
-                println!("default child main MIR: {:?}", program.bodies[program.main].blocks);
+                std::println!("default child main MIR: {:?}", program.bodies[program.main].blocks);
             }
             let call = trace.calls.iter().find(|call| matches!(
                 program.bodies[call.site.0].blocks[call.site.1].terminator,
