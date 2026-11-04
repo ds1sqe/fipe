@@ -952,6 +952,18 @@ mod authority_tests {
         let declaration = child.intrinsic.expect("the selected original child requires its actual native cache entry");
         assert!(matches!(program.tables.borrow().dispatch[member].rows[row.row].target,
             crate::ir::Implementation::Declared(index) if index == declaration));
+        let string = prepared.prelude().string.unwrap();
+        let wrong = crate::ir::Type::Meaning {index: prepared.prelude().vec.unwrap(), arguments: alloc::vec![
+            crate::ir::Type::Meaning {index: string, arguments: Vec::new()}]};
+        let mut original = crate::value::resource::Forest(alloc::vec![core::mem::replace(
+            &mut program.tables.borrow_mut().dispatch[member].rows[row.row].ty, wrong)]);
+        let refused = crate::vm::admission::default_part_plan(program, prepared.shapes(), root,
+            &plan.parts.0[0], prepared.prelude(), Rc::clone(&proof), Some(&prepared));
+        let wrong = core::mem::replace(&mut program.tables.borrow_mut().dispatch[member].rows[row.row].ty,
+            original.0.pop().unwrap());
+        drop(crate::value::resource::Forest(alloc::vec![wrong]));
+        assert!(matches!(refused, Err(RunError::InvalidInputReference {..})),
+            "mechanically incompatible known row result still refuses while result-only generics may instantiate");
         assert!(call.complete, "the authentic record Walk needs its selected native child proof");
         let selected = trace.default_intrinsic(index, &proof).unwrap()
             .expect("the child requirement is owned by the actual root rather than a fabricated MIR Call");

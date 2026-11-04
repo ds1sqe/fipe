@@ -1665,29 +1665,14 @@ pub(crate) fn default_part_plan(
                 &tables, prelude, member, ty, &work)? {
                 let row = tables.dispatch.get(member).and_then(|member| member.rows.get(selection.row))
                     .ok_or_else(invalid)?;
-                #[cfg(test)] {
-                    extern crate std;
-                    if matches!(ty, Type::Meaning {index, arguments} if Some(*index) == prelude.vec
-                        && matches!(arguments.as_slice(), [Type::Meaning {index, arguments}]
-                            if Some(*index) == prelude.integer && arguments.is_empty())) {
-                        std::eprintln!("default child selection site={site:?} type={ty:?} member={member} row={} receiver={:?} ty={:?} target={:?} bindings={:?}",
-                            selection.row, row.receiver, row.ty, row.target, selection.bindings);
-                    }
-                }
                 selected_row_references(program, shapes, site, (member, selection.row), target, &meter)?;
-                work.allocation(1, 1, 1)?;
-                let projected = Forest(alloc::vec![super::resource::substitute_bindings(
-                    &row.ty, &selection.bindings, &tables, &work)?]);
-                let equal = super::resource::equal_current(&projected.0[0], ty, &work)?;
-                #[cfg(test)] {
-                    extern crate std;
-                    if matches!(ty, Type::Meaning {index, arguments} if Some(*index) == prelude.vec
-                        && matches!(arguments.as_slice(), [Type::Meaning {index, arguments}]
-                            if Some(*index) == prelude.integer && arguments.is_empty())) {
-                        std::eprintln!("default child reference check passed; projected={:?} equal={equal}", projected.0);
-                    }
+                let projected = super::resource::materialize(&row.ty, &[], &[], &tables, &work, &mut Ok)?;
+                work.allocation(1, selection.bindings.len(),
+                    u64::try_from(selection.bindings.len()).map_err(|_| work.overflow())?)?;
+                let mut bindings = selection.bindings.iter().map(|(parameter, ty)| (*parameter, ty)).collect();
+                if !super::resource::matches(&projected.0[0], ty, &mut bindings, &work)? {
+                    return Err(invalid());
                 }
-                if !equal {return Err(invalid());}
                 let route = super::pending::supplied_route(&row.target, |op| {
                     let declaration = tables.declarations.get(op).ok_or_else(invalid)?;
                     if Some(declaration.namespace) != tables.prelude_namespace {return Ok(false);}
