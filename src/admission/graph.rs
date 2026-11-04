@@ -1338,8 +1338,10 @@ struct DefaultPart<'a> {
     declaration: Option<usize>,
     invocation: Option<Rc<crate::vm::admission::InvocationShape>>,
     global: Option<usize>,
+    initializer_used: bool,
     values: Vec<ValueSource<'a>>,
     complete: bool,
+    source_complete: bool,
 }
 
 pub(super) struct Trace<'a> {
@@ -1414,8 +1416,8 @@ impl<'a> Trace<'a> {
             kind: if cycle {Kind::Pending} else {kind},
             selected: selected.map(Rc::new), intrinsic,
             children: Vec::new(), context: None, function: None,
-            declaration: None, invocation: None, global: None,
-            values: Vec::new(), complete: false,
+            declaration: None, invocation: None, global: None, initializer_used: false,
+            values: Vec::new(), complete: false, source_complete: false,
         };
         if slot.is_some() {self.defaults[index] = owner;} else {self.defaults.push(owner);}
         if cycle {return Ok(index);}
@@ -1464,8 +1466,8 @@ impl<'a> Trace<'a> {
                 call, parent: Some(index), schema: Rc::new(Forest(alloc::vec![ty])),
                 kind: Kind::Pending, selected: None, intrinsic: None,
                 children: Vec::new(), context: None, function: None,
-                declaration: None, invocation: None, global: None,
-                values: Vec::new(), complete: false,
+                declaration: None, invocation: None, global: None, initializer_used: false,
+                values: Vec::new(), complete: false, source_complete: false,
             });
             self.defaults[index].children.push(child);
         }
@@ -1513,23 +1515,26 @@ impl<'a> Trace<'a> {
                 Kind::Written => self.defaults[index].function.is_some() || self.defaults[index].declaration.is_some(),
                 _ => true,
             };
+            let mut source_ready = ready;
             if let Some(definition) = self.defaults[index].global {
                 let owner = &self.calls[call];
                 let site = owner.site;
                 let context = owner.context;
                 let before = program.bodies[site.0].blocks[site.1].statements.len();
+                self.defaults[index].initializer_used = false;
                 let (values, complete) = self.sources(program, references, OperandUse {
                     default: Some(index), context, block: site.1, before,
                     operand: crate::mir::Operand::Global(definition), fields: Vec::new(),
                 }, meter)?;
                 for value in values {self.default_value(index, value, meter)?;}
-                ready = complete;
+                source_ready = complete;
+                ready = complete || self.defaults[index].initializer_used;
                 if let Some(context) = self.defaults[index].context {
                     // The actual unset initializer must enter; an initialized
                     // slot instead returns its stored value without applying it.
                     if self.defaults[index].values.iter().any(|source| matches!(source,
                         ValueSource::DefaultPart(part) if *part == index)) {ready = false;}
-                    if self.contexts[context].entered_by.is_some() {
+                    if self.defaults[index].initializer_used {
                         meter.edges(1)?;
                         targets.push(context);
                     }
@@ -1539,13 +1544,19 @@ impl<'a> Trace<'a> {
                 targets.push(context);
                 let (values, complete) = self.return_sources(program, references, context, meter)?;
                 for value in values {self.default_value(index, value, meter)?;}
-                ready = complete;
+                source_ready = complete;
+                ready = true;
             }
+            if self.defaults[index].declaration.is_some() {source_ready = false;}
             for child in &self.defaults[index].children {
                 meter.work(1)?;
                 ready &= self.defaults[*child].complete;
+                if !matches!(self.defaults[index].kind, Kind::Array(0)) {
+                    source_ready &= self.defaults[*child].source_complete;
+                }
             }
             self.defaults[index].complete = ready;
+            self.defaults[index].source_complete = source_ready;
         }
         Ok((root, self.defaults[root].complete, targets))
     }
@@ -1556,15 +1567,17 @@ impl<'a> Trace<'a> {
         Ok(())
     }
 
-    fn default_facts(&self, meter: &RunMeter) -> Result<(usize, usize, usize), RunError> {
+    fn default_facts(&self, meter: &RunMeter) -> Result<(usize, usize, usize, usize), RunError> {
         let mut values = 0usize;
         let mut ready = 0usize;
+        let mut sources = 0usize;
         for part in &self.defaults {
             meter.work(1)?;
             values = values.checked_add(part.values.len()).ok_or_else(|| meter.refuse(RunBound::Nodes))?;
             ready = ready.checked_add(usize::from(part.complete)).ok_or_else(|| meter.refuse(RunBound::Nodes))?;
+            sources = sources.checked_add(usize::from(part.source_complete)).ok_or_else(|| meter.refuse(RunBound::Nodes))?;
         }
-        Ok((self.defaults.len(), values, ready))
+        Ok((self.defaults.len(), values, ready, sources))
     }
 
     #[cfg(test)]
@@ -1581,7 +1594,7 @@ impl<'a> Trace<'a> {
                 children: part.children.clone(), context: part.context,
                 function: part.function.as_ref().map(|(body, meanings)| (*body, Rc::clone(meanings))),
                 declaration: part.declaration, invocation: part.invocation.as_ref().map(Rc::clone),
-                global: part.global, values: part.values.clone(), complete: part.complete});
+                global: part.global, initializer_used: part.initializer_used, values: part.values.clone(), complete: part.complete, source_complete: part.source_complete});
         }
         Ok(parts)
     }
@@ -1601,10 +1614,25 @@ impl<'a> Trace<'a> {
         let call = self.calls.get(source.call).ok_or_else(invalid)?;
         if let Some(index) = source.part {
             let part = self.defaults.get(index).filter(|part| part.call == source.call).ok_or_else(invalid)?;
-            Ok((&part.schema.0[0], part.complete && call.complete))
+            Ok((&part.schema.0[0], part.complete && part.source_complete && call.complete))
         } else {Ok((call.shape.result(), call.complete))}
     }
 
+    #[cfg(test)]
+    pub(super) fn default_pre_reply_sources(&mut self, call: usize, program: &'a crate::mir::Program,
+        references: &[(usize, usize)], meter: &Rc<RunMeter>) -> Result<(usize, bool, bool), RunError> {
+        let mut root = None;
+        for (index, part) in self.defaults.iter().enumerate() {
+            meter.work(1)?;
+            if part.call == call && part.parent.is_none() {root = Some(index); break;}
+        }
+        let source = ValueSource::DefaultPart(root.ok_or(RunError::InvalidReference {at: Locator::default()})?);
+        let returned = self.source_work(program, references, SourceWork::Emit {source, fields: Vec::new(), goal: 0}, meter)?;
+        let preflight = self.preflight_source(source, program, references, meter)?;
+        Ok((returned.values.len(), returned.complete, preflight))
+    }
+
+    #[cfg(test)]
     pub(super) fn default_intrinsic(&self, index: usize, meter: &RunMeter) -> Result<Option<usize>, RunError> {
         let invalid = || RunError::InvalidReference {at: Locator::default()};
         let call = self.calls.get(index).ok_or_else(invalid)?;
@@ -2060,7 +2088,12 @@ impl<'a> Trace<'a> {
         } else {source};
         if let ValueSource::DefaultPart(index) = source {
             let part = self.defaults.get(index).ok_or(RunError::InvalidReference {at: Locator::default()})?;
-            if let crate::vm::admission::DefaultPartKind::Leaf(leaf) = part.kind {
+            let leaf = match part.kind {
+                crate::vm::admission::DefaultPartKind::Leaf(leaf) => Some(leaf),
+                crate::vm::admission::DefaultPartKind::Array(0) => Some(crate::vm::admission::DefaultLeaf::Sequence),
+                _ => None,
+            };
+            if let Some(leaf) = leaf {
                 return Ok(ValueSource::DefaultLeaf(DefaultSource {call: part.call, part: Some(index),
                     evidence: crate::vm::admission::DefaultLeafEvidence {leaf,
                         selected: part.selected.as_ref().map(|selected| (selected.0, selected.1.row)), intrinsic: part.intrinsic}}));
@@ -4606,8 +4639,8 @@ impl<'a> Trace<'a> {
                             if !crate::vm::admission::types_equal(&part.schema.0[0], expected, meter)? {
                                 return Err(RunError::InvalidInputReference {at: Locator::default()});
                             }
-                            complete &= part.complete;
-                            for child in &part.children {
+                            complete &= part.complete && part.source_complete && self.calls[part.call].complete;
+                            for child in part.children.iter().filter(|_| !matches!(part.kind, crate::vm::admission::DefaultPartKind::Array(0))) {
                                 meter.nodes(1)?;
                                 pending.push((crate::vm::admission::copy_type(&self.defaults[*child].schema.0[0], Rc::clone(meter))?,
                                     Vec::new(), Some(ValueSource::DefaultPart(*child))));
@@ -5172,6 +5205,17 @@ impl<'a> Trace<'a> {
                 }
                 if matches!(callee, Callee::Host(_)) {
                     continue;
+                }
+                if let Callee::Native(declaration) = callee {
+                    if call.complete && matches!(crate::vm::admission::native_callback(program,
+                        *declaration, Rc::clone(meter))?, Some(crate::vm::admission::NativeCallback::Map
+                            | crate::vm::admission::NativeCallback::Then | crate::vm::admission::NativeCallback::Filter)) {
+                        // These operations write no globals themselves. Their
+                        // actual callback and guard/initializer effects remain
+                        // in the same selected-target worklist below.
+                        for &target in &call.targets {push(&mut queue, target, meter)?;}
+                        continue;
+                    }
                 }
                 if matches!(callee, Callee::Derived {kind: ir::Derived::Default, ..} | Callee::Native(_)) && call.complete {
                     let mut closed = !call.results.is_empty();
@@ -5787,8 +5831,8 @@ impl<'a> Trace<'a> {
                     }
                     if let ValueSource::DefaultPart(index) = source {
                         let part = self.defaults.get(index).ok_or_else(invalid)?;
-                        results[owner].complete &= part.complete;
-                        for child in &part.children {
+                        results[owner].complete &= part.complete && part.source_complete && self.calls[part.call].complete;
+                        for child in part.children.iter().filter(|_| !matches!(part.kind, crate::vm::admission::DefaultPartKind::Array(0))) {
                             SourceWork::reserve(0, meter)?;
                             pending.push(SourceWork::Preflight {source: ValueSource::DefaultPart(*child), goal: owner});
                         }
@@ -6110,7 +6154,7 @@ impl<'a> Trace<'a> {
                     if let ValueSource::DefaultPart(index) = source {
                         use crate::vm::admission::DefaultPartKind as Kind;
                         let part = self.defaults.get(index).ok_or_else(invalid)?;
-                        results[goal].complete &= part.complete;
+                        results[goal].complete &= part.complete && part.source_complete && self.calls[part.call].complete;
                         if matches!(part.kind, Kind::Written) && part.function.is_none() {
                             if part.values.is_empty() {results[goal].complete = false;}
                             for value in &part.values {SourceWork::emit(&mut pending, *value, &fields, goal, meter)?;}
@@ -6842,7 +6886,9 @@ impl<'a> Trace<'a> {
                         } else {None}
                     } {
                         if let Some(part) = item.default {
-                            let call = self.defaults.get(part).ok_or_else(invalid)?.call;
+                            let owner = self.defaults.get_mut(part).ok_or_else(invalid)?;
+                            if owner.global == Some(index) && owner.context == Some(target) {owner.initializer_used = true;}
+                            let call = owner.call;
                             if self.contexts[self.calls[call].context].entered_by.is_some() {
                                 self.enter(target, EnteredBy::Call(call), meter)?;
                             }
@@ -8073,6 +8119,19 @@ mod tests {
                 if program.tables.borrow().declarations[index].label == "map")).unwrap();
         assert!(trace.calls[native].complete);
         assert!(trace.calls[native].targets.iter().any(|target| trace.contexts[*target].body == mapper_body));
+        assert!(trace.call_preserves_global(program, &references, native, mapped, &meter).unwrap(),
+            "known Map executes only its actual nonwriting mapper targets");
+        trace.calls[native].complete = false;
+        assert!(!trace.call_preserves_global(program, &references, native, mapped, &meter).unwrap());
+        trace.calls[native].complete = true;
+        {
+            let mut writer = program.clone();
+            writer.bodies[mapper_body].blocks[0].statements.push(crate::mir::Statement::Store {
+                definition: mapped, value: crate::mir::Operand::Local(1),
+            });
+            assert!(!trace.call_preserves_global(&writer, &references, native, mapped, &meter).unwrap(),
+                "mechanical Store in the actual active Map target blocks preservation");
+        }
         assert!(trace.contexts.iter().any(|context| context.body == callback.body && context.entered_by.is_some()),
             "downstream sequence extraction enters the actual mapper-returned callback");
         if distinct {
@@ -8356,7 +8415,6 @@ mod tests {
 
     #[test]
     fn actual_composite_default_children_keep_native_consumers_and_proof_bounds() {
-        extern crate std;
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer\npub keep: Integer -> Bool").unwrap();
         let code = Executable::check_source(
@@ -8398,22 +8456,6 @@ mod tests {
             assert!(trace.contexts.iter().filter(|context| context.body == body).all(|context| context.entered_by.is_none()));
         }
         for label in ["map", "filter", "then"] {
-            let call = trace.calls.iter().find(|call| matches!(
-                program.bodies[call.site.0].blocks[call.site.1].terminator,
-                crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
-                    if program.tables.borrow().declarations[declaration].label == label)).unwrap();
-            if !call.complete {
-                let crate::mir::Terminator::Call {args, ..} = &program.bodies[call.site.0].blocks[call.site.1].terminator else {unreachable!()};
-                let context = call.context;
-                let site = call.site;
-                let before = program.bodies[site.0].blocks[site.1].statements.len();
-                for (position, operand) in args.iter().enumerate() {
-                    let (sources, ready) = trace.sources(program, &references, OperandUse {default: None,
-                        context, block: site.1, before, operand: *operand, fields: Vec::new()}, &setup).unwrap();
-                    std::println!("default child native {label}: argument{position} ready={ready} sources={}", sources.len());
-                }
-                std::println!("default child main MIR: {:?}", program.bodies[program.main].blocks);
-            }
             let call = trace.calls.iter().find(|call| matches!(
                 program.bodies[call.site.0].blocks[call.site.1].terminator,
                 crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}

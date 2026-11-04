@@ -1092,7 +1092,7 @@ mod authority_tests {
         let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
             &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, Rc::clone(&proof)).unwrap();
-        let trace = super::super::graph::InputRoots {callables: Vec::new()}
+        let mut trace = super::super::graph::InputRoots {callables: Vec::new()}
             .calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&proof)).unwrap();
         let (index, call) = trace.calls.iter().enumerate().find(|(_, call)| call.site == root).unwrap();
         assert!(call.complete, "each original written value initializer has its selected specialization");
@@ -1104,6 +1104,12 @@ mod authority_tests {
                 Some(crate::ir::Type::Meaning {index, arguments}) if *index == expected && arguments.is_empty())));
         }
         assert!(!Rc::ptr_eq(&entered[0].meanings, &entered[1].meanings));
+        assert!(entered.iter().all(|context| !context.returned_complete),
+            "authentic body entry does not certify a not-yet-returned Host value");
+        let (known, returned_ready, preflight_ready) = trace.default_pre_reply_sources(index,
+            program, &references, &proof).unwrap();
+        assert!(known > 0 && !returned_ready && !preflight_ready,
+            "retain known root layout while the actual Host-returned child sources remain pending");
         let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
         assert!(bindings.hosts.iter().any(|(_, actual)| *actual == selector));
         assert!(bindings.deferred.is_empty());
