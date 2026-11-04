@@ -8414,7 +8414,7 @@ mod tests {
     }
 
     #[test]
-    fn actual_composite_default_written_siblings_keep_distinct_callback_creators() {
+    fn actual_composite_default_written_siblings_share_the_stored_initializer_value() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer").unwrap();
         let code = Executable::check_source(
@@ -8444,7 +8444,10 @@ mod tests {
         assert_eq!(left.body, right.body);
         assert_eq!(left.captures.as_slice(), [Value::Int(7)]);
         assert_eq!(right.captures.as_slice(), [Value::Int(7)]);
-        assert!(!Rc::ptr_eq(left, right), "same-typed written siblings create separate original closures");
+        // `value: Holder = Holder` reads the unset `Token.default` global first: the VM
+        // runs its initializer once and stores it, then the Derived walk's written rows
+        // return that stored value. Both siblings therefore hold one closure.
+        assert!(Rc::ptr_eq(left, right), "same-typed written siblings share the stored initializer value");
         let fuel = control.charged();
         let machine = Machine::new(None);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
@@ -8454,24 +8457,41 @@ mod tests {
             &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, Rc::clone(&meter)).unwrap();
         let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let written = program.tables.borrow().definitions.iter().position(|definition| definition.label == "default").unwrap();
+        assert!(program.definitions[written].is_none(), "written Token.default is a value member");
+        let initializer = program.globals[written].expect("unset value member has an initializer body");
         let root = trace.defaults.iter().enumerate().find_map(|(index, part)|
             (part.parent.is_none() && matches!(&part.schema.0[0], ir::Type::Meaning {index, ..}
                 if program.tables.borrow().meanings[*index].label == "Holder")).then_some(index)).unwrap();
         assert!(trace.defaults[root].complete && trace.defaults[root].source_complete);
+        let call = trace.defaults[root].call;
+        let site = trace.calls[call].site;
+        assert!(matches!(&program.bodies[site.0].blocks[site.1].terminator, crate::mir::Terminator::Call {
+            callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default, ..}, ..}));
+        let first_read = program.bodies[site.0].blocks[site.1].statements.iter().position(|statement| matches!(statement,
+            crate::mir::Statement::Assign(_, crate::mir::Rvalue::Use(crate::mir::Operand::Global(definition))) if *definition == written));
+        assert!(first_read.is_some(), "the record expansion reads the global before the Derived call");
+        let main = trace.calls[call].context;
+        assert_eq!(trace.contexts[main].body, program.main);
         let children = trace.defaults[root].children.clone();
         assert_eq!(children.len(), 2);
         assert!(crate::vm::admission::types_equal(&trace.defaults[children[0]].schema.0[0],
             &trace.defaults[children[1]].schema.0[0], &meter).unwrap());
-        let left_context = trace.defaults[children[0]].context.unwrap();
-        let right_context = trace.defaults[children[1]].context.unwrap();
-        assert_ne!(left_context, right_context);
-        assert_eq!(trace.contexts[left_context].body, trace.contexts[right_context].body);
-        let call = trace.defaults[root].call;
-        for context in [left_context, right_context] {
-            assert_eq!(trace.contexts[context].entered_by, Some(EnteredBy::Call(call)));
-            assert!(trace.calls[call].targets.contains(&context));
+        for &child in &children {
+            assert_eq!(trace.defaults[child].parent, Some(root));
+            assert_eq!(trace.defaults[child].call, call);
+            assert_eq!(trace.defaults[child].global, Some(written));
+            assert!(!trace.defaults[child].initializer_used, "an initialized slot answers each occurrence");
         }
-        for (field, creator) in [(0, left_context), (1, right_context)] {
+        let entered: Vec<usize> = trace.contexts.iter().enumerate()
+            .filter(|(_, context)| context.body == initializer && context.entered_by.is_some())
+            .map(|(index, _)| index).collect();
+        assert_eq!(entered.len(), 1, "the actual initializer runs exactly once");
+        let creator = entered[0];
+        assert_eq!(trace.contexts[creator].entered_by, Some(EnteredBy::Global(main)));
+        assert!(trace.calls[call].targets.iter().all(|&target| trace.contexts[target].body != initializer),
+            "the Derived walk returns the stored value without entering the initializer");
+        for field in [0, 1] {
             let projected = trace.source_work(program, &references, SourceWork::Emit {
                 source: ValueSource::DefaultPart(root), fields: alloc::vec![0, field], goal: 0,
             }, &meter).unwrap();
@@ -8479,11 +8499,10 @@ mod tests {
             for source in projected.values {
                 let view = trace.view_state(source, program, prepared.shapes(), &meter).unwrap().unwrap();
                 let ValueSource::Closure {context, block, statement} = view.source else {panic!("actual written callback creator");};
-                assert_eq!(context, creator, "each field resolves only its own initializer occurrence");
+                assert_eq!(context, creator, "each field resolves to the single actual initializer run");
                 assert_eq!(trace.view_body(&view, program).unwrap(), left.body);
-                let body = trace.contexts[context].body;
                 let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {captures, ..}) =
-                    &program.bodies[body].blocks[block].statements[statement] else {unreachable!()};
+                    &program.bodies[initializer].blocks[block].statements[statement] else {unreachable!()};
                 assert_eq!(captures.len(), 1);
                 let (captured, ready) = trace.sources(program, &references, OperandUse {default: None,
                     context, block, before: statement, operand: captures[0], fields: Vec::new()}, &meter).unwrap();
