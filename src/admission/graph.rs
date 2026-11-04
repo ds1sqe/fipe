@@ -1299,6 +1299,7 @@ struct NativeOutput<'a> {
 #[derive(Clone, Copy, PartialEq)]
 enum MapLayout {
     Sequence(u64),
+    SequenceSelection(u64),
     Record { meaning: usize, constructor: usize },
 }
 struct MappedElement {
@@ -1593,6 +1594,15 @@ impl<'a> Trace<'a> {
                 }
                 if !producer.complete {return Ok(None);}
             }
+            ValueSource::NativeOutput(index) => {
+                let prior = self.outputs.get(index).ok_or_else(invalid)?;
+                let NativeOutputKind::FilterSequence {input_extent} = prior.kind else {return Ok(None);};
+                let producer = self.calls.get(prior.call).ok_or_else(invalid)?;
+                if layout != MapLayout::SequenceSelection(input_extent)
+                    || !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
+                    return Err(invalid());
+                }
+            }
             ValueSource::MappedOutput(index) => {
                 let prior =
                     self.mapped_outputs.get(index).ok_or_else(invalid)?;
@@ -1610,8 +1620,15 @@ impl<'a> Trace<'a> {
             }
             _ => return Ok(None),
         }
+        if matches!(layout, MapLayout::SequenceSelection(_)) {
+            meter.work(1)?;
+            if !matches!(owner.shape.result(), ir::Type::Meaning {index, arguments}
+                if [self.prelude.vec, self.prelude.deque].contains(&Some(*index)) && arguments.len() == 1) {
+                return Err(invalid());
+            }
+        }
         let (record, length) = match layout {
-            MapLayout::Sequence(length) => (None, length),
+            MapLayout::Sequence(length) | MapLayout::SequenceSelection(length) => (None, length),
             MapLayout::Record {
                 meaning,
                 constructor,
@@ -1825,12 +1842,20 @@ impl<'a> Trace<'a> {
                     return Ok(None);
                 }
             }
+            ValueSource::NativeOutput(index) => {
+                let prior = self.outputs.get(index).ok_or_else(invalid)?;
+                if prior.kind != (NativeOutputKind::FilterSequence {input_extent}) {return Ok(None);}
+                let producer = self.calls.get(prior.call).ok_or_else(invalid)?;
+                if !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
+                    return Err(invalid());
+                }
+            }
             ValueSource::MappedOutput(index) => {
                 let prior =
                     self.mapped_outputs.get(index).ok_or_else(invalid)?;
                 let producer =
                     self.calls.get(prior.call).ok_or_else(invalid)?;
-                if prior.layout != MapLayout::Sequence(input_extent)
+                if !matches!(prior.layout, MapLayout::Sequence(extent) | MapLayout::SequenceSelection(extent) if extent == input_extent)
                     || !crate::vm::admission::types_equal(
                         producer.shape.result(),
                         input,
@@ -1838,9 +1863,6 @@ impl<'a> Trace<'a> {
                     )?
                 {
                     return Err(invalid());
-                }
-                if !producer.complete {
-                    return Ok(None);
                 }
             }
             ValueSource::DefaultLeaf(source) => {
@@ -1856,9 +1878,6 @@ impl<'a> Trace<'a> {
                     )?
                 {
                     return Err(invalid());
-                }
-                if !producer.complete {
-                    return Ok(None);
                 }
             }
             _ => return Ok(None),
@@ -3867,7 +3886,7 @@ impl<'a> Trace<'a> {
                     ready &= previous.complete;
                     let layout = prior.layout;
                     let count = match layout {
-                        MapLayout::Sequence(count) if sequence => count,
+                        MapLayout::Sequence(count) | MapLayout::SequenceSelection(count) if sequence => count,
                         MapLayout::Record { constructor: 0, .. } if payload => {
                             1
                         }
@@ -4039,8 +4058,53 @@ impl<'a> Trace<'a> {
                         ready = false;
                     }
                 }
-                ValueSource::NativeOutput(_) => {
-                    ready = false;
+                ValueSource::NativeOutput(index) => {
+                    let prior = self.outputs.get(index).ok_or_else(invalid)?;
+                    let NativeOutputKind::FilterSequence {input_extent} = prior.kind else {return Err(invalid());};
+                    let producer = self.calls.get(prior.call).ok_or_else(invalid)?;
+                    if !sequence {
+                        ready = false;
+                        continue;
+                    }
+                    if !crate::vm::admission::types_equal(producer.shape.result(),
+                        shape.parameters().get(1).ok_or_else(invalid)?, meter)? {return Err(invalid());}
+                    ready &= producer.complete;
+                    let output = if callback == NativeCallback::Map {
+                        let output = self.create_mapped_output(call, original,
+                            MapLayout::SequenceSelection(input_extent), &invocation, program, meter)?;
+                        if let Some(output) = output {
+                            meter.edges(1)?;
+                            mapped.push(output);
+                        } else {ready = false;}
+                        output
+                    } else {
+                        if let Some(output) = self.insert_filtered_output(call, original, input_extent,
+                            &invocation, program, meter)? {
+                            meter.edges(1)?;
+                            filtered.push(output);
+                        } else {ready = false;}
+                        None
+                    };
+                    if input_extent == 0 {continue;}
+                    if primitive {
+                        meter.edges(1)?;
+                        inputs.push((output.map(|output| (output, None)), None));
+                    } else {
+                        for index in 0..input_extent {
+                            meter.work(1)?;
+                            let position = usize::try_from(index).map_err(|_| meter.refuse(RunBound::Work))?;
+                            meter.nodes(1)?;
+                            meter.edges(1)?;
+                            let projected = self.source_work(program, references, SourceWork::Emit {
+                                source: original, fields: alloc::vec![position], goal: 0,
+                            }, meter)?;
+                            ready &= projected.complete;
+                            if projected.values.is_empty() {ready = false; continue;}
+                            meter.edges(1)?;
+                            inputs.push((output.map(|output| (output, Some(position))),
+                                Some(ArgumentSource::Sources(projected.values))));
+                        }
+                    }
                 }
                 _ => (),
             }
@@ -4282,7 +4346,7 @@ impl<'a> Trace<'a> {
                                     Rc::clone(meter),
                                 )?;
                             let (record, length) = match output.layout {
-                                MapLayout::Sequence(length) => (None, length),
+                                MapLayout::Sequence(length) | MapLayout::SequenceSelection(length) => (None, length),
                                 MapLayout::Record {
                                     meaning,
                                     constructor,
@@ -5277,7 +5341,7 @@ impl<'a> Trace<'a> {
                                     .get(index)
                                     .ok_or_else(invalid)?;
                                 match output.layout {
-                                    MapLayout::Sequence(_) => None,
+                                    MapLayout::Sequence(_) | MapLayout::SequenceSelection(_) => None,
                                     MapLayout::Record {
                                         constructor, ..
                                     } => Some(constructor),
@@ -5419,7 +5483,7 @@ impl<'a> Trace<'a> {
                             source: output.source,
                             goal: owner,
                         });
-                        if !matches!(output.layout, MapLayout::Sequence(0))
+                        if !matches!(output.layout, MapLayout::Sequence(0) | MapLayout::SequenceSelection(0))
                             && output.elements.is_empty()
                         {
                             results[owner].complete = false;
@@ -5702,6 +5766,24 @@ impl<'a> Trace<'a> {
                     mut fields,
                     goal,
                 } => {
+                    let input = match source {
+                        ValueSource::MappedOutput(index) => Some(self.mapped_outputs.get(index).ok_or_else(invalid)?.source),
+                        ValueSource::NativeOutput(index) if fields.is_empty() => {
+                            let output = self.outputs.get(index).ok_or_else(invalid)?;
+                            matches!(output.kind, NativeOutputKind::FilterSequence {..}).then_some(output.source)
+                        }
+                        _ => None,
+                    };
+                    if let Some(source) = input {
+                        meter.nodes(2)?;
+                        let input = results.len();
+                        results.push(SourceResult {values: Vec::new(), complete: true, done: false});
+                        SourceWork::reserve(0, meter)?;
+                        pending.push(SourceWork::Readiness {goal, prior: input});
+                        SourceWork::reserve(0, meter)?;
+                        pending.push(SourceWork::Done {goal: input});
+                        SourceWork::emit(&mut pending, source, &[], input, meter)?;
+                    }
                     if let ValueSource::NativeOutput(index) = source {
                         let output = self.outputs.get(index).ok_or_else(invalid)?;
                         results[goal].complete &= self.calls.get(output.call).ok_or_else(invalid)?.complete;
@@ -5722,7 +5804,7 @@ impl<'a> Trace<'a> {
                             .complete;
                         if let Some(field) = fields.pop() {
                             let valid = match output.layout {
-                                MapLayout::Sequence(length) => {
+                                MapLayout::Sequence(length) | MapLayout::SequenceSelection(length) => {
                                     u64::try_from(field)
                                         .is_ok_and(|field| field < length)
                                 }
@@ -5765,7 +5847,7 @@ impl<'a> Trace<'a> {
                         meter.nodes(2)?;
                         let ready = results.len();
                         let empty =
-                            matches!(output.layout, MapLayout::Sequence(0));
+                            matches!(output.layout, MapLayout::Sequence(0) | MapLayout::SequenceSelection(0));
                         results.push(SourceResult {
                             values: Vec::new(),
                             complete: empty || !output.elements.is_empty(),
@@ -7403,6 +7485,76 @@ mod tests {
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
                 if program.tables.borrow().declarations[index].label == if map {"map"} else {"filter"})).unwrap();
         assert!(trace.calls[tail].complete, "a known selected input retains its bound and original sources through the next native");
+        let first = trace.calls.iter().position(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == "filter")).unwrap();
+        let prior = trace.calls[first].results.iter().find_map(|result|
+            if let CallResult::NativeOutput(index) = result {Some(*index)} else {None}).unwrap();
+        let output_source = if map {
+            let index = trace.calls[tail].results.iter().find_map(|result|
+                if let CallResult::MappedOutput(index) = result {Some(*index)} else {None}).unwrap();
+            assert!(trace.mapped_outputs[index].layout == MapLayout::SequenceSelection(2),
+                "Map preserves an upper bound rather than inventing an exact output length");
+            assert!(matches!(trace.mapped_outputs[index].source, ValueSource::NativeOutput(index) if index == prior));
+            ValueSource::MappedOutput(index)
+        } else {
+            let index = trace.calls[tail].results.iter().find_map(|result|
+                if let CallResult::NativeOutput(index) = result {Some(*index)} else {None}).unwrap();
+            assert!(trace.outputs[index].kind == NativeOutputKind::FilterSequence {input_extent: 2});
+            assert!(matches!(trace.outputs[index].source, ValueSource::NativeOutput(index) if index == prior));
+            ValueSource::NativeOutput(index)
+        };
+        for field in 0..2 {
+            let projected = trace.source_work(program, &references, SourceWork::Emit {
+                source: output_source, fields: alloc::vec![field], goal: 0,
+            }, &meter).unwrap();
+            assert!(projected.complete && !projected.values.is_empty());
+            let mut bodies = Vec::new();
+            for source in projected.values {
+                let view = trace.view_state(source, program, prepared.shapes(), &meter).unwrap().unwrap();
+                if map {
+                    let ValueSource::Closure {context, block, statement} = view.source else {panic!("actual mapper wrapper");};
+                    let creator = trace.contexts[context].body;
+                    let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {captures, ..}) =
+                        &program.bodies[creator].blocks[block].statements[statement] else {unreachable!()};
+                    assert_eq!(captures.len(), 1);
+                    let (sources, ready) = trace.sources(program, &references, OperandUse {
+                        context, block, before: statement, operand: captures[0], fields: Vec::new(),
+                    }, &meter).unwrap();
+                    assert!(ready && !sources.is_empty());
+                    for source in sources {
+                        let view = trace.view_state(source, program, prepared.shapes(), &meter).unwrap().unwrap();
+                        let body = trace.view_body(&view, program).unwrap();
+                        if !bodies.contains(&body) {bodies.push(body);}
+                    }
+                } else {
+                    let body = trace.view_body(&view, program).unwrap();
+                    if !bodies.contains(&body) {bodies.push(body);}
+                }
+            }
+            let definition = |label: &str| program.tables.borrow().definitions.iter().position(|definition| definition.label == label).unwrap();
+            let mut expected = if field == 0 {alloc::vec![program.definitions[definition("left")].unwrap()]} else {Vec::new()};
+            expected.push(program.definitions[definition("right")].unwrap());
+            bodies.sort_unstable(); expected.sort_unstable();
+            assert_eq!(bodies, expected, "each chained output preserves order-sensitive original alternatives");
+        }
+        assert!(trace.preflight_source(output_source, program, &references, &meter).unwrap());
+        let prior_complete = trace.calls[first].complete;
+        trace.calls[first].complete = false;
+        assert!(!trace.preflight_source(output_source, program, &references, &meter).unwrap());
+        let pending = trace.source_work(program, &references, SourceWork::Emit {
+            source: output_source, fields: alloc::vec![0], goal: 0,
+        }, &meter).unwrap();
+        assert!(!pending.complete && !pending.values.is_empty(),
+            "a pending prior selection preserves known results without certifying a later independent mapper");
+        let pending_whole = trace.source_work(program, &references, SourceWork::Emit {
+            source: output_source, fields: Vec::new(), goal: 0,
+        }, &meter).unwrap();
+        assert!(!pending_whole.complete && !pending_whole.values.is_empty(),
+            "whole returned containers preserve earliest selection readiness too");
+        trace.calls[first].complete = prior_complete;
+
         for label in ["left", "right"] {
             let definition = program.tables.borrow().definitions.iter().position(|definition| definition.label == label).unwrap();
             let body = program.definitions[definition].unwrap();
