@@ -6841,22 +6841,29 @@ mod tests {
 
     #[test]
     fn active_filter_output_retains_original_callable_elements_and_predicate_effects() {
+        active_filter_output(false);
+    }
+    #[test]
+    fn active_filter_output_compacts_the_original_right_callable_into_position_zero() {
+        active_filter_output(true);
+    }
+    fn active_filter_output(compact: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub keep: () -> Bool\npub echo: Integer -> Integer\npub other: Integer -> Integer").unwrap();
         let code = Executable::check_source(
-            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\npredicate: (() -> Integer) -> Bool = _ => host.keep ()\nfiltered: Vec<() -> Integer> = [left, right] | filter predicate\n(filtered, (filtered | { [a, b] => (a (), b ()), _ => (0, 0) }))",
+            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\npredicate: (() -> Integer) -> Bool = _ => host.keep ()\nfiltered: Vec<() -> Integer> = [left, right] | filter predicate\n(filtered, (filtered | { [a, b] => (a (), b ()), [a] => (0, a ()), _ => (0, 0) }))",
             declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
         let definition = |label: &str| code.0.program.tables.borrow().definitions.iter()
             .position(|definition| definition.label == label).unwrap();
         let mut control = Machine::new(None);
         let mut outcome = control.run(&code.0.program);
-        for (label, argument, answer) in [
-            ("keep", Value::Unit, Prelude::new(&code.0.program.tables.borrow()).bool(true)),
-            ("keep", Value::Unit, Prelude::new(&code.0.program.tables.borrow()).bool(true)),
-            ("echo", Value::Int(7), Value::Int(7)),
-            ("other", Value::Int(9), Value::Int(9)),
-        ] {
+        let boolean = |value| Prelude::new(&code.0.program.tables.borrow()).bool(value);
+        let mut requests = alloc::vec![("keep", Value::Unit, boolean(!compact)),
+            ("keep", Value::Unit, boolean(true))];
+        if !compact {requests.push(("echo", Value::Int(7), Value::Int(7)));}
+        requests.push(("other", Value::Int(9), Value::Int(9)));
+        for (label, argument, answer) in requests {
             let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
                 panic!("original Filter predicate and downstream callback request order: {outcome:?}");
             };
@@ -6865,10 +6872,12 @@ mod tests {
             outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(answer)));
         }
         let Outcome::Done(Ok(Value::Tuple(values))) = outcome else {panic!("original Filter completion");};
-        assert!(matches!(&values[1], Value::Tuple(values) if values.as_slice() == [Value::Int(7), Value::Int(9)]));
+        assert!(matches!(&values[1], Value::Tuple(values)
+            if values.as_slice() == [Value::Int(if compact {0} else {7}), Value::Int(9)]));
         let Value::Seq(filtered) = &values[0] else {panic!("original filtered sequence");};
-        assert_eq!(filtered.len(), 2);
-        for (index, label) in ["left", "right"].iter().enumerate() {
+        assert_eq!(filtered.len(), if compact {1} else {2});
+        let expected: &[&str] = if compact {&["right"]} else {&["left", "right"]};
+        for (index, label) in expected.iter().enumerate() {
             let original = control.globals().find(|(slot, _)| *slot == definition(label)).unwrap().1;
             assert!(matches!((&filtered[index], original), (Value::Function(value), Value::Function(original))
                 if Rc::ptr_eq(value, original)), "Filter retains each original element rather than predicate Bool data");
