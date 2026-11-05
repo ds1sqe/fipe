@@ -1542,6 +1542,17 @@ pub(crate) fn native_callback(
     checked_native(program, declaration, meter).map(super::natives::Native::callback)
 }
 
+/// `len` reads a sequence or text extent directly; any other value enters
+/// its `len` member.
+pub(crate) fn native_len(
+    program: &crate::mir::Program,
+    declaration: usize,
+    meter: Rc<RunMeter>,
+) -> Result<bool, crate::admission::RunError> {
+    checked_native(program, declaration, meter)
+        .map(|native| native == super::natives::Native::Len)
+}
+
 pub(crate) fn native_default(
     program: &crate::mir::Program,
     declaration: usize,
@@ -2961,6 +2972,7 @@ pub(crate) fn filtered_output_element(
     input: &Type,
     result: &Type,
     predicate: &InvocationShape,
+    callback: NativeCallback,
     input_extent: u64,
     prelude: &crate::value::Prelude,
     tables: &ir::Tables,
@@ -2972,6 +2984,10 @@ pub(crate) fn filtered_output_element(
         let invalid = || {
             crate::value::Reason::Host("invalid filtered output schema".into())
         };
+        // Filter's predicate answers Bool; Sort's key feeds only its comparisons.
+        if !matches!(callback, NativeCallback::Filter | NativeCallback::Sort) {
+            return Err(invalid());
+        }
         let Some(input) =
             sequence_element(input, input_extent, prelude, &work)?
         else {
@@ -3010,8 +3026,9 @@ pub(crate) fn filtered_output_element(
                 &predicate.parameters()[0],
                 &work,
             )?
-            || !matches!(predicate.result(), Type::Meaning {index, arguments}
-                if Some(*index) == prelude.bool && arguments.is_empty())
+            || (callback == NativeCallback::Filter
+                && !matches!(predicate.result(), Type::Meaning {index, arguments}
+                    if Some(*index) == prelude.bool && arguments.is_empty()))
         {
             return Err(invalid());
         }

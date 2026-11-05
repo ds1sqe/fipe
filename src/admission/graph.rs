@@ -1093,6 +1093,18 @@ impl<'a> SourceWork<'a> {
 
 /// Only authentic primitive scalar and Unit places omit value provenance.
 /// Other types, including containers and opaque parameters, retain their source.
+/// The argument holding a callback native's original collection, as the VM
+/// natives read it (`fold init f items`, `sort by desc items`).
+const fn collection_parameter(
+    callback: crate::vm::admission::NativeCallback,
+) -> usize {
+    use crate::vm::admission::NativeCallback;
+    match callback {
+        NativeCallback::Fold | NativeCallback::Sort => 2,
+        _ => 1,
+    }
+}
+
 fn primitive_type(ty: &ir::Type, prelude: &Prelude) -> bool {
     matches!(ty, ir::Type::Unit)
         || matches!(ty, ir::Type::Meaning {index, arguments} if arguments.is_empty()
@@ -1295,6 +1307,30 @@ impl<'a> CallableView<'a> {
 enum NativeOutputKind {
     RecordPassthrough,
     FilterSequence { input_extent: u64 },
+    /// Sort returns a permutation: any position holds any original element.
+    SortSequence { input_extent: u64 },
+    /// Fold's initial accumulator, returned unchanged when no callback runs
+    /// and threaded into the first callback entry.
+    FoldInitial,
+}
+impl NativeOutputKind {
+    /// The original input extent of a sequence of whole original elements.
+    const fn selection(self) -> Option<u64> {
+        match self {
+            Self::FilterSequence { input_extent }
+            | Self::SortSequence { input_extent } => Some(input_extent),
+            _ => None,
+        }
+    }
+    /// The callback whose invocation owns a selection's element schema.
+    const fn selector(self) -> crate::vm::admission::NativeCallback {
+        match self {
+            Self::SortSequence { .. } => {
+                crate::vm::admission::NativeCallback::Sort
+            }
+            _ => crate::vm::admission::NativeCallback::Filter,
+        }
+    }
 }
 
 /// The native call owns its result schema and relation to the original input.
@@ -1759,13 +1795,17 @@ impl<'a> Trace<'a> {
                 return Ok(true);
             }
             CallResult::NativeOutput(index) => {
-                SourceWork::emit(
-                    pending,
-                    ValueSource::NativeOutput(index),
-                    fields,
-                    goal,
-                    meter,
-                )?;
+                let output =
+                    self.outputs.get(index).ok_or(RunError::InvalidReference {
+                        at: Locator::default(),
+                    })?;
+                // The initial accumulator is the original value itself.
+                let source = if output.kind == NativeOutputKind::FoldInitial {
+                    output.source
+                } else {
+                    ValueSource::NativeOutput(index)
+                };
+                SourceWork::emit(pending, source, fields, goal, meter)?;
                 return Ok(true);
             }
             CallResult::MappedOutput(index) => {
@@ -1900,7 +1940,7 @@ impl<'a> Trace<'a> {
             }
             ValueSource::NativeOutput(index) => {
                 let prior = self.outputs.get(index).ok_or_else(invalid)?;
-                let NativeOutputKind::FilterSequence {input_extent} = prior.kind else {return Ok(None);};
+                let Some(input_extent) = prior.kind.selection() else {return Ok(None);};
                 let producer = self.calls.get(prior.call).ok_or_else(invalid)?;
                 if layout != MapLayout::SequenceSelection(input_extent)
                     || !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
@@ -2076,7 +2116,7 @@ impl<'a> Trace<'a> {
                 self.outputs.get(index).ok_or(RunError::InvalidReference {
                     at: Locator::default(),
                 })?;
-            if matches!(output.kind, NativeOutputKind::FilterSequence { .. }) {
+            if output.kind.selection().is_some() {
                 return Ok(source);
             }
             if matches!(output.source, ValueSource::NativeOutput(_)) {
@@ -2102,11 +2142,12 @@ impl<'a> Trace<'a> {
         Ok(source)
     }
 
+    /// Filter and Sort outputs hold only whole original input elements.
     fn insert_filtered_output(
         &mut self,
         call: usize,
         source: ValueSource<'a>,
-        input_extent: u64,
+        kind: NativeOutputKind,
         predicate: &crate::vm::admission::InvocationShape,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
@@ -2115,8 +2156,13 @@ impl<'a> Trace<'a> {
         let invalid = || RunError::InvalidInputReference {
             at: Locator::default(),
         };
+        let input_extent = kind.selection().ok_or_else(invalid)?;
         let owner = self.calls.get(call).ok_or_else(invalid)?;
-        let input = owner.shape.parameters().get(1).ok_or_else(invalid)?;
+        let input = owner
+            .shape
+            .parameters()
+            .get(collection_parameter(kind.selector()))
+            .ok_or_else(invalid)?;
         match source {
             ValueSource::Value(value @ Value::Seq(values)) => {
                 if u64::try_from(values.len())
@@ -2161,7 +2207,7 @@ impl<'a> Trace<'a> {
             }
             ValueSource::NativeOutput(index) => {
                 let prior = self.outputs.get(index).ok_or_else(invalid)?;
-                if prior.kind != (NativeOutputKind::FilterSequence {input_extent}) {return Ok(None);}
+                if prior.kind.selection() != Some(input_extent) {return Ok(None);}
                 let producer = self.calls.get(prior.call).ok_or_else(invalid)?;
                 if !crate::vm::admission::types_equal(producer.shape.result(), input, meter)? {
                     return Err(invalid());
@@ -2202,6 +2248,7 @@ impl<'a> Trace<'a> {
             input,
             owner.shape.result(),
             predicate,
+            kind.selector(),
             input_extent,
             &self.prelude,
             &program.tables.borrow(),
@@ -2211,7 +2258,6 @@ impl<'a> Trace<'a> {
         {
             return Ok(None);
         }
-        let kind = NativeOutputKind::FilterSequence { input_extent };
         for (index, prior) in self.outputs.iter().enumerate() {
             meter.work(1)?;
             if prior.call == call
@@ -3885,6 +3931,33 @@ impl<'a> Trace<'a> {
         Ok((targets, completed, complete))
     }
 
+    fn insert_fold_initial(
+        &mut self,
+        call: usize,
+        source: ValueSource<'a>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<usize, RunError> {
+        for (index, prior) in self.outputs.iter().enumerate() {
+            meter.work(1)?;
+            if prior.call == call
+                && prior.source == source
+                && prior.kind == NativeOutputKind::FoldInitial
+            {
+                return Ok(index);
+            }
+        }
+        meter.nodes(1)?;
+        meter.edges(4)?;
+        let index = self.outputs.len();
+        self.outputs.push(NativeOutput {
+            call,
+            origin: call,
+            source,
+            kind: NativeOutputKind::FoldInitial,
+        });
+        Ok(index)
+    }
+
     fn native_callback_application(
         &mut self,
         program: &'a crate::mir::Program,
@@ -3901,19 +3974,32 @@ impl<'a> Trace<'a> {
             mir::{Rvalue, Statement},
             vm::admission::NativeCallback,
         };
-        // Fold's accumulator and Sort's comparison Walk need their own sources.
-        if matches!(callback, NativeCallback::Fold | NativeCallback::Sort) {
-            return Ok((Vec::new(), Vec::new(), false));
-        }
-        let sequence =
-            matches!(callback, NativeCallback::Map | NativeCallback::Filter);
+        let sequence = matches!(
+            callback,
+            NativeCallback::Map
+                | NativeCallback::Filter
+                | NativeCallback::Fold
+                | NativeCallback::Sort
+        );
         let payload =
             matches!(callback, NativeCallback::Map | NativeCallback::Then);
+        // Filter and Sort return whole original elements; their callback
+        // returns only select or order them.
+        let selects =
+            matches!(callback, NativeCallback::Filter | NativeCallback::Sort);
+        let selection = |input_extent| {
+            if callback == NativeCallback::Sort {
+                NativeOutputKind::SortSequence { input_extent }
+            } else {
+                NativeOutputKind::FilterSequence { input_extent }
+            }
+        };
+        let input = collection_parameter(callback);
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
         };
         let function = *args.get(callback.parameter()).ok_or_else(invalid)?;
-        let collection = *args.get(1).ok_or_else(invalid)?;
+        let collection = *args.get(input).ok_or_else(invalid)?;
         let query = |operand| OperandUse { default: None,
             context,
             block: site.0,
@@ -3932,8 +4018,12 @@ impl<'a> Trace<'a> {
             callback,
             Rc::clone(meter),
         )?);
-        let primitive =
-            primitive_type(&invocation.parameters()[0], &self.prelude);
+        // Each element is the callback's last argument (after Fold's accumulator).
+        let element = callback.arity() - 1;
+        let primitive = primitive_type(
+            invocation.parameters().get(element).ok_or_else(invalid)?,
+            &self.prelude,
+        );
         let mut inputs = Vec::new();
         meter.nodes(1)?;
         let mut passthrough = Vec::new();
@@ -3963,14 +4053,14 @@ impl<'a> Trace<'a> {
                         }
                         _ => &[],
                     };
-                    if callback == NativeCallback::Filter {
+                    if selects {
                         if let Value::Seq(items) = value {
                             let extent = u64::try_from(items.len())
                                 .map_err(|_| meter.refuse(RunBound::Edges))?;
                             if let Some(output) = self.insert_filtered_output(
                                 call,
                                 original,
-                                extent,
+                                selection(extent),
                                 &invocation,
                                 program,
                                 meter,
@@ -4125,12 +4215,12 @@ impl<'a> Trace<'a> {
                         }),
                         _ => None,
                     };
-                    if callback == NativeCallback::Filter {
+                    if selects {
                         if let Some(MapLayout::Sequence(extent)) = layout {
                             if let Some(output) = self.insert_filtered_output(
                                 call,
                                 original,
-                                extent,
+                                selection(extent),
                                 &invocation,
                                 program,
                                 meter,
@@ -4203,7 +4293,7 @@ impl<'a> Trace<'a> {
                         self.calls.get(prior.call).ok_or_else(invalid)?;
                     if !crate::vm::admission::types_equal(
                         previous.shape.result(),
-                        shape.parameters().get(1).ok_or_else(invalid)?,
+                        shape.parameters().get(input).ok_or_else(invalid)?,
                         meter,
                     )? {
                         return Err(invalid());
@@ -4231,11 +4321,11 @@ impl<'a> Trace<'a> {
                         .iter()
                         .map(|element| element.index)
                         .collect::<Vec<_>>();
-                    if callback == NativeCallback::Filter {
+                    if selects {
                         if let Some(output) = self.insert_filtered_output(
                             call,
                             original,
-                            count,
+                            selection(count),
                             &invocation,
                             program,
                             meter,
@@ -4307,7 +4397,7 @@ impl<'a> Trace<'a> {
                     let (producer_type, producer_ready) = self.default_leaf_schema(source, meter)?;
                     ready &= producer_ready;
                     let current_input =
-                        shape.parameters().get(1).ok_or_else(invalid)?;
+                        shape.parameters().get(input).ok_or_else(invalid)?;
                     let original_input =
                         if let ValueSource::NativeOutput(index) = original {
                             let prior =
@@ -4363,12 +4453,17 @@ impl<'a> Trace<'a> {
                         }
                     } else if source.evidence.leaf
                         == crate::vm::admission::DefaultLeaf::Sequence
-                        && callback == NativeCallback::Filter
+                        && callback == NativeCallback::Fold
+                    {
+                        // An empty default runs no callback.
+                    } else if source.evidence.leaf
+                        == crate::vm::admission::DefaultLeaf::Sequence
+                        && selects
                     {
                         if let Some(output) = self.insert_filtered_output(
                             call,
                             original,
-                            0,
+                            selection(0),
                             &invocation,
                             program,
                             meter,
@@ -4384,14 +4479,14 @@ impl<'a> Trace<'a> {
                 }
                 ValueSource::NativeOutput(index) => {
                     let prior = self.outputs.get(index).ok_or_else(invalid)?;
-                    let NativeOutputKind::FilterSequence {input_extent} = prior.kind else {return Err(invalid());};
+                    let Some(input_extent) = prior.kind.selection() else {return Err(invalid());};
                     let producer = self.calls.get(prior.call).ok_or_else(invalid)?;
                     if !sequence {
                         ready = false;
                         continue;
                     }
                     if !crate::vm::admission::types_equal(producer.shape.result(),
-                        shape.parameters().get(1).ok_or_else(invalid)?, meter)? {return Err(invalid());}
+                        shape.parameters().get(input).ok_or_else(invalid)?, meter)? {return Err(invalid());}
                     ready &= producer.complete;
                     let output = if callback == NativeCallback::Map {
                         let output = self.create_mapped_output(call, original,
@@ -4402,11 +4497,13 @@ impl<'a> Trace<'a> {
                         } else {ready = false;}
                         output
                     } else {
-                        if let Some(output) = self.insert_filtered_output(call, original, input_extent,
-                            &invocation, program, meter)? {
-                            meter.edges(1)?;
-                            filtered.push(output);
-                        } else {ready = false;}
+                        if selects {
+                            if let Some(output) = self.insert_filtered_output(call, original,
+                                selection(input_extent), &invocation, program, meter)? {
+                                meter.edges(1)?;
+                                filtered.push(output);
+                            } else {ready = false;}
+                        }
                         None
                     };
                     if input_extent == 0 {continue;}
@@ -4437,6 +4534,40 @@ impl<'a> Trace<'a> {
         meter.nodes(2)?;
         let mut targets = Vec::new();
         let mut completed = Vec::new();
+        // Fold threads one accumulator: its initial value, then each actual
+        // callback return. Both are read back through this call's own
+        // result, which also holds the initial value for an empty input.
+        let accumulator = if callback == NativeCallback::Fold {
+            let init = *args.first().ok_or_else(invalid)?;
+            let (initial, initial_ready) =
+                self.sources(program, references, query(init), meter)?;
+            ready &= initial_ready;
+            for source in initial {
+                let output = self.insert_fold_initial(call, source, meter)?;
+                meter.edges(1)?;
+                completed.push(CallResult::NativeOutput(output));
+            }
+            let owner = self.contexts.get(context).ok_or_else(invalid)?;
+            let Some(crate::mir::Terminator::Call { dest, target, .. }) = program
+                .bodies
+                .get(owner.body)
+                .and_then(|body| body.blocks.get(site.0))
+                .map(|block| &block.terminator)
+            else {
+                return Err(invalid());
+            };
+            meter.nodes(1)?;
+            Some(ArgumentSource::Operand(OperandUse {
+                default: None,
+                context,
+                block: *target,
+                before: 0,
+                operand: crate::mir::Operand::Local(*dest),
+                fields: Vec::new(),
+            }))
+        } else {
+            None
+        };
         for source in passthrough {
             let output =
                 self.insert_native_output(call, source, program, meter)?;
@@ -4458,19 +4589,25 @@ impl<'a> Trace<'a> {
                 u64::try_from(functions.len())
                     .map_err(|_| meter.refuse(RunBound::Work))?,
             )?;
+            let mut supplied = Vec::with_capacity(2);
+            if let Some(accumulator) = &accumulator {
+                meter.edges(1)?;
+                supplied.push(Some(accumulator.copied(meter)?));
+            }
+            supplied.push(input);
             let (entered, callback_results, complete) = self.apply_sources(
                 program,
                 references,
                 context,
                 &invocation,
-                &[input],
+                &supplied,
                 functions.clone(),
                 meter,
             )?;
             if let Some((output, index)) = output {
                 self.mapped_results(output, index, &callback_results, meter)?;
             }
-            if callback == NativeCallback::Then {
+            if matches!(callback, NativeCallback::Then | NativeCallback::Fold) {
                 meter.edges(callback_results.len())?;
                 meter.work(
                     u64::try_from(callback_results.len())
@@ -4763,13 +4900,14 @@ impl<'a> Trace<'a> {
                             None
                         };
                         if let Some(output) = native {
-                            if let NativeOutputKind::FilterSequence {input_extent} = output.kind {
+                            if let Some(input_extent) = output.kind.selection() {
+                                let selector = output.kind.selector();
                                 let owner = self.calls.get(output.call).ok_or(RunError::InvalidReference {at: Locator::default()})?;
                                 let invocation = crate::vm::admission::native_callback_shape(program, &owner.shape,
-                                    crate::vm::admission::NativeCallback::Filter, Rc::clone(meter))?;
+                                    selector, Rc::clone(meter))?;
                                 let fields = crate::vm::admission::filtered_output_element(
-                                    owner.shape.parameters().get(1).ok_or(RunError::InvalidReference {at: Locator::default()})?,
-                                    expected, &invocation, input_extent, &self.prelude, &program.tables.borrow(), Rc::clone(meter))?;
+                                    owner.shape.parameters().get(collection_parameter(selector)).ok_or(RunError::InvalidReference {at: Locator::default()})?,
+                                    expected, &invocation, selector, input_extent, &self.prelude, &program.tables.borrow(), Rc::clone(meter))?;
                                 let Some(fields) = fields else {complete = false; continue;};
                                 if input_extent != 0 {
                                     meter.nodes(1)?;
@@ -5207,13 +5345,33 @@ impl<'a> Trace<'a> {
                     continue;
                 }
                 if let Callee::Native(declaration) = callee {
-                    if call.complete && matches!(crate::vm::admission::native_callback(program,
-                        *declaration, Rc::clone(meter))?, Some(crate::vm::admission::NativeCallback::Map
-                            | crate::vm::admission::NativeCallback::Then | crate::vm::admission::NativeCallback::Filter)) {
+                    use crate::vm::admission::NativeCallback;
+                    let callback = crate::vm::admission::native_callback(program,
+                        *declaration, Rc::clone(meter))?;
+                    let closed = match callback {
+                        Some(NativeCallback::Map | NativeCallback::Then
+                            | NativeCallback::Filter | NativeCallback::Fold) => true,
+                        // Primitive keys compare structurally; other keys
+                        // may enter `cmp` members this graph does not select.
+                        Some(NativeCallback::Sort) => primitive_type(
+                            crate::vm::admission::native_callback_shape(program,
+                                &call.shape, NativeCallback::Sort, Rc::clone(meter))?.result(),
+                            &self.prelude),
+                        None => false,
+                    };
+                    if call.complete && closed {
                         // These operations write no globals themselves. Their
                         // actual callback and guard/initializer effects remain
                         // in the same selected-target worklist below.
                         for &target in &call.targets {push(&mut queue, target, meter)?;}
+                        continue;
+                    }
+                    // `len` of a sequence or text reads its extent and runs no code.
+                    if call.complete && callback.is_none()
+                        && crate::vm::admission::native_len(program, *declaration, Rc::clone(meter))?
+                        && call.shape.parameters().first().is_some_and(|ty| matches!(ty, ir::Type::Array {..})
+                            || matches!(ty, ir::Type::Meaning {index, ..}
+                                if [self.prelude.vec, self.prelude.string].contains(&Some(*index)))) {
                         continue;
                     }
                 }
@@ -5825,7 +5983,7 @@ impl<'a> Trace<'a> {
                     pending.push(SourceWork::Done { goal: owner });
                     if let ValueSource::NativeOutput(index) = source {
                         let output = self.outputs.get(index).ok_or_else(invalid)?;
-                        if matches!(output.kind, NativeOutputKind::FilterSequence {..}) {
+                        if output.kind.selection().is_some() {
                             results[owner].complete &= self.calls.get(output.call).ok_or_else(invalid)?.complete;
                             SourceWork::reserve(0, meter)?;
                             pending.push(SourceWork::Preflight {source: output.source, goal: owner});
@@ -6178,7 +6336,7 @@ impl<'a> Trace<'a> {
                         ValueSource::MappedOutput(index) => Some(self.mapped_outputs.get(index).ok_or_else(invalid)?.source),
                         ValueSource::NativeOutput(index) if fields.is_empty() => {
                             let output = self.outputs.get(index).ok_or_else(invalid)?;
-                            matches!(output.kind, NativeOutputKind::FilterSequence {..}).then_some(output.source)
+                            output.kind.selection().is_some().then_some(output.source)
                         }
                         _ => None,
                     };
@@ -6289,13 +6447,16 @@ impl<'a> Trace<'a> {
                         if let ValueSource::NativeOutput(index) = source {
                             let output =
                                 self.outputs.get(index).ok_or_else(invalid)?;
-                            if let NativeOutputKind::FilterSequence {input_extent} = output.kind {
+                            if let Some(input_extent) = output.kind.selection() {
                                 let field = u64::try_from(fields.pop().ok_or_else(invalid)?)
                                     .map_err(|_| meter.refuse(RunBound::Work))?;
+                                // Filter compacts later elements forward; Sort
+                                // may move any original element to any position.
+                                let first = if matches!(output.kind, NativeOutputKind::SortSequence {..}) {0} else {field};
                                 if field >= input_extent {
                                     results[goal].complete = false;
                                 } else {
-                                    for index in field..input_extent {
+                                    for index in first..input_extent {
                                         meter.work(1)?;
                                         fields.push(usize::try_from(index).map_err(|_| meter.refuse(RunBound::Work))?);
                                         SourceWork::emit(&mut pending, output.source, &fields, goal, meter)?;
@@ -8068,6 +8229,222 @@ mod tests {
         assert!(ready && !returned.is_empty());
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
+    }
+
+    /// Runs the original program with scripted Host replies, then traces it.
+    fn callback_native_trace(
+        host: &str,
+        text: &str,
+        replies: &[(&str, i64, i64)],
+        done: impl FnOnce(&Value) -> bool,
+        check: impl for<'a> FnOnce(&mut Trace<'a>, &'a crate::mir::Program, &[(usize, usize)], &Rc<RunMeter>),
+    ) {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", host).unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(declarations,
+            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let Outcome::Done(report) = source.line(text) else {panic!("original source publication");};
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let code = report.executable().unwrap();
+        let mut control = Machine::new(None);
+        let mut outcome = control.run(&code.0.program);
+        for (label, argument, answer) in replies {
+            let Outcome::Request(crate::embed::Request::Call {declaration, arguments, ..}) = outcome else {
+                panic!("original Host request order: {outcome:?}");
+            };
+            assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, *label);
+            assert_eq!(arguments, [Value::Int(*argument)]);
+            outcome = control.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(*answer))));
+        }
+        let Outcome::Done(Ok(value)) = outcome else {panic!("original completion: {outcome:?}");};
+        assert!(done(&value), "original result {value:?}");
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, code, &[], None,
+            true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let mut trace = InputRoots {callables: Vec::new()}.calls_prepared(
+            &prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        check(&mut trace, program, &references, &meter);
+        assert!(machine.program().is_none());
+        assert_eq!(machine.charged(), 0);
+    }
+    fn traced_body(program: &crate::mir::Program, label: &str) -> usize {
+        let definition = program.tables.borrow().definitions.iter()
+            .position(|definition| definition.label == label).unwrap();
+        program.definitions[definition].unwrap()
+    }
+    fn traced_native(trace: &Trace<'_>, program: &crate::mir::Program, label: &str) -> usize {
+        trace.calls.iter().position(|call| matches!(
+            program.bodies[call.site.0].blocks[call.site.1].terminator,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
+                if program.tables.borrow().declarations[index].label == label))
+            .expect("the original operation reaches its actual native implementation")
+    }
+    /// The closure body a definition's own body creates.
+    fn created_closure(program: &crate::mir::Program, body: usize) -> usize {
+        program.bodies[body].blocks.iter().flat_map(|block| &block.statements).find_map(|statement|
+            if let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {body, ..}) = statement {
+                Some(*body)
+            } else {None}).expect("the original closure")
+    }
+    /// The distinct callable bodies a source set can denote.
+    fn source_bodies<'a>(trace: &mut Trace<'a>, program: &'a crate::mir::Program,
+        values: Vec<ValueSource<'a>>, meter: &Rc<RunMeter>) -> Vec<usize> {
+        let mut bodies = Vec::new();
+        for source in values {
+            let view = trace.view_state(source, program, trace.shapes, meter).unwrap().unwrap();
+            let body = trace.view_body(&view, program).unwrap();
+            if !bodies.contains(&body) {bodies.push(body);}
+        }
+        bodies.sort_unstable();
+        bodies
+    }
+    /// The callable bodies the original result's first field can denote.
+    fn first_result_bodies<'a>(trace: &mut Trace<'a>, program: &'a crate::mir::Program,
+        references: &[(usize, usize)], meter: &Rc<RunMeter>) -> Vec<usize> {
+        let main = trace.contexts.iter().position(|context| context.body == program.main).unwrap();
+        let (values, ready) = trace.return_fields(program, references, main, &[0], meter).unwrap();
+        assert!(ready && !values.is_empty(), "the original result sources are known");
+        source_bodies(trace, program, values, meter)
+    }
+
+
+    #[test]
+    fn fold_actual_accumulator_enters_callback_and_keeps_result_source() {
+        callback_native_trace(
+            "pub echo: Integer -> Integer\npub other: Integer -> Integer",
+            "use host\ninit: () -> Integer = _ => host.echo 0\nstep: (() -> Integer) -> Integer -> (() -> Integer) = acc item => (_ => host.other (acc ()))\nfolded: () -> Integer = [1, 2] | fold init step\n(folded, folded ())",
+            &[("echo", 0, 0), ("other", 0, 5), ("other", 5, 6)],
+            |value| matches!(value, Value::Tuple(values) if values[1] == Value::Int(6)),
+            |trace, program, references, meter| {
+                let native = traced_native(trace, program, "fold");
+                let (init, step) = (traced_body(program, "init"), traced_body(program, "step"));
+                let returned = created_closure(program, step);
+                let call = &trace.calls[native];
+                assert!(call.complete, "known Fold certifies its accumulator and callback sources");
+                assert!(call.targets.iter().any(|target| trace.contexts[*target].body == step
+                    && trace.contexts[*target].entered_by == Some(EnteredBy::Call(native))));
+                assert!(call.results.iter().any(|result| matches!(result, CallResult::Body(context)
+                    if trace.contexts[*context].body == step)), "the callback return is a Fold result");
+                for body in [init, returned] {
+                    assert!(trace.contexts.iter().any(|context| context.body == body && context.entered_by.is_some()),
+                        "the stored callback enters both the returned closure and its threaded accumulator");
+                }
+                let mut expected = vec![init, returned];
+                expected.sort_unstable();
+                assert_eq!(first_result_bodies(trace, program, references, meter), expected,
+                    "the Fold result is the initial accumulator or an actual callback return");
+            },
+        );
+    }
+
+    #[test]
+    fn fold_empty_input_returns_initial_without_entry() {
+        callback_native_trace(
+            "pub echo: Integer -> Integer\npub other: Integer -> Integer",
+            "use host\ninit: () -> Integer = _ => host.echo 0\nstep: (() -> Integer) -> Integer -> (() -> Integer) = acc item => (_ => host.other item)\nempty: [Integer; 0] = []\nfolded: () -> Integer = empty | fold init step\n(folded, folded ())",
+            &[("echo", 0, 0)],
+            |value| matches!(value, Value::Tuple(values) if values[1] == Value::Int(0)),
+            |trace, program, references, meter| {
+                let native = traced_native(trace, program, "fold");
+                let (init, step) = (traced_body(program, "init"), traced_body(program, "step"));
+                let call = &trace.calls[native];
+                assert!(call.complete);
+                assert!(call.targets.iter().all(|target| trace.contexts[*target].body != step));
+                assert!(trace.contexts.iter().filter(|context| context.body == step)
+                    .all(|context| context.entered_by.is_none()), "an empty Fold never enters its callback");
+                assert_eq!(first_result_bodies(trace, program, references, meter), [init]);
+            },
+        );
+    }
+
+    #[test]
+    fn sort_comparison_walk_keeps_original_element_sources() {
+        callback_native_trace(
+            "pub echo: Integer -> Integer\npub other: Integer -> Integer\npub rank: Integer -> Integer",
+            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\nkey: (() -> Integer) -> Integer = callback => host.rank (callback ())\noriginal: Vec<() -> Integer> = [left, right]\nsorted: Vec<() -> Integer> = original | sort --by key\nsorted | { [a, b] => (a (), b ()), _ => (0, 0) }",
+            &[("echo", 7, 7), ("rank", 7, 2), ("other", 9, 9), ("rank", 9, 1), ("other", 9, 9), ("echo", 7, 7)],
+            |value| matches!(value, Value::Tuple(values) if values.as_slice() == [Value::Int(9), Value::Int(7)]),
+            |trace, program, references, meter| {
+                let native = traced_native(trace, program, "sort");
+                let (left, right, key) = (traced_body(program, "left"), traced_body(program, "right"),
+                    traced_body(program, "key"));
+                let call = &trace.calls[native];
+                assert!(call.complete);
+                assert!(call.targets.iter().any(|target| trace.contexts[*target].body == key
+                    && trace.contexts[*target].entered_by == Some(EnteredBy::Call(native))));
+                assert!(!call.results.iter().any(|result| matches!(result, CallResult::Body(_))),
+                    "key returns feed only the comparison walk, never the sorted sequence");
+                let [CallResult::NativeOutput(output)] = call.results.as_slice() else {
+                    panic!("Sort owns one permutation of its original input");
+                };
+                let output = *output;
+                assert!(trace.outputs[output].kind == NativeOutputKind::SortSequence {input_extent: 2});
+                let mut expected = vec![left, right];
+                expected.sort_unstable();
+                for field in 0..2 {
+                    let projected = trace.source_work(program, references, SourceWork::Emit {
+                        source: ValueSource::NativeOutput(output), fields: vec![field], goal: 0,
+                    }, meter).unwrap();
+                    assert!(projected.complete);
+                    assert_eq!(source_bodies(trace, program, projected.values, meter), expected,
+                        "each sorted position may hold any original element");
+                }
+                assert!(trace.preflight_source(ValueSource::NativeOutput(output), program, references, meter).unwrap());
+                for body in [left, right] {
+                    assert!(trace.contexts.iter().any(|context| context.body == body && context.entered_by.is_some()));
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn len_of_callback_container_keeps_owner_without_entry() {
+        callback_native_trace(
+            "pub echo: Integer -> Integer",
+            "use host\nleft: () -> Integer = _ => host.echo 7\noriginal: Vec<() -> Integer> = [left]\ncount: Natural = len original\n(count, original | { [a] => a (), _ => 0 })",
+            &[("echo", 7, 7)],
+            |value| matches!(value, Value::Tuple(values) if values.as_slice() == [Value::Int(1), Value::Int(7)]),
+            |trace, program, _, _| {
+                let left = traced_body(program, "left");
+                let native = traced_native(trace, program, "len");
+                let call = &trace.calls[native];
+                assert!(call.complete && call.targets.is_empty() && call.results.is_empty(),
+                    "len reads only the container extent");
+                assert!(!trace.contexts.iter().any(|context| context.entered_by == Some(EnteredBy::Call(native))));
+                assert!(trace.contexts.iter().any(|context| context.body == left
+                    && matches!(context.entered_by, Some(EnteredBy::Call(call)) if call != native)),
+                    "the container owner still reaches its later actual element call");
+            },
+        );
+    }
+
+    #[test]
+    fn apply_supplied_callback_enters_actual_context() {
+        callback_native_trace(
+            "pub echo: Integer -> Integer",
+            "use host\napply: (Integer -> Integer) -> Integer -> Integer = f x => f x\ncallback: Integer -> Integer = value => host.echo value\napply callback 7",
+            &[("echo", 7, 7)],
+            |value| *value == Value::Int(7),
+            |trace, program, _, _| {
+                let (apply, callback) = (traced_body(program, "apply"), traced_body(program, "callback"));
+                let applied = trace.calls.iter().position(|call| call.site.0 == apply && matches!(
+                    program.bodies[call.site.0].blocks[call.site.1].terminator,
+                    crate::mir::Terminator::Call {callee: crate::mir::Callee::Value(_), ..}))
+                    .expect("apply calls its supplied callback value");
+                let call = &trace.calls[applied];
+                assert!(call.complete);
+                assert!(trace.contexts[call.context].entered_by.is_some());
+                assert!(call.targets.iter().any(|target| trace.contexts[*target].body == callback
+                    && trace.contexts[*target].entered_by == Some(EnteredBy::Call(applied))),
+                    "the supplied callback enters from the actual apply context");
+            },
+        );
     }
 
     #[test]
