@@ -331,6 +331,15 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         if !crate::vm::admission::stop_ready(&self.machine) {
             return Err(RunError::InvalidCall);
         }
+        // Pay the binding lookup's bound before stepping: a refusal after
+        // the step would lose the emitted Request it owes.
+        let count = |items: usize| {
+            u64::try_from(items)
+                .map_err(|_| meter.refuse(super::RunBound::Work))
+        };
+        meter.work(count(installed.hosts.len())?)?;
+        meter.work(count(installed.deferred.len())?)?;
+        meter.edges(installed.deferred.len())?;
         let stop = self.machine.next_stop();
         let Stop::Request(request) = &stop else {
             return Ok(stop);
@@ -343,22 +352,19 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let Request::Call { declaration, .. } = request else {
             return Err(RunError::InvalidContract { at });
         };
-        let mut selector = None;
-        for (original, bound) in &installed.hosts {
-            meter.work(1)?;
-            if original == declaration {
-                selector = Some(*bound);
-            }
-        }
-        let selector = selector.ok_or(RunError::InvalidContract { at })?;
-        let mut deferred = Vec::new();
-        for obligation in &installed.deferred {
-            meter.work(1)?;
-            if obligation.declaration == *declaration {
-                meter.edges(1)?;
-                deferred.push(*obligation);
-            }
-        }
+        let selector = installed
+            .hosts
+            .iter()
+            .rev()
+            .find(|(original, _)| original == declaration)
+            .map(|(_, bound)| *bound)
+            .ok_or(RunError::InvalidContract { at })?;
+        let deferred = installed
+            .deferred
+            .iter()
+            .filter(|obligation| obligation.declaration == *declaration)
+            .copied()
+            .collect();
         self.requests += 1;
         self.owed = Some(OwedCall {
             call: CallId {
@@ -662,6 +668,44 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         limits: super::RunLimits,
     ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
         self.answer(call, reply, limits)?;
+        self.advance(limits)
+    }
+
+    /// Run `code` after the complete admission gate of [`Self::begin`] to
+    /// its first Host request or its end.
+    ///
+    /// # Errors
+    /// The refusals of `begin`, before any effect, with the old Machine
+    /// untouched; afterwards, the refusals of `next_stop`.
+    pub fn run(
+        &mut self,
+        code: &Executable,
+        limits: super::RunLimits,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        self.begin(code, limits)?;
+        self.advance(limits)
+    }
+
+    /// Run `code` applied to `input` after the complete admission gate of
+    /// [`Self::begin_with_input`] to its first Host request or its end.
+    ///
+    /// # Errors
+    /// As [`Self::run`], with the input refusals of `begin_with_input`.
+    pub fn run_with_input(
+        &mut self,
+        code: &Executable,
+        input: Value,
+        limits: super::RunLimits,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        self.begin_with_input(code, input, limits)?;
+        self.advance(limits)
+    }
+
+    /// Step to the next Host request or the end of the run.
+    fn advance(
+        &mut self,
+        limits: super::RunLimits,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
         loop {
             match self.next_stop(limits)? {
                 Stop::Request(request) => return Ok(Outcome::Request(request)),
@@ -1015,6 +1059,8 @@ mod tests;
 mod dispatch_tests;
 #[cfg(test)]
 mod reply_tests;
+#[cfg(test)]
+mod run_tests;
 
 #[cfg(test)]
 mod authority_tests {
