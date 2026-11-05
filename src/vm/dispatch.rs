@@ -395,7 +395,10 @@ fn paired_operand<'a>(
     Ok(super::fits::source_receiver(other, receiver, tables, prelude, work)?.then_some(other))
 }
 /// A paired operand whose receiver was constructed, not an actual value, so it
-/// is never a package: the same checks `unpack_borrowed` makes for that operand.
+/// is never a package: the preflight, source and fit checks `unpack_borrowed`
+/// makes for that operand. With no receiver value there is no `resource_pair`
+/// check and no `eq` package source-type check, so an operand those would
+/// reject is kept: the graph may over-enter the row, never under-enter it.
 pub(super) fn constructed_pair<'a>(
     other: &'a Value,
     receiver: &ir::Type,
