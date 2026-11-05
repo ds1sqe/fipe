@@ -443,6 +443,11 @@ fn validate_join_keys(
 }
 
 #[cfg(test)]
+mod test_host;
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 mod authority_tests {
     use super::*;
     use crate::{
