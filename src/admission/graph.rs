@@ -5355,6 +5355,9 @@ impl<'a> Trace<'a> {
         let mut receivers: Vec<(usize, usize, usize)> = Vec::new();
         meter.nodes(1)?;
         let mut switch_inputs: Vec<(OperandUse, usize)> = Vec::new();
+        // A default's global slot as (initialized by an earlier read, unset)
+        // on some path; both mean no single slot state dominates the site.
+        let mut slot_paths = (false, false);
         SourceWork::reserve(0, meter)?;
         pending.push(SourceWork::Done { goal: 0 });
         let extent = if let SourceWork::Read { value, .. } = &initial {
@@ -6741,6 +6744,7 @@ impl<'a> Trace<'a> {
                     // A store earlier in this block replaces the live slot before
                     // this read; retain its original source, including unknowns.
                     let mut stored = None;
+                    let mut read = None;
                     for statement in (0..item.before).rev() {
                         meter.work(1)?;
                         if let Statement::Store { definition, value } =
@@ -6750,6 +6754,17 @@ impl<'a> Trace<'a> {
                                 stored = Some((statement, *value));
                                 break;
                             }
+                        }
+                        if item.default.is_some()
+                            && crate::vm::admission::reads_global(
+                                Some(&block.statements[statement]),
+                                &block.terminator,
+                                index,
+                                meter,
+                            )?
+                        {
+                            read = Some(statement);
+                            break;
                         }
                     }
                     if let Some((before, value)) = stored {
@@ -6761,6 +6776,23 @@ impl<'a> Trace<'a> {
                             value,
                             &item.fields,
                             goal, item.default,
+                            meter,
+                        )?;
+                        continue;
+                    }
+                    // An earlier read ran any unset initializer and stored its
+                    // result, so this read returns that slot as the earlier
+                    // reader saw it, without entering the initializer again.
+                    if let Some(before) = read {
+                        slot_paths.0 = true;
+                        SourceWork::read(
+                            &mut pending,
+                            item.context,
+                            item.block,
+                            before,
+                            item.operand,
+                            &item.fields,
+                            goal, None,
                             meter,
                         )?;
                         continue;
@@ -6834,6 +6866,18 @@ impl<'a> Trace<'a> {
                                 results[goal].complete = false;
                                 continue;
                             }
+                            let default = if item.default.is_some()
+                                && crate::vm::admission::reads_global(
+                                    None,
+                                    &prior.terminator,
+                                    index,
+                                    meter,
+                                )? {
+                                slot_paths.0 = true;
+                                None
+                            } else {
+                                item.default
+                            };
                             SourceWork::read(
                                 &mut pending,
                                 item.context,
@@ -6841,7 +6885,7 @@ impl<'a> Trace<'a> {
                                 prior.statements.len(),
                                 item.operand,
                                 &item.fields,
-                                goal, item.default,
+                                goal, default,
                                 meter,
                             )?;
                         }
@@ -6886,6 +6930,7 @@ impl<'a> Trace<'a> {
                         } else {None}
                     } {
                         if let Some(part) = item.default {
+                            slot_paths.1 = true;
                             let owner = self.defaults.get_mut(part).ok_or_else(invalid)?;
                             if owner.global == Some(index) && owner.context == Some(target) {owner.initializer_used = true;}
                             let call = owner.call;
@@ -7389,6 +7434,9 @@ impl<'a> Trace<'a> {
         }
         if !results[0].done {
             return Err(invalid());
+        }
+        if slot_paths.0 && slot_paths.1 {
+            results[0].complete = false;
         }
         Ok(results.swap_remove(0))
     }
@@ -8513,6 +8561,44 @@ mod tests {
         assert_eq!(control.charged(), fuel);
         assert!(machine.program().is_none());
         assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn written_default_global_read_on_one_switch_arm_stays_conservative() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub echo: Integer -> Integer\npub flag: () -> Bool").unwrap();
+        let code = Executable::check_source(
+            "use host\ntype Token: Default { callback: () -> Integer }\nimpl Token: Default { default = { seed = 7\nSelf { callback: (_ => host.echo seed) } } }\ntype Holder: Default { left: Token, right: Token }\nflag = host.flag ()\nother = Token { callback: (_ => 1) }\nvalue: Holder = if flag { Holder } else { Holder { left: other, right: other } }\nfresh = value.default\n(fresh, (fresh.left.callback (), fresh.right.callback ()))",
+            declarations, Vec::new(), crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(&machine, &code, &[], None, true, Rc::clone(&meter)).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
+            &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog, Rc::clone(&meter)).unwrap();
+        let trace = InputRoots {callables: Vec::new()}.calls_prepared(&prepared, &references, &machine, Rc::clone(&meter)).unwrap();
+        let written = program.tables.borrow().definitions.iter().position(|definition| definition.label == "default").unwrap();
+        let reads = |block: &crate::mir::Block| block.statements.iter().any(|statement| matches!(statement,
+            crate::mir::Statement::Assign(_, crate::mir::Rvalue::Use(crate::mir::Operand::Global(definition))) if *definition == written));
+        let root = trace.defaults.iter().position(|part| part.parent.is_none() && matches!(&part.schema.0[0],
+            ir::Type::Meaning {index, ..} if program.tables.borrow().meanings[*index].label == "Holder")).unwrap();
+        let site = trace.calls[trace.defaults[root].call].site;
+        let blocks = &program.bodies[site.0].blocks;
+        assert!(!reads(&blocks[site.1]), "the Derived site block itself does not read the global");
+        // Exactly one Goto arm into the Derived site reads the global; the other
+        // reaches it from a Switch that does not, so the slot may still be unset.
+        let arms: Vec<bool> = blocks.iter().filter(|block| matches!(block.terminator,
+            crate::mir::Terminator::Goto(target) if target == site.1)).map(reads).collect();
+        assert_eq!(arms.len(), 2);
+        assert_eq!(arms.iter().filter(|read| **read).count(), 1);
+        assert!(blocks.iter().any(|block| matches!(block.terminator, crate::mir::Terminator::Switch {..})));
+        for &child in &trace.defaults[root].children {
+            assert_eq!(trace.defaults[child].global, Some(written));
+            assert!(trace.defaults[child].initializer_used, "the unread arm still enters the unset initializer");
+            assert!(!trace.defaults[child].source_complete, "a read on one arm does not dominate the Derived site");
+        }
+        assert!(!trace.defaults[root].source_complete);
     }
 
     #[test]

@@ -3206,6 +3206,19 @@ pub(crate) fn known_global<'a>(machine:&'a super::Machine,program:&crate::mir::P
     Ok(machine.globals.get(index).and_then(Option::as_ref))
 }
 
+/// Whether this statement, or with `None` the terminator, reads `definition`.
+/// The step runs an unset global's initializer before any such read and stores it.
+pub(crate) fn reads_global(statement:Option<&crate::mir::Statement>,terminator:&crate::mir::Terminator,definition:usize,meter:&RunMeter)->Result<bool,crate::admission::RunError> {
+    let mut visited=0u64;
+    let mut visit=|operand:&crate::mir::Operand|{visited+=1;Ok::<_,crate::value::Reason>(matches!(operand,crate::mir::Operand::Global(index) if *index==definition).then_some(definition))};
+    let found=match statement {
+        Some(statement)=>super::globals::in_statement(statement,&mut visit),
+        None=>super::globals::in_terminator(terminator,&mut visit),
+    }.map_err(|_|crate::admission::RunError::InvalidReference {at:crate::admission::Locator::default()})?;
+    meter.work(visited)?;
+    Ok(found.is_some())
+}
+
 pub(crate) fn remaining_invocation(shape:&InvocationShape,applied:usize,tables:&ir::Tables,meter:Rc<RunMeter>)->Result<InvocationShape,crate::admission::RunError> {
     shape.remainder(applied,tables,&super::resource::Work::bounded(Rc::clone(&meter))).map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},Into::into))
 }
