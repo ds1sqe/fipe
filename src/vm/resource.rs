@@ -2490,7 +2490,15 @@ pub(super) mod tests {
                 tables: Rc::new(
                     core::cell::RefCell::new(ir::Tables::default()),
                 ),
-                bodies: Vec::new(),
+                bodies: vec![crate::mir::Body {
+                    node: 0,
+                    arity: 0,
+                    captures: 0,
+                    binding: None,
+                    hidden: vec![0],
+                    locals: Vec::new(),
+                    blocks: Vec::new(),
+                }],
                 receiver_adapters: Vec::new(),
                 receiver_contexts: Vec::new(),
                 constants: Vec::new(),
