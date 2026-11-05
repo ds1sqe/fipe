@@ -393,10 +393,22 @@ impl Index {
         span: crate::token::Span,
     ) -> usize {
         let kind = match head {
-            crate::resolve::Target::Local { site } => ir::Kind::Local {
-                slot: scope.slots[site],
-                meanings: Vec::new(),
-            },
+            crate::resolve::Target::Local { site } => {
+                let slot = scope.slots[site];
+                // A top-level binding is read as its definition, as a bare
+                // name is; a Local here would become a capture of a slot
+                // no closure supplies.
+                match self.store.tables().slots[slot].definition {
+                    Some(index) => ir::Kind::Definition {
+                        index,
+                        meanings: Vec::new(),
+                    },
+                    None => ir::Kind::Local {
+                        slot,
+                        meanings: Vec::new(),
+                    },
+                }
+            }
             crate::resolve::Target::Value { origin, name } => {
                 let origin = super::home_origin(&source.home, origin);
                 let index =

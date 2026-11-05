@@ -145,3 +145,54 @@ fn operands_past_the_spots_apply_the_returned_function() {
         "6"
     );
 }
+
+#[test]
+fn a_member_call_on_a_global_inside_a_lambda_reads_the_global() {
+    // The receiver root of `r.f` is a top-level binding: the lambda reads
+    // it as the global, not as a capture it was never given.
+    let field = "type F { f: Integer -> Integer }\nr = F (x => x)\n";
+    for (body, expected) in [
+        ("wrapper: Integer -> Bool = k => (r.f 1) == 1", "True"),
+        ("wrapper: Integer -> Integer = k => r.f k", "1"),
+        ("wrapper = k => { g = r.f\ng 1 }", "1"),
+    ] {
+        assert_eq!(shown(&format!("{field}{body}\nwrapper 1")), expected);
+    }
+    assert_eq!(
+        shown(
+            "type Shape where self.op: Integer -> Integer\ntype M: Shape { n: Integer }\nimpl M: Shape { op = d self => self.n + d }\nleft: Shape = M 7\nwrapper: Integer -> Integer = k => left.op 13\nwrapper 1"
+        ),
+        "20"
+    );
+}
+
+#[test]
+fn a_declared_member_on_a_global_inside_a_lambda_reaches_the_host() {
+    use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
+    use fipe::{compile, embed::Reply};
+    let mut declarations = Declarations::new();
+    declarations
+        .module(
+            "methods",
+            "pub type Shape where self.op: Integer -> Integer\npub type M: Shape { pub n: Integer }\nimpl M: Shape { op: Integer -> (self: Self) -> Integer }",
+        )
+        .unwrap();
+    let source = "use methods\nleft: methods.Shape = methods.M 7\nwrapper: Integer -> Integer = k => left.op 13\nwrapper 1";
+    let unit = check::check(
+        &parse(lex(source)).unwrap(),
+        &declarations,
+        &[],
+        check::Options::default(),
+    )
+    .unwrap();
+    let program = compile::compile(&unit);
+    let mut machine = Machine::new(Some(super::run::BUDGET));
+    let Outcome::Request(_) = machine.run(&program) else {
+        panic!("the declared member is a host call");
+    };
+    let result = machine.reply(&program, Reply::Value(Ok(Value::Int(1))));
+    assert!(
+        matches!(result, Outcome::Done(Ok(Value::Int(1)))),
+        "{result:?}"
+    );
+}
