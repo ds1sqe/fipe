@@ -2,7 +2,8 @@
 //! Request and original binding, and its handler runs at most once.
 use super::{
     test_host::{
-        declarations, drive, drive_checked, profile, Host, GEN, IO, NET, RES,
+        answered, declarations, drive, drive_checked, profile, Host, GEN, IO,
+        NET, RES,
     },
     CallId, CheckedMachine, RunError,
 };
@@ -131,11 +132,11 @@ fn dispatch_invokes_handler_once_with_current_call_id() {
     assert_ne!(*site, crate::token::Span::default(), "the original site");
     assert_eq!(arguments, &[Value::Int(7)]);
     let first = dispatched.call_id().clone();
-    owner.legacy_answer(dispatched.into_parts().1);
+    answered(&mut owner, dispatched);
     request(&mut owner);
     let second = owner.dispatch(&mut host, RunLimits::default()).unwrap();
     assert_ne!(second.call_id(), &first, "each request has its own CallId");
-    owner.legacy_answer(second.into_parts().1);
+    answered(&mut owner, second);
     let (result, _) = drive_checked(&mut owner, &mut host);
     assert!(result.is_ok());
     assert_eq!(host.file, [7, 8]);
@@ -165,7 +166,7 @@ fn repeated_dispatch_is_already_dispatched() {
     }
     assert_eq!(format!("{:?}", owner.machine), before);
     assert_eq!((host.writes, host.seen.len()), (1, 1), "invoked once");
-    owner.legacy_answer(reply.into_parts().1);
+    answered(&mut owner, reply);
     assert_eq!(
         owner.dispatch(&mut host, RunLimits::default()).err(),
         Some(RunError::InvalidCall),
@@ -194,7 +195,7 @@ fn foreign_or_stale_call_id_is_invalid_call() {
     assert_eq!(owner.current(&forged).err(), Some(RunError::InvalidCall));
     let mut host = Host::default();
     let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
-    owner.legacy_answer(reply.into_parts().1);
+    answered(&mut owner, reply);
     request(&mut owner);
     assert_eq!(
         owner.current(&mine).err(),
@@ -261,11 +262,10 @@ fn native_unavailable_is_distinct_from_runtime_fault() {
     request(&mut owner);
     down = false;
     let failed = owner.dispatch(&mut down, RunLimits::default()).unwrap();
-    let (_, Native::Reply(reply)) = failed.into_parts() else {
+    let (call, Native::Reply(reply)) = failed.into_parts() else {
         panic!("a native reply")
     };
-    owner.machine.answer(reply);
-    owner.owed = None;
+    owner.answer(&call, reply, RunLimits::default()).unwrap();
     let Ok(Stop::Done(Err(fault))) = owner.next_stop(RunLimits::default())
     else {
         panic!("a runtime Fault ends the run")
@@ -280,7 +280,7 @@ fn missing_grant_refuses_per_effect() {
     let mut host = Host::default();
     request(&mut owner);
     let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
-    owner.legacy_answer(reply.into_parts().1);
+    answered(&mut owner, reply);
     // Admission held; the grant is revoked between the two effects.
     host.write_revoked = true;
     request(&mut owner);
@@ -291,7 +291,7 @@ fn missing_grant_refuses_per_effect() {
     );
     assert_eq!((host.writes, host.file.as_slice()), (1, &[7][..]));
     assert_eq!(host.seen.len(), 2, "the second handler ran and refused");
-    owner.legacy_answer(refused.into_parts().1);
+    answered(&mut owner, refused);
     let Ok(Stop::Done(Err(fault))) = owner.next_stop(RunLimits::default())
     else {
         panic!("the refused effect Faults at its own call")
@@ -349,7 +349,7 @@ fn resource_composite_dispatch_keeps_issuer() {
         fuel,
         "the pending projection charges no VM fuel"
     );
-    owner.legacy_answer(reply.into_parts().1);
+    answered(&mut owner, reply);
     let (result, _) = drive_checked(&mut owner, &mut host);
     let Ok(Value::Tuple(parts)) = result else {
         panic!("a composite result: {result:?}")
@@ -445,7 +445,7 @@ fn deferred_generic_transport_is_checked_against_actual_arguments() {
         arguments[0] = original;
         let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
         assert_eq!(reply.result(), &Reply::Value(Ok(actual.clone())));
-        owner.legacy_answer(reply.into_parts().1);
+        answered(&mut owner, reply);
         let (result, _) = drive_checked(&mut owner, &mut host);
         let Ok(Value::Tuple(parts)) = result else {
             panic!("the run completes: {result:?}")

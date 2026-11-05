@@ -1,7 +1,9 @@
 //! Custom Host harness and checked entry (C7 `begin`/`begin_with_input`)
 //! tests in the C8 refusal order.
 use super::{
-    test_host::{declarations, drive, drive_checked, profile, Host, IO, NET},
+    test_host::{
+        answered, declarations, drive, drive_checked, profile, Host, IO, NET,
+    },
     CheckedMachine, RunError,
 };
 use crate::{
@@ -75,7 +77,7 @@ fn custom_host_issues_genuine_resource_and_counts_effects() {
     );
     let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
     assert_eq!((host.writes, host.file.as_slice()), (1, &[7][..]));
-    owner.legacy_answer(reply.into_parts().1);
+    answered(&mut owner, reply);
     let (result, _) = drive_checked(&mut owner, &mut host);
     assert_eq!((host.writes, host.reads, host.issued.len()), (1, 1, 1));
     let Ok(Value::Tuple(parts)) = result else {
@@ -238,7 +240,7 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
     };
     next_request(&mut owner);
     let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
-    owner.legacy_answer(reply.into_parts().1);
+    answered(&mut owner, reply);
     let request = next_request(&mut owner);
     let fuel = owner.machine.charged();
     assert!(fuel > 0);
@@ -291,7 +293,7 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
     // exactly as an unchecked run does.
     assert_eq!(next_request(&mut owner), request);
     let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
-    owner.legacy_answer(reply.into_parts().1);
+    answered(&mut owner, reply);
     let checked = drive_checked(&mut owner, &mut host);
     // Later lines moved `running` into their newer snapshot; the ordinary
     // Machine runs that same latest program.

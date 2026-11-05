@@ -4,7 +4,7 @@
 //! unchecked control Machines use the legacy name-mapped `dispatch` below.
 use crate::{
     admission::{
-        profile::{Entry, Invocation, Profile, Transport},
+        profile::{Dispatched, Entry, Invocation, Profile, Transport},
         Interface, Limits, ProfileLimits, RunLimits, RunMeter,
     },
     embed::{Reply, Request},
@@ -22,6 +22,7 @@ pub(super) const NET: &str = "pub tcp: Integer -> Integer";
 pub(super) const GEN: &str = "pub echo: a -> a";
 pub(super) const RES: &str =
     "pub type resource Handle\npub pair: () -> (Handle * Integer)";
+pub(super) const CB: &str = "pub give: () -> ((Integer -> Integer) * Integer)";
 
 #[derive(Default)]
 pub(super) struct Host {
@@ -36,6 +37,8 @@ pub(super) struct Host {
     pub(super) seen: Vec<(usize, Span, Vec<Value>)>,
     /// A current Host grant: `write` refuses each effect while revoked.
     pub(super) write_revoked: bool,
+    /// The callback `give` hands back.
+    pub(super) callback: Option<Value>,
 }
 
 pub(super) fn declarations(
@@ -106,6 +109,17 @@ fn pair(host: &mut Host, mut call: Invocation<'_>) -> Reply {
     ]))))
 }
 
+/// Hand back the callback the Host holds, paired with its argument 5.
+fn give(host: &mut Host, _: Invocation<'_>) -> Reply {
+    host.callback.clone().map_or_else(
+        || Reply::Value(Err(String::from("no callback"))),
+        |callback| {
+            let pair = alloc::vec![callback, Value::Int(5)];
+            Reply::Value(Ok(Value::Tuple(Rc::new(pair))))
+        },
+    )
+}
+
 type Handler = fn(&mut Host, Invocation<'_>) -> Reply;
 
 /// A profile over its own independently checked header, registering only
@@ -133,6 +147,7 @@ pub(super) fn profile(
                 "open" => (Transport::Value, open),
                 "echo" => (Transport::Scalar, echo),
                 "pair" => (Transport::Value, pair),
+                "give" => (Transport::Value, give),
                 other => panic!("no handler implements {other}"),
             };
             // A capturing closure entry: it records what dispatch handed it.
@@ -230,8 +245,17 @@ pub(super) fn drive(
     }
 }
 
+/// Answer a dispatched call through the checked `answer`.
+pub(super) fn answered<H>(
+    owner: &mut CheckedMachine<'_, H, Reply>,
+    dispatched: Dispatched<Reply>,
+) {
+    let (call, reply) = dispatched.into_parts();
+    owner.answer(&call, reply, RunLimits::default()).unwrap();
+}
+
 /// Step a begun checked run to its end: every request goes through
-/// `next_stop` and checked `dispatch`, then the legacy reply.
+/// `next_stop`, checked `dispatch` and checked `answer`.
 pub(super) fn drive_checked(
     owner: &mut CheckedMachine<'_, Host, Reply>,
     host: &mut Host,
@@ -241,7 +265,7 @@ pub(super) fn drive_checked(
             Stop::Request(_) => {
                 let dispatched =
                     owner.dispatch(host, RunLimits::default()).unwrap();
-                owner.legacy_answer(dispatched.into_parts().1);
+                answered(owner, dispatched);
             }
             Stop::Done(result) => return (result, owner.machine.charged()),
             Stop::Before(_) | Stop::After(..) => (),

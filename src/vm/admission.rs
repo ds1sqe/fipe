@@ -445,6 +445,47 @@ pub(crate) fn checked_natives(
     )
     .map(Rc::new)
 }
+/// The checked natives for `selected`, with admission refusals.
+pub(crate) fn checked_native_table(
+    tables: &ir::Tables,
+    selected: &[usize],
+    meter: Rc<RunMeter>,
+) -> Result<Rc<super::Natives>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    checked_natives(tables, selected, Rc::clone(&meter)).map_err(|error| {
+        match error {
+            CheckedNativeError::InvalidReference(declaration) => {
+                RunError::InvalidReference {
+                    at: Locator {
+                        member: Some(declaration),
+                        ..Locator::default()
+                    },
+                }
+            }
+            CheckedNativeError::Unknown(declaration) => {
+                RunError::IncompatibleIntrinsic {
+                    declaration,
+                    at: Locator::default(),
+                }
+            }
+            CheckedNativeError::Work(_) => meter.exhausted().map_or(
+                RunError::InvalidContract {
+                    at: Locator::default(),
+                },
+                |bound| bound.into(),
+            ),
+        }
+    })
+}
+/// Replace the installed program's natives with a checked superset table.
+pub(crate) fn install_native_table(
+    machine: &mut super::Machine,
+    natives: Rc<super::Natives>,
+) {
+    if let Some((_, installed)) = &mut machine.natives {
+        *installed = natives;
+    }
+}
 pub(crate) fn install_natives(
     machine: &mut super::Machine,
     program: &crate::mir::Program,
@@ -976,34 +1017,11 @@ impl PreparedProgram {
         selected: &[usize],
         meter: Rc<RunMeter>,
     ) -> Result<ReadyProgram, crate::admission::RunError> {
-        use crate::admission::{Locator, RunError};
-        let natives = checked_natives(
+        let natives = checked_native_table(
             &self.program().tables.borrow(),
             selected,
-            Rc::clone(&meter),
-        )
-        .map_err(|error| match error {
-            CheckedNativeError::InvalidReference(declaration) => {
-                RunError::InvalidReference {
-                    at: Locator {
-                        member: Some(declaration),
-                        ..Locator::default()
-                    },
-                }
-            }
-            CheckedNativeError::Unknown(declaration) => {
-                RunError::IncompatibleIntrinsic {
-                    declaration,
-                    at: Locator::default(),
-                }
-            }
-            CheckedNativeError::Work(_) => meter.exhausted().map_or(
-                RunError::InvalidContract {
-                    at: Locator::default(),
-                },
-                |bound| bound.into(),
-            ),
-        })?;
+            meter,
+        )?;
         Ok(ReadyProgram {
             prepared: self,
             natives,

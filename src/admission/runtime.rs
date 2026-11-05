@@ -60,7 +60,11 @@ use super::{
     profile::{CallId, Dispatched, Invocation, Profile},
     RunMeter,
 };
-use crate::{embed::Request, vm::Stop};
+use crate::{
+    embed::{Outcome, Reply, Request},
+    value::Value,
+    vm::Stop,
+};
 use alloc::{rc::Rc, vec::Vec};
 
 /// Original VM state and the authentic owners of its installed body map.
@@ -85,6 +89,8 @@ struct Installed<'binding, H, R> {
     epoch: u64,
     /// Admitted Host declaration -> profile selector.
     hosts: Vec<(usize, usize)>,
+    /// Intrinsic declarations whose natives are installed.
+    natives: Vec<usize>,
     /// Generic scalar transports the gate could only check at the actual call.
     deferred: Vec<Deferred>,
 }
@@ -104,6 +110,7 @@ impl<'binding, H, R> Installed<'binding, H, R> {
             profile,
             epoch: 0,
             hosts: Vec::new(),
+            natives: Vec::new(),
             deferred: Vec::new(),
         }
     }
@@ -213,7 +220,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let meter = Rc::new(RunMeter::new(limits));
         let prepared = self.prepare_code(code, Rc::clone(&meter))?;
         let program = prepared.program();
-        let mut roots = match &input {
+        let roots = match &input {
             Some(value) => crate::vm::admission::input_spot(
                 program,
                 &meter,
@@ -231,39 +238,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 callables: Vec::new(),
             },
         };
-        roots.closure_parts(
-            program,
-            prepared.shapes(),
-            prepared.prelude(),
-            Rc::clone(&meter),
-        )?;
-        let references = crate::vm::admission::program_generation_references(
-            program,
-            prepared.shapes(),
-            &[program.main],
-            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            prepared.target_catalog(),
-            Rc::clone(&meter),
-        )?;
-        let trace = roots.calls_prepared(
-            &prepared,
-            &references,
-            &self.machine,
-            Rc::clone(&meter),
-        )?;
-        let bindings = self.prove_calls(&prepared, &trace, Rc::clone(&meter))?;
-        let deferred = bindings
-            .deferred
-            .iter()
-            .map(|obligation| Deferred {
-                declaration: obligation.declaration,
-                place: obligation.place,
-                required: obligation.required,
-            })
-            .collect();
-        let (hosts, natives) = (bindings.hosts, bindings.natives);
-        drop(trace);
-        drop(roots);
+        let (hosts, natives, deferred) =
+            self.prove(&prepared, roots, &meter)?;
         let ready = prepared.finish(&natives, meter)?;
         let (_program, bodies, code) = ready.install(&mut self.machine);
         let epoch = match &self.installed {
@@ -281,6 +257,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             profile: Rc::clone(&self.profile),
             epoch,
             hosts,
+            natives,
             deferred,
         });
         crate::vm::admission::begin_installed_with_input(
@@ -288,6 +265,49 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             input,
         );
         Ok(())
+    }
+
+    /// Validate the callable roots' parts, trace the complete graph from the
+    /// prepared entries and the roots, and bind every reached requirement.
+    fn prove(
+        &self,
+        prepared: &crate::vm::admission::PreparedProgram,
+        mut roots: super::graph::InputRoots<'_>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<(usize, usize)>, Vec<usize>, Vec<Deferred>), RunError>
+    {
+        let program = prepared.program();
+        roots.closure_parts(
+            program,
+            prepared.shapes(),
+            prepared.prelude(),
+            Rc::clone(meter),
+        )?;
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            prepared.target_catalog(),
+            Rc::clone(meter),
+        )?;
+        let trace = roots.calls_prepared(
+            prepared,
+            &references,
+            &self.machine,
+            Rc::clone(meter),
+        )?;
+        let bindings = self.prove_calls(prepared, &trace, Rc::clone(meter))?;
+        let deferred = bindings
+            .deferred
+            .iter()
+            .map(|obligation| Deferred {
+                declaration: obligation.declaration,
+                place: obligation.place,
+                required: obligation.required,
+            })
+            .collect();
+        Ok((bindings.hosts, bindings.natives, deferred))
     }
 
     /// Step the begun run to its next stop from its current state. An owed
@@ -467,13 +487,196 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         })
     }
 
-    /// Legacy reply for smokes until checked `reply`/`answer` land: the owed
-    /// call retires with the machine's waiting.
-    #[cfg(test)]
-    fn legacy_answer(&mut self, reply: crate::embed::Reply) {
-        self.machine.answer(reply);
-        self.owed = None;
+    /// The pure reply gate (C8): a current, dispatched call; a value reply
+    /// that fits the owed result's frozen shape and domain; then the graph of
+    /// every callable the reply carries, against the current run's binding.
+    /// Borrows the Machine immutably, so a refusal consumes nothing.
+    fn preflight(
+        &self,
+        call: &CallId,
+        reply: &Reply,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<ReplyPlan>, RunError> {
+        if !self.current(call)?.dispatched {
+            return Err(RunError::InvalidCall);
+        }
+        let value = match reply {
+            Reply::File(_) => return Err(RunError::InvalidReply),
+            // A Host failure is an ordinary runtime Fault at the call.
+            Reply::Value(Err(_)) => return Ok(None),
+            Reply::Value(Ok(value)) => value,
+        };
+        if !crate::vm::admission::pending_result_fits(
+            &self.machine,
+            value,
+            Rc::clone(meter),
+        )? {
+            return Err(RunError::InvalidReply);
+        }
+        let mut callable = false;
+        crate::vm::admission::visit_values(value, Rc::clone(meter), |part| {
+            callable |= matches!(part, Value::Function(_));
+            Ok(())
+        })?;
+        if !callable {
+            // Its statically known transport was admitted with the run.
+            return Ok(None);
+        }
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        let at = Locator {
+            span: crate::vm::admission::pending_site(&self.machine)
+                .unwrap_or_default(),
+            ..Locator::default()
+        };
+        // `prove_calls` binds against `self.profile`; new reply code joins
+        // the run admitted against it. Profile replacement is task 11.
+        if !Rc::ptr_eq(&installed.profile, &self.profile) {
+            return Err(RunError::StaleContext { at });
+        }
+        let (_, result, _) = crate::vm::admission::pending_shape(&self.machine)
+            .ok_or(RunError::InvalidContract { at })?;
+        // New reply code is gated now, over the current run's own join.
+        let prepared = self.prepare_code(&installed.code, Rc::clone(meter))?;
+        let roots = super::graph::InputRoots::collect(
+            value,
+            result,
+            &prepared.program().tables.borrow(),
+            prepared.prelude(),
+            Rc::clone(meter),
+        )
+        .map_err(|error| match error {
+            RunError::InputMismatch { .. } => RunError::InvalidReply,
+            other => other,
+        })?;
+        let (hosts, natives, deferred) = self.prove(&prepared, roots, meter)?;
+        let mut plan = ReplyPlan {
+            hosts: Vec::new(),
+            deferred: Vec::new(),
+            natives: None,
+        };
+        for (declaration, selector) in hosts {
+            meter.work(
+                u64::try_from(installed.hosts.len())
+                    .map_err(|_| meter.refuse(super::RunBound::Work))?,
+            )?;
+            let prior = installed.hosts.iter().find(|(original, _)| {
+                *original == declaration
+            });
+            match prior {
+                Some((_, prior)) if *prior != selector => {
+                    return Err(RunError::InvalidContract { at });
+                }
+                Some(_) => {}
+                None => {
+                    meter.edges(1)?;
+                    plan.hosts.push((declaration, selector));
+                }
+            }
+        }
+        for obligation in deferred {
+            meter.work(1)?;
+            let known = installed.deferred.iter().any(|prior| {
+                (prior.declaration, prior.place, prior.required)
+                    == (
+                        obligation.declaration,
+                        obligation.place,
+                        obligation.required,
+                    )
+            });
+            if !known {
+                meter.edges(1)?;
+                plan.deferred.push(obligation);
+            }
+        }
+        let mut selected = installed.natives.clone();
+        for declaration in natives {
+            meter.work(
+                u64::try_from(selected.len())
+                    .map_err(|_| meter.refuse(super::RunBound::Work))?,
+            )?;
+            if !selected.contains(&declaration) {
+                meter.edges(1)?;
+                selected.push(declaration);
+            }
+        }
+        if selected.len() > installed.natives.len() {
+            let table = crate::vm::admission::checked_native_table(
+                &prepared.program().tables.borrow(),
+                &selected,
+                Rc::clone(meter),
+            )?;
+            plan.natives = Some((selected, table));
+        }
+        Ok(Some(plan))
     }
+
+    /// Install an accepted reply: the owed call retires with the waiting,
+    /// and the new code's bindings join the current run's.
+    fn commit(&mut self, reply: Reply, plan: Option<ReplyPlan>) {
+        if let (Some(plan), Some(installed)) = (plan, self.installed.as_mut())
+        {
+            installed.hosts.extend(plan.hosts);
+            installed.deferred.extend(plan.deferred);
+            if let Some((selected, table)) = plan.natives {
+                installed.natives = selected;
+                crate::vm::admission::install_native_table(
+                    &mut self.machine,
+                    table,
+                );
+            }
+        }
+        self.owed = None;
+        self.machine.answer(reply);
+    }
+
+    /// Reply to the dispatched call `call` and stop: the next `next_stop`
+    /// continues from the delivered value.
+    ///
+    /// # Errors
+    /// `InvalidCall` for a stale, foreign, undispatched or already replied
+    /// call; `InvalidReply` for a reply of the wrong kind, shape or domain;
+    /// the admission refusals of a callable the reply carries. Every refusal
+    /// leaves the waiting call, the owed call, the profile and fuel intact.
+    pub fn answer(
+        &mut self,
+        call: &CallId,
+        reply: Reply,
+        limits: super::RunLimits,
+    ) -> Result<(), RunError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        let plan = self.preflight(call, &reply, &meter)?;
+        self.commit(reply, plan);
+        Ok(())
+    }
+
+    /// Reply to the dispatched call `call`, then run on to the next Host
+    /// request or the end of the run.
+    ///
+    /// # Errors
+    /// As [`Self::answer`] before the reply is accepted; afterwards, the
+    /// refusals of `next_stop`. An accepted reply is never rolled back.
+    pub fn reply(
+        &mut self,
+        call: &CallId,
+        reply: Reply,
+        limits: super::RunLimits,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        self.answer(call, reply, limits)?;
+        loop {
+            match self.next_stop(limits)? {
+                Stop::Request(request) => return Ok(Outcome::Request(request)),
+                Stop::Done(result) => return Ok(Outcome::Done(result)),
+                Stop::Before(_) | Stop::After(..) => {}
+            }
+        }
+    }
+}
+
+/// What an accepted reply adds to the current run's bindings.
+struct ReplyPlan {
+    hosts: Vec<(usize, usize)>,
+    deferred: Vec<Deferred>,
+    natives: Option<(Vec<usize>, Rc<crate::vm::Natives>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -810,6 +1013,8 @@ mod test_host;
 mod tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod reply_tests;
 
 #[cfg(test)]
 mod authority_tests {
