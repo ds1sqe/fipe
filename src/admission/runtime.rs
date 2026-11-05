@@ -80,6 +80,10 @@ pub(crate) struct CheckedMachine<'binding, H, R> {
     identity: Rc<()>,
     runs: u64,
     requests: u64,
+    /// Per counter, the largest charge of an accepting entry meter since
+    /// the last reset: an entry's measured requirement (tests only).
+    #[cfg(test)]
+    peak: core::cell::Cell<super::Charges>,
 }
 struct Installed<'binding, H, R> {
     code: Executable,
@@ -152,8 +156,24 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             identity: Rc::new(()),
             runs: 0,
             requests: 0,
+            #[cfg(test)]
+            peak: core::cell::Cell::default(),
         }
     }
+
+    #[cfg(test)]
+    fn spent(&self, meter: &RunMeter) {
+        let (used, peak) = (meter.charges(), self.peak.get());
+        self.peak.set(super::Charges {
+            nodes: peak.nodes.max(used.nodes),
+            edges: peak.edges.max(used.edges),
+            members: peak.members.max(used.members),
+            work: peak.work.max(used.work),
+        });
+    }
+    #[cfg(not(test))]
+    #[allow(clippy::unused_self)]
+    const fn spent(&self, _: &RunMeter) {}
 
     /// Authenticate source and index reuse before the original scratch join.
     /// Graph/profile/event proof must still accept before this plan is installed.
@@ -270,7 +290,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         };
         let (hosts, natives, deferred) =
             self.prove(&self.profile, &prepared, roots, &meter)?;
-        let ready = prepared.finish(&natives, meter)?;
+        let ready = prepared.finish(&natives, Rc::clone(&meter))?;
+        self.spent(&meter);
         let (_program, bodies, code) = ready.install(&mut self.machine);
         let epoch = match &self.installed {
             Some(old) if Rc::ptr_eq(&old.profile, &self.profile) => old.epoch,
@@ -365,15 +386,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         if !crate::vm::admission::stop_ready(&self.machine) {
             return Err(RunError::InvalidCall);
         }
-        // Pay the binding lookup's bound before stepping: a refusal after
-        // the step would lose the emitted Request it owes.
-        let count = |items: usize| {
-            u64::try_from(items)
-                .map_err(|_| meter.refuse(super::RunBound::Work))
-        };
-        meter.work(count(installed.hosts.len())?)?;
-        meter.work(count(installed.deferred.len())?)?;
-        meter.edges(installed.deferred.len())?;
+        lookup(&meter, installed.hosts.len(), installed.deferred.len())?;
+        self.spent(&meter);
         let stop = self.machine.next_stop();
         let Stop::Request(request) = &stop else {
             return Ok(stop);
@@ -521,10 +535,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 project: &mut project,
             },
         );
-        Ok(Dispatched {
-            call: owed.call.clone(),
-            result,
-        })
+        let call = owed.call.clone();
+        self.spent(&meter);
+        Ok(Dispatched { call, result })
     }
 
     /// The pure reply gate (C8): a current, dispatched call; a value reply
@@ -685,6 +698,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     ) -> Result<(), RunError> {
         let meter = Rc::new(RunMeter::new(limits));
         let plan = self.preflight(call, &reply, &meter)?;
+        self.spent(&meter);
         self.commit(reply, plan);
         Ok(())
     }
@@ -701,7 +715,24 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         reply: Reply,
         limits: super::RunLimits,
     ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
-        self.answer(call, reply, limits)?;
+        let meter = Rc::new(RunMeter::new(limits));
+        let plan = self.preflight(call, &reply, &meter)?;
+        self.spent(&meter);
+        // The step after the reply pays its binding lookup on a fresh meter
+        // (C9). A reply's own gate need not cover that lookup, so it is
+        // reserved now: a refusal must come before the reply is consumed.
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        let added = plan
+            .as_ref()
+            .map_or((0, 0), |plan| (plan.hosts.len(), plan.deferred.len()));
+        let step = RunMeter::new(limits);
+        lookup(
+            &step,
+            installed.hosts.len() + added.0,
+            installed.deferred.len() + added.1,
+        )?;
+        self.spent(&step);
+        self.commit(reply, plan);
         self.advance(limits)
     }
 
@@ -716,6 +747,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         code: &Executable,
         limits: super::RunLimits,
     ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        // `begin`'s proof already paid at least each step's lookup on every
+        // counter (every Host binding and deferred transport it pushed
+        // charged an edge and its work), so no step of a run that `begin`
+        // admitted exceeds the same limits after the run is installed.
         self.begin(code, limits)?;
         self.advance(limits)
     }
@@ -797,6 +832,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         // stays. Only Host bindings and their transports move.
         let (hosts, _, deferred) =
             self.prove(&profile, &prepared, roots, &meter)?;
+        self.spent(&meter);
         let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
         installed.hosts = hosts;
         installed.deferred = deferred;
@@ -859,6 +895,22 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             }
         }
     }
+}
+
+/// The bound binding lookup a step pays before it runs: a refusal after
+/// the step would lose the Request it emits.
+fn lookup(
+    meter: &RunMeter,
+    hosts: usize,
+    deferred: usize,
+) -> Result<(), RunError> {
+    let count = |items: usize| {
+        u64::try_from(items).map_err(|_| meter.refuse(super::RunBound::Work))
+    };
+    meter.work(count(hosts)?)?;
+    meter.work(count(deferred)?)?;
+    meter.edges(deferred)?;
+    Ok(())
 }
 
 /// What an accepted reply adds to the current run's bindings.
@@ -1212,6 +1264,8 @@ mod run_tests;
 mod replace_tests;
 #[cfg(test)]
 mod withdraw_tests;
+#[cfg(test)]
+mod bounds_tests;
 
 #[cfg(test)]
 mod authority_tests {
