@@ -12,34 +12,100 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// Lower a node; with `dest`, its value is left in that local.
+    ///
+    /// This sits on the recursive path of every nested expression, so it
+    /// only dispatches: non-recursive work lives in `#[inline(never)]`
+    /// helpers to keep its debug frame small under `parse::MAX_DEPTH`.
     pub(super) fn lower_to(
         &mut self,
         node: usize,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
-        Ok({
-            // The node was evaluated before the switch; this read is not an
-            // evaluation, so it charges nothing.
-            if let Some(operand) = self.substituted.get(&node).copied() {
-                return Ok(self.place(operand, dest, node)?);
-            }
-            let tables = self.tables();
-            // The compile phase evaluated the node; its value is a constant.
-            if let Some(constant) = tables.prepared.get(&node) {
+        if let Some(operand) = self.lower_ready(node, dest)? {
+            return Ok(operand);
+        }
+        let kind = &self.tables().nodes[node].kind;
+        match kind {
+            ir::Kind::Timing { value, .. } => {
                 self.count(node)?;
-                let constant =
-                    self.lowering.constant(super::constant_value(
-                        constant,
-                        self.lowering.admission_meter.as_ref(),
-                    )?)?;
-                return Ok(self.place(Operand::Const(constant), dest, node)?);
+                self.lower_to(*value, dest)
             }
-            let ir::Node { ty, kind, .. } = &tables.nodes[node];
+            ir::Kind::Call {
+                callee,
+                slots,
+                supplies,
+                defaults,
+                open,
+            } => {
+                let site = super::calls::Site {
+                    node,
+                    callee: *callee,
+                    slots,
+                    supplies,
+                    defaults,
+                    open,
+                };
+                self.call(&site, dest)
+            }
+            ir::Kind::Literal { .. }
+            | ir::Kind::Local { .. }
+            | ir::Kind::Capture { .. }
+            | ir::Kind::Definition { .. }
+            | ir::Kind::Dispatch { .. }
+            | ir::Kind::Declared(_)
+            | ir::Kind::Constructor { .. }
+            | ir::Kind::Derived { .. }
+            | ir::Kind::Construct { .. }
+            | ir::Kind::Field { .. }
+            | ir::Kind::Tuple(_)
+            | ir::Kind::Array(_)
+            | ir::Kind::Repeat { .. }
+            | ir::Kind::Function { .. } => self.lower_leaf(node, dest),
+            _ => self.control(node, kind, dest),
+        }
+    }
+
+    /// A node already substituted or evaluated at compile time, placed.
+    #[inline(never)]
+    fn lower_ready(
+        &mut self,
+        node: usize,
+        dest: Option<usize>,
+    ) -> super::Lowered<Option<Operand>> {
+        // The node was evaluated before the switch; this read is not an
+        // evaluation, so it charges nothing.
+        if let Some(operand) = self.substituted.get(&node).copied() {
+            return Ok(Some(self.place(operand, dest, node)?));
+        }
+        let tables = self.tables();
+        // The compile phase evaluated the node; its value is a constant.
+        if let Some(constant) = tables.prepared.get(&node) {
+            self.count(node)?;
+            let constant = self.lowering.constant(super::constant_value(
+                constant,
+                self.lowering.admission_meter.as_ref(),
+            )?)?;
+            return Ok(Some(self.place(
+                Operand::Const(constant),
+                dest,
+                node,
+            )?));
+        }
+        Ok(None)
+    }
+
+    /// The kinds `lower_to` does not recurse through directly: literals,
+    /// names, thunks, containers and functions.
+    #[inline(never)]
+    fn lower_leaf(
+        &mut self,
+        node: usize,
+        dest: Option<usize>,
+    ) -> super::Lowered<Operand> {
+        let tables = self.tables();
+        let ir::Node { ty, kind, .. } = &tables.nodes[node];
+        Ok({
             match kind {
-                ir::Kind::Timing { value, .. } => {
-                    self.count(node)?;
-                    self.lower_to(*value, dest)?
-                }
                 ir::Kind::Literal { form, reader } => {
                     self.count(node)?;
                     self.literal(node, form, *reader, dest)?
@@ -86,23 +152,6 @@ impl<'a> Builder<'_, 'a> {
                     self.count(node)?;
                     self.materialize(rvalue, dest, ty, node)?
                 }
-                ir::Kind::Call {
-                    callee,
-                    slots,
-                    supplies,
-                    defaults,
-                    open,
-                } => {
-                    let site = super::calls::Site {
-                        node,
-                        callee: *callee,
-                        slots,
-                        supplies,
-                        defaults,
-                        open,
-                    };
-                    self.call(&site, dest)?
-                }
                 ir::Kind::Function {
                     hidden,
                     captures,
@@ -115,7 +164,7 @@ impl<'a> Builder<'_, 'a> {
                         self.function(node, hidden, captures, arms, binding)?;
                     self.materialize(closure, dest, ty, node)?
                 }
-                _ => self.control(node, kind, dest)?,
+                other => unreachable!("a leaf of {other:?}"),
             }
         })
     }

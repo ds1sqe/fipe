@@ -371,37 +371,43 @@ impl Builder<'_, '_> {
                     index += 1;
                 }
                 if let Target::Value(Operand::Local(private), _) = *target {
-                    let argument = local(supply.spot);
-                    let tuple_ty = ir::Type::Tuple(alloc::vec![
-                        self.lowering.copied_type(&self.locals[private].ty)?,
-                        self.lowering.copied_type(&self.locals[argument].ty)?
-                    ]);
-                    let admitted = self.local(tuple_ty, None)?;
-                    self.assign(
-                        admitted,
-                        Rvalue::Admit {
-                            values: [
-                                Operand::Local(private),
-                                Operand::Local(argument),
-                            ],
-                            spot: supply.spot,
-                        },
-                        node,
-                    )?;
-                    self.assign(
+                    self.admit_supply(
                         private,
-                        Rvalue::Field(Operand::Local(admitted), 0),
-                        node,
-                    )?;
-                    self.assign(
-                        argument,
-                        Rvalue::Field(Operand::Local(admitted), 1),
+                        local(supply.spot),
+                        supply.spot,
                         node,
                     )?;
                 }
             }
             locals
         })
+    }
+
+    /// Admit one supplied argument against a value callee's private
+    /// local: both go through `Rvalue::Admit` and come back as fields.
+    #[inline(never)]
+    fn admit_supply(
+        &mut self,
+        private: usize,
+        argument: usize,
+        spot: usize,
+        node: usize,
+    ) -> super::Lowered<()> {
+        let tuple_ty = ir::Type::Tuple(alloc::vec![
+            self.lowering.copied_type(&self.locals[private].ty)?,
+            self.lowering.copied_type(&self.locals[argument].ty)?
+        ]);
+        let admitted = self.local(tuple_ty, None)?;
+        self.assign(
+            admitted,
+            Rvalue::Admit {
+                values: [Operand::Local(private), Operand::Local(argument)],
+                spot,
+            },
+            node,
+        )?;
+        self.assign(private, Rvalue::Field(Operand::Local(admitted), 0), node)?;
+        self.assign(argument, Rvalue::Field(Operand::Local(admitted), 1), node)
     }
 
     /// A call node: supplies in source order into the call's locals, then
@@ -412,19 +418,41 @@ impl Builder<'_, '_> {
         site: &Site<'_>,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
+        // This sits on the recursive path of every nested call, so it holds
+        // only the recursion; the work before and after the supplies is in
+        // `#[inline(never)]` helpers to keep its debug frame small.
+        let Site {
+            node,
+            callee,
+            slots,
+            supplies,
+            open,
+            ..
+        } = *site;
+        if slots.is_empty() {
+            self.count(node)?;
+            return self.lower_to(callee, dest);
+        }
+        let target = self.call_target(site)?;
+        // A spot gets a local here when this body fills it: every spot of
+        // a full call, only the supplied ones when the rest go to a thunk.
+        let locals =
+            self.lower_supplies(slots, supplies, open, &target, node)?;
+        self.call_finish(site, locals, target, dest)
+    }
+
+    /// The callee a call with spots hands its arguments to, before any
+    /// supply is lowered.
+    #[inline(never)]
+    fn call_target(&mut self, site: &Site<'_>) -> super::Lowered<Target> {
+        let Site {
+            node,
+            callee,
+            slots,
+            supplies,
+            ..
+        } = *site;
         Ok({
-            let Site {
-                node,
-                callee,
-                slots,
-                supplies,
-                open,
-                ..
-            } = *site;
-            if slots.is_empty() {
-                self.count(node)?;
-                return Ok(self.lower_to(callee, dest)?);
-            }
             let ty = &self.tables().nodes[node].ty;
             let bound_member = matches!(
                 &self.tables().nodes[callee].kind,
@@ -470,10 +498,29 @@ impl Builder<'_, '_> {
                 self.assign(private, Rvalue::Use(value), node)?;
                 target = Target::Value(Operand::Local(private), source);
             }
-            // A spot gets a local here when this body fills it: every spot of
-            // a full call, only the supplied ones when the rest go to a thunk.
-            let locals =
-                self.lower_supplies(slots, supplies, open, &target, node)?;
+            target
+        })
+    }
+
+    /// A call after its supplies: a complete value prefix, a full call
+    /// with its defaults, or a thunk over the open spots.
+    #[inline(never)]
+    fn call_finish(
+        &mut self,
+        site: &Site<'_>,
+        locals: Vec<Option<usize>>,
+        target: Target,
+        dest: Option<usize>,
+    ) -> super::Lowered<Operand> {
+        let Site {
+            node,
+            slots,
+            supplies,
+            open,
+            ..
+        } = *site;
+        let ty = &self.tables().nodes[node].ty;
+        Ok({
             let local = |spot: usize| locals[spot].expect("a filled spot");
             let receiver_spot = site.receiver_spot(&target);
             let argument = argument_spot(slots.len(), receiver_spot)
