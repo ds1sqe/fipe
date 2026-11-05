@@ -40,16 +40,6 @@ impl<'a> Builder<'_, 'a> {
                 self.count(node);
                 self.literal(node, form, *reader, dest)
             }
-            // A member root names a definition by its slot.
-            ir::Kind::Local { slot, meanings }
-            | ir::Kind::Capture { slot, meanings }
-                if !self.slots.contains_key(slot)
-                    && !self.captured.contains(slot)
-                    && tables.slots[*slot].definition.is_some() =>
-            {
-                let index = tables.slots[*slot].definition.expect("checked");
-                self.definition(index, meanings, ty, node, dest)
-            }
             // A generic local lambda is re-created at each use with the
             // use's witnesses after the frame's own.
             ir::Kind::Local { slot, meanings }
