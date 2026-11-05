@@ -93,6 +93,10 @@ struct Installed<'binding, H, R> {
     natives: Vec<usize>,
     /// Generic scalar transports the gate could only check at the actual call.
     deferred: Vec<Deferred>,
+    /// The admitted input and every accepted callable-carrying reply with
+    /// its owed result type: the live roots a profile replacement re-proves.
+    input: Option<Value>,
+    replies: Vec<(Value, crate::ir::Type)>,
 }
 #[cfg(test)]
 impl<'binding, H, R> Installed<'binding, H, R> {
@@ -112,6 +116,8 @@ impl<'binding, H, R> Installed<'binding, H, R> {
             hosts: Vec::new(),
             natives: Vec::new(),
             deferred: Vec::new(),
+            input: None,
+            replies: Vec::new(),
         }
     }
 }
@@ -239,7 +245,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             },
         };
         let (hosts, natives, deferred) =
-            self.prove(&prepared, roots, &meter)?;
+            self.prove(&self.profile, &prepared, roots, &meter)?;
         let ready = prepared.finish(&natives, meter)?;
         let (_program, bodies, code) = ready.install(&mut self.machine);
         let epoch = match &self.installed {
@@ -259,6 +265,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             hosts,
             natives,
             deferred,
+            input: input.clone(),
+            replies: Vec::new(),
         });
         crate::vm::admission::begin_installed_with_input(
             &mut self.machine,
@@ -271,6 +279,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// prepared entries and the roots, and bind every reached requirement.
     fn prove(
         &self,
+        profile: &Profile<'binding, H, R>,
         prepared: &crate::vm::admission::PreparedProgram,
         mut roots: super::graph::InputRoots<'_>,
         meter: &Rc<RunMeter>,
@@ -297,7 +306,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &self.machine,
             Rc::clone(meter),
         )?;
-        let bindings = self.prove_calls(prepared, &trace, Rc::clone(meter))?;
+        let bindings =
+            self.prove_calls(profile, prepared, &trace, Rc::clone(meter))?;
         let deferred = bindings
             .deferred
             .iter()
@@ -534,11 +544,6 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 .unwrap_or_default(),
             ..Locator::default()
         };
-        // `prove_calls` binds against `self.profile`; new reply code joins
-        // the run admitted against it. Profile replacement is task 11.
-        if !Rc::ptr_eq(&installed.profile, &self.profile) {
-            return Err(RunError::StaleContext { at });
-        }
         let (_, result, _) = crate::vm::admission::pending_shape(&self.machine)
             .ok_or(RunError::InvalidContract { at })?;
         // New reply code is gated now, over the current run's own join.
@@ -554,11 +559,15 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             RunError::InputMismatch { .. } => RunError::InvalidReply,
             other => other,
         })?;
-        let (hosts, natives, deferred) = self.prove(&prepared, roots, meter)?;
+        // New reply code runs after the owed call retires, so it binds to
+        // the run's current profile, not to the owed call's original one.
+        let (hosts, natives, deferred) =
+            self.prove(&installed.profile, &prepared, roots, meter)?;
         let mut plan = ReplyPlan {
             hosts: Vec::new(),
             deferred: Vec::new(),
             natives: None,
+            root: (value.clone(), result.clone()),
         };
         for (declaration, selector) in hosts {
             meter.work(
@@ -623,6 +632,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         {
             installed.hosts.extend(plan.hosts);
             installed.deferred.extend(plan.deferred);
+            installed.replies.push(plan.root);
             if let Some((selected, table)) = plan.natives {
                 installed.natives = selected;
                 crate::vm::admission::install_native_table(
@@ -701,6 +711,77 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         self.advance(limits)
     }
 
+    /// Replace the profile later runs, requests and reply code bind to.
+    ///
+    /// Without a paused run nothing remains to prove, and `profile` is
+    /// simply taken. A paused run is first re-proved, purely, against
+    /// `profile`: the graph its admission traced from the entries, its
+    /// input and every accepted callable-carrying reply, over the current
+    /// Machine. That graph contains everything the run can still reach.
+    /// On acceptance the run's bindings move to `profile` and its epoch
+    /// advances; an owed call, dispatched or not, keeps its CallId and its
+    /// original binding until it retires.
+    ///
+    /// # Errors
+    /// The graph refusals of `begin` (`MissingMember`,
+    /// `IncompatibleInterface`, `UnsupportedTransport`, `LimitExceeded`,
+    /// ...). A refusal leaves the Machine, the owed call, the profile, the
+    /// epoch and the run's bindings unchanged.
+    pub fn replace_profile(
+        &mut self,
+        profile: Rc<Profile<'binding, H, R>>,
+        limits: super::RunLimits,
+    ) -> Result<(), RunError> {
+        let paused = crate::vm::admission::waiting(&self.machine)
+            || crate::vm::admission::stop_ready(&self.machine);
+        let Some(installed) = self.installed.as_ref().filter(|_| paused) else {
+            self.profile = profile;
+            return Ok(());
+        };
+        let meter = Rc::new(RunMeter::new(limits));
+        let prepared = self.prepare_code(&installed.code, Rc::clone(&meter))?;
+        let mut roots = super::graph::InputRoots {
+            callables: Vec::new(),
+        };
+        if let Some(input) = &installed.input {
+            let found = crate::vm::admission::input_spot(
+                prepared.program(),
+                &meter,
+                |spot, tables| {
+                    super::graph::InputRoots::collect(
+                        input,
+                        spot,
+                        tables,
+                        prepared.prelude(),
+                        Rc::clone(&meter),
+                    )
+                },
+            )?;
+            roots.callables.extend(found.callables);
+        }
+        for (value, ty) in &installed.replies {
+            let found = super::graph::InputRoots::collect(
+                value,
+                ty,
+                &prepared.program().tables.borrow(),
+                prepared.prelude(),
+                Rc::clone(&meter),
+            )?;
+            roots.callables.extend(found.callables);
+        }
+        // Natives are intrinsic, not profile members: the installed table
+        // stays. Only Host bindings and their transports move.
+        let (hosts, _, deferred) =
+            self.prove(&profile, &prepared, roots, &meter)?;
+        let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
+        installed.hosts = hosts;
+        installed.deferred = deferred;
+        installed.profile = Rc::clone(&profile);
+        installed.epoch += 1;
+        self.profile = profile;
+        Ok(())
+    }
+
     /// Step to the next Host request or the end of the run.
     fn advance(
         &mut self,
@@ -721,6 +802,8 @@ struct ReplyPlan {
     hosts: Vec<(usize, usize)>,
     deferred: Vec<Deferred>,
     natives: Option<(Vec<usize>, Rc<crate::vm::Natives>)>,
+    /// The reply value and its owed result type, kept as a live root.
+    root: (Value, crate::ir::Type),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -741,9 +824,10 @@ struct Bindings<'trace> {
     // These borrow the actual proof owner; they are not a run permission.
     deferred: Vec<DeferredTransport<'trace>>,
 }
-impl<H, R> CheckedMachine<'_, H, R> {
+impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn prove_calls<'trace>(
         &self,
+        profile: &Profile<'binding, H, R>,
         prepared: &crate::vm::admission::PreparedProgram,
         trace: &'trace super::graph::Trace<'_>,
         meter: Rc<RunMeter>,
@@ -863,7 +947,7 @@ impl<H, R> CheckedMachine<'_, H, R> {
                 }
                 source_selector(&catalog.interface, source, &meter, at)?
             };
-            let target = self.profile.interface();
+            let target = profile.interface();
             let selector = crate::infer::interface::corresponding(
                 target,
                 &catalog.interface,
@@ -890,8 +974,7 @@ impl<H, R> CheckedMachine<'_, H, R> {
                     _ => invalid(),
                 }
             })?;
-            let entry = self
-                .profile
+            let entry = profile
                 .entry(selector, &meter)?
                 .ok_or(RunError::MissingMember { required, at })?;
             if entry.transport() == super::profile::Transport::Scalar {
@@ -1061,6 +1144,8 @@ mod dispatch_tests;
 mod reply_tests;
 #[cfg(test)]
 mod run_tests;
+#[cfg(test)]
+mod replace_tests;
 
 #[cfg(test)]
 mod authority_tests {
@@ -1175,7 +1260,7 @@ mod authority_tests {
             )
             .unwrap();
         let bindings = owner
-            .prove_calls(&prepared, &trace, Rc::clone(&setup))
+            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&setup))
             .unwrap();
         assert!(bindings.hosts.is_empty());
         assert_eq!(bindings.natives, [declaration]);
@@ -1284,7 +1369,7 @@ mod authority_tests {
             .unwrap();
         let proof = meter();
         let bindings = owner
-            .prove_calls(&prepared, &trace, Rc::clone(&proof))
+            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof))
             .unwrap();
         assert_eq!(bindings.hosts.len(), 1);
         assert!(bindings.natives.is_empty());
@@ -1350,7 +1435,7 @@ mod authority_tests {
                 && limits.members == used.members
                 && limits.work == used.work;
             let result = owner.prove_calls(
-                &prepared,
+                &owner.profile, &prepared,
                 &trace,
                 Rc::new(RunMeter::new(limits)),
             );
@@ -1366,7 +1451,7 @@ mod authority_tests {
             .calls_prepared(&prepared, &references, &owner.machine, meter())
             .unwrap();
         assert!(matches!(
-            owner.prove_calls(&prepared, &trace, meter()),
+            owner.prove_calls(&owner.profile, &prepared, &trace, meter()),
             Err(RunError::MissingMember { .. })
         ));
         drop(trace);
@@ -1375,7 +1460,7 @@ mod authority_tests {
             .calls_prepared(&prepared, &references, &owner.machine, meter())
             .unwrap();
         assert!(matches!(
-            owner.prove_calls(&prepared, &trace, meter()),
+            owner.prove_calls(&owner.profile, &prepared, &trace, meter()),
             Err(RunError::IncompatibleInterface { .. })
         ));
         drop(trace);
@@ -1399,7 +1484,7 @@ mod authority_tests {
         let trace = roots
             .calls_prepared(&prepared, &references, &owner.machine, meter())
             .unwrap();
-        assert!(matches!(owner.prove_calls(&prepared, &trace, meter()), Err(RunError::UnsupportedTransport {..})),
+        assert!(matches!(owner.prove_calls(&owner.profile, &prepared, &trace, meter()), Err(RunError::UnsupportedTransport {..})),
             "generic source compatibility does not erase the actual array transport");
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
@@ -1451,11 +1536,11 @@ mod authority_tests {
         let mapper = program.definitions[mapper].unwrap();
         assert!(trace.contexts.iter().any(|context| context.body == mapper));
         assert!(trace.contexts.iter().filter(|context| context.body == mapper).all(|context| context.entered_by.is_none()));
-        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        let bindings = owner.prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof)).unwrap();
         assert!(bindings.natives.contains(&default.1) && bindings.natives.contains(&map.1));
         assert_eq!(bindings.hosts.len(), 1);
         assert!(bindings.deferred.is_empty());
-        assert!(matches!(missing.prove_calls(&prepared, &trace, meter()), Err(RunError::MissingMember {..})),
+        assert!(matches!(missing.prove_calls(&missing.profile, &prepared, &trace, meter()), Err(RunError::MissingMember {..})),
             "empty execution does not erase the retained mapper's actual binding requirement");
         assert!(default.0.complete && map.0.complete, "known native default output makes the empty Map ready");
         assert!(owner.machine.program().is_none());
@@ -1499,7 +1584,7 @@ mod authority_tests {
         assert!(trace.contexts.iter().all(|context| !matches!(context.entered_by,
             Some(super::super::graph::EnteredBy::Call(index)) if index == call_index)));
         assert!(crate::vm::admission::native_default(program, declaration, Rc::clone(&proof)).unwrap());
-        let Bindings {natives, deferred, hosts} = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        let Bindings {natives, deferred, hosts} = owner.prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof)).unwrap();
         assert!(hosts.is_empty() && deferred.is_empty());
         assert!(natives.contains(&declaration), "the literal declaration is installed rather than only classified");
         drop(deferred);
@@ -1610,7 +1695,7 @@ mod authority_tests {
         }
         assert_eq!(selected.len(), 2, "all actual child occurrences retain their own native requirements");
         assert_ne!(selected[0], selected[1], "Vec and Deque require distinct installed native entries");
-        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        let bindings = owner.prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof)).unwrap();
         assert!(selected.iter().all(|selected| bindings.natives.contains(selected)));
         assert!(bindings.hosts.is_empty() && bindings.deferred.is_empty());
         let Bindings {natives, deferred, ..} = bindings;
@@ -1734,7 +1819,7 @@ mod authority_tests {
             program, &references, &proof).unwrap();
         assert!(known > 0 && !returned_ready && !preflight_ready,
             "retain known root layout while the actual Host-returned child sources remain pending");
-        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        let bindings = owner.prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof)).unwrap();
         assert!(bindings.hosts.iter().any(|(_, actual)| *actual == selector));
         assert!(bindings.deferred.is_empty());
         let Bindings {natives, deferred, ..} = bindings;
@@ -1858,7 +1943,7 @@ mod authority_tests {
                 }
             }
             assert_eq!(children, 1, "array extent does not multiply or erase evaluated child occurrences");
-            let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+            let bindings = owner.prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof)).unwrap();
             assert!(bindings.hosts.iter().any(|(_, actual)| *actual == selector));
             assert!(bindings.deferred.is_empty());
             let Bindings {natives, deferred, ..} = bindings;
@@ -1950,14 +2035,14 @@ mod authority_tests {
         assert!(trace.contexts.iter().any(|context| context.body == callback
             && context.entered_by == Some(super::super::graph::EnteredBy::Call(native))),
             "actual nonempty Map inputs enter their callback through the owning native call");
-        let bindings = owner.prove_calls(&prepared, &trace, Rc::clone(&proof)).unwrap();
+        let bindings = owner.prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof)).unwrap();
         assert_eq!(bindings.hosts.len(), 1);
         assert!(bindings.deferred.is_empty());
         assert!(trace.calls.iter().any(|call|
             matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
                 crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(_), ..})),
             "a callback used only as a Native argument still contributes its Host requirement");
-        assert!(matches!(missing.prove_calls(&prepared, &trace, meter()),
+        assert!(matches!(missing.prove_calls(&missing.profile, &prepared, &trace, meter()),
             Err(RunError::MissingMember {..})));
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
@@ -2048,7 +2133,7 @@ mod authority_tests {
                     if program.tables.borrow().declarations[index].label == "map")).unwrap();
             assert_eq!(trace.calls[native].complete, !future,
                 "a future Host collection stays pending until actual arrival");
-            assert!(!owner.prove_calls(&prepared, &trace, meter()).unwrap().hosts.is_empty());
+            assert!(!owner.prove_calls(&owner.profile, &prepared, &trace, meter()).unwrap().hosts.is_empty());
             assert!(owner.machine.program().is_none());
             assert_eq!(owner.machine.charged(), 0);
     }
@@ -2078,7 +2163,7 @@ mod authority_tests {
                 &report.executable().unwrap().0.catalog, Rc::clone(&setup)).unwrap();
             let roots = super::super::graph::InputRoots {callables: Vec::new()};
             let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
-            let result = owner.prove_calls(&prepared, &trace, Rc::clone(&setup));
+            let result = owner.prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&setup));
             if expected == usize::MAX {
                 assert!(matches!(result, Err(RunError::UnsupportedTransport {..})));
             } else {
@@ -2115,7 +2200,7 @@ mod authority_tests {
             &[prepared.program().main], meter()).unwrap();
         let roots = super::super::graph::InputRoots {callables: Vec::new()};
         let trace = roots.calls_prepared(&prepared, &references, &owner.machine, meter()).unwrap();
-        assert!(matches!(owner.prove_calls(&prepared, &trace, meter()), Err(RunError::MissingMember {..})),
+        assert!(matches!(owner.prove_calls(&owner.profile, &prepared, &trace, meter()), Err(RunError::MissingMember {..})),
             "retained code still needs its actual member binding before invocation");
     }
 
