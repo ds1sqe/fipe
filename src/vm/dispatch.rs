@@ -360,30 +360,58 @@ fn comparison_operands<'a>(
                         }
                     }
                 }
-                let Some((opened, _)) =
-                    open_for(other, receiver, false, tables, prelude, work)?
-                else {
-                    return if eq {
-                        Ok(false)
-                    } else {
-                        Err(Reason::Message("different structural sources have no intrinsic ordering".into()))
-                    };
-                };
-                replace(index,opened)?;
-            } else if !super::fits::source_receiver(
-                other, receiver, tables, prelude, work,
-            )? {
+            }
+            let Some(opened) = paired_operand(other, receiver, tables, prelude, work)? else {
                 return if eq {
                     Ok(false)
+                } else if matches!(other, Value::Packed(_)) {
+                    Err(Reason::Message("different structural sources have no intrinsic ordering".into()))
                 } else {
                     Err(Reason::Message(
                         "different sources have no intrinsic ordering".into(),
                     ))
                 };
+            };
+            if matches!(other, Value::Packed(_)) {
+                replace(index,opened)?;
             }
         }
     }
     Ok(true)
+}
+/// One non-retained paired operand against the selected receiver: a package
+/// opens to that receiver's source, anything else must fit it. `None` is the
+/// intrinsic mismatch, where `eq` answers false and `cmp` faults.
+fn paired_operand<'a>(
+    other: &'a Value,
+    receiver: &ir::Type,
+    tables: &ir::Tables,
+    prelude: &Prelude,
+    work: &Work,
+) -> Result<Option<&'a Value>, Reason> {
+    if matches!(other, Value::Packed(_)) {
+        return Ok(open_for(other, receiver, false, tables, prelude, work)?.map(|(opened, _)| opened));
+    }
+    Ok(super::fits::source_receiver(other, receiver, tables, prelude, work)?.then_some(other))
+}
+/// A paired operand whose receiver was constructed, not an actual value, so it
+/// is never a package: the same checks `unpack_borrowed` makes for that operand.
+pub(super) fn constructed_pair<'a>(
+    other: &'a Value,
+    receiver: &ir::Type,
+    tables: &ir::Tables,
+    work: &Work,
+) -> Result<Option<&'a Value>, Reason> {
+    let ordinary = work.independent();
+    let work = if tables.has_resources {
+        work
+    } else {
+        &ordinary
+    };
+    let prelude = Prelude::new(tables);
+    preflight(other, tables, work)?;
+    comparison_sources(2, &|_| other, 0, tables, &prelude, work)?;
+    paired_operand(other, receiver, tables, &prelude, work)
 }
 fn comparison_sources<'a>(
     count:usize,get:&impl Fn(usize)->&'a Value,

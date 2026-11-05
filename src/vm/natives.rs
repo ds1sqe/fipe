@@ -361,6 +361,15 @@ impl Natives {
     }
 }
 
+pub(super) fn cmp_member(
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+) -> Result<Option<usize>, Reason> {
+    work.proof(u64::try_from(tables.dispatch.len()).map_err(|_| work.overflow())?
+        .checked_mul(8).ok_or_else(|| work.overflow())?)?;
+    Ok(members(tables).cmp)
+}
+
 pub(super) fn default_member(
     tables: &ir::Tables,
     work: &super::resource::Work,

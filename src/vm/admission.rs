@@ -1827,6 +1827,19 @@ pub(crate) fn default_target(
     result: &Type,
     meter: Rc<RunMeter>,
 ) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
+    row_target(program, shapes, selected, 0, result, meter)
+}
+
+/// The target a selected written row runs with `arity` supplied arguments,
+/// as `supplied_target` invokes it.
+fn row_target(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    selected: &(usize, crate::compile::dispatch::Selected),
+    arity: usize,
+    result: &Type,
+    meter: Rc<RunMeter>,
+) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let target = (|| {
@@ -1838,7 +1851,7 @@ pub(crate) fn default_target(
             ir::Implementation::Definition {index, meanings} => {
                 let definition_index = *index;
                 let invocation = InvocationShape::row((*member, selection.row), row, &selection.bindings,
-                    0, Some(result), true, &tables, &work)?.ok_or_else(invalid)?;
+                    arity, Some(result), true, &tables, &work)?.ok_or_else(invalid)?;
                 let direct = program.definitions.get(*index).copied().flatten();
                 let Some(body) = direct.or_else(|| program.globals.get(*index).copied().flatten()) else {
                     return Ok(Some(DefaultTarget::Global {definition: definition_index, context: None, invocation}));
@@ -1858,6 +1871,7 @@ pub(crate) fn default_target(
                 Ok(Some(if direct.is_none() {
                     DefaultTarget::Global {definition: definition_index, context: Some((body, projected)), invocation}
                 } else if definition.arity == 0 {DefaultTarget::Definition {body, meanings: projected, invocation}}
+                else if arity != 0 && definition.arity != arity {return Ok(None);}
                 else {DefaultTarget::Function {body, meanings: projected, invocation}}))
             }
             ir::Implementation::Declared(declaration) => {
@@ -2294,25 +2308,113 @@ pub(crate) fn emitted_body_context(
     result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
 }
 
+/// The row a Dispatch call selects for one receiver, as the VM's `row` runs it.
+pub(crate) enum DispatchedRow {
+    /// The receiver-first adapter body, its member and row, and its witnesses.
+    Adapter(usize, usize, usize, Forest),
+    /// A field row reads this field of the receiver (`field_call`).
+    Field(usize),
+    /// A receiverless declared row selected by its witness meaning.
+    Declared(usize),
+}
+
 /// Select through the original dispatcher and retain the selected adapter's
 /// genuine row/site, never an invented MIR closure-creation position.
+/// `receiver_type` replaces the operand's projected type when the receiver was
+/// opened from a pack built at the call; it is the pack's actual source type.
 pub(crate) fn dispatched_adapter_context(
     program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],site:(usize,usize),caller_meanings:&[Type],invocation:&InvocationShape,
-    receiver:Option<&crate::value::Value>,prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
-)->Result<Option<(usize,usize,usize,Forest)>,crate::admission::RunError> {
+    receiver:Option<&crate::value::Value>,receiver_type:Option<&Type>,prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
+)->Result<Option<DispatchedRow>,crate::admission::RunError> {
     use crate::{admission::{RunError,Locator},value::Reason,mir::{Callee,Terminator,Witness}};let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));
     let result=(|| {
         let invalid=||Reason::Host("invalid dispatched receiver context".into());let caller=program.bodies.get(site.0).ok_or_else(invalid)?;let caller_shape=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;let block=caller.blocks.get(site.1).ok_or_else(invalid)?;
-        let Terminator::Call {callee:Callee::Dispatch {member,witness:Witness::Value(operand)},args,meanings,..}=&block.terminator else {return Ok(None);};work.proof(u64::try_from(args.len()).map_err(|_|work.overflow())?)?;let mut spots=args.iter().enumerate().filter_map(|(index,value)|(value==operand).then_some(index));let from=spots.next().ok_or_else(invalid)?;if spots.next().is_some() {return Err(invalid());}if from!=0 {return Ok(None);}
-        let tables=program.tables.borrow();let ty=if let crate::mir::Operand::Local(local)=operand {Some(project_context(&caller.locals.get(*local).ok_or_else(invalid)?.ty,caller,caller_shape,caller_meanings,&tables,&work)?)}else{None};
-        if receiver.is_none() {let Some(ty)=&ty else {return Ok(None);};let Type::Meaning {index,..}=&ty.0[0] else {return Ok(None);};let meaning=tables.meanings.get(*index).ok_or_else(invalid)?;if meaning.resource||meaning.constructors.is_empty()||!super::resource::concrete(&ty.0[0],&work)? {return Ok(None);}}
-        let Some(selected)=super::dispatch::select_for(&tables,prelude,*member,ty.as_ref().map(|ty|&ty.0[0]),receiver,&work)? else {return Ok(None);};let row=tables.dispatch.get(*member).and_then(|member|member.rows.get(selected.row)).ok_or_else(invalid)?;let mut adapter=None;for candidate in &program.receiver_adapters {work.proof(1)?;if candidate.member==*member&&candidate.row==selected.row {adapter=Some(candidate);break;}}let Some(adapter)=adapter else {return Ok(None);};let body=program.bodies.get(adapter.body).ok_or_else(invalid)?;let shape=shapes.get(adapter.body).and_then(Option::as_ref).ok_or_else(invalid)?;if body.captures!=0||shape.source_node!=body.node {return Err(invalid());}
+        let Terminator::Call {callee:Callee::Dispatch {member,witness},args,meanings,..}=&block.terminator else {return Ok(None);};work.proof(u64::try_from(args.len()).map_err(|_|work.overflow())?)?;
+        let tables=program.tables.borrow();
+        let operand=match witness {
+            Witness::Value(operand)=>operand,
+            Witness::Meaning(ty)=>{
+                // `Self.x`: the projected witness alone decides the row; only a
+                // receiverless declared row runs without an adapter or a body.
+                let ty=project_context(ty,caller,caller_shape,caller_meanings,&tables,&work)?;
+                if !super::resource::concrete(&ty.0[0],&work)? {return Ok(None);}
+                let Some(selected)=super::dispatch::select_for(&tables,prelude,*member,Some(&ty.0[0]),None,&work)? else {return Ok(None);};
+                let row=tables.dispatch.get(*member).and_then(|member|member.rows.get(selected.row)).ok_or_else(invalid)?;
+                return Ok(match row.target {ir::Implementation::Declared(declaration) if row.receiver_spot.is_none()=>Some(DispatchedRow::Declared(declaration)),_=>None});
+            }
+        };
+        let mut spots=args.iter().enumerate().filter_map(|(index,value)|(value==operand).then_some(index));let from=spots.next().ok_or_else(invalid)?;if spots.next().is_some() {return Err(invalid());}if from!=0 {return Ok(None);}
+        let ty=if let Some(ty)=receiver_type {Some(super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?)} else if let crate::mir::Operand::Local(local)=operand {Some(project_context(&caller.locals.get(*local).ok_or_else(invalid)?.ty,caller,caller_shape,caller_meanings,&tables,&work)?)}else{None};
+        if receiver.is_none() {
+            // Without an actual value the concrete type must decide the head:
+            // a constructed meaning, a primitive scalar or a structural tuple or array.
+            let Some(ty)=&ty else {return Ok(None);};
+            if !super::resource::concrete(&ty.0[0],&work)? {return Ok(None);}
+            let decided=match &ty.0[0] {
+                Type::Meaning {index,..}=>{let meaning=tables.meanings.get(*index).ok_or_else(invalid)?;!meaning.resource&&(!meaning.constructors.is_empty()||[prelude.integer,prelude.f32,prelude.f64,prelude.string].contains(&Some(*index)))}
+                Type::Tuple(_)|Type::Array {..}=>true,
+                _=>false,
+            };
+            if !decided {return Ok(None);}
+        }
+        let Some(selected)=super::dispatch::select_for(&tables,prelude,*member,ty.as_ref().map(|ty|&ty.0[0]),receiver,&work)? else {return Ok(None);};let row=tables.dispatch.get(*member).and_then(|member|member.rows.get(selected.row)).ok_or_else(invalid)?;
+        if let ir::Implementation::Field(index)=row.target {
+            // A packed field receiver opens first; that opening stays unmodeled.
+            return Ok((!matches!(receiver,Some(crate::value::Value::Packed(_)))).then_some(DispatchedRow::Field(index)));
+        }
+        let mut adapter=None;for candidate in &program.receiver_adapters {work.proof(1)?;if candidate.member==*member&&candidate.row==selected.row {adapter=Some(candidate);break;}}let Some(adapter)=adapter else {return Ok(None);};let body=program.bodies.get(adapter.body).ok_or_else(invalid)?;let shape=shapes.get(adapter.body).and_then(Option::as_ref).ok_or_else(invalid)?;if body.captures!=0||shape.source_node!=body.node {return Err(invalid());}
         let mut projected=super::calls::adapter_prefix(program,adapter,row,&selected.bindings,&work)?;
         if program.receiver_contexts.get(adapter.body).and_then(Option::as_ref).ok_or_else(invalid)?.protocol_result.is_some() {if meanings.len()!=1 {return Err(invalid());}let mut callable=project_context(meanings.last().ok_or_else(invalid)?,caller,caller_shape,caller_meanings,&tables,&work)?;work.pay(1)?;work.edges(1)?;projected.0.push(callable.0.pop().ok_or_else(invalid)?);}
         if projected.0.len()!=body.hidden.len() {return Err(invalid());}extend_parameters(&mut projected,shape,true,&work,|ty|project_context(ty,caller,caller_shape,caller_meanings,&tables,&work))?;
         if let Some(explicit)=invocation.instantiation.as_ref().filter(|explicit|shape.owner==Some(explicit.target)) {apply_instantiation(body,shape,&mut projected,explicit,&tables,&work)?;}
-        Ok(Some((*member,selected.row,adapter.body,projected)))
+        Ok(Some(DispatchedRow::Adapter(*member,selected.row,adapter.body,projected)))
     })();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
+}
+
+/// How a sort's comparison walk orders two keys of `key` type at its root.
+pub(crate) enum WalkedComparison {
+    /// No written row: the walk orders the keys structurally.
+    Structural,
+    /// A written row the graph does not model, such as a declared one.
+    Unmodeled,
+    /// The written row's function body, its witnesses, and the receiver's spot.
+    Definition(usize, Forest, usize),
+}
+
+/// Select the `cmp` row `Walk::cmp` enters for a receiver key, by its actual
+/// value when there is one, else by the key type, and its target as
+/// `member_invoke` calls it with the receiver and one other key.
+pub(crate) fn walked_comparison(
+    program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],key:&Type,
+    receiver:Option<&crate::value::Value>,prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
+)->Result<WalkedComparison,crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason};let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let selected=(|| {
+        let invalid=||Reason::Host("invalid walked comparison".into());let tables=program.tables.borrow();
+        let Some(member)=super::natives::cmp_member(&tables,&work)? else {return Ok(None);};
+        let Some(selected)=super::dispatch::select_for(&tables,prelude,member,Some(key),receiver,&work)? else {return Ok(None);};
+        let row=tables.dispatch.get(member).and_then(|member|member.rows.get(selected.row)).ok_or_else(invalid)?;
+        let spot=row.receiver_spot.unwrap_or(0);
+        // A prelude declaration is an intrinsic ordering the walk keeps
+        // structural; any other declared row is a host's written row.
+        let written=match row.target {
+            ir::Implementation::Definition {..}=>Some(true),
+            ir::Implementation::Declared(declaration)=>(Some(tables.declarations.get(declaration).ok_or_else(invalid)?.namespace)!=tables.prelude_namespace).then_some(false),
+            _=>None,
+        };
+        Ok(Some((member,selected,written,spot)))
+    })().map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at:Locator::default()},|bound|RunError::LimitExceeded {bound,at:Locator::default()}))?;
+    let Some((member,selection,written,spot))=selected else {return Ok(WalkedComparison::Structural);};
+    match written {
+        Some(true)=>(),
+        Some(false)=>return Ok(WalkedComparison::Unmodeled),
+        None=>return Ok(WalkedComparison::Structural),
+    }
+    let ordering=Type::Meaning {index:prelude.ordering.ok_or(RunError::InvalidReference {at:Locator::default()})?,arguments:alloc::vec::Vec::new()};
+    Ok(match row_target(program,shapes,&(member,selection),2,&ordering,meter)? {
+        Some(DefaultTarget::Function {body,meanings,..}) if spot<2=>WalkedComparison::Definition(body,meanings,spot),
+        _=>WalkedComparison::Unmodeled,
+    })
 }
 
 pub(crate) fn protocol_body_context(program:&crate::mir::Program,body:usize,meanings:&[Type],meter:Rc<RunMeter>)->Result<Forest,crate::admission::RunError> {
@@ -3213,6 +3315,15 @@ pub(crate) fn receiver_openings<'a>(program:&crate::mir::Program,body:usize,mean
         let result=super::dispatch::unpack_borrowed((values.len(),|index|values[index]),0,&row,&[],(context.comparison==crate::mir::ReceiverComparison::Eq,context.comparison==crate::mir::ReceiverComparison::Cmp),&tables,&work,|index,value|{work.edges(1)?;replacements.push((index,value));Ok(())});
         receiver.0.push(core::mem::replace(&mut row.receiver,Type::Unit));Ok::<_,Reason>(result?.then_some(replacements))
     })();result.map_err(|_|meter.exhausted().map_or_else(invalid,Into::into))
+}
+
+/// Open the paired operand of a comparison row whose receiver was constructed
+/// at the call, as `unpack_borrowed` does; `None` means the row is not entered.
+pub(crate) fn constructed_pair<'a>(program:&crate::mir::Program,body:usize,meanings:&[Type],other:&'a crate::value::Value,meter:Rc<RunMeter>)->Result<Option<&'a crate::value::Value>,crate::admission::RunError> {
+    use crate::admission::{RunError,Locator};let invalid=||RunError::InvalidInputReference {at:Locator {body:Some(body),..Locator::default()}};
+    let context=program.receiver_contexts.get(body).and_then(Option::as_ref).ok_or_else(invalid)?;let ty=meanings.get(context.receiver_meaning).ok_or_else(invalid)?;let tables=program.tables.borrow();let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let result=(|| {work.nodes(1)?;let receiver=Forest(alloc::vec![super::resource::substitute_bindings(ty,&[],&tables,&work)?]);super::dispatch::constructed_pair(other,&receiver.0[0],&tables,&work)})();
+    result.map_err(|_|meter.exhausted().map_or_else(invalid,Into::into))
 }
 
 /// Borrow a value only from this unchanged physical program's current state.

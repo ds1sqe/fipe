@@ -540,6 +540,7 @@ impl<'a> InputRoots<'a> {
                         crate::mir::Callee::Value(_)
                             | crate::mir::Callee::Dispatch { .. }
                     ) {
+                        let mut fields = Vec::new();
                         let (sources, ready) =
                             if let crate::mir::Callee::Value(operand) = callee {
                                 trace.sources(
@@ -555,14 +556,17 @@ impl<'a> InputRoots<'a> {
                                     &meter,
                                 )?
                             } else {
-                                trace.dispatch_sources(
-                                    cursor,
-                                    block,
-                                    &shape,
-                                    program,
-                                    &references,
-                                    &meter,
-                                )?
+                                let (sources, selected, ready) = trace
+                                    .dispatch_sources(
+                                        cursor,
+                                        block,
+                                        &shape,
+                                        program,
+                                        &references,
+                                        &meter,
+                                    )?;
+                                fields = selected;
+                                (sources, ready)
                             };
                         complete &= ready;
                         let supplied = call_sources(
@@ -588,6 +592,21 @@ impl<'a> InputRoots<'a> {
                         targets = entered;
                         completed = results;
                         complete &= ready;
+                        if !fields.is_empty() {
+                            let (entered, results, ready) = trace
+                                .field_results(
+                                    program,
+                                    &references,
+                                    cursor,
+                                    &shape,
+                                    &supplied,
+                                    fields,
+                                    &meter,
+                                )?;
+                            targets.extend(entered);
+                            completed.extend(results);
+                            complete &= ready;
+                        }
                     }
                     if matches!(callee, crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}) {
                         let (root, ready, entered) = trace.default_root(program, &references, call, &meter)?;
@@ -2832,7 +2851,7 @@ impl<'a> Trace<'a> {
         row: usize,
         body: usize,
         meanings: Forest,
-        receiver: Option<ValueSource<'a>>,
+        receiver: Option<Vec<ValueSource<'a>>>,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<ValueSource<'a>, RunError> {
@@ -2872,8 +2891,7 @@ impl<'a> Trace<'a> {
         if let Some(receiver) = receiver {
             meter.nodes(2)?;
             meter.edges(2)?;
-            arguments
-                .push(Some(ArgumentSource::Sources(alloc::vec![receiver])));
+            arguments.push(Some(ArgumentSource::Sources(receiver)));
         }
         let mut view = CallableView {
             source,
@@ -2894,6 +2912,8 @@ impl<'a> Trace<'a> {
         }
         Ok(ValueSource::View(self.insert_view(view, meter)?))
     }
+    /// Callee views for each row the receiver's actual sources select, the
+    /// receiver field sources of selected field rows, and completeness.
     fn dispatch_sources(
         &mut self,
         context: usize,
@@ -2902,7 +2922,11 @@ impl<'a> Trace<'a> {
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         meter: &Rc<RunMeter>,
-    ) -> Result<(Vec<ValueSource<'a>>, bool), RunError> {
+    ) -> Result<(Vec<ValueSource<'a>>, Vec<ValueSource<'a>>, bool), RunError> {
+        use crate::{
+            mir::{Operand, Rvalue, Statement},
+            vm::admission::DispatchedRow,
+        };
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
         };
@@ -2915,15 +2939,59 @@ impl<'a> Trace<'a> {
             .and_then(|body| body.blocks.get(block))
             .ok_or_else(invalid)?;
         let crate::mir::Terminator::Call {
-            callee:
-                crate::mir::Callee::Dispatch {
-                    witness: crate::mir::Witness::Value(operand),
-                    ..
-                },
+            callee: crate::mir::Callee::Dispatch { witness, .. },
+            args,
             ..
         } = &current.terminator
         else {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), Vec::new(), false));
+        };
+        let crate::mir::Witness::Value(operand) = witness else {
+            // `Self.x` selects by its witness meaning alone. A receiverless
+            // declared row runs as that native call, which retains each
+            // argument's callable parts; any other row stays unmodeled.
+            let Some(DispatchedRow::Declared(declaration)) =
+                crate::vm::admission::dispatched_adapter_context(
+                    program,
+                    self.shapes,
+                    (body, block),
+                    &meanings.0,
+                    shape,
+                    None,
+                    None,
+                    &self.prelude,
+                    Rc::clone(meter),
+                )?
+            else {
+                return Ok((Vec::new(), Vec::new(), false));
+            };
+            if args.len() != shape.parameters().len() {
+                return Err(invalid());
+            }
+            let mut complete = crate::vm::admission::native_callback(
+                program,
+                declaration,
+                Rc::clone(meter),
+            )?
+            .is_none();
+            let before = current.statements.len();
+            for (operand, expected) in args.iter().zip(shape.parameters()) {
+                meter.work(1)?;
+                complete &= self.retain_callable_parts(
+                    program,
+                    references,
+                    crate::vm::admission::copy_type(expected, Rc::clone(meter))?,
+                    CallableParts::Argument(OperandUse { default: None,
+                        context,
+                        block,
+                        before,
+                        operand: *operand,
+                        fields: Vec::new(),
+                    }),
+                    meter,
+                )?;
+            }
+            return Ok((Vec::new(), Vec::new(), complete));
         };
         let (sources, ready) = self.sources(
             program,
@@ -2937,62 +3005,203 @@ impl<'a> Trace<'a> {
             },
             meter,
         )?;
-        let mut complete = ready && !sources.is_empty();
-        let mut missing = sources.is_empty();
+        let prelude = Rc::clone(&self.prelude);
+        let primitive = |ty: Option<&ir::Type>| {
+            ty.is_some_and(|ty| primitive_type(ty, &prelude))
+        };
+        let mut complete = ready;
+        let mut missing = false;
+        // Each actual receiver, or `None` for a primitive scalar without a
+        // value source, with the source type of a pack opened at the call.
+        let mut pending: Vec<(Option<ValueSource<'a>>, Option<Rc<Forest>>)> =
+            Vec::new();
         meter.nodes(1)?;
-        let mut result = Vec::new();
+        meter.edges(sources.len())?;
+        if sources.is_empty() {
+            if primitive(shape.parameters().first()) {
+                pending.push((None, None));
+            } else {
+                missing = true;
+            }
+        }
         for source in sources {
+            pending.push((Some(source), None));
+        }
+        let mut result = Vec::new();
+        let mut fields = Vec::new();
+        while let Some((source, opened)) = pending.pop() {
             meter.work(1)?;
             let value = match source {
-                ValueSource::Value(value) => Some(value),
-                ValueSource::Aggregate {
-                    kind: AggregateKind::Record,
+                Some(ValueSource::Value(value)) => Some(value),
+                None
+                | Some(ValueSource::Aggregate {
+                    kind:
+                        AggregateKind::Record
+                        | AggregateKind::Tuple
+                        | AggregateKind::Array
+                        | AggregateKind::Repeat,
                     ..
-                } => None,
-                _ => {
+                }) => None,
+                Some(ValueSource::Aggregate {
+                    kind: AggregateKind::Pack,
+                    context: creator,
+                    block,
+                    statement,
+                }) => {
+                    // The VM selects by the packed payload; open the pack
+                    // built here to its operand sources and source type.
+                    let parent =
+                        self.contexts.get(creator).ok_or_else(invalid)?;
+                    let parent_body = parent.body;
+                    let parent_meanings = Rc::clone(&parent.meanings);
+                    let Some(Statement::Assign(
+                        _,
+                        Rvalue::Pack { value: packed, .. },
+                    )) = program
+                        .bodies
+                        .get(parent_body)
+                        .and_then(|body| body.blocks.get(block))
+                        .and_then(|block| block.statements.get(statement))
+                    else {
+                        return Err(invalid());
+                    };
+                    let ty = match packed {
+                        Operand::Local(local) => {
+                            meter.nodes(1)?;
+                            Some(Rc::new(crate::vm::admission::local_context(
+                                program,
+                                self.shapes,
+                                parent_body,
+                                *local,
+                                &parent_meanings.0,
+                                Rc::clone(meter),
+                            )?))
+                        }
+                        _ => None,
+                    };
+                    let (inner, ready) = self.sources(
+                        program,
+                        references,
+                        OperandUse { default: None,
+                            context: creator,
+                            block,
+                            before: statement,
+                            operand: *packed,
+                            fields: Vec::new(),
+                        },
+                        meter,
+                    )?;
+                    complete &= ready;
+                    meter.edges(inner.len())?;
+                    if inner.is_empty() {
+                        if primitive(ty.as_ref().map(|ty| &ty.0[0])) {
+                            pending.push((None, ty.clone()));
+                        } else {
+                            missing = true;
+                            complete = false;
+                        }
+                    }
+                    for inner in inner {
+                        pending.push((Some(inner), ty.clone()));
+                    }
+                    continue;
+                }
+                Some(_) => {
                     missing = true;
                     complete = false;
                     continue;
                 }
             };
-            let Some((member, row, target, types)) =
-                crate::vm::admission::dispatched_adapter_context(
-                    program,
-                    self.shapes,
-                    (body, block),
-                    &meanings.0,
-                    shape,
-                    value,
-                    &self.prelude,
-                    Rc::clone(meter),
-                )?
-            else {
-                complete = false;
-                continue;
-            };
-            if let ValueSource::Aggregate {
-                kind: AggregateKind::Record,
-                context,
-                block,
-                statement,
-            } = source
-            {
-                let parent = self.contexts.get(context).ok_or_else(invalid)?;
-                if !crate::vm::admission::constructed_receiver(
-                    program,
-                    self.shapes,
-                    (parent.body, block, statement),
-                    &parent.meanings.0,
-                    target,
-                    &types.0,
-                    Rc::clone(meter),
-                )? {
+            let selected = crate::vm::admission::dispatched_adapter_context(
+                program,
+                self.shapes,
+                (body, block),
+                &meanings.0,
+                shape,
+                value,
+                opened.as_ref().map(|ty| &ty.0[0]),
+                &self.prelude,
+                Rc::clone(meter),
+            )?;
+            let (member, row, target, types) = match selected {
+                Some(DispatchedRow::Adapter(member, row, target, types)) => {
+                    (member, row, target, types)
+                }
+                Some(DispatchedRow::Field(index)) => {
+                    // `field_call` reads the field of the actual receiver.
+                    let Some(source) = source else {
+                        complete = false;
+                        continue;
+                    };
+                    meter.nodes(1)?;
+                    meter.edges(1)?;
+                    let projected = self.source_work(
+                        program,
+                        references,
+                        SourceWork::Emit {
+                            source,
+                            fields: alloc::vec![index],
+                            goal: 0,
+                        },
+                        meter,
+                    )?;
+                    complete &= projected.complete
+                        && (!projected.values.is_empty()
+                            || (shape.parameters().len() == 1
+                                && primitive(Some(shape.result()))));
+                    meter.edges(projected.values.len())?;
+                    fields.extend(projected.values);
+                    continue;
+                }
+                Some(DispatchedRow::Declared(_)) => return Err(invalid()),
+                None => {
                     complete = false;
                     continue;
                 }
-                complete &=
-                    self.preflight_source(source, program, references, meter)?;
+            };
+            match source {
+                Some(ValueSource::Aggregate {
+                    kind: AggregateKind::Record,
+                    context,
+                    block,
+                    statement,
+                }) => {
+                    let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                    if !crate::vm::admission::constructed_receiver(
+                        program,
+                        self.shapes,
+                        (parent.body, block, statement),
+                        &parent.meanings.0,
+                        target,
+                        &types.0,
+                        Rc::clone(meter),
+                    )? {
+                        complete = false;
+                        continue;
+                    }
+                    complete &= self.preflight_source(
+                        source.expect("constructed receiver"),
+                        program,
+                        references,
+                        meter,
+                    )?;
+                }
+                Some(
+                    source @ ValueSource::Aggregate {
+                        kind:
+                            AggregateKind::Tuple
+                            | AggregateKind::Array
+                            | AggregateKind::Repeat,
+                        ..
+                    },
+                ) => {
+                    complete &=
+                        self.preflight_source(source, program, references, meter)?;
+                }
+                _ => (),
             }
+            // A primitive receiver, possibly opened from a pack, has no
+            // value source; it replaces the unopened supplied operand.
             let source = self.dispatch_view(
                 context,
                 block,
@@ -3000,7 +3209,7 @@ impl<'a> Trace<'a> {
                 row,
                 target,
                 types,
-                Some(source),
+                Some(source.into_iter().collect()),
                 program,
                 meter,
             )?;
@@ -3009,13 +3218,14 @@ impl<'a> Trace<'a> {
         }
         if missing {
             complete = false;
-            if let Some((member, row, target, types)) =
+            if let Some(DispatchedRow::Adapter(member, row, target, types)) =
                 crate::vm::admission::dispatched_adapter_context(
                     program,
                     self.shapes,
                     (body, block),
                     &meanings.0,
                     shape,
+                    None,
                     None,
                     &self.prelude,
                     Rc::clone(meter),
@@ -3029,7 +3239,7 @@ impl<'a> Trace<'a> {
                 result.push(source);
             }
         }
-        Ok((result, complete))
+        Ok((result, fields, complete))
     }
     fn prepare_view(
         &mut self,
@@ -3448,6 +3658,9 @@ impl<'a> Trace<'a> {
             .copied(meter)?;
         Ok(Some(true))
     }
+    /// Open a resolved receiver as the VM's `admit_receiver_only` does. For a
+    /// full comparison pair, keep only the paired operand sources that enter
+    /// this row, each opened against its receiver; `Some(false)` when none do.
     fn open_resolved_receiver(
         &mut self,
         view: &mut CallableView<'a>,
@@ -3467,94 +3680,192 @@ impl<'a> Trace<'a> {
         if count > program.bodies[body].arity {
             return Err(invalid());
         }
-        let paired =
-            context.comparison != crate::mir::ReceiverComparison::Other;
+        if count == 0 {
+            return Ok(Some(true));
+        }
+        // A primitive scalar receiver is never a package, and its paired
+        // operand shares that type: there is nothing to open.
+        if crate::vm::admission::primitive_local(
+            program,
+            self.shapes,
+            body,
+            1,
+            &view.meanings.0,
+            &self.prelude,
+            Rc::clone(meter),
+        )? {
+            return Ok(Some(true));
+        }
+        let paired = context.comparison
+            != crate::mir::ReceiverComparison::Other
+            && count > 1;
+        if paired && count != 2 {
+            return Ok(None);
+        }
         meter.nodes(1)?;
         meter.edges(count)?;
-        let mut values = Vec::new();
-        let mut constructed = false;
-        for index in 0..count {
-            meter.work(1)?;
-            if !paired && index != 0 {
-                continue;
-            }
-            let Some(ArgumentSource::Sources(sources)) =
-                view.arguments.get(index).and_then(Option::as_ref)
-            else {
-                return Ok(None);
-            };
-            meter.work(
-                u64::try_from(sources.len())
-                    .map_err(|_| meter.refuse(RunBound::Work))?,
-            )?;
-            if !paired
-                && !sources.is_empty()
+        let Some(ArgumentSource::Sources(sources)) =
+            view.arguments.first().and_then(Option::as_ref)
+        else {
+            return Ok(None);
+        };
+        meter.work(
+            u64::try_from(sources.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        // The receiver is either constructed here, which is never a package,
+        // or exactly one actual value.
+        let receiver = match sources.as_slice() {
+            [ValueSource::Value(value)] => Some(*value),
+            _ if !sources.is_empty()
                 && sources.iter().all(|source| {
-                    matches!(
-                        source,
-                        ValueSource::Aggregate {
-                            kind: AggregateKind::Record,
-                            ..
-                        }
-                    )
-                })
+                    matches!(source, ValueSource::Aggregate { kind, .. }
+                        if *kind != AggregateKind::Pack)
+                }) =>
             {
                 for source in sources {
-                    let ValueSource::Aggregate {
-                        kind: AggregateKind::Record,
-                        context,
-                        block,
-                        statement,
-                    } = source
-                    else {
-                        unreachable!()
-                    };
                     meter.work(1)?;
-                    let parent =
-                        self.contexts.get(*context).ok_or_else(invalid)?;
-                    if !crate::vm::admission::constructed_receiver(
-                        program,
-                        self.shapes,
-                        (parent.body, *block, *statement),
-                        &parent.meanings.0,
-                        body,
-                        &view.meanings.0,
-                        Rc::clone(meter),
-                    )? {
+                    if !self.constructed_fits(source, body, view, program, meter)? {
                         return Ok(None);
                     }
                 }
-                constructed = true;
-                continue;
+                None
             }
-            let [ValueSource::Value(value)] = sources.as_slice() else {
-                return Ok(None);
+            _ => return Ok(None),
+        };
+        if !paired {
+            let Some(receiver) = receiver else {
+                return Ok(Some(true));
             };
-            values.push(*value);
-        }
-        if constructed {
+            let Some(opened) = crate::vm::admission::receiver_openings(
+                program,
+                body,
+                &view.meanings.0,
+                &[receiver],
+                Rc::clone(meter),
+            )?
+            else {
+                return Ok(Some(false));
+            };
+            for (index, value) in opened {
+                let target = view.arguments.get_mut(index).ok_or_else(invalid)?;
+                meter.nodes(1)?;
+                meter.edges(1)?;
+                *target = Some(ArgumentSource::Sources(alloc::vec![
+                    ValueSource::Value(value)
+                ]));
+            }
             return Ok(Some(true));
         }
-        let Some(opened) = crate::vm::admission::receiver_openings(
-            program,
-            body,
-            &view.meanings.0,
-            &values,
-            Rc::clone(meter),
-        )?
+        let Some(ArgumentSource::Sources(others)) =
+            view.arguments.get(1).and_then(Option::as_ref)
         else {
-            return Ok(Some(false));
+            return Ok(None);
         };
-        for (index, value) in opened {
-            let target = view.arguments.get_mut(index).ok_or_else(invalid)?;
+        meter.work(
+            u64::try_from(others.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        meter.nodes(1)?;
+        meter.edges(others.len())?;
+        let mut opened_receiver = None;
+        let mut kept = Vec::new();
+        for other in others.clone() {
+            meter.work(1)?;
+            match (receiver, other) {
+                (_, ValueSource::Aggregate { kind, .. })
+                    if kind != AggregateKind::Pack =>
+                {
+                    // A constructed operand of another meaning compares false
+                    // (eq) or faults (cmp); neither enters this row.
+                    if self.constructed_fits(&other, body, view, program, meter)? {
+                        kept.push(other);
+                    }
+                }
+                (Some(value), ValueSource::Value(other)) => {
+                    if let Some(opened) = crate::vm::admission::receiver_openings(
+                        program,
+                        body,
+                        &view.meanings.0,
+                        &[value, other],
+                        Rc::clone(meter),
+                    )? {
+                        let mut pair = (value, other);
+                        for (index, opened) in opened {
+                            meter.work(1)?;
+                            match index {
+                                0 => pair.0 = opened,
+                                1 => pair.1 = opened,
+                                _ => return Err(invalid()),
+                            }
+                        }
+                        opened_receiver = Some(pair.0);
+                        kept.push(ValueSource::Value(pair.1));
+                    }
+                }
+                (None, ValueSource::Value(other)) => {
+                    if let Some(opened) = crate::vm::admission::constructed_pair(
+                        program,
+                        body,
+                        &view.meanings.0,
+                        other,
+                        Rc::clone(meter),
+                    )? {
+                        kept.push(ValueSource::Value(opened));
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
+        if kept.is_empty() {
+            return Ok(Some(false));
+        }
+        if let Some(opened) = opened_receiver {
             meter.nodes(1)?;
             meter.edges(1)?;
-            *target =
-                Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(
-                    value
-                )]));
+            view.arguments[0] = Some(ArgumentSource::Sources(alloc::vec![
+                ValueSource::Value(opened)
+            ]));
         }
+        meter.nodes(1)?;
+        meter.edges(kept.len())?;
+        view.arguments[1] = Some(ArgumentSource::Sources(kept));
         Ok(Some(true))
+    }
+    /// Whether a receiver or paired operand constructed at the call has the
+    /// selected row's receiver type; a tuple or array is typed by its place.
+    fn constructed_fits(
+        &self,
+        source: &ValueSource<'a>,
+        body: usize,
+        view: &CallableView<'a>,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let ValueSource::Aggregate {
+            kind,
+            context,
+            block,
+            statement,
+        } = *source
+        else {
+            return Ok(false);
+        };
+        if kind != AggregateKind::Record {
+            return Ok(kind != AggregateKind::Pack);
+        }
+        let parent = self.contexts.get(context).ok_or(RunError::InvalidReference {
+            at: Locator::default(),
+        })?;
+        crate::vm::admission::constructed_receiver(
+            program,
+            self.shapes,
+            (parent.body, block, statement),
+            &parent.meanings.0,
+            body,
+            &view.meanings.0,
+            Rc::clone(meter),
+        )
     }
     fn guard_arguments(
         &mut self,
@@ -3712,6 +4023,48 @@ impl<'a> Trace<'a> {
         Ok(self.contexts.len() - 1)
     }
 
+    /// A selected field row's value: the field itself for a receiver-only
+    /// call, otherwise the field applied to the arguments after the receiver.
+    fn field_results(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        shape: &Rc<crate::vm::admission::InvocationShape>,
+        supplied: &[Option<ArgumentSource<'a>>],
+        fields: Vec<ValueSource<'a>>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<usize>, Vec<CallResult>, bool), RunError> {
+        if shape.parameters().len() > 1 {
+            meter.nodes(1)?;
+            let rest = Rc::new(crate::vm::admission::remaining_invocation(
+                shape,
+                1,
+                &program.tables.borrow(),
+                Rc::clone(meter),
+            )?);
+            return self.apply_sources(
+                program,
+                references,
+                context,
+                &rest,
+                supplied.get(1..).unwrap_or(&[]),
+                fields,
+                meter,
+            );
+        }
+        let mut results = Vec::new();
+        for source in fields {
+            meter.work(1)?;
+            if let Some(view) =
+                self.view_state(source, program, self.shapes, meter)?
+            {
+                meter.edges(1)?;
+                results.push(CallResult::View(self.insert_view(view, meter)?));
+            }
+        }
+        Ok((Vec::new(), results, true))
+    }
     fn apply_sources(
         &mut self,
         program: &'a crate::mir::Program,
@@ -3838,10 +4191,19 @@ impl<'a> Trace<'a> {
             }
             if partial {
                 view.supplied = supplied;
+                // The retained raw body sees the receiver as the full call
+                // opens it, never a package in place of its payload.
+                let mut opened = view.copied(meter)?;
+                if old == 0
+                    && self.open_resolved_receiver(&mut opened, 1, program, meter)?
+                        != Some(true)
+                {
+                    opened = view.copied(meter)?;
+                }
                 meter.nodes(1)?;
                 meter.edges(view.arguments.len())?;
                 let mut retained = Vec::new();
-                for source in &view.arguments {
+                for source in &opened.arguments {
                     retained.push(
                         source
                             .as_ref()
@@ -4582,6 +4944,7 @@ impl<'a> Trace<'a> {
             meter.edges(1)?;
             completed.push(CallResult::MappedOutput(output));
         }
+        let mut keys = Vec::new();
         for (output, input) in inputs {
             meter.nodes(1)?;
             meter.edges(functions.len())?;
@@ -4614,6 +4977,9 @@ impl<'a> Trace<'a> {
                         .map_err(|_| meter.refuse(RunBound::Work))?,
                 )?;
                 completed.extend(callback_results);
+            } else if callback == NativeCallback::Sort {
+                meter.edges(callback_results.len())?;
+                keys.extend(callback_results);
             }
             // Filter's selection provenance remains distinct from callback returns.
             ready &= complete && functions_ready && !functions.is_empty();
@@ -4624,7 +4990,98 @@ impl<'a> Trace<'a> {
             )?;
             targets.extend(entered);
         }
+        if callback == NativeCallback::Sort
+            && !primitive_type(invocation.result(), &self.prelude)
+        {
+            let (entered, complete) = self.sort_comparisons(
+                program, references, &invocation, keys, meter,
+            )?;
+            ready &= complete;
+            meter.edges(entered.len())?;
+            targets.extend(entered);
+        }
         Ok((targets, completed, ready))
+    }
+
+    /// `Walk::cmp` orders each pair of actual keys through the written `cmp`
+    /// row of the receiver key, as `member_invoke` calls it: enter that row's
+    /// body with the receiver key at its spot and every key as the other.
+    /// A key type without a written root row is ordered structurally.
+    fn sort_comparisons(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        invocation: &crate::vm::admission::InvocationShape,
+        keys: Vec<CallResult>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<usize>, bool), RunError> {
+        use crate::vm::admission::WalkedComparison;
+        let mut complete = true;
+        let mut sources = Vec::new();
+        for key in keys {
+            meter.work(1)?;
+            match key {
+                CallResult::Body(target) => {
+                    let (returned, ready) =
+                        self.return_sources(program, references, target, meter)?;
+                    complete &= ready && !returned.is_empty();
+                    meter.edges(returned.len())?;
+                    sources.extend(returned);
+                }
+                CallResult::View(view) => {
+                    meter.edges(1)?;
+                    sources.push(ValueSource::View(view));
+                }
+                _ => complete = false,
+            }
+        }
+        let mut targets = Vec::new();
+        for receiver in sources.clone() {
+            meter.work(1)?;
+            let value = match receiver {
+                ValueSource::Value(value) => Some(value),
+                _ => None,
+            };
+            let (body, meanings, spot) =
+                match crate::vm::admission::walked_comparison(
+                    program,
+                    self.shapes,
+                    invocation.result(),
+                    value,
+                    &self.prelude,
+                    Rc::clone(meter),
+                )? {
+                    WalkedComparison::Structural => continue,
+                    WalkedComparison::Unmodeled => {
+                        complete = false;
+                        continue;
+                    }
+                    WalkedComparison::Definition(body, meanings, spot) => {
+                        (body, meanings, spot)
+                    }
+                };
+            // The keys share the concrete key type and never arrive packed,
+            // so every key fits the receiver's row as its paired operand.
+            if sources.iter().any(|source| {
+                matches!(source, ValueSource::Value(Value::Packed(_)))
+            }) {
+                complete = false;
+                continue;
+            }
+            meter.nodes(1)?;
+            meter.edges(sources.len() + 1)?;
+            let mut arguments = alloc::vec![
+                Some(ArgumentSource::Sources(sources.clone())),
+                Some(ArgumentSource::Sources(sources.clone())),
+            ];
+            arguments[spot] =
+                Some(ArgumentSource::Sources(alloc::vec![receiver]));
+            let target =
+                self.insert(body, Rc::new(meanings), None, arguments, meter)?;
+            meter.edges(1)?;
+            targets.push(target);
+        }
+        Ok((targets, complete))
     }
 
     fn retain_returned_functions(
@@ -6265,21 +6722,27 @@ impl<'a> Trace<'a> {
                         meter.nodes(2)?;
                         meter.edges(1)?;
                         let child = results.len();
+                        // Any primitive scalar place, not only a parameter,
+                        // holds no callable part to preflight.
                         let empty = if query.fields.is_empty() {
                             if let Operand::Local(local) = query.operand {
                                 let context = self
                                     .contexts
                                     .get(query.context)
                                     .ok_or_else(invalid)?;
-                                crate::vm::admission::primitive_local(
-                                    program,
-                                    self.shapes,
-                                    context.body,
-                                    local,
-                                    &context.meanings.0,
+                                meter.nodes(1)?;
+                                primitive_type(
+                                    &crate::vm::admission::local_context(
+                                        program,
+                                        self.shapes,
+                                        context.body,
+                                        local,
+                                        &context.meanings.0,
+                                        Rc::clone(meter),
+                                    )?
+                                    .0[0],
                                     &self.prelude,
-                                    Rc::clone(meter),
-                                )?
+                                )
                             } else {
                                 false
                             }
@@ -8399,6 +8862,60 @@ mod tests {
                 for body in [left, right] {
                     assert!(trace.contexts.iter().any(|context| context.body == body && context.entered_by.is_some()));
                 }
+            },
+        );
+    }
+
+    #[test]
+    fn sort_written_key_comparison_enters_the_actual_cmp_row() {
+        callback_native_trace(
+            "pub echo: Integer -> Integer\npub other: Integer -> Integer\npub weigh: Integer -> Integer",
+            "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\ntype K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if (host.weigh self.n) < other.n { Less } else { Greater } }\nkey: (() -> Integer) -> K = callback => K (callback ())\noriginal: Vec<() -> Integer> = [left, right]\nsorted: Vec<() -> Integer> = original | sort --by key\nsorted | { [a, b] => (a (), b ()), _ => (0, 0) }",
+            &[("echo", 7, 7), ("other", 9, 9), ("weigh", 9, 1), ("other", 9, 9), ("echo", 7, 7)],
+            |value| matches!(value, Value::Tuple(values) if values.as_slice() == [Value::Int(9), Value::Int(7)]),
+            |trace, program, _, _| {
+                let native = traced_native(trace, program, "sort");
+                let key = traced_body(program, "key");
+                let call = &trace.calls[native];
+                assert!(call.complete);
+                let tables = program.tables.borrow();
+                let member = tables.dispatch.iter().position(|member| member.label == "cmp").unwrap();
+                let row = tables.dispatch[member].rows.iter().position(|row|
+                    matches!(row.receiver, ir::Type::Meaning {index, ..} if tables.meanings[index].label == "K")).unwrap();
+                let ir::Implementation::Definition {index, ..} = tables.dispatch[member].rows[row].target else {
+                    panic!("the key's written comparison row");
+                };
+                let written = program.definitions[index].unwrap();
+                let entered = call.targets.iter().copied().filter(|target| trace.contexts[*target].body == written)
+                    .collect::<Vec<_>>();
+                assert_eq!(entered.len(), 2, "the written row enters once per actual receiver key");
+                let spot = tables.dispatch[member].rows[row].receiver_spot.unwrap();
+                let mut receivers = Vec::new();
+                for entered in entered {
+                    assert_eq!(trace.contexts[entered].entered_by, Some(EnteredBy::Call(native)));
+                    for index in 0..2 {
+                        let Some(Some(ArgumentSource::Sources(sources))) = trace.contexts[entered].arguments.get(index) else {
+                            panic!("both keys reach the row");
+                        };
+                        assert!(sources.iter().all(|source| matches!(source,
+                            ValueSource::Aggregate {kind: AggregateKind::Record, context, ..}
+                                if trace.contexts[*context].body == key)),
+                            "each operand is a key the actual key callback constructs");
+                        assert_eq!(sources.len(), if index == spot {1} else {2},
+                            "the receiver key is paired with every actual key");
+                        if index == spot {receivers.push(sources[0]);}
+                    }
+                }
+                assert!(receivers[0] != receivers[1], "each receiver is a distinct actual key");
+                assert!(trace.calls.iter().any(|call| trace.contexts[call.context].body == written
+                    && trace.contexts[call.context].entered_by.is_some() && call.complete
+                    && matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                        crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(index), ..}
+                            if tables.declarations[index].label == "weigh")),
+                    "the written comparison body runs its actual host request");
+                assert!(!trace.contexts.iter().any(|context| context.entered_by.is_some()
+                    && program.receiver_adapters.iter().any(|adapter| adapter.body == context.body)),
+                    "receiver-only adapter contexts remain unentered");
             },
         );
     }
@@ -11660,9 +12177,11 @@ mod tests {
                 )
                 .unwrap();
             if recursive {
-                assert_eq!(trace.contexts.len(),1,"same recursive body/witness/provenance reaches the existing context");
+                // The generic scalar comparison and subtraction also enter
+                // their selected rows; the recursive body keeps one context.
+                assert_eq!(trace.contexts.iter().filter(|context| context.body == function.body).count(),1,"same recursive body/witness/provenance reaches the existing context");
                 assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(target),..} if target==function.body)));
-                assert!(trace.calls.iter().all(|call| call.context == 0));
+                assert!(trace.calls.iter().all(|call| call.context == 0 || trace.contexts[call.context].body != function.body));
             } else {
                 let host = trace
                     .calls
@@ -19780,5 +20299,368 @@ mod tests {
         assert!(
             matches!(&second.meanings[1],ir::Type::Meaning {index,arguments} if Some(*index)==prelude.string&&arguments.is_empty())
         );
+    }
+
+    /// A scalar place of a receiver fixture's `wrapper` callable.
+    #[derive(Clone, Copy)]
+    enum Scalar {
+        Int,
+        Bool,
+    }
+
+    /// The traced receiver fixture after activation from its `Run` entry.
+    struct ReceiverTrace<'a> {
+        trace: Trace<'a>,
+        program: &'a crate::mir::Program,
+        machine: &'a Machine,
+        wrapper: usize,
+    }
+    impl<'a> ReceiverTrace<'a> {
+        /// `member:Receiver` for each entered context of a selected adapter.
+        fn entered_rows(&self) -> Vec<alloc::string::String> {
+            let tables = self.program.tables.borrow();
+            let mut rows = Vec::new();
+            for context in &self.trace.contexts {
+                let Some(adapter) = self.program.receiver_adapters.iter()
+                    .find(|adapter| adapter.body == context.body) else {continue};
+                if context.entered_by.is_none() {continue;}
+                let member = &tables.dispatch[adapter.member];
+                let receiver = match &member.rows[adapter.row].receiver {
+                    ir::Type::Meaning {index, ..} => tables.meanings[*index].label.clone(),
+                    ir::Type::Tuple(_) => "Tuple".into(),
+                    ir::Type::Array {..} => "Array".into(),
+                    _ => "-".into(),
+                };
+                let row = alloc::format!("{}:{receiver}", member.label);
+                if !rows.contains(&row) {rows.push(row);}
+            }
+            rows.sort();
+            rows
+        }
+        /// The argument sources of each entered context of `member`'s adapters.
+        fn entered_arguments(&self, member: &str) -> Vec<&[Option<ArgumentSource<'a>>]> {
+            let tables = self.program.tables.borrow();
+            self.trace.contexts.iter().filter(|context| context.entered_by.is_some()
+                && self.program.receiver_adapters.iter().any(|adapter| adapter.body == context.body
+                    && tables.dispatch[adapter.member].label == member))
+                .map(|context| context.arguments.as_slice()).collect()
+        }
+        fn entered(&self, body: usize) -> bool {
+            self.trace.contexts.iter().any(|context| context.body == body && context.entered_by.is_some())
+        }
+        /// The body of the function in field 0 of the stored global record `label`.
+        fn stored_field_callback(&self, label: &str) -> usize {
+            let index = self.program.tables.borrow().definitions.iter()
+                .position(|definition| definition.label == label).unwrap();
+            let (_, Value::Record(record)) = self.machine.globals().find(|(global, _)| *global == index).unwrap()
+                else {panic!("stored record")};
+            let Value::Function(closure) = &record.fields[0] else {panic!("stored field callback")};
+            closure.body
+        }
+        /// The closure body `wrapper` creates at its `index`th creation.
+        fn wrapper_closure(&self, index: usize) -> usize {
+            self.program.bodies[self.wrapper].blocks.iter().flat_map(|block| &block.statements)
+                .filter_map(|statement| match statement {
+                    crate::mir::Statement::Assign(_, crate::mir::Rvalue::Closure {body, ..}) => Some(*body),
+                    _ => None,
+                }).nth(index).expect("the original callback closure")
+        }
+    }
+
+    /// Run `wrapper input` on the ordinary VM, replying `Int 1` to each host
+    /// request, and check its result. Then trace the stored `wrapper` from its
+    /// `Run` entry: every call of an entered context must be complete, the
+    /// graph leaves the machine's fuel and globals unchanged, and the exact,
+    /// zero and one-less quotas hold.
+    fn receiver_trace(
+        module: Option<&str>,
+        defs: &str,
+        input: i64,
+        places: (Scalar, Scalar),
+        requests: usize,
+        result: impl Fn(&Value, &Prelude) -> bool,
+        check: impl for<'a> FnOnce(&mut ReceiverTrace<'a>),
+    ) {
+        let declarations = || {
+            let mut declarations = crate::decl::Declarations::new();
+            if let Some(module) = module {
+                declarations.module("methods", module).unwrap();
+            }
+            declarations
+        };
+        let module_ast = crate::parse::parse(crate::lex::lex(&alloc::format!("{defs}wrapper"))).unwrap();
+        let unit = crate::check::check(&module_ast, &declarations(), &[], crate::check::Options::default()).unwrap();
+        let executed = crate::compile::compile(&unit);
+        let mut control = Machine::new(None);
+        let prelude = Prelude::new(&executed.tables.borrow());
+        let value = match places.0 {Scalar::Int => Value::Int(input), Scalar::Bool => prelude.bool(input != 0)};
+        let mut outcome = control.run_with_input(&executed, value).unwrap();
+        let mut asked = 0;
+        while let Outcome::Request(_) = outcome {
+            asked += 1;
+            outcome = control.reply(&executed, crate::embed::Reply::Value(Ok(Value::Int(1))));
+        }
+        assert_eq!(asked, requests, "original host requests");
+        let Outcome::Done(Ok(done)) = outcome else {panic!("original result")};
+        assert!(result(&done, &prelude), "original result {done:?}");
+
+        let (machine, values, shapes) = stored_callback_fixture(&alloc::format!("{defs}(wrapper, 7, \"s\")"), declarations());
+        let program = machine.program().unwrap();
+        let tables = program.tables.borrow();
+        let prelude = Prelude::new(&tables);
+        let scalar = |place| ir::Type::Meaning {
+            index: match place {Scalar::Int => prelude.integer, Scalar::Bool => prelude.bool}.unwrap(),
+            arguments: Vec::new(),
+        };
+        let expected = ir::Type::Function {parameter: Box::new(scalar(places.0)), result: Box::new(scalar(places.1))};
+        let mut roots = InputRoots::collect(&values[0], &expected, &tables, &prelude,
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        drop(tables);
+        roots.closure_parts(program, &shapes, &prelude, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let Value::Function(wrapper) = &values[0] else {unreachable!()};
+        let references = crate::vm::admission::program_references(program, &shapes, &[wrapper.body],
+            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        roots.callables.truncate(1);
+        let fuel = machine.charged();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut trace = roots.calls(program, &shapes, &references, &machine, Rc::clone(&meter)).unwrap();
+        let charged = meter.charges();
+        let activation = Rc::new(RunMeter::new(RunLimits::default()));
+        let root = trace.contexts.iter().position(|context| context.body == wrapper.body).unwrap();
+        trace.enter(root, EnteredBy::Run, &activation).unwrap();
+        loop {
+            let mut progress = trace.enter_guard_targets(&activation).unwrap();
+            for call in 0..trace.calls.len() {
+                progress |= trace.enter_call_targets(call, &activation).unwrap();
+            }
+            if !progress {break;}
+        }
+        for call in &trace.calls {
+            if trace.contexts[call.context].entered_by.is_some() {
+                assert!(call.complete, "entered call {:?} stays incomplete", call.site);
+            }
+        }
+        let calls = trace.calls.len();
+        check(&mut ReceiverTrace {trace, program, machine: &machine, wrapper: wrapper.body});
+        check_graph_quotas(&roots, program, &shapes, &references, &machine, charged, calls);
+        assert_eq!(machine.charged(), fuel);
+    }
+
+    const RECEIVER_ORD: &str = "type P: Ord { value: Integer }\nimpl P: Ord { cmp = self other => if self.value < other.value { Less } else { Greater } }\ntype Q: Ord { value: Integer }\nimpl Q: Ord { cmp = other self => if self.value < other.value { Less } else { Greater } }\ncompare: Ord a => a -> a -> Ordering = a b => a.cmp b\nlt: Ordering -> Integer = o => if o == Less { 1 } else { 0 }\n";
+    const RECEIVER_SHAPE: &str = "pub type Shape where self.op: Integer -> Integer\npub type M: Shape { pub n: Integer }\npub type N: Shape { pub n: Integer }\nimpl M: Shape { op: Integer -> (self: Self) -> Integer }\nimpl N: Shape { op: Integer -> (self: Self) -> Integer }";
+    const RECEIVER_OPM: &str = "type M { n: Integer }\nimpl M { op = self delta => self.n + delta }\n";
+    const RECEIVER_OPL: &str = "type M { n: Integer }\nimpl M { op = delta self => self.n + delta }\n";
+
+    fn constructed(sources: &[Option<ArgumentSource<'_>>], index: usize) -> bool {
+        matches!(sources.get(index), Some(Some(ArgumentSource::Sources(sources)))
+            if !sources.is_empty() && sources.iter().all(|source| matches!(source,
+                ValueSource::Aggregate {kind: AggregateKind::Record, ..})))
+    }
+    fn opened_records<'v>(sources: &[Option<ArgumentSource<'v>>], index: usize) -> Vec<&'v crate::value::Record> {
+        let Some(Some(ArgumentSource::Sources(sources))) = sources.get(index) else {return Vec::new()};
+        sources.iter().map(|source| match source {
+            ValueSource::Value(Value::Record(record)) => &**record,
+            _ => panic!("an opened record operand, never its package"),
+        }).collect()
+    }
+
+    #[test]
+    fn comparison_constructed_receivers_enter_the_rotated_row() {
+        receiver_trace(None, &alloc::format!("{RECEIVER_ORD}wrapper: Integer -> Integer = k => lt (compare (Q 1) (Q 2))\n"),
+            1, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(1), |traced| {
+                assert_eq!(traced.entered_rows(), ["cmp:Q"]);
+                let entered = traced.entered_arguments("cmp");
+                assert_eq!(entered.len(), 1);
+                assert!(constructed(entered[0], 0) && constructed(entered[0], 1),
+                    "both constructed operands reach the self-last row");
+            });
+    }
+
+    #[test]
+    fn comparison_choice_keeps_each_paired_argument_source() {
+        for flag in [1, 0] {
+            receiver_trace(None, &alloc::format!("{RECEIVER_ORD}a = Q 1\nb = Q 2\nc = Q 0\nwrapper: Bool -> Integer = flag => {{ r = if flag {{ b }} else {{ c }}\nlt (compare a r) }}\n"),
+                flag, (Scalar::Bool, Scalar::Int), 0, |value, _| *value == Value::Int(flag), |traced| {
+                    assert_eq!(traced.entered_rows(), ["cmp:Q"]);
+                    let entered = traced.entered_arguments("cmp");
+                    assert_eq!(entered.len(), 1);
+                    let fields = |records: Vec<&crate::value::Record>| {
+                        let mut fields = records.iter().map(|record| match record.fields.as_slice() {
+                            [Value::Int(n)] => *n, _ => unreachable!()}).collect::<Vec<_>>();
+                        fields.sort_unstable();
+                        fields
+                    };
+                    assert_eq!(fields(opened_records(entered[0], 0)), [1]);
+                    assert_eq!(fields(opened_records(entered[0], 1)), [0, 2],
+                        "each chosen paired operand stays a source of the one row");
+                });
+        }
+    }
+
+    #[test]
+    fn comparison_correlation_keeps_packed_payload_pairs() {
+        // Written eq over scalar fields: each opened payload, not its package,
+        // reaches `other.n`.
+        receiver_trace(None, "type M: Eq { n: Integer }\nimpl M: Eq { eq = self other => self.n == other.n }\neqp: Eq -> Eq -> Bool = a b => a == b\nleft: Eq = M 1\nright: Eq = M 2\nwrapper: Integer -> Bool = k => eqp left right\n",
+            1, (Scalar::Int, Scalar::Bool), 0, |value, prelude| *value == prelude.bool(false), |traced| {
+                assert_eq!(traced.entered_rows(), ["eq:M"]);
+                let entered = traced.entered_arguments("eq");
+                assert_eq!(entered.len(), 1);
+                let numbers = |index| opened_records(entered[0], index).iter().map(|record|
+                    record.fields[0].clone()).collect::<Vec<_>>();
+                assert_eq!(numbers(0), [Value::Int(1)]);
+                assert_eq!(numbers(1), [Value::Int(2)]);
+            });
+        // A function field of the paired payload is reached through the pair.
+        receiver_trace(None, "type M: Eq { f: Integer -> Integer }\nimpl M: Eq { eq = self other => (self.f 1) == (other.f 1) }\nleft: Eq = M (x => x)\nwrapper: Integer -> Bool = k => left == left\n",
+            1, (Scalar::Int, Scalar::Bool), 0, |value, prelude| *value == prelude.bool(true), |traced| {
+                assert_eq!(traced.entered_rows(), ["eq:M"]);
+                let entered = traced.entered_arguments("eq");
+                assert_eq!(entered.len(), 1);
+                assert_eq!(opened_records(entered[0], 0).len(), 1);
+                assert_eq!(opened_records(entered[0], 1).len(), 1);
+                let identity = traced.trace.contexts.iter().any(|context| context.entered_by.is_some()
+                    && context.origin.is_some() && traced.program.bodies[context.body].arity == 1
+                    && !traced.program.receiver_adapters.iter().any(|adapter| adapter.body == context.body));
+                assert!(identity, "the payload's callback is entered from the written row");
+            });
+    }
+
+    #[test]
+    fn packed_comparison_tag_mismatch_does_not_enter_the_row() {
+        receiver_trace(None, "type M: Eq { f: Integer -> Integer }\nimpl M: Eq { eq = self other => (self.f 1) == (other.f 1) }\ntype N: Eq { g: Integer -> Integer }\nimpl N: Eq { eq = self other => (self.g 2) == (other.g 2) }\neqp: Eq -> Eq -> Bool = a b => a == b\nleft: Eq = M (x => x)\nright: Eq = N (x => x)\nwrapper: Integer -> Bool = k => eqp left right\n",
+            1, (Scalar::Int, Scalar::Bool), 0, |value, prelude| *value == prelude.bool(false), |traced| {
+                assert!(traced.entered_rows().is_empty(), "the receiver's row is never entered");
+                let eqp = traced_body(traced.program, "eqp");
+                let applied = traced.trace.calls.iter().find(|call| call.site.0 == eqp && matches!(
+                    traced.program.bodies[call.site.0].blocks[call.site.1].terminator,
+                    crate::mir::Terminator::Call {callee: crate::mir::Callee::Value(_), ..})).unwrap();
+                assert!(applied.complete && applied.targets.is_empty() && applied.results.is_empty(),
+                    "an intrinsic tag mismatch answers false without a row");
+            });
+    }
+
+    #[test]
+    fn dispatch_opens_a_pack_constructed_at_the_call() {
+        receiver_trace(Some(RECEIVER_SHAPE), "use methods\ncall: methods.Shape -> Integer = s => s.op 13\nwrapper: Bool -> Integer = flag => call (methods.M 7)\n",
+            1, (Scalar::Bool, Scalar::Int), 1, |value, _| *value == Value::Int(1), |traced| {
+                assert_eq!(traced.entered_rows(), ["op:M"]);
+                let entered = traced.entered_arguments("op");
+                assert_eq!(entered.len(), 1);
+                assert!(entered[0].iter().any(|argument| matches!(argument, Some(ArgumentSource::Sources(sources))
+                    if matches!(sources.as_slice(), [ValueSource::Aggregate {kind: AggregateKind::Record, ..}]))),
+                    "the adapter receives the pack's constructed payload");
+            });
+        // A primitive payload selects by the pack's source type alone.
+        receiver_trace(None, "sh: Show -> String = x => x.show\nwrapper: Integer -> Integer = k => { s = sh k\n7 }\n",
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(7), |traced| {
+                assert_eq!(traced.entered_rows(), ["show:Integer"]);
+                let entered = traced.entered_arguments("show");
+                assert!(!matches!(entered[0].first(), Some(Some(ArgumentSource::Sources(sources))) if !sources.is_empty()),
+                    "the opened scalar payload, which has no source, replaces its package");
+            });
+    }
+
+    #[test]
+    fn dispatch_field_row_projects_the_actual_receiver_field() {
+        receiver_trace(None, "type R { n: Integer }\nget = r => r.n\nwrapper: Integer -> Integer = k => get (R 4)\n",
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(4), |traced| {
+                assert!(traced.entered_rows().is_empty());
+                let get = traced_body(traced.program, "get");
+                let field = traced.trace.calls.iter().find(|call| call.site.0 == get).unwrap();
+                assert!(field.complete && field.targets.is_empty() && field.results.is_empty(),
+                    "a scalar field is the call's value itself");
+            });
+        receiver_trace(None, "type F { op: Integer -> Integer }\ncall = x d => x.op d\nwrapper: Integer -> Integer = k => call (F (x => x)) k\n",
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(5), |traced| {
+                let callback = traced.wrapper_closure(0);
+                let call = traced_body(traced.program, "call");
+                let field = traced.trace.calls.iter().find(|call_| call_.site.0 == call && matches!(
+                    traced.program.bodies[call_.site.0].blocks[call_.site.1].terminator,
+                    crate::mir::Terminator::Call {callee: crate::mir::Callee::Dispatch {..}, ..})).unwrap();
+                assert!(matches!(field.results.as_slice(), [CallResult::View(_)]),
+                    "the function field is the receiver-only call's value");
+                assert!(traced.trace.contexts.iter().any(|context| context.body == callback
+                    && matches!(context.entered_by, Some(EnteredBy::Call(_)))),
+                    "the actual field callback is entered");
+            });
+    }
+
+    #[test]
+    fn dispatch_mixed_field_and_written_rows_keep_each_selected_row() {
+        for flag in [1, 0] {
+            receiver_trace(None, &alloc::format!("type F {{ op: Integer -> Integer }}\n{RECEIVER_OPL}call = x d => x.op d\nf = F (x => x)\nm = M 4\nwrapper: Bool -> Integer = flag => if flag {{ call f 1 }} else {{ call m 2 }}\n"),
+                flag, (Scalar::Bool, Scalar::Int), 0, |value, _| *value == Value::Int(if flag == 1 {1} else {6}), |traced| {
+                    assert_eq!(traced.entered_rows(), ["op:M"], "the written row enters only its own receiver");
+                    let entered = traced.entered_arguments("op");
+                    assert_eq!(entered.len(), 1);
+                    assert!(matches!(opened_records(entered[0], 0).as_slice(), [record] if record.fields[0] == Value::Int(4)));
+                    let callback = traced.stored_field_callback("f");
+                    assert!(traced.entered(callback), "the field row enters the stored field callback");
+                });
+        }
+    }
+
+    #[test]
+    fn dispatch_scalar_receiver_selects_by_concrete_context_meaning() {
+        for (defs, input, places, expected) in [
+            ("same = a b => a == b\nwrapper: Integer -> Bool = k => same 4 k\n", 4, (Scalar::Int, Scalar::Bool), None),
+            ("same = a b => a == b\nwrapper: Integer -> Bool = k => same k 3\n", 3, (Scalar::Int, Scalar::Bool), None),
+            ("sh = x => x.show\nwrapper: Integer -> Integer = n => { s = sh n\n7 }\n", 5, (Scalar::Int, Scalar::Int), Some(7)),
+        ] {
+            receiver_trace(None, defs, input, places, 0, |value, prelude| match expected {
+                Some(n) => *value == Value::Int(n),
+                None => *value == prelude.bool(true),
+            }, |traced| {
+                let rows = traced.entered_rows();
+                assert!(rows == ["eq:Integer"] || rows == ["show:Integer"], "{rows:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn meaning_witness_dispatch_selects_the_context_literal_row() {
+        receiver_trace(None, &alloc::format!("{RECEIVER_OPM}call = r => r.op 1\nwrapper: Integer -> Integer = k => call (M 4)\n"),
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(5), |traced| {
+                assert_eq!(traced.entered_rows(), ["op:M"]);
+            });
+        receiver_trace(None, "lit = x => x + 1\nwrapper: Integer -> Integer = k => lit k\n",
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(6), |traced| {
+                assert_eq!(traced.entered_rows(), ["add:Integer"]);
+                let lit = traced_body(traced.program, "lit");
+                let literal = traced.trace.calls.iter().find(|call| call.site.0 == lit && matches!(
+                    traced.program.bodies[call.site.0].blocks[call.site.1].terminator,
+                    crate::mir::Terminator::Call {callee: crate::mir::Callee::Dispatch {witness: crate::mir::Witness::Meaning(_), ..}, ..}))
+                    .expect("generic literal");
+                assert!(literal.complete && literal.targets.is_empty());
+            });
+    }
+
+    #[test]
+    fn dispatch_tuple_receiver_selects_the_derived_row() {
+        for (argument, row, kind) in [("(k, 1)", "show:Tuple", AggregateKind::Tuple), ("[k, 1]", "show:Array", AggregateKind::Array)] {
+            receiver_trace(None, &alloc::format!("sh = x => x.show\nwrapper: Integer -> Integer = k => {{ s = sh {argument}\n7 }}\n"),
+                5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(7), |traced| {
+                    assert_eq!(traced.entered_rows(), [row]);
+                    let entered = traced.entered_arguments("show");
+                    assert!(matches!(entered[0].first(), Some(Some(ArgumentSource::Sources(sources)))
+                        if matches!(sources.as_slice(), [ValueSource::Aggregate {kind: actual, ..}] if *actual == kind)));
+                });
+        }
+    }
+
+    #[test]
+    fn constructed_receiver_with_input_scalar_field_completes() {
+        for defs in [
+            alloc::format!("{RECEIVER_OPM}call = r d => r.op d\nwrapper: Integer -> Integer = k => call (M k) k\n"),
+            alloc::format!("{RECEIVER_OPM}mk = k => M k\ncall = r => r.op 1\nwrapper: Integer -> Integer = k => call (mk k)\n"),
+        ] {
+            let expected = if defs.contains("mk") {6} else {10};
+            receiver_trace(None, &defs, 5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(expected), |traced| {
+                assert_eq!(traced.entered_rows(), ["op:M"]);
+                let entered = traced.entered_arguments("op");
+                assert!(constructed(entered[0], 0), "the receiver built over the root input");
+            });
+        }
     }
 }
