@@ -1,21 +1,27 @@
 //! An independently implemented custom Host for runtime admission tests.
 //! Its registered functions have observable effects; nothing accepts every
-//! name. Until checked dispatch exists, requests reach it through the legacy
-//! stepped request/answer path.
+//! name. Checked runs reach it through `CheckedMachine::dispatch`; only
+//! unchecked control Machines use the legacy name-mapped `dispatch` below.
 use crate::{
     admission::{
         profile::{Entry, Invocation, Profile, Transport},
         Interface, Limits, ProfileLimits, RunLimits, RunMeter,
     },
     embed::{Reply, Request},
+    token::Span,
     value::{resource::ResourceDomain, Value},
     vm::{Fault, Machine, Stop},
 };
 use alloc::{rc::Rc, string::String, vec::Vec};
 
+use super::CheckedMachine;
+
 /// Source header shared by the producer and every test profile.
 pub(super) const IO: &str = "pub type resource File\npub read: () -> Integer\npub write: Integer -> ()\npub open: () -> File";
 pub(super) const NET: &str = "pub tcp: Integer -> Integer";
+pub(super) const GEN: &str = "pub echo: a -> a";
+pub(super) const RES: &str =
+    "pub type resource Handle\npub pair: () -> (Handle * Integer)";
 
 #[derive(Default)]
 pub(super) struct Host {
@@ -26,6 +32,10 @@ pub(super) struct Host {
     pub(super) file: Vec<u8>,
     pub(super) issued: Vec<Value>,
     pub(super) domain: ResourceDomain,
+    /// Every invocation's selector, site and actual arguments, in order.
+    pub(super) seen: Vec<(usize, Span, Vec<Value>)>,
+    /// A current Host grant: `write` refuses each effect while revoked.
+    pub(super) write_revoked: bool,
 }
 
 pub(super) fn declarations(
@@ -46,6 +56,9 @@ fn write(host: &mut Host, call: Invocation<'_>) -> Reply {
     let [Value::Int(byte)] = call.arguments() else {
         return Reply::Value(Err(String::from("write takes one Integer")));
     };
+    if host.write_revoked {
+        return Reply::Value(Err(String::from("NoGrant: write")));
+    }
     host.writes += 1;
     host.file.push(u8::try_from(*byte).unwrap_or(u8::MAX));
     Reply::Value(Ok(Value::Unit))
@@ -68,6 +81,29 @@ fn open(host: &mut Host, mut call: Invocation<'_>) -> Reply {
     let value = host.domain.issue(&ty, Rc::from(&b"file-handle"[..]));
     host.issued.push(value.clone());
     Reply::Value(Ok(value))
+}
+
+fn echo(_: &mut Host, call: Invocation<'_>) -> Reply {
+    match call.arguments() {
+        [value] => Reply::Value(Ok(value.clone())),
+        _ => Reply::Value(Err(String::from("echo takes one value"))),
+    }
+}
+/// Issue a resource inside a composite result, from its tuple position.
+fn pair(host: &mut Host, mut call: Invocation<'_>) -> Reply {
+    use crate::value::resource::ResourceStep;
+    let ty = match call.pending_resource_type_at(&[ResourceStep::Tuple(0)]) {
+        Ok(ty) => ty,
+        Err(error) => {
+            return Reply::Value(Err(alloc::format!("{error:?}")));
+        }
+    };
+    let value = host.domain.issue(&ty, Rc::from(&b"pair-handle"[..]));
+    host.issued.push(value.clone());
+    Reply::Value(Ok(Value::Tuple(Rc::new(alloc::vec![
+        value,
+        Value::Int(42)
+    ]))))
 }
 
 type Handler = fn(&mut Host, Invocation<'_>) -> Reply;
@@ -95,16 +131,25 @@ pub(super) fn profile(
                 "write" => (Transport::Scalar, write),
                 "tcp" => (Transport::Scalar, tcp),
                 "open" => (Transport::Value, open),
+                "echo" => (Transport::Scalar, echo),
+                "pair" => (Transport::Value, pair),
                 other => panic!("no handler implements {other}"),
             };
-            Entry::new(selector, transport, handler)
+            // A capturing closure entry: it records what dispatch handed it.
+            Entry::new(selector, transport, move |host: &mut Host, call| {
+                let seen =
+                    (call.selector(), call.site(), call.arguments().to_vec());
+                host.seen.push(seen);
+                handler(host, call)
+            })
         })
         .collect();
     Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
 }
 
-/// Invoke the profile entry for the legacy machine's owed call. The pending
-/// projection borrows the frozen expectation; it never charges VM fuel.
+/// Invoke the profile entry for an unchecked control Machine's owed call, by
+/// member name. Checked runs never use this. The pending projection borrows
+/// the frozen expectation; it never charges VM fuel.
 pub(super) fn dispatch(
     profile: &Profile<'_, Host, Reply>,
     host: &mut Host,
@@ -180,6 +225,25 @@ pub(super) fn drive(
                 machine.answer(reply);
             }
             Stop::Done(result) => return (result, machine.charged()),
+            Stop::Before(_) | Stop::After(..) => (),
+        }
+    }
+}
+
+/// Step a begun checked run to its end: every request goes through
+/// `next_stop` and checked `dispatch`, then the legacy reply.
+pub(super) fn drive_checked(
+    owner: &mut CheckedMachine<'_, Host, Reply>,
+    host: &mut Host,
+) -> (Result<Value, Fault>, u64) {
+    loop {
+        match owner.next_stop(RunLimits::default()).unwrap() {
+            Stop::Request(_) => {
+                let dispatched =
+                    owner.dispatch(host, RunLimits::default()).unwrap();
+                owner.legacy_answer(dispatched.into_parts().1);
+            }
+            Stop::Done(result) => return (result, owner.machine.charged()),
             Stop::Before(_) | Stop::After(..) => (),
         }
     }

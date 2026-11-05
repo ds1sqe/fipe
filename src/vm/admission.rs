@@ -1982,6 +1982,71 @@ pub(crate) fn pending_shape(
     Some((shape.parameters(), shape.result(), shape.witnesses()))
 }
 
+/// Whether a Host reply is owed.
+pub(crate) fn waiting(machine: &super::Machine) -> bool {
+    machine.waiting.is_some()
+}
+
+/// Whether legacy `next_stop` can proceed: a queued stop, or a stepped run
+/// with no owed reply.
+pub(crate) fn stop_ready(machine: &super::Machine) -> bool {
+    !machine.stops.is_empty() || (machine.stepping && machine.waiting.is_none())
+}
+
+/// The owed call's original source site.
+pub(crate) fn pending_site(
+    machine: &super::Machine,
+) -> Option<crate::token::Span> {
+    machine.waiting.as_ref().map(|owed| owed.site.span)
+}
+
+/// Whether a deferred generic scalar transport fits the actual owed call: the
+/// argument at `parameter` (or the result, for `None`) has a scalar
+/// instantiated type and, for an argument, a scalar actual value.
+pub(crate) fn pending_scalar(
+    machine: &super::Machine,
+    arguments: &[crate::value::Value],
+    parameter: Option<usize>,
+) -> bool {
+    use crate::value::Value;
+    let (Some(owed), Some((_, prelude))) =
+        (&machine.waiting, &machine.prelude)
+    else {
+        return false;
+    };
+    let Some(shape) = &owed.shape else { return false };
+    let scalar = [
+        prelude.bool,
+        prelude.integer,
+        prelude.f32,
+        prelude.f64,
+        prelude.string,
+    ];
+    let scalar_type = |ty: &Type| match ty {
+        Type::Unit => true,
+        Type::Meaning { index, arguments } => {
+            arguments.is_empty() && scalar.contains(&Some(*index))
+        }
+        _ => false,
+    };
+    let Some(position) = parameter else {
+        return scalar_type(shape.result());
+    };
+    let value = match arguments.get(position) {
+        Some(
+            Value::Unit
+            | Value::Int(_)
+            | Value::Big(_)
+            | Value::F32(_)
+            | Value::F64(_)
+            | Value::Text(_),
+        ) => true,
+        Some(Value::Record(record)) => Some(record.meaning) == prelude.bool,
+        _ => false,
+    };
+    value && shape.parameters().get(position).is_none_or(scalar_type)
+}
+
 /// Proof-only projection from the original owed expectation. Unlike the public
 /// execution projection, refusal neither charges fuel nor marks waiting refused.
 pub(crate) fn pending_projection(

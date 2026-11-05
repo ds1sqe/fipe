@@ -57,9 +57,10 @@ impl From<RunBound> for RunError {
 
 use super::{
     producer::{Catalog, Executable},
-    profile::Profile,
+    profile::{CallId, Dispatched, Invocation, Profile},
     RunMeter,
 };
+use crate::{embed::Request, vm::Stop};
 use alloc::{rc::Rc, vec::Vec};
 
 /// Original VM state and the authentic owners of its installed body map.
@@ -67,12 +68,61 @@ use alloc::{rc::Rc, vec::Vec};
 pub(crate) struct CheckedMachine<'binding, H, R> {
     machine: crate::vm::Machine,
     profile: Rc<Profile<'binding, H, R>>,
-    installed: Option<Installed>,
+    installed: Option<Installed<'binding, H, R>>,
+    owed: Option<OwedCall<'binding, H, R>>,
+    /// The owner identity every `CallId` of this machine carries.
+    identity: Rc<()>,
+    runs: u64,
+    requests: u64,
 }
-struct Installed {
+struct Installed<'binding, H, R> {
     code: Executable,
     catalog: Rc<Catalog>,
     bodies: Vec<Rc<Catalog>>,
+    run: u64,
+    /// The profile this run was admitted against, and its epoch.
+    profile: Rc<Profile<'binding, H, R>>,
+    epoch: u64,
+    /// Admitted Host declaration -> profile selector.
+    hosts: Vec<(usize, usize)>,
+    /// Generic scalar transports the gate could only check at the actual call.
+    deferred: Vec<Deferred>,
+}
+#[cfg(test)]
+impl<'binding, H, R> Installed<'binding, H, R> {
+    /// An install without Host bindings, for proof-level tests.
+    fn bare(
+        code: Executable,
+        bodies: Vec<Rc<Catalog>>,
+        profile: Rc<Profile<'binding, H, R>>,
+    ) -> Self {
+        Self {
+            catalog: Rc::clone(&code.0.catalog),
+            bodies,
+            code,
+            run: 0,
+            profile,
+            epoch: 0,
+            hosts: Vec::new(),
+            deferred: Vec::new(),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Deferred {
+    declaration: usize,
+    place: TransportPlace,
+    required: usize,
+}
+/// The emitted owned Request and its original binding while it is owed.
+struct OwedCall<'binding, H, R> {
+    call: CallId,
+    request: Request,
+    declaration: usize,
+    profile: Rc<Profile<'binding, H, R>>,
+    selector: usize,
+    deferred: Vec<Deferred>,
+    dispatched: bool,
 }
 impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     pub(crate) fn new(
@@ -83,6 +133,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             machine: crate::vm::Machine::new(fuel),
             profile,
             installed: None,
+            owed: None,
+            identity: Rc::new(()),
+            runs: 0,
+            requests: 0,
         }
     }
 
@@ -197,22 +251,228 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &self.machine,
             Rc::clone(&meter),
         )?;
-        let natives =
-            self.prove_calls(&prepared, &trace, Rc::clone(&meter))?.natives;
+        let bindings = self.prove_calls(&prepared, &trace, Rc::clone(&meter))?;
+        let deferred = bindings
+            .deferred
+            .iter()
+            .map(|obligation| Deferred {
+                declaration: obligation.declaration,
+                place: obligation.place,
+                required: obligation.required,
+            })
+            .collect();
+        let (hosts, natives) = (bindings.hosts, bindings.natives);
         drop(trace);
         drop(roots);
         let ready = prepared.finish(&natives, meter)?;
         let (_program, bodies, code) = ready.install(&mut self.machine);
+        let epoch = match &self.installed {
+            Some(old) if Rc::ptr_eq(&old.profile, &self.profile) => old.epoch,
+            Some(old) => old.epoch + 1,
+            None => 0,
+        };
+        self.runs += 1;
+        self.owed = None;
         self.installed = Some(Installed {
             catalog: Rc::clone(&code.0.catalog),
             bodies,
             code,
+            run: self.runs,
+            profile: Rc::clone(&self.profile),
+            epoch,
+            hosts,
+            deferred,
         });
         crate::vm::admission::begin_installed_with_input(
             &mut self.machine,
             input,
         );
         Ok(())
+    }
+
+    /// Step the begun run to its next stop from its current state. An owed
+    /// Host call is reported again, from its retained Request, until replied.
+    ///
+    /// # Errors
+    /// `InvalidCall` without a run that can stop; `InvalidContract` when an
+    /// emitted Host call has no admitted binding.
+    pub fn next_stop(
+        &mut self,
+        limits: super::RunLimits,
+    ) -> Result<Stop, RunError> {
+        let meter = RunMeter::new(limits);
+        if let Some(owed) = &self.owed {
+            if crate::vm::admission::waiting(&self.machine) {
+                return Ok(Stop::Request(owed.request.clone()));
+            }
+            self.owed = None;
+        }
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        if !crate::vm::admission::stop_ready(&self.machine) {
+            return Err(RunError::InvalidCall);
+        }
+        let stop = self.machine.next_stop();
+        let Stop::Request(request) = &stop else {
+            return Ok(stop);
+        };
+        let at = Locator {
+            span: crate::vm::admission::pending_site(&self.machine)
+                .unwrap_or_default(),
+            ..Locator::default()
+        };
+        let Request::Call { declaration, .. } = request else {
+            return Err(RunError::InvalidContract { at });
+        };
+        let mut selector = None;
+        for (original, bound) in &installed.hosts {
+            meter.work(1)?;
+            if original == declaration {
+                selector = Some(*bound);
+            }
+        }
+        let selector = selector.ok_or(RunError::InvalidContract { at })?;
+        let mut deferred = Vec::new();
+        for obligation in &installed.deferred {
+            meter.work(1)?;
+            if obligation.declaration == *declaration {
+                meter.edges(1)?;
+                deferred.push(*obligation);
+            }
+        }
+        self.requests += 1;
+        self.owed = Some(OwedCall {
+            call: CallId {
+                machine: Rc::clone(&self.identity),
+                run: installed.run,
+                request: self.requests,
+                profile: installed.epoch,
+            },
+            request: request.clone(),
+            declaration: *declaration,
+            profile: Rc::clone(&installed.profile),
+            selector,
+            deferred,
+            dispatched: false,
+        });
+        Ok(stop)
+    }
+
+    /// The retained owed call `call` names, if it is this machine's current
+    /// one.
+    fn current(
+        &self,
+        call: &CallId,
+    ) -> Result<&OwedCall<'binding, H, R>, RunError> {
+        let waiting = crate::vm::admission::waiting(&self.machine);
+        self.owed
+            .as_ref()
+            .filter(|owed| waiting && owed.call == *call)
+            .ok_or(RunError::InvalidCall)
+    }
+
+    /// Invoke the owed call's original bound handler exactly once, after the
+    /// pure gate: a current call, not yet dispatched, whose deferred generic
+    /// transports fit the actual arguments. Grants stay the handler's policy.
+    ///
+    /// # Errors
+    /// `InvalidCall` without an owed call, `AlreadyDispatched` on a repeat,
+    /// `UnsupportedTransport` for an actual non-scalar deferred transport.
+    pub fn dispatch(
+        &mut self,
+        host: &mut H,
+        limits: super::RunLimits,
+    ) -> Result<Dispatched<R>, RunError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        let waiting = crate::vm::admission::waiting(&self.machine);
+        let owed = self
+            .owed
+            .as_mut()
+            .filter(|_| waiting)
+            .ok_or(RunError::InvalidCall)?;
+        if owed.dispatched {
+            return Err(RunError::AlreadyDispatched);
+        }
+        let site = crate::vm::admission::pending_site(&self.machine)
+            .ok_or(RunError::InvalidCall)?;
+        let at = Locator {
+            span: site,
+            ..Locator::default()
+        };
+        let Request::Call {
+            arguments,
+            environment,
+            ..
+        } = &owed.request
+        else {
+            return Err(RunError::InvalidCall);
+        };
+        for obligation in &owed.deferred {
+            meter.work(1)?;
+            let parameter = match obligation.place {
+                TransportPlace::Parameter(position) => Some(position),
+                TransportPlace::Result => None,
+            };
+            if !crate::vm::admission::pending_scalar(
+                &self.machine,
+                arguments,
+                parameter,
+            ) {
+                return Err(RunError::UnsupportedTransport {
+                    required: obligation.required,
+                    at,
+                });
+            }
+        }
+        let (parameters, result, meanings) =
+            crate::vm::admission::pending_shape(&self.machine)
+                .ok_or(RunError::InvalidContract { at })?;
+        let profile = Rc::clone(&owed.profile);
+        let entry = profile
+            .entry(owed.selector, &meter)?
+            .ok_or(RunError::InvalidContract { at })?;
+        // Marked before invoking: no path can run this handler twice.
+        owed.dispatched = true;
+        let owed = &*owed;
+        let machine = &self.machine;
+        // Projections borrow the frozen expectation and pay the dispatch
+        // meter; the mutating, fuel-charging legacy projection is not used.
+        let mut project = |path: &[crate::value::resource::ResourceStep]| {
+            if path.is_empty() {
+                machine.pending_resource_type()
+            } else {
+                crate::vm::admission::pending_projection(
+                    machine,
+                    path,
+                    Rc::clone(&meter),
+                )
+            }
+        };
+        let result = entry.invoke(
+            host,
+            Invocation {
+                declaration: owed.declaration,
+                selector: owed.selector,
+                site,
+                arguments,
+                environment,
+                parameters,
+                result,
+                meanings,
+                project: &mut project,
+            },
+        );
+        Ok(Dispatched {
+            call: owed.call.clone(),
+            result,
+        })
+    }
+
+    /// Legacy reply for smokes until checked `reply`/`answer` land: the owed
+    /// call retires with the machine's waiting.
+    #[cfg(test)]
+    fn legacy_answer(&mut self, reply: crate::embed::Reply) {
+        self.machine.answer(reply);
+        self.owed = None;
     }
 }
 
@@ -225,6 +485,8 @@ struct DeferredTransport<'trace> {
     call: &'trace super::graph::Call,
     shape: &'trace crate::vm::admission::InvocationShape,
     place: TransportPlace,
+    declaration: usize,
+    required: usize,
 }
 struct Bindings<'trace> {
     hosts: Vec<(usize, usize)>,
@@ -408,7 +670,13 @@ impl<H, R> CheckedMachine<'_, H, R> {
                         } else {
                             TransportPlace::Parameter(position)
                         };
-                        result.deferred.push(DeferredTransport { call, shape, place });
+                        result.deferred.push(DeferredTransport {
+                            call,
+                            shape,
+                            place,
+                            declaration,
+                            required,
+                        });
                     } else if !matches!(ty, crate::ir::Type::Unit)
                         && !matches!(ty, crate::ir::Type::Meaning {index, arguments}
                             if arguments.is_empty() && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
@@ -540,6 +808,8 @@ fn validate_join_keys(
 mod test_host;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod dispatch_tests;
 
 #[cfg(test)]
 mod authority_tests {
@@ -987,7 +1257,8 @@ mod authority_tests {
         assert_eq!(owner.machine.charged(), 0);
         let ready = prepared.finish(&natives, meter()).unwrap();
         let (_program, bodies, code) = ready.install(&mut owner.machine);
-        owner.installed = Some(Installed {catalog: Rc::clone(&code.0.catalog), bodies, code});
+        owner.installed =
+            Some(Installed::bare(code, bodies, Rc::clone(&owner.profile)));
         assert!(matches!(crate::vm::admission::run_installed(&mut owner.machine),
             Outcome::Done(Ok(Value::Record(value)))
                 if matches!(value.fields.as_slice(), [Value::Seq(values)] if values.is_empty())));
@@ -1445,7 +1716,8 @@ mod authority_tests {
         let ready = prepared.finish(&natives, Rc::clone(&proof)).unwrap();
         let proof_used = proof.charges();
         let (program, bodies, code) = ready.install(&mut owner.machine);
-        owner.installed = Some(Installed {catalog: Rc::clone(&code.0.catalog), bodies, code});
+        owner.installed =
+            Some(Installed::bare(code, bodies, Rc::clone(&owner.profile)));
         assert!(matches!(crate::vm::admission::run_installed(&mut owner.machine),
             Outcome::Request(crate::embed::Request::Call {arguments, ..}) if arguments == [Value::Int(7)]));
         let (parameters, result, _) = crate::vm::admission::pending_shape(&owner.machine)
@@ -1625,11 +1897,8 @@ mod authority_tests {
         let old_body = prepared.program().definitions[f].unwrap();
         let ready = prepared.finish(&[], meter()).unwrap();
         let (program, bodies, code) = ready.install(&mut machine.machine);
-        machine.installed = Some(Installed {
-            catalog: Rc::clone(&code.0.catalog),
-            bodies,
-            code,
-        });
+        machine.installed =
+            Some(Installed::bare(code, bodies, Rc::clone(&machine.profile)));
         assert!(matches!(
             crate::vm::admission::run_installed(&mut machine.machine),
             Outcome::Done(Ok(Value::Tuple(_)))
@@ -1656,11 +1925,8 @@ mod authority_tests {
             .unwrap();
         let ready = prepared.finish(&[], meter()).unwrap();
         let (_new_program, bodies, code) = ready.install(&mut machine.machine);
-        machine.installed = Some(Installed {
-            catalog: Rc::clone(&code.0.catalog),
-            bodies,
-            code,
-        });
+        machine.installed =
+            Some(Installed::bare(code, bodies, Rc::clone(&machine.profile)));
         assert!(matches!(
             crate::vm::admission::run_installed(&mut machine.machine),
             Outcome::Done(Ok(Value::Tuple(_)))

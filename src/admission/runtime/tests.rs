@@ -1,7 +1,7 @@
 //! Custom Host harness and checked entry (C7 `begin`/`begin_with_input`)
 //! tests in the C8 refusal order.
 use super::{
-    test_host::{declarations, drive, profile, Host, IO, NET},
+    test_host::{declarations, drive, drive_checked, profile, Host, IO, NET},
     CheckedMachine, RunError,
 };
 use crate::{
@@ -59,25 +59,24 @@ fn custom_host_issues_genuine_resource_and_counts_effects() {
         checked(&mut source, "use io\n(io.write 7, io.read (), io.open ())");
     let profile = profile(&[("io", IO)], &["read", "write", "open"], None);
     let mut host = Host::default();
-    let mut machine = Machine::new(None);
-    machine.begin(&code.0.program);
-    let request = loop {
-        match machine.next_stop() {
-            Stop::Request(request) => break request,
+    let mut owner = CheckedMachine::new(profile, None);
+    owner.begin(&code, RunLimits::default()).unwrap();
+    loop {
+        match owner.next_stop(RunLimits::default()).unwrap() {
+            Stop::Request(_) => break,
             Stop::Done(result) => panic!("the run asks the Host: {result:?}"),
             _ => (),
         }
-    };
+    }
     assert_eq!(
         (host.writes, host.reads, host.file.len(), host.issued.len()),
         (0, 0, 0, 0),
         "profile construction and reaching a request run no handler"
     );
-    let reply =
-        super::test_host::dispatch(&profile, &mut host, &machine, &request);
+    let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
     assert_eq!((host.writes, host.file.as_slice()), (1, &[7][..]));
-    machine.answer(reply);
-    let (result, _) = drive(&mut machine, &profile, &mut host);
+    owner.legacy_answer(reply.into_parts().1);
+    let (result, _) = drive_checked(&mut owner, &mut host);
     assert_eq!((host.writes, host.reads, host.issued.len()), (1, 1, 1));
     let Ok(Value::Tuple(parts)) = result else {
         panic!("custom Host run completes: {result:?}")
@@ -113,8 +112,7 @@ fn callback(
     let mut owner =
         CheckedMachine::new(profile(BOTH, &["read", "tcp"], None), None);
     owner.begin(&code, RunLimits::default()).unwrap();
-    let full = Rc::clone(&owner.profile);
-    let (result, _) = drive(&mut owner.machine, &full, &mut Host::default());
+    let (result, _) = drive_checked(&mut owner, &mut Host::default());
     let Ok(value @ Value::Function(_)) = result else {
         panic!("genuine returned callback: {result:?}")
     };
@@ -214,7 +212,7 @@ fn valid_callback_with_absent_member_is_missing_member() {
         .begin_with_input(&code, function.clone(), RunLimits::default())
         .unwrap();
     let mut host = Host::default();
-    let checked = drive(&mut owner.machine, &full, &mut host);
+    let checked = drive_checked(&mut owner, &mut host);
     assert_eq!(checked.0, Ok(Value::Int(1008)));
     assert_eq!(host.tcp, 1);
 }
@@ -231,27 +229,17 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
     let mut owner = CheckedMachine::new(Rc::clone(&profile), Some(1_000_000));
     owner.begin(&running, RunLimits::default()).unwrap();
     let mut host = Host::default();
-    let request = loop {
-        match owner.machine.next_stop() {
+    let next_request = |owner: &mut CheckedMachine<'static, Host, Reply>| loop {
+        match owner.next_stop(RunLimits::default()).unwrap() {
             Stop::Request(request) => break request,
             Stop::Done(result) => panic!("the run asks the Host: {result:?}"),
             _ => (),
         }
     };
-    let reply = super::test_host::dispatch(
-        &profile,
-        &mut host,
-        &owner.machine,
-        &request,
-    );
-    owner.machine.answer(reply);
-    let request = loop {
-        match owner.machine.next_stop() {
-            Stop::Request(request) => break request,
-            Stop::Done(result) => panic!("the second read: {result:?}"),
-            _ => (),
-        }
-    };
+    next_request(&mut owner);
+    let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
+    owner.legacy_answer(reply.into_parts().1);
+    let request = next_request(&mut owner);
     let fuel = owner.machine.charged();
     assert!(fuel > 0);
     let program = Rc::clone(&owner.installed.as_ref().unwrap().code.0.owner);
@@ -299,15 +287,12 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
         &program,
         &owner.installed.as_ref().unwrap().code.0.owner
     ));
-    // The owed call still completes exactly as an unchecked run does.
-    let reply = super::test_host::dispatch(
-        &profile,
-        &mut host,
-        &owner.machine,
-        &request,
-    );
-    owner.machine.answer(reply);
-    let checked = drive(&mut owner.machine, &profile, &mut host);
+    // The owed call, still reported from its retained Request, completes
+    // exactly as an unchecked run does.
+    assert_eq!(next_request(&mut owner), request);
+    let reply = owner.dispatch(&mut host, RunLimits::default()).unwrap();
+    owner.legacy_answer(reply.into_parts().1);
+    let checked = drive_checked(&mut owner, &mut host);
     // Later lines moved `running` into their newer snapshot; the ordinary
     // Machine runs that same latest program.
     let latest = running
@@ -380,7 +365,7 @@ fn two_independent_read_profiles_admit() {
         let mut owner = CheckedMachine::new(Rc::clone(&profile), None);
         owner.begin(&code, RunLimits::default()).unwrap();
         let mut host = Host::default();
-        let checked = drive(&mut owner.machine, &profile, &mut host);
+        let checked = drive_checked(&mut owner, &mut host);
         let mut control = Machine::new(None);
         control.begin(&code.0.program);
         let legacy = drive(&mut control, &profile, &mut Host::default());
@@ -415,7 +400,7 @@ fn unrelated_extra_members_admit() {
     let mut owner = CheckedMachine::new(Rc::clone(&profile), None);
     owner.begin(&code, RunLimits::default()).unwrap();
     let mut host = Host::default();
-    let checked = drive(&mut owner.machine, &profile, &mut host);
+    let checked = drive_checked(&mut owner, &mut host);
     assert_eq!(checked.0, Ok(Value::Int(3)));
     assert_eq!((host.reads, host.writes, host.tcp), (2, 0, 0));
 }
@@ -439,7 +424,7 @@ fn begin_then_legacy_stepping_matches_the_ordinary_machine() {
         .begin_with_input(&code, Value::Int(5), RunLimits::default())
         .unwrap();
     let mut host = Host::default();
-    let checked = drive(&mut owner.machine, &profile, &mut host);
+    let checked = drive_checked(&mut owner, &mut host);
     let mut control = Machine::new(Some(1_000_000));
     control
         .begin_with_input(&code.0.program, Value::Int(5))
