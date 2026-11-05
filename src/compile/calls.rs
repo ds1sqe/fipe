@@ -38,8 +38,14 @@ impl Drop for Target {
                 super::admission::drain_callee(callee);
                 drop(crate::value::resource::Forest(core::mem::take(meanings)));
             }
-            Self::Dispatch { receiver: ir::Receiver::Meaning(ty), .. } => crate::value::resource::Forest::drain(ty),
-            Self::Construct { .. } | Self::Dispatch { .. } | Self::Value(..) | Self::Convert(_) => (),
+            Self::Dispatch {
+                receiver: ir::Receiver::Meaning(ty),
+                ..
+            } => crate::value::resource::Forest::drain(ty),
+            Self::Construct { .. }
+            | Self::Dispatch { .. }
+            | Self::Value(..)
+            | Self::Convert(_) => (),
         }
     }
 }
@@ -118,10 +124,10 @@ impl Builder<'_, '_> {
                             .copied_type(&tables.nodes[node].ty)?;
                         let value = self
                             .generic_value(*index, meanings, &ty, node, None)?;
-                        Target::Value(value,Some(node))
+                        Target::Value(value, Some(node))
                     } else {
                         self.lowering.reach_global(*index)?;
-                        Target::Value(Operand::Global(*index),Some(node))
+                        Target::Value(Operand::Global(*index), Some(node))
                     }
                 }
                 ir::Kind::Declared(index) => {
@@ -155,18 +161,27 @@ impl Builder<'_, '_> {
                 }
                 ir::Kind::Dispatch { receiver, member } => {
                     self.count(node)?;
-                    let signature = self.lowering.copied_forest(&tables.nodes[node].ty)?;
+                    let signature =
+                        self.lowering.copied_forest(&tables.nodes[node].ty)?;
                     let receiver = match receiver {
-                        ir::Receiver::Value(value) => ir::Receiver::Value(*value),
-                        ir::Receiver::Meaning(ty) => ir::Receiver::Meaning(self.lowering.copied_type(ty)?),
+                        ir::Receiver::Value(value) => {
+                            ir::Receiver::Value(*value)
+                        }
+                        ir::Receiver::Meaning(ty) => ir::Receiver::Meaning(
+                            self.lowering.copied_type(ty)?,
+                        ),
                     };
-                    Target::Dispatch { member: *member, receiver, signature }
+                    Target::Dispatch {
+                        member: *member,
+                        receiver,
+                        signature,
+                    }
                 }
                 ir::Kind::Convert { .. } => {
                     self.count(node)?;
                     Target::Convert(node)
                 }
-                _ => Target::Value(self.lower(node)?,Some(node)),
+                _ => Target::Value(self.lower(node)?, Some(node)),
             }
         })
     }
@@ -222,9 +237,11 @@ impl Builder<'_, '_> {
     ) -> super::Lowered<Operand> {
         Ok({
             let (callee, meanings, source) = match &mut target {
-                Target::Static(callee, meanings, source) => {
-                    (core::mem::replace(callee, Callee::Body(0)), core::mem::take(meanings), *source)
-                }
+                Target::Static(callee, meanings, source) => (
+                    core::mem::replace(callee, Callee::Body(0)),
+                    core::mem::take(meanings),
+                    *source,
+                ),
                 Target::Construct {
                     meaning,
                     constructor,
@@ -269,7 +286,7 @@ impl Builder<'_, '_> {
                     };
                     (resolved.0, resolved.1, None)
                 }
-                Target::Value(operand,source) => {
+                Target::Value(operand, source) => {
                     (Callee::Value(*operand), Vec::new(), *source)
                 }
                 Target::Convert(conversion) => {
@@ -279,18 +296,31 @@ impl Builder<'_, '_> {
                     return Ok(self.convert(*conversion, *value, dest)?);
                 }
             };
-            let mut call = Terminator::Call { callee, args: arguments.args, meanings, dest, target: 0 };
+            let mut call = Terminator::Call {
+                callee,
+                args: arguments.args,
+                meanings,
+                dest,
+                target: 0,
+            };
             let prepared = (|| {
-                let Terminator::Call { callee, args, .. } = &call else { unreachable!() };
+                let Terminator::Call { callee, args, .. } = &call else {
+                    unreachable!()
+                };
                 self.record_actual_call(callee, args, source)?;
                 self.record_contract_call(node, callee)?;
                 self.open(node)
             })();
             let target = match prepared {
                 Ok(target) => target,
-                Err(bound) => { super::admission::drain_terminator(&mut call); return Err(bound); }
+                Err(bound) => {
+                    super::admission::drain_terminator(&mut call);
+                    return Err(bound);
+                }
             };
-            let Terminator::Call { target: block, .. } = &mut call else { unreachable!() };
+            let Terminator::Call { target: block, .. } = &mut call else {
+                unreachable!()
+            };
             *block = target;
             self.terminate(call, node)?;
             self.switch_to(target);
@@ -340,7 +370,7 @@ impl Builder<'_, '_> {
                     self.lower_to(supply.value, Some(local(supply.spot)))?;
                     index += 1;
                 }
-                if let Target::Value(Operand::Local(private),_) = *target {
+                if let Target::Value(Operand::Local(private), _) = *target {
                     let argument = local(supply.spot);
                     let tuple_ty = ir::Type::Tuple(alloc::vec![
                         self.lowering.copied_type(&self.locals[private].ty)?,
@@ -407,7 +437,7 @@ impl Builder<'_, '_> {
             // member value through its capture thunk, rather than expect the
             // receiver among this call's remaining supplies.
             let mut target = if bound_member {
-                Target::Value(self.lower(callee)?,Some(callee))
+                Target::Value(self.lower(callee)?, Some(callee))
             } else {
                 self.callee(callee)?
             };
@@ -431,14 +461,14 @@ impl Builder<'_, '_> {
                 }
                 *signature = callable;
             }
-            if let Target::Value(value,source) = target {
+            if let Target::Value(value, source) = target {
                 let private = self.local(
                     self.lowering
                         .copied_type(&self.tables().nodes[callee].ty)?,
                     None,
                 )?;
                 self.assign(private, Rvalue::Use(value), node)?;
-                target = Target::Value(Operand::Local(private),source);
+                target = Target::Value(Operand::Local(private), source);
             }
             // A spot gets a local here when this body fills it: every spot of
             // a full call, only the supplied ones when the rest go to a thunk.
