@@ -44,6 +44,8 @@ pub enum RunError {
     AlreadyDispatched,
     InvalidReply,
     InvalidWithdrawal,
+    /// A run is paused (a call owed or a stop queued); retry once it ends.
+    RunPaused,
     LimitExceeded { bound: RunBound, at: Locator },
 }
 impl From<RunBound> for RunError {
@@ -56,7 +58,7 @@ impl From<RunBound> for RunError {
 }
 
 use super::{
-    producer::{Catalog, Executable},
+    producer::{Catalog, CheckedWithdrawal, Executable},
     profile::{CallId, Dispatched, Invocation, Profile},
     RunMeter,
 };
@@ -155,12 +157,34 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     /// Authenticate source and index reuse before the original scratch join.
     /// Graph/profile/event proof must still accept before this plan is installed.
+    /// A new run selects the newest compatible catalog of `code`.
     fn prepare_code(
         &self,
         code: &Executable,
         meter: Rc<RunMeter>,
     ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
         let code = code.in_latest(Rc::clone(&meter))?;
+        self.prepare_in_catalog(&code, meter)
+    }
+
+    /// The paused run's own code in the catalog it was admitted with: a
+    /// source revision published meanwhile never edits active code.
+    fn prepare_installed(
+        &self,
+        installed: &Installed<'binding, H, R>,
+        meter: Rc<RunMeter>,
+    ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
+        // The same charge as `in_latest` on an unchanged catalog.
+        meter.work(1)?;
+        meter.edges(2)?;
+        self.prepare_in_catalog(&installed.code, meter)
+    }
+
+    fn prepare_in_catalog(
+        &self,
+        code: &Executable,
+        meter: Rc<RunMeter>,
+    ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
         meter.work(1)?;
         let kept = self.installed.as_ref().filter(|installed| {
             Rc::ptr_eq(&installed.code.0.owner, &code.0.owner)
@@ -180,7 +204,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         }
         crate::vm::admission::prepare_program(
             &self.machine,
-            &code,
+            code,
             kept.map_or(&[], |installed| installed.bodies.as_slice()),
             kept.map(|installed| &installed.catalog),
             kept.is_none(),
@@ -547,7 +571,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let (_, result, _) = crate::vm::admission::pending_shape(&self.machine)
             .ok_or(RunError::InvalidContract { at })?;
         // New reply code is gated now, over the current run's own join.
-        let prepared = self.prepare_code(&installed.code, Rc::clone(meter))?;
+        let prepared = self.prepare_installed(installed, Rc::clone(meter))?;
         let roots = super::graph::InputRoots::collect(
             value,
             result,
@@ -739,7 +763,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             return Ok(());
         };
         let meter = Rc::new(RunMeter::new(limits));
-        let prepared = self.prepare_code(&installed.code, Rc::clone(&meter))?;
+        let prepared = self.prepare_installed(installed, Rc::clone(&meter))?;
         let mut roots = super::graph::InputRoots {
             callables: Vec::new(),
         };
@@ -779,6 +803,46 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         installed.profile = Rc::clone(&profile);
         installed.epoch += 1;
         self.profile = profile;
+        Ok(())
+    }
+
+    /// Apply a checked source withdrawal to this machine, as the ordinary
+    /// `Machine::withdraw` after `Session::withdraw`: the installed program
+    /// moves to the withdrawal's post-journal catalog and forgets the
+    /// withdrawn line's definitions, globals, tests and module inits.
+    /// Retained bodies of the live prefix stay usable; later lines may
+    /// reuse the freed indices under fresh creation generations.
+    ///
+    /// # Errors
+    /// `InvalidWithdrawal` unless the ticket comes from the producer of the
+    /// installed code and names a line this machine joined and has not
+    /// withdrawn or moved past (foreign, never joined or duplicate).
+    /// `RunPaused` while a run is paused: its catalog contains the line,
+    /// which the paused code may still reach. Every refusal leaves the
+    /// machine unchanged.
+    pub fn withdraw(
+        &mut self,
+        withdrawal: &CheckedWithdrawal,
+    ) -> Result<(), RunError> {
+        let installed = self.installed.as_mut().filter(|installed| {
+            Rc::ptr_eq(&installed.code.0.owner, &withdrawal.owner)
+                && withdrawal.removed_revision <= installed.catalog.revision
+                && installed.catalog.revision < withdrawal.catalog.revision
+        });
+        let Some(installed) = installed else {
+            return Err(RunError::InvalidWithdrawal);
+        };
+        if crate::vm::admission::waiting(&self.machine)
+            || crate::vm::admission::stop_ready(&self.machine)
+        {
+            return Err(RunError::RunPaused);
+        }
+        crate::vm::admission::withdraw_installed(
+            &mut self.machine,
+            Rc::clone(&withdrawal.catalog.tables),
+            &withdrawal.original,
+        );
+        installed.catalog = Rc::clone(&withdrawal.catalog);
         Ok(())
     }
 
@@ -1146,6 +1210,8 @@ mod reply_tests;
 mod run_tests;
 #[cfg(test)]
 mod replace_tests;
+#[cfg(test)]
+mod withdraw_tests;
 
 #[cfg(test)]
 mod authority_tests {

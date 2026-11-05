@@ -486,6 +486,19 @@ pub(crate) fn install_native_table(
         *installed = natives;
     }
 }
+/// Rebind the installed program to a checked withdrawal's post-journal
+/// tables, then forget the withdrawn line as `Machine::withdraw` does after
+/// the ordinary Session rolled its shared tables back.
+pub(crate) fn withdraw_installed(
+    machine: &mut super::Machine,
+    tables: Rc<core::cell::RefCell<ir::Tables>>,
+    withdrawn: &crate::session::Withdrawn,
+) {
+    if let Some(program) = machine.program.as_mut() {
+        Rc::make_mut(program).tables = tables;
+    }
+    machine.withdraw(withdrawn);
+}
 pub(crate) fn install_natives(
     machine: &mut super::Machine,
     program: &crate::mir::Program,
