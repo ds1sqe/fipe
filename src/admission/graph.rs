@@ -4936,6 +4936,15 @@ impl<'a> Trace<'a> {
             meter.edges(1)?;
             completed.push(CallResult::NativeOutput(output));
         }
+        // The merge compares keys only when some input holds two elements;
+        // an unknown extent has already left the call incomplete.
+        let compares = filtered.is_empty()
+            || filtered.iter().any(|output| {
+                self.outputs
+                    .get(*output)
+                    .and_then(|output| output.kind.selection())
+                    .is_none_or(|extent| extent > 1)
+            });
         for output in filtered {
             meter.edges(1)?;
             completed.push(CallResult::NativeOutput(output));
@@ -4991,6 +5000,7 @@ impl<'a> Trace<'a> {
             targets.extend(entered);
         }
         if callback == NativeCallback::Sort
+            && compares
             && !primitive_type(invocation.result(), &self.prelude)
         {
             let (entered, complete) = self.sort_comparisons(
@@ -5006,7 +5016,10 @@ impl<'a> Trace<'a> {
     /// `Walk::cmp` orders each pair of actual keys through the written `cmp`
     /// row of the receiver key, as `member_invoke` calls it: enter that row's
     /// body with the receiver key at its spot and every key as the other.
-    /// A key type without a written root row is ordered structurally.
+    /// A key without a written root row is walked structurally, and every
+    /// written row reachable below it is entered the same way with the keys'
+    /// projected fields; a reachable row the graph cannot place leaves the
+    /// Sort incomplete.
     fn sort_comparisons(
         &mut self,
         program: &'a crate::mir::Program,
@@ -5036,52 +5049,102 @@ impl<'a> Trace<'a> {
             }
         }
         let mut targets = Vec::new();
+        let mut structural = false;
         for receiver in sources.clone() {
             meter.work(1)?;
             let value = match receiver {
                 ValueSource::Value(value) => Some(value),
                 _ => None,
             };
-            let (body, meanings, spot) =
-                match crate::vm::admission::walked_comparison(
-                    program,
-                    self.shapes,
-                    invocation.result(),
-                    value,
-                    &self.prelude,
-                    Rc::clone(meter),
-                )? {
-                    WalkedComparison::Structural => continue,
-                    WalkedComparison::Unmodeled => {
-                        complete = false;
-                        continue;
-                    }
-                    WalkedComparison::Definition(body, meanings, spot) => {
-                        (body, meanings, spot)
-                    }
-                };
-            // The keys share the concrete key type and never arrive packed,
-            // so every key fits the receiver's row as its paired operand.
-            if sources.iter().any(|source| {
-                matches!(source, ValueSource::Value(Value::Packed(_)))
-            }) {
-                complete = false;
-                continue;
+            match crate::vm::admission::walked_comparison(
+                program,
+                self.shapes,
+                invocation.result(),
+                value,
+                &self.prelude,
+                Rc::clone(meter),
+            )? {
+                WalkedComparison::Structural => structural = true,
+                WalkedComparison::Unmodeled => complete = false,
+                WalkedComparison::Definition(body, meanings, spot) => {
+                    complete &= self.enter_comparison(
+                        receiver, &sources, body, Rc::new(meanings), spot,
+                        &mut targets, meter,
+                    )?;
+                }
             }
-            meter.nodes(1)?;
-            meter.edges(sources.len() + 1)?;
-            let mut arguments = alloc::vec![
-                Some(ArgumentSource::Sources(sources.clone())),
-                Some(ArgumentSource::Sources(sources.clone())),
-            ];
-            arguments[spot] =
-                Some(ArgumentSource::Sources(alloc::vec![receiver]));
-            let target =
-                self.insert(body, Rc::new(meanings), None, arguments, meter)?;
-            meter.edges(1)?;
-            targets.push(target);
+        }
+        if !structural {
+            return Ok((targets, complete));
+        }
+        let Some(nested) = crate::vm::admission::nested_comparisons(
+            program,
+            self.shapes,
+            invocation.result(),
+            &self.prelude,
+            Rc::clone(meter),
+        )?
+        else {
+            return Ok((targets, false));
+        };
+        for row in nested {
+            meter.work(1)?;
+            let meanings = Rc::new(row.meanings);
+            let mut fields = Vec::new();
+            for source in &sources {
+                meter.nodes(1)?;
+                let projected = self.source_work(program, references,
+                    SourceWork::Emit {source: *source, fields: row.fields.clone(), goal: 0}, meter)?;
+                complete &= projected.complete && !projected.values.is_empty();
+                for value in projected.values {
+                    meter.work(u64::try_from(fields.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                    if !fields.contains(&value) {
+                        meter.edges(1)?;
+                        fields.push(value);
+                    }
+                }
+            }
+            for receiver in fields.clone() {
+                meter.work(1)?;
+                complete &= self.enter_comparison(
+                    receiver, &fields, row.body, Rc::clone(&meanings), row.spot,
+                    &mut targets, meter,
+                )?;
+            }
         }
         Ok((targets, complete))
+    }
+
+    /// Enter a written `cmp` row's body for one receiver, paired with every
+    /// operand of the same position. False when the pair is unmodeled.
+    fn enter_comparison(
+        &mut self,
+        receiver: ValueSource<'a>,
+        operands: &[ValueSource<'a>],
+        body: usize,
+        meanings: Rc<Forest>,
+        spot: usize,
+        targets: &mut Vec<usize>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        // The keys share the concrete key type, so every operand fits the
+        // receiver's row as its paired operand unless it arrives packed.
+        if operands.iter().any(|source| {
+            matches!(source, ValueSource::Value(Value::Packed(_)))
+        }) {
+            return Ok(false);
+        }
+        meter.nodes(1)?;
+        meter.edges(operands.len() + 1)?;
+        let mut arguments = alloc::vec![
+            Some(ArgumentSource::Sources(operands.to_vec())),
+            Some(ArgumentSource::Sources(operands.to_vec())),
+        ];
+        arguments[spot] = Some(ArgumentSource::Sources(alloc::vec![receiver]));
+        let target = self.insert(body, meanings, None, arguments, meter)?;
+        meter.edges(1)?;
+        targets.push(target);
+        Ok(true)
     }
 
     fn retain_returned_functions(
@@ -8916,6 +8979,106 @@ mod tests {
                 assert!(!trace.contexts.iter().any(|context| context.entered_by.is_some()
                     && program.receiver_adapters.iter().any(|adapter| adapter.body == context.body)),
                     "receiver-only adapter contexts remain unentered");
+            },
+        );
+    }
+
+    /// The definition body of `K`'s written `cmp` row.
+    fn written_cmp_body(program: &crate::mir::Program, label: &str) -> (usize, usize) {
+        let tables = program.tables.borrow();
+        let member = tables.dispatch.iter().position(|member| member.label == "cmp").unwrap();
+        let row = tables.dispatch[member].rows.iter().position(|row|
+            matches!(row.receiver, ir::Type::Meaning {index, ..} if tables.meanings[index].label == label)).unwrap();
+        let ir::Implementation::Definition {index, ..} = tables.dispatch[member].rows[row].target else {
+            panic!("the written comparison row");
+        };
+        (program.definitions[index].unwrap(), tables.dispatch[member].rows[row].receiver_spot.unwrap())
+    }
+
+    const SORT_KEY_HOST: &str = "pub echo: Integer -> Integer\npub other: Integer -> Integer\npub weigh: Integer -> Integer";
+    const SORT_KEY_HEADER: &str = "use host\nleft: () -> Integer = _ => host.echo 7\nright: () -> Integer = _ => host.other 9\ntype K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if (host.weigh self.n) < other.n { Less } else { Greater } }\n";
+
+    #[test]
+    fn sort_nested_field_written_cmp_enters_the_field_row() {
+        let text = alloc::format!("{SORT_KEY_HEADER}type W: Ord {{ inner: K }}\nkey: (() -> Integer) -> W = callback => W (K (callback ()))\noriginal: Vec<() -> Integer> = [left, right]\nsorted: Vec<() -> Integer> = original | sort --by key\nsorted | {{ [a, b] => (a (), b ()), _ => (0, 0) }}");
+        callback_native_trace(
+            SORT_KEY_HOST,
+            &text,
+            &[("echo", 7, 7), ("other", 9, 9), ("weigh", 9, 1), ("other", 9, 9), ("echo", 7, 7)],
+            |value| matches!(value, Value::Tuple(values) if values.as_slice() == [Value::Int(9), Value::Int(7)]),
+            |trace, program, _, _| {
+                let native = traced_native(trace, program, "sort");
+                let key = traced_body(program, "key");
+                let (written, spot) = written_cmp_body(program, "K");
+                let call = &trace.calls[native];
+                assert!(call.complete, "every comparison row the structural walk reaches is entered");
+                let entered = call.targets.iter().copied().filter(|target| trace.contexts[*target].body == written)
+                    .collect::<Vec<_>>();
+                assert_eq!(entered.len(), 2, "the field's written row enters once per actual inner key");
+                let mut receivers = Vec::new();
+                for entered in entered {
+                    assert_eq!(trace.contexts[entered].entered_by, Some(EnteredBy::Call(native)));
+                    for index in 0..2 {
+                        let Some(Some(ArgumentSource::Sources(sources))) = trace.contexts[entered].arguments.get(index) else {
+                            panic!("both inner keys reach the row");
+                        };
+                        assert!(sources.iter().all(|source| matches!(source,
+                            ValueSource::Aggregate {kind: AggregateKind::Record, context, ..}
+                                if trace.contexts[*context].body == key)),
+                            "each operand is the projected inner K the key callback constructs");
+                        assert_eq!(sources.len(), if index == spot {1} else {2});
+                        if index == spot {receivers.push(sources[0]);}
+                    }
+                }
+                assert!(receivers[0] != receivers[1], "each receiver is a distinct actual inner key");
+                let tables = program.tables.borrow();
+                assert!(trace.calls.iter().any(|call| trace.contexts[call.context].body == written
+                    && trace.contexts[call.context].entered_by.is_some() && call.complete
+                    && matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
+                        crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(index), ..}
+                            if tables.declarations[index].label == "weigh")),
+                    "the nested written comparison runs its actual host request");
+            },
+        );
+    }
+
+    #[test]
+    fn sort_unmodeled_reachable_cmp_is_incomplete() {
+        // The walk reaches K's written row through sequence elements, which
+        // the graph cannot place at a known field.
+        let text = alloc::format!("{SORT_KEY_HEADER}type W: Ord {{ items: Vec<K> }}\nkey: (() -> Integer) -> W = callback => {{ items: Vec<K> = [K (callback ())]\nW items }}\noriginal: Vec<() -> Integer> = [left, right]\nsorted: Vec<() -> Integer> = original | sort --by key\nsorted | {{ [a, b] => (a (), b ()), _ => (0, 0) }}");
+        callback_native_trace(
+            SORT_KEY_HOST,
+            &text,
+            &[("echo", 7, 7), ("other", 9, 9), ("weigh", 9, 1), ("other", 9, 9), ("echo", 7, 7)],
+            |value| matches!(value, Value::Tuple(values) if values.as_slice() == [Value::Int(9), Value::Int(7)]),
+            |trace, program, _, _| {
+                let native = traced_native(trace, program, "sort");
+                assert!(!trace.calls[native].complete,
+                    "a reachable written comparison the graph does not enter never certifies the Sort");
+            },
+        );
+    }
+
+    #[test]
+    fn sort_single_element_enters_no_comparison() {
+        let text = alloc::format!("{SORT_KEY_HEADER}key: (() -> Integer) -> K = callback => K (callback ())\noriginal: Vec<() -> Integer> = [left]\nsorted: Vec<() -> Integer> = original | sort --by key\nsorted | {{ [a] => a (), _ => 0 }}");
+        callback_native_trace(
+            SORT_KEY_HOST,
+            &text,
+            &[("echo", 7, 7), ("echo", 7, 7)],
+            |value| *value == Value::Int(7),
+            |trace, program, _, _| {
+                let native = traced_native(trace, program, "sort");
+                let key = traced_body(program, "key");
+                let (written, _) = written_cmp_body(program, "K");
+                let call = &trace.calls[native];
+                assert!(call.complete);
+                assert!(call.targets.iter().any(|target| trace.contexts[*target].body == key),
+                    "the single key is still computed");
+                assert!(trace.contexts.iter().filter(|context| context.body == written)
+                    .all(|context| context.entered_by.is_none()),
+                    "a one-element merge performs no comparison");
             },
         );
     }

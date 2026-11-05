@@ -2417,6 +2417,94 @@ pub(crate) fn walked_comparison(
     })
 }
 
+/// A written `cmp` row the comparison walk reaches below a structural key
+/// root: the field path to it, innermost first as `SourceWork` reads it, and
+/// the row's function body, witnesses and receiver spot.
+pub(crate) struct NestedComparison {
+    pub(crate) fields: alloc::vec::Vec<usize>,
+    pub(crate) body: usize,
+    pub(crate) meanings: Forest,
+    pub(crate) spot: usize,
+}
+
+/// The written `cmp` rows `Walk::cmp` can reach by recursing structurally
+/// into a key of `key` type whose root has no written row: record fields,
+/// tuple parts, sequence elements and packed payloads, as `ordered_children`
+/// and `child` project them. `None` when a reachable position may select a
+/// row the graph cannot enter at a known field: a declared row, a packed or
+/// open type, or a written row under a sequence or multi-constructor record.
+pub(crate) fn nested_comparisons(
+    program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],key:&Type,
+    prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
+)->Result<Option<alloc::vec::Vec<NestedComparison>>,crate::admission::RunError> {
+    use crate::{admission::{RunError,Locator},value::Reason};
+    use alloc::vec::Vec;
+    let at=Locator::default();
+    let refuse=|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at});
+    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    let mut found=Vec::new();
+    let mut unplaced:Vec<Type>=Vec::new();
+    // Each position: its type, forward field path (when every step to it is
+    // a known field), and the meaning types above it.
+    let mut pending:Vec<(Type,Option<Vec<usize>>,Vec<Type>,bool)>=alloc::vec![(key.clone(),Some(Vec::new()),Vec::new(),true)];
+    while let Some((ty,path,above,root))=pending.pop() {
+        work.allocation(1,above.len().saturating_add(1),above.len().saturating_add(1)).map_err(refuse)?;
+        if !root {
+            match walked_comparison(program,shapes,&ty,None,prelude,Rc::clone(&meter))? {
+                WalkedComparison::Structural=>(),
+                WalkedComparison::Unmodeled=>return Ok(None),
+                WalkedComparison::Definition(body,meanings,spot)=>{
+                    let Some(mut fields)=path else {return Ok(None);};
+                    fields.reverse();
+                    found.push(NestedComparison {fields,body,meanings,spot});
+                    // A written row orders the pair itself: no recursion below it.
+                    continue;
+                }
+            }
+        }
+        let tables=program.tables.borrow();
+        let child=|path:&Option<Vec<usize>>,field:Option<usize>|path.as_ref().zip(field).map(|(path,field)|{let mut path=path.clone();path.push(field);path});
+        let mut children:Vec<(Type,Option<Vec<usize>>)>=Vec::new();
+        match &ty {
+            Type::Unit|Type::Number(_)|Type::Function {..}=>(),
+            Type::Tuple(parts)=>for (index,part) in parts.iter().enumerate() {children.push((part.clone(),child(&path,Some(index))));},
+            // The element count is not a type-level field path here.
+            Type::Array {element,..}=>children.push(((**element).clone(),None)),
+            Type::Meaning {index,arguments} if Some(*index)==prelude.vec||Some(*index)==prelude.deque=>{
+                if let Some(element)=arguments.first() {children.push((element.clone(),None));}
+            }
+            Type::Meaning {index,arguments}=>{
+                let meaning=tables.meanings.get(*index).ok_or(RunError::InvalidReference {at})?;
+                let single=meaning.constructors.len()==1;
+                for constructor in &meaning.constructors {
+                    for (field,original) in constructor.fields.iter().enumerate() {
+                        let mut projected=super::resource::materialize(&original.ty,&meaning.parameters,arguments,&tables,&work,&mut Ok).map_err(refuse)?;
+                        let projected=projected.0.pop().ok_or(RunError::InvalidReference {at})?;
+                        children.push((projected,child(&path,single.then_some(field))));
+                    }
+                }
+            }
+            Type::Packed(_)|Type::Parameter(_)|Type::Session(_)|Type::All(_)|Type::Not(_)|Type::Sum(_)=>return Ok(None),
+        }
+        drop(tables);
+        for (child,mut path) in children.into_iter().rev() {
+            work.pay(u64::try_from(above.len().saturating_add(unplaced.len())).unwrap_or(u64::MAX)).map_err(refuse)?;
+            // A recursive position has no finite field path. Positions
+            // without one reach the same rows wherever they occur, so each
+            // such type is walked once.
+            if child==ty || above.contains(&child) {path=None;}
+            if path.is_none() {
+                if unplaced.contains(&child) {continue;}
+                unplaced.push(child.clone());
+            }
+            let mut next=above.clone();
+            if matches!(ty,Type::Meaning {..}) {next.push(ty.clone());}
+            pending.push((child,path,next,false));
+        }
+    }
+    Ok(Some(found))
+}
+
 pub(crate) fn protocol_body_context(program:&crate::mir::Program,body:usize,meanings:&[Type],meter:Rc<RunMeter>)->Result<Forest,crate::admission::RunError> {
     use crate::{admission::{RunError,Locator},value::Reason};let at=Locator {body:Some(body),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));let result=(||{let tables=program.tables.borrow();work.nodes(1)?;work.edges(meanings.len())?;let mut copied=Forest::default();for ty in meanings {let mut ty=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;copied.0.append(&mut ty.0);}if let Some(result)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.protocol_result.as_ref()) {let mut ty=super::calls::peel_protocol_result(&mut copied,result,&work)?;copied.0[result.meaning]=ty.0.pop().expect("one protocol result");}Ok(copied)})();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},Into::into))
 }
