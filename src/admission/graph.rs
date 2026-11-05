@@ -608,6 +608,28 @@ impl<'a> InputRoots<'a> {
                             complete &= ready;
                         }
                     }
+                    // A derived walk enters the written rows it meets below
+                    // its root, which this graph does not model.
+                    if let crate::mir::Callee::Derived {
+                        kind:
+                            kind @ (ir::Derived::Eq
+                            | ir::Derived::Cmp
+                            | ir::Derived::Show),
+                        ..
+                    } = callee
+                    {
+                        let label = match kind {
+                            ir::Derived::Eq => "eq",
+                            ir::Derived::Cmp => "cmp",
+                            _ => "show",
+                        };
+                        complete &= trace.walk_modeled(
+                            program,
+                            &[label],
+                            shape.parameters(),
+                            &meter,
+                        )?;
+                    }
                     if matches!(callee, crate::mir::Callee::Derived {kind: ir::Derived::Default, ..}) {
                         let (root, ready, entered) = trace.default_root(program, &references, call, &meter)?;
                         complete &= ready;
@@ -651,6 +673,12 @@ impl<'a> InputRoots<'a> {
                                 &meter,
                             )?;
                         }
+                        complete &= trace.native_walk_modeled(
+                            program,
+                            *declaration,
+                            shape.parameters(),
+                            &meter,
+                        )?;
                         if let Some(evidence) = crate::vm::admission::native_default_output(
                             program, (body, block), &shape, &trace.prelude, Rc::clone(&meter))? {
                             meter.edges(1)?;
@@ -2968,6 +2996,19 @@ impl<'a> Trace<'a> {
             if args.len() != shape.parameters().len() {
                 return Err(invalid());
             }
+            // A host's declared row runs as a host call, not a native one;
+            // the graph does not model it here.
+            {
+                let tables = program.tables.borrow();
+                let namespace = tables
+                    .declarations
+                    .get(declaration)
+                    .ok_or_else(invalid)?
+                    .namespace;
+                if Some(namespace) != tables.prelude_namespace {
+                    return Ok((Vec::new(), Vec::new(), false));
+                }
+            }
             let mut complete = crate::vm::admission::native_callback(
                 program,
                 declaration,
@@ -4918,14 +4959,22 @@ impl<'a> Trace<'a> {
             else {
                 return Err(invalid());
             };
+            // A primitive scalar accumulator carries no callable
+            // provenance, so its place needs no source.
+            let scalar = primitive_type(
+                invocation.parameters().first().ok_or_else(invalid)?,
+                &self.prelude,
+            );
             meter.nodes(1)?;
-            Some(ArgumentSource::Operand(OperandUse {
-                default: None,
-                context,
-                block: *target,
-                before: 0,
-                operand: crate::mir::Operand::Local(*dest),
-                fields: Vec::new(),
+            Some((!scalar).then(|| {
+                ArgumentSource::Operand(OperandUse {
+                    default: None,
+                    context,
+                    block: *target,
+                    before: 0,
+                    operand: crate::mir::Operand::Local(*dest),
+                    fields: Vec::new(),
+                })
             }))
         } else {
             None
@@ -4964,7 +5013,12 @@ impl<'a> Trace<'a> {
             let mut supplied = Vec::with_capacity(2);
             if let Some(accumulator) = &accumulator {
                 meter.edges(1)?;
-                supplied.push(Some(accumulator.copied(meter)?));
+                supplied.push(
+                    accumulator
+                        .as_ref()
+                        .map(|source| source.copied(meter))
+                        .transpose()?,
+                );
             }
             supplied.push(input);
             let (entered, callback_results, complete) = self.apply_sources(
@@ -6007,6 +6061,232 @@ impl<'a> Trace<'a> {
                 }
             }
         }
+    }
+
+    /// Whether a native that may hand its operands to a member (the walks of
+    /// `eq`, `cmp` and `show`, `len` off a sequence or text, `sum`'s `add`
+    /// and `zero`, `count`'s `eq`) can reach no written row the graph does
+    /// not enter: no position of an operand type selects a written row of
+    /// those members. Any other native touches no member.
+    fn native_walk_modeled(
+        &self,
+        program: &crate::mir::Program,
+        declaration: usize,
+        parameters: &[ir::Type],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let labels: &[&str] = {
+            let tables = program.tables.borrow();
+            let native =
+                tables.declarations.get(declaration).ok_or_else(invalid)?;
+            if Some(native.namespace) != tables.prelude_namespace {
+                return Ok(true);
+            }
+            match native.label.as_str() {
+                "eq" | "count" => &["eq"],
+                "cmp" => &["cmp"],
+                "show" => &["show"],
+                // A sequence or text extent is read without a member.
+                "len" if parameters.first().is_some_and(|ty| matches!(ty, ir::Type::Array { .. })
+                    || matches!(ty, ir::Type::Meaning { index, .. }
+                        if [self.prelude.vec, self.prelude.string].contains(&Some(*index)))) => return Ok(true),
+                "len" => &["len"],
+                "sum" => &["add", "zero"],
+                _ => return Ok(true),
+            }
+        };
+        self.walk_modeled(program, labels, parameters, meter)
+    }
+
+    /// Whether a structural walk over values of the `parameters` types can
+    /// select no written row of the `labels` members at any position.
+    fn walk_modeled(
+        &self,
+        program: &crate::mir::Program,
+        labels: &[&str],
+        parameters: &[ir::Type],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let tables = program.tables.borrow();
+        // The meanings with a written row of those members; a written row on
+        // any other receiver may match every position.
+        let mut written = Vec::new();
+        for member in &tables.dispatch {
+            meter.work(1)?;
+            if !labels.contains(&member.label.as_str()) {
+                continue;
+            }
+            for row in &member.rows {
+                meter.work(1)?;
+                let prelude_native = matches!(row.target, ir::Implementation::Declared(index)
+                    if tables.declarations.get(index).is_some_and(|declared|
+                        Some(declared.namespace) == tables.prelude_namespace));
+                if prelude_native
+                    || matches!(row.target, ir::Implementation::Derived { .. })
+                {
+                    continue;
+                }
+                match row.receiver {
+                    ir::Type::Meaning { index, .. } => {
+                        meter.edges(1)?;
+                        written.push(index);
+                    }
+                    _ => return Ok(false),
+                }
+            }
+        }
+        // ponytail: a fixed visit cap stands in for a finite-shape proof of
+        // non-uniform recursive types; past it the native stays incomplete.
+        const VISITS: usize = 64;
+        let mut seen: Vec<ir::Type> = Vec::new();
+        let mut pending = Vec::new();
+        for ty in parameters {
+            pending.append(
+                &mut crate::vm::admission::copy_type(ty, Rc::clone(meter))?.0,
+            );
+        }
+        while let Some(ty) = pending.pop() {
+            meter.work(
+                u64::try_from(seen.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            if primitive_type(&ty, &self.prelude)
+                || matches!(ty, ir::Type::Number(_))
+                || seen.contains(&ty)
+            {
+                continue;
+            }
+            if seen.len() == VISITS {
+                return Ok(false);
+            }
+            meter.nodes(1)?;
+            seen.push(ty.clone());
+            let mut push = |ty: &ir::Type,
+                            parameters: &[usize],
+                            arguments: &[ir::Type]| {
+                let mut ty = crate::vm::admission::project_type(
+                    ty,
+                    parameters,
+                    arguments,
+                    &tables,
+                    Rc::clone(meter),
+                )?;
+                pending.append(&mut ty.0);
+                Ok::<_, RunError>(())
+            };
+            match &ty {
+                ir::Type::Tuple(parts) => {
+                    for part in parts {
+                        push(part, &[], &[])?;
+                    }
+                }
+                ir::Type::Array { element, .. } => push(element, &[], &[])?,
+                ir::Type::Meaning { index, arguments } => {
+                    if written.contains(index) {
+                        return Ok(false);
+                    }
+                    let meaning =
+                        tables.meanings.get(*index).ok_or_else(invalid)?;
+                    if Some(*index) == self.prelude.vec
+                        || Some(*index) == self.prelude.deque
+                    {
+                        for argument in arguments {
+                            push(argument, &[], &[])?;
+                        }
+                    }
+                    for constructor in &meaning.constructors {
+                        for field in &constructor.fields {
+                            push(&field.ty, &meaning.parameters, arguments)?;
+                        }
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether every value of type `ty` projected through `fields` (the
+    /// outermost field last, as `SourceWork` pops them) is a primitive
+    /// scalar, on each constructor that has the projected field.
+    fn projected_primitive(
+        &self,
+        program: &crate::mir::Program,
+        ty: &ir::Type,
+        fields: &[usize],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let tables = program.tables.borrow();
+        let mut current = core::mem::take(
+            &mut crate::vm::admission::copy_type(ty, Rc::clone(meter))?.0,
+        );
+        for field in fields.iter().rev() {
+            let mut next = Vec::new();
+            for ty in &current {
+                meter.work(1)?;
+                let mut projected =
+                    |ty: &ir::Type,
+                     parameters: &[usize],
+                     arguments: &[ir::Type]| {
+                        let mut ty = crate::vm::admission::project_type(
+                            ty,
+                            parameters,
+                            arguments,
+                            &tables,
+                            Rc::clone(meter),
+                        )?;
+                        next.append(&mut ty.0);
+                        Ok::<_, RunError>(())
+                    };
+                match ty {
+                    ir::Type::Tuple(parts) => match parts.get(*field) {
+                        Some(part) => projected(part, &[], &[])?,
+                        None => return Ok(false),
+                    },
+                    ir::Type::Array { element, .. } => {
+                        projected(element, &[], &[])?
+                    }
+                    ir::Type::Meaning { index, arguments }
+                        if Some(*index) == self.prelude.vec
+                            || Some(*index) == self.prelude.deque =>
+                    {
+                        projected(
+                            arguments.first().ok_or_else(invalid)?,
+                            &[],
+                            &[],
+                        )?;
+                    }
+                    ir::Type::Meaning { index, arguments } => {
+                        let meaning =
+                            tables.meanings.get(*index).ok_or_else(invalid)?;
+                        for constructor in &meaning.constructors {
+                            if let Some(original) =
+                                constructor.fields.get(*field)
+                            {
+                                projected(
+                                    &original.ty,
+                                    &meaning.parameters,
+                                    arguments,
+                                )?;
+                            }
+                        }
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            current = next;
+        }
+        Ok(!current.is_empty()
+            && current.iter().all(|ty| primitive_type(ty, &self.prelude)))
     }
 
     fn source_work(
@@ -7381,10 +7661,10 @@ impl<'a> Trace<'a> {
                     break;
                 }
             }
-            if let Some(done) = previous {
-                if !done {
-                    results[goal].complete = false;
-                }
+            // A revisit of the same read into the same goal adds nothing:
+            // that goal already holds, or will hold once the first visit
+            // exits, every value the read can yield (a least fixpoint).
+            if previous.is_some() {
                 continue;
             }
             SourceWork::reserve(item.fields.len(), meter)?;
@@ -8036,6 +8316,7 @@ impl<'a> Trace<'a> {
                             if matches!(prior.terminator,Terminator::Call {dest,..} if dest==local)
                             {
                                 let mut targets = false;
+                                let mut scalar = None;
                                 for call in &self.calls {
                                     meter.work(1)?;
                                     if call.context != item.context
@@ -8049,14 +8330,43 @@ impl<'a> Trace<'a> {
                                     }
                                     // A complete call answering a primitive
                                     // scalar (a native, a host reply, a
-                                    // comparison) needs no value source, as
-                                    // a constant does not.
-                                    targets |= call.complete
-                                        && item.fields.is_empty()
-                                        && primitive_type(
-                                            call.shape.result(),
-                                            &self.prelude,
-                                        );
+                                    // comparison), or the read projecting
+                                    // one out of its result, needs no value
+                                    // source, as a constant does not. A
+                                    // generic result is read at the
+                                    // destination's type in this context.
+                                    if call.complete && scalar.is_none() {
+                                        let mut primitive = self
+                                            .projected_primitive(
+                                                program,
+                                                call.shape.result(),
+                                                &item.fields,
+                                                meter,
+                                            )?;
+                                        if !primitive {
+                                            let local_type = crate::vm::admission::local_context(
+                                                program,
+                                                self.shapes,
+                                                context.body,
+                                                local,
+                                                &context.meanings.0,
+                                                Rc::clone(meter),
+                                            )?;
+                                            primitive = self
+                                                .projected_primitive(
+                                                    program,
+                                                    local_type
+                                                        .0
+                                                        .first()
+                                                        .ok_or_else(invalid)?,
+                                                    &item.fields,
+                                                    meter,
+                                                )?;
+                                        }
+                                        scalar = Some(primitive);
+                                    }
+                                    targets |=
+                                        call.complete && scalar == Some(true);
                                     for result in &call.results {
                                         targets = true;
                                         meter.work(1)?;
@@ -20891,5 +21201,418 @@ mod tests {
                 assert!(constructed(entered[0], 0), "the receiver built over the root input");
             });
         }
+    }
+
+    /// Run `wrapper input` on the ordinary VM, answering every host request
+    /// with `reply`, then trace the stored `wrapper` from its `Run` entry as
+    /// `receiver_trace` does, without requiring completeness. Returns the
+    /// VM's request count and outcome, and the graph's refusal or its
+    /// incomplete entered calls, each named by its native or host label,
+    /// else by its callee kind.
+    fn receiver_graph(
+        module: Option<&str>,
+        defs: &str,
+        input: i64,
+        places: (Scalar, Scalar),
+        reply: &Value,
+    ) -> (
+        usize,
+        Outcome<Result<Value, crate::vm::Fault>>,
+        Result<Vec<alloc::string::String>, RunError>,
+    ) {
+        let declarations = || {
+            let mut declarations = crate::decl::Declarations::new();
+            if let Some(module) = module {
+                declarations.module("methods", module).unwrap();
+            }
+            declarations
+        };
+        let module_ast = crate::parse::parse(crate::lex::lex(&alloc::format!(
+            "{defs}wrapper"
+        )))
+        .unwrap();
+        let unit = crate::check::check(
+            &module_ast,
+            &declarations(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let executed = crate::compile::compile(&unit);
+        let mut control = Machine::new(None);
+        let prelude = Prelude::new(&executed.tables.borrow());
+        let value = match places.0 {
+            Scalar::Int => Value::Int(input),
+            Scalar::Bool => prelude.bool(input != 0),
+        };
+        let mut outcome = control.run_with_input(&executed, value).unwrap();
+        let mut asked = 0;
+        while let Outcome::Request(_) = outcome {
+            asked += 1;
+            outcome = control.reply(
+                &executed,
+                crate::embed::Reply::Value(Ok(reply.clone())),
+            );
+        }
+        let (machine, values, shapes) = stored_callback_fixture(
+            &alloc::format!("{defs}(wrapper, 7, \"s\")"),
+            declarations(),
+        );
+        let program = machine.program().unwrap();
+        let tables = program.tables.borrow();
+        let prelude = Prelude::new(&tables);
+        let scalar = |place| ir::Type::Meaning {
+            index: match place {
+                Scalar::Int => prelude.integer,
+                Scalar::Bool => prelude.bool,
+            }
+            .unwrap(),
+            arguments: Vec::new(),
+        };
+        let expected = ir::Type::Function {
+            parameter: Box::new(scalar(places.0)),
+            result: Box::new(scalar(places.1)),
+        };
+        let mut roots = InputRoots::collect(
+            &values[0],
+            &expected,
+            &tables,
+            &prelude,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        drop(tables);
+        roots
+            .closure_parts(
+                program,
+                &shapes,
+                &prelude,
+                Rc::new(RunMeter::new(RunLimits::default())),
+            )
+            .unwrap();
+        let Value::Function(wrapper) = &values[0] else {
+            unreachable!()
+        };
+        let references = crate::vm::admission::program_references(
+            program,
+            &shapes,
+            &[wrapper.body],
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        roots.callables.truncate(1);
+        let fuel = machine.charged();
+        let traced = (|| {
+            let mut trace = roots.calls(
+                program,
+                &shapes,
+                &references,
+                &machine,
+                Rc::new(RunMeter::new(RunLimits::default())),
+            )?;
+            let activation = Rc::new(RunMeter::new(RunLimits::default()));
+            let root = trace
+                .contexts
+                .iter()
+                .position(|context| context.body == wrapper.body)
+                .unwrap();
+            trace.enter(root, EnteredBy::Run, &activation)?;
+            loop {
+                let mut progress = trace.enter_guard_targets(&activation)?;
+                for call in 0..trace.calls.len() {
+                    progress |= trace.enter_call_targets(call, &activation)?;
+                }
+                if !progress {
+                    break;
+                }
+            }
+            let tables = program.tables.borrow();
+            Ok(trace
+                .calls
+                .iter()
+                .filter(|call| {
+                    trace.contexts[call.context].entered_by.is_some()
+                        && !call.complete
+                })
+                .map(|call| {
+                    match &program.bodies[call.site.0].blocks[call.site.1]
+                        .terminator
+                    {
+                        crate::mir::Terminator::Call {
+                            callee:
+                                crate::mir::Callee::Native(index)
+                                | crate::mir::Callee::Host(index),
+                            ..
+                        } => tables.declarations[*index].label.clone(),
+                        crate::mir::Terminator::Call {
+                            callee: crate::mir::Callee::Derived { kind, .. },
+                            ..
+                        } => alloc::format!("derived {kind:?}"),
+                        crate::mir::Terminator::Call {
+                            callee: crate::mir::Callee::Dispatch { .. },
+                            ..
+                        } => "dispatch".into(),
+                        crate::mir::Terminator::Call {
+                            callee: crate::mir::Callee::Value(_),
+                            ..
+                        } => "value".into(),
+                        _ => "body".into(),
+                    }
+                })
+                .collect())
+        })();
+        assert_eq!(machine.charged(), fuel);
+        (asked, outcome, traced)
+    }
+
+    const ECHO_HOST: &str = "pub echo: Integer -> Integer";
+
+    #[test]
+    fn member_walks_into_written_rows_stay_incomplete() {
+        // Each walk reaches a written row whose body asks the host: the VM
+        // runs it (one request), so the graph, which does not enter it, must
+        // leave the walking call incomplete rather than certify it.
+        let k_eq = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (methods.echo self.n) == other.n }\n";
+        let k_show = "type K: Show { n: Integer }\nimpl K: Show { show = self => { x = methods.echo 1\n\"k\" } }\ntype W: Show { inner: K }\n";
+        let int = (Scalar::Int, Scalar::Int);
+        let bool = (Scalar::Int, Scalar::Bool);
+        for (defs, places, walk) in [
+            ("type C: Len { n: Integer }\nimpl C: Len { len: Self -> Natural = self => { x = methods.echo 1\n2 } }\nwrapper: Integer -> Integer = k => len (C k)\n".into(), int, "len"),
+            (alloc::format!("{k_show}wrapper: Integer -> Integer = k => {{ s = show (W (K k))\n1 }}\n"), int, "show"),
+            (alloc::format!("{k_show}sh = x => x.show\nwrapper: Integer -> Integer = k => {{ s = sh (W (K k))\n1 }}\n"), int, "derived Show"),
+            (alloc::format!("{k_eq}type W: Eq {{ inner: K }}\nwrapper: Integer -> Bool = k => (W (K k)) == (W (K 1))\n"), bool, "derived Eq"),
+            (alloc::format!("{k_eq}type W: Eq {{ inner: K }}\nsame = a b => a == b\nwrapper: Integer -> Bool = k => same (W (K k)) (W (K 1))\n"), bool, "derived Eq"),
+            ("type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if (methods.echo self.n) < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\nwrapper: Integer -> Bool = k => (W (K k)) < (W (K 1))\n".into(), bool, "derived Cmp"),
+            ("type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((methods.echo self.n) + other.n) }\nimpl V: Zero { zero = V 0 }\nwrapper: Integer -> Integer = k => { xs: Vec<V> = [V k, V 1]\n(xs | sum).n }\n".into(), int, "sum"),
+            (alloc::format!("{k_eq}wrapper: Integer -> Integer = k => {{ xs: Vec<K> = [K k, K 1]\nc = xs | count\n1 }}\n"), int, "count"),
+        ] {
+            let defs = alloc::format!("use methods\n{defs}");
+            let (asked, outcome, traced) = receiver_graph(Some(ECHO_HOST), &defs, 5, places, &Value::Int(1));
+            assert_eq!(asked, 1, "{defs}: the VM runs the written row");
+            assert!(matches!(outcome, Outcome::Done(Ok(_))), "{defs}: {outcome:?}");
+            let incomplete = traced.unwrap();
+            assert!(incomplete.iter().any(|call| call == walk), "{defs}: {incomplete:?}");
+        }
+        // Negative controls: walks that meet no written row stay complete.
+        for (defs, places) in [
+            ("type W: Eq { n: Integer }\nwrapper: Integer -> Bool = k => (W k) == (W 1)\n", bool),
+            ("wrapper: Integer -> Integer = k => { xs: Vec<Integer> = [k]\nlen xs }\n", int),
+            ("type P: Show { n: Integer }\nwrapper: Integer -> Integer = k => { s = show (P k)\n1 }\n", int),
+        ] {
+            let (asked, outcome, traced) = receiver_graph(None, defs, 5, places, &Value::Int(1));
+            assert_eq!(asked, 0);
+            assert!(matches!(outcome, Outcome::Done(Ok(_))), "{defs}: {outcome:?}");
+            assert_eq!(traced.unwrap(), Vec::<alloc::string::String>::new(), "{defs}");
+        }
+    }
+
+    #[test]
+    fn fold_scalar_accumulator_completes() {
+        for (step, expected) in [("acc + x", 8), ("x + acc", 8), ("x + 1", 3)] {
+            receiver_trace(None, &alloc::format!("wrapper: Integer -> Integer = k => [1, 2] | fold k (acc x => {step})\n"),
+                5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(expected), |traced| {
+                    assert_eq!(traced.entered_operations("fold"), [true]);
+                    assert!(traced.entered_operations("add").iter().all(|complete| *complete),
+                        "the step reads a scalar accumulator without a source");
+                });
+        }
+    }
+
+    #[test]
+    fn fold_identity_callable_accumulator_completes() {
+        // `acc item => acc` returns the threaded accumulator: the Fold result
+        // is its least fixpoint, the initial callback, never unknown.
+        receiver_trace(None, "step: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nwrapper: Integer -> Integer = k => { f = [1, 2] | fold (x => x + k) step\nf 1 }\n",
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(6), |traced| {
+                assert_eq!(traced.entered_operations("fold"), [true]);
+                let initial = traced.wrapper_closure(0);
+                assert!(traced.trace.contexts.iter().any(|context| context.body == initial
+                    && matches!(context.entered_by, Some(EnteredBy::Call(_)))),
+                    "the applied Fold result enters the initial callback");
+            });
+        // A step that returns either the accumulator or a new closure: both
+        // reach the application.
+        receiver_trace(None, "step: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => if item > 1 { acc } else { x => x + item }\nwrapper: Integer -> Integer = k => { f = [1, 2] | fold (x => x + k) step\nf 1 }\n",
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(2), |traced| {
+                let step = traced_body(traced.program, "step");
+                let returned = created_closure(traced.program, step);
+                assert!(traced.trace.contexts.iter().any(|context| context.body == returned
+                    && matches!(context.entered_by, Some(EnteredBy::Call(_)))),
+                    "the step's own closure is entered by the application");
+            });
+    }
+
+    #[test]
+    fn projected_scalar_of_host_result_completes() {
+        let reply = Value::Tuple(Rc::new(vec![Value::Int(2), Value::Int(3)]));
+        let (asked, outcome, traced) = receiver_graph(Some("pub pair: Integer -> Integer * Integer"),
+            "use methods\nwrapper: Integer -> Integer = k => methods.pair k | { (a, b) => a + b }\n",
+            5, (Scalar::Int, Scalar::Int), &reply);
+        assert_eq!(asked, 1);
+        assert_eq!(outcome, Outcome::Done(Ok(Value::Int(5))));
+        assert_eq!(
+            traced.unwrap(),
+            Vec::<alloc::string::String>::new(),
+            "each scalar part of the complete host reply needs no source"
+        );
+    }
+
+    #[test]
+    fn host_declared_receiverless_row_is_incomplete_not_refused() {
+        // A generic literal at a host meaning selects the host's declared
+        // `literal` row by its witness alone; the VM hands it to the host.
+        let (asked, _, traced) = receiver_graph(
+            Some("pub type H: Add & Literal { pub n: Integer }\nimpl H: Add { add: Self -> (self: Self) -> Self }\nimpl H: Literal { literal: Form -> Self }"),
+            "use methods\nlit: Add a, Literal a => a -> a = x => x + 1\nwrapper: Integer -> Integer = k => { h = lit (methods.H k)\n1 }\n",
+            5, (Scalar::Int, Scalar::Int), &Value::Int(1));
+        assert_eq!(asked, 1, "the VM asks the host for the literal");
+        let incomplete =
+            traced.expect("an unmodeled host row is incomplete, not a refusal");
+        assert!(
+            incomplete.iter().any(|call| call == "dispatch"),
+            "{incomplete:?}"
+        );
+    }
+
+    #[test]
+    fn walked_comparison_written_criterion_matches_installed_natives() {
+        // `walked_comparison` counts a declared row as written outside the
+        // prelude; the VM counts it written when no native implements it.
+        // Both agree when every prelude row is a checked native and no host
+        // row is.
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("methods", "pub type H: Ord { pub n: Integer }\nimpl H: Ord { cmp: Self -> (self: Self) -> Ordering }").unwrap();
+        let module = crate::parse::parse(crate::lex::lex("use methods\ntype K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if self.n < other.n { Less } else { Greater } }\ncompare: Ord a => a -> a -> Ordering = a b => a.cmp b\nh: methods.H -> methods.H -> Ordering = a b => compare a b\n(compare 1 2, compare (K 1) (K 2), h)")).unwrap();
+        let unit = crate::check::check(
+            &module,
+            &declarations,
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let program = crate::compile::compile(&unit);
+        let program = &program;
+        // Dispatch rows are lowered as the run reaches their member.
+        let mut machine = Machine::new(None);
+        assert!(matches!(machine.run(program), Outcome::Done(Ok(_))));
+        let tables = program.tables.borrow();
+        let mut seen = (false, false);
+        for member in tables
+            .dispatch
+            .iter()
+            .filter(|member| member.label == "cmp")
+        {
+            for row in &member.rows {
+                let ir::Implementation::Declared(declaration) = row.target
+                else {
+                    continue;
+                };
+                let prelude = Some(tables.declarations[declaration].namespace)
+                    == tables.prelude_namespace;
+                let native = crate::vm::admission::native_callback(
+                    program,
+                    declaration,
+                    Rc::new(RunMeter::new(RunLimits::default())),
+                )
+                .is_ok();
+                assert_eq!(
+                    prelude, native,
+                    "{}",
+                    tables.declarations[declaration].label
+                );
+                if prelude {
+                    seen.0 = true
+                } else {
+                    seen.1 = true
+                }
+            }
+        }
+        assert_eq!(
+            seen,
+            (true, true),
+            "both a prelude and a host cmp row are checked"
+        );
+    }
+
+    #[test]
+    fn unmodeled_graph_residuals_stay_incomplete() {
+        let k = "type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if self.n < other.n { Less } else { Greater } }\n";
+        let sorted = |key: &str, extra: &str| {
+            alloc::format!("{k}{extra}key = {key}\nwrapper: Integer -> Integer = v => {{ xs: Vec<Integer> = [v, 1]\nxs | sort --by key | sum }}\n")
+        };
+        for (module, defs, residual) in [
+            // A written row under sequence elements, array elements, a
+            // multi-constructor field, a recursive position, or a host row.
+            (None, sorted("x => { items: Vec<K> = [K x]\nW items }", "type W: Ord { items: Vec<K> }\n"), "sort"),
+            (None, sorted("x => W [K x]", "type W: Ord { items: [K; 1] }\n"), "sort"),
+            (None, sorted("x => A (K x)", "type W: Ord { A(k: K), B(k: K) }\n"), "sort"),
+            (None, sorted("x => Cons (K x) Nil", "type L: Ord { Nil, Cons(k: K, rest: L) }\n"), "sort"),
+            // A `Self.x` written row selected by its witness alone.
+            (None, "type U: Add & Literal { n: Integer }\nimpl U: Add { add = self other => U (self.n + other.n) }\nimpl U: Literal { literal = f => U 1 }\nlit: Add a, Literal a => a -> a = x => x + 1\nwrapper: Integer -> Integer = k => (lit (U k)).n\n".into(), "dispatch"),
+            // A scalar projected under a switch on a non-primitive result:
+            // the switch needs the scrutinee's constructor sources.
+            (None, "wrapper: Integer -> Integer = k => { xs: Vec<Integer> = [k, 2]\nxs | first | { Just x => x + 1, Nothing => 0 } }\n".into(), "add"),
+            // Elements of a native's non-primitive result.
+            (None, "wrapper: Integer -> Integer = k => { xs: Vec<Integer> = [k, 2]\nxs | enumerate | map ((i, x) => x + 1) | sum }\n".into(), "map"),
+        ] {
+            let (asked, outcome, traced) = receiver_graph(module, &defs, 5, (Scalar::Int, Scalar::Int), &Value::Int(1));
+            assert_eq!(asked, 0);
+            assert!(matches!(outcome, Outcome::Done(Ok(_))), "{defs}: {outcome:?}");
+            let incomplete = traced.expect("a residual is incomplete, never a refusal");
+            assert!(incomplete.iter().any(|call| call == residual), "{defs}: {incomplete:?}");
+        }
+        // A host-declared comparison row: the VM hands it to the host.
+        let (asked, _, traced) = receiver_graph(Some("pub type H: Ord { pub n: Integer }\nimpl H: Ord { cmp: Self -> (self: Self) -> Ordering }"),
+            &alloc::format!("use methods\n{}", sorted("x => methods.H x", "")), 5, (Scalar::Int, Scalar::Int), &Value::Int(1));
+        assert_eq!(asked, 1);
+        assert!(traced.unwrap().iter().any(|call| call == "sort"));
+    }
+
+    #[test]
+    fn checked_run_of_sort_fold_and_native_call_results_matches_the_machine() {
+        let text = "type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if self.n < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\ninc: Integer -> Integer = x => x + 1\nstep: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nkey: Integer -> W = x => W (K x)\nxs: Vec<Integer> = [3, 1, 2]\nf: Integer -> Integer = xs | fold (x => x + 10) step\nsorted: Vec<Integer> = xs | sort --by key\n(sorted | { [a, b, c] => a * 100 + b * 10 + c, _ => 0 }) + (f (inc 1)) + ((inc 2) + 1)";
+        let mut source = crate::admission::producer::CheckedSession::new(
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(report) = source.line(text) else {
+            panic!("original source publication")
+        };
+        let report = report.unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        let code = report.executable().unwrap();
+        let fuel = Some(1_000_000);
+        let mut control = Machine::new(fuel);
+        let expected = control.run(&code.0.program);
+        assert_eq!(expected, Outcome::Done(Ok(Value::Int(123 + 12 + 4))));
+        let interface = crate::admission::Interface::check(
+            &crate::decl::Declarations::new(),
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+        let profile = Rc::new(
+            crate::admission::profile::Profile::<(), crate::embed::Reply>::new(
+                interface,
+                Vec::new(),
+                crate::admission::ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut owner =
+            super::super::runtime::CheckedMachine::new(profile, fuel);
+        let outcome = owner
+            .run(code, RunLimits::default())
+            .expect("the checked graph certifies the run");
+        // Fuel parity is checked inside the runtime module; its machine is
+        // private to it.
+        assert_eq!(outcome, expected);
     }
 }
