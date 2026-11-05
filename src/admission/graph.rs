@@ -8047,6 +8047,16 @@ impl<'a> Trace<'a> {
                                     if !call.complete {
                                         results[goal].complete = false;
                                     }
+                                    // A complete call answering a primitive
+                                    // scalar (a native, a host reply, a
+                                    // comparison) needs no value source, as
+                                    // a constant does not.
+                                    targets |= call.complete
+                                        && item.fields.is_empty()
+                                        && primitive_type(
+                                            call.shape.result(),
+                                            &self.prelude,
+                                        );
                                     for result in &call.results {
                                         targets = true;
                                         meter.work(1)?;
@@ -10975,7 +10985,9 @@ mod tests {
                 matches!(source, ValueSource::Value(value) if core::ptr::eq(*value, old))),
                 "the original live slot is visible before the new Store");
             let (after, complete) = trace.sources(program, &references, query(statement + 1), &probe).unwrap();
-            assert!(!complete && after.is_empty(),
+            // The future reply is a complete Host call's Integer, which
+            // needs no value source; the old slot value is never visible.
+            assert!(complete && after.is_empty(),
                 "the preceding Store's future Host result replaces the old physical value");
             assert!(core::ptr::eq(machine.globals().find(|(index, _)| *index == definition).unwrap().1, old));
             assert_eq!(machine.charged(), charged);
@@ -20721,6 +20733,60 @@ mod tests {
                 let entered = traced.entered_arguments("show");
                 assert!(!matches!(entered[0].first(), Some(Some(ArgumentSource::Sources(sources))) if !sources.is_empty()),
                     "the opened scalar payload, which has no source, replaces its package");
+            });
+    }
+
+    impl ReceiverTrace<'_> {
+        /// Entered calls to the native or host declaration `label`, each
+        /// with its completeness.
+        fn entered_operations(&self, label: &str) -> Vec<bool> {
+            let tables = self.program.tables.borrow();
+            self.trace.calls.iter().filter(|call| self.trace.contexts[call.context].entered_by.is_some()
+                && matches!(self.program.bodies[call.site.0].blocks[call.site.1].terminator,
+                    crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index) | crate::mir::Callee::Host(index), ..}
+                        if tables.declarations[index].label == label))
+                .map(|call| call.complete).collect()
+        }
+    }
+
+    const NATIVE_HOST: &str = "pub echo: Integer -> Integer";
+
+    #[test]
+    fn arithmetic_over_call_result_completes() {
+        receiver_trace(None, "inc: Integer -> Integer = x => x + 1\nwrapper: Integer -> Integer = k => (inc k) + 1\n",
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(7), |traced| {
+                assert_eq!(traced.entered_operations("add"), [true, true],
+                    "the outer add reads the body's complete native return");
+            });
+    }
+
+    #[test]
+    fn host_result_arithmetic_feeds_next_host_call() {
+        receiver_trace(Some(NATIVE_HOST), "use methods\nwrapper: Integer -> Integer = k => methods.echo ((methods.echo k) + 2)\n",
+            5, (Scalar::Int, Scalar::Int), 2, |value, _| *value == Value::Int(1), |traced| {
+                assert_eq!(traced.entered_operations("echo"), [true, true]);
+                assert_eq!(traced.entered_operations("add"), [true],
+                    "the add reads the complete host reply and feeds the next request");
+            });
+    }
+
+    #[test]
+    fn sum_over_map_output_completes() {
+        receiver_trace(None, &alloc::format!("{RECEIVER_OPM}call = r d => r.op d\nms = [M 1, M 2]\nwrapper: Integer -> Integer = k => ms | map (r => call r k) | sum\n"),
+            5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(13), |traced| {
+                assert_eq!(traced.entered_operations("sum"), [true],
+                    "sum reads each mapped element's complete callback return");
+                assert_eq!(traced.entered_rows(), ["op:M"]);
+            });
+    }
+
+    #[test]
+    fn native_eq_of_callback_results_completes() {
+        receiver_trace(None, "type M: Eq { f: Integer -> Integer }\nimpl M: Eq { eq = self other => (self.f 1) == (other.f 1) }\nleft = M (x => x)\nright = M (x => x + 1)\nwrapper: Integer -> Bool = k => left == right\n",
+            1, (Scalar::Int, Scalar::Bool), 0, |value, prelude| *value == prelude.bool(false), |traced| {
+                let natives = traced.entered_operations("eq");
+                assert!(!natives.is_empty() && natives.iter().all(|complete| *complete),
+                    "native eq over both field callback returns is complete");
             });
     }
 
