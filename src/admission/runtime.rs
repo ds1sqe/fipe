@@ -120,6 +120,100 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             meter,
         )
     }
+
+    /// Begin a stepped run of `code` after the complete admission gate.
+    ///
+    /// # Errors
+    /// A typed refusal, before any effect; the old Machine stays untouched.
+    pub fn begin(
+        &mut self,
+        code: &Executable,
+        limits: super::RunLimits,
+    ) -> Result<(), RunError> {
+        self.enter(code, None, limits)
+    }
+
+    /// Begin a stepped run whose last line is applied to `input`, after the
+    /// complete admission gate (C8 order: code, arity, input, graph, commit).
+    ///
+    /// # Errors
+    /// A typed refusal, before any effect; the old Machine stays untouched.
+    pub fn begin_with_input(
+        &mut self,
+        code: &Executable,
+        input: crate::value::Value,
+        limits: super::RunLimits,
+    ) -> Result<(), RunError> {
+        self.enter(code, Some(input), limits)
+    }
+
+    /// Every step before `install` borrows the Machine immutably, so a refusal
+    /// cannot alter its waiting call, queued stops, caches or charged fuel.
+    fn enter(
+        &mut self,
+        code: &Executable,
+        input: Option<crate::value::Value>,
+        limits: super::RunLimits,
+    ) -> Result<(), RunError> {
+        // C9: each execution-entry attempt pays a fresh, independent meter.
+        let meter = Rc::new(RunMeter::new(limits));
+        let prepared = self.prepare_code(code, Rc::clone(&meter))?;
+        let program = prepared.program();
+        let mut roots = match &input {
+            Some(value) => crate::vm::admission::input_spot(
+                program,
+                &meter,
+                |spot, tables| {
+                    super::graph::InputRoots::collect(
+                        value,
+                        spot,
+                        tables,
+                        prepared.prelude(),
+                        Rc::clone(&meter),
+                    )
+                },
+            )?,
+            None => super::graph::InputRoots {
+                callables: Vec::new(),
+            },
+        };
+        roots.closure_parts(
+            program,
+            prepared.shapes(),
+            prepared.prelude(),
+            Rc::clone(&meter),
+        )?;
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            prepared.target_catalog(),
+            Rc::clone(&meter),
+        )?;
+        let trace = roots.calls_prepared(
+            &prepared,
+            &references,
+            &self.machine,
+            Rc::clone(&meter),
+        )?;
+        let natives =
+            self.prove_calls(&prepared, &trace, Rc::clone(&meter))?.natives;
+        drop(trace);
+        drop(roots);
+        let ready = prepared.finish(&natives, meter)?;
+        let (_program, bodies, code) = ready.install(&mut self.machine);
+        self.installed = Some(Installed {
+            catalog: Rc::clone(&code.0.catalog),
+            bodies,
+            code,
+        });
+        crate::vm::admission::begin_installed_with_input(
+            &mut self.machine,
+            input,
+        );
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

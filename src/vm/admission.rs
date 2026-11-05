@@ -1197,6 +1197,47 @@ pub(crate) fn begin_installed(machine: &mut super::Machine) {
     machine.stepping = true;
 }
 
+/// Begin the installed run as legacy `begin_with_input` would. Its input fuel
+/// is charged only here, after every admission gate accepted.
+pub(crate) fn begin_installed_with_input(
+    machine: &mut super::Machine,
+    input: Option<crate::value::Value>,
+) {
+    machine.stepping = true;
+    let Some(input) = input else { return };
+    let program = machine.joined();
+    let line = program.bodies[program.main].node;
+    if let Err(reason) = machine.admit_input(&program, &input) {
+        machine.end();
+        machine.stepping = false;
+        machine.stops.push_back(super::Stop::Done(Err(
+            super::Machine::fault(&program, line, reason),
+        )));
+        return;
+    }
+    machine.input = Some(super::Input::Owed { value: input, line });
+}
+
+/// The scratch main's input spot, with the legacy `borrowed_input_spot` arity
+/// rule, before any supplied value is inspected.
+pub(crate) fn input_spot<T>(
+    program: &crate::mir::Program,
+    meter: &RunMeter,
+    visit: impl FnOnce(
+        &Type,
+        &ir::Tables,
+    ) -> Result<T, crate::admission::RunError>,
+) -> Result<T, crate::admission::RunError> {
+    meter.work(1)?;
+    let tables = program.tables.borrow();
+    let spot = super::borrowed_input_spot(program, &tables).map_err(
+        |error| crate::admission::RunError::InputArity {
+            spots: error.spots,
+        },
+    )?;
+    visit(spot, &tables)
+}
+
 pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) {
     machine.admission_meter = Some(meter);
 }
