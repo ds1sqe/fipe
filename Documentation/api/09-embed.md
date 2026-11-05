@@ -432,6 +432,89 @@ Use explicit abandonment/withdrawal rather than treating `run`, `begin` or
 `withdraw` as a cancellation protocol. No automatic Host cleanup or async token
 API is implied; REPL lifecycle delivery is a separate contract.
 
+## Guarded runs
+
+The `Machine` above runs any compiled program. It does not check, before the
+first effect, that the Host implements the members the run can reach:
+
+- A missing handler is found only when its request arrives, after earlier
+  effects; what happens then is the driver's choice.
+- Callbacks a script passes as input, or a Host returns in a reply, are not
+  traced before they run.
+- A reply of the wrong shape Faults the run (`Host`); a reply with none owed or
+  of the wrong kind panics; the driver matches replies to calls itself.
+
+The guarded path in `fipe::admission` does those checks first. It is not yet
+exported from the crate; [runtime admission](../runtime-admission.md) owns its
+guarantees, lifecycle, limits and errors. Its run entry, with a handler table
+built from the Host's own checked header:
+
+~~~text
+Entry::new(selector, Transport, handler: Fn(&mut H, Invocation) -> R) -> Entry<'p, H, R>
+Profile::new(Interface, Vec<Entry<'p, H, R>>, ProfileLimits) -> Result<Profile<'p, H, R>, RunError>
+CheckedSession::new(Declarations, check::Options, Limits, ProducerLimits)
+    -> Result<CheckedSession, PrepareError>
+CheckedSession::line(&mut self, &str) -> Outcome<Result<CheckedReport, PrepareError>>
+CheckedMachine::new(Rc<Profile<'p, H, R>>, fuel: Option<u64>) -> CheckedMachine<'p, H, R>
+CheckedMachine::run(&mut self, &Executable, RunLimits)
+    -> Result<Outcome<Result<Value, Fault>>, RunError>
+CheckedMachine::dispatch(&mut self, &mut H, RunLimits) -> Result<Dispatched<R>, RunError>
+CheckedMachine::reply(&mut self, &CallId, Reply, RunLimits)
+    -> Result<Outcome<Result<Value, Fault>>, RunError>
+~~~
+
+```rust
+use std::rc::Rc;
+use fipe::admission::{
+    CheckedMachine, CheckedSession, Entry, Interface, Limits, ProducerLimits,
+    Profile, ProfileLimits, RunLimits, Transport,
+};
+use fipe::{check, decl::Declarations, embed::{Outcome, Reply}, value::Value};
+
+struct Counter { reads: i64 }
+
+let header = || {
+    let mut declarations = Declarations::new();
+    declarations.module("io", "pub read: () -> Integer").unwrap();
+    declarations
+};
+
+// The handler table: `read` is implemented by a closure over the Host.
+let interface = Interface::check(&header(), &[], Limits::default()).unwrap();
+let read = interface.members().iter()
+    .position(|source| source.member.name == "read").unwrap();
+let entries = vec![Entry::new(read, Transport::Scalar, |host: &mut Counter, _call| {
+    host.reads += 1;
+    Reply::Value(Ok(Value::Int(host.reads)))
+})];
+let profile = Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap());
+
+// The script is checked by its own session.
+let mut session = CheckedSession::new(
+    header(), check::Options::default(), Limits::default(), ProducerLimits::default(),
+).unwrap();
+let Outcome::Done(report) = session.line("use io\n(io.read ()) + (io.read ())") else {
+    unreachable!("no file modules are used")
+};
+let code = report.unwrap().into_executable().expect("the line checks");
+
+// `run` refuses before any effect unless every reachable call is served.
+let mut machine = CheckedMachine::new(profile, None);
+let mut host = Counter { reads: 0 };
+let limits = RunLimits::default();
+let mut outcome = machine.run(&code, limits).unwrap();
+while let Outcome::Request(_) = outcome {
+    // The handler runs once; its reply is checked before it is delivered.
+    let (call, reply) = machine.dispatch(&mut host, limits).unwrap().into_parts();
+    outcome = machine.reply(&call, reply, limits).unwrap();
+}
+assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(3)))));
+```
+
+A handler may return any `R`; the driver turns it into a `Reply`. An admission
+refusal of a run, a dispatch or a reply returns a `RunError` before any effect
+and leaves the machine, including any owed call, unchanged.
+
 ## Session
 
 ~~~text

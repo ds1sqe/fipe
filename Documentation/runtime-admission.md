@@ -1,0 +1,390 @@
+# Runtime admission
+
+The guarded runtime proves a whole run before any Host handler runs. A run is
+admitted only when every Host member it can reach, through its code, its input
+and every callback a reply hands back, is implemented by the Host's handler
+table with a compatible contract and a supported transport. Otherwise it is
+refused with a typed error and the machine is left exactly as it was.
+
+The legacy `vm::Machine` path in the [embedding API](api/09-embed.md) runs any
+compiled program and discovers a missing handler only when its request arrives,
+after earlier effects. The guarded path moves that discovery before the first
+effect.
+
+**Availability.** The guarded types are not yet exported from the crate. The
+public route today is the legacy `Machine` path. This page describes the guarded
+design and its API as implemented inside `fipe::admission`; the names below are
+the ones that module uses.
+
+## Pieces
+
+| Type | Role |
+| --- | --- |
+| `CheckedSession` | Checks source lines like `Session` and publishes each accepted line as an `Executable`. |
+| `Executable` | Checked compiler output bound to the session that produced it. There is no conversion from a public `Unit` or `Program`. |
+| `Interface` | The Host header, checked independently of the script's session. |
+| `Entry`, `Profile` | The handler table: one entry per implemented member, with its transport and handler closure. |
+| `CheckedMachine` | Owns a VM `Machine` and runs `Executable`s against one `Profile`. |
+
+A `Profile` is immutable. The same entry table is used to prove membership at
+admission and to dispatch the call later, so a run cannot be admitted against one
+handler and served by another. An entry's handler may be a capturing closure; it
+can borrow a specific provider for the profile's lifetime `'p`.
+
+~~~text
+Entry::new(selector: usize, transport: Transport,
+           handler: impl for<'c> Fn(&mut H, Invocation<'c>) -> R + 'p) -> Entry<'p, H, R>
+Profile::new(interface: Interface, entries: Vec<Entry<'p, H, R>>, limits: ProfileLimits)
+    -> Result<Profile<'p, H, R>, RunError>
+CheckedMachine::new(profile: Rc<Profile<'p, H, R>>, fuel: Option<u64>) -> CheckedMachine<'p, H, R>
+Transport = Value | Scalar
+~~~
+
+`selector` is an index into `interface.members()`. `Profile::new` refuses a
+selector that is out of range, names written Fipe code rather than a provider,
+or does not come from a Host or `commands` module (`InvalidProfile`), and a
+selector listed twice (`DuplicateEntry`). `fuel` is the ordinary VM fuel budget;
+admission work is metered separately (see [Limits](#limits)).
+
+`Transport::Value` carries any checked value, including resources and
+callbacks. `Transport::Scalar` carries only `()`, `Bool`, `Integer`, `F32`,
+`F64` and `String` in every parameter and the result. A generic parameter or
+result of a Scalar entry is checked at dispatch against the actual call.
+
+Sources: [`Entry::new`](../src/admission/profile.rs),
+[`Profile::new`](../src/admission/profile.rs),
+[`CheckedMachine::new`](../src/admission/runtime.rs),
+[`CheckedMachine::prove_calls`](../src/admission/runtime.rs),
+[`CheckedMachine::dispatch`](../src/admission/runtime.rs).
+
+## What admission guarantees
+
+Every run entry, `begin`, `begin_with_input`, `run` and `run_with_input`, goes
+through one gate. There is no shortcut entry and no placeholder that admits a
+run while part of its graph is unchecked. The gate checks, in this order:
+
+1. **Code.** The `Executable` comes from a live `CheckedSession`, and its indexes
+   agree with the code this machine already joined. A new run selects the newest
+   compatible published catalog of its session. Otherwise `MissingProducer`,
+   `StaleContext` or `InvalidReference`.
+2. **Input arity.** For an input entry, the last line must make a function with
+   exactly one open spot, before the supplied value is looked at. Otherwise
+   `InputArity { spots }`.
+3. **Input value.** The value must fit the spot's type and domain. Callbacks
+   inside it must have well-formed parts. Otherwise `InputMismatch` or
+   `InvalidInputReference`.
+4. **Graph.** The complete call graph is traced from the run's entries and the
+   callbacks in its input, including dispatch rows and native callbacks. Every
+   reached Host call is matched to a profile entry, its source contract is
+   compared with the profile's header, and its transport is checked. Every
+   reached intrinsic is checked against the session's intrinsic catalog.
+   Otherwise `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport`,
+   `MissingIntrinsic` or `IncompatibleIntrinsic`.
+5. **Commit.** Natives are selected and the plan is installed. Only now does the
+   run begin and is the input's VM fuel charged.
+
+Earlier steps win: a wrong arity together with a missing member reports
+`InputArity`, and a top-level type mismatch reports `InputMismatch` even when the
+supplied function would call an absent member.
+
+Every step before the commit reads the machine through shared borrows, and the
+commit cannot fail. So a refusal leaves the whole old machine unchanged: its
+owed call, queued stops, globals, caches and charged fuel. A refused new run does
+not disturb a call the previous run still owes. The gate invokes no handler and
+executes no program code; handlers run only from `dispatch`.
+
+Sources: [`CheckedMachine::enter`](../src/admission/runtime.rs),
+[`CheckedMachine::prepare_code`](../src/admission/runtime.rs),
+[`validate_join_keys`](../src/admission/runtime.rs),
+[`Executable::in_latest`](../src/admission/producer.rs),
+[`input_spot`](../src/vm/admission.rs),
+[`CheckedMachine::prove`](../src/admission/runtime.rs),
+[`begin_installed_with_input`](../src/vm/admission.rs).
+
+## Lifecycle
+
+A run is either driven to its next Host request with `run`, or stepped stop by
+stop with `begin` and `next_stop`. Each owed call is then dispatched once and
+replied to once.
+
+~~~text
+CheckedMachine::begin(&mut self, &Executable, RunLimits) -> Result<(), RunError>
+CheckedMachine::begin_with_input(&mut self, &Executable, Value, RunLimits) -> Result<(), RunError>
+CheckedMachine::run(&mut self, &Executable, RunLimits)
+    -> Result<Outcome<Result<Value, Fault>>, RunError>
+CheckedMachine::run_with_input(&mut self, &Executable, Value, RunLimits)
+    -> Result<Outcome<Result<Value, Fault>>, RunError>
+CheckedMachine::next_stop(&mut self, RunLimits) -> Result<Stop, RunError>
+CheckedMachine::dispatch(&mut self, &mut H, RunLimits) -> Result<Dispatched<R>, RunError>
+CheckedMachine::answer(&mut self, &CallId, Reply, RunLimits) -> Result<(), RunError>
+CheckedMachine::reply(&mut self, &CallId, Reply, RunLimits)
+    -> Result<Outcome<Result<Value, Fault>>, RunError>
+CheckedMachine::replace_profile(&mut self, Rc<Profile<'p, H, R>>, RunLimits) -> Result<(), RunError>
+CheckedMachine::withdraw(&mut self, &CheckedWithdrawal) -> Result<(), RunError>
+~~~
+
+This stepped run is refused while the profile lacks `read`, then admitted and
+served once `read` is registered:
+
+```rust
+use std::rc::Rc;
+use fipe::admission::{
+    CheckedMachine, CheckedSession, Entry, Interface, Limits, ProducerLimits,
+    Profile, ProfileLimits, RunError, RunLimits, Transport,
+};
+use fipe::{check, decl::Declarations, embed::{Outcome, Reply}, value::Value, vm::Stop};
+
+struct Counter { reads: i64 }
+
+let header = || {
+    let mut declarations = Declarations::new();
+    declarations.module("io", "pub read: () -> Integer\npub write: Integer -> ()").unwrap();
+    declarations
+};
+// A profile over its own checked header, implementing only `names`.
+let profile = |names: &[&str]| {
+    let interface = Interface::check(&header(), &[], Limits::default()).unwrap();
+    let entries = names.iter().map(|name| {
+        let selector = interface.members().iter()
+            .position(|source| source.member.name == *name).unwrap();
+        Entry::new(selector, Transport::Scalar, |host: &mut Counter, _call| {
+            host.reads += 1;
+            Reply::Value(Ok(Value::Int(host.reads)))
+        })
+    }).collect();
+    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+};
+
+let mut session = CheckedSession::new(
+    header(), check::Options::default(), Limits::default(), ProducerLimits::default(),
+).unwrap();
+let Outcome::Done(report) = session.line("use io\n(io.read ()) + 1") else {
+    unreachable!("no file modules are used")
+};
+let code = report.unwrap().into_executable().expect("the line checks");
+
+let limits = RunLimits::default();
+let mut host = Counter { reads: 0 };
+let mut machine = CheckedMachine::new(profile(&["write"]), None);
+// Refused before any effect: nothing implements `read`.
+assert!(matches!(machine.begin(&code, limits), Err(RunError::MissingMember { .. })));
+
+machine.replace_profile(profile(&["read"]), limits).unwrap(); // idle: taken as is
+machine.begin(&code, limits).unwrap();
+let result = loop {
+    match machine.next_stop(limits).unwrap() {
+        Stop::Request(_) => {
+            let (call, reply) = machine.dispatch(&mut host, limits).unwrap().into_parts();
+            machine.answer(&call, reply, limits).unwrap(); // stops; next_stop resumes
+        }
+        Stop::Done(result) => break result,
+        Stop::Before(_) | Stop::After(..) => {}
+    }
+};
+assert_eq!(result, Ok(Value::Int(2)));
+assert_eq!(host.reads, 1);
+```
+
+`run` and `run_with_input` are `begin` or `begin_with_input` followed by stepping
+to the first `Request` or `Done`, so they have no admission path of their own.
+
+### next_stop
+
+`next_stop` steps from the current state. On a Host request it binds the call to
+the entry admitted for its declaration and keeps the emitted `Request`, that
+binding and a fresh `CallId` while the call is owed. Until it is replied to,
+`next_stop` reports the same `Request` again without stepping. Without a run
+that can stop (none begun, or already ended) it refuses with `InvalidCall`. A request with no admitted binding is
+`InvalidContract`; admission makes that unreachable for admitted code.
+
+### dispatch
+
+`dispatch` checks, without side effects: a call is owed (`InvalidCall`), it was
+not dispatched yet (`AlreadyDispatched`), and each generic Scalar transport fits
+the actual arguments (`UnsupportedTransport`). It then marks the call dispatched
+and invokes the call's original handler exactly once. A repeat, even after a
+handler panic, cannot run it twice. The result is `Dispatched<R>`: the handler's
+own `R`, unchecked, and the call's `CallId`.
+
+The handler receives an `Invocation` with the declaration, its selector, the
+original source site, the actual arguments and `with` environment, the
+instantiated parameter, result and witness types, and the pending resource
+projections `pending_resource_type()` and `pending_resource_type_at(path)`.
+Those projections read the frozen expectation and charge the dispatch meter,
+never VM fuel. When a handler exhausts that meter, it receives a projection
+error; the call stays dispatched.
+
+### answer and reply
+
+Both take the call's `CallId` and run the same preflight first:
+
+1. The id names this machine's current, dispatched call. A stale, foreign,
+   undispatched or already replied id is `InvalidCall`.
+2. `Reply::File` is `InvalidReply`. `Reply::Value(Err(message))` is accepted and
+   becomes the ordinary runtime Fault (`Reason::Host`) at the call.
+3. A value must fit the owed result's frozen shape and domain; otherwise
+   `InvalidReply`. A resource issued for another session is refused here.
+4. When the value carries a function, its graph is traced and proved against
+   the run's current profile, as at admission. A new binding becomes part of the
+   run.
+
+The preflight reads the machine through shared borrows, so every refusal leaves
+the waiting call, the owed call, the profile and fuel intact, and the same call
+can be answered again. `answer` then delivers the value and stops. `reply`
+also reserves the next step's binding lookup before it delivers, then runs on
+to the next `Request` or `Done`. An accepted reply is never rolled back: a
+refusal from a later `next_stop` leaves it delivered.
+
+### replace_profile
+
+Without a paused run, the new profile is simply taken; the next `begin` proves
+against it. A paused run (a call owed or a stop queued) is first re-proved,
+purely, against the new profile: the graph admission traced from its entries,
+its input and every accepted callback-carrying reply. On acceptance, later
+requests and reply code bind to the new profile under the next profile epoch. A
+call already owed, dispatched or not, keeps its `CallId` and its original
+handler until it retires: an issued operation is never retargeted. A refusal
+leaves the machine, owed call, profile and epoch unchanged.
+
+The re-proof covers everything the run could reach, not only what lies after
+the current position. A replacement that drops a member the run used only
+earlier is therefore refused while the run is paused.
+
+### withdraw
+
+`withdraw` applies a `CheckedWithdrawal` from `CheckedSession::withdraw`, as
+`Machine::withdraw` follows `Session::withdraw`. The machine forgets the
+withdrawn line's definitions, globals, tests and module initialization; the
+live prefix stays usable and later lines may reuse the freed indexes.
+
+- `InvalidWithdrawal`: the ticket is from another session, names a line this
+  machine never joined, was already applied, or the machine has since joined a
+  later line. Apply a withdrawal before running newer code.
+- `RunPaused`: a run is paused. The paused code may still reach the line. The
+  same ticket becomes valid once the run ends.
+
+A source revision published while a run is paused does not change that run:
+replies and profile replacement keep using the catalog the run was admitted
+with.
+
+Sources: [`CheckedMachine::next_stop`](../src/admission/runtime.rs),
+[`CheckedMachine::dispatch`](../src/admission/runtime.rs),
+[`Invocation`](../src/admission/profile.rs),
+[`CheckedMachine::preflight`](../src/admission/runtime.rs),
+[`CheckedMachine::answer`](../src/admission/runtime.rs),
+[`CheckedMachine::reply`](../src/admission/runtime.rs),
+[`CheckedMachine::run`](../src/admission/runtime.rs),
+[`CheckedMachine::replace_profile`](../src/admission/runtime.rs),
+[`CheckedMachine::withdraw`](../src/admission/runtime.rs),
+[`CheckedMachine::prepare_installed`](../src/admission/runtime.rs),
+[`CheckedSession::withdraw`](../src/admission/producer.rs).
+
+## Call identity
+
+A `CallId` binds four things: the machine that issued it, the run, the request
+within that run, and the profile epoch. Two ids are equal only when all four
+match, and the machine part compares by owner identity, so an id with equal
+numbers from another machine is still foreign. Its fields are private: a
+declaration number cannot be turned into an id.
+
+- Each request gets a fresh id; a finished call's id is never current again.
+- A new `begin` starts a new run. The epoch advances when a run begins under a
+  different profile or a paused run accepts `replace_profile`.
+- An id issued before a replacement stays current for its own call; it does not
+  move to the new epoch.
+
+Sources: [`CallId`](../src/admission/profile.rs),
+[`CheckedMachine::current`](../src/admission/runtime.rs),
+[`CheckedMachine::enter`](../src/admission/runtime.rs).
+
+## Limits
+
+Admission work is counted in logical units on a meter, separately from VM fuel.
+Each attempt gets a fresh meter: every `CheckedSession` line, reply or
+withdrawal, every `Profile::new`, and every `CheckedMachine` call that takes
+`RunLimits`. `CheckedMachine::withdraw` takes none: it validates its ticket in
+constant work and then does the ordinary `Machine::withdraw` work.
+
+| `RunLimits` field | Default | Counts |
+| --- | --- | --- |
+| `nodes` | 1,000,000 | graph and copy nodes |
+| `edges` | 4,000,000 | graph edges and bindings |
+| `members` | 65,536 | member comparisons |
+| `work` | 100,000,000 | all logical work, including each node, edge and member |
+
+`ProducerLimits` and `ProfileLimits` are the same type with the same defaults.
+The source `Interface` keeps its own `Limits`. Bounds are inclusive. Each charge
+is reserved before the work it pays for; exceeding one gives
+`LimitExceeded { bound }` and the entry's usual refusal guarantees. Every entry
+charges before its first mutation, and `begin`'s proof already pays at least
+each later step's binding lookup, so a run that `begin` admitted does not exceed
+the same limits while stepping.
+
+These are logical quotas. They do not bound CPU time, heap, stack depth or
+latency.
+
+Sources: [`RunLimits`](../src/admission/limits.rs),
+[`RunMeter::reserve`](../src/admission/limits.rs),
+[`CheckedSession::line`](../src/admission/producer.rs),
+[`lookup`](../src/admission/runtime.rs).
+
+## Errors
+
+`RunError` refusals come before effects. A runtime failure after admission is a
+`vm::Fault` inside `Outcome::Done`, never a `RunError`.
+
+| `RunError` | Meaning |
+| --- | --- |
+| `MissingProducer`, `StaleContext`, `InvalidReference`, `InvalidContract` | The code or the machine's state does not authenticate. |
+| `InputArity { spots }`, `InputMismatch`, `InvalidInputReference` | The supplied input is refused. |
+| `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport` | A reached Host member is absent, its contract differs, or its transport cannot carry the call. |
+| `MissingIntrinsic`, `IncompatibleIntrinsic` | A reached intrinsic is absent from, or differs from, the session's catalog. |
+| `InvalidProfile { selector }`, `DuplicateEntry { selector }` | `Profile::new` refused an entry. |
+| `InvalidCall`, `AlreadyDispatched`, `InvalidReply` | A step, dispatch or reply does not match the current call. |
+| `InvalidWithdrawal`, `RunPaused` | The withdrawal ticket is never valid here, or is valid only after the run ends. |
+| `LimitExceeded { bound, at }` | A logical limit was reached. |
+
+`required` in member errors is the member's selector in the code's own source
+catalog. Most variants also carry `at: Locator`, bounded coordinates of the
+refusal: optional body, block, node, source and member indexes, plus a source
+span. A locator copies no source text or values.
+
+`PrepareError` is the source side's refusal:
+
+| `PrepareError` | Meaning |
+| --- | --- |
+| `InvalidDeclarations(Error)` | `CheckedSession::new` refused the declarations. |
+| `InvalidState` | The session is in the wrong state for the call, for example `CheckedSession::reply` with no file request owed or with a non-file reply. |
+| `InvalidTicket` | `CheckedSession::withdraw` with a ticket from another session or for a line that is not its last published one. |
+| `InvalidSource { site }` | Checked source could not be published, for example `Executable::check_source` on source with diagnostics. |
+| `LimitExceeded { bound }` | The producer's logical limit was reached. |
+| `RevisionExhausted` | The session's revision counter overflowed. |
+
+A line with diagnostics is not an error: its `CheckedReport` lists them and has
+no `Executable`.
+
+Sources: [`RunError`](../src/admission/runtime.rs),
+[`Locator`](../src/admission/runtime.rs),
+[`PrepareError`](../src/admission/runtime.rs),
+[`CheckedSession::reply`](../src/admission/producer.rs),
+[`Executable::check_source`](../src/admission/producer.rs),
+[`CheckedSession::finish`](../src/admission/producer.rs).
+
+## What admission does not guarantee
+
+- **Resources.** CPU time, heap, stack depth and latency are not bounded; the
+  limits are logical quotas.
+- **Handler behavior.** Admission proves that an entry exists, matches its
+  contract and can carry the call. It does not prove that the handler returns
+  correct data or never fails. Grants are the handler's per-call policy: a
+  handler that refuses returns `Reply::Value(Err(..))`, which is a runtime
+  Fault at that call.
+- **Rollback.** Effects of accepted dispatches and replies are not undone by a
+  later refusal or Fault.
+- **Delayed input.** There is no combined entry that reads input lazily after
+  the gate. A caller that reads input from a stream acquires the whole value
+  first, then calls `run_with_input`.
+- **Cancellation.** `CheckedMachine` has no `abandon`; a paused run must be
+  driven to its end before `withdraw`.
+- **Other routes.** Standard, the REPL, the debug adapter, FFI providers and the
+  native and LLVM backends do not use this path yet.

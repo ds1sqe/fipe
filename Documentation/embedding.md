@@ -108,6 +108,11 @@ Host permission and liveness checks remain necessary even when language type fit
 succeeds. [The embedding API](api/09-embed.md#requests-and-replies) owns the precise
 request, reply and input contracts.
 
+This walkthrough drives the `Machine` directly, so a missing handler surfaces
+only when its request arrives. The guarded path, not yet exported, proves every
+reachable call against your handler table before the first effect; see
+[runtime admission](runtime-admission.md).
+
 ## Exercise an application-owned Kernel
 
 The `src/lib.rs` copied earlier is the complete small Host implementation. It is
