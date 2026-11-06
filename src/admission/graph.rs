@@ -270,9 +270,7 @@ impl<'a> InputRoots<'a> {
         machine: &'a crate::vm::Machine,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
-        self.calls_using(
-            program, shapes, references, machine, None, None, meter,
-        )
+        self.calls_using(program, shapes, references, machine, None, meter)
     }
     #[cfg(test)]
     pub(super) fn calls_prepared(
@@ -299,8 +297,7 @@ impl<'a> InputRoots<'a> {
             prepared.shapes(),
             references,
             machine,
-            Some(prepared),
-            input,
+            Some((prepared, input)),
             meter,
         )
     }
@@ -314,10 +311,15 @@ impl<'a> InputRoots<'a> {
         shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
-        prepared: Option<&'a crate::vm::admission::PreparedProgram>,
-        input: Option<&'a Value>,
+        // The prepared run, and the input main's result is applied to.
+        run: Option<(
+            &'a crate::vm::admission::PreparedProgram,
+            Option<&'a Value>,
+        )>,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
+        let (prepared, input) = run
+            .map_or((None, None), |(prepared, input)| (Some(prepared), input));
         meter.nodes(1)?;
         meter.edges(references.len())?;
         meter.work(
