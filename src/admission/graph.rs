@@ -346,6 +346,7 @@ impl<'a> InputRoots<'a> {
             input,
             input_complete: true,
             roots: Vec::new(),
+            global_entries: Vec::new(),
         };
         if let Some(prepared) = prepared {
             prepared.visit_entries(machine, meter, |body, meanings| {
@@ -472,6 +473,13 @@ impl<'a> InputRoots<'a> {
                                     Vec::new(),
                                     meter,
                                 )?;
+                                if !trace
+                                    .global_entries
+                                    .contains(&(cursor, target))
+                                {
+                                    meter.edges(1)?;
+                                    trace.global_entries.push((cursor, target));
+                                }
                                 if trace.contexts[cursor].entered_by.is_some() {
                                     progress |= trace.enter(
                                         target,
@@ -1543,6 +1551,8 @@ pub(super) struct Trace<'a> {
     /// Contexts of the input's and replies' callables: code the run may
     /// enter from outside the traced calls.
     roots: Vec<usize>,
+    /// Global initializers a context's reads may run: (reader, initializer).
+    global_entries: Vec<(usize, usize)>,
 }
 /// A witness of possible entry in this run. Retaining code creates no witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2000,7 +2010,8 @@ impl<'a> Trace<'a> {
             }
         };
         // Live code: what the run enters, and what a root's code reaches
-        // through traced calls. Other contexts retain code for its bindings
+        // through the same edges entry follows (traced calls, guard tests,
+        // global initializers). Other contexts retain code for its bindings
         // only; whatever runs of it is entered through some traced call.
         meter.nodes(1)?;
         meter.edges(self.contexts.len())?;
@@ -2023,6 +2034,14 @@ impl<'a> Trace<'a> {
                 }
                 for &target in &call.targets {
                     meter.work(1)?;
+                    progress |= !core::mem::replace(&mut live[target], true);
+                }
+            }
+            for &(owner, target) in
+                self.guard_entries.iter().chain(&self.global_entries)
+            {
+                meter.work(1)?;
+                if live[owner] {
                     progress |= !core::mem::replace(&mut live[target], true);
                 }
             }
@@ -9671,6 +9690,7 @@ fn borrowed_values<'a>(
         input: None,
         input_complete: true,
         roots: Vec::new(),
+        global_entries: Vec::new(),
     };
     let (sources, _complete) =
         trace.sources(program, references, query, meter)?;
@@ -18306,6 +18326,7 @@ mod tests {
                 input: trace.input,
                 input_complete: trace.input_complete,
                 roots: trace.roots.clone(),
+                global_entries: trace.global_entries.clone(),
             }
         };
         let globals = machine
@@ -19254,6 +19275,7 @@ mod tests {
             input: None,
             input_complete: true,
             roots: Vec::new(),
+            global_entries: Vec::new(),
         };
         for empty in [false, true] {
             trace.contexts[0].arguments.clear();
