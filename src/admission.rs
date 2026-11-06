@@ -277,6 +277,7 @@ impl Drop for Requirements {
         for row in self.row_identities.values_mut() {
             producer::drain_row(row);
         }
+        typed::drain_expressions(&mut self.checked);
     }
 }
 impl Requirements {

@@ -114,6 +114,8 @@ pub struct Typed {
 
 // Last-owner cleanup shares one worklist across source contracts and checked defaults.
 // Raw type subtrees are destroyed immediately, never accumulated in that list.
+// `Typed` itself has no `Drop`, so callers may move its public fields out; the
+// crate's final owners (`SourceContract`, `Requirements`) drain through here.
 enum OwnedMetadata {
     Typed(alloc::rc::Rc<Typed>),
     Contract(alloc::rc::Rc<crate::admission::SourceContract>),
@@ -122,12 +124,13 @@ enum OwnedMetadata {
 }
 #[derive(Default)]
 struct Teardown(Vec<OwnedMetadata>);
-impl Drop for Typed {
-    fn drop(&mut self) {
-        let mut work = Teardown::default();
-        work.typed(self);
-        work.finish();
+/// Releases checked expressions; any `Typed` they last own is drained iteratively.
+pub(crate) fn drain_expressions(expressions: &mut Vec<DeclaredExpression>) {
+    let mut work = Teardown::default();
+    for expression in expressions.drain(..) {
+        work.expression(expression);
     }
+    work.finish();
 }
 pub(crate) fn drain_contract(contract: &mut crate::admission::SourceContract) {
     let mut work = Teardown::default();
@@ -1547,6 +1550,12 @@ mod teardown_tests {
         ty
     }
     #[test]
+    fn public_fields_move_out_of_typed() {
+        // Compiles only while `Typed` has no `Drop` (E0509 otherwise).
+        let Typed { checks, main, .. } = Typed::default();
+        assert!(checks.is_empty() && main.is_none());
+    }
+    #[test]
     fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
@@ -1656,9 +1665,12 @@ mod teardown_tests {
                         receiver: Some(deep()),
                     },
                 );
-                drop(typed);
+                let typed = Rc::new(typed);
+                let weak_typed = Rc::downgrade(&typed);
+                drain_expressions(&mut vec![expression(typed)]);
                 assert!(
-                    weak_child.upgrade().is_none()
+                    weak_typed.upgrade().is_none()
+                        && weak_child.upgrade().is_none()
                         && weak_source.upgrade().is_none()
                 );
             })
