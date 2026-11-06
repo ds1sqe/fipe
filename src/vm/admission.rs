@@ -310,6 +310,27 @@ pub fn test_contexts(
     test: (usize, &ir::Predicate, &super::resource::Witnesses),
     reach: TestReach,
     meter: &Rc<RunMeter>,
+    visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
+) -> Result<(), crate::admission::RunError> {
+    let (entry, predicate, witnesses) = test;
+    predicate_test_contexts(
+        program,
+        shapes,
+        (Some(entry), predicate, witnesses),
+        reach,
+        meter,
+        visit,
+    )
+}
+
+/// The test bodies a predicate runs, as `test_contexts`; `entry` is `None`
+/// for a gate pattern or a checked conversion, which name no entry.
+pub fn predicate_test_contexts(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    test: (Option<usize>, &ir::Predicate, &super::resource::Witnesses),
+    reach: TestReach,
+    meter: &Rc<RunMeter>,
     mut visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::{
@@ -321,7 +342,7 @@ pub fn test_contexts(
     let result = (|| {
         let invalid = || Reason::Host("invalid guard test context".into());
         let tables = program.tables.borrow();
-        if tables.entries.get(entry).is_none() {
+        if entry.is_some_and(|entry| tables.entries.get(entry).is_none()) {
             return Err(invalid());
         }
         visit_predicate_tests(
@@ -393,6 +414,30 @@ pub fn entry_witnesses(
     predicate: &ir::Predicate,
     meter: &Rc<RunMeter>,
 ) -> Result<super::resource::Witnesses, crate::admission::RunError> {
+    captured_witnesses(program, body_index, meanings, predicate, true, meter)
+}
+
+/// The witnesses a running frame captures for a predicate it tests at
+/// once: an entry, a gate or a checked conversion
+/// (`Machine::predicate_witnesses` with `entry: false`).
+pub fn site_witnesses(
+    program: &crate::mir::Program,
+    body_index: usize,
+    meanings: &[Type],
+    predicate: &ir::Predicate,
+    meter: &Rc<RunMeter>,
+) -> Result<super::resource::Witnesses, crate::admission::RunError> {
+    captured_witnesses(program, body_index, meanings, predicate, false, meter)
+}
+
+fn captured_witnesses(
+    program: &crate::mir::Program,
+    body_index: usize,
+    meanings: &[Type],
+    predicate: &ir::Predicate,
+    entry: bool,
+    meter: &Rc<RunMeter>,
+) -> Result<super::resource::Witnesses, crate::admission::RunError> {
     let work = super::resource::Work::bounded(Rc::clone(meter));
     let body = program.bodies.get(body_index).ok_or_else(|| {
         crate::admission::RunError::InvalidReference {
@@ -401,7 +446,7 @@ pub fn entry_witnesses(
     })?;
     super::resource::capture_predicate(
         predicate,
-        true,
+        entry,
         &body.hidden,
         meanings,
         &program.tables.borrow(),
@@ -2255,6 +2300,119 @@ pub fn native_members(
         | N::EndsWith
         | N::Replace => NativeMembers::None,
     })
+}
+
+/// What a MIR form runs besides its own computation, as the VM executes
+/// it (`Machine::statement`, `Machine::assign`, `Machine::terminator`).
+/// [`statement_code`] and [`terminator_code`] match every variant with no
+/// wildcard, so a new form does not compile until it is classified here.
+///
+/// Any operand may also read a global no line stored yet, which runs its
+/// body (`Machine::step_body`); the graph enters those through
+/// `visit_global_entries`, for every form alike.
+#[derive(Clone, Copy, Debug)]
+pub enum SiteCode<'m> {
+    /// Runs no program code.
+    Nothing,
+    /// A call: the graph's call arm traces it.
+    Call,
+    /// An `Eval` entry: tests the entry's predicate on the components its
+    /// path reaches from `value` (`Machine::enter`). A `Function` entry
+    /// only attaches guards; their tests run at the guarded calls.
+    Entry {
+        entry: usize,
+        value: crate::mir::Operand,
+    },
+    /// A gate pattern or a checked conversion: tests `predicate` on
+    /// `value` itself (`Machine::predicate_branch`, `Machine::convert`).
+    Test {
+        predicate: &'m ir::Predicate,
+        value: crate::mir::Operand,
+    },
+    /// `Admit`: runs the callee's input guards for one supplied spot
+    /// (`Machine::admitted_binding`) into the tuple local `dest`.
+    Admit { dest: usize },
+    /// Code the graph does not model.
+    Unmodeled,
+}
+
+/// Classify a statement (see [`SiteCode`]).
+#[must_use]
+pub const fn statement_code(statement: &crate::mir::Statement) -> SiteCode<'_> {
+    use crate::mir::{Rvalue, Statement};
+    match statement {
+        Statement::Assign(dest, rvalue) => match rvalue {
+            Rvalue::Admit { .. } => SiteCode::Admit { dest: *dest },
+            Rvalue::Convert {
+                mode: ir::ConversionMode::Check | ir::ConversionMode::TryCheck,
+                predicate,
+                value,
+            } => SiteCode::Test {
+                predicate,
+                value: *value,
+            },
+            // assign.rs `convert`: these modes adapt the value only.
+            Rvalue::Convert {
+                mode:
+                    ir::ConversionMode::Direct
+                    | ir::ConversionMode::Wrap
+                    | ir::ConversionMode::Unwrap,
+                ..
+            }
+            // Structural: a value built, read or validated (`fits`,
+            // `resource`), a closure created with its guards attached but
+            // not run, or a cast's row (casts.rs `cast`); a selected reader
+            // or shower is a separate call before the cast.
+            | Rvalue::Use(_)
+            | Rvalue::Construct { .. }
+            | Rvalue::Tuple(_)
+            | Rvalue::Array(_)
+            | Rvalue::Repeat { .. }
+            | Rvalue::Field(..)
+            | Rvalue::Length(_)
+            | Rvalue::Closure { .. }
+            | Rvalue::Wrap { .. }
+            | Rvalue::Cast { .. }
+            | Rvalue::Pack { .. } => SiteCode::Nothing,
+            // assign.rs `native_rvalue`: compile emits none, and the
+            // checked intrinsic set is selected from traced native calls
+            // only, so the graph does not model it.
+            Rvalue::Native { .. } => SiteCode::Unmodeled,
+        },
+        Statement::Enter { entry, value } => SiteCode::Entry {
+            entry: *entry,
+            value: *value,
+        },
+        // Paid nodes, a global written, the environment pushed or popped,
+        // a line kept for the host.
+        Statement::Charge(_)
+        | Statement::Store { .. }
+        | Statement::Push { .. }
+        | Statement::Pop
+        | Statement::Line(_) => SiteCode::Nothing,
+    }
+}
+
+/// Classify a terminator (see [`SiteCode`]).
+#[must_use]
+pub const fn terminator_code(
+    terminator: &crate::mir::Terminator,
+) -> SiteCode<'_> {
+    use crate::mir::Terminator;
+    match terminator {
+        Terminator::Test {
+            predicate, value, ..
+        } => SiteCode::Test {
+            predicate,
+            value: *value,
+        },
+        Terminator::Call { .. } => SiteCode::Call,
+        // A branch or a return to the frame's continuation.
+        Terminator::Goto(_)
+        | Terminator::Switch { .. }
+        | Terminator::Return
+        | Terminator::Unreachable => SiteCode::Nothing,
+    }
 }
 
 pub fn native_callback_shape(

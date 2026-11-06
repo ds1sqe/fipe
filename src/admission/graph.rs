@@ -349,6 +349,7 @@ impl<'a> InputRoots<'a> {
             input_complete: true,
             roots: Vec::new(),
             global_entries: Vec::new(),
+            unmodeled: Vec::new(),
         };
         if let Some(prepared) = prepared {
             prepared.visit_entries(machine, meter, |body, meanings| {
@@ -499,6 +500,13 @@ impl<'a> InputRoots<'a> {
                             },
                         )?;
                     }
+                    progress |= trace.site_code(
+                        program,
+                        &references,
+                        cursor,
+                        (body, block),
+                        meter,
+                    )?;
                     let crate::mir::Terminator::Call { callee, args, .. } =
                         &current.terminator
                     else {
@@ -1561,6 +1569,8 @@ pub(super) struct Trace<'a> {
     roots: Vec<usize>,
     /// Global initializers a context's reads may run: (reader, initializer).
     global_entries: Vec<(usize, usize)>,
+    /// Sites that run code the graph does not model: (context, site).
+    unmodeled: Vec<(usize, Locator)>,
 }
 /// A witness of possible entry in this run. Retaining code creates no witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2060,6 +2070,12 @@ impl<'a> Trace<'a> {
                 return Ok(Some(locate(call.site.0, Some(call.site.1))));
             }
         }
+        for &(context, at) in &self.unmodeled {
+            meter.work(1)?;
+            if live[context] {
+                return Ok(Some(at));
+            }
+        }
         if !self.input_complete {
             return Ok(Some(locate(program.main, None)));
         }
@@ -2302,6 +2318,198 @@ impl<'a> Trace<'a> {
         Ok(progress)
     }
 
+    /// The code a referenced block runs besides its call, by `site_code`
+    /// of every statement and the terminator: test bodies are entered as
+    /// predicate contexts of `context`, an admitted spot's guards through
+    /// the admitted callee, and an unmodeled form refuses at its site.
+    fn site_code(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        (body, block): (usize, usize),
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        use crate::vm::admission::SiteCode;
+        let invalid = || RunError::InvalidReference {
+            at: Locator {
+                body: Some(body),
+                block: Some(block),
+                ..Locator::default()
+            },
+        };
+        let current = program
+            .bodies
+            .get(body)
+            .and_then(|body| body.blocks.get(block))
+            .ok_or_else(invalid)?;
+        let mut progress = false;
+        for index in 0..=current.statements.len() {
+            meter.work(1)?;
+            let code = current.statements.get(index).map_or_else(
+                || crate::vm::admission::terminator_code(&current.terminator),
+                crate::vm::admission::statement_code,
+            );
+            match code {
+                SiteCode::Nothing | SiteCode::Call => {}
+                SiteCode::Entry { entry, value } => {
+                    let tables = program.tables.borrow();
+                    let entered =
+                        tables.entries.get(entry).ok_or_else(invalid)?;
+                    // A component the path reaches has no operand source.
+                    let value = entered.path.is_empty().then_some(value);
+                    progress |= self.enter_tests(
+                        program,
+                        context,
+                        (block, index),
+                        (Some(entry), &entered.predicate, value),
+                        meter,
+                    )?;
+                }
+                SiteCode::Test { predicate, value } => {
+                    progress |= self.enter_tests(
+                        program,
+                        context,
+                        (block, index),
+                        (None, predicate, Some(value)),
+                        meter,
+                    )?;
+                }
+                SiteCode::Admit { dest } => {
+                    // Reading the admitted callee admits the spot as the VM
+                    // does here, entering its guards (`guard_argument`), even
+                    // when no call reads it later.
+                    meter.nodes(1)?;
+                    meter.edges(1)?;
+                    let (_, complete) = self.sources(
+                        program,
+                        references,
+                        OperandUse {
+                            default: None,
+                            context,
+                            block,
+                            before: index + 1,
+                            operand: crate::mir::Operand::Local(dest),
+                            fields: alloc::vec![0],
+                        },
+                        meter,
+                    )?;
+                    if !complete {
+                        self.refuse_site(
+                            program,
+                            context,
+                            (body, block, index),
+                            meter,
+                        )?;
+                    }
+                }
+                SiteCode::Unmodeled => {
+                    self.refuse_site(
+                        program,
+                        context,
+                        (body, block, index),
+                        meter,
+                    )?;
+                }
+            }
+        }
+        Ok(progress)
+    }
+    /// Enter the test bodies a predicate runs on `value` at a site of
+    /// `context` (`predicate_test_contexts`, as `guard_argument` does).
+    fn enter_tests(
+        &mut self,
+        program: &'a crate::mir::Program,
+        context: usize,
+        (block, before): (usize, usize),
+        (entry, predicate, value): (
+            Option<usize>,
+            &ir::Predicate,
+            Option<crate::mir::Operand>,
+        ),
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let owner = self.contexts.get(context).ok_or_else(|| {
+            RunError::InvalidReference {
+                at: Locator::default(),
+            }
+        })?;
+        let witnesses = crate::vm::admission::site_witnesses(
+            program,
+            owner.body,
+            &owner.meanings.0,
+            predicate,
+            meter,
+        )?;
+        let mut tests = Vec::new();
+        crate::vm::admission::predicate_test_contexts(
+            program,
+            self.shapes,
+            (entry, predicate, &witnesses),
+            crate::vm::admission::TestReach::Value,
+            meter,
+            |body, meanings, _| {
+                meter.nodes(1)?;
+                meter.edges(1)?;
+                tests.push((body, Rc::new(meanings)));
+                Ok(())
+            },
+        )?;
+        let known = self.guard_entries.len();
+        for (body, meanings) in tests {
+            let mut arguments = Vec::new();
+            if let Some(operand) = value {
+                meter.nodes(1)?;
+                meter.edges(1)?;
+                arguments.push(Some(ArgumentSource::Operand(OperandUse {
+                    default: None,
+                    context,
+                    block,
+                    before,
+                    operand,
+                    fields: Vec::new(),
+                })));
+            }
+            let target = self.insert(body, meanings, None, arguments, meter)?;
+            self.record_guard_entry(context, target, meter)?;
+        }
+        Ok(self.guard_entries.len() != known)
+    }
+    fn refuse_site(
+        &mut self,
+        program: &crate::mir::Program,
+        context: usize,
+        (body, block, index): (usize, usize, usize),
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let tables = program.tables.borrow();
+        let node = program
+            .bodies
+            .get(body)
+            .and_then(|body| body.blocks.get(block))
+            .and_then(|block| block.nodes.get(index))
+            .copied();
+        let at = Locator {
+            body: Some(body),
+            block: Some(block),
+            node,
+            span: node
+                .and_then(|node| tables.nodes.get(node))
+                .map(|node| node.span)
+                .unwrap_or_default(),
+            ..Locator::default()
+        };
+        meter.work(
+            u64::try_from(self.unmodeled.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        if !self.unmodeled.contains(&(context, at)) {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            self.unmodeled.push((context, at));
+        }
+        Ok(())
+    }
     fn record_guard_entry(
         &mut self,
         context: usize,
@@ -9725,6 +9933,7 @@ fn borrowed_values<'a>(
         input_complete: true,
         roots: Vec::new(),
         global_entries: Vec::new(),
+        unmodeled: Vec::new(),
     };
     let (sources, _complete) =
         trace.sources(program, references, query, meter)?;
@@ -18361,6 +18570,7 @@ mod tests {
                 input_complete: trace.input_complete,
                 roots: trace.roots.clone(),
                 global_entries: trace.global_entries.clone(),
+                unmodeled: trace.unmodeled.clone(),
             }
         };
         let globals = machine
@@ -19310,6 +19520,7 @@ mod tests {
             input_complete: true,
             roots: Vec::new(),
             global_entries: Vec::new(),
+            unmodeled: Vec::new(),
         };
         for empty in [false, true] {
             trace.contexts[0].arguments.clear();

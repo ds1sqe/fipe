@@ -38,24 +38,35 @@ fn header(module: &str) -> Declarations {
 }
 
 fn profile(module: &str) -> Rc<Profile<'static, Host, Reply>> {
+    profile_of(module, &["good"])
+}
+
+/// A profile binding each named member to a handler replying its argument.
+fn profile_of(
+    module: &str,
+    names: &[&'static str],
+) -> Rc<Profile<'static, Host, Reply>> {
     let interface =
         Interface::check(&header(module), &[], Limits::default()).unwrap();
-    let good = interface
-        .members()
+    let entries = names
         .iter()
-        .position(|source| source.member.name == "good")
-        .unwrap();
-    let entry = Entry::new(
-        good,
-        Transport::Value,
-        |host: &mut Host, call: Invocation<'_>| {
-            host.calls.push("good");
-            Reply::Value(Ok(call.arguments()[0].clone()))
-        },
-    );
-    Rc::new(
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
-    )
+        .map(|&name| {
+            let selector = interface
+                .members()
+                .iter()
+                .position(|source| source.member.name == name)
+                .unwrap();
+            Entry::new(
+                selector,
+                Transport::Value,
+                move |host: &mut Host, call: Invocation<'_>| {
+                    host.calls.push(name);
+                    Reply::Value(Ok(call.arguments()[0].clone()))
+                },
+            )
+        })
+        .collect();
+    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
 }
 
 fn compile(module: &str, text: &str) -> Executable {
@@ -98,10 +109,15 @@ fn ordinary(module: &str, text: &str) -> Result<Value, Fault> {
 
 /// `begin` and `run` both refuse as incomplete; no handler ran.
 fn assert_refused(module: &str, text: &str) {
+    assert_refused_with(module, &["good"], text);
+}
+
+fn assert_refused_with(module: &str, names: &[&'static str], text: &str) {
     let text = format!("use methods\n{text}");
     let code = compile(module, &text);
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(profile(module), Some(10_000_000));
+    let mut machine =
+        CheckedMachine::new(profile_of(module, names), Some(10_000_000));
     let begun = machine.begin(&code, limits);
     assert!(
         matches!(begun, Err(RunError::Incomplete { at }) if at.body.is_some()),
@@ -323,4 +339,59 @@ fn input_application_is_traced() {
     }
     assert_eq!(host.calls, ["good"]);
     assert_eq!(outcome, Outcome::Done(Ok(Value::Int(2))));
+}
+
+// A refinement's `where` test runs at run time: at an argument passed into a
+// refinement parameter (an entry), at a gate pattern, and at a free `read`
+// into a refinement (an entry on its result). The graph enters those tests.
+
+const WALK_TEST: &str = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (methods.echo self.n) == other.n }\ntype W: Eq { inner: K }\nchk: Integer -> Bool = x => (W (K 1)) == (W (K 1))\ntype Pos: Integer where chk self\n";
+const WALK_TEST_OF: &str = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (methods.echo self.n) == other.n }\ntype W: Eq { inner: K }\nchk: Integer -> Bool = x => (W (K x)) == (W (K x))\ntype Pos: Integer where chk self\n";
+const SHOW_TEST: &str = "chk: Integer -> Bool = x => 0 < (len (show x))\ntype Pos: Integer where chk self\n";
+const POS: &str = "type Pos: Integer where 0 < self\n";
+const GOOD: &str = "g = methods.good 1\n";
+const UNPACK: &str = "r | { Ok p => p, Err e => 0 }";
+
+#[test]
+fn refinement_tests_walking_into_written_rows_refuse() {
+    let read =
+        format!("{GOOD}r: Result<Pos, ParseError> = read \"4\"\n{UNPACK}");
+    for (names, text) in [
+        (&["good"][..], format!("{WALK_TEST}f: Integer -> Pos -> Integer = a y => y\n{GOOD}f 1 g")),
+        (&["good"][..], format!("{WALK_TEST}f: Pos -> Integer = y => y\n{GOOD}f g")),
+        (&["good"][..], format!("{WALK_TEST}{read}")),
+        (&["good"][..], format!("{WALK_TEST_OF}{read}")),
+        (&["good"][..], format!("{WALK_TEST}{GOOD}g | {{ Pos v => v, _ => 0 }}")),
+        (&["good", "echo"][..], format!("{WALK_TEST_OF}{read}")),
+        (&["good", "echo"][..], format!("{WALK_TEST}{read}")),
+    ] {
+        assert_refused_with(ECHO, names, &text);
+    }
+}
+
+#[test]
+fn refinement_tests_over_intrinsics_are_admitted() {
+    let read = |ty: &str| {
+        format!("r: Result<{ty}, ParseError> = read \"4\"\n{UNPACK}")
+    };
+    for (text, calls) in [
+        // A refinement parameter, a gate and a `read`, each with a pure test.
+        (format!("{POS}f: Pos -> Integer = y => y\n{GOOD}f g"), 1),
+        (format!("{POS}{GOOD}g | {{ Pos v => v, _ => 0 }}"), 1),
+        (format!("{POS}{GOOD}{}", read("Pos")), 1),
+        // Prelude refinements.
+        (format!("f: Natural -> Integer = y => y\n{GOOD}f g"), 1),
+        (format!("{GOOD}g | {{ Natural v => v, _ => 0 }}"), 1),
+        (format!("{GOOD}{}", read("Natural")), 1),
+        (read("Natural"), 0),
+        (format!("{GOOD}{}", read("U8")), 1),
+        (format!("{GOOD}{}", read("I32")), 1),
+        // A test calling a program function over intrinsics.
+        (format!("{SHOW_TEST}f: Integer -> Pos -> Integer = a y => y\n{GOOD}f 1 g"), 1),
+        (format!("{SHOW_TEST}f: Pos -> Integer = y => y\n{GOOD}f g"), 1),
+        (format!("{SHOW_TEST}{GOOD}{}", read("Pos")), 1),
+        (format!("{SHOW_TEST}f: Pos -> Integer = y => y\n{GOOD}f 4"), 1),
+    ] {
+        assert_admitted(ECHO, &text, calls);
+    }
 }
