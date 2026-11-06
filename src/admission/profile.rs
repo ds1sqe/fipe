@@ -68,11 +68,23 @@ impl Invocation<'_> {
     pub const fn meanings(&self) -> &[ir::Type] {
         self.meanings
     }
+    /// The resource type the pending call's result owes.
+    ///
+    /// # Errors
+    ///
+    /// A [`ResourceError`] when the result holds no single concrete resource
+    /// or projecting it exceeds its budget.
     pub fn pending_resource_type(
         &mut self,
     ) -> Result<ResourceType, ResourceError> {
         (self.project)(&[])
     }
+    /// The resource type at `path` inside the pending call's result.
+    ///
+    /// # Errors
+    ///
+    /// A [`ResourceError`] when `path` is invalid, names no single concrete
+    /// resource, or projecting it exceeds its budget.
     pub fn pending_resource_type_at(
         &mut self,
         path: &[ResourceStep],
@@ -118,6 +130,13 @@ pub struct Profile<'binding, H, R> {
     entries: Vec<Entry<'binding, H, R>>,
 }
 impl<'binding, H, R> Profile<'binding, H, R> {
+    /// A profile binding each entry to a provider member of `interface`.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidProfile` when an entry's selector is not a host provider
+    /// member, `DuplicateEntry` when two entries share a selector, or a
+    /// limit error when the entries exceed `limits`.
     pub fn new(
         interface: Interface,
         entries: Vec<Entry<'binding, H, R>>,

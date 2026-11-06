@@ -19,7 +19,7 @@ use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use core::cell::RefCell;
 
 /// Original source order used by every backend declaration ordinal.
-pub(crate) fn declaration_names(
+pub fn declaration_names(
     module: &crate::ast::Module,
 ) -> impl Iterator<Item = &crate::ast::Name> {
     use crate::ast::{Entry, ImplMember, ItemKind};
@@ -163,6 +163,10 @@ impl Index {
             .expect("unlimited source type lowering")
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one worklist translation with an arm per type input shape"
+    )]
     fn type_input_with(
         &mut self,
         input: TypeInput<'_>,
@@ -487,7 +491,7 @@ impl Index {
     }
 
     fn record_instantiation(
-        &mut self,
+        &self,
         node: usize,
         evidence: Option<InstantiationEvidence>,
     ) {

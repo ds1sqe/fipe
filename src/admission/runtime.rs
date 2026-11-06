@@ -167,6 +167,8 @@ struct Deferred {
     place: TransportPlace,
     required: usize,
 }
+/// Proved Host bindings, reached natives and deferred transports.
+type Proved = (Vec<(usize, usize)>, Vec<usize>, Vec<Deferred>);
 /// The emitted owned Request and its original binding while it is owed.
 struct OwedCall<'binding, H, R> {
     call: CallId,
@@ -246,10 +248,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             Rc::ptr_eq(&installed.code.0.owner, &code.0.owner)
         });
         if let Some(installed) = kept {
-            let program =
-                self.machine.program().ok_or(RunError::StaleContext {
+            let program = self.machine.program().ok_or_else(|| {
+                RunError::StaleContext {
                     at: Locator::default(),
-                })?;
+                }
+            })?;
             validate_join_keys(
                 program,
                 &code.0.program,
@@ -364,8 +367,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         prepared: &crate::vm::admission::PreparedProgram,
         mut roots: super::graph::InputRoots<'_>,
         meter: &Rc<RunMeter>,
-    ) -> Result<(Vec<(usize, usize)>, Vec<usize>, Vec<Deferred>), RunError>
-    {
+    ) -> Result<Proved, RunError> {
         let program = prepared.program();
         roots.closure_parts(
             program,
@@ -387,8 +389,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &self.machine,
             Rc::clone(meter),
         )?;
-        let bindings =
-            self.prove_calls(profile, prepared, &trace, Rc::clone(meter))?;
+        let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
         let deferred = bindings
             .deferred
             .iter()
@@ -580,6 +581,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// that fits the owed result's frozen shape and domain; then the graph of
     /// every callable the reply carries, against the current run's binding.
     /// Borrows the Machine immutably, so a refusal consumes nothing.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the reply gate's ordered checks share one borrowed run state"
+    )]
     fn preflight(
         &self,
         call: &CallId,
@@ -814,7 +819,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// input and every accepted callable-carrying reply, over the current
     /// Machine. That graph contains everything the run can still reach.
     /// On acceptance the run's bindings move to `profile` and its epoch
-    /// advances; an owed call, dispatched or not, keeps its CallId and its
+    /// advances; an owed call, dispatched or not, keeps its `CallId` and its
     /// original binding until it retires.
     ///
     /// # Errors
@@ -964,8 +969,14 @@ enum TransportPlace {
     Result,
 }
 struct DeferredTransport<'trace> {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only tests read which trace call an obligation borrows"
+        )
+    )]
     call: &'trace super::graph::Call,
-    shape: &'trace crate::vm::admission::InvocationShape,
     place: TransportPlace,
     declaration: usize,
     required: usize,
@@ -977,12 +988,15 @@ struct Bindings<'trace> {
     deferred: Vec<DeferredTransport<'trace>>,
 }
 impl<'binding, H, R> CheckedMachine<'binding, H, R> {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one metered pass over traced calls with an arm per call kind"
+    )]
     fn prove_calls<'trace>(
-        &self,
         profile: &Profile<'binding, H, R>,
         prepared: &crate::vm::admission::PreparedProgram,
         trace: &'trace super::graph::Trace<'_>,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<Bindings<'trace>, RunError> {
         let program = prepared.program();
         let tables = program.tables.borrow();
@@ -1003,15 +1017,15 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 (operation, None)
             } else {
                 let Some((call, declaration, shape)) = trace
-                    .default_operation(operation - trace.calls.len(), &meter)?
+                    .default_operation(operation - trace.calls.len(), meter)?
                 else {
                     continue;
                 };
                 (call, Some((declaration, shape)))
             };
             let call = &trace.calls[call_index];
-            let shape =
-                selected.map_or(call.shape.as_ref(), |(_, shape)| shape);
+            let shape = selected
+                .map_or_else(|| call.shape.as_ref(), |(_, shape)| shape);
             let at = Locator {
                 body: Some(call.site.0),
                 block: Some(call.site.1),
@@ -1060,7 +1074,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 catalog.prove_intrinsic(
                     declaration,
                     prepared.intrinsics(),
-                    Rc::clone(&meter),
+                    Rc::clone(meter),
                     at,
                 )?;
                 meter.work(
@@ -1089,7 +1103,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                             && same_origin(
                                 &candidate.member.origin,
                                 &target.origin,
-                                &meter,
+                                meter,
                             )?
                         {
                             if selector.is_some_and(|prior| prior != index) {
@@ -1104,7 +1118,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 let (_, source) = crate::vm::admission::call_contract(
                     program,
                     call.site,
-                    Rc::clone(&meter),
+                    Rc::clone(meter),
                 )?
                 .ok_or_else(invalid)?;
                 let mut authentic = false;
@@ -1114,7 +1128,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                         && same_origin(
                             &target.origin,
                             &source.member.origin,
-                            &meter,
+                            meter,
                         )?
                     {
                         if !matches!(target.target, crate::ir::Implementation::Declared(index) if index == declaration)
@@ -1127,7 +1141,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 if !authentic {
                     return Err(invalid());
                 }
-                source_selector(&catalog.interface, source, &meter, at)?
+                source_selector(&catalog.interface, source, meter, at)?
             };
             let target = profile.interface();
             let selector = crate::infer::interface::corresponding(
@@ -1140,7 +1154,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     nodes: usize::MAX,
                     work: u64::MAX,
                 },
-                Rc::clone(&meter),
+                Rc::clone(meter),
             )
             .map_err(|error| {
                 if let Some(bound) = meter.exhausted() {
@@ -1157,7 +1171,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 }
             })?;
             let entry = profile
-                .entry(selector, &meter)?
+                .entry(selector, meter)?
                 .ok_or(RunError::MissingMember { required, at })?;
             if entry.transport() == super::profile::Transport::Scalar {
                 for (position, ty) in shape
@@ -1183,7 +1197,6 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                         };
                         result.deferred.push(DeferredTransport {
                             call,
-                            shape,
                             place,
                             declaration,
                             required,
@@ -1225,7 +1238,7 @@ fn same_origin(
     right: &crate::resolve::Origin,
     meter: &RunMeter,
 ) -> Result<bool, RunError> {
-    fn bytes(origin: &crate::resolve::Origin) -> usize {
+    const fn bytes(origin: &crate::resolve::Origin) -> usize {
         match origin {
             crate::resolve::Origin::Host(name)
             | crate::resolve::Origin::File(name) => name.len(),
@@ -1257,10 +1270,9 @@ fn source_selector(
                 &source.member.origin,
                 meter,
             )?
+            && selected.replace(index).is_some()
         {
-            if selected.replace(index).is_some() {
-                return Err(RunError::InvalidContract { at });
-            }
+            return Err(RunError::InvalidContract { at });
         }
     }
     selected.ok_or(RunError::InvalidContract { at })
@@ -1444,9 +1456,13 @@ mod authority_tests {
                 Rc::clone(&setup),
             )
             .unwrap();
-        let bindings = owner
-            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&setup))
-            .unwrap();
+        let bindings = CheckedMachine::prove_calls(
+            &owner.profile,
+            &prepared,
+            &trace,
+            &setup,
+        )
+        .unwrap();
         assert!(bindings.hosts.is_empty());
         assert_eq!(bindings.natives, [declaration]);
         let Bindings {
@@ -1464,6 +1480,7 @@ mod authority_tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
         use super::super::profile::{Entry, Transport};
         fn profile(
@@ -1553,9 +1570,13 @@ mod authority_tests {
             )
             .unwrap();
         let proof = meter();
-        let bindings = owner
-            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof))
-            .unwrap();
+        let bindings = CheckedMachine::prove_calls(
+            &owner.profile,
+            &prepared,
+            &trace,
+            &proof,
+        )
+        .unwrap();
         assert_eq!(bindings.hosts.len(), 1);
         assert!(bindings.natives.is_empty());
         let (declaration, selector) = bindings.hosts[0];
@@ -1619,11 +1640,11 @@ mod authority_tests {
                 && limits.edges == used.edges
                 && limits.members == used.members
                 && limits.work == used.work;
-            let result = owner.prove_calls(
+            let result = CheckedMachine::prove_calls(
                 &owner.profile,
                 &prepared,
                 &trace,
-                Rc::new(RunMeter::new(limits)),
+                &Rc::new(RunMeter::new(limits)),
             );
             if exact {
                 assert!(result.is_ok());
@@ -1637,7 +1658,12 @@ mod authority_tests {
             .calls_prepared(&prepared, &references, &owner.machine, meter())
             .unwrap();
         assert!(matches!(
-            owner.prove_calls(&owner.profile, &prepared, &trace, meter()),
+            CheckedMachine::prove_calls(
+                &owner.profile,
+                &prepared,
+                &trace,
+                &meter()
+            ),
             Err(RunError::MissingMember { .. })
         ));
         drop(trace);
@@ -1646,7 +1672,12 @@ mod authority_tests {
             .calls_prepared(&prepared, &references, &owner.machine, meter())
             .unwrap();
         assert!(matches!(
-            owner.prove_calls(&owner.profile, &prepared, &trace, meter()),
+            CheckedMachine::prove_calls(
+                &owner.profile,
+                &prepared,
+                &trace,
+                &meter()
+            ),
             Err(RunError::IncompatibleInterface { .. })
         ));
         drop(trace);
@@ -1670,13 +1701,14 @@ mod authority_tests {
         let trace = roots
             .calls_prepared(&prepared, &references, &owner.machine, meter())
             .unwrap();
-        assert!(matches!(owner.prove_calls(&owner.profile, &prepared, &trace, meter()), Err(RunError::UnsupportedTransport {..})),
+        assert!(matches!(CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &meter()), Err(RunError::UnsupportedTransport {..})),
             "generic source compatibility does not erase the actual array transport");
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
         use super::super::profile::{Entry, Transport};
         let mut declarations = crate::decl::Declarations::new();
@@ -1700,7 +1732,7 @@ mod authority_tests {
                 Vec::from([Entry::new(
                     selector,
                     Transport::Scalar,
-                    |_: &mut (), _| (),
+                    |(): &mut (), _| (),
                 )]),
                 ProfileLimits::default(),
             )
@@ -1813,16 +1845,20 @@ mod authority_tests {
             .iter()
             .filter(|context| context.body == mapper)
             .all(|context| context.entered_by.is_none()));
-        let bindings = owner
-            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof))
-            .unwrap();
+        let bindings = CheckedMachine::prove_calls(
+            &owner.profile,
+            &prepared,
+            &trace,
+            &proof,
+        )
+        .unwrap();
         assert!(
             bindings.natives.contains(&default.1)
                 && bindings.natives.contains(&map.1)
         );
         assert_eq!(bindings.hosts.len(), 1);
         assert!(bindings.deferred.is_empty());
-        assert!(matches!(missing.prove_calls(&missing.profile, &prepared, &trace, meter()), Err(RunError::MissingMember {..})),
+        assert!(matches!(CheckedMachine::prove_calls(&missing.profile, &prepared, &trace, &meter()), Err(RunError::MissingMember {..})),
             "empty execution does not erase the retained mapper's actual binding requirement");
         assert!(
             default.0.complete && map.0.complete,
@@ -1833,6 +1869,7 @@ mod authority_tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn expanded_record_default_binds_its_actual_literal_native_child() {
         let mut producer = CheckedSession::new(
             crate::decl::Declarations::new(),
@@ -1913,9 +1950,13 @@ mod authority_tests {
             natives,
             deferred,
             hosts,
-        } = owner
-            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof))
-            .unwrap();
+        } = CheckedMachine::prove_calls(
+            &owner.profile,
+            &prepared,
+            &trace,
+            &proof,
+        )
+        .unwrap();
         assert!(hosts.is_empty() && deferred.is_empty());
         assert!(
             natives.contains(&declaration),
@@ -1938,6 +1979,7 @@ mod authority_tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn concrete_value_default_walk_requires_its_root_owned_selected_native_child(
     ) {
         let mut producer = CheckedSession::new(
@@ -1994,7 +2036,7 @@ mod authority_tests {
                     break;
                 }
                 crate::vm::Stop::After(_, _) => (),
-                other => panic!("original composite Default has no provider effects: {other:?}"),
+                other @ crate::vm::Stop::Request(_) => panic!("original composite Default has no provider effects: {other:?}"),
             }
         }
         let root = root.expect("actual stepped root Derived Default of Holder, distinct from its literal initializer child");
@@ -2134,9 +2176,13 @@ mod authority_tests {
             selected[0], selected[1],
             "Vec and Deque require distinct installed native entries"
         );
-        let bindings = owner
-            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof))
-            .unwrap();
+        let bindings = CheckedMachine::prove_calls(
+            &owner.profile,
+            &prepared,
+            &trace,
+            &proof,
+        )
+        .unwrap();
         assert!(selected
             .iter()
             .all(|selected| bindings.natives.contains(selected)));
@@ -2158,6 +2204,7 @@ mod authority_tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn actual_composite_default_specializes_each_generic_written_value_initializer(
     ) {
         use crate::{
@@ -2206,7 +2253,7 @@ mod authority_tests {
             Value::Record(Rc::new(Record {
                 meaning: token,
                 constructor: 0,
-                fields: alloc::vec![if position % 2 == 0 {
+                fields: alloc::vec![if position.is_multiple_of(2) {
                     Value::Int(7)
                 } else {
                     Value::text("right")
@@ -2275,7 +2322,7 @@ mod authority_tests {
                     break;
                 }
                 crate::vm::Stop::After(_, _) => (),
-                other => {
+                other @ crate::vm::Stop::Request(_) => {
                     panic!("written value has no external provider: {other:?}")
                 }
             }
@@ -2301,7 +2348,7 @@ mod authority_tests {
                 alloc::vec![super::super::profile::Entry::new(
                     selector,
                     super::super::profile::Transport::Value,
-                    |_: &mut (), _| ()
+                    |(): &mut (), _| ()
                 )],
                 ProfileLimits::default(),
             )
@@ -2367,9 +2414,13 @@ mod authority_tests {
             .unwrap();
         assert!(known > 0 && !returned_ready && !preflight_ready,
             "retain known root layout while the actual Host-returned child sources remain pending");
-        let bindings = owner
-            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof))
-            .unwrap();
+        let bindings = CheckedMachine::prove_calls(
+            &owner.profile,
+            &prepared,
+            &trace,
+            &proof,
+        )
+        .unwrap();
         assert!(bindings.hosts.iter().any(|(_, actual)| *actual == selector));
         assert!(bindings.deferred.is_empty());
         let Bindings {
@@ -2381,7 +2432,7 @@ mod authority_tests {
         assert_eq!(owner.machine.charged(), 0);
         let ready = prepared.finish(&natives, meter()).unwrap();
         let mut installed = crate::vm::Machine::new(None);
-        let (_program, _bodies, _code) = ready.install(&mut installed);
+        let (installed_program, _bodies, _code) = ready.install(&mut installed);
         let mut outcome = crate::vm::admission::run_installed(&mut installed);
         for position in 0..4 {
             assert!(
@@ -2396,8 +2447,8 @@ mod authority_tests {
             );
             assert!(witnesses.iter().any(|ty| matches!(ty, crate::ir::Type::Meaning {index, arguments}
                 if *index == token && matches!(arguments.as_slice(), [crate::ir::Type::Meaning {index, ..}] if *index == actual))));
-            outcome =
-                installed.reply(&_program, Reply::Value(Ok(reply(position))));
+            outcome = installed
+                .reply(&installed_program, Reply::Value(Ok(reply(position))));
         }
         assert!(
             matches!(outcome, Outcome::Done(Ok(value)) if expected(&value))
@@ -2406,6 +2457,7 @@ mod authority_tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn actual_composite_default_array_keeps_one_declared_child_even_when_empty()
     {
         use super::super::profile::{Entry, Transport};
@@ -2525,7 +2577,7 @@ mod authority_tests {
                             return (root.expect("original stepped main executes the root Derived Call"), machine.charged());
                         }
                         Stop::After(_, _) => (),
-                        other => {
+                        other @ Stop::Request(_) => {
                             panic!("actual external default request: {other:?}")
                         }
                     }
@@ -2555,7 +2607,7 @@ mod authority_tests {
                     alloc::vec![Entry::new(
                         selector,
                         Transport::Value,
-                        |_: &mut (), _| ()
+                        |(): &mut (), _| ()
                     )],
                     ProfileLimits::default(),
                 )
@@ -2615,14 +2667,13 @@ mod authority_tests {
                 }
             }
             assert_eq!(children, 1, "array extent does not multiply or erase evaluated child occurrences");
-            let bindings = owner
-                .prove_calls(
-                    &owner.profile,
-                    &prepared,
-                    &trace,
-                    Rc::clone(&proof),
-                )
-                .unwrap();
+            let bindings = CheckedMachine::prove_calls(
+                &owner.profile,
+                &prepared,
+                &trace,
+                &proof,
+            )
+            .unwrap();
             assert!(bindings
                 .hosts
                 .iter()
@@ -2703,6 +2754,7 @@ mod authority_tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn native_only_callback_arguments_retain_their_actual_host_binding() {
         use super::super::profile::{Entry, Transport};
         let mut declarations = crate::decl::Declarations::new();
@@ -2724,7 +2776,7 @@ mod authority_tests {
                 Vec::from([Entry::new(
                     selector,
                     Transport::Scalar,
-                    |_: &mut (), _| (),
+                    |(): &mut (), _| (),
                 )]),
                 ProfileLimits::default(),
             )
@@ -2807,9 +2859,13 @@ mod authority_tests {
         assert!(trace.contexts.iter().any(|context| context.body == callback
             && context.entered_by == Some(super::super::graph::EnteredBy::Call(native))),
             "actual nonempty Map inputs enter their callback through the owning native call");
-        let bindings = owner
-            .prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&proof))
-            .unwrap();
+        let bindings = CheckedMachine::prove_calls(
+            &owner.profile,
+            &prepared,
+            &trace,
+            &proof,
+        )
+        .unwrap();
         assert_eq!(bindings.hosts.len(), 1);
         assert!(bindings.deferred.is_empty());
         assert!(trace.calls.iter().any(|call|
@@ -2817,7 +2873,12 @@ mod authority_tests {
                 crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(_), ..})),
             "a callback used only as a Native argument still contributes its Host requirement");
         assert!(matches!(
-            missing.prove_calls(&missing.profile, &prepared, &trace, meter()),
+            CheckedMachine::prove_calls(
+                &missing.profile,
+                &prepared,
+                &trace,
+                &meter()
+            ),
             Err(RunError::MissingMember { .. })
         ));
         assert!(owner.machine.program().is_none());
@@ -2868,6 +2929,7 @@ mod authority_tests {
     fn native_map_future_inputs_stay_pending_until_actual_arrival() {
         native_map_unavailable_input(true);
     }
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn native_map_unavailable_input(future: bool) {
         use super::super::profile::{Entry, Transport};
         let mut declarations = crate::decl::Declarations::new();
@@ -2887,12 +2949,12 @@ mod authority_tests {
             .members()
             .iter()
             .enumerate()
-            .filter_map(|(selector, source)| {
-                (source.member.origin
-                    == crate::resolve::Origin::Host("host".into()))
-                .then(|| {
-                    Entry::new(selector, Transport::Value, |_: &mut (), _| ())
-                })
+            .filter(|(_, source)| {
+                source.member.origin
+                    == crate::resolve::Origin::Host("host".into())
+            })
+            .map(|(selector, _)| {
+                Entry::new(selector, Transport::Value, |(): &mut (), _| ())
             })
             .collect();
         let owner = CheckedMachine::new(
@@ -2991,11 +3053,15 @@ mod authority_tests {
             trace.calls[native].complete, !future,
             "a future Host collection stays pending until actual arrival"
         );
-        assert!(!owner
-            .prove_calls(&owner.profile, &prepared, &trace, meter())
-            .unwrap()
-            .hosts
-            .is_empty());
+        assert!(!CheckedMachine::prove_calls(
+            &owner.profile,
+            &prepared,
+            &trace,
+            &meter()
+        )
+        .unwrap()
+        .hosts
+        .is_empty());
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
     }
@@ -3022,7 +3088,7 @@ mod authority_tests {
                 Vec::<Entry<'_, (), ()>>::from([Entry::new(
                     selector,
                     Transport::Scalar,
-                    |_, _| (),
+                    |(), _| (),
                 )]),
                 ProfileLimits::default(),
             )
@@ -3049,7 +3115,7 @@ mod authority_tests {
                 &report.executable().unwrap().0.catalog, Rc::clone(&setup)).unwrap();
             let roots = super::super::graph::InputRoots {callables: Vec::new()};
             let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
-            let result = owner.prove_calls(&owner.profile, &prepared, &trace, Rc::clone(&setup));
+            let result = CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &setup);
             if expected == usize::MAX {
                 assert!(matches!(result, Err(RunError::UnsupportedTransport {..})));
             } else {
@@ -3100,11 +3166,12 @@ mod authority_tests {
         let trace = roots
             .calls_prepared(&prepared, &references, &owner.machine, meter())
             .unwrap();
-        assert!(matches!(owner.prove_calls(&owner.profile, &prepared, &trace, meter()), Err(RunError::MissingMember {..})),
+        assert!(matches!(CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &meter()), Err(RunError::MissingMember {..})),
             "retained code still needs its actual member binding before invocation");
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
         let mut producer = source();
         let first = checked(
@@ -3186,8 +3253,9 @@ mod authority_tests {
                 .generations
                 .get(super::super::producer::Space::Definition, g)
         );
-        let before =
-            machine.machine.program().unwrap() as *const crate::mir::Program;
+        let before = core::ptr::from_ref::<crate::mir::Program>(
+            machine.machine.program().unwrap(),
+        );
         let fuel = machine.machine.charged();
         assert!(
             matches!(
@@ -3196,7 +3264,10 @@ mod authority_tests {
             ),
             "source withdrawal alone cannot authorize live indexed body reuse"
         );
-        assert_eq!(machine.machine.program().unwrap() as *const _, before);
+        assert_eq!(
+            core::ptr::from_ref(machine.machine.program().unwrap()),
+            before
+        );
         assert_eq!(machine.machine.charged(), fuel);
         let mut other = source();
         let foreign =
@@ -3206,7 +3277,10 @@ mod authority_tests {
             .unwrap();
         assert!(prepared.owners().iter().all(|owner| Rc::ptr_eq(owner, &foreign.executable().unwrap().0.catalog)),
             "foreign producer preparation is fresh rather than an index correspondence");
-        assert_eq!(machine.machine.program().unwrap() as *const _, before);
+        assert_eq!(
+            core::ptr::from_ref(machine.machine.program().unwrap()),
+            before
+        );
         assert_eq!(machine.machine.charged(), fuel);
         drop(program);
     }

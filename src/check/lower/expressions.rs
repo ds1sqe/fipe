@@ -1040,14 +1040,14 @@ impl Index {
         {
             let node = self.chosen(source, span, receiver);
             let tables = self.store.tables();
-            let scan =
+            let scanned =
                 self.instantiation_meter.as_ref().map_or(Ok(()), |meter| {
                     meter.work(
                         u64::try_from(tables.instantiations.len())
                             .unwrap_or(u64::MAX),
                     )
                 });
-            let evidence = if scan.is_ok() {
+            let evidence = if scanned.is_ok() {
                 tables
                     .instantiations
                     .iter()

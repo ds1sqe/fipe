@@ -374,7 +374,7 @@ impl Session {
             .is_some_and(|pending| pending.waiting.is_some())
     }
 
-    pub(crate) fn admission_take_last(&mut self) -> Option<Last> {
+    pub(crate) const fn admission_take_last(&mut self) -> Option<Last> {
         self.last.take()
     }
     pub(crate) fn admission_restore_last(&mut self, last: Option<Last>) {
@@ -388,7 +388,7 @@ impl Session {
         line: Accepted,
         checkpoint: Option<&Last>,
         limits: crate::admission::Limits,
-        meter: alloc::rc::Rc<crate::admission::RunMeter>,
+        meter: &alloc::rc::Rc<crate::admission::RunMeter>,
     ) -> Result<
         Option<crate::admission::producer::WithdrawalPreview>,
         crate::admission::PrepareError,
@@ -404,7 +404,7 @@ impl Session {
             return Ok(None);
         };
         let copier = Copier {
-            meter: alloc::rc::Rc::clone(&meter),
+            meter: alloc::rc::Rc::clone(meter),
         };
         let tables = match (self.index.as_ref(), last.journal.as_ref()) {
             (Some(index), Some(journal)) => {
@@ -422,9 +422,9 @@ impl Session {
             &self.files,
             &last.loaded,
             limits,
-            alloc::rc::Rc::clone(&meter),
+            alloc::rc::Rc::clone(meter),
         )
-        .map_err(|error| prepare_error(error, &meter))?;
+        .map_err(|error| prepare_error(error, meter))?;
         let end = self
             .lines
             .last()
@@ -590,6 +590,10 @@ impl Session {
         )
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one session line's ordered stages share the pending state"
+    )]
     fn step(
         &mut self,
         mut pending: Pending,
@@ -819,9 +823,11 @@ impl Session {
                 self.compile_budget,
                 &demands,
                 origins,
-                &self.declarations,
-                &self.files,
-                context,
+                crate::check::evaluate::Checked {
+                    context,
+                    declarations: &self.declarations,
+                    files: &self.files,
+                },
             ),
             None => crate::check::evaluate::run(
                 unit,

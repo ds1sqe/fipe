@@ -174,6 +174,10 @@ impl Run {
 
     /// One move: fold a returned Bool into the combinators, then descend
     /// to the next leaf, calling a test body when one is met.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one state machine step with an arm per combinator state"
+    )]
     pub(super) fn step(
         &mut self,
         ctx: &Ctx<'_>,

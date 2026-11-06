@@ -297,7 +297,7 @@ impl Drop for Prepared {
     }
 }
 impl Prepared {
-    pub(super) fn program(&self) -> &Program {
+    pub(super) const fn program(&self) -> &Program {
         self.program.as_ref().expect("unpublished prepared program")
     }
     pub(super) fn into_parts(
@@ -314,7 +314,7 @@ impl Prepared {
         )
     }
 }
-fn skeleton(
+const fn skeleton(
     tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
     host_contracts: Option<Rc<crate::admission::Requirements>>,
 ) -> Program {
@@ -333,6 +333,10 @@ fn skeleton(
     }
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "the parameters are shared with callers in src/vm/admission.rs, which this change does not edit"
+)]
 pub(super) fn prepare(
     kept: Option<&Program>,
     incoming: &Program,
@@ -431,16 +435,6 @@ fn copy_receiver_context(
         comparison: context.comparison,
         protocol_result: context.protocol_result.clone(),
     }))
-}
-
-/// Join `program` to the machine's program, starting a new one when the
-/// tables differ; return whether the runtime context is fresh.
-/// The result runs with `program`'s main and inits.
-pub(super) fn merge(
-    merged: &mut Option<Rc<Program>>,
-    program: &Program,
-) -> bool {
-    merge_with_map(merged, program).0
 }
 
 pub(super) fn merge_with_map(
@@ -561,6 +555,10 @@ impl<'a> Joining<'a> {
         })
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one metered join whose phases share the body order"
+    )]
     fn join(mut self) -> Result<Vec<Option<usize>>, RunError> {
         let program = self.program;
         // A body the kept program holds already is the same body: the
@@ -636,12 +634,13 @@ impl<'a> Joining<'a> {
             if let Some(meter) = &self.meter {
                 meter.edges(2)?;
             }
-            self.bodies[body] =
-                Some(self.kept.bodies.len().checked_add(order.len()).ok_or(
-                    RunError::InvalidReference {
+            self.bodies[body] = Some(
+                self.kept.bodies.len().checked_add(order.len()).ok_or_else(
+                    || RunError::InvalidReference {
                         at: Locator::default(),
                     },
-                )?);
+                )?,
+            );
             order.push(body);
             each_body(&program.bodies[body], self.meter.as_ref(), |next| {
                 if let Some(meter) = &self.meter {
@@ -932,8 +931,8 @@ impl<'a> Joining<'a> {
 
     fn body(&self, index: usize) -> Result<usize, RunError> {
         if self.meter.is_some() {
-            return self.bodies.get(index).copied().flatten().ok_or(
-                RunError::InvalidReference {
+            return self.bodies.get(index).copied().flatten().ok_or_else(
+                || RunError::InvalidReference {
                     at: Locator::default(),
                 },
             );
@@ -986,6 +985,7 @@ mod tests {
     use crate::admission::{Limits, ProducerLimits, RunLimits};
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn prepared_join_reuses_original_mapping_without_mutating_kept_program() {
         let mut source = crate::admission::producer::CheckedSession::new(
             crate::decl::Declarations::new(),
@@ -1080,10 +1080,14 @@ mod tests {
             for remaining in [0, amount - 1] {
                 let mut limits = exact;
                 match bound {
-                    RunBound::Nodes => limits.nodes = remaining as usize,
-                    RunBound::Edges => limits.edges = remaining as usize,
+                    RunBound::Nodes => {
+                        limits.nodes = usize::try_from(remaining).unwrap();
+                    }
+                    RunBound::Edges => {
+                        limits.edges = usize::try_from(remaining).unwrap();
+                    }
                     RunBound::Work => limits.work = remaining,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
                     matches!(prepare(Some(kept.program()), &second.0.program, false,

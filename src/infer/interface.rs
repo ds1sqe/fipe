@@ -153,7 +153,7 @@ pub(crate) fn check(
 
 /// The same checked projector retains original Prelude entries only inside
 /// the source-owned boundary, under its independent preparation meter.
-pub(crate) fn check_context_bounded(
+pub fn check_context_bounded(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
     limits: Limits,
@@ -162,6 +162,10 @@ pub(crate) fn check_context_bounded(
     check_mode(declarations, files, limits, true, Some(run))
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the interface check's ordered phases share one meter and cache"
+)]
 fn check_mode(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
@@ -418,7 +422,7 @@ fn check_mode(
 
 /// File-independent safety preconditions before the private Session can index
 /// caller-supplied Namespace metadata. Full semantic context waits for real files.
-pub(crate) fn preflight_declarations(
+pub fn preflight_declarations(
     declarations: &Declarations,
     limits: Limits,
     run: Rc<crate::admission::RunMeter>,
@@ -429,7 +433,7 @@ pub(crate) fn preflight_declarations(
 
 /// Copy the exact file set the original Last.loaded withdrawal will retain.
 /// The AST arenas and every copied byte use the existing source preflight.
-pub(crate) fn copy_files_without(
+pub fn copy_files_without(
     files: &[(String, ast::Module)],
     without: &[String],
     limits: Limits,
@@ -465,6 +469,10 @@ pub(crate) fn copy_files_without(
 }
 
 type DeclaredContext = (usize, (Declarations, Origin));
+#[allow(
+    clippy::too_many_lines,
+    reason = "the declaration preflight's ordered checks share one meter"
+)]
 fn preflight_context(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
@@ -700,7 +708,7 @@ fn matching_projection(
 }
 
 /// Resolve the actual target selector with the same complete source comparison.
-pub(crate) fn corresponding(
+pub fn corresponding(
     target: &Interface,
     required: &Interface,
     index: usize,
@@ -744,28 +752,26 @@ fn project_builtin_type(
     Ok(projector.atoms)
 }
 
-pub(crate) fn compatible_builtin_type(
+pub fn compatible_builtin_type(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
     required: &Interface,
     canonical_declarations: &Declarations,
     canonical: &Interface,
     label: &str,
-    limits: Limits,
-    run: Rc<crate::admission::RunMeter>,
+    meter: &mut Meter,
 ) -> Result<(), Error> {
-    let mut meter = Meter::with_run(limits, run);
     meter.members(1)?;
     let original =
-        project_builtin_type(declarations, files, required, label, &mut meter)?;
+        project_builtin_type(declarations, files, required, label, meter)?;
     let builtin = project_builtin_type(
         canonical_declarations,
         &[],
         canonical,
         label,
-        &mut meter,
+        meter,
     )?;
-    if equivalent(&builtin, &original, &mut meter)? {
+    if equivalent(&builtin, &original, meter)? {
         Ok(())
     } else {
         Err(invalid(0, Span::default()))

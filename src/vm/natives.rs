@@ -26,7 +26,7 @@ pub(super) enum Step {
 /// Original callback families share their invocation slot and supplied arity
 /// with admission; selection remains owned by the actual Native enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Callback {
+pub enum Callback {
     Map,
     Then,
     Fold,
@@ -65,7 +65,7 @@ pub(super) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    pub(super) fn has_checked_context(&self) -> bool {
+    pub(super) const fn has_checked_context(&self) -> bool {
         self.checked || self.work.is_bounded()
     }
 
@@ -240,10 +240,11 @@ pub struct Natives {
 }
 
 #[derive(Debug)]
-pub(crate) enum CheckedNativeError {
+pub enum CheckedNativeError {
     InvalidReference(usize),
     Unknown(usize),
-    Work(Reason),
+    /// Work was refused; the shared run meter records the cause.
+    Work(()),
 }
 
 impl Natives {
@@ -256,9 +257,9 @@ impl Natives {
         work: &super::resource::Work,
     ) -> Result<Self, CheckedNativeError> {
         work.nodes(tables.declarations.len())
-            .map_err(CheckedNativeError::Work)?;
+            .map_err(|_| CheckedNativeError::Work(()))?;
         work.edges(tables.declarations.len())
-            .map_err(CheckedNativeError::Work)?;
+            .map_err(|_| CheckedNativeError::Work(()))?;
         let mut table = alloc::vec![None; tables.declarations.len()];
         for &index in used {
             let native = Self::checked_one(tables, index, work)?;
@@ -269,7 +270,7 @@ impl Natives {
                 .unwrap_or(u64::MAX)
                 .saturating_mul(8),
         )
-        .map_err(CheckedNativeError::Work)?;
+        .map_err(|_| CheckedNativeError::Work(()))?;
         Ok(Self {
             table,
             members: members(tables),
@@ -282,7 +283,7 @@ impl Natives {
         index: usize,
         work: &super::resource::Work,
     ) -> Result<Native, CheckedNativeError> {
-        work.pay(1).map_err(CheckedNativeError::Work)?;
+        work.pay(1).map_err(|_| CheckedNativeError::Work(()))?;
         let declaration = tables
             .declarations
             .get(index)
@@ -292,13 +293,13 @@ impl Natives {
             .ok_or(CheckedNativeError::InvalidReference(index))?;
         let mut ty = &declaration.ty;
         while let ir::Type::Function { result, .. } = ty {
-            work.nodes(1).map_err(CheckedNativeError::Work)?;
+            work.nodes(1).map_err(|_| CheckedNativeError::Work(()))?;
             ty = result;
         }
         let kind = checked_of_type(ty, tables)
             .ok_or(CheckedNativeError::InvalidReference(index))?;
         work.pay(u64::try_from(declaration.label.len()).unwrap_or(u64::MAX))
-            .map_err(CheckedNativeError::Work)?;
+            .map_err(|_| CheckedNativeError::Work(()))?;
         by_label(&declaration.label, kind)
             .ok_or(CheckedNativeError::Unknown(index))
     }

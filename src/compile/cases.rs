@@ -33,33 +33,32 @@ impl<'a> Builder<'_, 'a> {
         miss: Option<usize>,
         arms: &mut Match<'a>,
     ) -> super::Lowered<()> {
-        Ok({
-            let node = arms.node;
-            let ty = self.place_type(place)?;
-            let mut read = Vec::new();
-            for row in &mut rows {
-                let Some(pattern) = self.at(row, place)? else {
-                    continue;
-                };
-                let parts: Vec<(usize, &'a Pattern)> = match &pattern.kind {
-                    PatternKind::Any | PatternKind::Slot(_) => continue,
-                    PatternKind::Tuple(parts)
-                    | PatternKind::List(parts)
-                    | PatternKind::Constructor { parts, .. } => {
-                        parts.iter().enumerate().collect()
-                    }
-                    PatternKind::Record { fields, .. } => fields
-                        .iter()
-                        .map(|(index, pattern)| (*index, pattern))
-                        .collect(),
-                    other => unreachable!("a composite, found {other:?}"),
-                };
-                let with =
-                    self.parts(place, &ty.0[0], shape, parts, &mut read, node)?;
-                replace(&mut row.tests, place, with, self.lowering)?;
-            }
-            self.schedule(rows, miss, arms)?;
-        })
+        let node = arms.node;
+        let ty = self.place_type(place)?;
+        let mut read = Vec::new();
+        for row in &mut rows {
+            let Some(pattern) = self.at(row, place)? else {
+                continue;
+            };
+            let parts: Vec<(usize, &'a Pattern)> = match &pattern.kind {
+                PatternKind::Any | PatternKind::Slot(_) => continue,
+                PatternKind::Tuple(parts)
+                | PatternKind::List(parts)
+                | PatternKind::Constructor { parts, .. } => {
+                    parts.iter().enumerate().collect()
+                }
+                PatternKind::Record { fields, .. } => fields
+                    .iter()
+                    .map(|(index, pattern)| (*index, pattern))
+                    .collect(),
+                other => unreachable!("a composite, found {other:?}"),
+            };
+            let with =
+                self.parts(place, &ty.0[0], shape, parts, &mut read, node)?;
+            replace(&mut row.tests, place, with, self.lowering)?;
+        }
+        self.schedule(rows, miss, arms)?;
+        Ok(())
     }
 
     /// A row specialized to the constructor it tests at `place`: its
@@ -147,49 +146,48 @@ impl<'a> Builder<'_, 'a> {
         miss: Option<usize>,
         arms: &mut Match<'a>,
     ) -> super::Lowered<()> {
-        Ok({
-            let ty = self.place_type(place)?;
-            let tables = self.tables();
-            let mut keys: Vec<usize> = Vec::new();
-            let mut total = None;
-            for row in &rows {
-                let Some(pattern) = self.at(row, place)? else {
-                    continue;
-                };
-                let Some(key) = Self::key(pattern) else {
-                    continue;
-                };
-                self.lowering.charge(
-                    0,
-                    0,
-                    u64::try_from(keys.len()).unwrap_or(u64::MAX),
-                )?;
-                if !keys.contains(&key) {
-                    self.lowering.charge(0, 1, 1)?;
-                    keys.push(key);
-                }
-                total = Some(match &pattern.kind {
-                    PatternKind::Constructor { meaning, .. }
-                    | PatternKind::Record { meaning, .. } => {
-                        tables.meanings[*meaning].constructors.len()
-                    }
-                    PatternKind::Side { .. } => 2,
-                    _ => match &ty.0[0] {
-                        Type::Packed(members) => members.len(),
-                        _ => usize::MAX,
-                    },
-                });
-            }
-            let covered = total == Some(keys.len());
-            let cases = Cases {
-                value: place,
-                place,
-                ty,
-                keys,
-                covered,
+        let ty = self.place_type(place)?;
+        let tables = self.tables();
+        let mut keys: Vec<usize> = Vec::new();
+        let mut total = None;
+        for row in &rows {
+            let Some(pattern) = self.at(row, place)? else {
+                continue;
             };
-            self.branches(cases, rows, miss, arms)?;
-        })
+            let Some(key) = Self::key(pattern) else {
+                continue;
+            };
+            self.lowering.charge(
+                0,
+                0,
+                u64::try_from(keys.len()).unwrap_or(u64::MAX),
+            )?;
+            if !keys.contains(&key) {
+                self.lowering.charge(0, 1, 1)?;
+                keys.push(key);
+            }
+            total = Some(match &pattern.kind {
+                PatternKind::Constructor { meaning, .. }
+                | PatternKind::Record { meaning, .. } => {
+                    tables.meanings[*meaning].constructors.len()
+                }
+                PatternKind::Side { .. } => 2,
+                _ => match &ty.0[0] {
+                    Type::Packed(members) => members.len(),
+                    _ => usize::MAX,
+                },
+            });
+        }
+        let covered = total == Some(keys.len());
+        let cases = Cases {
+            value: place,
+            place,
+            ty,
+            keys,
+            covered,
+        };
+        self.branches(cases, rows, miss, arms)?;
+        Ok(())
     }
 
     /// A switch on the length of the sequence at `place`; a length never
@@ -201,49 +199,48 @@ impl<'a> Builder<'_, 'a> {
         miss: Option<usize>,
         arms: &mut Match<'a>,
     ) -> super::Lowered<()> {
-        Ok({
-            let node = arms.node;
-            let ty = self.place_type(place)?;
-            let tables = self.tables();
-            let integer = tables
-                .meanings
-                .iter()
-                .position(|meaning| {
-                    Some(meaning.namespace) == self.lowering.prelude
-                        && meaning.label == "Integer"
-                })
-                .expect("a unit with a sequence names Integer");
-            let length = self.local(
-                Type::Meaning {
-                    index: integer,
-                    arguments: Vec::new(),
-                },
-                None,
-            )?;
-            self.assign(length, Rvalue::Length(place), node)?;
-            let mut keys = Vec::new();
-            for row in &rows {
-                if let Some(key) = self.at(row, place)?.and_then(Self::key) {
-                    self.lowering.charge(
-                        0,
-                        0,
-                        u64::try_from(keys.len()).unwrap_or(u64::MAX),
-                    )?;
-                    if !keys.contains(&key) {
-                        self.lowering.charge(0, 1, 1)?;
-                        keys.push(key);
-                    }
+        let node = arms.node;
+        let ty = self.place_type(place)?;
+        let tables = self.tables();
+        let integer = tables
+            .meanings
+            .iter()
+            .position(|meaning| {
+                Some(meaning.namespace) == self.lowering.prelude
+                    && meaning.label == "Integer"
+            })
+            .expect("a unit with a sequence names Integer");
+        let length = self.local(
+            Type::Meaning {
+                index: integer,
+                arguments: Vec::new(),
+            },
+            None,
+        )?;
+        self.assign(length, Rvalue::Length(place), node)?;
+        let mut keys = Vec::new();
+        for row in &rows {
+            if let Some(key) = self.at(row, place)?.and_then(Self::key) {
+                self.lowering.charge(
+                    0,
+                    0,
+                    u64::try_from(keys.len()).unwrap_or(u64::MAX),
+                )?;
+                if !keys.contains(&key) {
+                    self.lowering.charge(0, 1, 1)?;
+                    keys.push(key);
                 }
             }
-            let cases = Cases {
-                value: Operand::Local(length),
-                place,
-                ty,
-                keys,
-                covered: false,
-            };
-            self.branches(cases, rows, miss, arms)?;
-        })
+        }
+        let cases = Cases {
+            value: Operand::Local(length),
+            place,
+            ty,
+            keys,
+            covered: false,
+        };
+        self.branches(cases, rows, miss, arms)?;
+        Ok(())
     }
 
     /// One block per key, the rows that pass or test that key in it; the
@@ -342,7 +339,7 @@ impl<'a> Builder<'_, 'a> {
                             &branches.ty.0[0],
                             &mut read,
                             arms.node,
-                        )?)
+                        )?);
                     }
                     Some(_) => {}
                     None => selected.push(row.copied(self.lowering)?),

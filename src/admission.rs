@@ -193,70 +193,85 @@ impl Operation {
         };
         meter.work(1)?;
         Ok(match (self, other) {
-            (Self::Source { node: a }, Self::Source { node: b }) => a == b,
-            (Self::Call { block: a }, Self::Call { block: b }) => a == b,
+            (Self::Source { node: a }, Self::Source { node: b })
+            | (Self::Call { block: a }, Self::Call { block: b }) => a == b,
             (
                 Self::DynamicRow {
-                    dispatch: a,
-                    row: b,
-                    block: c,
+                    dispatch: left_dispatch,
+                    row: left_row,
+                    block: left_block,
                 },
                 Self::DynamicRow {
-                    dispatch: x,
-                    row: y,
-                    block: z,
+                    dispatch: right_dispatch,
+                    row: right_row,
+                    block: right_block,
                 },
             )
             | (
                 Self::WalkedRow {
-                    dispatch: a,
-                    row: b,
-                    block: c,
+                    dispatch: left_dispatch,
+                    row: left_row,
+                    block: left_block,
                 },
                 Self::WalkedRow {
-                    dispatch: x,
-                    row: y,
-                    block: z,
-                },
-            ) => (a, b, c) == (x, y, z),
-            (
-                Self::ReceiverAdapter {
-                    dispatch: a,
-                    row: b,
-                },
-                Self::ReceiverAdapter {
-                    dispatch: x,
-                    row: y,
-                },
-            ) => (a, b) == (x, y),
-            (
-                Self::SelectedRow {
-                    block: a,
-                    dispatch: b,
-                    row: c,
-                    receiver: t,
-                    bindings: v,
-                },
-                Self::SelectedRow {
-                    block: x,
-                    dispatch: y,
-                    row: z,
-                    receiver: u,
-                    bindings: w,
+                    dispatch: right_dispatch,
+                    row: right_row,
+                    block: right_block,
                 },
             ) => {
-                if (a, b, c) != (x, y, z) || v.len() != w.len() {
+                (left_dispatch, left_row, left_block)
+                    == (right_dispatch, right_row, right_block)
+            }
+            (
+                Self::ReceiverAdapter {
+                    dispatch: left_dispatch,
+                    row: left_row,
+                },
+                Self::ReceiverAdapter {
+                    dispatch: right_dispatch,
+                    row: right_row,
+                },
+            ) => (left_dispatch, left_row) == (right_dispatch, right_row),
+            (
+                Self::SelectedRow {
+                    block: left_block,
+                    dispatch: left_dispatch,
+                    row: left_row,
+                    receiver: left_receiver,
+                    bindings: left_bindings,
+                },
+                Self::SelectedRow {
+                    block: right_block,
+                    dispatch: right_dispatch,
+                    row: right_row,
+                    receiver: right_receiver,
+                    bindings: right_bindings,
+                },
+            ) => {
+                if (left_block, left_dispatch, left_row)
+                    != (right_block, right_dispatch, right_row)
+                    || left_bindings.len() != right_bindings.len()
+                {
                     return Ok(false);
                 }
-                if !crate::vm::admission::types_equal(t, u, meter)? {
+                if !crate::vm::admission::types_equal(
+                    left_receiver,
+                    right_receiver,
+                    meter,
+                )? {
                     return Ok(false);
                 }
                 meter.work(
-                    u64::try_from(v.len()).map_err(|_| RunBound::Work)?,
+                    u64::try_from(left_bindings.len())
+                        .map_err(|_| RunBound::Work)?,
                 )?;
-                for ((a, t), (b, u)) in v.iter().zip(w) {
-                    if a != b
-                        || !crate::vm::admission::types_equal(t, u, meter)?
+                for ((left_key, left_ty), (right_key, right_ty)) in
+                    left_bindings.iter().zip(right_bindings)
+                {
+                    if left_key != right_key
+                        || !crate::vm::admission::types_equal(
+                            left_ty, right_ty, meter,
+                        )?
                     {
                         return Ok(false);
                     }
@@ -414,7 +429,7 @@ impl Requirements {
                 self.sources.len() - 1
             });
         let result = self.uses.len();
-        let copied = if let Some(copier) = copier {
+        let entry = if let Some(copier) = copier {
             let origin = copier.origin(origin)?;
             let mut lowered =
                 crate::value::resource::Forest(copier.types(meanings)?);
@@ -446,9 +461,13 @@ impl Requirements {
                 lowered_meanings: meanings.to_vec(),
             }
         };
-        self.uses.push(copied);
+        self.uses.push(entry);
         Ok(result)
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one metered pass over checked uses, bodies and rows that fills one result"
+    )]
     pub(crate) fn capture(
         tables: &ir::Tables,
         bodies: &[Vec<BodyRecord>],
@@ -602,11 +621,11 @@ impl Requirements {
         result.sources.extend(self.sources.iter().cloned());
         meter.edges(self.uses.len())?;
         for usage in &self.uses {
-            let source = self.sources.get(usage.source).ok_or(
+            let source = self.sources.get(usage.source).ok_or_else(|| {
                 RunError::InvalidReference {
                     at: Locator::default(),
-                },
-            )?;
+                }
+            })?;
             result.uses.push(copier.usage(usage, source)?);
         }
         meter.nodes(self.bodies.len())?;
@@ -620,13 +639,13 @@ impl Requirements {
         for operations in &self.operations {
             meter.edges(operations.len())?;
             result.operations.push(Vec::new());
-            let copied = result
+            let target = result
                 .operations
                 .last_mut()
                 .expect("copied body operations");
             for record in operations {
                 meter.nodes(1)?;
-                copied.push(BodyOperation {
+                target.push(BodyOperation {
                     usage: record.usage,
                     operation: copier.operation(&record.operation)?,
                 });
@@ -685,6 +704,10 @@ impl Requirements {
         )
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one metered join whose phases shift indices into one shared result"
+    )]
     fn joined_using(
         kept: Option<&Self>,
         incoming: Option<&Self>,
@@ -721,12 +744,14 @@ impl Requirements {
         let uses = result.uses.len();
         let shifted =
             |index: usize, offset: usize| -> Result<usize, RunError> {
-                match meter {
-                    Some(meter) => index
-                        .checked_add(offset)
-                        .ok_or_else(|| meter.refuse(RunBound::Edges).into()),
-                    None => Ok(index + offset),
-                }
+                meter.map_or_else(
+                    || Ok(index + offset),
+                    |meter| {
+                        index
+                            .checked_add(offset)
+                            .ok_or_else(|| meter.refuse(RunBound::Edges).into())
+                    },
+                )
             };
         if let Some(meter) = meter {
             meter.edges(incoming.sources.len())?;
@@ -739,11 +764,11 @@ impl Requirements {
             let mut usage = match copier {
                 Some(copier) => copier.usage(
                     usage,
-                    incoming.sources.get(usage.source).ok_or(
+                    incoming.sources.get(usage.source).ok_or_else(|| {
                         RunError::InvalidReference {
                             at: Locator::default(),
-                        },
-                    )?,
+                        }
+                    })?,
                 )?,
                 None => usage.clone(),
             };
@@ -948,6 +973,10 @@ impl Requirements {
         })
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one metered retain pass whose phases share the failure and liveness state"
+    )]
     fn retain_rows_using(
         &mut self,
         tables: &ir::Tables,
@@ -966,11 +995,11 @@ impl Requirements {
             }
             let actual =
                 tables.dispatch.get(dispatch).and_then(|d| d.rows.get(row));
-            let equal = if let Some(meter) = meter {
-                let equal = match actual {
-                    Some(actual) => Self::row_equal(identity, actual, meter),
-                    None => Ok(false),
-                };
+
+            if let Some(meter) = meter {
+                let equal = actual.map_or(Ok(false), |actual| {
+                    Self::row_equal(identity, actual, meter)
+                });
                 match equal {
                     Ok(false) => {
                         // This structural walk pays for retiring the owned nested row.
@@ -993,8 +1022,7 @@ impl Requirements {
                 }
             } else {
                 actual == Some(identity)
-            };
-            equal
+            }
         });
         if let Some(bound) = failure {
             return Err(bound.into());
@@ -1060,7 +1088,9 @@ impl Requirements {
                             .same(&record.operation, Some(meter))
                         {
                             Ok(_) => {
-                                producer::drain_operation(&mut record.operation)
+                                producer::drain_operation(
+                                    &mut record.operation,
+                                );
                             }
                             Err(bound) => {
                                 failure = Some(bound);
@@ -1095,6 +1125,7 @@ mod tests {
     use alloc::vec;
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn bounded_requirements_copy_preserves_original_generic_uses() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: a -> a").unwrap();
@@ -1223,10 +1254,14 @@ mod tests {
             for remaining in [0, amount - 1] {
                 let mut limits = joined_exact;
                 match bound {
-                    RunBound::Nodes => limits.nodes = remaining as usize,
-                    RunBound::Edges => limits.edges = remaining as usize,
+                    RunBound::Nodes => {
+                        limits.nodes = usize::try_from(remaining).unwrap();
+                    }
+                    RunBound::Edges => {
+                        limits.edges = usize::try_from(remaining).unwrap();
+                    }
                     RunBound::Work => limits.work = remaining,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
                     matches!(Requirements::joined_bounded(Some(original), Some(original),
@@ -1269,10 +1304,14 @@ mod tests {
             for remaining in [0, amount - 1] {
                 let mut limits = exact;
                 match bound {
-                    RunBound::Nodes => limits.nodes = remaining as usize,
-                    RunBound::Edges => limits.edges = remaining as usize,
+                    RunBound::Nodes => {
+                        limits.nodes = usize::try_from(remaining).unwrap();
+                    }
+                    RunBound::Edges => {
+                        limits.edges = usize::try_from(remaining).unwrap();
+                    }
                     RunBound::Work => limits.work = remaining,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(matches!(original.copied(&producer::Copier {
                     meter: Rc::new(RunMeter::new(limits))}),
@@ -1283,6 +1322,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn changed_row_target_invalidates_every_row_context() {
         let old = ir::DispatchRow {
             input_contract: None,
@@ -1416,10 +1456,14 @@ mod tests {
             for remaining in [0, amount - 1] {
                 let mut limits = exact;
                 match bound {
-                    RunBound::Nodes => limits.nodes = remaining as usize,
-                    RunBound::Edges => limits.edges = remaining as usize,
+                    RunBound::Nodes => {
+                        limits.nodes = usize::try_from(remaining).unwrap();
+                    }
+                    RunBound::Edges => {
+                        limits.edges = usize::try_from(remaining).unwrap();
+                    }
                     RunBound::Work => limits.work = remaining,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
                     matches!(original.copied(&copier).unwrap().retain_rows_using(

@@ -183,7 +183,7 @@ pub(super) fn build_function<'a>(
             builder.recursive_closure(recursive, reserved, node)?;
             builder.lower_to(arm.body, Some(0))?;
             builder.terminate(Terminator::Return, node)?;
-            return Ok(builder.finish(reserved)?);
+            return builder.finish(reserved);
         }
         let places: Vec<Operand> = spots
             .into_iter()
@@ -217,7 +217,7 @@ impl<'a> Builder<'_, 'a> {
         reserved: Option<usize>,
         node: usize,
     ) -> super::Lowered<()> {
-        Ok({
+        let _: () = {
             if let Some(slot) = recursive {
                 let local = self.slot_local(slot)?;
                 self.assign(
@@ -227,12 +227,13 @@ impl<'a> Builder<'_, 'a> {
                         captures: (0..self.captured.len())
                             .map(Operand::Capture)
                             .collect(),
-                        meanings: self.inherited()?,
+                        meanings: self.inherited(),
                     },
                     node,
                 )?;
             }
-        })
+        };
+        Ok(())
     }
 
     /// A branch on `Bool`: `True` to `pass`, `False` to `fail`.
@@ -244,17 +245,16 @@ impl<'a> Builder<'_, 'a> {
         fail: usize,
         node: usize,
     ) -> super::Lowered<()> {
-        Ok({
-            let (yes, no) = true_false(self.tables(), meaning);
-            self.terminate(
-                Terminator::Switch {
-                    value,
-                    cases: alloc::vec![(yes, pass), (no, fail)],
-                    otherwise: None,
-                },
-                node,
-            )?;
-        })
+        let (yes, no) = true_false(self.tables(), meaning);
+        self.terminate(
+            Terminator::Switch {
+                value,
+                cases: alloc::vec![(yes, pass), (no, fail)],
+                otherwise: None,
+            },
+            node,
+        )?;
+        Ok(())
     }
 
     /// A block no run reaches, or the given miss.
@@ -264,16 +264,15 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
     ) -> super::Lowered<usize> {
         Ok({
-            match miss {
-                Some(miss) => miss,
-                None => {
-                    let saved = self.current;
-                    let block = self.open(node)?;
-                    self.switch_to(block);
-                    self.terminate(Terminator::Unreachable, node)?;
-                    self.switch_to(saved);
-                    block
-                }
+            if let Some(miss) = miss {
+                miss
+            } else {
+                let saved = self.current;
+                let block = self.open(node)?;
+                self.switch_to(block);
+                self.terminate(Terminator::Unreachable, node)?;
+                self.switch_to(saved);
+                block
             }
         })
     }
@@ -284,7 +283,7 @@ impl<'a> Builder<'_, 'a> {
         tests: &[(Operand, &Pattern)],
         node: usize,
     ) -> super::Lowered<()> {
-        Ok({
+        let _: () = {
             for (place, pattern) in tests {
                 match &pattern.kind {
                     PatternKind::Any => (),
@@ -295,7 +294,8 @@ impl<'a> Builder<'_, 'a> {
                     other => unreachable!("a test left to bind: {other:?}"),
                 }
             }
-        })
+        };
+        Ok(())
     }
 
     /// An arm's body block, lowered once.
@@ -322,7 +322,7 @@ impl<'a> Builder<'_, 'a> {
     /// The tree for the rows still possible, in the current block; a
     /// row that fails every test goes to `miss`.
     pub(super) fn enqueue(
-        &mut self,
+        &self,
         decision: Decision<'a>,
         arms: &mut Match<'a>,
     ) -> super::Lowered<()> {
@@ -331,7 +331,7 @@ impl<'a> Builder<'_, 'a> {
         Ok(())
     }
     pub(super) fn schedule(
-        &mut self,
+        &self,
         rows: Vec<Row<'a>>,
         miss: Option<usize>,
         arms: &mut Match<'a>,
@@ -365,7 +365,7 @@ impl<'a> Builder<'_, 'a> {
                     self.terminate(Terminator::Goto(body), arms.node)?;
                 }
                 Decision::Branches(branches) => {
-                    self.resume_branches(branches, arms)?
+                    self.resume_branches(branches, arms)?;
                 }
             }
         }
@@ -378,12 +378,12 @@ impl<'a> Builder<'_, 'a> {
         miss: Option<usize>,
         arms: &mut Match<'a>,
     ) -> super::Lowered<()> {
-        Ok({
+        let _: () = {
             let node = arms.node;
             let Some(first) = rows.first() else {
                 match miss {
                     Some(block) => {
-                        self.terminate(Terminator::Goto(block), node)?
+                        self.terminate(Terminator::Goto(block), node)?;
                     }
                     None => self.terminate(Terminator::Unreachable, node)?,
                 }
@@ -469,7 +469,8 @@ impl<'a> Builder<'_, 'a> {
                 }
                 PatternKind::Any | PatternKind::Slot(_) => unreachable!(),
             }
-        })
+        };
+        Ok(())
     }
 
     /// The pattern a row tests at `place`, if any.

@@ -491,19 +491,19 @@ impl Store {
     fn undo(&mut self, Journal { mark, undos }: Journal) -> Mark {
         let mut tables = self.tables.borrow_mut();
         for undo in undos.into_iter().rev() {
-            if let Err(undo) = restore_table(&mut tables, undo) {
+            if let Some(undo) = restore_table(&mut tables, undo) {
                 match undo {
                     Undo::Slot(key, slot) => {
-                        restore(&mut self.slots, key, slot)
+                        restore(&mut self.slots, key, slot);
                     }
                     Undo::Shape(key, shape) => {
-                        restore(&mut self.shapes, key, shape)
+                        restore(&mut self.shapes, key, shape);
                     }
                     Undo::Visible(key, slot) => {
-                        restore(&mut self.visible, key, slot)
+                        restore(&mut self.visible, key, slot);
                     }
                     Undo::SourceModule(key, module) => {
-                        restore(&mut self.source_modules, key, module)
+                        restore(&mut self.source_modules, key, module);
                     }
                     Undo::Meaning(..)
                     | Undo::SessionMeaning(..)
@@ -523,11 +523,12 @@ impl Store {
 }
 
 /// The original table writes are shared by source withdrawal and its pure plan.
-fn restore_table(tables: &mut ir::Tables, undo: Undo) -> Result<(), Undo> {
+/// An undo of the index's own collections is handed back unapplied.
+fn restore_table(tables: &mut ir::Tables, undo: Undo) -> Option<Undo> {
     match undo {
         Undo::Meaning(index, meaning) => tables.meanings[index] = meaning,
         Undo::SessionMeaning(slot, value) => {
-            tables.session_meanings[slot] = value
+            tables.session_meanings[slot] = value;
         }
         Undo::SlotEntry(index, slot) => tables.slots[index] = slot,
         Undo::Node(index, node) => tables.nodes[index] = node,
@@ -535,9 +536,9 @@ fn restore_table(tables: &mut ir::Tables, undo: Undo) -> Result<(), Undo> {
         other @ (Undo::Slot(..)
         | Undo::Shape(..)
         | Undo::Visible(..)
-        | Undo::SourceModule(..)) => return Err(other),
+        | Undo::SourceModule(..)) => return Some(other),
     }
-    Ok(())
+    None
 }
 fn truncate_tables(tables: &mut ir::Tables, mark: &Mark) {
     tables.host_targets.truncate(mark.host_targets);
@@ -570,7 +571,7 @@ impl Index {
     ) -> Result<crate::admission::producer::TableCopy, crate::admission::RunBound>
     {
         use crate::admission::producer::TableCopy;
-        let mut copied = TableCopy(copier.tables(&self.tables())?);
+        let mut preview = TableCopy(copier.tables(&self.tables())?);
         for undo in journal.undos.iter().rev() {
             copier.meter.work(1)?;
             let undo = match undo {
@@ -596,13 +597,13 @@ impl Index {
                 | Undo::SourceModule(..) => None,
             };
             if let Some(undo) = undo {
-                if restore_table(&mut copied.0, undo).is_err() {
+                if restore_table(&mut preview.0, undo).is_some() {
                     unreachable!("a planned table restoration");
                 }
             }
         }
-        truncate_tables(&mut copied.0, &journal.mark);
-        Ok(copied)
+        truncate_tables(&mut preview.0, &journal.mark);
+        Ok(preview)
     }
 }
 

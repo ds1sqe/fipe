@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 impl<'a> Builder<'_, 'a> {
     pub(super) fn lower(&mut self, node: usize) -> super::Lowered<Operand> {
-        Ok({ self.lower_to(node, None)? })
+        self.lower_to(node, None)
     }
 
     /// Lower a node; with `dest`, its value is left in that local.
@@ -292,13 +292,9 @@ impl<'a> Builder<'_, 'a> {
             if captures.contains(&slot) && hidden.iter().all(|parameter| self.hidden.contains(parameter)))
             {
                 // Self and its nested helpers already carry the current witnesses.
-                return Ok(self.place(
-                    self.operand_of_slot(slot),
-                    dest,
-                    node,
-                )?);
+                return self.place(self.operand_of_slot(slot), dest, node);
             }
-            let mut witnesses = self.inherited()?;
+            let mut witnesses = self.inherited();
             witnesses.extend(meanings.iter().cloned());
             let closure = Rvalue::Closure {
                 body,
@@ -314,38 +310,32 @@ impl<'a> Builder<'_, 'a> {
 
     /// A local slot bound to a generic lambda: its body and captures,
     /// for the uses that re-create the closure with their witnesses.
-    fn remember_generic(
-        &mut self,
-        slot: usize,
-        value: usize,
-    ) -> super::Lowered<()> {
-        Ok({
-            let tables = self.tables();
-            if tables.slots[slot].hidden.is_empty() {
-                return Ok(());
-            }
-            let mut node = value;
-            while let ir::Kind::Block(parts) = &tables.nodes[node].kind {
-                let [part] = parts.as_slice() else { break };
-                node = *part;
-            }
-            let ir::Kind::Function {
-                hidden, captures, ..
-            } = &tables.nodes[node].kind
-            else {
-                return Ok(());
-            };
-            if hidden.is_empty() {
-                return Ok(());
-            }
-            let captures = captures
-                .iter()
-                .copied()
-                .filter(|capture| *capture != slot)
-                .collect();
-            let body = self.lowering.reserve(node)?;
-            self.lowering.local_functions.insert(slot, (body, captures));
-        })
+    fn remember_generic(&mut self, slot: usize, value: usize) {
+        let tables = self.tables();
+        if tables.slots[slot].hidden.is_empty() {
+            return;
+        }
+        let mut node = value;
+        while let ir::Kind::Block(parts) = &tables.nodes[node].kind {
+            let [part] = parts.as_slice() else { break };
+            node = *part;
+        }
+        let ir::Kind::Function {
+            hidden, captures, ..
+        } = &tables.nodes[node].kind
+        else {
+            return;
+        };
+        if hidden.is_empty() {
+            return;
+        }
+        let captures = captures
+            .iter()
+            .copied()
+            .filter(|capture| *capture != slot)
+            .collect();
+        let body = self.lowering.reserve(node);
+        self.lowering.local_functions.insert(slot, (body, captures));
     }
 
     /// A plain lambda: one arm of slot patterns and no guard. A generic
@@ -376,7 +366,7 @@ impl<'a> Builder<'_, 'a> {
                     .map(|(body, _)| *body)
             });
             if reserved.is_none() && recursive.is_some() {
-                reserved = Some(self.lowering.reserve(node)?);
+                reserved = Some(self.lowering.reserve(node));
             }
             let body = build_function(
                 self.lowering,
@@ -387,7 +377,7 @@ impl<'a> Builder<'_, 'a> {
                 reserved,
                 recursive,
             )?;
-            let mut meanings = self.inherited()?;
+            let mut meanings = self.inherited();
             meanings.extend(hidden.iter().copied().map(ir::Type::Parameter));
             Rvalue::Closure {
                 body,
@@ -418,12 +408,12 @@ impl<'a> Builder<'_, 'a> {
                     captures: Vec::new(),
                     meanings: meanings.to_vec(),
                 };
-                return Ok(self.materialize(closure, dest, ty, node)?);
+                return self.materialize(closure, dest, ty, node);
             }
             if self.lowering.generic(index) {
-                return Ok(self.generic_value(index, meanings, ty, node, dest)?);
+                return self.generic_value(index, meanings, ty, node, dest);
             }
-            self.lowering.reach_global(index)?;
+            self.lowering.reach_global(index);
             self.place(Operand::Global(index), dest, node)?
         })
     }
@@ -520,7 +510,7 @@ impl<'a> Builder<'_, 'a> {
         Ok({
             let Some((last, earlier)) = parts.split_last() else {
                 let unit = self.lowering.constant(crate::value::Value::Unit)?;
-                return Ok(self.place(Operand::Const(unit), dest, node)?);
+                return self.place(Operand::Const(unit), dest, node);
             };
             for part in earlier {
                 self.lower(*part)?;
@@ -535,7 +525,7 @@ impl<'a> Builder<'_, 'a> {
         pattern: &'a ir::Pattern,
         value: usize,
     ) -> super::Lowered<()> {
-        Ok({
+        let _: () = {
             match &pattern.kind {
                 ir::PatternKind::Any => {
                     self.lower(value)?;
@@ -559,7 +549,7 @@ impl<'a> Builder<'_, 'a> {
                         }
                     } else {
                         let local = self.slot_local(*slot)?;
-                        self.remember_generic(*slot, value)?;
+                        self.remember_generic(*slot, value);
                         self.lower_to(value, Some(local))?;
                     }
                 }
@@ -568,6 +558,7 @@ impl<'a> Builder<'_, 'a> {
                     self.bind_pattern(pattern, value, node)?;
                 }
             }
-        })
+        };
+        Ok(())
     }
 }

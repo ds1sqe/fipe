@@ -211,7 +211,7 @@ fn valid_callback_with_absent_member_is_missing_member() {
     let full = profile(BOTH, &["read", "tcp"], None);
     owner.profile = Rc::clone(&full);
     owner
-        .begin_with_input(&code, function.clone(), RunLimits::default())
+        .begin_with_input(&code, function, RunLimits::default())
         .unwrap();
     let mut host = Host::default();
     let checked = drive_checked(&mut owner, &mut host);

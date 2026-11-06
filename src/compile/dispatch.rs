@@ -94,6 +94,10 @@ pub(super) fn select_with_meter(
 }
 
 /// Original row matching order, with bounded copies of each owned binding.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one worklist unification with an arm per type pair"
+)]
 fn unify(
     pattern: &Type,
     actual: &Type,
@@ -234,7 +238,7 @@ pub fn select_by_head(
 }
 
 /// The same tag selector with a reservation before each candidate inspection.
-pub(crate) fn select_by_head_with_work<E>(
+pub fn select_by_head_with_work<E>(
     tables: &ir::Tables,
     member: usize,
     meaning: usize,
@@ -388,33 +392,11 @@ fn map(ty: &Type, leaf: &dyn Fn(&Type) -> Option<Type>) -> Type {
     }
 }
 
-/// The type of a constructor's field for a value of `ty`, the meaning's
-/// parameters replaced by the value's arguments.
-pub fn field_type(
-    tables: &ir::Tables,
-    ty: &Type,
-    meaning: usize,
-    constructor: usize,
-    field: usize,
-) -> Type {
-    let declared = &tables.meanings[meaning];
-    let arguments = match ty {
-        Type::Meaning { index, arguments } if *index == meaning => arguments,
-        _ => &Vec::new(),
-    };
-    let bindings: Vec<_> = declared
-        .parameters
-        .iter()
-        .copied()
-        .zip(arguments.iter().cloned())
-        .collect();
-    substitute(
-        &declared.constructors[constructor].fields[field].ty,
-        &bindings,
-    )
-}
-
 impl Builder<'_, '_> {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the selected row, its operands and both parameter forests are separate borrows"
+    )]
     fn selected_receiver_adapter(
         &mut self,
         member: usize,
@@ -514,6 +496,10 @@ impl Builder<'_, '_> {
         })
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the selected row, its operands and both parameter forests are separate borrows"
+    )]
     fn selected_target(
         &mut self,
         row: &ir::DispatchRow,

@@ -190,7 +190,7 @@ fn foreign_or_stale_call_id_is_invalid_call() {
     // Equal run/request/profile numbers on another owner are not this call.
     let forged = CallId {
         machine: Rc::new(()),
-        ..mine.clone()
+        ..mine
     };
     assert_eq!(owner.current(&forged).err(), Some(RunError::InvalidCall));
     let mut host = Host::default();

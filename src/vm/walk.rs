@@ -198,13 +198,16 @@ impl Walk {
     }
 }
 
+/// The paired children of two values of one shape.
+type Children<'a> = (&'a [Value], &'a [Value]);
+
 /// The children of two values of one shape, `None` when they differ
 /// here, `Some(empty)` for equal leaves.
 fn children<'a>(
     a: &'a Value,
     b: &'a Value,
     ctx: &Ctx<'_>,
-) -> Result<Option<(&'a [Value], &'a [Value])>, Reason> {
+) -> Result<Option<Children<'a>>, Reason> {
     let zip =
         |a: &'a [Value], b: &'a [Value]| (a.len() == b.len()).then_some((a, b));
     Ok(match (a, b) {
@@ -350,6 +353,10 @@ fn ordered_children(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one comparison step with an arm per value pair"
+)]
 fn cmp_step(
     work: &mut Vec<Order>,
     ctx: &Ctx<'_>,
@@ -601,6 +608,10 @@ fn record_pieces(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one display step with an arm per value variant"
+)]
 fn show_step(
     work: &mut Vec<Piece>,
     out: &mut String,

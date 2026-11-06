@@ -162,6 +162,15 @@ struct EnvironmentEntry {
     key: usize,
     value: Value,
     /// Original live frame index, body and With node; absent in legacy mode.
+    // `allow`, not `expect`: whether production reads this depends on
+    // `vm::admission::visit_environment`, which is itself unused today.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "read only by checked-environment proofs and their tests"
+        )
+    )]
     origin: Option<(usize, usize, usize)>,
 }
 
@@ -311,7 +320,7 @@ impl Machine {
         while let Some(stop) = self.stops.pop_front() {
             match stop {
                 Stop::After(_, value) | Stop::Done(Ok(value)) => {
-                    crate::value::resource::Values::drain(value)
+                    crate::value::resource::Values::drain(value);
                 }
                 Stop::Request(Request::Call {
                     arguments,
@@ -533,7 +542,7 @@ impl Machine {
         Ok(program)
     }
 
-    fn has_checked_context(&self) -> bool {
+    const fn has_checked_context(&self) -> bool {
         self.admission_meter.is_some() || !self.admission_shapes.is_empty()
     }
 
@@ -739,26 +748,6 @@ impl Machine {
         self.settle(program, flow)
     }
 
-    /// Hand a host call to the driver; the run waits for `reply`, whose
-    /// value must have the shape of `ty`, the call's result type.
-    pub(crate) fn host(
-        &mut self,
-        program: &mir::Program,
-        declaration: usize,
-        arguments: Vec<Value>,
-        ty: ir::Type,
-        back: Return,
-        node: usize,
-    ) -> Result<Flow, Fault> {
-        self.host_shaped(
-            program,
-            declaration,
-            arguments,
-            admission::InvocationShape::result_only(ty),
-            back,
-            node,
-        )
-    }
     pub(super) fn host_shaped(
         &mut self,
         program: &mir::Program,
@@ -802,12 +791,10 @@ impl Machine {
 
     fn resource_work(&self) -> resource::Work {
         let left = self.budget.map(|limit| limit.saturating_sub(self.charged));
-        match &self.admission_meter {
-            Some(meter) => {
-                resource::Work::bounded_with_left(Rc::clone(meter), left)
-            }
-            None => resource::Work::new(left),
-        }
+        self.admission_meter.as_ref().map_or_else(
+            || resource::Work::new(left),
+            |meter| resource::Work::bounded_with_left(Rc::clone(meter), left),
+        )
     }
 
     /// The exact frozen direct resource result of the currently pending Host call.
@@ -962,6 +949,7 @@ mod machine_owner_tests {
     use crate::value::resource::Values;
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn original_machine_release_sites_drain_deep_values_after_exhaustion() {
         std::thread::Builder::new()
             .stack_size(64 * 1024)

@@ -118,7 +118,7 @@ impl<'a> Builder<'_, 'a> {
             let Some(field) =
                 tables.meanings[meaning].constructors[side].fields.first()
             else {
-                return Ok(self.lower(stage)?);
+                return self.lower(stage);
             };
             let payload_ty = self.lowering.instantiate(
                 &field.ty,
@@ -166,22 +166,21 @@ impl<'a> Builder<'_, 'a> {
         dest: usize,
         node: usize,
     ) -> super::Lowered<()> {
-        Ok({
-            let rvalue = match rebuild {
-                ir::Rebuild::Direct => Rvalue::Use(result),
-                ir::Rebuild::Wrap => Rvalue::Wrap {
-                    meaning: meaning_of(self.tables(), ty),
-                    constructor: side,
-                    value: result,
-                },
-                ir::Rebuild::Discard => Rvalue::Construct {
-                    meaning: meaning_of(self.tables(), ty),
-                    constructor: sides(self.tables(), ty).1,
-                    fields: Vec::new(),
-                },
-            };
-            self.assign(dest, rvalue, node)?;
-        })
+        let rvalue = match rebuild {
+            ir::Rebuild::Direct => Rvalue::Use(result),
+            ir::Rebuild::Wrap => Rvalue::Wrap {
+                meaning: meaning_of(self.tables(), ty),
+                constructor: side,
+                value: result,
+            },
+            ir::Rebuild::Discard => Rvalue::Construct {
+                meaning: meaning_of(self.tables(), ty),
+                constructor: sides(self.tables(), ty).1,
+                fields: Vec::new(),
+            },
+        };
+        self.assign(dest, rvalue, node)?;
+        Ok(())
     }
 
     /// The main's lines in order into `dest`, each expression line's
@@ -195,7 +194,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> super::Lowered<Operand> {
         Ok({
             let Some(last) = lines.last() else {
-                return Ok(self.sequence(node, lines, dest)?);
+                return self.sequence(node, lines, dest);
             };
             let mut result = None;
             for line in lines {

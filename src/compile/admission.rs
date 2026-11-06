@@ -29,13 +29,13 @@ pub(super) enum CaptureSource {
 
 /// Roles supplement a hidden witness's type; a length is not an arbitrary meaning.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HiddenRole {
+pub struct HiddenRole {
     pub(crate) length: bool,
     pub(crate) receiver: bool,
     pub(crate) callable: bool,
 }
 
-pub(crate) struct CallShape {
+pub struct CallShape {
     pub(crate) block: usize,
     pub(crate) parameters: Forest,
     pub(crate) instantiation: Option<ir::Instantiation>,
@@ -53,7 +53,7 @@ impl core::fmt::Debug for CallShape {
 /// Types use the original hidden parameters, before any particular invocation.
 /// Keeping syntax in Forest also makes failed preparation destroy it iteratively.
 #[derive(Debug)]
-pub(crate) struct BodyShape {
+pub struct BodyShape {
     pub(crate) source_node: usize,
     pub(crate) owner: Option<ir::InstantiationTarget>,
     /// Checked evidence only; these never select stored versus generic evaluation.
@@ -110,6 +110,10 @@ fn source_owner(
 }
 
 impl BodyShape {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one metered capture of a body's ordered parts"
+    )]
     pub(super) fn capture(
         builder: &Builder<'_, '_>,
         meter: &Rc<RunMeter>,
@@ -249,11 +253,11 @@ impl BodyShape {
     }
 }
 
-pub(crate) struct Compiled {
+pub struct Compiled {
     pub(crate) program: mir::Program,
     pub(crate) shapes: Vec<Rc<BodyShape>>,
 }
-pub(crate) fn drain_program(program: &mut mir::Program) {
+pub fn drain_program(program: &mut mir::Program) {
     drain_bodies(&mut program.bodies);
     drop(crate::value::resource::Values(core::mem::take(
         &mut program.constants,
@@ -261,7 +265,7 @@ pub(crate) fn drain_program(program: &mut mir::Program) {
 }
 
 /// Called only inside the source-owning admission producer, before Unit escapes.
-pub(crate) fn compile(
+pub fn compile(
     unit: &ir::Unit,
     meter: Rc<RunMeter>,
 ) -> Result<Compiled, RunBound> {
@@ -323,7 +327,7 @@ pub(super) fn finish(
     }
 }
 
-pub(crate) enum EvaluationError {
+pub enum EvaluationError {
     Unavailable(super::Unavailable),
     Limit(RunBound),
 }
@@ -332,7 +336,7 @@ impl From<RunBound> for EvaluationError {
         Self::Limit(bound)
     }
 }
-pub(crate) fn evaluation(
+pub fn evaluation(
     unit: &ir::Unit,
     node: usize,
     contexts: &[usize],
@@ -412,14 +416,7 @@ impl super::builder::Builder<'_, '_> {
             meter.edges(args.len().checked_add(1).ok_or(RunBound::Edges)?)?;
             let mut parameters = Forest::default();
             for operand in args {
-                let ty = if let Some(ty) = prototype {
-                    let ir::Type::Function { parameter, result } = ty else {
-                        unreachable!("source callable has every emitted formal")
-                    };
-                    prototype = Some(result);
-                    parameter.as_ref()
-                } else {
-                    match operand {
+                let ty = prototype.map_or_else(|| match operand {
                         mir::Operand::Local(local) => &self.locals[*local].ty,
                         mir::Operand::Capture(index) => {
                             if self.capture_sources.is_empty() { &self.tables().slots[self.captured[*index]].ty } else {
@@ -430,10 +427,15 @@ impl super::builder::Builder<'_, '_> {
                             }
                         }
                         mir::Operand::Global(_) | mir::Operand::Const(_) | mir::Operand::Hidden(_) => unreachable!("an untyped synthetic operand needs its original callable"),
-                    }
-                };
+                    }, |ty| {
+                    let ir::Type::Function { parameter, result } = ty else {
+                        unreachable!("source callable has every emitted formal")
+                    };
+                    prototype = Some(result);
+                    parameter.as_ref()
+                });
                 let mut copied =
-                    crate::vm::admission::copy_type(ty, Rc::clone(&meter))?;
+                    crate::vm::admission::copy_type(ty, Rc::clone(meter))?;
                 parameters.0.append(&mut copied.0);
             }
             parameters
@@ -456,7 +458,7 @@ impl super::builder::Builder<'_, '_> {
                 .instantiations
                 .iter()
                 .find(|record| record.node == source)
-                .map(|record| record.clone())
+                .cloned()
         } else {
             None
         };
@@ -539,6 +541,7 @@ mod invocation_tests {
 mod lowering_quota_tests {
     use super::*;
     use crate::{admission::RunLimits, embed::Outcome, vm::Machine};
+    use core::fmt::Write as _;
     #[test]
     fn guarded_fallbacks_and_overlapping_bindings_keep_original_order() {
         for (source, expected) in [
@@ -566,7 +569,7 @@ mod lowering_quota_tests {
         let mut source =
             alloc::string::String::from("f: Integer -> Integer = { ");
         for n in 0..512 {
-            source.push_str(&alloc::format!("{n} => {n}, "));
+            let _ = write!(source, "{n} => {n}, ");
         }
         source.push_str("_ => 999 }\nf 511");
         let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
@@ -628,7 +631,7 @@ mod lowering_quota_tests {
     #[test]
     fn original_patterns_outcomes_and_literals_keep_output_fuel_and_exact_quotas(
     ) {
-        let mut sources = alloc::vec![
+        let sources = alloc::vec![
             alloc::string::String::from("f: (Integer * String) -> Integer = { (n, _) => n }\nf (7, \"x\")"),
             alloc::string::String::from("type Point { x: Integer, y: Integer }\nf: Point -> Integer = { Point { x, .. } => x }\nf (Point 1 2)"),
             alloc::string::String::from("f: Vec<Integer> -> Integer = { [x, y] => x + y, [] => 0, _ => 1 }\n(f [1, 2], f [], f [1, 2, 3])"),
@@ -641,7 +644,7 @@ mod lowering_quota_tests {
         ];
         let declarations = crate::decl::Declarations::new();
         let known = ["7", "1", "(3, 0, 1)", "(4, 0)", "Ok 16"];
-        for (index, source) in sources.drain(..).enumerate() {
+        for (index, source) in sources.into_iter().enumerate() {
             let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
             let unit = crate::check::check(
                 &module,
@@ -723,7 +726,7 @@ mod lowering_quota_tests {
     }
 }
 
-pub(crate) fn drain_bodies(bodies: &mut [mir::Body]) {
+pub fn drain_bodies(bodies: &mut [mir::Body]) {
     for body in bodies {
         for local in &mut body.locals {
             Forest::drain(&mut local.ty);
@@ -744,7 +747,7 @@ pub(super) fn drain_statement(statement: &mut mir::Statement) {
 pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
     match value {
         mir::Rvalue::Closure { meanings, .. } => {
-            drop(Forest(core::mem::take(meanings)))
+            drop(Forest(core::mem::take(meanings)));
         }
         mir::Rvalue::Cast { from, to, .. } => {
             Forest::drain(from);
@@ -752,7 +755,7 @@ pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
         }
         mir::Rvalue::Pack { tag, .. } => Forest::drain(tag),
         mir::Rvalue::Convert { predicate, .. } => {
-            crate::value::resource::Predicates::drain(predicate)
+            crate::value::resource::Predicates::drain(predicate);
         }
         mir::Rvalue::Use(_)
         | mir::Rvalue::Admit { .. }
@@ -769,7 +772,7 @@ pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
 pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
     match terminator {
         mir::Terminator::Test { predicate, .. } => {
-            crate::value::resource::Predicates::drain(predicate)
+            crate::value::resource::Predicates::drain(predicate);
         }
         mir::Terminator::Call {
             callee, meanings, ..
@@ -986,6 +989,7 @@ mod selector_quota_tests {
     use alloc::vec;
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub type resource R<A, B>\npub left: R<Integer, String>\npub other: R<Integer, Integer>\nimpl R<a, b>: Eq { eq: Self -> (self: Self) -> Bool }").unwrap();

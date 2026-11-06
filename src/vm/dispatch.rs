@@ -160,15 +160,6 @@ pub(super) fn select_for(
     }))
 }
 
-pub(super) fn by_tag(
-    tables: &ir::Tables,
-    prelude: &Prelude,
-    member: usize,
-    value: &Value,
-    work: &Work,
-) -> Result<Option<Selection>, Reason> {
-    select_for(tables, prelude, member, None, Some(value), work)
-}
 fn open_for<'a>(
     value: &'a Value,
     receiver: &ir::Type,
@@ -261,6 +252,11 @@ pub(super) fn unpack(
 
 /// Report original receiver openings without copying or changing the operands.
 /// The caller discards replacements when a paired comparison returns false.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::needless_pass_by_value,
+    reason = "the parameters are shared with callers in src/vm/admission.rs, which this change does not edit"
+)]
 pub(super) fn unpack_borrowed<'a>(
     args: (usize, impl Fn(usize) -> &'a Value),
     spot: usize,

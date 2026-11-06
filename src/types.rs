@@ -182,7 +182,7 @@ fn take_children(owner: &mut SourceTypes) {
         | Type::Tuple(arguments)
         | Type::Either(arguments) => owner.0 = arguments,
         Type::Function { parameter, result } => {
-            owner.0.extend([*parameter, *result])
+            owner.0.extend([*parameter, *result]);
         }
         Type::Array { element, length } => owner.0.extend([*element, *length]),
         _ => unreachable!("matched structural source type"),
@@ -316,6 +316,10 @@ pub(crate) fn normalize_sum(
     ))]))
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one worklist copy with an arm per type variant"
+)]
 fn copy_type<'a>(
     root: &'a Type,
     subst: Option<&'a Subst>,
@@ -365,7 +369,7 @@ fn copy_type<'a>(
                         continue;
                     }
                     _ => (),
-                };
+                }
                 let children = ty.children();
                 let count = children.size_hint().0;
                 let extent = count.checked_add(1).ok_or(TypeLimit)?;
@@ -547,6 +551,10 @@ impl Type {
     }
 
     /// Normalize addition without evaluating a program.
+    ///
+    /// # Panics
+    ///
+    /// Never: ordinary type work has no quota.
     #[must_use]
     pub fn sum(parts: Vec<Self>) -> Self {
         normalize_sum(SourceTypes(parts), &mut TypeWork::ordinary())
@@ -586,6 +594,10 @@ impl Type {
 
     /// The meaning used when binding an inference variable. Limits belong
     /// to declared places, including places nested inside a container.
+    ///
+    /// # Panics
+    ///
+    /// Never: ordinary type work has no quota.
     #[must_use]
     pub fn without_limits(&self) -> Self {
         copy_type(self, None, true, &mut TypeWork::ordinary())
@@ -688,6 +700,10 @@ impl Type {
     }
 
     /// Whether `var` occurs in this type.
+    ///
+    /// # Panics
+    ///
+    /// Never: ordinary type work has no quota.
     #[must_use]
     pub fn contains(&self, var: Var) -> bool {
         contains_type(self, var, &mut TypeWork::ordinary())
@@ -1075,12 +1091,21 @@ impl Subst {
         }
     }
 
+    /// A new inference variable.
+    ///
+    /// # Panics
+    ///
+    /// Never: ordinary type work has no quota.
     pub fn fresh(&mut self) -> Var {
         self.fresh_using(&mut TypeWork::ordinary())
             .expect("ordinary type operations have no quota")
     }
 
     /// The type with every solved variable replaced, to a fixed point.
+    ///
+    /// # Panics
+    ///
+    /// Never: ordinary type work has no quota.
     #[must_use]
     pub fn apply(&self, ty: &Type) -> Type {
         copy_type(ty, Some(self), false, &mut TypeWork::ordinary())
@@ -1126,7 +1151,7 @@ impl Subst {
     ) -> Result<SourceTypes, TypeLimit> {
         copy_type(ty, Some(self), false, work)
     }
-    /// Add an equation; delayed lengths still require settle_using before proof.
+    /// Add an equation; delayed lengths still require `settle_using` before proof.
     pub(crate) fn unify_using(
         &mut self,
         expected: &Type,
@@ -1142,6 +1167,10 @@ impl Subst {
             }
         }
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one exhaustive match over operation pairs"
+    )]
     fn unify_operation(
         &mut self,
         expected: &Type,
@@ -1152,11 +1181,7 @@ impl Subst {
         let mut pending = SourceTypes::default();
         let mut first = Some((expected, actual));
         loop {
-            let mut pair = if let Some(pair) = first.take() {
-                Some(pair)
-            } else {
-                None
-            };
+            let mut pair = first.take();
             if pair.is_none() {
                 if pending.0.is_empty() {
                     break;
@@ -1290,6 +1315,10 @@ impl Subst {
         Ok(())
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one exhaustive match over sum operation shapes"
+    )]
     fn unify_sum_operation(
         &mut self,
         expected: &Type,
@@ -1515,10 +1544,8 @@ impl Subst {
             }
             match pending.0.pop().expect("numeric term") {
                 Type::Sum(parts) => pending.0.extend(parts),
-                Type::Rigid(name) => {
-                    if !atoms.contains(&name) {
-                        atoms.push(name)
-                    }
+                Type::Rigid(name) if !atoms.contains(&name) => {
+                    atoms.push(name);
                 }
                 _ => (),
             }
@@ -1528,6 +1555,9 @@ impl Subst {
 
     /// Existential consistency of numeric constraints, separate from inference.
     /// Trial substitutions never escape; check must validate physical obligations.
+    /// Runtime admission drives `consistency_step_using` itself; this loop is
+    /// the whole-enumeration driver the tests use.
+    #[cfg(test)]
     pub(crate) fn consistent_using(
         &self,
         numeric: &[Var],
@@ -1548,6 +1578,10 @@ impl Subst {
 
     /// One finite enumeration position. None yields without claiming refusal.
     /// Replayed positions use the same immutable problem and pure physical check.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one enumeration step over a shared trial substitution"
+    )]
     pub(crate) fn consistency_step_using(
         &self,
         numeric: &[Var],
@@ -2324,7 +2358,7 @@ mod source_operation_tests {
             );
         }
         let mut deep = SourceTypes(alloc::vec![number(1)]);
-        for _ in 0..crate::parse::MAX_NESTING + 1 {
+        for _ in 0..=crate::parse::MAX_NESTING {
             let inner = deep.0.pop().unwrap();
             deep.0.push(Type::Not(Box::new(inner)));
         }
@@ -2334,10 +2368,13 @@ mod source_operation_tests {
         ));
     }
 
+    /// Nodes, edges and work.
+    type Usage = (usize, usize, u64);
+
     fn solve(
         kind: usize,
-        limits: (usize, usize, u64),
-    ) -> (Result<(bool, LengthState), TypeLimit>, (usize, usize, u64)) {
+        limits: Usage,
+    ) -> (Result<(bool, LengthState), TypeLimit>, Usage) {
         let mut used = (0usize, 0usize, 0u64);
         let mut charge = |nodes: usize, edges: usize, work: u64| {
             let next = (
@@ -2408,7 +2445,7 @@ mod source_operation_tests {
                     LengthState::Ambiguous
                 );
                 for (var, n) in [
-                    (p, if kind == 5 { 1 } else { 0 }),
+                    (p, u64::from(kind == 5)),
                     (q, if kind == 5 { 2 } else { 0 }),
                 ] {
                     assert!(subst.unify_using(
@@ -2528,7 +2565,7 @@ mod source_operation_tests {
 #[cfg(test)]
 mod consistency_query_tests {
     use super::*;
-    use alloc::{vec, vec::Vec};
+    use alloc::vec;
     #[derive(Clone, Copy, Debug, Default)]
     struct Cost {
         nodes: usize,
@@ -2546,10 +2583,7 @@ mod consistency_query_tests {
         limit: Cost,
     ) -> (Result<LengthState, TypeLimit>, Cost, bool) {
         let mut subst = Subst::default();
-        let n = subst.fresh();
-        let m = subst.fresh();
-        let k = subst.fresh();
-        let vars = [n, m, k];
+        let vars = [subst.fresh(), subst.fresh(), subst.fresh()];
         let [a, b, c] = vars.map(Type::Var);
         let rigid = |name: &str| Type::Rigid(name.into());
         match kind {
@@ -2621,7 +2655,7 @@ mod consistency_query_tests {
             if kind==0 {for (var,value) in vars.iter().zip([2,3,4]) {let actual=trial.apply_using(&Type::Var(*var),work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.to_u64()==Some(value)));}}
             if kind==5 {for (var,expected) in vars.iter().zip(["R","S","T"]) {let actual=trial.apply_using(&Type::Var(*var),work)?;assert!(matches!(&actual.0[0],Type::Rigid(name) if name==expected));}}
             if kind==8 {let actual=trial.apply_using(&b,work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.bit_length()>3000));}
-            if kind==9 {for var in [n,m] {let actual=trial.apply_using(&Type::Var(var),work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.is_zero()));}}
+            if kind==9 {for var in [vars[0],vars[1]] {let actual=trial.apply_using(&Type::Var(var),work)?;assert!(matches!(&actual.0[0],Type::Number(n) if n.is_zero()));}}
             Ok(true)
         });
         assert_eq!(
@@ -2744,7 +2778,8 @@ mod consistency_query_tests {
                 subst
                     .unify(&sum(&Type::Var(n), &Type::Var(m)), &number(5))
                     .unwrap();
-                let original = subst.get(Var(0)).unwrap() as *const Type;
+                let original =
+                    core::ptr::from_ref::<Type>(subst.get(Var(0)).unwrap());
                 let mut left = 30_000usize;
                 let mut charge = |nodes: usize, _: usize, _: u64| {
                     left = left.checked_sub(nodes).ok_or(())?;
@@ -2758,7 +2793,10 @@ mod consistency_query_tests {
                         |_, _| Ok(true)
                     )
                     .is_err());
-                assert_eq!(subst.get(Var(0)).unwrap() as *const Type, original);
+                assert_eq!(
+                    core::ptr::from_ref::<Type>(subst.get(Var(0)).unwrap()),
+                    original
+                );
                 let mut left = 5_000_000u64;
                 let mut charge = |_: usize, _: usize, work: u64| {
                     left = left.checked_sub(work).ok_or(())?;
@@ -2775,7 +2813,10 @@ mod consistency_query_tests {
                         .unwrap(),
                     LengthState::Settled
                 );
-                assert_eq!(subst.get(Var(0)).unwrap() as *const Type, original);
+                assert_eq!(
+                    core::ptr::from_ref::<Type>(subst.get(Var(0)).unwrap()),
+                    original
+                );
                 drop(subst);
             })
             .unwrap()

@@ -74,40 +74,33 @@ pub fn run(
     run_with_context(unit, first, budget, demands, origins, None)
 }
 
+/// The guarded producer's context and the source it checks.
 #[derive(Clone, Copy)]
-struct Checked<'a> {
-    context: &'a crate::admission::producer::CompileContext,
-    declarations: &'a crate::decl::Declarations,
-    files: &'a [(String, crate::ast::Module)],
+pub struct Checked<'a> {
+    pub context: &'a crate::admission::producer::CompileContext,
+    pub declarations: &'a crate::decl::Declarations,
+    pub files: &'a [(String, crate::ast::Module)],
 }
 
-pub(crate) fn run_checked(
+pub fn run_checked(
     unit: &mut ir::Unit,
     first: usize,
     budget: u64,
     demands: &[Span],
     origins: &[Origin],
-    declarations: &crate::decl::Declarations,
-    files: &[(String, crate::ast::Module)],
-    context: &crate::admission::producer::CompileContext,
+    checked: Checked<'_>,
 ) -> Result<Phase, Vec<Error>> {
+    let Checked {
+        context,
+        declarations,
+        files,
+    } = checked;
     if let Err(error) = context.representations(unit, declarations, files) {
         context.failed(error);
         // The source transaction returns the retained typed preparation error.
         return Err(Vec::new());
     }
-    run_with_context(
-        unit,
-        first,
-        budget,
-        demands,
-        origins,
-        Some(Checked {
-            context,
-            declarations,
-            files,
-        }),
-    )
+    run_with_context(unit, first, budget, demands, origins, Some(checked))
 }
 
 fn run_with_context(
@@ -162,7 +155,7 @@ fn literals(
         let span = unit.tables().nodes[node].span;
         match evaluate(unit, node, budget, checked) {
             Evaluation::Value(value) => {
-                prepare(unit, node, &value, phase, checked)
+                prepare(unit, node, &value, phase, checked);
             }
             // A generic body's reader dispatches on its witness when it
             // runs; a reader out of budget runs then too.
@@ -211,7 +204,7 @@ fn sequences(
         let span = unit.tables().nodes[node].span;
         match evaluate(unit, node, budget, checked) {
             Evaluation::Value(value) => {
-                prepare(unit, node, &value, phase, checked)
+                prepare(unit, node, &value, phase, checked);
             }
             Evaluation::Inactive
             | Evaluation::Unavailable(_)
@@ -484,8 +477,8 @@ fn rendered(
         meter.reserve(amount).map_err(|_| value::Reason::Budget)
     })
     .map_err(|_| {
-        meter.exhausted().map_or(
-            crate::admission::PrepareError::InvalidSource {
+        meter.exhausted().map_or_else(
+            || crate::admission::PrepareError::InvalidSource {
                 site: Span::default(),
             },
             |bound| crate::admission::PrepareError::LimitExceeded { bound },
@@ -783,6 +776,10 @@ fn evaluate(
     evaluate_context(unit, node, budget, &contexts, checked)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one prepare, run and settle sequence over a single machine"
+)]
 fn evaluate_context(
     unit: &ir::Unit,
     node: usize,
@@ -913,11 +910,16 @@ fn host_reached(program: &mir::Program, request: &Request) -> ! {
 
 /// A value as a constant of the unit; `None` when it holds a closure or
 /// a witness, which stay code.
-pub fn constant(value: &Value) -> Option<ir::Constant> {
+#[cfg(test)]
+fn constant(value: &Value) -> Option<ir::Constant> {
     constant_with_meter(value, None)
         .expect("ordinary constant conversion is unbounded")
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one worklist conversion with an arm per value variant"
+)]
 fn constant_with_meter(
     value: &Value,
     meter: Option<&crate::admission::RunMeter>,

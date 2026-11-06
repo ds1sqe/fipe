@@ -975,7 +975,7 @@ impl<'a> Infer<'a> {
         span: Span,
         source: Option<alloc::rc::Rc<crate::admission::SourceContract>>,
     ) -> Callee {
-        let meanings = if let Some(source) = &source {
+        let meanings = source.as_ref().map_or_else(Vec::new, |source| {
             self.declared_source_arguments(source, &vars)
                 .unwrap_or_else(|| {
                     self.error(
@@ -988,9 +988,7 @@ impl<'a> Infer<'a> {
                     );
                     Vec::new()
                 })
-        } else {
-            Vec::new()
-        };
+        });
         let mut callee =
             self.finish_callee(slots, result, self_slot, vars, span);
         callee.meanings = meanings;

@@ -137,6 +137,10 @@ enum Piece<'a> {
 /// The language's spelling: `Just 2`, `Point 1 2`, `[1, 2]`, `(1, "a")`,
 /// `"a"`, `0.5`, `()`, a function `<function>`; a record argument that
 /// has spaces is parenthesized.
+///
+/// # Panics
+///
+/// Never: unmetered display has no charge to refuse.
 #[must_use]
 pub fn show<'a>(value: &'a Value, tables: &'a ir::Tables) -> String {
     show_impl(value, tables, false, &mut |_| Ok(()))
@@ -152,6 +156,10 @@ pub(crate) fn show_with<'a>(
 ) -> Result<String, Reason> {
     show_impl(value, tables, true, charge)
 }
+#[allow(
+    clippy::too_many_lines,
+    reason = "one worklist display with an arm per value variant"
+)]
 fn show_impl<'a>(
     value: &'a Value,
     tables: &'a ir::Tables,

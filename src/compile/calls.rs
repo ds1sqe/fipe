@@ -126,7 +126,7 @@ impl Builder<'_, '_> {
                             .generic_value(*index, meanings, &ty, node, None)?;
                         Target::Value(value, Some(node))
                     } else {
-                        self.lowering.reach_global(*index)?;
+                        self.lowering.reach_global(*index);
                         Target::Value(Operand::Global(*index), Some(node))
                     }
                 }
@@ -293,7 +293,7 @@ impl Builder<'_, '_> {
                     let [value] = arguments.args.as_slice() else {
                         unreachable!("a conversion takes one value")
                     };
-                    return Ok(self.convert(*conversion, *value, dest)?);
+                    return self.convert(*conversion, *value, dest);
                 }
             };
             let mut call = Terminator::Call {
@@ -438,7 +438,7 @@ impl Builder<'_, '_> {
         // a full call, only the supplied ones when the rest go to a thunk.
         let locals =
             self.lower_supplies(slots, supplies, open, &target, node)?;
-        self.call_finish(site, locals, target, dest)
+        self.call_finish(site, &locals, target, dest)
     }
 
     /// The callee a call with spots hands its arguments to, before any
@@ -508,7 +508,7 @@ impl Builder<'_, '_> {
     fn call_finish(
         &mut self,
         site: &Site<'_>,
-        locals: Vec<Option<usize>>,
+        locals: &[Option<usize>],
         target: Target,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
@@ -554,7 +554,7 @@ impl Builder<'_, '_> {
                     receiver: None,
                     argument,
                 };
-                return Ok(self.apply(target, arguments, dest, node)?);
+                return self.apply(target, arguments, dest, node);
             }
             if open.is_empty() {
                 for (spot, default) in site.defaults {
@@ -575,10 +575,10 @@ impl Builder<'_, '_> {
                     receiver,
                     argument,
                 };
-                return Ok(self.apply(target, arguments, dest, node)?);
+                return self.apply(target, arguments, dest, node);
             }
             let closure =
-                self.thunk(site, &locals, target, receiver_spot, argument)?;
+                self.thunk(site, locals, target, receiver_spot, argument)?;
             self.count(node)?;
             self.materialize(closure, dest, ty, node)?
         })

@@ -15,7 +15,7 @@ use crate::{
 };
 use alloc::{format, rc::Rc, vec::Vec};
 
-pub(super) fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
+pub(super) const fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
     ir::DispatchRow {
         input_contract: None,
         ty: ir::Type::Unit,
@@ -139,6 +139,10 @@ impl Invoke {
 impl Machine {
     /// A call terminator's callee with its arguments in hand.
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one exhaustive match over callee kinds"
+    )]
     pub(super) fn call(
         &mut self,
         program: &mir::Program,
@@ -411,6 +415,10 @@ impl Machine {
 
     /// A selected row's target with the arguments in hand.
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one exhaustive match over row targets"
+    )]
     pub(super) fn row(
         &mut self,
         program: &mir::Program,
@@ -623,6 +631,10 @@ impl Machine {
         unpacked.map_err(|reason| Self::fault(program, node, reason))
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the same call operands as `call` and `row`, plus the receiver spot"
+    )]
     fn field_call(
         &mut self,
         program: &mir::Program,
@@ -644,7 +656,7 @@ impl Machine {
             .transpose()
             .map_err(|reason| Self::fault(program, node, reason))?;
         let receiver = args.0.remove(receiver_spot);
-        let result = (|| {
+        let result = {
             let value = super::step::field(&receiver, index);
             if args.0.is_empty() {
                 self.deliver(program, value, back)
@@ -658,7 +670,7 @@ impl Machine {
                     node,
                 )
             }
-        })();
+        };
         crate::value::resource::Values::drain(receiver);
         result
     }
@@ -978,6 +990,10 @@ impl Machine {
         self.call_value_shaped(program, function, args, None, back, node)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one closure application from arity check to entry"
+    )]
     pub(super) fn call_value_shaped(
         &mut self,
         program: &mir::Program,

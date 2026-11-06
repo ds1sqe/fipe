@@ -46,7 +46,7 @@ pub fn compile(unit: &ir::Unit) -> mir::Program {
                     .map(|body| (module, body))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(lowering.program(unit, inits, main)?)
+        lowering.program(unit, inits, main)
     })()
     .expect("ordinary compiler has no admission quota")
 }
@@ -140,6 +140,10 @@ fn lower_evaluation(
 }
 
 /// The runtime value of a prepared constant, through the original checked policy.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one worklist rebuild with an arm per constant variant"
+)]
 pub(crate) fn constant_value(
     root: &ir::Constant,
     meter: Option<&Rc<crate::admission::RunMeter>>,
@@ -374,10 +378,10 @@ fn mark_stored(
         }
         match &pattern.kind {
             P::Constructor { parts, .. } | P::List(parts) | P::Tuple(parts) => {
-                pending.extend(parts.iter().rev())
+                pending.extend(parts.iter().rev());
             }
             P::Record { fields, .. } => {
-                pending.extend(fields.iter().rev().map(|(_, part)| part))
+                pending.extend(fields.iter().rev().map(|(_, part)| part));
             }
             P::Side {
                 payload: Some(payload),
@@ -564,7 +568,7 @@ impl Lowering<'_> {
             ) {
                 return Ok(None);
             }
-            let body = self.reserve(node)?;
+            let body = self.reserve(node);
             self.definitions[definition] = Some(body);
             self.pending.push(Pending::Definition(definition, body));
             Some(body)
@@ -577,7 +581,7 @@ impl Lowering<'_> {
             if let Some(body) = self.tests[test] {
                 return Ok(body);
             }
-            let body = self.reserve(self.tables.tests[test].body)?;
+            let body = self.reserve(self.tables.tests[test].body);
             self.tests[test] = Some(body);
             self.pending.push(Pending::Test(test, body));
             body
@@ -589,7 +593,7 @@ impl Lowering<'_> {
         &mut self,
         predicate: &ir::Predicate,
     ) -> Lowered<()> {
-        Ok({
+        let _: () = {
             match predicate {
                 ir::Predicate::Nonzero { .. } => (),
                 ir::Predicate::Function { parameter, result } => {
@@ -606,7 +610,8 @@ impl Lowering<'_> {
                     self.test_body(*index)?;
                 }
             }
-        })
+        };
+        Ok(())
     }
 
     fn charge(&self, nodes: usize, edges: usize, work: u64) -> Lowered<()> {
@@ -648,12 +653,12 @@ impl Lowering<'_> {
         ty: &ir::Type,
         bindings: &[(usize, ir::Type)],
     ) -> Lowered<ir::Type> {
-        match &self.admission_meter {
-            Some(meter) => {
+        self.admission_meter.as_ref().map_or_else(
+            || Ok(dispatch::substitute(ty, bindings)),
+            |meter| {
                 crate::vm::admission::bound_type(ty, bindings, Rc::clone(meter))
-            }
-            None => Ok(dispatch::substitute(ty, bindings)),
-        }
+            },
+        )
     }
     fn field_type(
         &self,
@@ -692,12 +697,12 @@ impl Lowering<'_> {
         a: &ir::Predicate,
         b: &ir::Predicate,
     ) -> Lowered<bool> {
-        match &self.admission_meter {
-            Some(meter) => {
+        self.admission_meter.as_ref().map_or_else(
+            || Ok(a == b),
+            |meter| {
                 crate::vm::admission::predicates_equal(a, b, Rc::clone(meter))
-            }
-            None => Ok(a == b),
-        }
+            },
+        )
     }
 
     fn copied_predicate(
@@ -721,29 +726,31 @@ impl Lowering<'_> {
         &self,
         ty: &ir::Type,
     ) -> Lowered<crate::value::resource::Forest> {
-        match &self.admission_meter {
-            Some(meter) => crate::vm::admission::project_type(
-                ty,
-                &[],
-                &[],
-                self.tables,
-                Rc::clone(meter),
-            ),
-            None => Ok(crate::value::resource::Forest(alloc::vec![
-                dispatch::fixed(self.tables, ty)
-            ])),
-        }
+        self.admission_meter.as_ref().map_or_else(
+            || {
+                Ok(crate::value::resource::Forest(alloc::vec![
+                    dispatch::fixed(self.tables, ty)
+                ]))
+            },
+            |meter| {
+                crate::vm::admission::project_type(
+                    ty,
+                    &[],
+                    &[],
+                    self.tables,
+                    Rc::clone(meter),
+                )
+            },
+        )
     }
     fn copied_forest(
         &self,
         ty: &ir::Type,
     ) -> Lowered<crate::value::resource::Forest> {
-        match &self.admission_meter {
-            Some(meter) => {
-                crate::vm::admission::copy_type(ty, Rc::clone(meter))
-            }
-            None => Ok(crate::value::resource::Forest(alloc::vec![ty.clone()])),
-        }
+        self.admission_meter.as_ref().map_or_else(
+            || Ok(crate::value::resource::Forest(alloc::vec![ty.clone()])),
+            |meter| crate::vm::admission::copy_type(ty, Rc::clone(meter)),
+        )
     }
 
     /// Lower every written row of the members a native or derived
@@ -751,7 +758,7 @@ impl Lowering<'_> {
     /// whose field has a written `show`), so the machine finds the
     /// bodies. The labels name the members by the words of the prelude.
     pub(super) fn reach_members(&mut self, labels: &[&str]) -> Lowered<()> {
-        Ok({
+        let _: () = {
             let rows: Vec<usize> = self
                 .tables
                 .dispatch
@@ -766,10 +773,11 @@ impl Lowering<'_> {
             for definition in rows {
                 if self.function_body(definition)?.is_none() {
                     // A value member, such as `zero`, is read as its global.
-                    self.reach_global(definition)?;
+                    self.reach_global(definition);
                 }
             }
-        })
+        };
+        Ok(())
     }
 
     /// The members a prelude word walks by tag at run time, if any.
@@ -788,19 +796,17 @@ impl Lowering<'_> {
 
     /// A body index with a placeholder, filled when it is lowered, so a
     /// recursive reference finds it.
-    fn reserve(&mut self, node: usize) -> Lowered<usize> {
-        Ok({
-            self.bodies.push(mir::Body {
-                binding: None,
-                node,
-                arity: 0,
-                captures: 0,
-                hidden: Vec::new(),
-                locals: Vec::new(),
-                blocks: Vec::new(),
-            });
-            self.bodies.len() - 1
-        })
+    fn reserve(&mut self, node: usize) -> usize {
+        self.bodies.push(mir::Body {
+            binding: None,
+            node,
+            arity: 0,
+            captures: 0,
+            hidden: Vec::new(),
+            locals: Vec::new(),
+            blocks: Vec::new(),
+        });
+        self.bodies.len() - 1
     }
 
     /// A definition's body is the function below its single-part blocks.
@@ -906,11 +912,16 @@ fn same(
             );
         }
         let parts = match (a, b) {
-            (Value::Packed(_), _) | (_, Value::Packed(_)) => return Ok(false),
             (Value::Unit, Value::Unit) => continue,
-            (Value::Int(a), Value::Int(b)) if a == b => continue,
-            (Value::F32(a), Value::F32(b)) if a == b => continue,
-            (Value::F64(a), Value::F64(b)) if a == b => continue,
+            // Nested floats use the derived `Value` equality, so `-0.0`
+            // matches `0.0` here.
+            (Value::Int(_), Value::Int(_))
+            | (Value::F32(_), Value::F32(_))
+            | (Value::F64(_), Value::F64(_))
+                if a == b =>
+            {
+                continue
+            }
             (Value::Big(a), Value::Big(b)) => {
                 pay(
                     0,
@@ -1006,27 +1017,18 @@ impl Lowering<'_> {
         definition: usize,
         body: usize,
     ) -> Lowered<()> {
-        Ok({
-            let node = self.unwrapped(self.tables.definitions[definition].body);
-            let ir::Kind::Function {
-                hidden,
-                captures,
-                arms,
-                ..
-            } = &self.tables.nodes[node].kind
-            else {
-                unreachable!("a reserved body is a function")
-            };
-            build_function(
-                self,
-                node,
-                hidden,
-                captures,
-                arms,
-                Some(body),
-                None,
-            )?;
-        })
+        let node = self.unwrapped(self.tables.definitions[definition].body);
+        let ir::Kind::Function {
+            hidden,
+            captures,
+            arms,
+            ..
+        } = &self.tables.nodes[node].kind
+        else {
+            unreachable!("a reserved body is a function")
+        };
+        build_function(self, node, hidden, captures, arms, Some(body), None)?;
+        Ok(())
     }
 
     /// Whether a value definition takes witnesses: its scheme keeps
@@ -1043,8 +1045,7 @@ impl Lowering<'_> {
             if let Some(body) = self.globals[definition] {
                 return Ok(body);
             }
-            let body =
-                self.reserve(self.tables.definitions[definition].body)?;
+            let body = self.reserve(self.tables.definitions[definition].body);
             self.globals[definition] = Some(body);
             self.pending.push(Pending::Global(definition, body));
             body
@@ -1053,19 +1054,16 @@ impl Lowering<'_> {
 
     /// A value definition read as a global: when no line stores it, a
     /// body computing it, reserved on first read.
-    pub(super) fn reach_global(&mut self, definition: usize) -> Lowered<()> {
-        Ok({
-            if self.stored[definition] && self.evaluating {
-                self.unavailable(Unavailable::Stored(definition));
-            }
-            if self.stored[definition] || self.globals[definition].is_some() {
-                return Ok(());
-            }
-            let body =
-                self.reserve(self.tables.definitions[definition].body)?;
-            self.globals[definition] = Some(body);
-            self.pending.push(Pending::Global(definition, body));
-        })
+    pub(super) fn reach_global(&mut self, definition: usize) {
+        if self.stored[definition] && self.evaluating {
+            self.unavailable(Unavailable::Stored(definition));
+        }
+        if self.stored[definition] || self.globals[definition].is_some() {
+            return;
+        }
+        let body = self.reserve(self.tables.definitions[definition].body);
+        self.globals[definition] = Some(body);
+        self.pending.push(Pending::Global(definition, body));
     }
 
     /// A global's reserved body: the definition's value into `_0`, from
@@ -1075,38 +1073,34 @@ impl Lowering<'_> {
         definition: usize,
         body: usize,
     ) -> Lowered<()> {
-        Ok({
-            let node = self.tables.definitions[definition].body;
-            let result = self.copied_type(&self.tables.nodes[node].ty)?;
-            let hidden = self.tables.definitions[definition].hidden.clone();
-            let mut builder =
-                Builder::new(self, node, result, hidden, Vec::new())?;
-            builder.lower_to(node, Some(0))?;
-            builder.terminate(Terminator::Return, node)?;
-            builder.finish(Some(body))?;
-        })
+        let node = self.tables.definitions[definition].body;
+        let result = self.copied_type(&self.tables.nodes[node].ty)?;
+        let hidden = self.tables.definitions[definition].hidden.clone();
+        let mut builder = Builder::new(self, node, result, hidden, Vec::new())?;
+        builder.lower_to(node, Some(0))?;
+        builder.terminate(Terminator::Return, node)?;
+        builder.finish(Some(body))?;
+        Ok(())
     }
 
     /// A limit test's reserved body: one spot, the self slot.
     pub(super) fn test(&mut self, test: usize, body: usize) -> Lowered<()> {
-        Ok({
-            let ir::Test {
-                parameters,
-                body: node,
-                self_slot,
-                ..
-            } = &self.tables.tests[test];
-            let (node, self_slot) = (*node, *self_slot);
-            let hidden = parameters.clone();
-            let result = self.copied_type(&self.tables.nodes[node].ty)?;
-            let self_ty = self.copied_type(&self.tables.slots[self_slot].ty)?;
-            let mut builder =
-                Builder::new(self, node, result, hidden, Vec::new())?;
-            builder.spot(Some(self_slot), self_ty)?;
-            builder.lower_to(node, Some(0))?;
-            builder.terminate(Terminator::Return, node)?;
-            builder.finish(Some(body))?;
-        })
+        let ir::Test {
+            parameters,
+            body: node,
+            self_slot,
+            ..
+        } = &self.tables.tests[test];
+        let (node, self_slot) = (*node, *self_slot);
+        let hidden = parameters.clone();
+        let result = self.copied_type(&self.tables.nodes[node].ty)?;
+        let self_ty = self.copied_type(&self.tables.slots[self_slot].ty)?;
+        let mut builder = Builder::new(self, node, result, hidden, Vec::new())?;
+        builder.spot(Some(self_slot), self_ty)?;
+        builder.lower_to(node, Some(0))?;
+        builder.terminate(Terminator::Return, node)?;
+        builder.finish(Some(body))?;
+        Ok(())
     }
 }
 

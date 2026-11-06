@@ -199,6 +199,10 @@ fn meaning_default(
     None
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one state machine step with an arm per default state"
+)]
 pub(super) fn default_step(
     work: &mut Vec<Build>,
     ctx: &Ctx<'_>,

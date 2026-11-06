@@ -6,12 +6,12 @@ use crate::{
 };
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 
-pub(crate) struct WithdrawalPreview {
+pub struct WithdrawalPreview {
     pub(crate) tables: TableCopy,
     pub(crate) files: Vec<(String, crate::ast::Module)>,
     pub(crate) source: String,
 }
-pub(crate) fn prepare_error(
+pub fn prepare_error(
     error: super::Error,
     meter: &RunMeter,
 ) -> super::PrepareError {
@@ -22,7 +22,7 @@ pub(crate) fn prepare_error(
         })
 }
 
-pub(crate) struct Copier {
+pub struct Copier {
     pub(crate) meter: Rc<RunMeter>,
 }
 impl Copier {
@@ -193,6 +193,10 @@ impl Copier {
             ir::Form::Bytes(bytes) => ir::Form::Bytes(self.scalars(bytes)?),
         })
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one worklist copy with an arm per pattern variant"
+    )]
     fn pattern(&self, root: &ir::Pattern) -> Result<ir::Pattern, RunBound> {
         enum Job<'a> {
             Read(&'a ir::Pattern),
@@ -321,6 +325,10 @@ impl Copier {
         }
         Ok(done.0.pop().expect("one copied pattern"))
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one exhaustive copy with an arm per IR node kind"
+    )]
     fn kind(&self, kind: &ir::Kind) -> Result<ir::Kind, RunBound> {
         use ir::Kind as K;
         self.meter.nodes(1)?;
@@ -578,10 +586,10 @@ impl Drop for Patterns {
                 | ir::PatternKind::List(parts)
                 | ir::PatternKind::Tuple(parts) => self.0.extend(parts),
                 ir::PatternKind::Record { fields, .. } => {
-                    self.0.extend(fields.into_iter().map(|(_, value)| value))
+                    self.0.extend(fields.into_iter().map(|(_, value)| value));
                 }
                 ir::PatternKind::Side { payload, .. } => {
-                    self.0.extend(payload.map(|value| *value))
+                    self.0.extend(payload.map(|value| *value));
                 }
                 ir::PatternKind::Gate { predicate, payload } => {
                     drop(Predicates(alloc::vec![predicate]));
@@ -596,7 +604,7 @@ impl Drop for Patterns {
     }
 }
 
-pub(crate) use crate::types::SourceTypes;
+pub(super) use crate::types::SourceTypes;
 impl Copier {
     pub(crate) fn origin(
         &self,
@@ -612,6 +620,10 @@ impl Copier {
             O::Line(line) => O::Line(*line),
         })
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one worklist copy with an arm per source type variant"
+    )]
     fn source_type(
         &self,
         root: &crate::types::Type,
@@ -640,7 +652,7 @@ impl Copier {
                         }
                         T::Var(var) => done.0.push(T::Var(*var)),
                         T::Rigid(name) => {
-                            done.0.push(T::Rigid(self.text(name)?))
+                            done.0.push(T::Rigid(self.text(name)?));
                         }
                         T::Named { arguments, .. }
                         | T::Sum(arguments)
@@ -762,9 +774,9 @@ mod copy_tests {
             let inner = ty.0.pop().unwrap();
             ty.0.push(crate::types::Type::Not(Box::new(inner)));
         }
-        let copied = copier.source_type(&ty.0[0]).unwrap();
-        assert_eq!(copied.0.len(), 1);
-        drop(copied);
+        let projected = copier.source_type(&ty.0[0]).unwrap();
+        assert_eq!(projected.0.len(), 1);
+        drop(projected);
         let short = Copier {
             meter: Rc::new(RunMeter::new(ProducerLimits {
                 nodes: 10,
@@ -910,6 +922,10 @@ impl Copier {
 
     /// Every actual indexed table is copied; no public Tables clone or borrowed
     /// mutable producer context can become executable snapshot authority.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "copies every table field in declaration order under one meter"
+    )]
     pub(crate) fn tables(
         &self,
         original: &ir::Tables,
@@ -1108,7 +1124,7 @@ impl Copier {
 }
 
 #[derive(Default)]
-pub(crate) struct Constants(pub(crate) Vec<ir::Constant>);
+pub struct Constants(pub(crate) Vec<ir::Constant>);
 impl Drop for Constants {
     fn drop(&mut self) {
         while let Some(constant) = self.0.pop() {
@@ -1116,7 +1132,7 @@ impl Drop for Constants {
                 ir::Constant::Sequence(parts)
                 | ir::Constant::Tuple(parts)
                 | ir::Constant::Record { fields: parts, .. } => {
-                    self.0.extend(parts)
+                    self.0.extend(parts);
                 }
                 ir::Constant::Packed { value, .. } => self.0.push(*value),
                 ir::Constant::Unit
@@ -1129,6 +1145,10 @@ impl Drop for Constants {
     }
 }
 impl Copier {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one worklist copy with an arm per constant variant"
+    )]
     fn constant(&self, root: &ir::Constant) -> Result<ir::Constant, RunBound> {
         enum Job<'a> {
             Read(&'a ir::Constant),
@@ -1160,13 +1180,13 @@ impl Copier {
                             });
                         }
                         ir::Constant::F32(bits) => {
-                            done.0.push(ir::Constant::F32(*bits))
+                            done.0.push(ir::Constant::F32(*bits));
                         }
                         ir::Constant::F64(bits) => {
-                            done.0.push(ir::Constant::F64(*bits))
+                            done.0.push(ir::Constant::F64(*bits));
                         }
                         ir::Constant::Text(text) => {
-                            done.0.push(ir::Constant::Text(self.text(text)?))
+                            done.0.push(ir::Constant::Text(self.text(text)?));
                         }
                         ir::Constant::Sequence(parts)
                         | ir::Constant::Tuple(parts)
@@ -1236,7 +1256,7 @@ impl Copier {
 
 /// Own partially built tables until every fallible reservation succeeds.
 /// Any failed deep copy destroys its accumulated recursive syntax iteratively.
-pub(crate) struct TableCopy(pub(crate) ir::Tables);
+pub struct TableCopy(pub(crate) ir::Tables);
 impl Drop for TableCopy {
     fn drop(&mut self) {
         let tables = &mut self.0;
@@ -1316,13 +1336,13 @@ fn drain_usage(usage: &mut super::ContractUse) {
 fn drain_implementation(target: ir::Implementation) {
     match target {
         ir::Implementation::Definition { meanings, .. } => {
-            drop(Forest(meanings))
+            drop(Forest(meanings));
         }
         ir::Implementation::Derived { ty, .. } => drop(Forest(alloc::vec![ty])),
         ir::Implementation::Field(_) | ir::Implementation::Declared(_) => (),
     }
 }
-pub(crate) fn drain_operation(operation: &mut super::Operation) {
+pub fn drain_operation(operation: &mut super::Operation) {
     if let super::Operation::SelectedRow {
         receiver, bindings, ..
     } = operation
@@ -1333,7 +1353,7 @@ pub(crate) fn drain_operation(operation: &mut super::Operation) {
         }
     }
 }
-pub(crate) fn drain_row(row: &mut ir::DispatchRow) {
+pub fn drain_row(row: &mut ir::DispatchRow) {
     Forest::drain(&mut row.ty);
     Forest::drain(&mut row.receiver);
     if let Some(argument) = row.argument.take() {
@@ -1362,8 +1382,8 @@ fn drain_kind(kind: ir::Kind) {
         | K::Definition { meanings, .. } => drop(Forest(meanings)),
         K::Derived { ty, .. }
         | K::Repeat { length: ty, .. }
-        | K::Pack { tag: ty, .. } => drop(Forest(alloc::vec![ty])),
-        K::Dispatch {
+        | K::Pack { tag: ty, .. }
+        | K::Dispatch {
             receiver: ir::Receiver::Meaning(ty),
             ..
         } => drop(Forest(alloc::vec![ty])),
@@ -1373,7 +1393,7 @@ fn drain_kind(kind: ir::Kind) {
             }
         }
         K::Bind { pattern, .. } | K::Lift { pattern, .. } => {
-            drop(Patterns(alloc::vec![pattern]))
+            drop(Patterns(alloc::vec![pattern]));
         }
         K::Cast { from, to, .. } => drop(Forest(alloc::vec![from, to])),
         K::Timing { .. }
@@ -1444,10 +1464,16 @@ mod table_tests {
                 &copied.resource_cache.stamp(index)
             ));
         }
+        #[allow(
+            clippy::redundant_clone,
+            reason = "a cache clone mints fresh stamps; the clone is what this test checks"
+        )]
+        let fresh = copied.clone();
         assert!(!Rc::ptr_eq(
             &original.resource_cache.stamp(0),
-            &copied.clone().resource_cache.stamp(0)
+            &fresh.resource_cache.stamp(0)
         ));
+        drop(fresh);
         drop(TableCopy(copied));
     }
 }
@@ -1460,7 +1486,7 @@ use crate::{
 use core::cell::{OnceCell, RefCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Space {
+pub enum Space {
     Namespace,
     Key,
     Meaning,
@@ -1479,7 +1505,7 @@ impl Space {
 }
 
 /// Creation generations are independent of reusable numeric table positions.
-pub(crate) struct Generations {
+pub struct Generations {
     spaces: Vec<Vec<u64>>,
     rows: Vec<Vec<u64>>,
 }
@@ -1550,7 +1576,7 @@ impl Generations {
 
 /// The only owner that can release a private executable table allocation.
 /// Every checked program retains this owner alongside its private raw Rc.
-pub(crate) struct Catalog {
+pub struct Catalog {
     pub(crate) tables: Rc<RefCell<ir::Tables>>,
     pub(crate) interface: Rc<super::Interface>,
     pub(crate) prelude_selectors: Vec<Option<usize>>,
@@ -1559,6 +1585,10 @@ pub(crate) struct Catalog {
     source: String,
 }
 impl Catalog {
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "the parameters are shared with callers in src/vm/admission.rs, which this change does not edit"
+    )]
     pub(crate) fn prove_intrinsic(
         &self,
         declaration: usize,
@@ -1627,7 +1657,7 @@ struct Published {
     next_revision: u64,
     next_generation: u64,
 }
-pub(crate) struct Producer {
+pub struct Producer {
     published: RefCell<Published>,
     pub(crate) intrinsics: Rc<super::Interface>,
     canonical: crate::decl::Declarations,
@@ -1642,7 +1672,7 @@ impl Producer {
         Ok(self.published.borrow().latest.as_ref().map(Rc::clone))
     }
 }
-pub(crate) struct Code {
+pub struct Code {
     // The program drops before its catalog owner.
     pub(crate) program: crate::mir::Program,
     pub(crate) shapes: Vec<Rc<crate::compile::admission::BodyShape>>,
@@ -1669,6 +1699,10 @@ impl Executable {
     pub fn preparation_charges(&self) -> super::Charges {
         self.0.charges
     }
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "the parameters are shared with callers in src/vm/admission.rs, which this change does not edit"
+    )]
     pub(crate) fn in_latest(
         &self,
         meter: Rc<RunMeter>,
@@ -1759,6 +1793,14 @@ impl Executable {
         })))
     }
 
+    /// Check `source` in a fresh session, answering its file requests from
+    /// `files_text`.
+    ///
+    /// # Errors
+    ///
+    /// Any [`CheckedSession::new`] or [`CheckedSession::reply`] error;
+    /// `InvalidState` when the source asks for a host call; `InvalidSource`
+    /// at the first diagnostic when the source does not check.
     pub fn check_source(
         source: &str,
         declarations: crate::decl::Declarations,
@@ -1788,14 +1830,14 @@ impl Executable {
                 }
                 Outcome::Done(report) => {
                     let report = report?;
-                    return report.executable.ok_or(
+                    return report.executable.ok_or_else(|| {
                         super::PrepareError::InvalidSource {
-                            site: report.diagnostics.first().map_or(
-                                crate::token::Span::default(),
+                            site: report.diagnostics.first().map_or_else(
+                                crate::token::Span::default,
                                 diagnostic_span,
                             ),
-                        },
-                    );
+                        }
+                    });
                 }
             };
         }
@@ -1853,10 +1895,9 @@ fn prelude_selector_at(
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         if source.member.origin == crate::resolve::Origin::Prelude
             && source.member.declaration == site
+            && selected.replace(index).is_some()
         {
-            if selected.replace(index).is_some() {
-                return Err(super::PrepareError::InvalidSource { site });
-            }
+            return Err(super::PrepareError::InvalidSource { site });
         }
     }
     Ok(selected)
@@ -1937,7 +1978,21 @@ pub struct CheckedSession {
     previous_last: Option<session::Last>,
     last: Option<LastPublished>,
 }
+/// A prepared line: its catalog, compiled program, roots and next generation.
+type Prepared = (
+    Rc<Catalog>,
+    Option<crate::compile::admission::Compiled>,
+    Vec<usize>,
+    u64,
+);
+
 impl CheckedSession {
+    /// A guarded session over `declarations`.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidDeclarations` when the host declarations do not form a valid
+    /// interface, or `LimitExceeded` when checking them exceeds `limits`.
     pub fn new(
         declarations: crate::decl::Declarations,
         options: check::Options,
@@ -2005,8 +2060,14 @@ impl CheckedSession {
             self.interface_limits,
         );
         let outcome = self.source.admission_line(text, &context);
-        self.finish(outcome, context)
+        self.finish(outcome, &context)
     }
+    /// Answer the file request the session is waiting on.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidState` when no file request is owed or `reply` is not a file;
+    /// `LimitExceeded` when the file text exceeds the producer limits.
     pub fn reply(
         &mut self,
         reply: Reply,
@@ -2036,12 +2097,12 @@ impl CheckedSession {
             self.interface_limits,
         );
         let outcome = self.source.admission_reply(reply, &context);
-        Ok(self.finish(outcome, context))
+        Ok(self.finish(outcome, &context))
     }
     fn finish(
         &mut self,
         outcome: Outcome<session::Report>,
-        context: CompileContext,
+        context: &CompileContext,
     ) -> Outcome<Result<CheckedReport, super::PrepareError>> {
         let meter = Rc::clone(&context.meter);
         let mut report = match outcome {
@@ -2082,7 +2143,7 @@ impl CheckedSession {
                 accepted: None,
             }));
         }
-        let prepared = self.prepare(report.unit.as_ref(), &context);
+        let prepared = self.prepare(report.unit.as_ref(), context);
         let (catalog, compiled, roots, next_generation) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -2130,15 +2191,7 @@ impl CheckedSession {
         &self,
         unit: Option<&ir::Unit>,
         context: &CompileContext,
-    ) -> Result<
-        (
-            Rc<Catalog>,
-            Option<crate::compile::admission::Compiled>,
-            Vec<usize>,
-            u64,
-        ),
-        super::PrepareError,
-    > {
+    ) -> Result<Prepared, super::PrepareError> {
         let meter = Rc::clone(&context.meter);
         let interface = context.original(
             self.source.admission_declarations(),
@@ -2161,17 +2214,26 @@ impl CheckedSession {
             .transpose()
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         let prepared = (|| {
-            let copied = match self.source.admission_tables() {
-                Some(tables) => Copier {
-                    meter: Rc::clone(&meter),
-                }
-                .tables(&tables),
-                None => Copier {
-                    meter: Rc::clone(&meter),
-                }
-                .tables(&ir::Tables::default()),
-            }
-            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+            let copied = self
+                .source
+                .admission_tables()
+                .map_or_else(
+                    || {
+                        Copier {
+                            meter: Rc::clone(&meter),
+                        }
+                        .tables(&ir::Tables::default())
+                    },
+                    |tables| {
+                        Copier {
+                            meter: Rc::clone(&meter),
+                        }
+                        .tables(&tables)
+                    },
+                )
+                .map_err(|bound| super::PrepareError::LimitExceeded {
+                    bound,
+                })?;
             let mut copied = TableCopy(copied);
             let state = self.owner.published.borrow();
             let revision = state.next_revision;
@@ -2221,6 +2283,13 @@ impl CheckedSession {
             }
         }
     }
+    /// Withdraw the last accepted line.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidTicket` when `accepted` is not this session's last accepted
+    /// line; `InvalidDeclarations` or `LimitExceeded` when rebuilding the
+    /// earlier catalog fails.
     pub fn withdraw(
         &mut self,
         accepted: &CheckedAccepted,
@@ -2238,7 +2307,7 @@ impl CheckedSession {
             accepted.original,
             self.previous_last.as_ref(),
             self.interface_limits,
-            Rc::clone(&meter),
+            &meter,
         )?
         else {
             return Err(super::PrepareError::InvalidTicket);
@@ -2298,7 +2367,9 @@ impl CheckedSession {
         }))
     }
 }
-fn diagnostic_span(diagnostic: &session::Diagnostic) -> crate::token::Span {
+const fn diagnostic_span(
+    diagnostic: &session::Diagnostic,
+) -> crate::token::Span {
     match diagnostic {
         check::Error::Syntax(error) | check::Error::File { error, .. } => {
             error.span
@@ -2342,7 +2413,7 @@ mod session_tests {
         let executable = report.executable().unwrap();
         let original = session.source.admission_tables().unwrap();
         let snapshot = executable.0.catalog.tables.borrow();
-        assert!(!core::ptr::eq(&*original, &*snapshot));
+        assert!(!core::ptr::eq(&raw const *original, &raw const *snapshot));
         assert!(executable.preparation_charges().nodes > 0);
         assert_eq!(
             executable.0.shapes.len(),
@@ -2582,7 +2653,7 @@ mod session_tests {
 
 /// One preparation attempt shares its original checked context between the
 /// original compile evaluator and publication; loaded replies create a new one.
-pub(crate) struct CompileContext {
+pub struct CompileContext {
     owner: Rc<Producer>,
     meter: Rc<RunMeter>,
     limits: super::Limits,
@@ -2592,7 +2663,7 @@ pub(crate) struct CompileContext {
     error: RefCell<Option<super::PrepareError>>,
 }
 impl CompileContext {
-    fn new(
+    const fn new(
         owner: Rc<Producer>,
         meter: Rc<RunMeter>,
         limits: super::Limits,
@@ -2658,7 +2729,7 @@ impl CompileContext {
             &declarations.prelude.module,
         )
         .nth(declaration.index)
-        .ok_or(super::PrepareError::InvalidSource {
+        .ok_or_else(|| super::PrepareError::InvalidSource {
             site: crate::token::Span::default(),
         })?;
         prelude_selector_at(interface, original.span, &self.meter)?.ok_or(
@@ -2714,8 +2785,10 @@ impl CompileContext {
                 &self.owner.canonical,
                 &self.owner.intrinsics,
                 &meaning.label,
-                self.limits,
-                Rc::clone(&self.meter),
+                &mut super::Meter::with_run(
+                    self.limits,
+                    Rc::clone(&self.meter),
+                ),
             )
             .map_err(|error| prepare_error(error, &self.meter))?;
         }
@@ -2786,7 +2859,7 @@ impl CompileContext {
                 Rc::clone(&self.meter),
             )
             .map_err(|error| match error {
-                crate::vm::admission::CheckedNativeError::Work(_) => {
+                crate::vm::admission::CheckedNativeError::Work(()) => {
                     super::PrepareError::LimitExceeded {
                         bound: self.meter.exhausted().unwrap_or(RunBound::Work),
                     }
@@ -2960,6 +3033,7 @@ mod immediate_allocation_tests {
         vm::Machine,
     };
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn genuine_leaf_show_and_concat_keep_values_fuel_and_exact_quotas() {
         let big = "9".repeat(512);
         for (source, expected) in [
@@ -3109,7 +3183,7 @@ mod immediate_allocation_tests {
                     crate::value::structural::show(value, tables),
                     expected,
                     "{source}"
-                )
+                );
             });
         }
     }
@@ -3145,7 +3219,7 @@ mod immediate_allocation_tests {
                     crate::value::structural::show(value, tables),
                     expected,
                     "{source}"
-                )
+                );
             });
         }
     }
@@ -3158,7 +3232,7 @@ mod immediate_allocation_tests {
             ProducerLimits::default(),
         )
         .unwrap();
-        let Outcome::Done(Ok(report)) = session.line(&source) else {
+        let Outcome::Done(Ok(report)) = session.line(source) else {
             panic!("genuine source: {source}")
         };
         assert!(
@@ -3344,6 +3418,7 @@ mod capture_quota_tests {
         admission::{Charges, RunLimits},
         embed::Outcome,
     };
+    use core::fmt::Write as _;
 
     #[test]
     fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables()
@@ -3448,8 +3523,8 @@ mod capture_quota_tests {
         let mut host = String::new();
         let mut source = String::from("(");
         for n in 0..32 {
-            host.push_str(&alloc::format!("pub type resource Rd{n}<T>\npub first{n}: Rd{n}<()>\nimpl Rd{n}<a>: Show {{ show: (self: Self) -> String }}\n"));
-            source.push_str(&alloc::format!("show [host.first{n}],"));
+            let _ = write!(host, "pub type resource Rd{n}<T>\npub first{n}: Rd{n}<()>\nimpl Rd{n}<a>: Show {{ show: (self: Self) -> String }}\n");
+            let _ = write!(source, "show [host.first{n}],");
         }
         source.push(')');
         declarations.module("host", &host).unwrap();
@@ -3545,12 +3620,8 @@ mod compile_policy_tests {
         );
         let mut checked = session(&prelude);
         let result = report(&mut checked, "Compile (show 1)");
-        assert!(match result {
-            Err(_) => true,
-            Ok(report) =>
-                report.executable().is_none()
-                    && !report.diagnostics().is_empty(),
-        });
+        assert!(result.map_or(true, |report| report.executable().is_none()
+            && !report.diagnostics().is_empty()));
         assert!(checked.owner.published.borrow().latest.is_none());
     }
 }
@@ -3563,6 +3634,7 @@ mod supplied_shape_tests {
         value::{Prelude, Record, Value},
         vm::Machine,
     };
+    use core::fmt::Write as _;
 
     #[test]
     fn actual_generic_read_keeps_arguments_results_and_witnesses() {
@@ -3572,6 +3644,7 @@ mod supplied_shape_tests {
     fn actual_generic_default_keeps_arguments_results_and_witnesses() {
         supplied_shapes("default");
     }
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn supplied_shapes(operation: &str) {
         for order in [["Integer", "String"], ["String", "Integer"]] {
             let mut declarations = crate::decl::Declarations::new();
@@ -3586,11 +3659,12 @@ mod supplied_shape_tests {
             let mut source = String::from("use host\n");
             for (index, ty) in order.iter().enumerate() {
                 if operation == "read" {
-                    source.push_str(&alloc::format!("v{index}: Result<host.Token<{ty}>, ParseError> = read \"{ty}\"\n"));
+                    let _ = writeln!(source, "v{index}: Result<host.Token<{ty}>, ParseError> = read \"{ty}\"");
                 } else {
-                    source.push_str(&alloc::format!(
-                        "v{index}: host.Token<{ty}> = host.Token.default\n"
-                    ));
+                    let _ = writeln!(
+                        source,
+                        "v{index}: host.Token<{ty}> = host.Token.default"
+                    );
                 }
             }
             source.push_str("(v0, v1)");
@@ -3907,7 +3981,9 @@ mod nested_shape_tests {
         value::{Prelude, Value},
         vm::Machine,
     };
+    use core::fmt::Write as _;
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn nested_show_eq_cmp_sort_and_count_keep_original_generic_types() {
         for order in [["Integer", "String"], ["String", "Integer"]] {
             let mut declarations = crate::decl::Declarations::new();
@@ -3923,7 +3999,7 @@ mod nested_shape_tests {
                 "use host\ntype Box<T>: Eq & Ord & Show { value: T }\n",
             );
             for (index, ty) in order.iter().enumerate() {
-                source.push_str(&alloc::format!("x{index}: host.Token<{ty}> = host.Token\ny{index}: host.Token<{ty}> = host.Token\nv{index} = (show ([Box x{index}], (x{index}, x{index})), (Box x{index}, 1) == (Box y{index}, 1), [Box x{index}] < [Box y{index}], [x{index}, y{index}] | sort --by (x => Box x), [x{index}, y{index}] | count)\n"));
+                let _ = write!(source, "x{index}: host.Token<{ty}> = host.Token\ny{index}: host.Token<{ty}> = host.Token\nv{index} = (show ([Box x{index}], (x{index}, x{index})), (Box x{index}, 1) == (Box y{index}, 1), [Box x{index}] < [Box y{index}], [x{index}, y{index}] | sort --by (x => Box x), [x{index}, y{index}] | count)\n");
             }
             source.push_str("(v0, v1)");
             let Outcome::Done(Ok(report)) = checked.line(&source) else {
@@ -4285,9 +4361,10 @@ mod environment_provenance_tests {
         vm::{Frame, Machine},
     };
 
-    fn frames(
-        machine: &Machine,
-    ) -> Vec<Option<(usize, usize, usize, usize, usize, usize)>> {
+    /// Body, block, statement and local, capture and meaning counts.
+    type FrameShape = (usize, usize, usize, usize, usize, usize);
+
+    fn frames(machine: &Machine) -> Vec<Option<FrameShape>> {
         machine
             .frames()
             .iter()
@@ -4306,6 +4383,7 @@ mod environment_provenance_tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended(
     ) {
         let mut declarations = crate::decl::Declarations::new();
@@ -4479,6 +4557,7 @@ mod erased_witness_tests {
     };
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn stored_closure_identity_initializer_and_original_fuel_survive_checked_witnesses(
     ) {
         let mut declarations = crate::decl::Declarations::new();
@@ -4553,7 +4632,7 @@ mod erased_witness_tests {
                     Outcome::Done(result) => {
                         return (result, machine.charged(), ticks)
                     }
-                    _ => panic!("only genuine tick"),
+                    Outcome::Request(_) => panic!("only genuine tick"),
                 }
             }
         };
@@ -4718,6 +4797,7 @@ mod erased_witness_tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn row_evidence_withdraw_reuse_and_limit_rollback_keep_original_snapshots()
     {
         let mut declarations = crate::decl::Declarations::new();
@@ -4849,6 +4929,7 @@ mod erased_witness_tests {
             .is_empty());
     }
 
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn callback_source(
         case: usize,
         source: &str,
@@ -4934,7 +5015,7 @@ mod erased_witness_tests {
                                     0=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==3 && named(&parts[0],"Integer") && named(&parts[1],"String") && named(&parts[2],"Bool"))),
                                     1=>assert!(named(&ty.0[0],if calls<2 {"Integer"} else {"String"})),
                                     2=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && named(&parts[0],"Integer") && named(&parts[1],"String"))),
-                                    3=>assert!(named(&ty.0[0],"Integer")),
+                                    3 | 6|8|9=>assert!(named(&ty.0[0],"Integer")),
                                     4|5|11=>assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label==if case==4 || case==11 {"Token"} else {"W"} && arguments.len()==1 && named(&arguments[0],if calls==0 {"Integer"} else {"String"})),"actual phantom argument: {:?}",ty.0),
                                     10=>{
                                         let record=tables.instantiations.iter().find(|record|matches!(record.target,ir::InstantiationTarget::Slot(slot) if tables.slots[slot].name.is_some_and(|(_,span)|source.get(span.start..span.end)==Some("token")))).expect("original token read evidence");
@@ -4943,7 +5024,6 @@ mod erased_witness_tests {
                                         assert_ne!(*fresh,record.bindings.parameters[0],"local read has a fresh quantified binder");
                                         assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label=="W" && matches!(arguments.as_slice(),[ir::Type::Parameter(actual)] if actual==fresh)),"retain scoped fresh syntax rather than fabricate owner Integer/String");
                                     }
-                                    6|8|9=>assert!(named(&ty.0[0],"Integer")),
                                     7=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && parts.iter().all(|ty|named(ty,"Integer")))),
                                     _=>unreachable!(),
                                 }
@@ -5063,7 +5143,7 @@ mod nominal_role_tests {
                 RunBound::Nodes => limits.nodes -= 1,
                 RunBound::Edges => limits.edges -= 1,
                 RunBound::Work => limits.work -= 1,
-                _ => unreachable!(),
+                RunBound::Members => unreachable!(),
             }
             assert_eq!(
                 Copier {

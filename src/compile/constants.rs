@@ -31,7 +31,7 @@ impl Builder<'_, '_> {
             );
             if let Some(value) = prepared {
                 let constant = self.lowering.constant(value)?;
-                return Ok(self.place(Operand::Const(constant), dest, node)?);
+                return self.place(Operand::Const(constant), dest, node);
             }
             let reader = reader.expect("an unprepared literal has a reader");
             let ir::Type::Function { parameter, .. } = &tables.nodes[reader].ty

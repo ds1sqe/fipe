@@ -94,7 +94,7 @@ fn state(owner: &Owner) -> String {
             installed.run,
             installed.epoch,
             Rc::as_ptr(&installed.catalog) as usize,
-            Rc::as_ptr(&installed.profile) as *const () as usize,
+            Rc::as_ptr(&installed.profile).cast::<()>() as usize,
             format!("{:?} {:?}", installed.hosts, installed.natives),
             installed.deferred.len(),
             installed.replies.len(),
@@ -104,7 +104,7 @@ fn state(owner: &Owner) -> String {
         "{:?}\nfuel {}\nowed {owed:?}\nprofile {:?}\ninstalled {installed:?}",
         owner.machine,
         owner.machine.charged(),
-        Rc::as_ptr(&owner.profile) as *const () as usize,
+        Rc::as_ptr(&owner.profile).cast::<()>() as usize,
     )
 }
 
@@ -467,6 +467,7 @@ fn served(
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn recursive_and_shared_dag_programs_limit_without_panic_at_run() {
     const DEPTH: usize = 40;
     let mut source = session(ALL);
@@ -598,7 +599,7 @@ fn recursive_and_shared_dag_programs_limit_without_panic_at_run() {
     );
     assert_eq!(state(&owner), before);
     assert_eq!(
-        owner.run_with_input(&sized, tree.clone(), GENEROUS),
+        owner.run_with_input(&sized, tree, GENEROUS),
         Ok(Outcome::Done(Ok(Value::Int(1))))
     );
     let ran = owner.run(&replied, GENEROUS).unwrap();

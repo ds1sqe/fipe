@@ -134,9 +134,9 @@ pub(super) fn immediate(
             let form = &args.0[0];
             literal(of, form, ctx)?;
             let value = match of {
-                Of::Integer => arith::literal(&form)?,
-                Of::F32 => float::literal(&form, false)?,
-                Of::F64 => float::literal(&form, true)?,
+                Of::Integer => arith::literal(form)?,
+                Of::F32 => float::literal(form, false)?,
+                Of::F64 => float::literal(form, true)?,
                 Of::Text | Of::Bytes | Of::Seq => match &form {
                     Value::Record(record) => record.fields[0].clone(),
                     other => unreachable!("a form, not {other:?}"),
@@ -153,7 +153,7 @@ pub(super) fn immediate(
             let of = match target {
                 Some(ty) => match super::natives::of_type(ty, ctx.tables) {
                     Of::Other => {
-                        if let Some(step) = written_read(ty, &text, ctx)? {
+                        if let Some(step) = written_read(ty, text, ctx)? {
                             return Ok(Pending::started(step));
                         }
                         Of::Other
@@ -167,9 +167,9 @@ pub(super) fn immediate(
             };
             numeric_parse(ctx, text.len(), matches!(of, Of::F32 | Of::F64))?;
             done(match of {
-                Of::F32 => float::read(&text, false, prelude),
-                Of::F64 => float::read(&text, true, prelude),
-                _ => arith::read(&text, prelude),
+                Of::F32 => float::read(text, false, prelude),
+                Of::F64 => float::read(text, true, prelude),
+                _ => arith::read(text, prelude),
             })
         }
         Native::Zero(of) => done(match of {
@@ -194,7 +194,7 @@ pub(super) fn immediate(
             match &args.0[1] {
                 Value::Seq(parts) => ctx.work.allocation(2, parts.len(), 0)?,
                 Value::Record(record) if record.constructor == 0 => {
-                    ctx.work.allocation(3, 2, 1)?
+                    ctx.work.allocation(3, 2, 1)?;
                 }
                 _ => (),
             }

@@ -86,7 +86,7 @@ fn state(owner: &Owner) -> State {
         owner.owed.as_ref().map(|owed| {
             (owed.call.clone(), owed.request.clone(), owed.dispatched)
         }),
-        Rc::as_ptr(&owner.profile) as *const () as usize,
+        Rc::as_ptr(&owner.profile).cast::<()>() as usize,
         installed.epoch,
         format!("{:?}", installed.hosts),
     )
@@ -115,9 +115,9 @@ fn compatible_profile_change_then_reply_succeeds() {
     let code = checked(&mut source, GIVE);
     let mut owner =
         CheckedMachine::new(profile(ALL, &["tcp"], None), Some(1_000_000));
-    let made = owner.run(&make, RunLimits::default()).unwrap();
+    let stop = owner.run(&make, RunLimits::default()).unwrap();
     let Outcome::Done(Ok(function)) =
-        finish(&mut owner, &mut Host::default(), made)
+        finish(&mut owner, &mut Host::default(), stop)
     else {
         panic!("a genuine callback")
     };

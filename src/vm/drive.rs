@@ -30,7 +30,7 @@ impl Start {
             result: result.map(super::admission::InvocationShape::result_only),
         }
     }
-    pub(super) fn shaped(
+    pub(super) const fn shaped(
         back: Return,
         node: usize,
         result: Option<super::admission::InvocationShape>,

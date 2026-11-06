@@ -140,6 +140,10 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// An irrefutable binding pattern: its parts into locals.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one worklist lowering with an arm per pattern kind"
+    )]
     pub(super) fn bind_pattern(
         &mut self,
         pattern: &'a Pattern,
@@ -266,7 +270,7 @@ impl<'a> Builder<'_, 'a> {
         value: Operand,
         node: usize,
     ) -> super::Lowered<()> {
-        Ok({
+        let _: () = {
             if let Some(definition) = self.tables().slots[slot].definition {
                 self.emit(
                     crate::mir::Statement::Store { definition, value },
@@ -276,6 +280,7 @@ impl<'a> Builder<'_, 'a> {
                 let local = self.slot_local(slot)?;
                 self.assign(local, Rvalue::Use(value), node)?;
             }
-        })
+        };
+        Ok(())
     }
 }

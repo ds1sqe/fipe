@@ -372,10 +372,10 @@ impl Drop for Pending {
                             drop(crate::value::resource::Forest(meanings));
                         }
                         Invoke::Declared { args, .. } => {
-                            drop(crate::value::resource::Values(args))
+                            drop(crate::value::resource::Values(args));
                         }
                         Invoke::Value(value) => {
-                            crate::value::resource::Values::drain(value)
+                            crate::value::resource::Values::drain(value);
                         }
                         Invoke::Native(mut pending) => {
                             if let Self::Once(next) = &mut *pending {
@@ -444,6 +444,10 @@ impl Pending {
     }
 
     /// One move: with the value a call returned, or none to begin.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one state machine step with an arm per pending state"
+    )]
     pub(super) fn step(
         &mut self,
         ctx: &Ctx<'_>,

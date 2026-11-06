@@ -71,32 +71,6 @@ fn fit(
     .map(|(valid, _)| valid)
 }
 
-/// Transfer each admitted expected type to the visitor after its children have
-/// been scheduled. A later mismatch invalidates all previously visited roots.
-pub(super) fn admitted<'a>(
-    value: &'a Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
-    prelude: &Prelude,
-    meter: &super::resource::Work,
-    visit: impl FnMut(
-        &'a Value,
-        crate::value::resource::Forest,
-    ) -> Result<(), crate::value::Reason>,
-) -> Result<bool, crate::value::Reason> {
-    self::visit(
-        value,
-        ty,
-        tables,
-        prelude,
-        meter,
-        Mode::Source,
-        visit,
-        |_, _, _| Ok(None),
-    )
-    .map(|(valid, _)| valid)
-}
-
 /// A proof-owned source projection; deferred membership still needs a certificate.
 pub(super) struct PackedExpectation {
     pub(super) source: crate::value::resource::Forest,
@@ -133,6 +107,10 @@ pub(super) fn inspect<'a>(
     )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the walk context plus the two visitor callbacks"
+)]
 fn visit<'a>(
     value: &'a Value,
     ty: &ir::Type,
@@ -471,10 +449,12 @@ impl Fit<'_> {
 
 /// A type in the language's spelling, with an article: `an Integer`,
 /// `a Vec<String>`, `a ()`.
-pub(super) fn named(ty: &ir::Type, tables: &ir::Tables) -> String {
+#[cfg(test)]
+fn named(ty: &ir::Type, tables: &ir::Tables) -> String {
     named_with(ty, tables, &super::resource::Work::new(None))
         .expect("ordinary type spelling")
 }
+
 pub(super) fn named_with(
     ty: &ir::Type,
     tables: &ir::Tables,
@@ -499,6 +479,10 @@ fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
     spell_with(ty, tables, &super::resource::Work::new(None))
         .expect("ordinary type spelling")
 }
+#[allow(
+    clippy::too_many_lines,
+    reason = "one worklist spelling with an arm per type variant"
+)]
 fn spell_with(
     ty: &ir::Type,
     tables: &ir::Tables,

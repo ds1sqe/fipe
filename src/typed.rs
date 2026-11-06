@@ -173,7 +173,7 @@ impl Teardown {
     fn selected(selected: &mut Selected) {
         match selected {
             Selected::Static { head, .. } | Selected::Field { head, .. } => {
-                SourceTypes::drain(head)
+                SourceTypes::drain(head);
             }
             Selected::Member { head, argument, .. } => {
                 SourceTypes::drain(head);
@@ -182,7 +182,7 @@ impl Teardown {
                 }
             }
             Selected::Constructor { ty, .. } | Selected::Derived { ty, .. } => {
-                SourceTypes::drain(ty)
+                SourceTypes::drain(ty);
             }
             Selected::Value { .. } | Selected::Declared { .. } => (),
         }
@@ -242,6 +242,10 @@ impl Teardown {
             Self::obligations(&mut named.members);
         }
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one teardown that moves every Typed field onto the worklist"
+    )]
     fn typed(&mut self, typed: &mut Typed) {
         for usage in core::mem::take(&mut typed.host_uses).into_values() {
             self.usage(usage);
@@ -378,7 +382,7 @@ impl Teardown {
             match supply {
                 crate::infer::Supply::Typed(ty, _) => SourceTypes::drain(ty),
                 crate::infer::Supply::Default(known) => {
-                    self.0.push(OwnedMetadata::Known(core::mem::take(known)))
+                    self.0.push(OwnedMetadata::Known(core::mem::take(known)));
                 }
                 _ => (),
             }
@@ -470,7 +474,7 @@ impl Teardown {
                         self.0.push(OwnedMetadata::Default(*element));
                     }
                     DefaultValue::Expression(expression) => {
-                        self.expression(*expression)
+                        self.expression(*expression);
                     }
                     DefaultValue::Prepared {
                         contract,
@@ -1556,6 +1560,7 @@ mod teardown_tests {
         assert!(checks.is_empty() && main.is_none());
     }
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
@@ -1598,9 +1603,10 @@ mod teardown_tests {
                         ty: Type::Unit,
                         element: Box::new(default),
                     };
-                    let mut parent = Known::default();
-                    parent.element = Some(Box::new(known));
-                    known = parent;
+                    known = Known {
+                        element: Some(Box::new(known)),
+                        ..Known::default()
+                    };
                 }
                 let mut typed = Typed::default();
                 typed.derived_defaults.insert((0, 0), default);

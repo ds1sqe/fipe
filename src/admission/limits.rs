@@ -41,7 +41,7 @@ pub struct Charges {
 }
 
 #[derive(Debug)]
-pub(crate) struct RunMeter {
+pub struct RunMeter {
     limits: RunLimits,
     charges: Cell<Charges>,
     exhausted: Cell<Option<RunBound>>,
@@ -243,7 +243,13 @@ mod cache_tests {
             .unwrap();
         assert!(!Rc::ptr_eq(&pending, &replacement.stamp(2)));
         assert!(Rc::ptr_eq(&pending, &first.stamp(2)));
-        assert!(!Rc::ptr_eq(&pending, &original.clone().stamp(2)));
+        #[allow(
+            clippy::redundant_clone,
+            reason = "a cache clone mints fresh stamps; the clone is what this test checks"
+        )]
+        let fresh = original.clone();
+        assert!(!Rc::ptr_eq(&pending, &fresh.stamp(2)));
+        drop(fresh);
         let untouched = ResourceCache::default();
         assert!(untouched
             .preserving_copy(

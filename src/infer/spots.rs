@@ -1596,6 +1596,10 @@ impl Infer<'_> {
     /// A declared expression typed in its own module against its slot.
     /// `Err` carries the first error of that typing, none when a name
     /// of the expression did not resolve.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one typing sequence for a declared expression"
+    )]
     pub(super) fn declared_context(
         &mut self,
         home: &Origin,

@@ -184,7 +184,7 @@ impl Builder<'_, '_> {
             Rvalue::Closure {
                 body,
                 captures: Vec::new(),
-                meanings: self.inherited()?,
+                meanings: self.inherited(),
             }
         })
     }

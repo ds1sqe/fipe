@@ -45,6 +45,9 @@ pub(super) struct Builder<'l, 'a> {
     pub(super) current: usize,
 }
 
+/// A recorded instantiation and its source site.
+type CreationSite = ((usize, usize), ir::Instantiation);
+
 impl Drop for Builder<'_, '_> {
     fn drop(&mut self) {
         if self.lowering.admission_meter.is_some() {
@@ -110,10 +113,7 @@ impl<'l, 'a> Builder<'l, 'a> {
     pub(super) fn creation_instantiations(
         &self,
         meter: &crate::admission::RunMeter,
-    ) -> Result<
-        Vec<((usize, usize), ir::Instantiation)>,
-        crate::admission::RunBound,
-    > {
+    ) -> Result<Vec<CreationSite>, crate::admission::RunBound> {
         let mut found = Vec::new();
         for (block_index, block) in self.blocks.iter().enumerate() {
             meter.work(1)?;
@@ -230,19 +230,17 @@ impl<'l, 'a> Builder<'l, 'a> {
     }
 
     /// The meanings a closure made here hands its body: the frame's own.
-    pub(super) fn inherited(&self) -> super::Lowered<Vec<ir::Type>> {
-        Ok({
-            self.hidden
-                .iter()
-                .copied()
-                .map(ir::Type::Parameter)
-                .collect()
-        })
+    pub(super) fn inherited(&self) -> Vec<ir::Type> {
+        self.hidden
+            .iter()
+            .copied()
+            .map(ir::Type::Parameter)
+            .collect()
     }
 
     /// One more IR node lowered into the current block.
     pub(super) fn count(&mut self, node: usize) -> super::Lowered<()> {
-        Ok({
+        let _: () = {
             self.lowering.charge(0, 1, 1)?;
             self.blocks[self.current].charged.push(node);
             let target = match &self.tables().nodes[node].kind {
@@ -264,7 +262,8 @@ impl<'l, 'a> Builder<'l, 'a> {
                     crate::admission::Operation::Source { node },
                 )?;
             }
-        })
+        };
+        Ok(())
     }
 
     fn record_contract_target(
@@ -369,7 +368,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         node: usize,
         callee: &mir::Callee,
     ) -> super::Lowered<()> {
-        Ok({
+        let _: () = {
             match callee {
                 mir::Callee::Host(index) => self.record_contract_target(
                     node,
@@ -428,7 +427,8 @@ impl<'l, 'a> Builder<'l, 'a> {
                 }
                 _ => (),
             }
-        })
+        };
+        Ok(())
     }
 
     fn record_walked_contracts(
@@ -493,15 +493,14 @@ impl<'l, 'a> Builder<'l, 'a> {
         mut statement: Statement,
         node: usize,
     ) -> super::Lowered<()> {
-        Ok({
-            if let Err(bound) = self.lowering.charge(1, 2, 1) {
-                super::admission::drain_statement(&mut statement);
-                return Err(bound);
-            }
-            let block = &mut self.blocks[self.current];
-            block.statements.push(statement);
-            block.nodes.push(node);
-        })
+        if let Err(bound) = self.lowering.charge(1, 2, 1) {
+            super::admission::drain_statement(&mut statement);
+            return Err(bound);
+        }
+        let block = &mut self.blocks[self.current];
+        block.statements.push(statement);
+        block.nodes.push(node);
+        Ok(())
     }
 
     pub(super) fn assign(
@@ -510,9 +509,8 @@ impl<'l, 'a> Builder<'l, 'a> {
         rvalue: Rvalue,
         node: usize,
     ) -> super::Lowered<()> {
-        Ok({
-            self.emit(Statement::Assign(dest, rvalue), node)?;
-        })
+        self.emit(Statement::Assign(dest, rvalue), node)?;
+        Ok(())
     }
 
     /// A new block, not yet current.
@@ -539,22 +537,20 @@ impl<'l, 'a> Builder<'l, 'a> {
         mut terminator: Terminator,
         node: usize,
     ) -> super::Lowered<()> {
-        Ok({
-            if let Err(bound) = self.lowering.charge(1, 1, 1) {
+        if let Err(bound) = self.lowering.charge(1, 1, 1) {
+            super::admission::drain_terminator(&mut terminator);
+            return Err(bound);
+        }
+        if let Terminator::Call { callee, args, .. } = &terminator {
+            if let Err(bound) = self.record_actual_call(callee, args, None) {
                 super::admission::drain_terminator(&mut terminator);
                 return Err(bound);
             }
-            if let Terminator::Call { callee, args, .. } = &terminator {
-                if let Err(bound) = self.record_actual_call(callee, args, None)
-                {
-                    super::admission::drain_terminator(&mut terminator);
-                    return Err(bound);
-                }
-            }
-            let block = &mut self.blocks[self.current];
-            assert!(block.terminator.is_none(), "block terminated twice");
-            block.terminator = Some((terminator, node));
-        })
+        }
+        let block = &mut self.blocks[self.current];
+        assert!(block.terminator.is_none(), "block terminated twice");
+        block.terminator = Some((terminator, node));
+        Ok(())
     }
 
     /// Place an rvalue in `dest` or a fresh temporary.

@@ -269,6 +269,10 @@ impl Index {
     }
 
     /// The operation a selection lowers to, for the node that holds it.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one exhaustive match over selection kinds"
+    )]
     pub(super) fn selected_kind(
         &mut self,
         source: &Source<'_>,
@@ -388,6 +392,10 @@ impl Index {
         (kind, evidence)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over dispatch sites with an arm per row shape"
+    )]
     pub(super) fn dispatch_rows(&mut self, source: &Source<'_>) {
         for dispatch in &source.typed.dispatch {
             let index =

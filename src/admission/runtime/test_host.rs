@@ -55,6 +55,10 @@ fn read(host: &mut Host, _: Invocation<'_>) -> Reply {
     host.reads += 1;
     Reply::Value(Ok(Value::Int(host.reads)))
 }
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "every test handler has the uniform `Handler` shape that `Entry::new` takes"
+)]
 fn write(host: &mut Host, call: Invocation<'_>) -> Reply {
     let [Value::Int(byte)] = call.arguments() else {
         return Reply::Value(Err(String::from("write takes one Integer")));
@@ -66,6 +70,10 @@ fn write(host: &mut Host, call: Invocation<'_>) -> Reply {
     host.file.push(u8::try_from(*byte).unwrap_or(u8::MAX));
     Reply::Value(Ok(Value::Unit))
 }
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "every test handler has the uniform `Handler` shape that `Entry::new` takes"
+)]
 fn tcp(host: &mut Host, call: Invocation<'_>) -> Reply {
     host.tcp += 1;
     let [Value::Int(port)] = call.arguments() else {
@@ -86,6 +94,10 @@ fn open(host: &mut Host, mut call: Invocation<'_>) -> Reply {
     Reply::Value(Ok(value))
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "every test handler has the uniform `Handler` shape that `Entry::new` takes"
+)]
 fn echo(_: &mut Host, call: Invocation<'_>) -> Reply {
     match call.arguments() {
         [value] => Reply::Value(Ok(value.clone())),

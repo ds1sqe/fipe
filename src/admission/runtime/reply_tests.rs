@@ -70,7 +70,7 @@ fn state(owner: &Owner) -> (String, Request, usize, bool, usize, usize) {
         owed.request.clone(),
         owed.selector,
         owed.dispatched,
-        Rc::as_ptr(&owner.profile) as *const () as usize,
+        Rc::as_ptr(&owner.profile).cast::<()>() as usize,
         installed.hosts.len(),
     )
 }

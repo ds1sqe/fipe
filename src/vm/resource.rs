@@ -24,10 +24,10 @@ impl Work {
             admission: None,
         }
     }
-    pub(super) fn bounded(meter: Rc<crate::admission::RunMeter>) -> Self {
+    pub(super) const fn bounded(meter: Rc<crate::admission::RunMeter>) -> Self {
         Self::bounded_with_left(meter, None)
     }
-    pub(super) fn bounded_with_left(
+    pub(super) const fn bounded_with_left(
         meter: Rc<crate::admission::RunMeter>,
         left: Option<u64>,
     ) -> Self {
@@ -51,7 +51,7 @@ impl Work {
             self.proof(amount.work)
         })
     }
-    pub(super) fn is_bounded(&self) -> bool {
+    pub(super) const fn is_bounded(&self) -> bool {
         self.admission.is_some()
     }
     /// Proof quotas are shared, while original VM fuel remains independent.
@@ -2216,6 +2216,7 @@ pub(super) mod tests {
     pub(in crate::vm) const CAPTURE_SOURCE: &str = "use host\nstep = { (b, Nothing) x => (b, Just x), (b, Just p) x => (if p <= x { b } else { False }, Just x) }\nis_sorted: Ord a => Vec<a> -> Bool = xs => { (b, _) = xs | fold (True, Nothing) step\n b }\ntype Sorted<T: Ord>: Vec<T> where is_sorted self\nkeep: Ord a => Sorted<a> -> Integer = xs => host.after ()\napply = f x => f x\ngo = xs => apply keep xs\ngo (host.items ())\n";
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
     fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_fuel(
     ) {
         let tables = ir::Tables::default();
@@ -2314,7 +2315,7 @@ pub(super) mod tests {
                     crate::admission::RunBound::Nodes => limits.nodes -= 1,
                     crate::admission::RunBound::Edges => limits.edges -= 1,
                     crate::admission::RunBound::Work => limits.work -= 1,
-                    _ => unreachable!(),
+                    crate::admission::RunBound::Members => unreachable!(),
                 }
                 let meter = Rc::new(crate::admission::RunMeter::new(limits));
                 assert!(matches!(
@@ -3429,6 +3430,10 @@ enum PredicateCopy<'a> {
 }
 
 /// Exact predicate syntax copy. This never substitutes a creator parameter or Session.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one worklist copy with an arm per predicate variant"
+)]
 pub(super) fn copy_predicate(
     predicate: &ir::Predicate,
     tables: &ir::Tables,
