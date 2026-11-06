@@ -35,10 +35,16 @@ pub(crate) enum Callback {
 }
 impl Callback {
     pub(crate) const fn parameter(self) -> usize {
-        match self {Self::Fold => 1, _ => 0}
+        match self {
+            Self::Fold => 1,
+            _ => 0,
+        }
     }
     pub(crate) const fn arity(self) -> usize {
-        match self {Self::Fold => 2, _ => 1}
+        match self {
+            Self::Fold => 2,
+            _ => 1,
+        }
     }
 }
 
@@ -63,18 +69,43 @@ impl Ctx<'_> {
         self.checked || self.work.is_bounded()
     }
 
-    pub(super) fn call_function(&self,function:Value,args:Vec<Value>,callback:Callback)->Step {
-        let mut args=crate::value::resource::Values(args);
+    pub(super) fn call_function(
+        &self,
+        function: Value,
+        args: Vec<Value>,
+        callback: Callback,
+    ) -> Step {
+        let mut args = crate::value::resource::Values(args);
         debug_assert_eq!(args.0.len(), callback.arity());
-        let shape=if self.has_checked_context() {
-            let result=(|| {
-                let callable=self.shape.and_then(|shape|shape.parameters().get(callback.parameter()))
-                    .ok_or_else(||Reason::Host("missing native callback shape".into()))?;
-                super::admission::InvocationShape::from_callable(callable,args.0.len(),self.tables,&self.work.independent())
+        let shape = if self.has_checked_context() {
+            let result = (|| {
+                let callable = self
+                    .shape
+                    .and_then(|shape| {
+                        shape.parameters().get(callback.parameter())
+                    })
+                    .ok_or_else(|| {
+                        Reason::Host("missing native callback shape".into())
+                    })?;
+                super::admission::InvocationShape::from_callable(
+                    callable,
+                    args.0.len(),
+                    self.tables,
+                    &self.work.independent(),
+                )
             })();
-            match result {Ok(shape)=>Some(shape),Err(reason)=>return Step::Fault(reason)}
-        } else {None};
-        Step::Call(Invoke::Function(function,core::mem::take(&mut args.0),shape))
+            match result {
+                Ok(shape) => Some(shape),
+                Err(reason) => return Step::Fault(reason),
+            }
+        } else {
+            None
+        };
+        Step::Call(Invoke::Function(
+            function,
+            core::mem::take(&mut args.0),
+            shape,
+        ))
     }
 
     pub(super) fn parameter(
@@ -266,11 +297,10 @@ impl Natives {
         }
         let kind = checked_of_type(ty, tables)
             .ok_or(CheckedNativeError::InvalidReference(index))?;
-        work.pay(
-            u64::try_from(declaration.label.len()).unwrap_or(u64::MAX),
-        )
-        .map_err(CheckedNativeError::Work)?;
-        by_label(&declaration.label, kind).ok_or(CheckedNativeError::Unknown(index))
+        work.pay(u64::try_from(declaration.label.len()).unwrap_or(u64::MAX))
+            .map_err(CheckedNativeError::Work)?;
+        by_label(&declaration.label, kind)
+            .ok_or(CheckedNativeError::Unknown(index))
     }
 
     /// The natives for every declaration of the prelude's namespace.
@@ -365,8 +395,12 @@ pub(super) fn cmp_member(
     tables: &ir::Tables,
     work: &super::resource::Work,
 ) -> Result<Option<usize>, Reason> {
-    work.proof(u64::try_from(tables.dispatch.len()).map_err(|_| work.overflow())?
-        .checked_mul(8).ok_or_else(|| work.overflow())?)?;
+    work.proof(
+        u64::try_from(tables.dispatch.len())
+            .map_err(|_| work.overflow())?
+            .checked_mul(8)
+            .ok_or_else(|| work.overflow())?,
+    )?;
     Ok(members(tables).cmp)
 }
 
@@ -374,8 +408,12 @@ pub(super) fn default_member(
     tables: &ir::Tables,
     work: &super::resource::Work,
 ) -> Result<Option<usize>, Reason> {
-    work.proof(u64::try_from(tables.dispatch.len()).map_err(|_| work.overflow())?
-        .checked_mul(8).ok_or_else(|| work.overflow())?)?;
+    work.proof(
+        u64::try_from(tables.dispatch.len())
+            .map_err(|_| work.overflow())?
+            .checked_mul(8)
+            .ok_or_else(|| work.overflow())?,
+    )?;
     Ok(members(tables).default)
 }
 

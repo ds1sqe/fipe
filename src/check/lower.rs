@@ -67,7 +67,8 @@ pub struct Index {
     emitted: Vec<(Origin, Vec<crate::ast::ExprId>)>,
 }
 
-type InstantiationEvidence=(ir::InstantiationTarget,Rc<ir::InstantiationBindings>);
+type InstantiationEvidence =
+    (ir::InstantiationTarget, Rc<ir::InstantiationBindings>);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Parameter {
@@ -158,89 +159,253 @@ impl Index {
     }
 
     fn type_input(&mut self, input: TypeInput<'_>) -> ir::Type {
-        self.type_input_with(input,None).expect("unlimited source type lowering")
+        self.type_input_with(input, None)
+            .expect("unlimited source type lowering")
     }
 
     fn type_input_with(
         &mut self,
         input: TypeInput<'_>,
         meter: Option<&crate::admission::RunMeter>,
-    ) -> Result<ir::Type,crate::admission::RunBound> {
-        use crate::{admission::{Charges,RunBound},value::resource::Forest};
-        enum Shape { Meaning(usize),Function,Array,Tuple,Packed,Sum,All,Not }
-        enum Job<'a> { Read(TypeInput<'a>),Finish(Shape,usize) }
-        let charge=|nodes,edges,work|meter.map_or(Ok(()),|meter|meter.reserve(Charges {nodes,edges,work,members:0}));
-        charge(1,1,1)?;
-        let mut pending=alloc::vec![Job::Read(input)];
-        let mut done=Forest::default();
-        while let Some(job)=pending.pop() {
+    ) -> Result<ir::Type, crate::admission::RunBound> {
+        use crate::{
+            admission::{Charges, RunBound},
+            value::resource::Forest,
+        };
+        enum Shape {
+            Meaning(usize),
+            Function,
+            Array,
+            Tuple,
+            Packed,
+            Sum,
+            All,
+            Not,
+        }
+        enum Job<'a> {
+            Read(TypeInput<'a>),
+            Finish(Shape, usize),
+        }
+        let charge = |nodes, edges, work| {
+            meter.map_or(Ok(()), |meter| {
+                meter.reserve(Charges {
+                    nodes,
+                    edges,
+                    work,
+                    members: 0,
+                })
+            })
+        };
+        charge(1, 1, 1)?;
+        let mut pending = alloc::vec![Job::Read(input)];
+        let mut done = Forest::default();
+        while let Some(job) = pending.pop() {
             match job {
-                Job::Read(input)=>{
-                    charge(1,1,1)?;
-                    charge(0,0,u64::try_from(input.bindings.len()).map_err(|_|RunBound::Work)?)?;
-                    if let Some(actual)=input.bound() {pending.push(Job::Read(actual));continue;}
-                    let TypeInput {ty,home,parameters_home,..}=input;
-                    if meter.is_some() && matches!(ty,Type::Var(_)|Type::Rigid(_)|Type::Named {..}) {
-                        let origin_size=|origin:&Origin|match origin {Origin::Host(name)|Origin::File(name)=>name.len(),_=>1};
-                        let mut bytes=origin_size(home).checked_add(origin_size(parameters_home)).ok_or(RunBound::Work)?;
-                        bytes=bytes.checked_add(match ty {Type::Rigid(name)=>name.len(),Type::Named {name,..}=>name.name.len().checked_add(origin_size(&name.origin)).ok_or(RunBound::Work)?,_=>0}).ok_or(RunBound::Work)?;
-                        let entries=self.parameters.len().checked_add(self.meanings.len()).and_then(|n|n.checked_add(self.namespaces.len())).and_then(|n|n.checked_add(self.session_variables.len())).and_then(|n|n.checked_add(self.weak_before.len())).and_then(|n|n.checked_add(1)).ok_or(RunBound::Work)?;
-                        let copies=bytes.checked_mul(3).ok_or(RunBound::Edges)?;
-                        let comparisons=copies.checked_mul(entries).ok_or(RunBound::Work)?;
-                        charge(1,copies,u64::try_from(comparisons).map_err(|_|RunBound::Work)?)?;
+                Job::Read(input) => {
+                    charge(1, 1, 1)?;
+                    charge(
+                        0,
+                        0,
+                        u64::try_from(input.bindings.len())
+                            .map_err(|_| RunBound::Work)?,
+                    )?;
+                    if let Some(actual) = input.bound() {
+                        pending.push(Job::Read(actual));
+                        continue;
                     }
-                    let (shape,parts):(Shape,&[Type])=match ty {
-                        Type::Unit=>{done.0.push(ir::Type::Unit);continue;}
-                        Type::Number(number)=>{
-                            let limbs=number.bit_length().div_ceil(64);
-                            charge(1,limbs,u64::try_from(limbs).map_err(|_|RunBound::Work)?)?;
-                            done.0.push(ir::Type::Number(number.clone()));continue;
+                    let TypeInput {
+                        ty,
+                        home,
+                        parameters_home,
+                        ..
+                    } = input;
+                    if meter.is_some()
+                        && matches!(
+                            ty,
+                            Type::Var(_) | Type::Rigid(_) | Type::Named { .. }
+                        )
+                    {
+                        let origin_size = |origin: &Origin| match origin {
+                            Origin::Host(name) | Origin::File(name) => {
+                                name.len()
+                            }
+                            _ => 1,
+                        };
+                        let mut bytes = origin_size(home)
+                            .checked_add(origin_size(parameters_home))
+                            .ok_or(RunBound::Work)?;
+                        bytes = bytes
+                            .checked_add(match ty {
+                                Type::Rigid(name) => name.len(),
+                                Type::Named { name, .. } => name
+                                    .name
+                                    .len()
+                                    .checked_add(origin_size(&name.origin))
+                                    .ok_or(RunBound::Work)?,
+                                _ => 0,
+                            })
+                            .ok_or(RunBound::Work)?;
+                        let entries = self
+                            .parameters
+                            .len()
+                            .checked_add(self.meanings.len())
+                            .and_then(|n| n.checked_add(self.namespaces.len()))
+                            .and_then(|n| {
+                                n.checked_add(self.session_variables.len())
+                            })
+                            .and_then(|n| n.checked_add(self.weak_before.len()))
+                            .and_then(|n| n.checked_add(1))
+                            .ok_or(RunBound::Work)?;
+                        let copies =
+                            bytes.checked_mul(3).ok_or(RunBound::Edges)?;
+                        let comparisons = copies
+                            .checked_mul(entries)
+                            .ok_or(RunBound::Work)?;
+                        charge(
+                            1,
+                            copies,
+                            u64::try_from(comparisons)
+                                .map_err(|_| RunBound::Work)?,
+                        )?;
+                    }
+                    let (shape, parts): (Shape, &[Type]) = match ty {
+                        Type::Unit => {
+                            done.0.push(ir::Type::Unit);
+                            continue;
                         }
-                        Type::Var(var)=>{
-                            let ty=self.session_variables.get(&(parameters_home.clone(),var.0)).copied()
-                                .or_else(||{let before=*self.weak_before.get(parameters_home)?;((var.0 as usize)<before).then(||self.weak_slots[var.0 as usize])})
-                                .map_or_else(||ir::Type::Parameter(self.parameter(parameters_home,Parameter::Variable(var.0))),ir::Type::Session);
-                            done.0.push(ty);continue;
+                        Type::Number(number) => {
+                            let limbs = number.bit_length().div_ceil(64);
+                            charge(
+                                1,
+                                limbs,
+                                u64::try_from(limbs)
+                                    .map_err(|_| RunBound::Work)?,
+                            )?;
+                            done.0.push(ir::Type::Number(number.clone()));
+                            continue;
                         }
-                        Type::Rigid(name)=>{
-                            charge(1,name.len(),u64::try_from(name.len()).map_err(|_|RunBound::Work)?)?;
-                            done.0.push(ir::Type::Parameter(self.parameter(parameters_home,Parameter::Rigid(name.clone()))));continue;
+                        Type::Var(var) => {
+                            let ty = self
+                                .session_variables
+                                .get(&(parameters_home.clone(), var.0))
+                                .copied()
+                                .or_else(|| {
+                                    let before = *self
+                                        .weak_before
+                                        .get(parameters_home)?;
+                                    ((var.0 as usize) < before).then(|| {
+                                        self.weak_slots[var.0 as usize]
+                                    })
+                                })
+                                .map_or_else(
+                                    || {
+                                        ir::Type::Parameter(self.parameter(
+                                            parameters_home,
+                                            Parameter::Variable(var.0),
+                                        ))
+                                    },
+                                    ir::Type::Session,
+                                );
+                            done.0.push(ty);
+                            continue;
                         }
-                        Type::Named {name,arguments}=>(Shape::Meaning(self.meaning(home,name)),arguments),
-                        Type::Limited {meaning,..}=>{pending.push(Job::Read(input.child(meaning)));continue;}
-                        Type::Function {parameter,result}=>{
-                            charge(1,3,3)?;
-                            pending.push(Job::Finish(Shape::Function,2));pending.push(Job::Read(input.child(result)));pending.push(Job::Read(input.child(parameter)));continue;
+                        Type::Rigid(name) => {
+                            charge(
+                                1,
+                                name.len(),
+                                u64::try_from(name.len())
+                                    .map_err(|_| RunBound::Work)?,
+                            )?;
+                            done.0.push(ir::Type::Parameter(self.parameter(
+                                parameters_home,
+                                Parameter::Rigid(name.clone()),
+                            )));
+                            continue;
                         }
-                        Type::Array {element,length}=>{
-                            charge(1,3,3)?;
-                            pending.push(Job::Finish(Shape::Array,2));pending.push(Job::Read(input.child(length)));pending.push(Job::Read(input.child(element)));continue;
+                        Type::Named { name, arguments } => (
+                            Shape::Meaning(self.meaning(home, name)),
+                            arguments,
+                        ),
+                        Type::Limited { meaning, .. } => {
+                            pending.push(Job::Read(input.child(meaning)));
+                            continue;
                         }
-                        Type::Tuple(parts)=>(Shape::Tuple,parts),
-                        Type::Either(parts)=>(Shape::Packed,parts),
-                        Type::Sum(parts)=>(Shape::Sum,parts),
-                        Type::Both(parts)=>(Shape::All,parts),
-                        Type::Not(inner)=>{
-                            charge(1,2,2)?;
-                            pending.push(Job::Finish(Shape::Not,1));pending.push(Job::Read(input.child(inner)));continue;
+                        Type::Function { parameter, result } => {
+                            charge(1, 3, 3)?;
+                            pending.push(Job::Finish(Shape::Function, 2));
+                            pending.push(Job::Read(input.child(result)));
+                            pending.push(Job::Read(input.child(parameter)));
+                            continue;
+                        }
+                        Type::Array { element, length } => {
+                            charge(1, 3, 3)?;
+                            pending.push(Job::Finish(Shape::Array, 2));
+                            pending.push(Job::Read(input.child(length)));
+                            pending.push(Job::Read(input.child(element)));
+                            continue;
+                        }
+                        Type::Tuple(parts) => (Shape::Tuple, parts),
+                        Type::Either(parts) => (Shape::Packed, parts),
+                        Type::Sum(parts) => (Shape::Sum, parts),
+                        Type::Both(parts) => (Shape::All, parts),
+                        Type::Not(inner) => {
+                            charge(1, 2, 2)?;
+                            pending.push(Job::Finish(Shape::Not, 1));
+                            pending.push(Job::Read(input.child(inner)));
+                            continue;
                         }
                     };
-                    let count=parts.len().checked_add(1).ok_or(RunBound::Edges)?;
-                    charge(1,count,u64::try_from(count).map_err(|_|RunBound::Work)?)?;
-                    pending.push(Job::Finish(shape,parts.len()));
-                    pending.extend(parts.iter().rev().map(|ty|Job::Read(input.child(ty))));
+                    let count =
+                        parts.len().checked_add(1).ok_or(RunBound::Edges)?;
+                    charge(
+                        1,
+                        count,
+                        u64::try_from(count).map_err(|_| RunBound::Work)?,
+                    )?;
+                    pending.push(Job::Finish(shape, parts.len()));
+                    pending.extend(
+                        parts.iter().rev().map(|ty| Job::Read(input.child(ty))),
+                    );
                 }
-                Job::Finish(shape,count)=>{
-                    charge(1,count.checked_add(1).ok_or(RunBound::Edges)?,u64::try_from(count).map_err(|_|RunBound::Work)?)?;
-                    let parts=done.0.split_off(done.0.len()-count);
-                    let ty=match shape {
-                        Shape::Meaning(index)=>ir::Type::Meaning {index,arguments:parts},
-                        Shape::Tuple=>ir::Type::Tuple(parts),Shape::Packed=>ir::Type::Packed(parts),Shape::Sum=>ir::Type::Sum(parts),Shape::All=>ir::Type::All(parts),
-                        Shape::Function|Shape::Array=>{
-                            let mut parts=parts.into_iter();let first=alloc::boxed::Box::new(parts.next().expect("first child"));let second=alloc::boxed::Box::new(parts.next().expect("second child"));
-                            if matches!(shape,Shape::Function) {ir::Type::Function {parameter:first,result:second}} else {ir::Type::Array {element:first,length:second}}
+                Job::Finish(shape, count) => {
+                    charge(
+                        1,
+                        count.checked_add(1).ok_or(RunBound::Edges)?,
+                        u64::try_from(count).map_err(|_| RunBound::Work)?,
+                    )?;
+                    let parts = done.0.split_off(done.0.len() - count);
+                    let ty = match shape {
+                        Shape::Meaning(index) => ir::Type::Meaning {
+                            index,
+                            arguments: parts,
+                        },
+                        Shape::Tuple => ir::Type::Tuple(parts),
+                        Shape::Packed => ir::Type::Packed(parts),
+                        Shape::Sum => ir::Type::Sum(parts),
+                        Shape::All => ir::Type::All(parts),
+                        Shape::Function | Shape::Array => {
+                            let mut parts = parts.into_iter();
+                            let first = alloc::boxed::Box::new(
+                                parts.next().expect("first child"),
+                            );
+                            let second = alloc::boxed::Box::new(
+                                parts.next().expect("second child"),
+                            );
+                            if matches!(shape, Shape::Function) {
+                                ir::Type::Function {
+                                    parameter: first,
+                                    result: second,
+                                }
+                            } else {
+                                ir::Type::Array {
+                                    element: first,
+                                    length: second,
+                                }
+                            }
                         }
-                        Shape::Not=>ir::Type::Not(alloc::boxed::Box::new(parts.into_iter().next().expect("one child"))),
+                        Shape::Not => ir::Type::Not(alloc::boxed::Box::new(
+                            parts.into_iter().next().expect("one child"),
+                        )),
                     };
                     done.0.push(ty);
                 }
@@ -249,60 +414,132 @@ impl Index {
         Ok(done.0.pop().expect("one lowered source type"))
     }
 
-    pub(crate) fn capture_instantiations(&mut self,meter:Option<Rc<crate::admission::RunMeter>>) {
-        self.instantiation_meter=meter;
+    pub(crate) fn capture_instantiations(
+        &mut self,
+        meter: Option<Rc<crate::admission::RunMeter>>,
+    ) {
+        self.instantiation_meter = meter;
     }
 
     fn instantiation(
         &mut self,
-        source:&Source<'_>,
-        target:ir::InstantiationTarget,
-        arguments:&[Type],
+        source: &Source<'_>,
+        target: ir::InstantiationTarget,
+        arguments: &[Type],
     ) -> Option<InstantiationEvidence> {
-        let meter=self.instantiation_meter.as_ref().map(Rc::clone)?;
-        let capture=(|| {
-            let parameters={
-                let tables=self.store.tables();
-                let parameters=match target {ir::InstantiationTarget::Definition(index)=>&tables.definitions[index].parameters,ir::InstantiationTarget::Slot(slot)=>&tables.slots[slot].parameters};
-                if parameters.is_empty() && arguments.is_empty() {return Ok(None);}
+        let meter = self.instantiation_meter.as_ref().map(Rc::clone)?;
+        let capture = (|| {
+            let parameters = {
+                let tables = self.store.tables();
+                let parameters = match target {
+                    ir::InstantiationTarget::Definition(index) => {
+                        &tables.definitions[index].parameters
+                    }
+                    ir::InstantiationTarget::Slot(slot) => {
+                        &tables.slots[slot].parameters
+                    }
+                };
+                if parameters.is_empty() && arguments.is_empty() {
+                    return Ok(None);
+                }
                 meter.nodes(3)?;
-                meter.edges(parameters.len().checked_add(arguments.len()).ok_or(crate::admission::RunBound::Edges)?)?;
-                meter.work(u64::try_from(parameters.len()).map_err(|_|crate::admission::RunBound::Work)?)?;
+                meter.edges(
+                    parameters
+                        .len()
+                        .checked_add(arguments.len())
+                        .ok_or(crate::admission::RunBound::Edges)?,
+                )?;
+                meter.work(
+                    u64::try_from(parameters.len())
+                        .map_err(|_| crate::admission::RunBound::Work)?,
+                )?;
                 parameters.clone()
             };
-            let mut bindings=ir::InstantiationBindings {parameters,arguments:crate::value::resource::Forest::default()};
+            let mut bindings = ir::InstantiationBindings {
+                parameters,
+                arguments: crate::value::resource::Forest::default(),
+            };
             for ty in arguments {
-                bindings.arguments.0.push(self.type_input_with(TypeInput {ty,home:&source.home,parameters_home:&source.parameters_home,bindings:&[]},Some(&meter))?);
+                bindings.arguments.0.push(self.type_input_with(
+                    TypeInput {
+                        ty,
+                        home: &source.home,
+                        parameters_home: &source.parameters_home,
+                        bindings: &[],
+                    },
+                    Some(&meter),
+                )?);
             }
-            Ok::<_,crate::admission::RunBound>(Some((target,Rc::new(bindings))))
+            Ok::<_, crate::admission::RunBound>(Some((
+                target,
+                Rc::new(bindings),
+            )))
         })();
         // A failed proof capture leaves the shared preparation meter exhausted;
         // checked compilation refuses that same bound before running or publishing.
-        match capture {Ok(evidence)=>evidence,Err(bound)=>{meter.refuse(bound);None}}
-    }
-
-    fn record_instantiation(&mut self,node:usize,evidence:Option<InstantiationEvidence>) {
-        if let Some((target,bindings))=evidence {
-            if let Some(meter)=&self.instantiation_meter {
-                if meter.reserve(crate::admission::Charges {nodes:1,edges:3,work:3,members:0}).is_err() {return;}
+        match capture {
+            Ok(evidence) => evidence,
+            Err(bound) => {
+                meter.refuse(bound);
+                None
             }
-            self.store.push_instantiation(ir::Instantiation {node,target,row:None,bindings});
         }
     }
 
-    fn instantiated_node(&mut self,source:&Source<'_>,span:crate::token::Span,ty:&Type,kind:ir::Kind,evidence:Option<InstantiationEvidence>)->usize {
-        let node=self.source_node(source,span,ty,kind);
-        self.record_instantiation(node,evidence);
+    fn record_instantiation(
+        &mut self,
+        node: usize,
+        evidence: Option<InstantiationEvidence>,
+    ) {
+        if let Some((target, bindings)) = evidence {
+            if let Some(meter) = &self.instantiation_meter {
+                if meter
+                    .reserve(crate::admission::Charges {
+                        nodes: 1,
+                        edges: 3,
+                        work: 3,
+                        members: 0,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            self.store.push_instantiation(ir::Instantiation {
+                node,
+                target,
+                row: None,
+                bindings,
+            });
+        }
+    }
+
+    fn instantiated_node(
+        &mut self,
+        source: &Source<'_>,
+        span: crate::token::Span,
+        ty: &Type,
+        kind: ir::Kind,
+        evidence: Option<InstantiationEvidence>,
+    ) -> usize {
+        let node = self.source_node(source, span, ty, kind);
+        self.record_instantiation(node, evidence);
         node
     }
 
-    pub(crate) fn precharge_shape_roles(prepared:&Prepared<'_>,meter:&crate::admission::RunMeter)->Result<(),crate::admission::RunBound> {
+    pub(crate) fn precharge_shape_roles(
+        prepared: &Prepared<'_>,
+        meter: &crate::admission::RunMeter,
+    ) -> Result<(), crate::admission::RunBound> {
         for source in &prepared.sources {
             meter.work(1)?;
             for shape in &source.typed.shapes {
                 meter.work(1)?;
                 // Shape retention and physical Meaning completion each copy roles.
-                let copies=shape.parameter_kinds.len().checked_mul(2).ok_or_else(||meter.refuse(crate::admission::RunBound::Edges))?;
+                let copies =
+                    shape.parameter_kinds.len().checked_mul(2).ok_or_else(
+                        || meter.refuse(crate::admission::RunBound::Edges),
+                    )?;
                 meter.edges(copies)?;
             }
         }
@@ -330,8 +567,12 @@ impl Index {
             if !self.store.tables().meanings[index].constructors.is_empty() {
                 continue;
             }
-            assert_eq!(shape.parameter_kinds.len(),arguments.len(),"checked declaration roles");
-            let parameter_kinds=shape.parameter_kinds.clone();
+            assert_eq!(
+                shape.parameter_kinds.len(),
+                arguments.len(),
+                "checked declaration roles"
+            );
+            let parameter_kinds = shape.parameter_kinds.clone();
             let parameters = arguments
                 .iter()
                 .map(|ty| {
@@ -1005,7 +1246,10 @@ mod shape_completion_tests {
     fn declarations() -> Declarations {
         let mut declarations = Declarations::new();
         declarations
-            .module("layout", "pub type Empty<T,n>\npub value: Empty<Integer,3>")
+            .module(
+                "layout",
+                "pub type Empty<T,n>\npub value: Empty<Integer,3>",
+            )
             .unwrap();
         declarations
     }
@@ -1044,15 +1288,15 @@ mod shape_completion_tests {
         let before = index.tables().meanings.clone();
         let stored = index.store.shapes().get(&key).unwrap().clone();
         assert_eq!(stored.0, first_home);
-        assert_eq!(stored.1.parameter_kinds,[true,false]);
+        assert_eq!(stored.1.parameter_kinds, [true, false]);
         let meaning = index.meanings[&key];
         assert!(before[meaning].constructors.is_empty());
-        assert_eq!(before[meaning].parameter_kinds,[true,false]);
+        assert_eq!(before[meaning].parameter_kinds, [true, false]);
         assert_eq!(before[meaning].parameters.len(), 2);
         let Type::Named { arguments, .. } = &stored.1.ty else {
             panic!("checked generic shape");
         };
-        assert!(matches!(arguments.as_slice(), [Type::Var(_),Type::Var(_)]));
+        assert!(matches!(arguments.as_slice(), [Type::Var(_), Type::Var(_)]));
         index.shapes(&Origin::Line(1), &second);
         assert_eq!(index.tables().meanings, before);
         assert_eq!(index.store.shapes().get(&key), Some(&stored));
@@ -1072,7 +1316,7 @@ mod shape_completion_tests {
         assert!(before.iter().any(|meaning| {
             meaning.label == "Empty"
                 && meaning.parameters.len() == 2
-                && meaning.parameter_kinds==[true,false]
+                && meaning.parameter_kinds == [true, false]
                 && meaning.constructors.is_empty()
         }));
         let Outcome::Done(second) = session.line("layout.value") else {
@@ -1103,7 +1347,10 @@ mod shape_completion_tests {
             );
             assert_eq!(index.tables().meanings[meaning].parameters.len(), 2);
             assert!(index.store.shapes().contains_key(&key));
-            assert_eq!(index.tables().meanings[meaning].parameter_kinds,[true,false]);
+            assert_eq!(
+                index.tables().meanings[meaning].parameter_kinds,
+                [true, false]
+            );
             if keep_then_undo {
                 let journal = index.commit();
                 index.withdraw(journal);
@@ -1131,7 +1378,10 @@ mod shape_completion_tests {
             index.shapes(&Origin::Line(line), &shapes);
             assert!(index.store.shapes().contains_key(&key));
             let meaning = index.meanings[&key];
-            assert_eq!(index.tables().meanings[meaning].parameter_kinds,[true,false]);
+            assert_eq!(
+                index.tables().meanings[meaning].parameter_kinds,
+                [true, false]
+            );
             assert_eq!(index.tables().meanings[meaning].parameters.len(), 2);
             if keep_then_undo {
                 let journal = index.commit();
@@ -1150,23 +1400,66 @@ mod shape_completion_tests {
     }
     #[test]
     fn prepared_role_copy_reservations_have_exact_independent_boundaries() {
-        let declarations=declarations();let module=parse(lex("use layout\nlayout.value")).unwrap();
-        let resolved=crate::resolve::resolve(&module,&declarations,&[]).unwrap();
-        let typed=crate::infer::infer(&module,&resolved,&declarations,&[]).unwrap();
-        let index=Index::default();let cache=crate::infer::files::FileCache::default();
-        let prepared=index.prepare((&module,Origin::This),resolved,typed,&declarations,&[],&cache).unwrap();
-        let meter=crate::admission::RunMeter::new(crate::admission::RunLimits::default());
-        Index::precharge_shape_roles(&prepared,&meter).unwrap();let used=meter.charges();
-        assert!(used.edges>=4&&used.work>u64::try_from(used.edges).unwrap());
-        let exact=crate::admission::RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-        Index::precharge_shape_roles(&prepared,&crate::admission::RunMeter::new(exact)).unwrap();
-        for bound in [crate::admission::RunBound::Edges,crate::admission::RunBound::Work] {
-            let mut limits=exact;match bound {crate::admission::RunBound::Edges=>limits.edges-=1,crate::admission::RunBound::Work=>limits.work-=1,_=>unreachable!()}
-            assert_eq!(Index::precharge_shape_roles(&prepared,&crate::admission::RunMeter::new(limits)),Err(bound));
+        let declarations = declarations();
+        let module = parse(lex("use layout\nlayout.value")).unwrap();
+        let resolved =
+            crate::resolve::resolve(&module, &declarations, &[]).unwrap();
+        let typed = crate::infer::infer(&module, &resolved, &declarations, &[])
+            .unwrap();
+        let index = Index::default();
+        let cache = crate::infer::files::FileCache::default();
+        let prepared = index
+            .prepare(
+                (&module, Origin::This),
+                resolved,
+                typed,
+                &declarations,
+                &[],
+                &cache,
+            )
+            .unwrap();
+        let meter = crate::admission::RunMeter::new(
+            crate::admission::RunLimits::default(),
+        );
+        Index::precharge_shape_roles(&prepared, &meter).unwrap();
+        let used = meter.charges();
+        assert!(
+            used.edges >= 4 && used.work > u64::try_from(used.edges).unwrap()
+        );
+        let exact = crate::admission::RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        Index::precharge_shape_roles(
+            &prepared,
+            &crate::admission::RunMeter::new(exact),
+        )
+        .unwrap();
+        for bound in [
+            crate::admission::RunBound::Edges,
+            crate::admission::RunBound::Work,
+        ] {
+            let mut limits = exact;
+            match bound {
+                crate::admission::RunBound::Edges => limits.edges -= 1,
+                crate::admission::RunBound::Work => limits.work -= 1,
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                Index::precharge_shape_roles(
+                    &prepared,
+                    &crate::admission::RunMeter::new(limits)
+                ),
+                Err(bound)
+            );
         }
-        assert!(index.tables().meanings.is_empty(),"reservation cannot publish source layouts");
+        assert!(
+            index.tables().meanings.is_empty(),
+            "reservation cannot publish source layouts"
+        );
     }
-
 }
 
 #[cfg(test)]

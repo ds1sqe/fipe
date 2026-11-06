@@ -843,7 +843,12 @@ impl Copier {
         &self,
         usage: &super::ContractUse,
     ) -> Result<super::ContractUse, RunBound> {
-        self.source_use(&usage.source, &usage.callable, &usage.meanings, usage.receiver.as_ref())
+        self.source_use(
+            &usage.source,
+            &usage.callable,
+            &usage.meanings,
+            usage.receiver.as_ref(),
+        )
     }
     fn source_use(
         &self,
@@ -862,8 +867,7 @@ impl Copier {
         if let Some(receiver) = receiver {
             roots.0.append(&mut self.source_type(receiver)?.0);
         }
-        let receiver = receiver
-            .map(|_| roots.0.pop().expect("receiver type"));
+        let receiver = receiver.map(|_| roots.0.pop().expect("receiver type"));
         let mut meanings = roots.0.split_off(1);
         let callable = roots.0.pop().expect("callable type");
         Ok(super::ContractUse {
@@ -882,10 +886,16 @@ impl Copier {
         self.meter.nodes(1)?;
         let origin = self.origin(&usage.origin)?;
         let mut lowered = crate::vm::admission::copy_type(
-            &usage.lowered_callable, Rc::clone(&self.meter))?;
+            &usage.lowered_callable,
+            Rc::clone(&self.meter),
+        )?;
         let mut meanings = Forest(self.types(&usage.lowered_meanings)?);
-        let copied = self.source_use(source, &usage.callable, &usage.meanings,
-            usage.receiver.as_ref())?;
+        let copied = self.source_use(
+            source,
+            &usage.callable,
+            &usage.meanings,
+            usage.receiver.as_ref(),
+        )?;
         Ok(super::Use {
             source: usage.source,
             origin,
@@ -911,14 +921,22 @@ impl Copier {
         self.meter.edges(original.instantiations.len())?;
         for original in &original.instantiations {
             self.meter.nodes(2)?;
-            let parameters=self.scalars(&original.bindings.parameters)?;
+            let parameters = self.scalars(&original.bindings.parameters)?;
             self.meter.edges(original.bindings.arguments.0.len())?;
-            let mut bindings=ir::InstantiationBindings {parameters,arguments:Forest::default()};
+            let mut bindings = ir::InstantiationBindings {
+                parameters,
+                arguments: Forest::default(),
+            };
             for ty in &original.bindings.arguments.0 {
                 self.meter.work(1)?;
                 bindings.arguments.0.push(self.ty(ty)?);
             }
-            snapshot.0.instantiations.push(ir::Instantiation {node:original.node,target:original.target,row:original.row,bindings:Rc::new(bindings)});
+            snapshot.0.instantiations.push(ir::Instantiation {
+                node: original.node,
+                target: original.target,
+                row: original.row,
+                bindings: Rc::new(bindings),
+            });
         }
         for namespace in &original.namespaces {
             self.meter.nodes(1)?;
@@ -1615,7 +1633,10 @@ pub(crate) struct Producer {
     canonical: crate::decl::Declarations,
 }
 impl Producer {
-    pub(crate) fn latest(&self, meter: &RunMeter) -> Result<Option<Rc<Catalog>>, RunBound> {
+    pub(crate) fn latest(
+        &self,
+        meter: &RunMeter,
+    ) -> Result<Option<Rc<Catalog>>, RunBound> {
         meter.work(1)?;
         meter.edges(1)?;
         Ok(self.published.borrow().latest.as_ref().map(Rc::clone))
@@ -1648,46 +1669,94 @@ impl Executable {
     pub fn preparation_charges(&self) -> super::Charges {
         self.0.charges
     }
-    pub(crate) fn in_latest(&self, meter: Rc<RunMeter>) -> Result<Self, super::RunError> {
-        let latest = self.0.owner.latest(&meter)?.ok_or(super::RunError::MissingProducer)?;
+    pub(crate) fn in_latest(
+        &self,
+        meter: Rc<RunMeter>,
+    ) -> Result<Self, super::RunError> {
+        let latest = self
+            .0
+            .owner
+            .latest(&meter)?
+            .ok_or(super::RunError::MissingProducer)?;
         if Rc::ptr_eq(&latest, &self.0.catalog) {
             meter.edges(1)?;
             return Ok(self.clone());
         }
-        meter.work(u64::try_from(self.0.roots.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+        meter.work(
+            u64::try_from(self.0.roots.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
         for root in &self.0.roots {
             let old = self.0.catalog.generations.get(Space::Node, *root);
-            if old.is_none() || old != latest.generations.get(Space::Node, *root) {
+            if old.is_none()
+                || old != latest.generations.get(Space::Node, *root)
+            {
                 return Err(super::RunError::StaleContext {
-                    at: super::Locator {node: Some(*root), ..super::Locator::default()}});
+                    at: super::Locator {
+                        node: Some(*root),
+                        ..super::Locator::default()
+                    },
+                });
             }
         }
         meter.edges(self.0.shapes.len())?;
-        let shapes = self.0.shapes.iter().map(|shape| Some(Rc::clone(shape))).collect::<Vec<_>>();
-        let count = self.0.program.inits.len().checked_add(1)
+        let shapes = self
+            .0
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect::<Vec<_>>();
+        let count = self
+            .0
+            .program
+            .inits
+            .len()
+            .checked_add(1)
             .ok_or_else(|| meter.refuse(RunBound::Edges))?;
         meter.edges(count)?;
         let mut roots = alloc::vec![self.0.program.main];
         for (module, body) in &self.0.program.inits {
             meter.work(1)?;
             let old = self.0.catalog.generations.get(Space::Module, *module);
-            if old.is_none() || old != latest.generations.get(Space::Module, *module) {
-                return Err(super::RunError::StaleContext {at: super::Locator::default()});
+            if old.is_none()
+                || old != latest.generations.get(Space::Module, *module)
+            {
+                return Err(super::RunError::StaleContext {
+                    at: super::Locator::default(),
+                });
             }
             roots.push(*body);
         }
-        crate::vm::admission::program_generation_references(&self.0.program, &shapes, &roots,
-            crate::vm::admission::ReferenceOrigins::Uniform(&self.0.catalog), &latest,
-            Rc::clone(&meter))?;
-        let roots = Copier {meter: Rc::clone(&meter)}.scalars(&self.0.roots)?;
+        crate::vm::admission::program_generation_references(
+            &self.0.program,
+            &shapes,
+            &roots,
+            crate::vm::admission::ReferenceOrigins::Uniform(&self.0.catalog),
+            &latest,
+            Rc::clone(&meter),
+        )?;
+        let roots = Copier {
+            meter: Rc::clone(&meter),
+        }
+        .scalars(&self.0.roots)?;
         meter.nodes(1)?;
         meter.edges(3)?;
-        let mut unit = ir::Unit {tables: Rc::clone(&latest.tables), main: roots,
-            parameters: Vec::new(), plan: Vec::new()};
-        let compiled = crate::compile::admission::compile(&unit, Rc::clone(&meter))?;
-        Ok(Self(Rc::new(Code {program: compiled.program, shapes: compiled.shapes,
-            roots: core::mem::take(&mut unit.main), catalog: latest,
-            owner: Rc::clone(&self.0.owner), charges: meter.charges()})))
+        let mut unit = ir::Unit {
+            tables: Rc::clone(&latest.tables),
+            main: roots,
+            parameters: Vec::new(),
+            plan: Vec::new(),
+        };
+        let compiled =
+            crate::compile::admission::compile(&unit, Rc::clone(&meter))?;
+        Ok(Self(Rc::new(Code {
+            program: compiled.program,
+            shapes: compiled.shapes,
+            roots: core::mem::take(&mut unit.main),
+            catalog: latest,
+            owner: Rc::clone(&self.0.owner),
+            charges: meter.charges(),
+        })))
     }
 
     pub fn check_source(
@@ -2075,8 +2144,15 @@ impl CheckedSession {
             self.source.admission_declarations(),
             self.source.admission_files(),
         )?;
-        let roots = unit.map(|unit| Copier {meter: Rc::clone(&meter)}.scalars(&unit.main))
-            .transpose().map_err(|bound| super::PrepareError::LimitExceeded {bound})?
+        let roots = unit
+            .map(|unit| {
+                Copier {
+                    meter: Rc::clone(&meter),
+                }
+                .scalars(&unit.main)
+            })
+            .transpose()
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?
             .unwrap_or_default();
         let mut compiled = unit
             .map(|unit| {
@@ -2118,7 +2194,11 @@ impl CheckedSession {
                 .map_err(|bound| super::PrepareError::LimitExceeded {
                     bound,
                 })?;
-            let prelude_selectors = capture_prelude_selectors(self.source.admission_declarations(), &interface, &meter)?;
+            let prelude_selectors = capture_prelude_selectors(
+                self.source.admission_declarations(),
+                &interface,
+                &meter,
+            )?;
             let catalog = Rc::new(Catalog {
                 prelude_selectors,
                 tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))),
@@ -2183,7 +2263,11 @@ impl CheckedSession {
             &meter,
         )
         .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        let prelude_selectors = capture_prelude_selectors(self.source.admission_declarations(), &interface, &meter)?;
+        let prelude_selectors = capture_prelude_selectors(
+            self.source.admission_declarations(),
+            &interface,
+            &meter,
+        )?;
         let catalog = Rc::new(Catalog {
             prelude_selectors,
             tables: Rc::new(RefCell::new(core::mem::take(
@@ -2265,12 +2349,24 @@ mod session_tests {
             executable.0.program.bodies.len()
         );
         assert!(!executable.0.roots.is_empty());
-        assert_eq!(executable.0.roots.last().copied(),
-            Some(executable.0.program.bodies[executable.0.program.main].node));
+        assert_eq!(
+            executable.0.roots.last().copied(),
+            Some(executable.0.program.bodies[executable.0.program.main].node)
+        );
         for root in &executable.0.roots {
-            assert!(executable.0.catalog.generations.get(Space::Node, *root).is_some());
+            assert!(executable
+                .0
+                .catalog
+                .generations
+                .get(Space::Node, *root)
+                .is_some());
         }
-        let latest = executable.0.owner.latest(&RunMeter::new(super::super::RunLimits::default())).unwrap().unwrap();
+        let latest = executable
+            .0
+            .owner
+            .latest(&RunMeter::new(super::super::RunLimits::default()))
+            .unwrap()
+            .unwrap();
         assert!(Rc::ptr_eq(&latest, &executable.0.catalog));
         let mut declarations = crate::decl::Declarations::new();
         declarations.prelude.values[0].name.push_str("forged");
@@ -2558,11 +2654,18 @@ impl CompileContext {
         declaration: &ir::Declaration,
     ) -> Result<usize, super::PrepareError> {
         charge_prelude_declarations(declarations, &self.meter)?;
-        let original = crate::check::lower::declaration_names(&declarations.prelude.module)
-            .nth(declaration.index).ok_or(super::PrepareError::InvalidSource {
-                site: crate::token::Span::default()})?;
-        prelude_selector_at(interface, original.span, &self.meter)?
-            .ok_or(super::PrepareError::InvalidSource {site: original.span})
+        let original = crate::check::lower::declaration_names(
+            &declarations.prelude.module,
+        )
+        .nth(declaration.index)
+        .ok_or(super::PrepareError::InvalidSource {
+            site: crate::token::Span::default(),
+        })?;
+        prelude_selector_at(interface, original.span, &self.meter)?.ok_or(
+            super::PrepareError::InvalidSource {
+                site: original.span,
+            },
+        )
     }
     fn compatible_declaration(
         &self,
@@ -2893,25 +2996,92 @@ mod immediate_allocation_tests {
                 String::from("xs: [Integer; 0] = []\n[3] ++ xs"),
                 Value::seq(alloc::vec![Value::Int(3)]),
             ),
-            (String::from("\"x\\ny\\n\" | lines"), Value::seq(alloc::vec![Value::text("x"), Value::text("y")])),
-            (String::from("\"a b  c\" | words"), Value::seq(alloc::vec![Value::text("a"), Value::text("b"), Value::text("c")])),
-            (String::from("\"a,b\" | split --at \",\""), Value::seq(alloc::vec![Value::text("a"), Value::text("b")])),
-            (String::from("\"é\" | split --at \"\""), Value::seq(alloc::vec![Value::text(""), Value::text("é"), Value::text("")])),
-            (String::from("\"\" | split --at \"\""), Value::seq(alloc::vec![Value::text(""), Value::text("")])),
-            (String::from("[\"é\", \"雪\"] | join --sep \"-\""), Value::text("é-雪")),
+            (
+                String::from("\"x\\ny\\n\" | lines"),
+                Value::seq(alloc::vec![Value::text("x"), Value::text("y")]),
+            ),
+            (
+                String::from("\"a b  c\" | words"),
+                Value::seq(alloc::vec![
+                    Value::text("a"),
+                    Value::text("b"),
+                    Value::text("c")
+                ]),
+            ),
+            (
+                String::from("\"a,b\" | split --at \",\""),
+                Value::seq(alloc::vec![Value::text("a"), Value::text("b")]),
+            ),
+            (
+                String::from("\"é\" | split --at \"\""),
+                Value::seq(alloc::vec![
+                    Value::text(""),
+                    Value::text("é"),
+                    Value::text("")
+                ]),
+            ),
+            (
+                String::from("\"\" | split --at \"\""),
+                Value::seq(alloc::vec![Value::text(""), Value::text("")]),
+            ),
+            (
+                String::from("[\"é\", \"雪\"] | join --sep \"-\""),
+                Value::text("é-雪"),
+            ),
             (String::from("\"ΟΣ\" | lower"), Value::text("ος")),
             (String::from("\"İ\" | lower"), Value::text("i̇")),
             (String::from("\"ßﬃ\" | upper"), Value::text("SSFFI")),
-            (String::from("\"ab\" | replace --from \"\" --to \"é\""), Value::text("éaébé")),
-            (String::from("\"hé\" | bytes"), Value::seq(alloc::vec![Value::Int(104), Value::Int(195), Value::Int(169)])),
-            (String::from("x: Vec<Vec<Integer>> = [[1,2],[],[3]]\nx | flatten"), Value::seq(alloc::vec![Value::Int(1), Value::Int(2), Value::Int(3)])),
-            (String::from("[1,2,3] | reverse"), Value::seq(alloc::vec![Value::Int(3), Value::Int(2), Value::Int(1)])),
-            (String::from("[1,2,3] | take 2"), Value::seq(alloc::vec![Value::Int(1), Value::Int(2)])),
-            (String::from("[1,2,3] | drop 2"), Value::seq(alloc::vec![Value::Int(3)])),
+            (
+                String::from("\"ab\" | replace --from \"\" --to \"é\""),
+                Value::text("éaébé"),
+            ),
+            (
+                String::from("\"hé\" | bytes"),
+                Value::seq(alloc::vec![
+                    Value::Int(104),
+                    Value::Int(195),
+                    Value::Int(169)
+                ]),
+            ),
+            (
+                String::from(
+                    "x: Vec<Vec<Integer>> = [[1,2],[],[3]]\nx | flatten",
+                ),
+                Value::seq(alloc::vec![
+                    Value::Int(1),
+                    Value::Int(2),
+                    Value::Int(3)
+                ]),
+            ),
+            (
+                String::from("[1,2,3] | reverse"),
+                Value::seq(alloc::vec![
+                    Value::Int(3),
+                    Value::Int(2),
+                    Value::Int(1)
+                ]),
+            ),
+            (
+                String::from("[1,2,3] | take 2"),
+                Value::seq(alloc::vec![Value::Int(1), Value::Int(2)]),
+            ),
+            (
+                String::from("[1,2,3] | drop 2"),
+                Value::seq(alloc::vec![Value::Int(3)]),
+            ),
             (String::from("len \"é雪\""), Value::Int(2)),
-            (alloc::format!("({big} + 1) - {big}", big = "9".repeat(80)), Value::Int(1)),
-            (alloc::format!("({big} * 3) / {big}", big = "9".repeat(80)), Value::Int(3)),
-            (alloc::format!("({big} * 3 + 7) % {big}", big = "9".repeat(80)), Value::Int(7)),
+            (
+                alloc::format!("({big} + 1) - {big}", big = "9".repeat(80)),
+                Value::Int(1),
+            ),
+            (
+                alloc::format!("({big} * 3) / {big}", big = "9".repeat(80)),
+                Value::Int(3),
+            ),
+            (
+                alloc::format!("({big} * 3 + 7) % {big}", big = "9".repeat(80)),
+                Value::Int(7),
+            ),
         ] {
             check(&source, |value, _| assert_eq!(*value, expected, "{source}"));
         }
@@ -2921,14 +3091,26 @@ mod immediate_allocation_tests {
     fn genuine_numeric_read_and_literal_outputs_keep_exact_quotas() {
         for (source, expected) in [
             (r#""7" | read<Integer>"#, "Ok 7"),
-            (r#""x" | read<Integer>"#, r#"Err (ParseError "not an integer: \"x\"")"#),
+            (
+                r#""x" | read<Integer>"#,
+                r#"Err (ParseError "not an integer: \"x\"")"#,
+            ),
             (r#""1.5" | read<F64>"#, "Ok 1.5"),
-            (r#""NaN" | read<F64>"#, r#"Err (ParseError "not a number: \"NaN\"")"#),
+            (
+                r#""NaN" | read<F64>"#,
+                r#"Err (ParseError "not a number: \"NaN\"")"#,
+            ),
             ("x: Integer = 2e3\nx", "2000"),
             ("x: Integer = 250e-1\nx", "25"),
             ("x: F64 = 1.25\nx", "1.25"),
         ] {
-            check(source, |value, tables| assert_eq!(crate::value::structural::show(value, tables), expected, "{source}"));
+            check(source, |value, tables| {
+                assert_eq!(
+                    crate::value::structural::show(value, tables),
+                    expected,
+                    "{source}"
+                )
+            });
         }
     }
 
@@ -2958,7 +3140,13 @@ mod immediate_allocation_tests {
             ("[1,2] | map try<U8>", "[Ok 1, Ok 2]"),
             ("type Box { value: () }\nBox {}", "Box ()"),
         ] {
-            check(source, |value, tables| assert_eq!(crate::value::structural::show(value, tables), expected, "{source}"));
+            check(source, |value, tables| {
+                assert_eq!(
+                    crate::value::structural::show(value, tables),
+                    expected,
+                    "{source}"
+                )
+            });
         }
     }
 
@@ -2985,7 +3173,9 @@ mod immediate_allocation_tests {
             Limits::default(),
         );
         let verify = |outcome| {
-            let Outcome::Done(Ok(value)) = outcome else { panic!("source must finish: {source}") };
+            let Outcome::Done(Ok(value)) = outcome else {
+                panic!("source must finish: {source}")
+            };
             expected(&value, &code.program.tables.borrow());
         };
         let mut legacy = Machine::new(None);
@@ -3039,7 +3229,9 @@ mod immediate_allocation_tests {
             ));
             assert_eq!(meter.exhausted(), Some(bound));
         }
-        verify(execute_metered(&session, code, &context, RunLimits::default()).0);
+        verify(
+            execute_metered(&session, code, &context, RunLimits::default()).0,
+        );
     }
 }
 
@@ -3846,54 +4038,138 @@ mod nested_shape_tests {
 #[cfg(test)]
 mod machine_release_tests {
     use super::*;
-    use crate::{admission::{Limits,ProducerLimits},value::{Value,resource::Values},vm::Machine};
+    use crate::{
+        admission::{Limits, ProducerLimits},
+        value::{resource::Values, Value},
+        vm::Machine,
+    };
 
     #[test]
-    fn genuine_global_replacement_withdraw_and_context_reset_release_old_values() {
-        let mut session=CheckedSession::new(crate::decl::Declarations::new(),check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
-        let Outcome::Done(Ok(report))=session.line("make = n => [n, n + 1]\nk = make 1\nk") else {panic!("source")};
-        assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());
-        let accepted=report.accepted().unwrap().clone();
-        let code=&report.executable().unwrap().0;
-        let mut machine=Machine::new(None);
-        let run=|machine:&mut Machine| {
-            let Outcome::Done(Ok(value))=machine.run(&code.program) else {panic!("known array")};
-            assert!(matches!(&value,Value::Seq(parts) if parts.as_slice()==[Value::Int(1),Value::Int(2)]));
-            Values::drain(value);
-            machine.globals().find_map(|(_,value)| if let Value::Seq(parts)=value {Some(Rc::downgrade(parts))} else {None}).unwrap()
+    fn genuine_global_replacement_withdraw_and_context_reset_release_old_values(
+    ) {
+        let mut session = CheckedSession::new(
+            crate::decl::Declarations::new(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(report)) =
+            session.line("make = n => [n, n + 1]\nk = make 1\nk")
+        else {
+            panic!("source")
         };
-        let first=run(&mut machine);
-        let second=run(&mut machine);
-        assert!(first.upgrade().is_none(),"original Store retired the previous runtime array");
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        let accepted = report.accepted().unwrap().clone();
+        let code = &report.executable().unwrap().0;
+        let mut machine = Machine::new(None);
+        let run = |machine: &mut Machine| {
+            let Outcome::Done(Ok(value)) = machine.run(&code.program) else {
+                panic!("known array")
+            };
+            assert!(
+                matches!(&value,Value::Seq(parts) if parts.as_slice()==[Value::Int(1),Value::Int(2)])
+            );
+            Values::drain(value);
+            machine
+                .globals()
+                .find_map(|(_, value)| {
+                    if let Value::Seq(parts) = value {
+                        Some(Rc::downgrade(parts))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap()
+        };
+        let first = run(&mut machine);
+        let second = run(&mut machine);
+        assert!(
+            first.upgrade().is_none(),
+            "original Store retired the previous runtime array"
+        );
         assert!(second.upgrade().is_some());
-        let withdrawal=session.withdraw(&accepted).unwrap().unwrap();
+        let withdrawal = session.withdraw(&accepted).unwrap().unwrap();
         machine.withdraw(&withdrawal.original);
-        assert_eq!(machine.globals().count(),0);
-        let Outcome::Done(Ok(report))=session.line("7") else {panic!("new context")};
+        assert_eq!(machine.globals().count(), 0);
+        let Outcome::Done(Ok(report)) = session.line("7") else {
+            panic!("new context")
+        };
         assert!(report.diagnostics().is_empty());
-        assert!(matches!(machine.run(&report.executable().unwrap().0.program),Outcome::Done(Ok(Value::Int(7)))));
-        assert!(second.upgrade().is_none(),"reset retires retained old line values");
+        assert!(matches!(
+            machine.run(&report.executable().unwrap().0.program),
+            Outcome::Done(Ok(Value::Int(7)))
+        ));
+        assert!(
+            second.upgrade().is_none(),
+            "reset retires retained old line values"
+        );
     }
 
     #[test]
     fn genuine_environment_pop_and_fault_cleanup_keep_request_order() {
-        let mut declarations=crate::decl::Declarations::new();
+        let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub inspect: () -> Integer").unwrap();
-        let mut session=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
-        let Outcome::Done(Ok(report))=session.line("with marker [1,2] { inspect () }\ninspect ()") else {panic!("source")};
-        assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());
-        let code=&report.executable().unwrap().0;
-        let mut machine=Machine::new(None);
-        let Outcome::Request(Request::Call {arguments,environment,..})=machine.run(&code.program) else {panic!("first request")};
-        assert_eq!(arguments,[Value::Unit]);
-        assert_eq!(environment.len(),1);
-        assert!(matches!(&environment[0].1,Value::Seq(parts) if parts.as_slice()==[Value::Int(1),Value::Int(2)]));
-        let weak=if let Value::Seq(parts)=&environment[0].1 {Rc::downgrade(parts)} else {unreachable!()};
-        for (_,value) in environment {Values::drain(value);}
-        let Outcome::Request(Request::Call {arguments,environment,..})=machine.reply(&code.program,Reply::Value(Ok(Value::Int(7)))) else {panic!("second request")};
-        assert_eq!(arguments,[Value::Unit]);
-        assert!(environment.is_empty(),"Pop removed the actual with environment");
-        assert!(matches!(machine.reply(&code.program,Reply::Value(Err(String::from("stop")))),Outcome::Done(Err(crate::vm::Fault {reason:crate::value::Reason::Host(message),..})) if message=="stop"));
+        let mut session = CheckedSession::new(
+            declarations,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(report)) =
+            session.line("with marker [1,2] { inspect () }\ninspect ()")
+        else {
+            panic!("source")
+        };
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        let code = &report.executable().unwrap().0;
+        let mut machine = Machine::new(None);
+        let Outcome::Request(Request::Call {
+            arguments,
+            environment,
+            ..
+        }) = machine.run(&code.program)
+        else {
+            panic!("first request")
+        };
+        assert_eq!(arguments, [Value::Unit]);
+        assert_eq!(environment.len(), 1);
+        assert!(
+            matches!(&environment[0].1,Value::Seq(parts) if parts.as_slice()==[Value::Int(1),Value::Int(2)])
+        );
+        let weak = if let Value::Seq(parts) = &environment[0].1 {
+            Rc::downgrade(parts)
+        } else {
+            unreachable!()
+        };
+        for (_, value) in environment {
+            Values::drain(value);
+        }
+        let Outcome::Request(Request::Call {
+            arguments,
+            environment,
+            ..
+        }) = machine.reply(&code.program, Reply::Value(Ok(Value::Int(7))))
+        else {
+            panic!("second request")
+        };
+        assert_eq!(arguments, [Value::Unit]);
+        assert!(
+            environment.is_empty(),
+            "Pop removed the actual with environment"
+        );
+        assert!(
+            matches!(machine.reply(&code.program,Reply::Value(Err(String::from("stop")))),Outcome::Done(Err(crate::vm::Fault {reason:crate::value::Reason::Host(message),..})) if message=="stop")
+        );
         assert!(machine.frames().is_empty());
         assert!(weak.upgrade().is_none(), "fault/end retired the original local as well as the popped environment alias");
     }
@@ -3902,84 +4178,209 @@ mod machine_release_tests {
 #[cfg(test)]
 mod default_callback_tests {
     use super::*;
-    use crate::{admission::{Limits,ProducerLimits},value::{Value,Record},vm::Machine};
+    use crate::{
+        admission::{Limits, ProducerLimits},
+        value::{Record, Value},
+        vm::Machine,
+    };
 
     #[test]
     fn genuine_zero_length_array_default_still_calls_element_default_once() {
-        let mut declarations=crate::decl::Declarations::new();
+        let mut declarations = crate::decl::Declarations::new();
         declarations.module("host","pub type Token<T>: Default { value: Bool }\nimpl Token<a>: Default { default: Self }").unwrap();
-        let mut checked=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
+        let mut checked = CheckedSession::new(
+            declarations,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let Outcome::Done(Ok(report))=checked.line("use host\ntype Holder: Default { xs: [host.Token<Integer>; 0] }\nHolder.default") else {panic!("source")};
-        assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());
-        let code=&report.executable().unwrap().0;
-        let context=CompileContext::new(Rc::clone(&checked.owner),Rc::new(RunMeter::new(ProducerLimits::default())),Limits::default());
-        let mut machine=Machine::new(None);
-        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
-            crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,context.meter())?;
-            context.install(machine,program,checked.source.admission_declarations(),checked.source.admission_files())
-        }).unwrap();
-        let Outcome::Request(Request::Call {declaration,arguments,environment})=outcome else {panic!("element default must run before empty array result")};
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        let code = &report.executable().unwrap().0;
+        let context = CompileContext::new(
+            Rc::clone(&checked.owner),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+            Limits::default(),
+        );
+        let mut machine = Machine::new(None);
+        let outcome = crate::vm::admission::evaluate_prepared(
+            &mut machine,
+            &code.program,
+            |machine, program, mapping| {
+                crate::vm::admission::install_shapes(
+                    machine,
+                    program,
+                    mapping,
+                    &code.shapes,
+                    context.meter(),
+                )?;
+                context.install(
+                    machine,
+                    program,
+                    checked.source.admission_declarations(),
+                    checked.source.admission_files(),
+                )
+            },
+        )
+        .unwrap();
+        let Outcome::Request(Request::Call {
+            declaration,
+            arguments,
+            environment,
+        }) = outcome
+        else {
+            panic!("element default must run before empty array result")
+        };
         assert!(arguments.is_empty() && environment.is_empty());
-        let tables=code.program.tables.borrow();
-        assert_eq!(tables.declarations[declaration].label,"default");
-        let (parameters,result,witnesses)=crate::vm::admission::pending_shape(&machine).unwrap();
+        let tables = code.program.tables.borrow();
+        assert_eq!(tables.declarations[declaration].label, "default");
+        let (parameters, result, witnesses) =
+            crate::vm::admission::pending_shape(&machine).unwrap();
         assert!(parameters.is_empty());
-        assert_eq!(witnesses.len(),1);
-        let ir::Type::Meaning {index,arguments}=result else {panic!("Token result")};
-        assert_eq!(tables.meanings[*index].label,"Token");
-        assert!(matches!(arguments.as_slice(),[ir::Type::Meaning {index,..}] if tables.meanings[*index].label=="Integer"));
-        let prelude=crate::value::Prelude::new(&tables);
-        let reply=Value::Record(Rc::new(Record {meaning:*index,constructor:0,fields:alloc::vec![prelude.bool(true)]}));
-        let weak=if let Value::Record(record)=&reply {Rc::downgrade(record)} else {unreachable!()};
+        assert_eq!(witnesses.len(), 1);
+        let ir::Type::Meaning { index, arguments } = result else {
+            panic!("Token result")
+        };
+        assert_eq!(tables.meanings[*index].label, "Token");
+        assert!(
+            matches!(arguments.as_slice(),[ir::Type::Meaning {index,..}] if tables.meanings[*index].label=="Integer")
+        );
+        let prelude = crate::value::Prelude::new(&tables);
+        let reply = Value::Record(Rc::new(Record {
+            meaning: *index,
+            constructor: 0,
+            fields: alloc::vec![prelude.bool(true)],
+        }));
+        let weak = if let Value::Record(record) = &reply {
+            Rc::downgrade(record)
+        } else {
+            unreachable!()
+        };
         drop(tables);
-        let outcome=machine.reply(&code.program,Reply::Value(Ok(reply)));
-        let Outcome::Done(Ok(Value::Record(holder)))=outcome else {panic!("one callback then finished Holder")};
-        assert!(matches!(holder.fields.as_slice(),[Value::Seq(parts)] if parts.is_empty()));
-        assert!(weak.upgrade().is_none(),"completed element was evaluated, then retired");
+        let outcome = machine.reply(&code.program, Reply::Value(Ok(reply)));
+        let Outcome::Done(Ok(Value::Record(holder))) = outcome else {
+            panic!("one callback then finished Holder")
+        };
+        assert!(
+            matches!(holder.fields.as_slice(),[Value::Seq(parts)] if parts.is_empty())
+        );
+        assert!(
+            weak.upgrade().is_none(),
+            "completed element was evaluated, then retired"
+        );
     }
 }
 
 #[cfg(test)]
 mod environment_provenance_tests {
     use super::*;
-    use crate::{admission::{Limits,ProducerLimits,RunLimits,RunError},value::{Value,resource::Values},vm::{Machine,Frame}};
+    use crate::{
+        admission::{Limits, ProducerLimits, RunError, RunLimits},
+        value::{resource::Values, Value},
+        vm::{Frame, Machine},
+    };
 
-    fn frames(machine:&Machine)->Vec<Option<(usize,usize,usize,usize,usize,usize)>> {
-        machine.frames().iter().map(|frame|match frame {
-            Frame::Body(frame)=>Some((frame.body,frame.block,frame.statement,frame.locals.len(),frame.captures.len(),frame.meanings.len())),
-            Frame::Native(_)=>None,
-        }).collect()
+    fn frames(
+        machine: &Machine,
+    ) -> Vec<Option<(usize, usize, usize, usize, usize, usize)>> {
+        machine
+            .frames()
+            .iter()
+            .map(|frame| match frame {
+                Frame::Body(frame) => Some((
+                    frame.body,
+                    frame.block,
+                    frame.statement,
+                    frame.locals.len(),
+                    frame.captures.len(),
+                    frame.meanings.len(),
+                )),
+                Frame::Native(_) => None,
+            })
+            .collect()
     }
 
     #[test]
-    fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended() {
-        let mut declarations=crate::decl::Declarations::new();
+    fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended(
+    ) {
+        let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub inspect: () -> Integer").unwrap();
-        let mut checked=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
+        let mut checked = CheckedSession::new(
+            declarations,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let source="bounce = _ => inspect ()\ncapture = x => { _ => with marker x { bounce () } }\nwalk = x => with marker x { (capture (x, \"inner\")) () }\nwith marker \"outer\" { walk 7 }\nwith marker \"second\" { walk \"s\" }";
-        let Outcome::Done(Ok(report))=checked.line(source) else {panic!("genuine With source")};
-        assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());
-        let code=&report.executable().unwrap().0;
-        let context=CompileContext::new(Rc::clone(&checked.owner),Rc::new(RunMeter::new(ProducerLimits::default())),Limits::default());
-        let execution=Rc::new(RunMeter::new(RunLimits::default()));
-        let mut machine=Machine::new(None);
-        let mut outcome=crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
-            crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,context.meter())?;
-            context.install(machine,program,checked.source.admission_declarations(),checked.source.admission_files())?;
-            crate::vm::admission::install_meter(machine,Rc::clone(&execution));
-            Ok::<_,crate::admission::PrepareError>(())
-        }).unwrap();
-        for (position,scalar) in ["Integer","String"].into_iter().enumerate() {
-            let Outcome::Request(Request::Call {arguments,environment,..})=outcome else {panic!("actual suspended inspect request")};
-            assert_eq!(arguments,[Value::Unit]);
-            assert_eq!(environment.len(),3);
-            assert!(environment.iter().all(|(key,_)|*key==environment[0].0),"nested scopes shadow one original key");
-            let program=machine.program().unwrap();
-            let before_frames=frames(&machine);
-            let before_fuel=machine.charged();
-            let before_execution=execution.charges();
-            let meter=Rc::new(RunMeter::new(RunLimits::default()));
-            let mut visited=0;
+        let Outcome::Done(Ok(report)) = checked.line(source) else {
+            panic!("genuine With source")
+        };
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        let code = &report.executable().unwrap().0;
+        let context = CompileContext::new(
+            Rc::clone(&checked.owner),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+            Limits::default(),
+        );
+        let execution = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut machine = Machine::new(None);
+        let mut outcome = crate::vm::admission::evaluate_prepared(
+            &mut machine,
+            &code.program,
+            |machine, program, mapping| {
+                crate::vm::admission::install_shapes(
+                    machine,
+                    program,
+                    mapping,
+                    &code.shapes,
+                    context.meter(),
+                )?;
+                context.install(
+                    machine,
+                    program,
+                    checked.source.admission_declarations(),
+                    checked.source.admission_files(),
+                )?;
+                crate::vm::admission::install_meter(
+                    machine,
+                    Rc::clone(&execution),
+                );
+                Ok::<_, crate::admission::PrepareError>(())
+            },
+        )
+        .unwrap();
+        for (position, scalar) in ["Integer", "String"].into_iter().enumerate()
+        {
+            let Outcome::Request(Request::Call {
+                arguments,
+                environment,
+                ..
+            }) = outcome
+            else {
+                panic!("actual suspended inspect request")
+            };
+            assert_eq!(arguments, [Value::Unit]);
+            assert_eq!(environment.len(), 3);
+            assert!(
+                environment.iter().all(|(key, _)| *key == environment[0].0),
+                "nested scopes shadow one original key"
+            );
+            let program = machine.program().unwrap();
+            let before_frames = frames(&machine);
+            let before_fuel = machine.charged();
+            let before_execution = execution.charges();
+            let meter = Rc::new(RunMeter::new(RunLimits::default()));
+            let mut visited = 0;
             crate::vm::admission::visit_environment(&machine,program,Rc::clone(&meter),|key,value,ty| {
                 assert_eq!(key,environment[visited].0);
                 assert_eq!(value,&environment[visited].1);
@@ -3994,105 +4395,223 @@ mod environment_provenance_tests {
                 visited+=1;
                 Ok(())
             }).unwrap();
-            assert_eq!(visited,3);
-            let charges=meter.charges();
-            let exact=RunLimits {nodes:charges.nodes,edges:charges.edges,members:charges.members,work:charges.work};
-            crate::vm::admission::visit_environment(&machine,program,Rc::new(RunMeter::new(exact)),|_,_,_|Ok(())).unwrap();
-            for (limits,bound) in [
-                (RunLimits {nodes:0,..exact},RunBound::Nodes),
-                (RunLimits {nodes:exact.nodes-1,..exact},RunBound::Nodes),
-                (RunLimits {edges:0,..exact},RunBound::Edges),
-                (RunLimits {edges:exact.edges-1,..exact},RunBound::Edges),
-                (RunLimits {work:0,..exact},RunBound::Work),
-                (RunLimits {work:exact.work-1,..exact},RunBound::Work),
+            assert_eq!(visited, 3);
+            let charges = meter.charges();
+            let exact = RunLimits {
+                nodes: charges.nodes,
+                edges: charges.edges,
+                members: charges.members,
+                work: charges.work,
+            };
+            crate::vm::admission::visit_environment(
+                &machine,
+                program,
+                Rc::new(RunMeter::new(exact)),
+                |_, _, _| Ok(()),
+            )
+            .unwrap();
+            for (limits, bound) in [
+                (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
+                (
+                    RunLimits {
+                        nodes: exact.nodes - 1,
+                        ..exact
+                    },
+                    RunBound::Nodes,
+                ),
+                (RunLimits { edges: 0, ..exact }, RunBound::Edges),
+                (
+                    RunLimits {
+                        edges: exact.edges - 1,
+                        ..exact
+                    },
+                    RunBound::Edges,
+                ),
+                (RunLimits { work: 0, ..exact }, RunBound::Work),
+                (
+                    RunLimits {
+                        work: exact.work - 1,
+                        ..exact
+                    },
+                    RunBound::Work,
+                ),
             ] {
-                assert!(matches!(crate::vm::admission::visit_environment(&machine,program,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
-                assert_eq!(frames(&machine),before_frames);
-                assert_eq!(machine.charged(),before_fuel);
-                assert_eq!(execution.charges(),before_execution);
+                assert!(
+                    matches!(crate::vm::admission::visit_environment(&machine,program,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                );
+                assert_eq!(frames(&machine), before_frames);
+                assert_eq!(machine.charged(), before_fuel);
+                assert_eq!(execution.charges(), before_execution);
                 assert!(crate::vm::admission::pending_shape(&machine).is_some());
             }
             drop(Values(arguments));
-            for (_,value) in environment {Values::drain(value);}
-            outcome=machine.reply(&code.program,Reply::Value(Ok(Value::Int(if position==0 {7} else {42}))));
+            for (_, value) in environment {
+                Values::drain(value);
+            }
+            outcome = machine.reply(
+                &code.program,
+                Reply::Value(Ok(Value::Int(if position == 0 {
+                    7
+                } else {
+                    42
+                }))),
+            );
         }
-        assert!(matches!(outcome,Outcome::Done(Ok(Value::Int(42)))));
+        assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(42)))));
         assert!(machine.frames().is_empty());
-        crate::vm::admission::visit_environment(&machine,machine.program().unwrap(),Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|panic!("Pop retired every entry")).unwrap();
+        crate::vm::admission::visit_environment(
+            &machine,
+            machine.program().unwrap(),
+            Rc::new(RunMeter::new(RunLimits::default())),
+            |_, _, _| panic!("Pop retired every entry"),
+        )
+        .unwrap();
     }
 }
 
 #[cfg(test)]
 mod erased_witness_tests {
     use super::*;
-    use crate::{admission::{Limits,ProducerLimits,RunLimits},value::{Value,resource::Values},vm::Machine};
+    use crate::{
+        admission::{Limits, ProducerLimits, RunLimits},
+        value::{resource::Values, Value},
+        vm::Machine,
+    };
 
     #[test]
-    fn stored_closure_identity_initializer_and_original_fuel_survive_checked_witnesses() {
-        let mut declarations=crate::decl::Declarations::new();
+    fn stored_closure_identity_initializer_and_original_fuel_survive_checked_witnesses(
+    ) {
+        let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub tick: () -> Integer").unwrap();
-        let mut checked=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
+        let mut checked = CheckedSession::new(
+            declarations,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let Outcome::Done(Ok(report))=checked.line("cached = { ignored = tick ()\n x => x }\n(cached, cached, cached 7, cached \"s\")") else {panic!("source")};
-        assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());
-        let code=&report.executable().unwrap().0;
-        let run=|guarded:bool,budget:Option<u64>| {
-            let mut machine=Machine::new(budget);
-            let mut outcome=if guarded {
-                let context=CompileContext::new(Rc::clone(&checked.owner),Rc::new(RunMeter::new(ProducerLimits::default())),Limits::default());
-                crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
-                    crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,context.meter())?;
-                    context.install(machine,program,checked.source.admission_declarations(),checked.source.admission_files())?;
-                    crate::vm::admission::install_meter(machine,Rc::new(RunMeter::new(RunLimits::default())));
-                    Ok::<_,crate::admission::PrepareError>(())
-                }).unwrap()
-            } else {machine.run(&code.program)};
-            let mut ticks=0;
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        let code = &report.executable().unwrap().0;
+        let run = |guarded: bool, budget: Option<u64>| {
+            let mut machine = Machine::new(budget);
+            let mut outcome = if guarded {
+                let context = CompileContext::new(
+                    Rc::clone(&checked.owner),
+                    Rc::new(RunMeter::new(ProducerLimits::default())),
+                    Limits::default(),
+                );
+                crate::vm::admission::evaluate_prepared(
+                    &mut machine,
+                    &code.program,
+                    |machine, program, mapping| {
+                        crate::vm::admission::install_shapes(
+                            machine,
+                            program,
+                            mapping,
+                            &code.shapes,
+                            context.meter(),
+                        )?;
+                        context.install(
+                            machine,
+                            program,
+                            checked.source.admission_declarations(),
+                            checked.source.admission_files(),
+                        )?;
+                        crate::vm::admission::install_meter(
+                            machine,
+                            Rc::new(RunMeter::new(RunLimits::default())),
+                        );
+                        Ok::<_, crate::admission::PrepareError>(())
+                    },
+                )
+                .unwrap()
+            } else {
+                machine.run(&code.program)
+            };
+            let mut ticks = 0;
             loop {
                 match outcome {
-                    Outcome::Request(Request::Call {arguments,environment,..})=>{
-                        assert_eq!(arguments,[Value::Unit]);
+                    Outcome::Request(Request::Call {
+                        arguments,
+                        environment,
+                        ..
+                    }) => {
+                        assert_eq!(arguments, [Value::Unit]);
                         assert!(environment.is_empty());
-                        ticks+=1;
+                        ticks += 1;
                         drop(Values(arguments));
-                        outcome=machine.reply(&code.program,Reply::Value(Ok(Value::Int(0))));
+                        outcome = machine.reply(
+                            &code.program,
+                            Reply::Value(Ok(Value::Int(0))),
+                        );
                     }
-                    Outcome::Done(result)=>return (result,machine.charged(),ticks),
-                    _=>panic!("only genuine tick"),
+                    Outcome::Done(result) => {
+                        return (result, machine.charged(), ticks)
+                    }
+                    _ => panic!("only genuine tick"),
                 }
             }
         };
-        let (ordinary,fuel,ticks)=run(false,None);
-        assert_eq!(ticks,1,"stored initializer runs once");
-        let validate=|value:Value| {
-            let Value::Tuple(parts)=&value else {panic!("known result")};
-            let (Value::Function(first),Value::Function(second))=(&parts[0],&parts[1]) else {panic!("shared closure")};
-            assert!(Rc::ptr_eq(first,second),"metadata must not recreate the stored function");
-            assert_eq!(parts[2],Value::Int(7));
-            assert_eq!(parts[3],Value::text("s"));
+        let (ordinary, fuel, ticks) = run(false, None);
+        assert_eq!(ticks, 1, "stored initializer runs once");
+        let validate = |value: Value| {
+            let Value::Tuple(parts) = &value else {
+                panic!("known result")
+            };
+            let (Value::Function(first), Value::Function(second)) =
+                (&parts[0], &parts[1])
+            else {
+                panic!("shared closure")
+            };
+            assert!(
+                Rc::ptr_eq(first, second),
+                "metadata must not recreate the stored function"
+            );
+            assert_eq!(parts[2], Value::Int(7));
+            assert_eq!(parts[3], Value::text("s"));
             Values::drain(value);
         };
         validate(ordinary.unwrap());
-        for guarded in [false,true] {
-            for budget in [None,Some(fuel)] {
-                let (result,charged,ticks)=run(guarded,budget);
+        for guarded in [false, true] {
+            for budget in [None, Some(fuel)] {
+                let (result, charged, ticks) = run(guarded, budget);
                 validate(result.unwrap());
-                assert_eq!(charged,fuel);
-                assert_eq!(ticks,1);
+                assert_eq!(charged, fuel);
+                assert_eq!(ticks, 1);
             }
-            for budget in [0,fuel-1] {
-                let (result,charged,ticks)=run(guarded,Some(budget));
-                assert!(matches!(result,Err(crate::vm::Fault {reason:crate::value::Reason::Budget,..})));
-                assert_eq!(charged,budget);
-                let (ordinary,ordinary_charged,ordinary_ticks)=run(false,Some(budget));
-                assert!(matches!(ordinary,Err(crate::vm::Fault {reason:crate::value::Reason::Budget,..})));
-                assert_eq!(charged,ordinary_charged);
-                assert_eq!(ticks,ordinary_ticks);
+            for budget in [0, fuel - 1] {
+                let (result, charged, ticks) = run(guarded, Some(budget));
+                assert!(matches!(
+                    result,
+                    Err(crate::vm::Fault {
+                        reason: crate::value::Reason::Budget,
+                        ..
+                    })
+                ));
+                assert_eq!(charged, budget);
+                let (ordinary, ordinary_charged, ordinary_ticks) =
+                    run(false, Some(budget));
+                assert!(matches!(
+                    ordinary,
+                    Err(crate::vm::Fault {
+                        reason: crate::value::Reason::Budget,
+                        ..
+                    })
+                ));
+                assert_eq!(charged, ordinary_charged);
+                assert_eq!(ticks, ordinary_ticks);
             }
         }
     }
 
     #[test]
-    fn actual_captured_partial_returned_and_native_callback_with_types_survive_erasure() {
+    fn actual_captured_partial_returned_and_native_callback_with_types_survive_erasure(
+    ) {
         for (case,source,expected,roots) in [
             (0,"make = x => { y z => with marker (x, y, z) { inspect () } }\nf = make 7\np = f \"s\"\n(p True, (make 8) \"t\" False)","(42, 42)",2),
             (1,"use_value = x => with marker x { inspect () }\n(map use_value [7,8], map use_value [\"s\",\"t\"])","([42, 42], [42, 42])",4),
@@ -4119,126 +4638,293 @@ mod erased_witness_tests {
     #[test]
     fn local_phantom_annotation_quantifies_its_own_fresh_read() {
         let source="type W<T> { unit: () }\nimpl W<a> { probe: () -> Integer = _ => { token: W<a> = W ()\nwith marker token { inspect () } }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer> = W ()\ny: W<String> = W ()\n(x.call, y.call)";
-        let mut declarations=crate::decl::Declarations::new();
+        let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub inspect: () -> Integer").unwrap();
-        let module=crate::parse::parse(crate::lex::lex(source)).unwrap();
-        let resolved=crate::resolve::resolve(&module,&declarations,&[]).unwrap();
-        let (typed,errors)=crate::infer::infer_partial(&module,&resolved,&declarations,&[]);
-        assert!(errors.is_empty(),"{errors:?}");
+        let module = crate::parse::parse(crate::lex::lex(source)).unwrap();
+        let resolved =
+            crate::resolve::resolve(&module, &declarations, &[]).unwrap();
+        let (typed, errors) =
+            crate::infer::infer_partial(&module, &resolved, &declarations, &[]);
+        assert!(errors.is_empty(), "{errors:?}");
         let (_,scheme)=typed.bindings().find(|(id,_)|matches!(&module.expressions[id.0].kind,crate::ast::ExprKind::Bind {pattern,..} if matches!(&module.patterns[pattern.0].kind,crate::ast::PatternKind::Name(name) if name.segments.as_slice()==["token"])) ).expect("original token binding");
-        assert_eq!(scheme.variables.len(),1,"the local annotation quantifies its a");
-        let crate::types::Type::Named {arguments,..}=&scheme.ty else {panic!("W scheme")};
-        assert_eq!(arguments.as_slice(),[crate::types::Type::Var(scheme.variables[0])]);
+        assert_eq!(
+            scheme.variables.len(),
+            1,
+            "the local annotation quantifies its a"
+        );
+        let crate::types::Type::Named { arguments, .. } = &scheme.ty else {
+            panic!("W scheme")
+        };
+        assert_eq!(
+            arguments.as_slice(),
+            [crate::types::Type::Var(scheme.variables[0])]
+        );
         let read=module.expressions.iter().enumerate().find_map(|(index,expression)|matches!(&expression.kind,crate::ast::ExprKind::Name(name) if name.segments.as_slice()==["token"]).then_some(crate::ast::ExprId(index))).unwrap();
-        let crate::types::Type::Named {arguments,..}=typed.expr(read).unwrap() else {panic!("W read")};
-        let [crate::types::Type::Var(actual)]=arguments.as_slice() else {panic!("fresh quantified argument")};
-        assert_ne!(*actual,scheme.variables[0],"read instantiates the local scheme, not the impl owner");
-        let span=module.expressions[read.0].span;
-        assert_eq!(typed.meaning_arguments[&(span.start,span.end)].as_slice(),arguments.as_slice());
+        let crate::types::Type::Named { arguments, .. } =
+            typed.expr(read).unwrap()
+        else {
+            panic!("W read")
+        };
+        let [crate::types::Type::Var(actual)] = arguments.as_slice() else {
+            panic!("fresh quantified argument")
+        };
+        assert_ne!(
+            *actual, scheme.variables[0],
+            "read instantiates the local scheme, not the impl owner"
+        );
+        let span = module.expressions[read.0].span;
+        assert_eq!(
+            typed.meaning_arguments[&(span.start, span.end)].as_slice(),
+            arguments.as_slice()
+        );
     }
 
     const WRITTEN_ROW:&str="type Token<T>: Eq { unit: () }\nimpl Token<a>: Eq { eq = other self => with marker (Token<a> ()) { ignored = inspect ()\nTrue } }\nsame = a b => a == b\nx: Token<Integer> = Token ()\ny: Token<Integer> = Token ()\ns: Token<String> = Token ()\nt: Token<String> = Token ()\n(same x y, same s t)";
 
     #[test]
     fn written_generic_row_keeps_original_binders_at_real_callbacks() {
-        callback_source(11,WRITTEN_ROW,"(True, True)",2);
+        callback_source(11, WRITTEN_ROW, "(True, True)", 2);
     }
 
-    fn row_record(code:&Code,label:&str)->ir::Instantiation {
-        let tables=code.catalog.tables.borrow();
+    fn row_record(code: &Code, label: &str) -> ir::Instantiation {
+        let tables = code.catalog.tables.borrow();
         let record=tables.instantiations.iter().find(|record|record.row.is_some_and(|(member,row)|matches!(&tables.dispatch[member].rows[row].receiver,ir::Type::Meaning {index,..} if tables.meanings[*index].label==label))).expect("original generic row evidence").clone();
-        let (member,row)=record.row.unwrap();
-        let ir::InstantiationTarget::Definition(index)=record.target else {panic!("written row definition")};
-        assert!(matches!(tables.nodes[record.node].kind,ir::Kind::Definition {index:actual,..} if actual==index));
-        assert!(matches!(tables.dispatch[member].rows[row].target,ir::Implementation::Definition {index:actual,..} if actual==index));
-        assert_eq!(record.bindings.parameters,tables.definitions[index].parameters);
-        assert_eq!(record.bindings.parameters.len(),1);
-        let ir::Type::Meaning {arguments,..}=&tables.dispatch[member].rows[row].receiver else {unreachable!()};
-        assert_eq!(record.bindings.arguments.0.as_slice(),arguments.as_slice(),"actual row receiver binder, not a label-based reconstruction");
+        let (member, row) = record.row.unwrap();
+        let ir::InstantiationTarget::Definition(index) = record.target else {
+            panic!("written row definition")
+        };
+        assert!(
+            matches!(tables.nodes[record.node].kind,ir::Kind::Definition {index:actual,..} if actual==index)
+        );
+        assert!(
+            matches!(tables.dispatch[member].rows[row].target,ir::Implementation::Definition {index:actual,..} if actual==index)
+        );
+        assert_eq!(
+            record.bindings.parameters,
+            tables.definitions[index].parameters
+        );
+        assert_eq!(record.bindings.parameters.len(), 1);
+        let ir::Type::Meaning { arguments, .. } =
+            &tables.dispatch[member].rows[row].receiver
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            record.bindings.arguments.0.as_slice(),
+            arguments.as_slice(),
+            "actual row receiver binder, not a label-based reconstruction"
+        );
         record
     }
 
     #[test]
-    fn row_evidence_withdraw_reuse_and_limit_rollback_keep_original_snapshots() {
-        let mut declarations=crate::decl::Declarations::new();
+    fn row_evidence_withdraw_reuse_and_limit_rollback_keep_original_snapshots()
+    {
+        let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub inspect: () -> Integer").unwrap();
-        let mut session=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
-        let done=|outcome:Outcome<Result<CheckedReport,crate::admission::PrepareError>>| {let Outcome::Done(Ok(report))=outcome else {panic!("accepted source")};assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());report};
-        let base=done(session.line("identity = x => x\nidentity 7"));
-        let base_code=base.executable().unwrap().clone();
-        assert!(!base_code.0.catalog.tables.borrow().instantiations.is_empty());
-        let old=done(session.line(WRITTEN_ROW));
-        let old_code=old.executable().unwrap().clone();
-        let old_record=row_record(&old_code.0,"Token");
-        let old_ticket=old.accepted().unwrap().clone();
+        let mut session = CheckedSession::new(
+            declarations,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let done = |outcome: Outcome<
+            Result<CheckedReport, crate::admission::PrepareError>,
+        >| {
+            let Outcome::Done(Ok(report)) = outcome else {
+                panic!("accepted source")
+            };
+            assert!(
+                report.diagnostics().is_empty(),
+                "{:?}",
+                report.diagnostics()
+            );
+            report
+        };
+        let base = done(session.line("identity = x => x\nidentity 7"));
+        let base_code = base.executable().unwrap().clone();
+        assert!(!base_code
+            .0
+            .catalog
+            .tables
+            .borrow()
+            .instantiations
+            .is_empty());
+        let old = done(session.line(WRITTEN_ROW));
+        let old_code = old.executable().unwrap().clone();
+        let old_record = row_record(&old_code.0, "Token");
+        let old_ticket = old.accepted().unwrap().clone();
         session.withdraw(&old_ticket).unwrap().unwrap();
-        assert!(session.source.admission_tables().unwrap().instantiations.iter().all(|record|record.row!=old_record.row));
-        let replacement=WRITTEN_ROW.replace("Token","Other");
-        let new=done(session.line(&replacement));
-        let new_code=new.executable().unwrap().clone();
-        let new_record=row_record(&new_code.0,"Other");
-        assert_eq!(old_record.node,new_record.node,"original numeric node slot reused");
-        assert_eq!(old_record.row,new_record.row,"original numeric row slot reused");
-        let (member,row)=old_record.row.unwrap();
-        assert_ne!(old_code.0.catalog.generations.row(member,row),new_code.0.catalog.generations.row(member,row));
-        assert_ne!(old_code.0.catalog.generations.get(Space::Node,old_record.node),new_code.0.catalog.generations.get(Space::Node,new_record.node));
-        assert!(!Rc::ptr_eq(&old_record.bindings,&new_record.bindings));
-        row_record(&old_code.0,"Token");
-        let before=session.source.admission_tables().unwrap().instantiations.clone();
-        let before_generation=session.owner.published.borrow().next_generation;
-        let ticket=new.accepted().unwrap().clone();
-        let baseline=new_code.preparation_charges().work;
-        let cap=baseline.saturating_mul(2).min(ProducerLimits::default().work);
-        session.limits.work=cap;
-        let length=usize::try_from((cap-baseline)/5).unwrap()+64;
-        let mut refused=String::from("ignored = identity 7\ntext = \"");
-        refused.extend(core::iter::repeat_n('a',length));
+        assert!(session
+            .source
+            .admission_tables()
+            .unwrap()
+            .instantiations
+            .iter()
+            .all(|record| record.row != old_record.row));
+        let replacement = WRITTEN_ROW.replace("Token", "Other");
+        let new = done(session.line(&replacement));
+        let new_code = new.executable().unwrap().clone();
+        let new_record = row_record(&new_code.0, "Other");
+        assert_eq!(
+            old_record.node, new_record.node,
+            "original numeric node slot reused"
+        );
+        assert_eq!(
+            old_record.row, new_record.row,
+            "original numeric row slot reused"
+        );
+        let (member, row) = old_record.row.unwrap();
+        assert_ne!(
+            old_code.0.catalog.generations.row(member, row),
+            new_code.0.catalog.generations.row(member, row)
+        );
+        assert_ne!(
+            old_code
+                .0
+                .catalog
+                .generations
+                .get(Space::Node, old_record.node),
+            new_code
+                .0
+                .catalog
+                .generations
+                .get(Space::Node, new_record.node)
+        );
+        assert!(!Rc::ptr_eq(&old_record.bindings, &new_record.bindings));
+        row_record(&old_code.0, "Token");
+        let before = session
+            .source
+            .admission_tables()
+            .unwrap()
+            .instantiations
+            .clone();
+        let before_generation =
+            session.owner.published.borrow().next_generation;
+        let ticket = new.accepted().unwrap().clone();
+        let baseline = new_code.preparation_charges().work;
+        let cap = baseline
+            .saturating_mul(2)
+            .min(ProducerLimits::default().work);
+        session.limits.work = cap;
+        let length = usize::try_from((cap - baseline) / 5).unwrap() + 64;
+        let mut refused = String::from("ignored = identity 7\ntext = \"");
+        refused.extend(core::iter::repeat_n('a', length));
         refused.push('"');
-        assert!(matches!(session.line(&refused),Outcome::Done(Err(crate::admission::PrepareError::LimitExceeded {bound:RunBound::Work}))));
-        assert!(Rc::ptr_eq(session.owner.published.borrow().latest.as_ref().unwrap(),&new_code.0.catalog));
-        assert_eq!(session.owner.published.borrow().next_generation,before_generation);
-        let tables=session.source.admission_tables().unwrap();
-        assert_eq!(tables.instantiations.len(),before.len());
-        for (actual,original) in tables.instantiations.iter().zip(&before) {
-            assert_eq!((actual.node,actual.target,actual.row),(original.node,original.target,original.row));
-            assert!(Rc::ptr_eq(&actual.bindings,&original.bindings));
+        assert!(matches!(
+            session.line(&refused),
+            Outcome::Done(Err(crate::admission::PrepareError::LimitExceeded {
+                bound: RunBound::Work
+            }))
+        ));
+        assert!(Rc::ptr_eq(
+            session.owner.published.borrow().latest.as_ref().unwrap(),
+            &new_code.0.catalog
+        ));
+        assert_eq!(
+            session.owner.published.borrow().next_generation,
+            before_generation
+        );
+        let tables = session.source.admission_tables().unwrap();
+        assert_eq!(tables.instantiations.len(), before.len());
+        for (actual, original) in tables.instantiations.iter().zip(&before) {
+            assert_eq!(
+                (actual.node, actual.target, actual.row),
+                (original.node, original.target, original.row)
+            );
+            assert!(Rc::ptr_eq(&actual.bindings, &original.bindings));
         }
         drop(tables);
-        session.limits=ProducerLimits::default();
+        session.limits = ProducerLimits::default();
         session.withdraw(&ticket).unwrap().unwrap();
-        row_record(&old_code.0,"Token");
-        row_record(&new_code.0,"Other");
-        assert!(!base_code.0.catalog.tables.borrow().instantiations.is_empty());
+        row_record(&old_code.0, "Token");
+        row_record(&new_code.0, "Other");
+        assert!(!base_code
+            .0
+            .catalog
+            .tables
+            .borrow()
+            .instantiations
+            .is_empty());
     }
 
-    fn callback_source(case:usize,source:&str,expected:&str,roots:usize) {
-        let mut declarations=crate::decl::Declarations::new();
+    fn callback_source(
+        case: usize,
+        source: &str,
+        expected: &str,
+        roots: usize,
+    ) {
+        let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub inspect: () -> Integer").unwrap();
-        let mut checked=CheckedSession::new(declarations,check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
-        let Outcome::Done(Ok(report))=checked.line(source) else {panic!("source")};
-        assert!(report.diagnostics().is_empty(),"{source}: {:?}",report.diagnostics());
-        let code=&report.executable().unwrap().0;
-        if case==11 {row_record(code,"Token");}
-        let mut original_fuel=None;
-        for guarded in [false,true] {
-            let mut machine=Machine::new(None);
-            let mut outcome=if guarded {
-                let context=CompileContext::new(Rc::clone(&checked.owner),Rc::new(RunMeter::new(ProducerLimits::default())),Limits::default());
-                crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|machine,program,mapping| {
-                    crate::vm::admission::install_shapes(machine,program,mapping,&code.shapes,context.meter())?;
-                    context.install(machine,program,checked.source.admission_declarations(),checked.source.admission_files())?;
-                    crate::vm::admission::install_meter(machine,Rc::new(RunMeter::new(RunLimits::default())));
-                    Ok::<_,crate::admission::PrepareError>(())
-                }).unwrap()
-            } else {machine.run(&code.program)};
-            let mut calls=0;
+        let mut checked = CheckedSession::new(
+            declarations,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(report)) = checked.line(source) else {
+            panic!("source")
+        };
+        assert!(
+            report.diagnostics().is_empty(),
+            "{source}: {:?}",
+            report.diagnostics()
+        );
+        let code = &report.executable().unwrap().0;
+        if case == 11 {
+            row_record(code, "Token");
+        }
+        let mut original_fuel = None;
+        for guarded in [false, true] {
+            let mut machine = Machine::new(None);
+            let mut outcome = if guarded {
+                let context = CompileContext::new(
+                    Rc::clone(&checked.owner),
+                    Rc::new(RunMeter::new(ProducerLimits::default())),
+                    Limits::default(),
+                );
+                crate::vm::admission::evaluate_prepared(
+                    &mut machine,
+                    &code.program,
+                    |machine, program, mapping| {
+                        crate::vm::admission::install_shapes(
+                            machine,
+                            program,
+                            mapping,
+                            &code.shapes,
+                            context.meter(),
+                        )?;
+                        context.install(
+                            machine,
+                            program,
+                            checked.source.admission_declarations(),
+                            checked.source.admission_files(),
+                        )?;
+                        crate::vm::admission::install_meter(
+                            machine,
+                            Rc::new(RunMeter::new(RunLimits::default())),
+                        );
+                        Ok::<_, crate::admission::PrepareError>(())
+                    },
+                )
+                .unwrap()
+            } else {
+                machine.run(&code.program)
+            };
+            let mut calls = 0;
             loop {
                 match outcome {
-                    Outcome::Request(Request::Call {arguments,environment,..})=>{
-                        assert_eq!(arguments,[Value::Unit]);
-                        assert_eq!(environment.len(),1);
+                    Outcome::Request(Request::Call {
+                        arguments,
+                        environment,
+                        ..
+                    }) => {
+                        assert_eq!(arguments, [Value::Unit]);
+                        assert_eq!(environment.len(), 1);
                         if guarded {
-                            let mut visited=0;
+                            let mut visited = 0;
                             crate::vm::admission::visit_environment(&machine,machine.program().unwrap(),Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
                                 assert_eq!(value,&environment[0].1);
                                 let program=machine.program().unwrap();
@@ -4264,93 +4950,287 @@ mod erased_witness_tests {
                                 visited+=1;
                                 Ok(())
                             }).unwrap();
-                            assert_eq!(visited,1);
+                            assert_eq!(visited, 1);
                         }
-                        calls+=1;
+                        calls += 1;
                         drop(Values(arguments));
-                        for (_,value) in environment {Values::drain(value);}
-                        outcome=machine.reply(&code.program,Reply::Value(Ok(Value::Int(42))));
+                        for (_, value) in environment {
+                            Values::drain(value);
+                        }
+                        outcome = machine.reply(
+                            &code.program,
+                            Reply::Value(Ok(Value::Int(42))),
+                        );
                     }
-                    Outcome::Done(Ok(value))=>{
-                        assert_eq!(crate::value::structural::show(&value,&machine.program().unwrap().tables.borrow()),expected);
+                    Outcome::Done(Ok(value)) => {
+                        assert_eq!(
+                            crate::value::structural::show(
+                                &value,
+                                &machine.program().unwrap().tables.borrow()
+                            ),
+                            expected
+                        );
                         Values::drain(value);
                         break;
                     }
-                    Outcome::Done(Err(fault))=>panic!("{source}: {fault:?}"),
-                    _=>panic!("only inspect calls"),
+                    Outcome::Done(Err(fault)) => panic!("{source}: {fault:?}"),
+                    _ => panic!("only inspect calls"),
                 }
             }
-            assert_eq!(calls,roots);
-            if let Some(fuel)=original_fuel {assert_eq!(machine.charged(),fuel,"original callback fuel");}
-            original_fuel=Some(machine.charged());
+            assert_eq!(calls, roots);
+            if let Some(fuel) = original_fuel {
+                assert_eq!(machine.charged(), fuel, "original callback fuel");
+            }
+            original_fuel = Some(machine.charged());
         }
     }
 }
 
-
 #[cfg(test)]
 mod nominal_role_tests {
     use super::*;
-    use crate::{admission::{Limits,ProducerLimits},embed::Outcome};
+    use crate::{
+        admission::{Limits, ProducerLimits},
+        embed::Outcome,
+    };
 
-    fn session()->CheckedSession {CheckedSession::new(crate::decl::Declarations::new(),check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap()}
-    fn report(outcome:Outcome<Result<CheckedReport,super::super::PrepareError>>)->CheckedReport {
-        let Outcome::Done(Ok(report))=outcome else {panic!("genuine checked source")};assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());report
+    fn session() -> CheckedSession {
+        CheckedSession::new(
+            crate::decl::Declarations::new(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap()
+    }
+    fn report(
+        outcome: Outcome<Result<CheckedReport, super::super::PrepareError>>,
+    ) -> CheckedReport {
+        let Outcome::Done(Ok(report)) = outcome else {
+            panic!("genuine checked source")
+        };
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        report
     }
     #[test]
     fn nominal_roles_survive_bounded_copy_and_physical_program_use() {
-        let mut session=session();let checked=report(session.line("type Ring<T,n> { value: T }\nx: Ring<Integer,3> = Ring 7\nx"));
-        let code=&checked.executable().unwrap().0;let tables=code.catalog.tables.borrow();
-        assert!(tables.meanings.iter().all(|meaning|meaning.parameters.len()==meaning.parameter_kinds.len()));
-        let original=tables.meanings.iter().find(|meaning|meaning.label=="Ring").unwrap();assert_eq!(original.parameter_kinds,[true,false]);
-        let meter=Rc::new(RunMeter::new(ProducerLimits::default()));let copied=Copier {meter:Rc::clone(&meter)}.meaning(original).unwrap();assert_eq!(&copied,original);
-        let used=meter.charges();let exact=ProducerLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-        assert_eq!(Copier {meter:Rc::new(RunMeter::new(exact))}.meaning(original).unwrap(),copied);
-        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
-            let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-            assert_eq!(Copier {meter:Rc::new(RunMeter::new(limits))}.meaning(original),Err(bound));
+        let mut session = session();
+        let checked = report(session.line(
+            "type Ring<T,n> { value: T }\nx: Ring<Integer,3> = Ring 7\nx",
+        ));
+        let code = &checked.executable().unwrap().0;
+        let tables = code.catalog.tables.borrow();
+        assert!(tables
+            .meanings
+            .iter()
+            .all(|meaning| meaning.parameters.len()
+                == meaning.parameter_kinds.len()));
+        let original = tables
+            .meanings
+            .iter()
+            .find(|meaning| meaning.label == "Ring")
+            .unwrap();
+        assert_eq!(original.parameter_kinds, [true, false]);
+        let meter = Rc::new(RunMeter::new(ProducerLimits::default()));
+        let copied = Copier {
+            meter: Rc::clone(&meter),
         }
-        drop(tables);let mut machine=crate::vm::Machine::new(None);
-        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&code.program,|_,program,_| {
-            assert!(program.tables.borrow().meanings.iter().any(|meaning|meaning.label=="Ring"&&meaning.parameter_kinds==[true,false]));Ok::<_,super::super::PrepareError>(())
-        }).unwrap();assert!(matches!(outcome,Outcome::Done(Ok(crate::value::Value::Record(_)))));
+        .meaning(original)
+        .unwrap();
+        assert_eq!(&copied, original);
+        let used = meter.charges();
+        let exact = ProducerLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        assert_eq!(
+            Copier {
+                meter: Rc::new(RunMeter::new(exact))
+            }
+            .meaning(original)
+            .unwrap(),
+            copied
+        );
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+            let mut limits = exact;
+            match bound {
+                RunBound::Nodes => limits.nodes -= 1,
+                RunBound::Edges => limits.edges -= 1,
+                RunBound::Work => limits.work -= 1,
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                Copier {
+                    meter: Rc::new(RunMeter::new(limits))
+                }
+                .meaning(original),
+                Err(bound)
+            );
+        }
+        drop(tables);
+        let mut machine = crate::vm::Machine::new(None);
+        let outcome = crate::vm::admission::evaluate_prepared(
+            &mut machine,
+            &code.program,
+            |_, program, _| {
+                assert!(program
+                    .tables
+                    .borrow()
+                    .meanings
+                    .iter()
+                    .any(|meaning| meaning.label == "Ring"
+                        && meaning.parameter_kinds == [true, false]));
+                Ok::<_, super::super::PrepareError>(())
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            Outcome::Done(Ok(crate::value::Value::Record(_)))
+        ));
     }
     #[test]
     fn role_precharge_failure_preserves_original_acceptance_and_index() {
-        let mut session=session();let base=report(session.line("seed = 7\nseed"));let ticket=base.accepted().unwrap().clone();let code=base.executable().unwrap();
-        let before_source=String::from(session.source.source());let before_lines=session.source.lines().count();
-        let before=Copier {meter:Rc::new(RunMeter::new(ProducerLimits::default()))}.tables(&session.source.admission_tables().unwrap()).unwrap();
-        let before_revision=session.owner.published.borrow().next_revision;let before_generation=session.owner.published.borrow().next_generation;
-        let context=CompileContext::new(Rc::clone(&session.owner),Rc::new(RunMeter::new(ProducerLimits {edges:0,..ProducerLimits::default()})),Limits::default());
+        let mut session = session();
+        let base = report(session.line("seed = 7\nseed"));
+        let ticket = base.accepted().unwrap().clone();
+        let code = base.executable().unwrap();
+        let before_source = String::from(session.source.source());
+        let before_lines = session.source.lines().count();
+        let before = Copier {
+            meter: Rc::new(RunMeter::new(ProducerLimits::default())),
+        }
+        .tables(&session.source.admission_tables().unwrap())
+        .unwrap();
+        let before_revision = session.owner.published.borrow().next_revision;
+        let before_generation =
+            session.owner.published.borrow().next_generation;
+        let context = CompileContext::new(
+            Rc::clone(&session.owner),
+            Rc::new(RunMeter::new(ProducerLimits {
+                edges: 0,
+                ..ProducerLimits::default()
+            })),
+            Limits::default(),
+        );
         let source="type Phantom<T,n> { value: T }\nx: Phantom<Integer,3> = Phantom 7\nx";
-        let mut generous=CheckedSession::new(crate::decl::Declarations::new(),check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();let _positive=report(generous.line(source));
-        let Outcome::Done(raw)=session.source.admission_line(source,&context) else {panic!("no file request")};
-        assert!(context.is_failed());assert!(raw.accepted.is_none());assert!(raw.unit.is_none());
-        assert_eq!(context.meter().exhausted(),Some(RunBound::Edges));
-        assert_eq!(session.source.source(),before_source);assert_eq!(session.source.lines().count(),before_lines);
-        assert_eq!(&*session.source.admission_tables().unwrap(),&before);
-        assert!(Rc::ptr_eq(session.owner.published.borrow().latest.as_ref().unwrap(),&code.0.catalog));
-        assert_eq!(session.owner.published.borrow().next_revision,before_revision);assert_eq!(session.owner.published.borrow().next_generation,before_generation);
-        assert!(session.withdraw(&ticket).unwrap().is_some(),"original Last and accepted ticket survive exact precharge refusal");
+        let mut generous = CheckedSession::new(
+            crate::decl::Declarations::new(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let _positive = report(generous.line(source));
+        let Outcome::Done(raw) =
+            session.source.admission_line(source, &context)
+        else {
+            panic!("no file request")
+        };
+        assert!(context.is_failed());
+        assert!(raw.accepted.is_none());
+        assert!(raw.unit.is_none());
+        assert_eq!(context.meter().exhausted(), Some(RunBound::Edges));
+        assert_eq!(session.source.source(), before_source);
+        assert_eq!(session.source.lines().count(), before_lines);
+        assert_eq!(&*session.source.admission_tables().unwrap(), &before);
+        assert!(Rc::ptr_eq(
+            session.owner.published.borrow().latest.as_ref().unwrap(),
+            &code.0.catalog
+        ));
+        assert_eq!(
+            session.owner.published.borrow().next_revision,
+            before_revision
+        );
+        assert_eq!(
+            session.owner.published.borrow().next_generation,
+            before_generation
+        );
+        assert!(
+            session.withdraw(&ticket).unwrap().is_some(),
+            "original Last and accepted ticket survive exact precharge refusal"
+        );
     }
     #[test]
     fn nominal_roles_follow_shared_table_meanings_across_body_join() {
-        let mut source=crate::session::Session::new(crate::decl::Declarations::new());let mut machine=crate::vm::Machine::new(None);
-        let Outcome::Done(first)=source.line("type Earlier<n> { value: Integer }\nx: Earlier<2> = Earlier 7\nx") else {panic!("original first source")};assert!(first.diagnostics.is_empty(),"{:?}",first.diagnostics);
-        let first=crate::compile::admission::compile(first.unit.as_ref().unwrap(),Rc::new(RunMeter::new(ProducerLimits::default()))).unwrap();
-        assert!(matches!(machine.run(&first.program),Outcome::Done(Ok(crate::value::Value::Record(_)))));
-        let (earlier,roles)={let tables=machine.program().unwrap().tables.borrow();let index=tables.meanings.iter().position(|meaning|meaning.label=="Earlier").unwrap();(index,tables.meanings[index].parameter_kinds.clone())};assert_eq!(roles,[false]);
-        let Outcome::Done(second)=source.line("type Ring<T,n> { value: T }\ny: Ring<Integer,3> = Ring 8\ny") else {panic!("original second source")};assert!(second.diagnostics.is_empty(),"{:?}",second.diagnostics);
-        let second=crate::compile::admission::compile(second.unit.as_ref().unwrap(),Rc::new(RunMeter::new(ProducerLimits::default()))).unwrap();
-        let original_tables=Rc::clone(&first.program.tables);
-        assert!(Rc::ptr_eq(&original_tables,&second.program.tables),"genuine source lines share the original table owner");
-        let mut remapped=false;
-        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&second.program,|_,program,mapping| {
-            assert!(Rc::ptr_eq(&original_tables,&program.tables));
-            remapped=mapping.iter().enumerate().any(|(original,physical)|physical.is_some_and(|physical|physical!=original));
-            let tables=program.tables.borrow();assert_eq!(tables.meanings[earlier].parameter_kinds,roles);
-            assert!(tables.meanings.iter().any(|meaning|meaning.label=="Ring"&&meaning.parameter_kinds==[true,false]));Ok::<_,super::super::PrepareError>(())
-        }).unwrap();assert!(remapped,"nonempty machine joins real compiler bodies into physical indices");assert!(matches!(outcome,Outcome::Done(Ok(crate::value::Value::Record(_)))));
+        let mut source =
+            crate::session::Session::new(crate::decl::Declarations::new());
+        let mut machine = crate::vm::Machine::new(None);
+        let Outcome::Done(first) = source.line(
+            "type Earlier<n> { value: Integer }\nx: Earlier<2> = Earlier 7\nx",
+        ) else {
+            panic!("original first source")
+        };
+        assert!(first.diagnostics.is_empty(), "{:?}", first.diagnostics);
+        let first = crate::compile::admission::compile(
+            first.unit.as_ref().unwrap(),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+        )
+        .unwrap();
+        assert!(matches!(
+            machine.run(&first.program),
+            Outcome::Done(Ok(crate::value::Value::Record(_)))
+        ));
+        let (earlier, roles) = {
+            let tables = machine.program().unwrap().tables.borrow();
+            let index = tables
+                .meanings
+                .iter()
+                .position(|meaning| meaning.label == "Earlier")
+                .unwrap();
+            (index, tables.meanings[index].parameter_kinds.clone())
+        };
+        assert_eq!(roles, [false]);
+        let Outcome::Done(second) = source.line(
+            "type Ring<T,n> { value: T }\ny: Ring<Integer,3> = Ring 8\ny",
+        ) else {
+            panic!("original second source")
+        };
+        assert!(second.diagnostics.is_empty(), "{:?}", second.diagnostics);
+        let second = crate::compile::admission::compile(
+            second.unit.as_ref().unwrap(),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+        )
+        .unwrap();
+        let original_tables = Rc::clone(&first.program.tables);
+        assert!(
+            Rc::ptr_eq(&original_tables, &second.program.tables),
+            "genuine source lines share the original table owner"
+        );
+        let mut remapped = false;
+        let outcome = crate::vm::admission::evaluate_prepared(
+            &mut machine,
+            &second.program,
+            |_, program, mapping| {
+                assert!(Rc::ptr_eq(&original_tables, &program.tables));
+                remapped =
+                    mapping.iter().enumerate().any(|(original, physical)| {
+                        physical.is_some_and(|physical| physical != original)
+                    });
+                let tables = program.tables.borrow();
+                assert_eq!(tables.meanings[earlier].parameter_kinds, roles);
+                assert!(tables
+                    .meanings
+                    .iter()
+                    .any(|meaning| meaning.label == "Ring"
+                        && meaning.parameter_kinds == [true, false]));
+                Ok::<_, super::super::PrepareError>(())
+            },
+        )
+        .unwrap();
+        assert!(
+            remapped,
+            "nonempty machine joins real compiler bodies into physical indices"
+        );
+        assert!(matches!(
+            outcome,
+            Outcome::Done(Ok(crate::value::Value::Record(_)))
+        ));
     }
-
 }

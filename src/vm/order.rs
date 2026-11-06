@@ -61,8 +61,13 @@ pub(super) struct Sort {
 impl Drop for Sort {
     fn drop(&mut self) {
         crate::value::resource::Values::shared(&mut self.items);
-        crate::value::resource::Values::drain(core::mem::replace(&mut self.by, Value::Unit));
-        drop(crate::value::resource::Values(core::mem::take(&mut self.keys)));
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.by,
+            Value::Unit,
+        ));
+        drop(crate::value::resource::Values(core::mem::take(
+            &mut self.keys,
+        )));
     }
 }
 
@@ -94,14 +99,18 @@ impl Sort {
         returned: Option<Value>,
     ) -> Step {
         let count = self.items.len();
-        if let Err(reason)=ctx.work.allocation(0,0,1) {
-            if let Some(value)=returned {crate::value::resource::Values::drain(value);}
+        if let Err(reason) = ctx.work.allocation(0, 0, 1) {
+            if let Some(value) = returned {
+                crate::value::resource::Values::drain(value);
+            }
             return Step::Fault(reason);
         }
         if self.keys.len() < count {
-            if self.keys.len()+usize::from(returned.is_some()) < count {
-                if let Err(reason)=ctx.work.allocation(1,1,2) {
-                    if let Some(value)=returned {crate::value::resource::Values::drain(value);}
+            if self.keys.len() + usize::from(returned.is_some()) < count {
+                if let Err(reason) = ctx.work.allocation(1, 1, 2) {
+                    if let Some(value) = returned {
+                        crate::value::resource::Values::drain(value);
+                    }
                     return Step::Fault(reason);
                 }
             }
@@ -110,7 +119,11 @@ impl Sort {
             }
             if self.keys.len() < count {
                 let item = self.items[self.keys.len()].clone();
-                return ctx.call_function(self.by.clone(),alloc::vec![item],Callback::Sort);
+                return ctx.call_function(
+                    self.by.clone(),
+                    alloc::vec![item],
+                    Callback::Sort,
+                );
             }
             self.open(0);
         } else if let Some(answer) = returned {
@@ -118,7 +131,9 @@ impl Sort {
         }
         let member = ctx.natives.members.cmp;
         while self.width < count {
-            if let Err(reason)=ctx.work.proof(1) {return Step::Fault(reason);}
+            if let Err(reason) = ctx.work.proof(1) {
+                return Step::Fault(reason);
+            }
             if self.k == self.end {
                 self.open(self.end);
                 continue;
@@ -126,10 +141,19 @@ impl Sort {
             if self.i < self.mid && self.j < self.end {
                 let right = &self.keys[self.order[self.j]];
                 let left = &self.keys[self.order[self.i]];
-                if plain(member, right, left) && (!ctx.work.is_bounded() || (super::step::leaf(right) && super::step::leaf(left))) {
+                if plain(member, right, left)
+                    && (!ctx.work.is_bounded()
+                        || (super::step::leaf(right)
+                            && super::step::leaf(left)))
+                {
                     let ordering = if ctx.work.is_bounded() {
-                        match super::immediate::order_leaf(right,left,ctx) { Ok(ordering)=>ordering, Err(reason)=>return Step::Fault(reason) }
-                    } else { structural::cmp(right,left) };
+                        match super::immediate::order_leaf(right, left, ctx) {
+                            Ok(ordering) => ordering,
+                            Err(reason) => return Step::Fault(reason),
+                        }
+                    } else {
+                        structural::cmp(right, left)
+                    };
                     self.decide(ordering);
                     continue;
                 }
@@ -137,7 +161,9 @@ impl Sort {
                     Ok(ty) => ty,
                     Err(reason) => return Step::Fault(reason),
                 };
-                if let Err(reason)=ctx.work.allocation(2,1,2) {return Step::Fault(reason);}
+                if let Err(reason) = ctx.work.allocation(2, 1, 2) {
+                    return Step::Fault(reason);
+                }
                 return walk(
                     Walk::cmp(right.clone(), left.clone()).with_type(projected),
                 );
@@ -151,7 +177,9 @@ impl Sort {
             *from += 1;
             self.k += 1;
         }
-        if let Err(reason)=ctx.work.allocation(1,count,count) {return Step::Fault(reason);}
+        if let Err(reason) = ctx.work.allocation(1, count, count) {
+            return Step::Fault(reason);
+        }
         let sorted = self
             .order
             .iter()
@@ -211,8 +239,12 @@ pub(super) struct Count {
 impl Drop for Count {
     fn drop(&mut self) {
         crate::value::resource::Values::shared(&mut self.items);
-        for (value, _) in self.distinct.drain(..) { crate::value::resource::Values::drain(value); }
-        if let Some(value) = self.current.take() { crate::value::resource::Values::drain(value); }
+        for (value, _) in self.distinct.drain(..) {
+            crate::value::resource::Values::drain(value);
+        }
+        if let Some(value) = self.current.take() {
+            crate::value::resource::Values::drain(value);
+        }
     }
 }
 
@@ -237,13 +269,22 @@ impl Count {
         }
         let member = ctx.natives.members.eq;
         loop {
-            if let Err(reason)=ctx.work.proof(1) {return Step::Fault(reason);}
+            if let Err(reason) = ctx.work.proof(1) {
+                return Step::Fault(reason);
+            }
             let Some(item) = self.current.clone() else {
                 if self.index == self.items.len() {
                     if ctx.work.is_bounded() {
-                        let count=self.distinct.len();
-                        let allocation=ctx.work.sum(count,1).and_then(|nodes|ctx.work.product(count,3).and_then(|edges|ctx.work.allocation(nodes,edges,count)));
-                        if let Err(reason)=allocation {return Step::Fault(reason);}
+                        let count = self.distinct.len();
+                        let allocation =
+                            ctx.work.sum(count, 1).and_then(|nodes| {
+                                ctx.work.product(count, 3).and_then(|edges| {
+                                    ctx.work.allocation(nodes, edges, count)
+                                })
+                            });
+                        if let Err(reason) = allocation {
+                            return Step::Fault(reason);
+                        }
                     }
                     let counts = core::mem::take(&mut self.distinct)
                         .into_iter()
@@ -251,23 +292,35 @@ impl Count {
                         .collect();
                     return Step::Done(Value::seq(counts));
                 }
-                if let Err(reason)=ctx.work.allocation(0,1,1) {return Step::Fault(reason);}
+                if let Err(reason) = ctx.work.allocation(0, 1, 1) {
+                    return Step::Fault(reason);
+                }
                 self.current = Some(self.items[self.index].clone());
                 self.index += 1;
                 self.probe = 0;
                 continue;
             };
             if self.probe == self.distinct.len() {
-                if let Err(reason)=ctx.work.allocation(1,1,2) {return Step::Fault(reason);}
+                if let Err(reason) = ctx.work.allocation(1, 1, 2) {
+                    return Step::Fault(reason);
+                }
                 self.distinct.push((item, 1));
                 self.current = None;
                 continue;
             }
             let known = &self.distinct[self.probe].0;
-            if plain(member, &item, known) && (!ctx.work.is_bounded() || (super::step::leaf(&item) && super::step::leaf(known))) {
+            if plain(member, &item, known)
+                && (!ctx.work.is_bounded()
+                    || (super::step::leaf(&item) && super::step::leaf(known)))
+            {
                 let equal = if ctx.work.is_bounded() {
-                    match super::immediate::equal_leaf(&item,known,ctx) { Ok(equal)=>equal, Err(reason)=>return Step::Fault(reason) }
-                } else { structural::eq(&item,known) };
+                    match super::immediate::equal_leaf(&item, known, ctx) {
+                        Ok(equal) => equal,
+                        Err(reason) => return Step::Fault(reason),
+                    }
+                } else {
+                    structural::eq(&item, known)
+                };
                 self.answer(equal);
                 continue;
             }
@@ -275,7 +328,9 @@ impl Count {
                 Ok(ty) => ty,
                 Err(reason) => return Step::Fault(reason),
             };
-            if let Err(reason)=ctx.work.allocation(2,1,2) {return Step::Fault(reason);}
+            if let Err(reason) = ctx.work.allocation(2, 1, 2) {
+                return Step::Fault(reason);
+            }
             return walk(Walk::eq(item, known.clone()).with_type(projected));
         }
     }
@@ -352,49 +407,64 @@ mod native_owner_tests {
 
     #[test]
     fn sort_cross_field_aliases_and_weak_final_owners_drop_iteratively() {
-        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
-            for alias_first in [false, true] {
-                let mut value = Value::Int(7);
-                for _ in 0..20_000 { value = Value::Tuple(Rc::new(alloc::vec![value])); }
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(|| {
+                for alias_first in [false, true] {
+                    let mut value = Value::Int(7);
+                    for _ in 0..20_000 {
+                        value = Value::Tuple(Rc::new(alloc::vec![value]));
+                    }
+                    let items = Rc::new(alloc::vec![value]);
+                    let weak = Rc::downgrade(&items);
+                    let alias = Value::Seq(Rc::clone(&items));
+                    let by = Value::Function(Rc::new(crate::value::Closure {
+                        body: 0,
+                        captures: alloc::vec![Value::Seq(Rc::clone(&items))],
+                        filled: Vec::new(),
+                        meanings: Vec::new(),
+                        guards: Vec::new(),
+                    }));
+                    let over = Value::Seq(items);
+                    // Mechanical ownership stress: this state is never admitted or executed.
+                    let step = Sort::start(by, false, &over);
+                    drop(Values(alloc::vec![over]));
+                    if alias_first {
+                        drop(Values(alloc::vec![alias]));
+                        assert!(weak.upgrade().is_some());
+                        drop(step);
+                    } else {
+                        drop(step);
+                        let Value::Seq(items) = &alias else {
+                            panic!("alias")
+                        };
+                        let mut value = &items[0];
+                        for _ in 0..20_000 {
+                            let Value::Tuple(parts) = value else {
+                                panic!("retained tuple")
+                            };
+                            value = &parts[0];
+                        }
+                        assert!(matches!(value, Value::Int(7)));
+                        drop(Values(alloc::vec![alias]));
+                    }
+                    assert!(weak.upgrade().is_none());
+                }
+                // No other strong reference: Weak must not prevent final-owner cleanup.
+                let mut value = Value::Int(42);
+                for _ in 0..20_000 {
+                    value = Value::Seq(Rc::new(alloc::vec![value]));
+                }
                 let items = Rc::new(alloc::vec![value]);
                 let weak = Rc::downgrade(&items);
-                let alias = Value::Seq(Rc::clone(&items));
-                let by = Value::Function(Rc::new(crate::value::Closure {
-                    body: 0,
-                    captures: alloc::vec![Value::Seq(Rc::clone(&items))],
-                    filled: Vec::new(), meanings: Vec::new(), guards: Vec::new(),
-                }));
                 let over = Value::Seq(items);
-                // Mechanical ownership stress: this state is never admitted or executed.
-                let step = Sort::start(by, false, &over);
+                let step = Sort::start(Value::Unit, false, &over);
                 drop(Values(alloc::vec![over]));
-                if alias_first {
-                    drop(Values(alloc::vec![alias]));
-                    assert!(weak.upgrade().is_some());
-                    drop(step);
-                } else {
-                    drop(step);
-                    let Value::Seq(items) = &alias else { panic!("alias") };
-                    let mut value = &items[0];
-                    for _ in 0..20_000 {
-                        let Value::Tuple(parts) = value else { panic!("retained tuple") };
-                        value = &parts[0];
-                    }
-                    assert!(matches!(value, Value::Int(7)));
-                    drop(Values(alloc::vec![alias]));
-                }
+                drop(step);
                 assert!(weak.upgrade().is_none());
-            }
-            // No other strong reference: Weak must not prevent final-owner cleanup.
-            let mut value = Value::Int(42);
-            for _ in 0..20_000 { value = Value::Seq(Rc::new(alloc::vec![value])); }
-            let items = Rc::new(alloc::vec![value]);
-            let weak = Rc::downgrade(&items);
-            let over = Value::Seq(items);
-            let step = Sort::start(Value::Unit, false, &over);
-            drop(Values(alloc::vec![over]));
-            drop(step);
-            assert!(weak.upgrade().is_none());
-        }).unwrap().join().unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

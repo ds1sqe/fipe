@@ -58,7 +58,9 @@ impl Drop for Build {
         drop(crate::value::resource::Forest(core::mem::take(
             &mut self.parts,
         )));
-        drop(crate::value::resource::Values(core::mem::take(&mut self.built)));
+        drop(crate::value::resource::Values(core::mem::take(
+            &mut self.built,
+        )));
     }
 }
 
@@ -77,17 +79,29 @@ pub(super) enum Shape {
 impl Drop for Walk {
     fn drop(&mut self) {
         match self {
-            Self::Eq {work} => for (a,b,ty) in work.drain(..) {
-                drop(crate::value::resource::Values(alloc::vec![b,a]));
-                drop(ty);
-            },
-            Self::Cmp {work} => for item in work.drain(..) {
-                if let Order::Pair(a,b,ty) = item { drop(crate::value::resource::Values(alloc::vec![b,a])); drop(ty); }
-            },
-            Self::Show {work,..} => for piece in work.drain(..) {
-                if let Piece::Value(value,_,ty) = piece { crate::value::resource::Values::drain(value); drop(ty); }
-            },
-            Self::Default {..} => (),
+            Self::Eq { work } => {
+                for (a, b, ty) in work.drain(..) {
+                    drop(crate::value::resource::Values(alloc::vec![b, a]));
+                    drop(ty);
+                }
+            }
+            Self::Cmp { work } => {
+                for item in work.drain(..) {
+                    if let Order::Pair(a, b, ty) = item {
+                        drop(crate::value::resource::Values(alloc::vec![b, a]));
+                        drop(ty);
+                    }
+                }
+            }
+            Self::Show { work, .. } => {
+                for piece in work.drain(..) {
+                    if let Piece::Value(value, _, ty) = piece {
+                        crate::value::resource::Values::drain(value);
+                        drop(ty);
+                    }
+                }
+            }
+            Self::Default { .. } => (),
         }
     }
 }
@@ -222,7 +236,9 @@ fn children<'a>(
                 core::slice::from_ref(b.value()),
             ))
         }
-        _ if super::step::leaf(a) && super::step::leaf(b) => super::immediate::equal_leaf(a,b,ctx)?.then_some((&[], &[])),
+        _ if super::step::leaf(a) && super::step::leaf(b) => {
+            super::immediate::equal_leaf(a, b, ctx)?.then_some((&[], &[]))
+        }
         _ => structural::eq(a, b).then_some((&[], &[])),
     })
 }
@@ -238,10 +254,12 @@ fn eq_step(
         }
     }
     while !work.is_empty() {
-        if let Err(reason) = ctx.work.allocation(1, 2, 2) { return Step::Fault(reason); }
+        if let Err(reason) = ctx.work.allocation(1, 2, 2) {
+            return Step::Fault(reason);
+        }
         let (a, b, ty) = work.pop().expect("queued equality pair");
         let mut pair = crate::value::resource::Values(alloc::vec![a, b]);
-        let (a,b) = (&pair.0[0], &pair.0[1]);
+        let (a, b) = (&pair.0[0], &pair.0[1]);
         let ty = ty.as_ref().map(|owned| &owned.0[0]);
         if let Err(reason) = ctx.work.independent().proof(1) {
             return Step::Fault(reason);
@@ -255,9 +273,17 @@ fn eq_step(
             Ok(row) => row.is_some(),
             Err(reason) => return Step::Fault(reason),
         } {
-            if let Err(reason) = ctx.work.allocation(1,1,1) { return Step::Fault(reason); }
+            if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+                return Step::Fault(reason);
+            }
             let other = pair.take(1);
-            return member_call(ctx,ctx.natives.members.eq,&pair.0[0],alloc::vec![other],ty);
+            return member_call(
+                ctx,
+                ctx.natives.members.eq,
+                &pair.0[0],
+                alloc::vec![other],
+                ty,
+            );
         }
         match super::dispatch::resource_pair(a, b, ctx.tables, ctx.work) {
             Ok(Some(false)) => return Step::Done(ctx.prelude.bool(false)),
@@ -336,7 +362,9 @@ fn cmp_step(
         }
     }
     while !work.is_empty() {
-        if let Err(reason) = ctx.work.allocation(1, 2, 2) { return Step::Fault(reason); }
+        if let Err(reason) = ctx.work.allocation(1, 2, 2) {
+            return Step::Fault(reason);
+        }
         let item = work.pop().expect("queued ordering item");
         let (a, b, ty) = match item {
             Order::Decided(ordering) => {
@@ -347,8 +375,8 @@ fn cmp_step(
             }
             Order::Pair(a, b, ty) => (a, b, ty),
         };
-        let mut pair = crate::value::resource::Values(alloc::vec![a,b]);
-        let (a,b) = (&pair.0[0], &pair.0[1]);
+        let mut pair = crate::value::resource::Values(alloc::vec![a, b]);
+        let (a, b) = (&pair.0[0], &pair.0[1]);
         let ty = ty.as_ref().map(|owned| &owned.0[0]);
         if let Err(reason) = ctx.work.independent().proof(1) {
             return Step::Fault(reason);
@@ -356,7 +384,19 @@ fn cmp_step(
         if matches!(a, Value::Packed(_)) {
             match written_row(ctx, ctx.natives.members.cmp, a, ty) {
                 Ok(Some(())) => {
-                    return { if let Err(reason) = ctx.work.allocation(1,1,1) { return Step::Fault(reason); } let other=pair.take(1); member_call(ctx,ctx.natives.members.cmp,&pair.0[0],alloc::vec![other],ty) }
+                    return {
+                        if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+                            return Step::Fault(reason);
+                        }
+                        let other = pair.take(1);
+                        member_call(
+                            ctx,
+                            ctx.natives.members.cmp,
+                            &pair.0[0],
+                            alloc::vec![other],
+                            ty,
+                        )
+                    }
                 }
                 Err(reason) => return Step::Fault(reason),
                 Ok(None) => {}
@@ -374,7 +414,19 @@ fn cmp_step(
         }
         if matches!((a, b), (Value::Resource(_), Value::Resource(_))) {
             return match written_row(ctx, ctx.natives.members.cmp, a, ty) {
-                Ok(Some(())) => { if let Err(reason) = ctx.work.allocation(1,1,1) { return Step::Fault(reason); } let other=pair.take(1); member_call(ctx,ctx.natives.members.cmp,&pair.0[0],alloc::vec![other],ty) },
+                Ok(Some(())) => {
+                    if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+                        return Step::Fault(reason);
+                    }
+                    let other = pair.take(1);
+                    member_call(
+                        ctx,
+                        ctx.natives.members.cmp,
+                        &pair.0[0],
+                        alloc::vec![other],
+                        ty,
+                    )
+                }
                 Ok(None) => Step::Fault(Reason::Message(
                     "resource has no intrinsic ordering".into(),
                 )),
@@ -387,11 +439,33 @@ fn cmp_step(
                     Ok(row) => row.is_some(),
                     Err(reason) => return Step::Fault(reason),
                 } {
-                    return { if let Err(reason) = ctx.work.allocation(1,1,1) { return Step::Fault(reason); } let other=pair.take(1); member_call(ctx,ctx.natives.members.cmp,&pair.0[0],alloc::vec![other],ty) };
+                    return {
+                        if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+                            return Step::Fault(reason);
+                        }
+                        let other = pair.take(1);
+                        member_call(
+                            ctx,
+                            ctx.natives.members.cmp,
+                            &pair.0[0],
+                            alloc::vec![other],
+                            ty,
+                        )
+                    };
                 }
                 match x.constructor.cmp(&y.constructor) {
                     Ordering::Equal => {
-                        if let Err(reason) = ordered_children(&x.fields, &y.fields, Ordering::Equal, a, ty, work, ctx) { return Step::Fault(reason); }
+                        if let Err(reason) = ordered_children(
+                            &x.fields,
+                            &y.fields,
+                            Ordering::Equal,
+                            a,
+                            ty,
+                            work,
+                            ctx,
+                        ) {
+                            return Step::Fault(reason);
+                        }
                     }
                     decided => {
                         return Step::Done(ctx.prelude.ordering(decided))
@@ -400,17 +474,38 @@ fn cmp_step(
             }
             (Value::Seq(x), Value::Seq(y))
             | (Value::Tuple(x), Value::Tuple(y)) => {
-                if let Err(reason) = ordered_children(x, y, x.len().cmp(&y.len()), a, ty, work, ctx) { return Step::Fault(reason); }
+                if let Err(reason) = ordered_children(
+                    x,
+                    y,
+                    x.len().cmp(&y.len()),
+                    a,
+                    ty,
+                    work,
+                    ctx,
+                ) {
+                    return Step::Fault(reason);
+                }
             }
             (Value::Packed(x), Value::Packed(y)) => {
                 let ordered = if ctx.work.is_bounded() {
                     match (x.source_type(), y.source_type()) {
-                        (ir::Type::Meaning {index:a,..},ir::Type::Meaning {index:b,..}) => Some(a.cmp(b)),
-                        (a,b) => match super::resource::equal_current(a,b,&ctx.work.independent()) {
-                            Ok(true)=>Some(Ordering::Equal), Ok(false)=>None, Err(reason)=>return Step::Fault(reason),
+                        (
+                            ir::Type::Meaning { index: a, .. },
+                            ir::Type::Meaning { index: b, .. },
+                        ) => Some(a.cmp(b)),
+                        (a, b) => match super::resource::equal_current(
+                            a,
+                            b,
+                            &ctx.work.independent(),
+                        ) {
+                            Ok(true) => Some(Ordering::Equal),
+                            Ok(false) => None,
+                            Err(reason) => return Step::Fault(reason),
                         },
                     }
-                } else {structural::packed_order(x,y)};
+                } else {
+                    structural::packed_order(x, y)
+                };
                 match ordered {
                 Some(Ordering::Equal) => {
                     let projected = match child(ctx, ty, a, 0) { Ok(ty) => ty, Err(reason) => return Step::Fault(reason) };
@@ -420,11 +515,16 @@ fn cmp_step(
                 Some(decided) => return Step::Done(ctx.prelude.ordering(decided)),
                 None => return Step::Fault(Reason::Message("different structural sources have no intrinsic ordering".into())),
                 }
-            },
+            }
             _ => {
                 let decided = if super::step::leaf(a) && super::step::leaf(b) {
-                    match super::immediate::order_leaf(a,b,ctx) { Ok(ordering)=>ordering, Err(reason)=>return Step::Fault(reason) }
-                } else { structural::cmp(a,b) };
+                    match super::immediate::order_leaf(a, b, ctx) {
+                        Ok(ordering) => ordering,
+                        Err(reason) => return Step::Fault(reason),
+                    }
+                } else {
+                    structural::cmp(a, b)
+                };
                 if decided != Ordering::Equal {
                     return Step::Done(ctx.prelude.ordering(decided));
                 }
@@ -512,7 +612,9 @@ fn show_step(
         return Step::Fault(reason);
     }
     while !work.is_empty() {
-        if let Err(reason) = ctx.work.allocation(1, 1, 1) { return Step::Fault(reason); }
+        if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+            return Step::Fault(reason);
+        }
         let piece = work.pop().expect("queued show piece");
         let (value, is_argument, ty) = match piece {
             Piece::Text(text) => {
@@ -523,7 +625,11 @@ fn show_step(
                 {
                     return Step::Fault(reason);
                 }
-                if let Err(reason) = ctx.work.allocation(0,text.len(),text.len()) { return Step::Fault(reason); }
+                if let Err(reason) =
+                    ctx.work.allocation(0, text.len(), text.len())
+                {
+                    return Step::Fault(reason);
+                }
                 out.push_str(&text);
                 continue;
             }
@@ -552,7 +658,9 @@ fn show_step(
                     if let Err(reason) = ctx.work.independent().proof(10) {
                         return Step::Fault(reason);
                     }
-                    if let Err(reason) = ctx.work.allocation(0,10,10) { return Step::Fault(reason); }
+                    if let Err(reason) = ctx.work.allocation(0, 10, 10) {
+                        return Step::Fault(reason);
+                    }
                     out.push_str("<resource>");
                     continue;
                 }
@@ -560,8 +668,7 @@ fn show_step(
         }
         match value {
             Value::Record(record) => {
-                if match written_row(ctx, ctx.natives.members.show, value, ty)
-                {
+                if match written_row(ctx, ctx.natives.members.show, value, ty) {
                     Ok(row) => row.is_some(),
                     Err(reason) => return Step::Fault(reason),
                 } {
@@ -657,7 +764,11 @@ fn show_step(
                 {
                     return Step::Fault(reason);
                 }
-                if let Err(reason) = ctx.work.allocation(0,shown.len(),shown.len()) { return Step::Fault(reason); }
+                if let Err(reason) =
+                    ctx.work.allocation(0, shown.len(), shown.len())
+                {
+                    return Step::Fault(reason);
+                }
                 out.push_str(&shown);
             }
         }
@@ -669,7 +780,9 @@ fn show_step(
     {
         return Step::Fault(reason);
     }
-    if let Err(reason) = ctx.work.allocation(1,0,0) { return Step::Fault(reason); }
+    if let Err(reason) = ctx.work.allocation(1, 0, 0) {
+        return Step::Fault(reason);
+    }
     Step::Done(Value::Text(alloc::rc::Rc::new(core::mem::take(out))))
 }
 
@@ -765,26 +878,68 @@ mod walk_owner_tests {
 
     #[test]
     fn popped_values_stay_owned_through_checked_projection_refusal() {
-        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
-            for kind in 0..3 {
-                let leaf=Rc::new(alloc::vec![Value::Int(7)]);
-                let weak=Rc::downgrade(&leaf);
-                let mut value=Value::Seq(leaf);
-                for _ in 0..20_000 {value=Value::Tuple(Rc::new(alloc::vec![value]));}
-                let tables=ir::Tables::default();
-                let program=crate::mir::Program {host_contracts:None,tables:Rc::new(core::cell::RefCell::new(ir::Tables::default())),bodies:Vec::new(),receiver_adapters:Vec::new(),receiver_contexts:Vec::new(),constants:Vec::new(),definitions:Vec::new(),tests:Vec::new(),inits:Vec::new(),globals:Vec::new(),main:0};
-                let meter=Rc::new(crate::admission::RunMeter::new(crate::admission::RunLimits {nodes:128,edges:128,work:128,..crate::admission::RunLimits::default()}));
-                let work=super::super::resource::Work::bounded(meter);
-                let prelude=crate::value::Prelude::new(&tables);
-                let natives=super::super::natives::Natives::default();
-                let ctx=Ctx {program:&program,tables:&tables,prelude:&prelude,natives:&natives,globals:&[],result:None,shape:None,checked:false,work:&work};
-                // Mechanical refusal cleanup only: these lack creator type metadata
-                // and are never admitted or passed to the execution machine.
-                let mut walk=match kind {0=>Walk::eq(value.clone(),value),1=>Walk::cmp(value.clone(),value),_=>Walk::show(value)};
-                assert!(matches!(walk.step(&ctx,None),Step::Fault(_)));
-                drop(walk);
-                assert!(weak.upgrade().is_none());
-            }
-        }).unwrap().join().unwrap();
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(|| {
+                for kind in 0..3 {
+                    let leaf = Rc::new(alloc::vec![Value::Int(7)]);
+                    let weak = Rc::downgrade(&leaf);
+                    let mut value = Value::Seq(leaf);
+                    for _ in 0..20_000 {
+                        value = Value::Tuple(Rc::new(alloc::vec![value]));
+                    }
+                    let tables = ir::Tables::default();
+                    let program = crate::mir::Program {
+                        host_contracts: None,
+                        tables: Rc::new(core::cell::RefCell::new(
+                            ir::Tables::default(),
+                        )),
+                        bodies: Vec::new(),
+                        receiver_adapters: Vec::new(),
+                        receiver_contexts: Vec::new(),
+                        constants: Vec::new(),
+                        definitions: Vec::new(),
+                        tests: Vec::new(),
+                        inits: Vec::new(),
+                        globals: Vec::new(),
+                        main: 0,
+                    };
+                    let meter = Rc::new(crate::admission::RunMeter::new(
+                        crate::admission::RunLimits {
+                            nodes: 128,
+                            edges: 128,
+                            work: 128,
+                            ..crate::admission::RunLimits::default()
+                        },
+                    ));
+                    let work = super::super::resource::Work::bounded(meter);
+                    let prelude = crate::value::Prelude::new(&tables);
+                    let natives = super::super::natives::Natives::default();
+                    let ctx = Ctx {
+                        program: &program,
+                        tables: &tables,
+                        prelude: &prelude,
+                        natives: &natives,
+                        globals: &[],
+                        result: None,
+                        shape: None,
+                        checked: false,
+                        work: &work,
+                    };
+                    // Mechanical refusal cleanup only: these lack creator type metadata
+                    // and are never admitted or passed to the execution machine.
+                    let mut walk = match kind {
+                        0 => Walk::eq(value.clone(), value),
+                        1 => Walk::cmp(value.clone(), value),
+                        _ => Walk::show(value),
+                    };
+                    assert!(matches!(walk.step(&ctx, None), Step::Fault(_)));
+                    drop(walk);
+                    assert!(weak.upgrade().is_none());
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

@@ -37,7 +37,7 @@ impl GuardJobs {
         work: &super::resource::Work,
         mut select: impl FnMut(&crate::value::Guard) -> Option<usize>,
     ) -> Result<Self, Reason> {
-        work.allocation(1,owner.guards.len(),0)?;
+        work.allocation(1, owner.guards.len(), 0)?;
         work.pay(u64::try_from(owner.guards.len()).unwrap_or(u64::MAX))?;
         let mut indices = Vec::new();
         for (index, guard) in owner.guards.iter().enumerate() {
@@ -139,10 +139,18 @@ impl Arguments {
         })
     }
 
-    fn step(&mut self, ctx:&Ctx<'_>, returned:&mut crate::value::resource::Values) -> Step {
+    fn step(
+        &mut self,
+        ctx: &Ctx<'_>,
+        returned: &mut crate::value::resource::Values,
+    ) -> Step {
         if returned.0.is_empty() && self.completed.is_some() {
-            if let Err(reason)=ctx.work.allocation(1,1,1) {return Step::Fault(reason);}
-            returned.0.push(self.completed.take().expect("completed fallback"));
+            if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+                return Step::Fault(reason);
+            }
+            returned
+                .0
+                .push(self.completed.take().expect("completed fallback"));
         }
         if let Some((spot, function)) = self.waiting.take() {
             if returned.0.is_empty() {
@@ -156,7 +164,10 @@ impl Arguments {
                         "missing guarded argument".into(),
                     ));
                 };
-                crate::value::resource::Values::drain(core::mem::replace(current,returned.take(0)));
+                crate::value::resource::Values::drain(core::mem::replace(
+                    current,
+                    returned.take(0),
+                ));
             } else if !matches!(returned.0[0], Value::Unit) {
                 return Step::Fault(Reason::Host(
                     "invalid predicate completion".into(),
@@ -276,48 +287,76 @@ pub(super) struct Sum {
 
 impl Drop for Map {
     fn drop(&mut self) {
-        crate::value::resource::Values::drain(core::mem::replace(&mut self.function, Value::Unit));
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.function,
+            Value::Unit,
+        ));
         crate::value::resource::Values::shared(&mut self.items);
-        drop(crate::value::resource::Values(core::mem::take(&mut self.out)));
+        drop(crate::value::resource::Values(core::mem::take(
+            &mut self.out,
+        )));
     }
 }
 impl Drop for Fold {
     fn drop(&mut self) {
-        crate::value::resource::Values::drain(core::mem::replace(&mut self.function, Value::Unit));
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.function,
+            Value::Unit,
+        ));
         crate::value::resource::Values::shared(&mut self.items);
-        crate::value::resource::Values::drain(core::mem::replace(&mut self.acc, Value::Unit));
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.acc,
+            Value::Unit,
+        ));
     }
 }
 impl Drop for Filter {
     fn drop(&mut self) {
-        crate::value::resource::Values::drain(core::mem::replace(&mut self.function, Value::Unit));
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.function,
+            Value::Unit,
+        ));
         crate::value::resource::Values::shared(&mut self.items);
-        if let Some(value) = self.current.take() { crate::value::resource::Values::drain(value); }
-        drop(crate::value::resource::Values(core::mem::take(&mut self.out)));
+        if let Some(value) = self.current.take() {
+            crate::value::resource::Values::drain(value);
+        }
+        drop(crate::value::resource::Values(core::mem::take(
+            &mut self.out,
+        )));
     }
 }
 impl Drop for Sum {
     fn drop(&mut self) {
         crate::value::resource::Values::shared(&mut self.items);
-        if let Some(value) = self.acc.take() { crate::value::resource::Values::drain(value); }
+        if let Some(value) = self.acc.take() {
+            crate::value::resource::Values::drain(value);
+        }
     }
 }
 impl Drop for Arguments {
     fn drop(&mut self) {
-        drop(crate::value::resource::Values(core::mem::take(&mut self.values)));
+        drop(crate::value::resource::Values(core::mem::take(
+            &mut self.values,
+        )));
         drop(self.guards.owner.take());
-        if let Some(value) = self.completed.take() { crate::value::resource::Values::drain(value); }
+        if let Some(value) = self.completed.take() {
+            crate::value::resource::Values::drain(value);
+        }
     }
 }
 impl Drop for Pending {
     fn drop(&mut self) {
         match self {
             Self::Apply { rest, .. } => {
-                if let Some(rest) = rest.take() { drop(crate::value::resource::Values(rest)); }
+                if let Some(rest) = rest.take() {
+                    drop(crate::value::resource::Values(rest));
+                }
             }
             Self::Then(call) => {
                 if let Some((function, payload)) = call.take() {
-                    drop(crate::value::resource::Values(alloc::vec![payload, function]));
+                    drop(crate::value::resource::Values(alloc::vec![
+                        payload, function
+                    ]));
                 }
             }
             Self::Once(call) => {
@@ -328,14 +367,20 @@ impl Drop for Pending {
                             crate::value::resource::Values::drain(function);
                             drop(crate::value::resource::Values(args));
                         }
-                        Invoke::Body {args, meanings, ..} => {
+                        Invoke::Body { args, meanings, .. } => {
                             drop(crate::value::resource::Values(args));
                             drop(crate::value::resource::Forest(meanings));
                         }
-                        Invoke::Declared {args, ..} => drop(crate::value::resource::Values(args)),
-                        Invoke::Value(value) => crate::value::resource::Values::drain(value),
+                        Invoke::Declared { args, .. } => {
+                            drop(crate::value::resource::Values(args))
+                        }
+                        Invoke::Value(value) => {
+                            crate::value::resource::Values::drain(value)
+                        }
                         Invoke::Native(mut pending) => {
-                            if let Self::Once(next) = &mut *pending { call = next.take(); }
+                            if let Self::Once(next) = &mut *pending {
+                                call = next.take();
+                            }
                             drop(pending);
                         }
                     }
@@ -406,7 +451,7 @@ impl Pending {
     ) -> Step {
         let mut returned = match returned {
             Some(value) => {
-                if let Err(reason) = ctx.work.allocation(1,1,1) {
+                if let Err(reason) = ctx.work.allocation(1, 1, 1) {
                     crate::value::resource::Values::drain(value);
                     return Step::Fault(reason);
                 }
@@ -414,7 +459,9 @@ impl Pending {
             }
             None => crate::value::resource::Values::default(),
         };
-        if let Err(reason) = ctx.work.allocation(1,0,1) { return Step::Fault(reason); }
+        if let Err(reason) = ctx.work.allocation(1, 0, 1) {
+            return Step::Fault(reason);
+        }
         match self {
             Self::Apply { rest, guards } => {
                 apply_step(rest, guards, ctx, returned.0.pop())
@@ -426,19 +473,25 @@ impl Pending {
             },
             Self::Then(call) => {
                 if call.is_some() {
-                    if let Err(reason)=ctx.work.allocation(1,1,1) {return Step::Fault(reason);}
+                    if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+                        return Step::Fault(reason);
+                    }
                 }
                 match (call.take(), returned.0.pop()) {
-                (Some((function, payload)), None) => {
-                    ctx.call_function(function,alloc::vec![payload],Callback::Then)
+                    (Some((function, payload)), None) => ctx.call_function(
+                        function,
+                        alloc::vec![payload],
+                        Callback::Then,
+                    ),
+                    (None, Some(value)) => Step::Done(value),
+                    _ => unreachable!("a then calls once"),
                 }
-                (None, Some(value)) => Step::Done(value),
-                _ => unreachable!("a then calls once"),
-                }
-            },
+            }
             Self::Map(map) => {
                 if map.index < map.items.len() {
-                    if let Err(reason)=ctx.work.allocation(1,1,2) {return Step::Fault(reason);}
+                    if let Err(reason) = ctx.work.allocation(1, 1, 2) {
+                        return Step::Fault(reason);
+                    }
                 }
                 if let Some(value) = returned.0.pop() {
                     map.out.push(value);
@@ -446,7 +499,11 @@ impl Pending {
                 if map.index < map.items.len() {
                     let item = map.items[map.index].clone();
                     map.index += 1;
-                    return ctx.call_function(map.function.clone(),alloc::vec![item],Callback::Map);
+                    return ctx.call_function(
+                        map.function.clone(),
+                        alloc::vec![item],
+                        Callback::Map,
+                    );
                 }
                 let out = core::mem::take(&mut map.out);
                 Step::Done(match map.wrap {
@@ -462,24 +519,37 @@ impl Pending {
             }
             Self::Fold(fold) => {
                 if !returned.0.is_empty() {
-                    if let Err(reason)=ctx.work.allocation(1,1,1) {return Step::Fault(reason);}
+                    if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+                        return Step::Fault(reason);
+                    }
                 }
                 if fold.index < fold.items.len() {
-                    if let Err(reason)=ctx.work.allocation(1,2,3) {return Step::Fault(reason);}
+                    if let Err(reason) = ctx.work.allocation(1, 2, 3) {
+                        return Step::Fault(reason);
+                    }
                 }
                 if let Some(value) = returned.0.pop() {
-                    crate::value::resource::Values::drain(core::mem::replace(&mut fold.acc,value));
+                    crate::value::resource::Values::drain(core::mem::replace(
+                        &mut fold.acc,
+                        value,
+                    ));
                 }
                 if fold.index < fold.items.len() {
                     let item = fold.items[fold.index].clone();
                     fold.index += 1;
-                    return ctx.call_function(fold.function.clone(),alloc::vec![fold.acc.clone(),item],Callback::Fold);
+                    return ctx.call_function(
+                        fold.function.clone(),
+                        alloc::vec![fold.acc.clone(), item],
+                        Callback::Fold,
+                    );
                 }
                 Step::Done(core::mem::replace(&mut fold.acc, Value::Unit))
             }
             Self::Filter(filter) => {
                 if filter.index < filter.items.len() {
-                    if let Err(reason)=ctx.work.allocation(1,1,3) {return Step::Fault(reason);}
+                    if let Err(reason) = ctx.work.allocation(1, 1, 3) {
+                        return Step::Fault(reason);
+                    }
                 }
                 if let Some(value) = returned.0.pop() {
                     let kept = filter.current.take().expect("the tested item");
@@ -491,14 +561,18 @@ impl Pending {
                     let item = filter.items[filter.index].clone();
                     filter.index += 1;
                     filter.current = Some(item.clone());
-                    return ctx.call_function(filter.function.clone(),alloc::vec![item],Callback::Filter);
+                    return ctx.call_function(
+                        filter.function.clone(),
+                        alloc::vec![item],
+                        Callback::Filter,
+                    );
                 }
                 Step::Done(Value::seq(core::mem::take(&mut filter.out)))
             }
             Self::Sum(sum) => sum.step(ctx, returned.0.pop()),
             Self::Walk(walk) => walk.step(ctx, returned.0.pop()),
             Self::Predicate(run) => run.step(ctx, returned.0.pop()),
-            Self::Arguments(arguments) => arguments.step(ctx,&mut returned),
+            Self::Arguments(arguments) => arguments.step(ctx, &mut returned),
             Self::Sort(sort) => sort.step(ctx, returned.0.pop()),
             Self::Count(count) => count.step(ctx, returned.0.pop()),
         }
@@ -550,12 +624,25 @@ fn apply_step(
     };
     match (rest.take(), returned) {
         (Some(rest), Some(function)) => {
-            let mut rest=crate::value::resource::Values(rest);
-            let shape=if ctx.has_checked_context() {
-                let Some(shape)=ctx.shape else {return Step::Fault(Reason::Host("missing overapplication shape".into()))};
-                match shape.remainder(0,ctx.tables,&ctx.work.independent()) {Ok(shape)=>Some(shape),Err(reason)=>return Step::Fault(reason)}
-            } else {None};
-            Step::Call(Invoke::Function(function,core::mem::take(&mut rest.0),shape))
+            let mut rest = crate::value::resource::Values(rest);
+            let shape = if ctx.has_checked_context() {
+                let Some(shape) = ctx.shape else {
+                    return Step::Fault(Reason::Host(
+                        "missing overapplication shape".into(),
+                    ));
+                };
+                match shape.remainder(0, ctx.tables, &ctx.work.independent()) {
+                    Ok(shape) => Some(shape),
+                    Err(reason) => return Step::Fault(reason),
+                }
+            } else {
+                None
+            };
+            Step::Call(Invoke::Function(
+                function,
+                core::mem::take(&mut rest.0),
+                shape,
+            ))
         }
         (None, Some(value)) => Step::Done(value),
         (_, None) => unreachable!("an apply waits on the body"),
@@ -585,27 +672,48 @@ impl Sum {
             };
         }
         while self.index < self.items.len() {
-            if let Err(reason) = ctx.work.allocation(0,1,1) { return Step::Fault(reason); }
+            if let Err(reason) = ctx.work.allocation(0, 1, 1) {
+                return Step::Fault(reason);
+            }
             if let Some(acc) = &self.acc {
                 if super::step::leaf(acc) {
-                    if let Err(reason) = super::immediate::arithmetic(super::natives::Native::Add,acc,&self.items[self.index],ctx) { return Step::Fault(reason); }
+                    if let Err(reason) = super::immediate::arithmetic(
+                        super::natives::Native::Add,
+                        acc,
+                        &self.items[self.index],
+                        ctx,
+                    ) {
+                        return Step::Fault(reason);
+                    }
                 }
-                if let Err(reason) = ctx.work.allocation(2,3,3) { return Step::Fault(reason); }
+                if let Err(reason) = ctx.work.allocation(2, 3, 3) {
+                    return Step::Fault(reason);
+                }
             }
             let item = self.items[self.index].clone();
             self.index += 1;
-            let Some(acc) = self.acc.take() else { self.acc=Some(item); continue; };
-            let mut pair=crate::value::resource::Values(alloc::vec![acc,item]);
+            let Some(acc) = self.acc.take() else {
+                self.acc = Some(item);
+                continue;
+            };
+            let mut pair =
+                crate::value::resource::Values(alloc::vec![acc, item]);
             if is_float(&pair.0[0]) {
-                match float::add(&pair.0[0],&pair.0[1]) {
-                    Ok(value)=>self.acc=Some(value),
-                    Err(reason)=>return Step::Fault(reason),
+                match float::add(&pair.0[0], &pair.0[1]) {
+                    Ok(value) => self.acc = Some(value),
+                    Err(reason) => return Step::Fault(reason),
                 }
             } else if super::step::leaf(&pair.0[0]) {
-                self.acc=Some(arith::add(&pair.0[0],&pair.0[1]));
+                self.acc = Some(arith::add(&pair.0[0], &pair.0[1]));
             } else {
-                let item=pair.take(1);
-                return member_call(ctx,ctx.natives.members.add,&pair.0[0],alloc::vec![item],ctx.result);
+                let item = pair.take(1);
+                return member_call(
+                    ctx,
+                    ctx.natives.members.add,
+                    &pair.0[0],
+                    alloc::vec![item],
+                    ctx.result,
+                );
             }
         }
         Step::Done(self.acc.take().expect("a sum"))
@@ -640,7 +748,7 @@ fn zero_of(meaning: usize, ctx: &Ctx<'_>) -> Step {
         &selected.bindings,
         Vec::new(),
         ctx.result,
-        (member,selected.row),
+        (member, selected.row),
     ) {
         Ok(Some(invoke)) => Step::Call(invoke),
         Ok(None) => Step::Fault(Reason::Message("no zero".into())),
@@ -690,7 +798,7 @@ fn member_invoke(
     };
     let row = &ctx.tables.dispatch[member].rows[selected.row];
     let spot = row.receiver_spot.unwrap_or(0).min(args.0.len());
-    ctx.work.allocation(1,1,1)?;
+    ctx.work.allocation(1, 1, 1)?;
     args.0.insert(spot, receiver.clone());
     let eq = Some(member) == ctx.natives.members.eq;
     let cmp = Some(member) == ctx.natives.members.cmp;
@@ -734,7 +842,14 @@ fn member_invoke(
     } else {
         ctx.result
     };
-    supplied_target(ctx, row, &selected.bindings, core::mem::take(&mut args.0), result,(member,selected.row))
+    supplied_target(
+        ctx,
+        row,
+        &selected.bindings,
+        core::mem::take(&mut args.0),
+        result,
+        (member, selected.row),
+    )
 }
 
 /// Builtin declarations retain intrinsic fallbacks, never recursive interception.
@@ -770,15 +885,21 @@ pub(super) fn written_presence(
 
 /// Invoke a checked row using its caller's actual result, not cached Declaration.ty.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum SuppliedRoute { Definition, Declared, Structural }
+pub(super) enum SuppliedRoute {
+    Definition,
+    Declared,
+    Structural,
+}
 
 pub(super) fn supplied_route(
     target: &ir::Implementation,
     mut native: impl FnMut(usize) -> Result<bool, Reason>,
 ) -> Result<SuppliedRoute, Reason> {
     Ok(match target {
-        ir::Implementation::Definition {..} => SuppliedRoute::Definition,
-        ir::Implementation::Declared(op) if !native(*op)? => SuppliedRoute::Declared,
+        ir::Implementation::Definition { .. } => SuppliedRoute::Definition,
+        ir::Implementation::Declared(op) if !native(*op)? => {
+            SuppliedRoute::Declared
+        }
         _ => SuppliedRoute::Structural,
     })
 }
@@ -789,13 +910,23 @@ pub(super) fn supplied_target(
     bindings: &[(usize, ir::Type)],
     args: Vec<Value>,
     result: Option<&ir::Type>,
-    location:(usize,usize),
+    location: (usize, usize),
 ) -> Result<Option<Invoke>, Reason> {
     let mut args = crate::value::resource::Values(args);
-    let route = supplied_route(&row.target, |op| Ok(ctx.natives.get(op).is_some()))?;
+    let route =
+        supplied_route(&row.target, |op| Ok(ctx.natives.get(op).is_some()))?;
     match &row.target {
         ir::Implementation::Definition { index, meanings } => {
-            let shape=super::admission::InvocationShape::row(location,row,bindings,args.0.len(),result,ctx.has_checked_context(),ctx.tables,ctx.work)?;
+            let shape = super::admission::InvocationShape::row(
+                location,
+                row,
+                bindings,
+                args.0.len(),
+                result,
+                ctx.has_checked_context(),
+                ctx.tables,
+                ctx.work,
+            )?;
             let mut copied = crate::value::resource::Forest::default();
             for ty in meanings {
                 ctx.work.edges(1)?;
@@ -803,15 +934,20 @@ pub(super) fn supplied_target(
                     ty, bindings, ctx.tables, ctx.work,
                 )?);
             }
-            Ok(Some(super::calls::definition_invoke(
-                ctx.program,
-                ctx.globals,
-                *index,
-                core::mem::take(&mut args.0),
-                core::mem::take(&mut copied.0),
-            ).with_shape(shape)))
+            Ok(Some(
+                super::calls::definition_invoke(
+                    ctx.program,
+                    ctx.globals,
+                    *index,
+                    core::mem::take(&mut args.0),
+                    core::mem::take(&mut copied.0),
+                )
+                .with_shape(shape),
+            ))
         }
-        ir::Implementation::Declared(op) if route == SuppliedRoute::Declared => {
+        ir::Implementation::Declared(op)
+            if route == SuppliedRoute::Declared =>
+        {
             let result = result.ok_or_else(|| {
                 Reason::Message("missing actual supplied member result".into())
             })?;
@@ -853,18 +989,27 @@ mod native_owner_tests {
 
     #[test]
     fn nested_once_final_owners_drop_without_recursive_native_destruction() {
-        std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
-            let leaf = Rc::new(alloc::vec![Value::Int(7)]);
-            let weak = Rc::downgrade(&leaf);
-            let mut value = Value::Seq(leaf);
-            for _ in 0..20_000 { value = Value::Tuple(Rc::new(alloc::vec![value])); }
-            // Mechanical drop stress only; no synthetic state is admitted or run.
-            let mut pending = Pending::Once(Some(Invoke::Value(value)));
-            for _ in 0..20_000 {
-                pending = Pending::Once(Some(Invoke::Native(alloc::boxed::Box::new(pending))));
-            }
-            drop(pending);
-            assert!(weak.upgrade().is_none());
-        }).unwrap().join().unwrap();
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(|| {
+                let leaf = Rc::new(alloc::vec![Value::Int(7)]);
+                let weak = Rc::downgrade(&leaf);
+                let mut value = Value::Seq(leaf);
+                for _ in 0..20_000 {
+                    value = Value::Tuple(Rc::new(alloc::vec![value]));
+                }
+                // Mechanical drop stress only; no synthetic state is admitted or run.
+                let mut pending = Pending::Once(Some(Invoke::Value(value)));
+                for _ in 0..20_000 {
+                    pending = Pending::Once(Some(Invoke::Native(
+                        alloc::boxed::Box::new(pending),
+                    )));
+                }
+                drop(pending);
+                assert!(weak.upgrade().is_none());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

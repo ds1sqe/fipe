@@ -11,9 +11,14 @@ use alloc::{rc::Rc, string::String, vec::Vec};
 /// Build the default of a type part by part; a meaning with a written
 /// `default` row is called for its value.
 /// A finished build's value from its built parts.
-fn assemble(mut completed: Build, ctx: &Ctx<'_>) -> Result<Value,Reason> {
-    let count=match completed.shape { Shape::Array(length)=>length, _=>completed.built.len() };
-    if !matches!(completed.shape,Shape::Top) {ctx.work.allocation(1,count,count)?;}
+fn assemble(mut completed: Build, ctx: &Ctx<'_>) -> Result<Value, Reason> {
+    let count = match completed.shape {
+        Shape::Array(length) => length,
+        _ => completed.built.len(),
+    };
+    if !matches!(completed.shape, Shape::Top) {
+        ctx.work.allocation(1, count, count)?;
+    }
     let shape = core::mem::replace(&mut completed.shape, Shape::Top);
     let built = core::mem::take(&mut completed.built);
     Ok(match shape {
@@ -21,10 +26,12 @@ fn assemble(mut completed: Build, ctx: &Ctx<'_>) -> Result<Value,Reason> {
         Shape::Tuple => Value::Tuple(Rc::new(built)),
         Shape::Array(length) => {
             let element = built.into_iter().next().expect("the element");
-            if length==0 {
+            if length == 0 {
                 crate::value::resource::Values::drain(element);
                 Value::seq(Vec::new())
-            } else {Value::seq(alloc::vec![element; length])}
+            } else {
+                Value::seq(alloc::vec![element; length])
+            }
         }
         Shape::Record {
             meaning,
@@ -44,7 +51,9 @@ pub(super) fn selection(
     ty: &ir::Type,
     work: &super::resource::Work,
 ) -> Result<Option<(usize, super::resource::Selection)>, Reason> {
-    let Some(member) = member else {return Ok(None);};
+    let Some(member) = member else {
+        return Ok(None);
+    };
     super::dispatch::select_for(tables, prelude, member, Some(ty), None, work)
         .map(|selected| selected.map(|selected| (member, selected)))
 }
@@ -54,20 +63,30 @@ fn written(
     ctx: &Ctx<'_>,
     ty: &ir::Type,
 ) -> Result<Option<super::calls::Invoke>, Reason> {
-    let Some((member, selected)) = selection(ctx.tables, ctx.prelude,
-        ctx.natives.members.default, ty, ctx.work)? else {return Ok(None);};
+    let Some((member, selected)) = selection(
+        ctx.tables,
+        ctx.prelude,
+        ctx.natives.members.default,
+        ty,
+        ctx.work,
+    )?
+    else {
+        return Ok(None);
+    };
     super::pending::supplied_target(
         ctx,
         &ctx.tables.dispatch[member].rows[selected.row],
         &selected.bindings,
         Vec::new(),
         Some(ty),
-        (member,selected.row),
+        (member, selected.row),
     )
 }
 
 pub(super) fn array_length(length: &ir::Type) -> Option<usize> {
-    let ir::Type::Number(length) = length else {return None;};
+    let ir::Type::Number(length) = length else {
+        return None;
+    };
     Some(usize::try_from(length.to_u64().unwrap_or(0)).unwrap_or(0))
 }
 
@@ -82,7 +101,11 @@ pub(super) fn parts<'a>(
     for ty in parts {
         work.edges(1)?;
         let ordinary = work.independent();
-        let paid = if tables.has_resources {work} else {&ordinary};
+        let paid = if tables.has_resources {
+            work
+        } else {
+            &ordinary
+        };
         let mut result = super::resource::materialize(
             ty, parameters, arguments, tables, paid, &mut Ok,
         )?;
@@ -97,7 +120,8 @@ fn copy_parts<'a>(
     arguments: &[ir::Type],
     ctx: &Ctx<'_>,
 ) -> Result<Vec<ir::Type>, Reason> {
-    let mut copied = parts(values, parameters, arguments, ctx.tables, ctx.work)?;
+    let mut copied =
+        parts(values, parameters, arguments, ctx.tables, ctx.work)?;
     Ok(core::mem::take(&mut copied.0))
 }
 
@@ -131,8 +155,13 @@ fn meaning_default(
     .contains(&Some(*index));
     if known || meaning.constructors.len() != 1 {
         if ctx.work.is_bounded() {
-            let length=match ctx.work.sum(meaning.label.len(),15) {Ok(length)=>length,Err(reason)=>return Some(Step::Fault(reason))};
-            if let Err(reason)=ctx.work.allocation(1,length,length) {return Some(Step::Fault(reason));}
+            let length = match ctx.work.sum(meaning.label.len(), 15) {
+                Ok(length) => length,
+                Err(reason) => return Some(Step::Fault(reason)),
+            };
+            if let Err(reason) = ctx.work.allocation(1, length, length) {
+                return Some(Step::Fault(reason));
+            }
         }
         match structural::default(ty, ctx.tables, prelude) {
             Ok(value) => {
@@ -147,7 +176,9 @@ fn meaning_default(
             "resource has no intrinsic default".into(),
         )));
     }
-    if let Err(reason)=ctx.work.allocation(2,1,1) {return Some(Step::Fault(reason));}
+    if let Err(reason) = ctx.work.allocation(2, 1, 1) {
+        return Some(Step::Fault(reason));
+    }
     let parts = match copy_parts(
         meaning.constructors[0].fields.iter().map(|field| &field.ty),
         &meaning.parameters,
@@ -174,7 +205,7 @@ pub(super) fn default_step(
     returned: Option<Value>,
 ) -> Step {
     if let Some(value) = returned {
-        if let Err(reason)=ctx.work.edges(1) {
+        if let Err(reason) = ctx.work.edges(1) {
             crate::value::resource::Values::drain(value);
             return Step::Fault(reason);
         }
@@ -184,17 +215,24 @@ pub(super) fn default_step(
             .push(value);
     }
     loop {
-        if let Err(reason)=ctx.work.allocation(0,0,1) {return Step::Fault(reason);}
+        if let Err(reason) = ctx.work.allocation(0, 0, 1) {
+            return Step::Fault(reason);
+        }
         let Some(build) = work.last_mut() else {
             unreachable!("the top build finishes the walk")
         };
         if build.built.len() == build.parts.len() {
-            if work.len()>1 {
-                if let Err(reason)=ctx.work.edges(1) {return Step::Fault(reason);}
+            if work.len() > 1 {
+                if let Err(reason) = ctx.work.edges(1) {
+                    return Step::Fault(reason);
+                }
             }
             let finished = work.pop().expect("the build");
             let top = matches!(finished.shape, Shape::Top);
-            let value = match assemble(finished,ctx) {Ok(value)=>value, Err(reason)=>return Step::Fault(reason)};
+            let value = match assemble(finished, ctx) {
+                Ok(value) => value,
+                Err(reason) => return Step::Fault(reason),
+            };
             match work.last_mut() {
                 Some(parent) if !top => parent.built.push(value),
                 _ => return Step::Done(value),
@@ -221,23 +259,27 @@ pub(super) fn default_step(
         let ty = &copied.0[0];
         match ty {
             ir::Type::Tuple(parts) => {
-                if let Err(reason)=ctx.work.allocation(2,1,1) {return Step::Fault(reason);}
+                if let Err(reason) = ctx.work.allocation(2, 1, 1) {
+                    return Step::Fault(reason);
+                }
                 work.push(Build {
-                shape: Shape::Tuple,
-                parts: match copy_parts(parts.iter(), &[], &[], ctx) {
-                    Ok(parts) => parts,
-                    Err(reason) => return Step::Fault(reason),
-                },
-                built: Vec::new(),
+                    shape: Shape::Tuple,
+                    parts: match copy_parts(parts.iter(), &[], &[], ctx) {
+                        Ok(parts) => parts,
+                        Err(reason) => return Step::Fault(reason),
+                    },
+                    built: Vec::new(),
                 });
-            },
+            }
             ir::Type::Array { element, length } => {
                 let Some(length) = array_length(length) else {
                     return Step::Fault(Reason::Message(String::from(
                         "an array length is a number",
                     )));
                 };
-                if let Err(reason)=ctx.work.allocation(2,1,1) {return Step::Fault(reason);}
+                if let Err(reason) = ctx.work.allocation(2, 1, 1) {
+                    return Step::Fault(reason);
+                }
                 work.push(Build {
                     shape: Shape::Array(length),
                     parts: match copy_parts(
@@ -258,12 +300,14 @@ pub(super) fn default_step(
                 }
             }
             _ => {
-                if let Err(reason)=ctx.work.edges(1) {return Step::Fault(reason);}
+                if let Err(reason) = ctx.work.edges(1) {
+                    return Step::Fault(reason);
+                }
                 match structural::default(ty, ctx.tables, ctx.prelude) {
                     Ok(value) => build.built.push(value),
                     Err(reason) => return Step::Fault(reason),
                 }
-            },
+            }
         }
     }
 }
@@ -272,7 +316,11 @@ pub(super) fn default_step(
 mod default_owner_tests {
     extern crate std;
     use super::*;
-    use crate::{admission::{RunLimits,RunMeter},mir,value::resource::Values};
+    use crate::{
+        admission::{RunLimits, RunMeter},
+        mir,
+        value::resource::Values,
+    };
 
     #[test]
     fn zero_array_and_refused_assembly_release_final_deep_elements() {

@@ -155,10 +155,9 @@ pub(super) fn select_for(
             },
         );
     }
-    Ok(head
-        .and_then(|head| {
-            crate::compile::dispatch::select_by_head(tables, member, head)
-        }))
+    Ok(head.and_then(|head| {
+        crate::compile::dispatch::select_by_head(tables, member, head)
+    }))
 }
 
 pub(super) fn by_tag(
@@ -238,19 +237,40 @@ pub(super) fn unpack(
     tables: &ir::Tables,
     work: &Work,
 ) -> Result<bool, Reason> {
-    let mut replacements=Vec::new();
-    let admitted=unpack_borrowed((args.len(),|index|&args[index]),spot,row,bindings,comparison,tables,work,|index,value|{replacements.push((index,value.clone()));Ok(())})?;
-    if admitted {for (index,value) in replacements {args[index]=value;}}
+    let mut replacements = Vec::new();
+    let admitted = unpack_borrowed(
+        (args.len(), |index| &args[index]),
+        spot,
+        row,
+        bindings,
+        comparison,
+        tables,
+        work,
+        |index, value| {
+            replacements.push((index, value.clone()));
+            Ok(())
+        },
+    )?;
+    if admitted {
+        for (index, value) in replacements {
+            args[index] = value;
+        }
+    }
     Ok(admitted)
 }
 
 /// Report original receiver openings without copying or changing the operands.
 /// The caller discards replacements when a paired comparison returns false.
 pub(super) fn unpack_borrowed<'a>(
-    args:(usize,impl Fn(usize)->&'a Value),
-    spot:usize,row:&ir::DispatchRow,bindings:&[(usize,ir::Type)],comparison:(bool,bool),tables:&ir::Tables,work:&Work,
-    mut replace:impl FnMut(usize,&'a Value)->Result<(),Reason>,
-)->Result<bool,Reason> {
+    args: (usize, impl Fn(usize) -> &'a Value),
+    spot: usize,
+    row: &ir::DispatchRow,
+    bindings: &[(usize, ir::Type)],
+    comparison: (bool, bool),
+    tables: &ir::Tables,
+    work: &Work,
+    mut replace: impl FnMut(usize, &'a Value) -> Result<(), Reason>,
+) -> Result<bool, Reason> {
     let (eq, cmp) = comparison;
     let ordinary = work.independent();
     let work = if tables.has_resources {
@@ -265,9 +285,13 @@ pub(super) fn unpack_borrowed<'a>(
         work
     )?]);
     let prelude = Prelude::new(tables);
-    for index in 0..args.0 {preflight(args.1(index),tables,work)?;}
-    if spot>=args.0 {return Ok(true);}
-    let value=args.1(spot);
+    for index in 0..args.0 {
+        preflight(args.1(index), tables, work)?;
+    }
+    if spot >= args.0 {
+        return Ok(true);
+    }
+    let value = args.1(spot);
     let Some((opened, retained)) = open_for(
         value,
         &receiver.0[0],
@@ -281,10 +305,11 @@ pub(super) fn unpack_borrowed<'a>(
             "packed receiver does not fit its selected row".into(),
         ));
     };
-    replace(spot,opened)?;
+    replace(spot, opened)?;
     if (eq || cmp)
         && !comparison_operands(
-            args.0,&args.1,
+            args.0,
+            &args.1,
             spot,
             &receiver.0[0],
             (eq, cmp, retained),
@@ -297,12 +322,13 @@ pub(super) fn unpack_borrowed<'a>(
     Ok(true)
 }
 fn comparison_operands<'a>(
-    count:usize,get:&impl Fn(usize)->&'a Value,
+    count: usize,
+    get: &impl Fn(usize) -> &'a Value,
     spot: usize,
     receiver: &ir::Type,
     comparison: (bool, bool, bool),
     context: (&ir::Tables, &Prelude, &Work),
-    replace:&mut impl FnMut(usize,&'a Value)->Result<(),Reason>,
+    replace: &mut impl FnMut(usize, &'a Value) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
     let (eq, _cmp, retained) = comparison;
     let (tables, prelude, work) = context;
@@ -310,7 +336,8 @@ fn comparison_operands<'a>(
     // An unopened opaque wrapper does not expose the source layout. Its
     // paired operand must still fit the same retained boundary and indices.
     if retained {
-        for index in 0..count {let other=get(index);
+        for index in 0..count {
+            let other = get(index);
             if index == spot {
                 continue;
             }
@@ -323,7 +350,7 @@ fn comparison_operands<'a>(
                             .into(),
                     ));
                 };
-                replace(index,opened)?;
+                replace(index, opened)?;
             } else if !super::fits::retained_receiver(
                 other, receiver, false, tables, prelude, work,
             )? {
@@ -333,8 +360,9 @@ fn comparison_operands<'a>(
             }
         }
     } else {
-        comparison_sources(count,get,spot,tables,prelude,work)?;
-        for index in 0..count {let other=get(index);
+        comparison_sources(count, get, spot, tables, prelude, work)?;
+        for index in 0..count {
+            let other = get(index);
             if index == spot {
                 continue;
             }
@@ -361,7 +389,9 @@ fn comparison_operands<'a>(
                     }
                 }
             }
-            let Some(opened) = paired_operand(other, receiver, tables, prelude, work)? else {
+            let Some(opened) =
+                paired_operand(other, receiver, tables, prelude, work)?
+            else {
                 return if eq {
                     Ok(false)
                 } else if matches!(other, Value::Packed(_)) {
@@ -373,7 +403,7 @@ fn comparison_operands<'a>(
                 };
             };
             if matches!(other, Value::Packed(_)) {
-                replace(index,opened)?;
+                replace(index, opened)?;
             }
         }
     }
@@ -390,9 +420,13 @@ fn paired_operand<'a>(
     work: &Work,
 ) -> Result<Option<&'a Value>, Reason> {
     if matches!(other, Value::Packed(_)) {
-        return Ok(open_for(other, receiver, false, tables, prelude, work)?.map(|(opened, _)| opened));
+        return Ok(open_for(other, receiver, false, tables, prelude, work)?
+            .map(|(opened, _)| opened));
     }
-    Ok(super::fits::source_receiver(other, receiver, tables, prelude, work)?.then_some(other))
+    Ok(
+        super::fits::source_receiver(other, receiver, tables, prelude, work)?
+            .then_some(other),
+    )
 }
 /// A paired operand whose receiver was constructed, not an actual value, so it
 /// is never a package: the preflight, source and fit checks `unpack_borrowed`
@@ -417,14 +451,16 @@ pub(super) fn constructed_pair<'a>(
     paired_operand(other, receiver, tables, &prelude, work)
 }
 fn comparison_sources<'a>(
-    count:usize,get:&impl Fn(usize)->&'a Value,
+    count: usize,
+    get: &impl Fn(usize) -> &'a Value,
     spot: usize,
     tables: &ir::Tables,
     prelude: &Prelude,
     work: &Work,
 ) -> Result<(), Reason> {
     // Check each other source before an intrinsic mismatch can return false.
-    for index in 0..count {let other=get(index);
+    for index in 0..count {
+        let other = get(index);
         if index == spot {
             continue;
         }

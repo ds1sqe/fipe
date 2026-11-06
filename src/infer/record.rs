@@ -83,11 +83,25 @@ impl Infer<'_> {
                     if shapes.iter().any(|shape| matches!(&shape.ty, Type::Named { name: existing, .. } if existing == name)) {
                         continue;
                     }
-                    let declared=self.owner(&name.origin).and_then(|module|self.type_item(module,&name.name));
-                    let arity=if original {declared.map_or(arguments.len(),|(parameters,_)|parameters.len())}else{arguments.len()};
+                    let declared = self
+                        .owner(&name.origin)
+                        .and_then(|module| self.type_item(module, &name.name));
+                    let arity = if original {
+                        declared.map_or(arguments.len(), |(parameters, _)| {
+                            parameters.len()
+                        })
+                    } else {
+                        arguments.len()
+                    };
                     // Ordinary references may omit defaulted arguments, just as
                     // shape_constructors maps only the supplied ordinal prefix.
-                    let parameter_kinds=declared.map(|(parameters,_)|parameters.iter().take(arity).map(|parameter|parameter.name.is_uppercase()).collect::<Vec<_>>());
+                    let parameter_kinds = declared.map(|(parameters, _)| {
+                        parameters
+                            .iter()
+                            .take(arity)
+                            .map(|parameter| parameter.name.is_uppercase())
+                            .collect::<Vec<_>>()
+                    });
                     let parameters = (0..arity).map(|_| self.fresh()).collect();
                     let template = Type::Named {
                         name: name.clone(),
@@ -109,8 +123,14 @@ impl Infer<'_> {
                     let bases = self.shape_bases(&template, name, arguments);
                     pending.extend(bases.iter().cloned());
                     let resource = self.resource(&template);
-                    let parameter_kinds=parameter_kinds.expect("shape constructors have an original type declaration");
-                    assert_eq!(parameter_kinds.len(),arity,"checked nominal arity");
+                    let parameter_kinds = parameter_kinds.expect(
+                        "shape constructors have an original type declaration",
+                    );
+                    assert_eq!(
+                        parameter_kinds.len(),
+                        arity,
+                        "checked nominal arity"
+                    );
                     shapes.push(Shape {
                         resource,
                         parameter_kinds,

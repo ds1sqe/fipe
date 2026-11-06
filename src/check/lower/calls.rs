@@ -263,9 +263,9 @@ impl Index {
         ty: &Type,
         receiver: Option<usize>,
     ) -> usize {
-        let (kind,evidence) =
+        let (kind, evidence) =
             self.selected_kind(source, selected, arguments, ty, receiver);
-        self.instantiated_node(source, span, ty, kind,evidence)
+        self.instantiated_node(source, span, ty, kind, evidence)
     }
 
     /// The operation a selection lowers to, for the node that holds it.
@@ -276,10 +276,10 @@ impl Index {
         arguments: &[Type],
         ty: &Type,
         receiver: Option<usize>,
-    ) -> (ir::Kind,Option<super::InstantiationEvidence>) {
+    ) -> (ir::Kind, Option<super::InstantiationEvidence>) {
         use crate::typed::Selected;
-        let mut evidence=None;
-        let kind=match selected {
+        let mut evidence = None;
+        let kind = match selected {
             Selected::Value { origin, site } => {
                 let origin = home_origin(&source.home, origin);
                 let index = self.definitions[&(origin.clone(), *site)];
@@ -293,12 +293,29 @@ impl Index {
                         },
                     },
                 );
-                let count=self.store.tables().definitions[index].hidden.len();
-                let meanings=(0..count).map(|position| {
-                    let position={let tables=self.store.tables();let definition=&tables.definitions[index];let hidden=definition.hidden[position];definition.parameters.iter().position(|parameter|*parameter==hidden).expect("hidden parameter belongs to definition")};
-                    self.source_ty(source,&arguments[position])
-                }).collect();
-                evidence=self.instantiation(source,ir::InstantiationTarget::Definition(index),arguments);
+                let count = self.store.tables().definitions[index].hidden.len();
+                let meanings = (0..count)
+                    .map(|position| {
+                        let position = {
+                            let tables = self.store.tables();
+                            let definition = &tables.definitions[index];
+                            let hidden = definition.hidden[position];
+                            definition
+                                .parameters
+                                .iter()
+                                .position(|parameter| *parameter == hidden)
+                                .expect(
+                                    "hidden parameter belongs to definition",
+                                )
+                        };
+                        self.source_ty(source, &arguments[position])
+                    })
+                    .collect();
+                evidence = self.instantiation(
+                    source,
+                    ir::InstantiationTarget::Definition(index),
+                    arguments,
+                );
                 ir::Kind::Definition { index, meanings }
             }
             Selected::Declared { origin, site } => {
@@ -368,7 +385,7 @@ impl Index {
                 member: self.dispatch[&(name.clone(), true)],
             },
         };
-        (kind,evidence)
+        (kind, evidence)
     }
 
     pub(super) fn dispatch_rows(&mut self, source: &Source<'_>) {
@@ -377,7 +394,7 @@ impl Index {
                 self.dispatch[&(dispatch.name.clone(), dispatch.receiverless)];
             for row in &dispatch.rows {
                 let host_contract = row.host_contract.clone();
-                let mut instantiation_node=None;
+                let mut instantiation_node = None;
                 let target =
                     if let crate::typed::Selected::Field { index, .. } =
                         row.selected
@@ -392,7 +409,7 @@ impl Index {
                             &row.ty,
                             None,
                         );
-                        instantiation_node=Some(node);
+                        instantiation_node = Some(node);
                         match self.store.tables().nodes[node].kind.clone() {
                             ir::Kind::Definition { index, meanings } => {
                                 ir::Implementation::Definition {
@@ -441,8 +458,13 @@ impl Index {
                     continue;
                 }
                 let row_index = self.store.tables().dispatch[index].rows.len();
-                if let Some(node)=instantiation_node {
-                    self.store.associate_instantiation(node,index,row_index,self.instantiation_meter.as_deref());
+                if let Some(node) = instantiation_node {
+                    self.store.associate_instantiation(
+                        node,
+                        index,
+                        row_index,
+                        self.instantiation_meter.as_deref(),
+                    );
                 }
                 if let Some(mut usage) = host_contract {
                     usage.callable = usage.callable.rehome(&source.home);

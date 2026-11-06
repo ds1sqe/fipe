@@ -125,9 +125,14 @@ impl Index {
             E::Field { value, .. } => {
                 let receiver = scope.expression(*value);
                 if let Some(steps) = source.typed.accesses.get(&site) {
-                    if let Some(kind) =
-                        self.member_steps(source, scope, scope.expression(id), span, steps, receiver)
-                    {
+                    if let Some(kind) = self.member_steps(
+                        source,
+                        scope,
+                        scope.expression(id),
+                        span,
+                        steps,
+                        receiver,
+                    ) {
                         return kind;
                     }
                 }
@@ -143,7 +148,12 @@ impl Index {
                         Some(receiver),
                     )
                 } else {
-                    self.chosen_kind(source, scope.expression(id), span, Some(receiver))
+                    self.chosen_kind(
+                        source,
+                        scope.expression(id),
+                        span,
+                        Some(receiver),
+                    )
                 }
             }
             E::Pipe { .. } => self.pipe(source, scope, id),
@@ -246,19 +256,42 @@ impl Index {
                     source.resolved.expr(id)
                 {
                     let slot = scope.slots[binding];
-                    let (definition,count)={let tables=self.store.tables();let signature=&tables.slots[slot];(signature.definition,signature.hidden.len())};
-                    let arguments=source.typed.meaning_arguments.get(&site).map_or(&[][..],Vec::as_slice);
-                    let meanings=(0..count).map(|position| {
-                        let position={let tables=self.store.tables();let signature=&tables.slots[slot];let hidden=signature.hidden[position];signature.parameters.iter().position(|parameter|*parameter==hidden).expect("hidden parameter")};
-                        self.source_ty(source,&arguments[position])
-                    }).collect();
+                    let (definition, count) = {
+                        let tables = self.store.tables();
+                        let signature = &tables.slots[slot];
+                        (signature.definition, signature.hidden.len())
+                    };
+                    let arguments = source
+                        .typed
+                        .meaning_arguments
+                        .get(&site)
+                        .map_or(&[][..], Vec::as_slice);
+                    let meanings = (0..count)
+                        .map(|position| {
+                            let position = {
+                                let tables = self.store.tables();
+                                let signature = &tables.slots[slot];
+                                let hidden = signature.hidden[position];
+                                signature
+                                    .parameters
+                                    .iter()
+                                    .position(|parameter| *parameter == hidden)
+                                    .expect("hidden parameter")
+                            };
+                            self.source_ty(source, &arguments[position])
+                        })
+                        .collect();
                     let kind = if let Some(index) = definition {
                         ir::Kind::Definition { index, meanings }
                     } else {
                         ir::Kind::Local { slot, meanings }
                     };
-                    let target=definition.map_or(ir::InstantiationTarget::Slot(slot),ir::InstantiationTarget::Definition);
-                    let evidence=self.instantiation(source,target,arguments);
+                    let target = definition.map_or(
+                        ir::InstantiationTarget::Slot(slot),
+                        ir::InstantiationTarget::Definition,
+                    );
+                    let evidence =
+                        self.instantiation(source, target, arguments);
                     if let Some(bound) =
                         source.typed.bound.get(&site).filter(|bound| {
                             !bound.defaults.is_empty()
@@ -275,7 +308,7 @@ impl Index {
                         return self
                             .call(source, scope, span, callee, bound, None);
                     }
-                    self.record_instantiation(scope.expression(id),evidence);
+                    self.record_instantiation(scope.expression(id), evidence);
                     return kind;
                 }
                 if let Some(bound) = source.typed.bound.get(&site) {
@@ -303,7 +336,14 @@ impl Index {
             {
                 let receiver =
                     self.member_root(source, scope, head, &steps[0].head, span);
-                return self.member_steps(source, scope, scope.expression(id), span, steps, receiver);
+                return self.member_steps(
+                    source,
+                    scope,
+                    scope.expression(id),
+                    span,
+                    steps,
+                    receiver,
+                );
             }
         }
         None
@@ -313,7 +353,7 @@ impl Index {
         &mut self,
         source: &Source<'_>,
         scope: &Scope,
-        node:usize,
+        node: usize,
         span: crate::token::Span,
         steps: &[crate::typed::Access],
         mut receiver: usize,
@@ -332,7 +372,7 @@ impl Index {
             } else {
                 &step.callee
             };
-            let (kind,mut evidence) = self.selected_kind(
+            let (kind, mut evidence) = self.selected_kind(
                 source,
                 &step.selected,
                 &step.meanings,
@@ -341,7 +381,13 @@ impl Index {
             );
             let (kind, ty) = match &step.bound {
                 Some(bound) => {
-                    let callee = self.instantiated_node(source, span, ty, kind,evidence.take());
+                    let callee = self.instantiated_node(
+                        source,
+                        span,
+                        ty,
+                        kind,
+                        evidence.take(),
+                    );
                     let kind = self.call(
                         source,
                         scope,
@@ -357,14 +403,21 @@ impl Index {
             // The last step is the expression's own node; an
             // earlier one is the receiver of the next.
             if !last {
-                receiver = self.instantiated_node(source, span, ty, kind,evidence.take());
+                receiver = self.instantiated_node(
+                    source,
+                    span,
+                    ty,
+                    kind,
+                    evidence.take(),
+                );
                 continue;
             }
             let Some(bound) = outer else {
-                self.record_instantiation(node,evidence);
+                self.record_instantiation(node, evidence);
                 return Some(kind);
             };
-            let callee = self.instantiated_node(source, span, ty, kind,evidence.take());
+            let callee =
+                self.instantiated_node(source, span, ty, kind, evidence.take());
             return Some(self.call(
                 source,
                 scope,
@@ -977,7 +1030,7 @@ impl Index {
     pub(super) fn chosen_kind(
         &mut self,
         source: &Source<'_>,
-        target_node:usize,
+        target_node: usize,
         span: crate::token::Span,
         receiver: Option<usize>,
     ) -> ir::Kind {
@@ -986,15 +1039,29 @@ impl Index {
             || source.typed.conversions.contains_key(&site)
         {
             let node = self.chosen(source, span, receiver);
-            let tables=self.store.tables();
-            let scan=self.instantiation_meter.as_ref().map_or(Ok(()),|meter|meter.work(u64::try_from(tables.instantiations.len()).unwrap_or(u64::MAX)));
-            let evidence=if scan.is_ok() {tables.instantiations.iter().find(|record|record.node==node).map(|record|(record.target,Rc::clone(&record.bindings)))} else {None};
-            let kind=tables.nodes[node].kind.clone();
+            let tables = self.store.tables();
+            let scan =
+                self.instantiation_meter.as_ref().map_or(Ok(()), |meter| {
+                    meter.work(
+                        u64::try_from(tables.instantiations.len())
+                            .unwrap_or(u64::MAX),
+                    )
+                });
+            let evidence = if scan.is_ok() {
+                tables
+                    .instantiations
+                    .iter()
+                    .find(|record| record.node == node)
+                    .map(|record| (record.target, Rc::clone(&record.bindings)))
+            } else {
+                None
+            };
+            let kind = tables.nodes[node].kind.clone();
             drop(tables);
-            self.record_instantiation(target_node,evidence);
+            self.record_instantiation(target_node, evidence);
             return kind;
         }
-        let (kind,evidence)=self.selected_kind(
+        let (kind, evidence) = self.selected_kind(
             source,
             source
                 .typed
@@ -1009,7 +1076,7 @@ impl Index {
             &source.typed.callee_types[&site],
             receiver,
         );
-        self.record_instantiation(target_node,evidence);
+        self.record_instantiation(target_node, evidence);
         kind
     }
 

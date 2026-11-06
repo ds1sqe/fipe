@@ -301,19 +301,40 @@ impl Store {
         }
     }
 
-    pub(super) fn associate_instantiation(&self,node:usize,dispatch:usize,row:usize,meter:Option<&crate::admission::RunMeter>) {
-        let mut tables=self.tables.borrow_mut();
-        if let Some(meter)=meter {
-            let result=(|| {
-                meter.work(u64::try_from(tables.instantiations.len()).map_err(|_|crate::admission::RunBound::Work)?.checked_add(1).ok_or(crate::admission::RunBound::Work)?)?;
+    pub(super) fn associate_instantiation(
+        &self,
+        node: usize,
+        dispatch: usize,
+        row: usize,
+        meter: Option<&crate::admission::RunMeter>,
+    ) {
+        let mut tables = self.tables.borrow_mut();
+        if let Some(meter) = meter {
+            let result = (|| {
+                meter.work(
+                    u64::try_from(tables.instantiations.len())
+                        .map_err(|_| crate::admission::RunBound::Work)?
+                        .checked_add(1)
+                        .ok_or(crate::admission::RunBound::Work)?,
+                )?;
                 meter.edges(2)
             })();
-            if let Err(bound)=result {meter.refuse(bound);return;}
+            if let Err(bound) = result {
+                meter.refuse(bound);
+                return;
+            }
         }
-        if let Some(record)=tables.instantiations.iter_mut().find(|record|record.node==node) {
-            debug_assert!(self.journal.as_ref().is_none_or(|journal|node>=journal.mark.nodes));
+        if let Some(record) = tables
+            .instantiations
+            .iter_mut()
+            .find(|record| record.node == node)
+        {
+            debug_assert!(self
+                .journal
+                .as_ref()
+                .is_none_or(|journal| node >= journal.mark.nodes));
             debug_assert!(record.row.is_none());
-            record.row=Some((dispatch,row));
+            record.row = Some((dispatch, row));
         }
     }
 

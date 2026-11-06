@@ -168,14 +168,17 @@ impl Machine {
             let Value::Tuple(values) = tuple else {
                 unreachable!("admitted binding tuple")
             };
-            let mut values = crate::value::resource::Values(Rc::try_unwrap(values).map_err(|_| {
-                Reason::Host("shared admitted binding tuple".into())
-            })?);
+            let mut values = crate::value::resource::Values(
+                Rc::try_unwrap(values).map_err(|_| {
+                    Reason::Host("shared admitted binding tuple".into())
+                })?,
+            );
             NativeFrame::reserve(&self.resource_work().independent())?;
             self.frames.push(Frame::Native(NativeFrame {
                 node,
                 pending: Pending::Arguments(super::pending::Arguments::new(
-                    core::mem::take(&mut values.0), guards,
+                    core::mem::take(&mut values.0),
+                    guards,
                 )),
                 back: Return::Into {
                     dest,
@@ -246,8 +249,15 @@ impl Machine {
                 callable == Some(position),
             )?);
         }
-        let instantiation=self.closure_instantiation(program)?;
-        self.checked_meanings(program,body,&mut copied,None,0,instantiation.as_ref())?;
+        let instantiation = self.closure_instantiation(program)?;
+        self.checked_meanings(
+            program,
+            body,
+            &mut copied,
+            None,
+            0,
+            instantiation.as_ref(),
+        )?;
         let meanings = core::mem::take(&mut copied.0);
         self.receiver_closure(
             program,
@@ -324,7 +334,8 @@ impl Machine {
         op: usize,
         args: &[mir::Operand],
     ) -> Result<Value, Reason> {
-        let mut args = crate::value::resource::Values(self.operands(program, args)?);
+        let mut args =
+            crate::value::resource::Values(self.operands(program, args)?);
         let result = crate::value::resource::Forest(alloc::vec![
             self.local_type(program, dest)?
         ]);

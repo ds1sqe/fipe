@@ -1326,9 +1326,22 @@ impl<'a> Projector<'a> {
             .unwrap_or(false);
         self.boolean(public)?;
         self.boolean(named.shape.resource)?;
-        self.meter.work(u64::try_from(named.shape.parameter_kinds.len()).unwrap_or(u64::MAX))?;
-        if named.shape.parameter_kinds.len()!=named.parameters.len() || named.shape.parameter_kinds.iter().zip(&named.parameters).any(|(shape,(kind,_,_))|shape!=kind) {
-            return Err(Error::InvalidContract {module:0,site:Span::default()});
+        self.meter.work(
+            u64::try_from(named.shape.parameter_kinds.len())
+                .unwrap_or(u64::MAX),
+        )?;
+        if named.shape.parameter_kinds.len() != named.parameters.len()
+            || named
+                .shape
+                .parameter_kinds
+                .iter()
+                .zip(&named.parameters)
+                .any(|(shape, (kind, _, _))| shape != kind)
+        {
+            return Err(Error::InvalidContract {
+                module: 0,
+                site: Span::default(),
+            });
         }
         self.count(named.parameters.len())?;
         for (kind, bound, default) in &named.parameters {

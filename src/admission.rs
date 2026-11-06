@@ -183,21 +183,83 @@ pub enum Operation {
     },
 }
 impl Operation {
-    pub(crate) fn same(&self, other: &Self, meter: Option<&Rc<RunMeter>>) -> Result<bool, RunBound> {
-        let Some(meter) = meter else { return Ok(self == other) };
+    pub(crate) fn same(
+        &self,
+        other: &Self,
+        meter: Option<&Rc<RunMeter>>,
+    ) -> Result<bool, RunBound> {
+        let Some(meter) = meter else {
+            return Ok(self == other);
+        };
         meter.work(1)?;
         Ok(match (self, other) {
             (Self::Source { node: a }, Self::Source { node: b }) => a == b,
             (Self::Call { block: a }, Self::Call { block: b }) => a == b,
-            (Self::DynamicRow { dispatch: a, row: b, block: c }, Self::DynamicRow { dispatch: x, row: y, block: z })
-            | (Self::WalkedRow { dispatch: a, row: b, block: c }, Self::WalkedRow { dispatch: x, row: y, block: z }) => (a, b, c) == (x, y, z),
-            (Self::ReceiverAdapter { dispatch: a, row: b }, Self::ReceiverAdapter { dispatch: x, row: y }) => (a, b) == (x, y),
-            (Self::SelectedRow { block: a, dispatch: b, row: c, receiver: t, bindings: v }, Self::SelectedRow { block: x, dispatch: y, row: z, receiver: u, bindings: w }) => {
-                if (a, b, c) != (x, y, z) || v.len() != w.len() { return Ok(false); }
-                if !crate::vm::admission::types_equal(t, u, meter)? { return Ok(false); }
-                meter.work(u64::try_from(v.len()).map_err(|_| RunBound::Work)?)?;
+            (
+                Self::DynamicRow {
+                    dispatch: a,
+                    row: b,
+                    block: c,
+                },
+                Self::DynamicRow {
+                    dispatch: x,
+                    row: y,
+                    block: z,
+                },
+            )
+            | (
+                Self::WalkedRow {
+                    dispatch: a,
+                    row: b,
+                    block: c,
+                },
+                Self::WalkedRow {
+                    dispatch: x,
+                    row: y,
+                    block: z,
+                },
+            ) => (a, b, c) == (x, y, z),
+            (
+                Self::ReceiverAdapter {
+                    dispatch: a,
+                    row: b,
+                },
+                Self::ReceiverAdapter {
+                    dispatch: x,
+                    row: y,
+                },
+            ) => (a, b) == (x, y),
+            (
+                Self::SelectedRow {
+                    block: a,
+                    dispatch: b,
+                    row: c,
+                    receiver: t,
+                    bindings: v,
+                },
+                Self::SelectedRow {
+                    block: x,
+                    dispatch: y,
+                    row: z,
+                    receiver: u,
+                    bindings: w,
+                },
+            ) => {
+                if (a, b, c) != (x, y, z) || v.len() != w.len() {
+                    return Ok(false);
+                }
+                if !crate::vm::admission::types_equal(t, u, meter)? {
+                    return Ok(false);
+                }
+                meter.work(
+                    u64::try_from(v.len()).map_err(|_| RunBound::Work)?,
+                )?;
                 for ((a, t), (b, u)) in v.iter().zip(w) {
-                    if a != b || !crate::vm::admission::types_equal(t, u, meter)? { return Ok(false); }
+                    if a != b
+                        || !crate::vm::admission::types_equal(t, u, meter)?
+                    {
+                        return Ok(false);
+                    }
                 }
                 true
             }
@@ -541,7 +603,10 @@ impl Requirements {
         meter.edges(self.uses.len())?;
         for usage in &self.uses {
             let source = self.sources.get(usage.source).ok_or(
-                RunError::InvalidReference { at: Locator::default() })?;
+                RunError::InvalidReference {
+                    at: Locator::default(),
+                },
+            )?;
             result.uses.push(copier.usage(usage, source)?);
         }
         meter.nodes(self.bodies.len())?;
@@ -555,7 +620,10 @@ impl Requirements {
         for operations in &self.operations {
             meter.edges(operations.len())?;
             result.operations.push(Vec::new());
-            let copied = result.operations.last_mut().expect("copied body operations");
+            let copied = result
+                .operations
+                .last_mut()
+                .expect("copied body operations");
             for record in operations {
                 meter.nodes(1)?;
                 copied.push(BodyOperation {
@@ -569,8 +637,10 @@ impl Requirements {
         for (&key, row) in &self.row_identities {
             meter.nodes(1)?;
             meter.edges(1)?;
-            meter.work(u64::try_from(result.row_identities.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(result.row_identities.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
             result.row_identities.insert(key, copier.row(row)?);
         }
         meter.nodes(self.checked.len())?;
@@ -605,8 +675,14 @@ impl Requirements {
         tables: &ir::Tables,
         meter: Rc<RunMeter>,
     ) -> Result<Option<Rc<Self>>, RunError> {
-        Self::joined_using(kept, incoming, bodies, size, tables,
-            Some(&producer::Copier {meter}))
+        Self::joined_using(
+            kept,
+            incoming,
+            bodies,
+            size,
+            tables,
+            Some(&producer::Copier { meter }),
+        )
     }
 
     fn joined_using(
@@ -628,9 +704,12 @@ impl Requirements {
         result.retain_rows_using(tables, meter)?;
         if let Some(meter) = meter {
             if size < result.bodies.len() || size < result.operations.len() {
-                return Err(RunError::InvalidReference {at: Locator::default()});
+                return Err(RunError::InvalidReference {
+                    at: Locator::default(),
+                });
             }
-            let added = size.saturating_sub(result.bodies.len())
+            let added = size
+                .saturating_sub(result.bodies.len())
                 .checked_add(size.saturating_sub(result.operations.len()))
                 .ok_or_else(|| meter.refuse(RunBound::Edges))?;
             meter.nodes(added)?;
@@ -640,59 +719,85 @@ impl Requirements {
         result.operations.resize(size, Vec::new());
         let sources = result.sources.len();
         let uses = result.uses.len();
-        let shifted = |index: usize, offset: usize| -> Result<usize, RunError> {
-            match meter {
-                Some(meter) => index.checked_add(offset)
-                    .ok_or_else(|| meter.refuse(RunBound::Edges).into()),
-                None => Ok(index + offset),
-            }
-        };
-        if let Some(meter) = meter {meter.edges(incoming.sources.len())?;}
+        let shifted =
+            |index: usize, offset: usize| -> Result<usize, RunError> {
+                match meter {
+                    Some(meter) => index
+                        .checked_add(offset)
+                        .ok_or_else(|| meter.refuse(RunBound::Edges).into()),
+                    None => Ok(index + offset),
+                }
+            };
+        if let Some(meter) = meter {
+            meter.edges(incoming.sources.len())?;
+        }
         result.sources.extend(incoming.sources.iter().cloned());
-        if let Some(meter) = meter {meter.edges(incoming.uses.len())?;}
+        if let Some(meter) = meter {
+            meter.edges(incoming.uses.len())?;
+        }
         for usage in &incoming.uses {
             let mut usage = match copier {
-                Some(copier) => copier.usage(usage,
+                Some(copier) => copier.usage(
+                    usage,
                     incoming.sources.get(usage.source).ok_or(
-                        RunError::InvalidReference {at: Locator::default()})?)?,
+                        RunError::InvalidReference {
+                            at: Locator::default(),
+                        },
+                    )?,
+                )?,
                 None => usage.clone(),
             };
             usage.source = shifted(usage.source, sources)?;
             result.uses.push(usage);
         }
         if let Some(meter) = meter {
-            meter.work(u64::try_from(bodies.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(bodies.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
         }
         for (own, target) in bodies.iter().enumerate() {
             if let Some(target) = target {
                 if let Some(references) = incoming.bodies.get(own) {
-                    if copier.is_some() && (*target >= result.bodies.len()
-                        || own >= incoming.operations.len()) {
-                        return Err(RunError::InvalidReference {at: Locator::default()});
+                    if copier.is_some()
+                        && (*target >= result.bodies.len()
+                            || own >= incoming.operations.len())
+                    {
+                        return Err(RunError::InvalidReference {
+                            at: Locator::default(),
+                        });
                     }
                     if let Some(meter) = meter {
                         meter.edges(references.len())?;
                         meter.edges(incoming.operations[own].len())?;
                         for operation in &result.operations[*target] {
-                            operation.operation.same(&operation.operation, Some(meter))?;
+                            operation
+                                .operation
+                                .same(&operation.operation, Some(meter))?;
                         }
-                        meter.work(u64::try_from(result.bodies[*target].len())
-                            .map_err(|_| meter.refuse(RunBound::Work))?)?;
+                        meter.work(
+                            u64::try_from(result.bodies[*target].len())
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
                         for operation in &mut result.operations[*target] {
                             producer::drain_operation(&mut operation.operation);
                         }
                     }
                     result.bodies[*target].clear();
-                    for index in references {result.bodies[*target].push(shifted(*index, uses)?);}
+                    for index in references {
+                        result.bodies[*target].push(shifted(*index, uses)?);
+                    }
                     result.operations[*target].clear();
                     for operation in &incoming.operations[own] {
                         let mut operation = match copier {
                             Some(copier) => {
                                 copier.meter.nodes(1)?;
-                                BodyOperation {usage: operation.usage,
-                                    operation: copier.operation(&operation.operation)?}
-                            },
+                                BodyOperation {
+                                    usage: operation.usage,
+                                    operation: copier
+                                        .operation(&operation.operation)?,
+                                }
+                            }
                             None => operation.clone(),
                         };
                         operation.usage = shifted(operation.usage, uses)?;
@@ -702,24 +807,36 @@ impl Requirements {
             }
         }
         if let Some(meter) = meter {
-            meter.work(u64::try_from(incoming.rows.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(incoming.rows.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
         }
         for row in &incoming.rows {
             if let Some(meter) = meter {
-                meter.work(u64::try_from(result.rows.len())
-                    .map_err(|_| meter.refuse(RunBound::Work))?)?;
+                meter.work(
+                    u64::try_from(result.rows.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
                 meter.nodes(1)?;
                 meter.edges(1)?;
             }
-            result.rows.retain(|old| old.dispatch != row.dispatch || old.row != row.row);
-            result.rows.push(Row {usage: shifted(row.usage, uses)?, ..row.clone()});
+            result.rows.retain(|old| {
+                old.dispatch != row.dispatch || old.row != row.row
+            });
+            result.rows.push(Row {
+                usage: shifted(row.usage, uses)?,
+                ..row.clone()
+            });
         }
         if let Some(copier) = copier {
             for (&key, row) in &incoming.row_identities {
                 copier.meter.nodes(1)?;
                 copier.meter.edges(1)?;
-                let comparisons = result.row_identities.len().checked_add(1)
+                let comparisons = result
+                    .row_identities
+                    .len()
+                    .checked_add(1)
                     .and_then(|count| count.checked_mul(4))
                     .and_then(|count| u64::try_from(count).ok())
                     .ok_or_else(|| copier.meter.refuse(RunBound::Work))?;
@@ -727,7 +844,9 @@ impl Requirements {
                 if let Some(old) = result.row_identities.get(&key) {
                     Self::row_equal(old, old, &copier.meter)?;
                 }
-                if let Some(mut old) = result.row_identities.insert(key, copier.row(row)?) {
+                if let Some(mut old) =
+                    result.row_identities.insert(key, copier.row(row)?)
+                {
                     producer::drain_row(&mut old);
                 }
             }
@@ -742,11 +861,15 @@ impl Requirements {
                 });
             }
         } else {
-            result.row_identities.extend(incoming.row_identities.clone());
+            result
+                .row_identities
+                .extend(incoming.row_identities.clone());
             result.checked.extend(incoming.checked.iter().cloned());
         }
         result.retain_rows_using(tables, meter)?;
-        if let Some(meter) = meter {meter.nodes(1)?;}
+        if let Some(meter) = meter {
+            meter.nodes(1)?;
+        }
         Ok(Some(Rc::new(result)))
     }
     /// Rows follow the prospective catalog; source/call records keep fixed code provenance.
@@ -765,31 +888,62 @@ impl Requirements {
             || left.declared_arity != right.declared_arity
             || left.receiver_spot != right.receiver_spot
             || !crate::vm::admission::types_equal(&left.ty, &right.ty, meter)?
-            || !crate::vm::admission::types_equal(&left.receiver, &right.receiver, meter)?
-        { return Ok(false); }
+            || !crate::vm::admission::types_equal(
+                &left.receiver,
+                &right.receiver,
+                meter,
+            )?
+        {
+            return Ok(false);
+        }
         match (&left.argument, &right.argument) {
             (Some(left), Some(right)) => {
-                if !crate::vm::admission::types_equal(left, right, meter)? {return Ok(false);}
-            },
+                if !crate::vm::admission::types_equal(left, right, meter)? {
+                    return Ok(false);
+                }
+            }
             (None, None) => (),
             _ => return Ok(false),
         }
         Ok(match (&left.target, &right.target) {
-            (ir::Implementation::Field(left), ir::Implementation::Field(right))
-            | (ir::Implementation::Declared(left), ir::Implementation::Declared(right)) => left == right,
-            (ir::Implementation::Definition {index: left, meanings: a},
-                ir::Implementation::Definition {index: right, meanings: b}) => {
-                if left != right || a.len() != b.len() {return Ok(false);}
-                meter.work(u64::try_from(a.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+            (
+                ir::Implementation::Field(left),
+                ir::Implementation::Field(right),
+            )
+            | (
+                ir::Implementation::Declared(left),
+                ir::Implementation::Declared(right),
+            ) => left == right,
+            (
+                ir::Implementation::Definition {
+                    index: left,
+                    meanings: a,
+                },
+                ir::Implementation::Definition {
+                    index: right,
+                    meanings: b,
+                },
+            ) => {
+                if left != right || a.len() != b.len() {
+                    return Ok(false);
+                }
+                meter.work(
+                    u64::try_from(a.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
                 for (a, b) in a.iter().zip(b) {
-                    if !crate::vm::admission::types_equal(a, b, meter)? {return Ok(false);}
+                    if !crate::vm::admission::types_equal(a, b, meter)? {
+                        return Ok(false);
+                    }
                 }
                 true
-            },
-            (ir::Implementation::Derived {kind: left, ty: a},
-                ir::Implementation::Derived {kind: right, ty: b}) => {
+            }
+            (
+                ir::Implementation::Derived { kind: left, ty: a },
+                ir::Implementation::Derived { kind: right, ty: b },
+            ) => {
                 left == right && crate::vm::admission::types_equal(a, b, meter)?
-            },
+            }
             _ => false,
         })
     }
@@ -800,13 +954,18 @@ impl Requirements {
         meter: Option<&Rc<RunMeter>>,
     ) -> Result<(), RunError> {
         if let Some(meter) = meter {
-            meter.work(u64::try_from(self.row_identities.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(self.row_identities.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
         }
         let mut failure = None;
         self.row_identities.retain(|&(dispatch, row), identity| {
-            if failure.is_some() {return true;}
-            let actual = tables.dispatch.get(dispatch).and_then(|d| d.rows.get(row));
+            if failure.is_some() {
+                return true;
+            }
+            let actual =
+                tables.dispatch.get(dispatch).and_then(|d| d.rows.get(row));
             let equal = if let Some(meter) = meter {
                 let equal = match actual {
                     Some(actual) => Self::row_equal(identity, actual, meter),
@@ -816,21 +975,38 @@ impl Requirements {
                     Ok(false) => {
                         // This structural walk pays for retiring the owned nested row.
                         match Self::row_equal(identity, identity, meter) {
-                            Ok(_) => {producer::drain_row(identity); false},
-                            Err(bound) => {failure = Some(bound); true},
+                            Ok(_) => {
+                                producer::drain_row(identity);
+                                false
+                            }
+                            Err(bound) => {
+                                failure = Some(bound);
+                                true
+                            }
                         }
-                    },
+                    }
                     Ok(true) => true,
-                    Err(bound) => {failure = Some(bound); true},
+                    Err(bound) => {
+                        failure = Some(bound);
+                        true
+                    }
                 }
-            } else {actual == Some(identity)};
+            } else {
+                actual == Some(identity)
+            };
             equal
         });
-        if let Some(bound) = failure {return Err(bound.into());}
-        let live = |dispatch, row| self.row_identities.contains_key(&(dispatch, row));
+        if let Some(bound) = failure {
+            return Err(bound.into());
+        }
+        let live =
+            |dispatch, row| self.row_identities.contains_key(&(dispatch, row));
         let lookup_work = |count: usize| -> Result<(), RunBound> {
             if let Some(meter) = meter {
-                let cost = self.row_identities.len().checked_add(1)
+                let cost = self
+                    .row_identities
+                    .len()
+                    .checked_add(1)
                     .and_then(|width| width.checked_mul(2))
                     .and_then(|width| count.checked_mul(width))
                     .and_then(|cost| u64::try_from(cost).ok())
@@ -842,43 +1018,67 @@ impl Requirements {
         lookup_work(self.rows.len())?;
         self.rows.retain(|row| live(row.dispatch, row.row));
         if let Some(meter) = meter {
-            meter.work(u64::try_from(self.operations.len().min(self.bodies.len()))
-                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(self.operations.len().min(self.bodies.len()))
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
         }
-        for (operations, uses) in self.operations.iter_mut().zip(&mut self.bodies) {
+        for (operations, uses) in
+            self.operations.iter_mut().zip(&mut self.bodies)
+        {
             lookup_work(operations.len())?;
             if let Some(meter) = meter {
                 meter.edges(operations.len())?;
-                meter.work(u64::try_from(uses.len())
-                    .map_err(|_| meter.refuse(RunBound::Work))?)?;
-                let comparisons = operations.len().checked_mul(operations.len())
+                meter.work(
+                    u64::try_from(uses.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                let comparisons = operations
+                    .len()
+                    .checked_mul(operations.len())
                     .and_then(|count| u64::try_from(count).ok())
                     .ok_or_else(|| meter.refuse(RunBound::Work))?;
                 meter.work(comparisons)?;
             }
             operations.retain_mut(|record| {
-                if failure.is_some() {return true;}
+                if failure.is_some() {
+                    return true;
+                }
                 let keep = match record.operation {
-                    Operation::SelectedRow {dispatch, row, ..}
-                    | Operation::DynamicRow {dispatch, row, ..}
-                    | Operation::WalkedRow {dispatch, row, ..}
-                    | Operation::ReceiverAdapter {dispatch, row} => live(dispatch, row),
-                    Operation::Source {..} | Operation::Call {..} => true,
+                    Operation::SelectedRow { dispatch, row, .. }
+                    | Operation::DynamicRow { dispatch, row, .. }
+                    | Operation::WalkedRow { dispatch, row, .. }
+                    | Operation::ReceiverAdapter { dispatch, row } => {
+                        live(dispatch, row)
+                    }
+                    Operation::Source { .. } | Operation::Call { .. } => true,
                 };
                 if !keep {
                     if let Some(meter) = meter {
-                        match record.operation.same(&record.operation, Some(meter)) {
-                            Ok(_) => producer::drain_operation(&mut record.operation),
-                            Err(bound) => {failure = Some(bound); return true;},
+                        match record
+                            .operation
+                            .same(&record.operation, Some(meter))
+                        {
+                            Ok(_) => {
+                                producer::drain_operation(&mut record.operation)
+                            }
+                            Err(bound) => {
+                                failure = Some(bound);
+                                return true;
+                            }
                         }
                     }
                 }
                 keep
             });
-            if let Some(bound) = failure {return Err(bound.into());}
+            if let Some(bound) = failure {
+                return Err(bound.into());
+            }
             uses.clear();
             for record in operations {
-                if !uses.contains(&record.usage) {uses.push(record.usage);}
+                if !uses.contains(&record.usage) {
+                    uses.push(record.usage);
+                }
             }
         }
         Ok(())
@@ -898,13 +1098,22 @@ mod tests {
     fn bounded_requirements_copy_preserves_original_generic_uses() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: a -> a").unwrap();
-        let mut session = producer::CheckedSession::new(declarations,
-            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let mut session = producer::CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let crate::embed::Outcome::Done(report) = session.line(
             "use host\nleft = host.echo 7\nright = host.echo \"s\"\n(left, right)")
         else {panic!("original source check completes without a source file request");};
         let report = report.unwrap();
-        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         let executable = report.executable().unwrap();
         let original = executable.0.program.host_contracts.as_ref().unwrap();
         assert!(original.uses.len() >= 2);
@@ -921,7 +1130,11 @@ mod tests {
         }
         drop(tables);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let copied = original.copied(&producer::Copier {meter: Rc::clone(&meter)}).unwrap();
+        let copied = original
+            .copied(&producer::Copier {
+                meter: Rc::clone(&meter),
+            })
+            .unwrap();
         assert_eq!(copied.uses, original.uses);
         assert_eq!(copied.bodies, original.bodies);
         assert_eq!(copied.operations, original.operations);
@@ -939,14 +1152,29 @@ mod tests {
             assert!(Rc::ptr_eq(left, right));
         }
         let bodies = (0..original.bodies.len())
-            .map(|index| Some(index + original.bodies.len())).collect::<Vec<_>>();
+            .map(|index| Some(index + original.bodies.len()))
+            .collect::<Vec<_>>();
         let size = original.bodies.len() * 2;
         let tables = executable.0.program.tables.borrow();
         let joined_meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let joined = Requirements::joined_bounded(Some(original), Some(original),
-            &bodies, size, &tables, Rc::clone(&joined_meter)).unwrap().unwrap();
-        let ordinary = Requirements::joined(Some(original), Some(original),
-            &bodies, size, &tables).unwrap();
+        let joined = Requirements::joined_bounded(
+            Some(original),
+            Some(original),
+            &bodies,
+            size,
+            &tables,
+            Rc::clone(&joined_meter),
+        )
+        .unwrap()
+        .unwrap();
+        let ordinary = Requirements::joined(
+            Some(original),
+            Some(original),
+            &bodies,
+            size,
+            &tables,
+        )
+        .unwrap();
         assert_eq!(joined.uses, ordinary.uses);
         assert_eq!(joined.bodies, ordinary.bodies);
         assert_eq!(joined.operations, ordinary.operations);
@@ -955,20 +1183,42 @@ mod tests {
         assert_eq!(joined.uses.len(), original.uses.len() * 2);
         for (own, target) in bodies.iter().enumerate() {
             let target = target.unwrap();
-            assert_eq!(joined.bodies[target], original.bodies[own].iter()
-                .map(|index| index + original.uses.len()).collect::<Vec<_>>());
-            for (new, old) in joined.operations[target].iter().zip(&original.operations[own]) {
+            assert_eq!(
+                joined.bodies[target],
+                original.bodies[own]
+                    .iter()
+                    .map(|index| index + original.uses.len())
+                    .collect::<Vec<_>>()
+            );
+            for (new, old) in joined.operations[target]
+                .iter()
+                .zip(&original.operations[own])
+            {
                 assert_eq!(new.usage, old.usage + original.uses.len());
                 assert_eq!(new.operation, old.operation);
             }
         }
         let joined_used = joined_meter.charges();
-        let joined_exact = RunLimits {nodes: joined_used.nodes, edges: joined_used.edges,
-            members: joined_used.members, work: joined_used.work};
-        Requirements::joined_bounded(Some(original), Some(original), &bodies, size,
-            &tables, Rc::new(RunMeter::new(joined_exact))).unwrap();
-        for (bound, amount) in [(RunBound::Nodes, joined_used.nodes as u64),
-            (RunBound::Edges, joined_used.edges as u64), (RunBound::Work, joined_used.work)] {
+        let joined_exact = RunLimits {
+            nodes: joined_used.nodes,
+            edges: joined_used.edges,
+            members: joined_used.members,
+            work: joined_used.work,
+        };
+        Requirements::joined_bounded(
+            Some(original),
+            Some(original),
+            &bodies,
+            size,
+            &tables,
+            Rc::new(RunMeter::new(joined_exact)),
+        )
+        .unwrap();
+        for (bound, amount) in [
+            (RunBound::Nodes, joined_used.nodes as u64),
+            (RunBound::Edges, joined_used.edges as u64),
+            (RunBound::Work, joined_used.work),
+        ] {
             assert!(amount > 0);
             for remaining in [0, amount - 1] {
                 let mut limits = joined_exact;
@@ -978,22 +1228,43 @@ mod tests {
                     RunBound::Work => limits.work = remaining,
                     _ => unreachable!(),
                 }
-                assert!(matches!(Requirements::joined_bounded(Some(original), Some(original),
+                assert!(
+                    matches!(Requirements::joined_bounded(Some(original), Some(original),
                     &bodies, size, &tables, Rc::new(RunMeter::new(limits))),
-                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound)
+                );
                 assert_eq!(original.uses, copied.uses);
             }
         }
-        assert!(matches!(Requirements::joined_bounded(Some(original), Some(original),
-            &bodies, original.bodies.len() - 1, &tables,
-            Rc::new(RunMeter::new(RunLimits::default()))), Err(RunError::InvalidReference {..})));
+        assert!(matches!(
+            Requirements::joined_bounded(
+                Some(original),
+                Some(original),
+                &bodies,
+                original.bodies.len() - 1,
+                &tables,
+                Rc::new(RunMeter::new(RunLimits::default()))
+            ),
+            Err(RunError::InvalidReference { .. })
+        ));
         drop(tables);
         let used = meter.charges();
-        let exact = RunLimits {nodes: used.nodes, edges: used.edges,
-            members: used.members, work: used.work};
-        original.copied(&producer::Copier {meter: Rc::new(RunMeter::new(exact))}).unwrap();
-        for (bound, amount) in [(RunBound::Nodes, used.nodes as u64),
-            (RunBound::Edges, used.edges as u64), (RunBound::Work, used.work)] {
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        original
+            .copied(&producer::Copier {
+                meter: Rc::new(RunMeter::new(exact)),
+            })
+            .unwrap();
+        for (bound, amount) in [
+            (RunBound::Nodes, used.nodes as u64),
+            (RunBound::Edges, used.edges as u64),
+            (RunBound::Work, used.work),
+        ] {
             assert!(amount > 0);
             for remaining in [0, amount - 1] {
                 let mut limits = exact;
@@ -1015,8 +1286,12 @@ mod tests {
     fn changed_row_target_invalidates_every_row_context() {
         let old = ir::DispatchRow {
             input_contract: None,
-            ty: ir::Type::Function {parameter: alloc::boxed::Box::new(ir::Type::Parameter(7)),
-                result: alloc::boxed::Box::new(ir::Type::Tuple(vec![ir::Type::Unit]))},
+            ty: ir::Type::Function {
+                parameter: alloc::boxed::Box::new(ir::Type::Parameter(7)),
+                result: alloc::boxed::Box::new(ir::Type::Tuple(vec![
+                    ir::Type::Unit,
+                ])),
+            },
             declared_arity: Some(0),
             receiver: ir::Type::Unit,
             receiver_spot: None,
@@ -1052,9 +1327,13 @@ mod tests {
                     dispatch: 0,
                     row: 0,
                     receiver: ir::Type::Tuple(vec![ir::Type::Parameter(7)]),
-                    bindings: vec![(7, ir::Type::Function {
-                        parameter: alloc::boxed::Box::new(ir::Type::Unit),
-                        result: alloc::boxed::Box::new(ir::Type::Unit)})],
+                    bindings: vec![(
+                        7,
+                        ir::Type::Function {
+                            parameter: alloc::boxed::Box::new(ir::Type::Unit),
+                            result: alloc::boxed::Box::new(ir::Type::Unit),
+                        },
+                    )],
                 },
             },
             BodyOperation {
@@ -1088,11 +1367,17 @@ mod tests {
             6,
             "live target retains contexts"
         );
-        let copier = producer::Copier {meter: Rc::new(RunMeter::new(RunLimits::default()))};
+        let copier = producer::Copier {
+            meter: Rc::new(RunMeter::new(RunLimits::default())),
+        };
         let original = captured.copied(&copier).unwrap();
         let mut preserved = original.copied(&copier).unwrap();
-        preserved.retain_rows_using(&tables,
-            Some(&Rc::new(RunMeter::new(RunLimits::default())))).unwrap();
+        preserved
+            .retain_rows_using(
+                &tables,
+                Some(&Rc::new(RunMeter::new(RunLimits::default()))),
+            )
+            .unwrap();
         assert_eq!(preserved.rows, original.rows);
         assert_eq!(preserved.row_identities, original.row_identities);
         assert_eq!(preserved.operations, original.operations);
@@ -1111,12 +1396,22 @@ mod tests {
         assert_eq!(bounded.body_operations(0).unwrap(), fixed);
         assert_eq!(bounded.body_uses(0).unwrap(), [0]);
         let used = meter.charges();
-        let exact = RunLimits {nodes: used.nodes, edges: used.edges,
-            members: used.members, work: used.work};
-        original.copied(&copier).unwrap().retain_rows_using(&tables,
-            Some(&Rc::new(RunMeter::new(exact)))).unwrap();
-        for (bound, amount) in [(RunBound::Nodes, used.nodes as u64),
-            (RunBound::Edges, used.edges as u64), (RunBound::Work, used.work)] {
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        original
+            .copied(&copier)
+            .unwrap()
+            .retain_rows_using(&tables, Some(&Rc::new(RunMeter::new(exact))))
+            .unwrap();
+        for (bound, amount) in [
+            (RunBound::Nodes, used.nodes as u64),
+            (RunBound::Edges, used.edges as u64),
+            (RunBound::Work, used.work),
+        ] {
             assert!(amount > 0);
             for remaining in [0, amount - 1] {
                 let mut limits = exact;
@@ -1126,9 +1421,11 @@ mod tests {
                     RunBound::Work => limits.work = remaining,
                     _ => unreachable!(),
                 }
-                assert!(matches!(original.copied(&copier).unwrap().retain_rows_using(
+                assert!(
+                    matches!(original.copied(&copier).unwrap().retain_rows_using(
                     &tables, Some(&Rc::new(RunMeter::new(limits)))),
-                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound)
+                );
                 assert_eq!(original.rows.len(), 1);
                 assert_eq!(original.operations[0].len(), 6);
             }

@@ -1,14 +1,14 @@
 //! Dispatch rows: the row a receiver selects. The compiler selects by a
 //! concrete type; a backend selects by the witness with the same
 //! function, so the two never disagree.
+use super::admission::charge as pay;
 use super::{builder::Builder, calls::Arguments};
+use crate::admission::{RunBound, RunMeter};
 use crate::{
     ir::{self, Type},
     mir::{self, Callee, Operand, Rvalue},
 };
 use alloc::{rc::Rc, vec::Vec};
-use crate::admission::{RunBound, RunMeter};
-use super::admission::charge as pay;
 
 /// A selected row and the row's parameters bound by the match.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,11 +25,24 @@ impl Drop for Selected {
 }
 impl Selected {
     fn copied(&self, meter: Option<&Rc<RunMeter>>) -> super::Lowered<Self> {
-        pay(meter, 0, self.bindings.len(), u64::try_from(self.bindings.len()).map_err(|_| RunBound::Work)?)?;
-        let mut result = Self { row: self.row, bindings: Vec::new() };
+        pay(
+            meter,
+            0,
+            self.bindings.len(),
+            u64::try_from(self.bindings.len()).map_err(|_| RunBound::Work)?,
+        )?;
+        let mut result = Self {
+            row: self.row,
+            bindings: Vec::new(),
+        };
         for (parameter, ty) in &self.bindings {
             let copied = match meter {
-                Some(meter) => crate::vm::admission::copy_type(ty, Rc::clone(meter))?.0.pop().expect("one copied binding"),
+                Some(meter) => {
+                    crate::vm::admission::copy_type(ty, Rc::clone(meter))?
+                        .0
+                        .pop()
+                        .expect("one copied binding")
+                }
                 None => ty.clone(),
             };
             result.bindings.push((*parameter, copied));
@@ -60,64 +73,146 @@ pub(super) fn select_with_meter(
     let mut found = None;
     for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
         pay(meter, 1, 0, 1)?;
-        let mut selected = Selected { row: index, bindings: Vec::new() };
-        if !unify(&row.receiver, receiver, &mut selected.bindings, meter)? { continue; }
-        if let (Some(pattern), Some(actual)) = (&row.argument, argument) {
-            if !unify(pattern, actual, &mut selected.bindings, meter)? { continue; }
+        let mut selected = Selected {
+            row: index,
+            bindings: Vec::new(),
+        };
+        if !unify(&row.receiver, receiver, &mut selected.bindings, meter)? {
+            continue;
         }
-        if matches!(row.target, ir::Implementation::Field(_)) { return Ok(Some(selected)); }
+        if let (Some(pattern), Some(actual)) = (&row.argument, argument) {
+            if !unify(pattern, actual, &mut selected.bindings, meter)? {
+                continue;
+            }
+        }
+        if matches!(row.target, ir::Implementation::Field(_)) {
+            return Ok(Some(selected));
+        }
         found.get_or_insert(selected);
     }
     Ok(found)
 }
 
 /// Original row matching order, with bounded copies of each owned binding.
-fn unify(pattern: &Type, actual: &Type, bindings: &mut Vec<(usize, Type)>, meter: Option<&Rc<RunMeter>>) -> super::Lowered<bool> {
+fn unify(
+    pattern: &Type,
+    actual: &Type,
+    bindings: &mut Vec<(usize, Type)>,
+    meter: Option<&Rc<RunMeter>>,
+) -> super::Lowered<bool> {
     pay(meter, 0, 1, 1)?;
     let mut pending = alloc::vec![(pattern, actual)];
     while let Some((pattern, actual)) = pending.pop() {
         pay(meter, 0, 0, 1)?;
         let parts = match (pattern, actual) {
             (Type::Parameter(parameter), actual) => {
-                pay(meter, 0, 0, u64::try_from(bindings.len()).map_err(|_| RunBound::Work)?)?;
-                if let Some((_, bound)) = bindings.iter().find(|(bound, _)| bound == parameter) {
+                pay(
+                    meter,
+                    0,
+                    0,
+                    u64::try_from(bindings.len())
+                        .map_err(|_| RunBound::Work)?,
+                )?;
+                if let Some((_, bound)) =
+                    bindings.iter().find(|(bound, _)| bound == parameter)
+                {
                     let equal = match meter {
-                        Some(meter) => crate::vm::admission::types_equal(bound, actual, meter)?,
+                        Some(meter) => crate::vm::admission::types_equal(
+                            bound, actual, meter,
+                        )?,
                         None => bound == actual,
                     };
-                    if !equal { return Ok(false); }
+                    if !equal {
+                        return Ok(false);
+                    }
                 } else {
                     pay(meter, 1, 1, 1)?;
                     let copied = match meter {
-                        Some(meter) => crate::vm::admission::copy_type(actual, Rc::clone(meter))?.0.pop().expect("one row binding"),
+                        Some(meter) => crate::vm::admission::copy_type(
+                            actual,
+                            Rc::clone(meter),
+                        )?
+                        .0
+                        .pop()
+                        .expect("one row binding"),
                         None => actual.clone(),
                     };
                     bindings.push((*parameter, copied));
                 }
                 continue;
             }
-            (Type::Meaning { index: a, arguments: x }, Type::Meaning { index: b, arguments: y }) if a == b => (x.as_slice(), y.as_slice()),
-            (Type::Tuple(x), Type::Tuple(y)) | (Type::Packed(x), Type::Packed(y))
-            | (Type::All(x), Type::All(y)) | (Type::Sum(x), Type::Sum(y)) => (x.as_slice(), y.as_slice()),
-            (Type::Array { element: a, length: n }, Type::Array { element: b, length: m })
-            | (Type::Function { parameter: a, result: n }, Type::Function { parameter: b, result: m }) => {
+            (
+                Type::Meaning {
+                    index: a,
+                    arguments: x,
+                },
+                Type::Meaning {
+                    index: b,
+                    arguments: y,
+                },
+            ) if a == b => (x.as_slice(), y.as_slice()),
+            (Type::Tuple(x), Type::Tuple(y))
+            | (Type::Packed(x), Type::Packed(y))
+            | (Type::All(x), Type::All(y))
+            | (Type::Sum(x), Type::Sum(y)) => (x.as_slice(), y.as_slice()),
+            (
+                Type::Array {
+                    element: a,
+                    length: n,
+                },
+                Type::Array {
+                    element: b,
+                    length: m,
+                },
+            )
+            | (
+                Type::Function {
+                    parameter: a,
+                    result: n,
+                },
+                Type::Function {
+                    parameter: b,
+                    result: m,
+                },
+            ) => {
                 pay(meter, 0, 2, 2)?;
-                pending.push((n.as_ref(), m.as_ref())); pending.push((a.as_ref(), b.as_ref())); continue;
+                pending.push((n.as_ref(), m.as_ref()));
+                pending.push((a.as_ref(), b.as_ref()));
+                continue;
             }
             (Type::Not(a), Type::Not(b)) => {
                 pay(meter, 0, 1, 1)?;
-                pending.push((a.as_ref(), b.as_ref())); continue;
+                pending.push((a.as_ref(), b.as_ref()));
+                continue;
             }
             (Type::Unit, Type::Unit) => continue,
             (Type::Number(a), Type::Number(b)) => {
-                pay(meter, 0, 0, u64::try_from(a.bit_length().max(b.bit_length()).div_ceil(64)).map_err(|_| RunBound::Work)?)?;
-                if a != b { return Ok(false); } continue;
+                pay(
+                    meter,
+                    0,
+                    0,
+                    u64::try_from(
+                        a.bit_length().max(b.bit_length()).div_ceil(64),
+                    )
+                    .map_err(|_| RunBound::Work)?,
+                )?;
+                if a != b {
+                    return Ok(false);
+                }
+                continue;
             }
             (Type::Session(a), Type::Session(b)) if a == b => continue,
             _ => return Ok(false),
         };
-        if parts.0.len() != parts.1.len() { return Ok(false); }
-        pay(meter, 0, parts.0.len(), u64::try_from(parts.0.len()).map_err(|_| RunBound::Work)?)?;
+        if parts.0.len() != parts.1.len() {
+            return Ok(false);
+        }
+        pay(
+            meter,
+            0,
+            parts.0.len(),
+            u64::try_from(parts.0.len()).map_err(|_| RunBound::Work)?,
+        )?;
         pending.extend(parts.0.iter().zip(parts.1).rev());
     }
     Ok(true)
@@ -170,37 +265,72 @@ pub(crate) fn select_by_head_with_work<E>(
 /// Whether a type names no parameter and no unfixed session meaning,
 /// so a dispatch on it is decided at compile time.
 pub fn concrete(ty: &Type) -> bool {
-    unbound(ty, &[], None).expect("ordinary classifier has no admission quota").is_none()
+    unbound(ty, &[], None)
+        .expect("ordinary classifier has no admission quota")
+        .is_none()
 }
-fn concrete_with_meter(ty: &Type, meter: Option<&Rc<RunMeter>>) -> super::Lowered<bool> {
+fn concrete_with_meter(
+    ty: &Type,
+    meter: Option<&Rc<RunMeter>>,
+) -> super::Lowered<bool> {
     Ok(unbound(ty, &[], meter)?.is_none())
 }
 
 /// First original meaning parameter not bound by this frame's witnesses.
-fn unbound(ty: &Type, hidden: &[usize], meter: Option<&Rc<RunMeter>>) -> super::Lowered<Option<usize>> {
+fn unbound(
+    ty: &Type,
+    hidden: &[usize],
+    meter: Option<&Rc<RunMeter>>,
+) -> super::Lowered<Option<usize>> {
     pay(meter, 0, 1, 1)?;
     let mut pending = alloc::vec![ty];
     while let Some(ty) = pending.pop() {
         pay(meter, 0, 0, 1)?;
         let children = match ty {
             Type::Parameter(parameter) => {
-                pay(meter, 0, 0, u64::try_from(hidden.len()).map_err(|_| RunBound::Work)?)?;
-                if !hidden.contains(parameter) { return Ok(Some(*parameter)); } continue;
+                pay(
+                    meter,
+                    0,
+                    0,
+                    u64::try_from(hidden.len()).map_err(|_| RunBound::Work)?,
+                )?;
+                if !hidden.contains(parameter) {
+                    return Ok(Some(*parameter));
+                }
+                continue;
             }
             Type::Session(slot) => return Ok(Some(*slot)),
-            Type::Meaning { arguments, .. } | Type::Tuple(arguments) | Type::Packed(arguments)
-            | Type::All(arguments) | Type::Sum(arguments) => arguments.as_slice(),
-            Type::Array { element: a, length: b } | Type::Function { parameter: a, result: b } => {
+            Type::Meaning { arguments, .. }
+            | Type::Tuple(arguments)
+            | Type::Packed(arguments)
+            | Type::All(arguments)
+            | Type::Sum(arguments) => arguments.as_slice(),
+            Type::Array {
+                element: a,
+                length: b,
+            }
+            | Type::Function {
+                parameter: a,
+                result: b,
+            } => {
                 pay(meter, 0, 2, 2)?;
-                pending.push(b); pending.push(a); continue;
+                pending.push(b);
+                pending.push(a);
+                continue;
             }
             Type::Not(inner) => {
                 pay(meter, 0, 1, 1)?;
-                pending.push(inner); continue;
+                pending.push(inner);
+                continue;
             }
             Type::Unit | Type::Number(_) => continue,
         };
-        pay(meter, 0, children.len(), u64::try_from(children.len()).map_err(|_| RunBound::Work)?)?;
+        pay(
+            meter,
+            0,
+            children.len(),
+            u64::try_from(children.len()).map_err(|_| RunBound::Work)?,
+        )?;
         pending.extend(children.iter().rev());
     }
     Ok(None)
@@ -316,12 +446,21 @@ impl Builder<'_, '_> {
                         .collect::<super::Lowered<Vec<_>>>()?,
                 );
             } else {
-                let mut hidden = super::thunks::type_parameters(&row.ty, self.lowering.admission_meter.as_ref())?;
+                let mut hidden = super::thunks::type_parameters(
+                    &row.ty,
+                    self.lowering.admission_meter.as_ref(),
+                )?;
                 if let Some(entry) = row.input_contract {
                     for id in super::thunks::input_parameters(
-                        &self.tables().entries[entry].predicate, self.lowering.admission_meter.as_ref(),
+                        &self.tables().entries[entry].predicate,
+                        self.lowering.admission_meter.as_ref(),
                     )? {
-                        self.lowering.charge(0, 0, u64::try_from(hidden.len()).map_err(|_| RunBound::Work)?)?;
+                        self.lowering.charge(
+                            0,
+                            0,
+                            u64::try_from(hidden.len())
+                                .map_err(|_| RunBound::Work)?,
+                        )?;
                         if !hidden.contains(&id) {
                             self.lowering.charge(0, 1, 1)?;
                             hidden.push(id);
@@ -363,7 +502,12 @@ impl Builder<'_, '_> {
             )?;
             arguments.args[..=from].rotate_right(1);
             if !parameters.0.is_empty() {
-                self.lowering.charge(0,0,u64::try_from(from.checked_add(1).ok_or(RunBound::Work)?).map_err(|_| RunBound::Work)?)?;
+                self.lowering.charge(
+                    0,
+                    0,
+                    u64::try_from(from.checked_add(1).ok_or(RunBound::Work)?)
+                        .map_err(|_| RunBound::Work)?,
+                )?;
                 parameters.0[..=from].rotate_right(1);
             }
             Some(Callee::Value(Operand::Local(function)))
@@ -383,11 +527,18 @@ impl Builder<'_, '_> {
         Ok({
             Some(match &row.target {
                 ir::Implementation::Field(index) => {
-                    let receiver=row.receiver_spot.unwrap_or(0);
+                    let receiver = row.receiver_spot.unwrap_or(0);
                     let value = arguments.args.remove(receiver);
                     if !parameters.0.is_empty() {
-                        self.lowering.charge(0,0,u64::try_from(parameters.0.len()-receiver).map_err(|_| RunBound::Work)?)?;
-                        drop(crate::value::resource::Forest(alloc::vec![parameters.0.remove(receiver)]));
+                        self.lowering.charge(
+                            0,
+                            0,
+                            u64::try_from(parameters.0.len() - receiver)
+                                .map_err(|_| RunBound::Work)?,
+                        )?;
+                        drop(crate::value::resource::Forest(alloc::vec![
+                            parameters.0.remove(receiver)
+                        ]));
                     }
                     if arguments.args.is_empty() {
                         self.assign(dest, Rvalue::Field(value, *index), node)?;
@@ -438,10 +589,16 @@ impl Builder<'_, '_> {
         node: usize,
     ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
         Ok({
-            let meter=self.lowering.admission_meter.as_ref().map(Rc::clone);
-            let mut parameters=if let Some(meter)=&meter {
-                self.copy_call_parameters(&arguments.args,signature.0.first(),meter)?
-            } else {crate::value::resource::Forest::default()};
+            let meter = self.lowering.admission_meter.as_ref().map(Rc::clone);
+            let mut parameters = if let Some(meter) = &meter {
+                self.copy_call_parameters(
+                    &arguments.args,
+                    signature.0.first(),
+                    meter,
+                )?
+            } else {
+                crate::value::resource::Forest::default()
+            };
             let source_receiver = if matches!(by, ir::Receiver::Value(_)) {
                 arguments.receiver.map(|receiver| {
                     let mut positions =
@@ -477,11 +634,29 @@ impl Builder<'_, '_> {
                     self.lowering.fixed(&tables.nodes[*value].ty)?
                 }
             };
-            let mut selected = if concrete_with_meter(&witness.0[0], self.lowering.admission_meter.as_ref())? {
-                select_with_meter(tables, member, &witness.0[0], argument, self.lowering.admission_meter.as_ref())?
-            } else { None };
+            let mut selected = if concrete_with_meter(
+                &witness.0[0],
+                self.lowering.admission_meter.as_ref(),
+            )? {
+                select_with_meter(
+                    tables,
+                    member,
+                    &witness.0[0],
+                    argument,
+                    self.lowering.admission_meter.as_ref(),
+                )?
+            } else {
+                None
+            };
             if let Some(found) = &selected {
-                if !selected_input_witnesses_bound(tables, member, found, self.lowering.admission_meter.as_ref())? { selected = None; }
+                if !selected_input_witnesses_bound(
+                    tables,
+                    member,
+                    found,
+                    self.lowering.admission_meter.as_ref(),
+                )? {
+                    selected = None;
+                }
             }
             let Some(selected) = selected else {
                 for (index, row) in
@@ -517,9 +692,11 @@ impl Builder<'_, '_> {
                         mir::Witness::Value(receiver)
                     }
                     ir::Receiver::Meaning(_) => {
-                        if let Some(parameter) =
-                            unbound(&witness.0[0], &self.hidden, self.lowering.admission_meter.as_ref())?
-                        {
+                        if let Some(parameter) = unbound(
+                            &witness.0[0],
+                            &self.hidden,
+                            self.lowering.admission_meter.as_ref(),
+                        )? {
                             self.lowering.unbound_witness(parameter);
                         }
                         mir::Witness::Meaning(
@@ -527,13 +704,16 @@ impl Builder<'_, '_> {
                         )
                     }
                 };
-                if let Some(meter)=&meter { self.record_call_parameters(parameters,None,meter)?; }
+                if let Some(meter) = &meter {
+                    self.record_call_parameters(parameters, None, meter)?;
+                }
                 return Ok(Some((
                     Callee::Dispatch { member, witness },
                     core::mem::take(&mut callable.0),
                 )));
             };
-            let mut copied_bindings = selected.copied(self.lowering.admission_meter.as_ref())?;
+            let mut copied_bindings =
+                selected.copied(self.lowering.admission_meter.as_ref())?;
             self.record_contract_row(
                 member,
                 selected.row,
@@ -556,25 +736,37 @@ impl Builder<'_, '_> {
                     &mut parameters,
                     node,
                 )? {
-                    if let Some(meter)=&meter { self.record_call_parameters(parameters,None,meter)?; }
+                    if let Some(meter) = &meter {
+                        self.record_call_parameters(parameters, None, meter)?;
+                    }
                     return Ok(Some((callee, Vec::new())));
                 }
                 let to = row.receiver_spot.expect("a value row has a receiver");
                 if from < to {
                     arguments.args[from..=to].rotate_left(1);
                     if !parameters.0.is_empty() {
-                        self.lowering.charge(0,0,u64::try_from(to-from+1).map_err(|_| RunBound::Work)?)?;
+                        self.lowering.charge(
+                            0,
+                            0,
+                            u64::try_from(to - from + 1)
+                                .map_err(|_| RunBound::Work)?,
+                        )?;
                         parameters.0[from..=to].rotate_left(1);
                     }
                 } else {
                     arguments.args[to..=from].rotate_right(1);
                     if !parameters.0.is_empty() {
-                        self.lowering.charge(0,0,u64::try_from(from-to+1).map_err(|_| RunBound::Work)?)?;
+                        self.lowering.charge(
+                            0,
+                            0,
+                            u64::try_from(from - to + 1)
+                                .map_err(|_| RunBound::Work)?,
+                        )?;
                         parameters.0[to..=from].rotate_right(1);
                     }
                 }
             }
-            let result=self.selected_target(
+            let result = self.selected_target(
                 row,
                 &selected.bindings,
                 &witness.0[0],
@@ -583,7 +775,11 @@ impl Builder<'_, '_> {
                 &mut parameters,
                 node,
             )?;
-            if result.is_some() { if let Some(meter)=&meter {self.record_call_parameters(parameters,None,meter)?;} }
+            if result.is_some() {
+                if let Some(meter) = &meter {
+                    self.record_call_parameters(parameters, None, meter)?;
+                }
+            }
             result
         })
     }
@@ -597,9 +793,20 @@ fn selected_input_witnesses_bound(
 ) -> super::Lowered<bool> {
     let row = &tables.dispatch[member].rows[selected.row];
     if let Some(entry) = row.input_contract {
-        for id in super::thunks::input_parameters(&tables.entries[entry].predicate, meter)? {
-            pay(meter, 0, 0, u64::try_from(selected.bindings.len()).map_err(|_| RunBound::Work)?)?;
-            if !selected.bindings.iter().any(|(bound, _)| *bound == id) { return Ok(false); }
+        for id in super::thunks::input_parameters(
+            &tables.entries[entry].predicate,
+            meter,
+        )? {
+            pay(
+                meter,
+                0,
+                0,
+                u64::try_from(selected.bindings.len())
+                    .map_err(|_| RunBound::Work)?,
+            )?;
+            if !selected.bindings.iter().any(|(bound, _)| *bound == id) {
+                return Ok(false);
+            }
         }
     }
     Ok(true)

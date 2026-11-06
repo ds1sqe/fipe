@@ -1,7 +1,7 @@
 //! Pure bounded access to the existing VM type operations.
 use crate::{
-    admission::{RunBound, RunMeter},
     admission::producer::Space,
+    admission::{RunBound, RunMeter},
     ir::{self, Type},
     value::resource::Forest,
 };
@@ -17,43 +17,92 @@ pub(crate) fn visit_typed<'a>(
     meter: Rc<RunMeter>,
     visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
 ) -> Result<bool, crate::admission::RunError> {
-    inspect_typed(value,ty,tables,prelude,meter,visit,|_,_,_|Ok(None)).map(|(valid,_)|valid)
+    inspect_typed(value, ty, tables, prelude, meter, visit, |_, _, _| Ok(None))
+        .map(|(valid, _)| valid)
 }
 
 pub(crate) fn inspect_typed<'a>(
-    value:&'a crate::value::Value,ty:&Type,tables:&ir::Tables,prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
-    mut visit:impl FnMut(&'a crate::value::Value,Forest)->Result<(),RunBound>,
-    mut packed:impl FnMut(&'a crate::value::Value,&[Type],&crate::value::Packed)->Result<Option<(Forest,bool)>,crate::admission::RunError>,
-)->Result<(bool,bool),crate::admission::RunError> {
-    let work=super::resource::Work::bounded(Rc::clone(&meter));let mut failure=None;
-    let result=super::fits::inspect(value,ty,tables,prelude,&work,|value,ty|visit(value,ty).map_err(|bound|{meter.refuse(bound);crate::value::Reason::Budget}),|value,parts,source| {
-        match packed(value,parts,source) {
-            Ok(Some((source,defer)))=>Ok(Some(super::fits::PackedExpectation {source,defer})),Ok(None)=>Ok(None),
-            Err(error)=>{failure=Some(error);Err(crate::value::Reason::Budget)},
-        }
-    });
-    if let Some(error)=failure {return Err(error);}
-    result.map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},crate::admission::RunError::from))
+    value: &'a crate::value::Value,
+    ty: &Type,
+    tables: &ir::Tables,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+    mut visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
+    mut packed: impl FnMut(
+        &'a crate::value::Value,
+        &[Type],
+        &crate::value::Packed,
+    ) -> Result<
+        Option<(Forest, bool)>,
+        crate::admission::RunError,
+    >,
+) -> Result<(bool, bool), crate::admission::RunError> {
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let mut failure = None;
+    let result = super::fits::inspect(
+        value,
+        ty,
+        tables,
+        prelude,
+        &work,
+        |value, ty| {
+            visit(value, ty).map_err(|bound| {
+                meter.refuse(bound);
+                crate::value::Reason::Budget
+            })
+        },
+        |value, parts, source| match packed(value, parts, source) {
+            Ok(Some((source, defer))) => {
+                Ok(Some(super::fits::PackedExpectation { source, defer }))
+            }
+            Ok(None) => Ok(None),
+            Err(error) => {
+                failure = Some(error);
+                Err(crate::value::Reason::Budget)
+            }
+        },
+    );
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    result.map_err(|_| {
+        meter.exhausted().map_or(
+            crate::admission::RunError::InvalidInputReference {
+                at: crate::admission::Locator::default(),
+            },
+            crate::admission::RunError::from,
+        )
+    })
 }
 
 pub(crate) fn visit_values<'a>(
     value: &'a crate::value::Value,
     meter: Rc<RunMeter>,
-    mut visit: impl FnMut(&'a crate::value::Value) -> Result<(), crate::admission::RunError>,
+    mut visit: impl FnMut(
+        &'a crate::value::Value,
+    ) -> Result<(), crate::admission::RunError>,
 ) -> Result<(), crate::admission::RunError> {
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    crate::value::resource::bounded_values(value,&mut |kind,amount| {
-        super::resource::data_charge(kind,amount,&work).map_err(|_| {
-            crate::admission::RunError::from(meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
-        })
-    },&mut visit)
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    crate::value::resource::bounded_values(
+        value,
+        &mut |kind, amount| {
+            super::resource::data_charge(kind, amount, &work).map_err(|_| {
+                crate::admission::RunError::from(
+                    meter
+                        .exhausted()
+                        .unwrap_or_else(|| meter.refuse(RunBound::Work)),
+                )
+            })
+        },
+        &mut visit,
+    )
 }
 
 fn type_references(
-    root:&Type,
-    tables:&ir::Tables,
-    work:&super::resource::Work,
-)->Result<(),crate::value::Reason> {
+    root: &Type,
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+) -> Result<(), crate::value::Reason> {
     type_references_using(root, tables, tables, work, &mut |_, _, _| Ok(()))
 }
 fn type_references_using(
@@ -61,73 +110,122 @@ fn type_references_using(
     tables: &ir::Tables,
     resolved: &ir::Tables,
     work: &super::resource::Work,
-    check: &mut impl FnMut(crate::admission::producer::Space, usize, bool) -> Result<(), crate::value::Reason>,
+    check: &mut impl FnMut(
+        crate::admission::producer::Space,
+        usize,
+        bool,
+    ) -> Result<(), crate::value::Reason>,
 ) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
-    let invalid=||Reason::Host("invalid value type reference".into());
+    let invalid = || Reason::Host("invalid value type reference".into());
     work.edges(1)?;
-    let mut pending=alloc::vec![(root, false)];
-    let mut sessions=alloc::vec::Vec::new();
-    while let Some((ty, current))=pending.pop() {
+    let mut pending = alloc::vec![(root, false)];
+    let mut sessions = alloc::vec::Vec::new();
+    while let Some((ty, current)) = pending.pop() {
         work.nodes(1)?;
         work.proof(1)?;
-        let context = if current {resolved} else {tables};
+        let context = if current { resolved } else { tables };
         match ty {
-            Type::Meaning {index,arguments}=>{
-                check(crate::admission::producer::Space::Meaning, *index, current)?;
-                let meaning=context.meanings.get(*index).ok_or_else(invalid)?;
-                if arguments.len()!=meaning.parameters.len()||meaning.parameter_kinds.len()!=meaning.parameters.len() {return Err(invalid());}
-            },
-            Type::Session(index)=>{
-                check(crate::admission::producer::Space::Session, *index, current)?;
-                let fixed=resolved.session_meanings.get(*index).ok_or_else(invalid)?;
-                work.proof(u64::try_from(sessions.len()).map_err(|_|work.overflow())?)?;
+            Type::Meaning { index, arguments } => {
+                check(
+                    crate::admission::producer::Space::Meaning,
+                    *index,
+                    current,
+                )?;
+                let meaning =
+                    context.meanings.get(*index).ok_or_else(invalid)?;
+                if arguments.len() != meaning.parameters.len()
+                    || meaning.parameter_kinds.len() != meaning.parameters.len()
+                {
+                    return Err(invalid());
+                }
+            }
+            Type::Session(index) => {
+                check(
+                    crate::admission::producer::Space::Session,
+                    *index,
+                    current,
+                )?;
+                let fixed = resolved
+                    .session_meanings
+                    .get(*index)
+                    .ok_or_else(invalid)?;
+                work.proof(
+                    u64::try_from(sessions.len())
+                        .map_err(|_| work.overflow())?,
+                )?;
                 if !sessions.contains(index) {
                     work.edges(1)?;
                     sessions.push(*index);
-                    if let Some(fixed)=fixed {work.edges(1)?;pending.push((fixed, true));}
+                    if let Some(fixed) = fixed {
+                        work.edges(1)?;
+                        pending.push((fixed, true));
+                    }
                 }
-            },
-            _=>(),
+            }
+            _ => (),
         }
-        super::resource::children_with(ty,&mut pending,work, |ty| (ty, current))?;
+        super::resource::children_with(ty, &mut pending, work, |ty| {
+            (ty, current)
+        })?;
     }
     Ok(())
 }
 
 /// Open retained prototypes do not supply an actual universal instantiation.
-pub(crate) fn concrete_type(root:&Type,meter:Rc<RunMeter>)->Result<bool,RunBound> {
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        work.edges(1)?;let mut pending=alloc::vec![root];
-        while let Some(ty)=pending.pop() {
-            work.nodes(1)?;work.proof(1)?;
-            if matches!(ty,Type::Parameter(_)|Type::Session(_)) {return Ok(false);}
-            super::resource::children(ty,&mut pending,&work)?;
+pub(crate) fn concrete_type(
+    root: &Type,
+    meter: Rc<RunMeter>,
+) -> Result<bool, RunBound> {
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        work.edges(1)?;
+        let mut pending = alloc::vec![root];
+        while let Some(ty) = pending.pop() {
+            work.nodes(1)?;
+            work.proof(1)?;
+            if matches!(ty, Type::Parameter(_) | Type::Session(_)) {
+                return Ok(false);
+            }
+            super::resource::children(ty, &mut pending, &work)?;
         }
-        Ok::<_,crate::value::Reason>(true)
+        Ok::<_, crate::value::Reason>(true)
     })();
-    result.map_err(|_|meter.exhausted().unwrap_or_else(||meter.refuse(RunBound::Work)))
+    result.map_err(|_| {
+        meter
+            .exhausted()
+            .unwrap_or_else(|| meter.refuse(RunBound::Work))
+    })
 }
 
-#[derive(Clone,Copy,PartialEq,Eq)]
-pub(crate) enum TestReach {References,Value}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TestReach {
+    References,
+    Value,
+}
 
 fn predicate_references(
-    predicate:&ir::Predicate,
-    tables:&ir::Tables,
-    work:&super::resource::Work,
-)->Result<(),crate::value::Reason> {
-    visit_predicate_tests(predicate,tables,work,&mut |_,_,_|Ok(()))
+    predicate: &ir::Predicate,
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+) -> Result<(), crate::value::Reason> {
+    visit_predicate_tests(predicate, tables, work, &mut |_, _, _| Ok(()))
 }
 
 fn visit_predicate_tests(
-    predicate:&ir::Predicate,
-    tables:&ir::Tables,
-    work:&super::resource::Work,
-    visit:&mut impl FnMut(usize,&[Type],bool)->Result<(),crate::value::Reason>,
-)->Result<(),crate::value::Reason> {
-    visit_predicate_tests_using(predicate, tables, tables, work, visit, &mut |_, _, _| Ok(()))
+    predicate: &ir::Predicate,
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+    visit: &mut impl FnMut(usize, &[Type], bool) -> Result<(), crate::value::Reason>,
+) -> Result<(), crate::value::Reason> {
+    visit_predicate_tests_using(
+        predicate,
+        tables,
+        tables,
+        work,
+        visit,
+        &mut |_, _, _| Ok(()),
+    )
 }
 fn visit_predicate_tests_using(
     predicate: &ir::Predicate,
@@ -135,33 +233,52 @@ fn visit_predicate_tests_using(
     resolved: &ir::Tables,
     work: &super::resource::Work,
     visit: &mut impl FnMut(usize, &[Type], bool) -> Result<(), crate::value::Reason>,
-    check: &mut impl FnMut(crate::admission::producer::Space, usize, bool) -> Result<(), crate::value::Reason>,
+    check: &mut impl FnMut(
+        crate::admission::producer::Space,
+        usize,
+        bool,
+    ) -> Result<(), crate::value::Reason>,
 ) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
     work.edges(1)?;
-    let mut pending=alloc::vec![(predicate,true)];
-    while let Some((predicate,direct))=pending.pop() {
+    let mut pending = alloc::vec![(predicate, true)];
+    while let Some((predicate, direct)) = pending.pop() {
         work.nodes(1)?;
         work.proof(1)?;
         match predicate {
-            ir::Predicate::All(parts)|ir::Predicate::Any(parts)=>{
+            ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
                 work.edges(parts.len())?;
-                work.proof(u64::try_from(parts.len()).map_err(|_|work.overflow())?)?;
-                pending.extend(parts.iter().map(|predicate|(predicate,direct)));
-            },
-            ir::Predicate::Function {parameter,result}=>{
-                work.edges(2)?;work.proof(2)?;
-                pending.push((parameter,false));pending.push((result,false));
-            },
-            ir::Predicate::Not(inner)=>{work.edges(1)?;pending.push((inner,direct));},
-            ir::Predicate::Test {index,meanings}=>{
+                work.proof(
+                    u64::try_from(parts.len()).map_err(|_| work.overflow())?,
+                )?;
+                pending
+                    .extend(parts.iter().map(|predicate| (predicate, direct)));
+            }
+            ir::Predicate::Function { parameter, result } => {
+                work.edges(2)?;
+                work.proof(2)?;
+                pending.push((parameter, false));
+                pending.push((result, false));
+            }
+            ir::Predicate::Not(inner) => {
+                work.edges(1)?;
+                pending.push((inner, direct));
+            }
+            ir::Predicate::Test { index, meanings } => {
                 check(crate::admission::producer::Space::Test, *index, false)?;
-                let test=tables.tests.get(*index).ok_or_else(||Reason::Host("invalid guard test".into()))?;
-                if test.parameters.len()!=meanings.len() {return Err(Reason::Host("invalid guard witnesses".into()));}
-                for ty in meanings {type_references_using(ty,tables,resolved,work,check)?;}
-                visit(*index,meanings,direct)?;
-            },
-            ir::Predicate::Nonzero {..}=>(),
+                let test = tables
+                    .tests
+                    .get(*index)
+                    .ok_or_else(|| Reason::Host("invalid guard test".into()))?;
+                if test.parameters.len() != meanings.len() {
+                    return Err(Reason::Host("invalid guard witnesses".into()));
+                }
+                for ty in meanings {
+                    type_references_using(ty, tables, resolved, work, check)?;
+                }
+                visit(*index, meanings, direct)?;
+            }
+            ir::Predicate::Nonzero { .. } => (),
         }
     }
     Ok(())
@@ -170,101 +287,212 @@ fn visit_predicate_tests_using(
 /// Retain the original test-code contexts of a captured guard. This is source
 /// reach, not certification of the guard's entry/spot/witness authority.
 pub(crate) fn guard_test_contexts(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    guard:&crate::value::Guard,
-    reach:TestReach,
-    meter:Rc<RunMeter>,
-    visit:impl FnMut(usize,Forest,bool)->Result<(),RunBound>,
-)->Result<(),crate::admission::RunError> {
-    test_contexts(program,shapes,guard.entry,&guard.predicate,&guard.witnesses,reach,meter,visit)
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    guard: &crate::value::Guard,
+    reach: TestReach,
+    meter: Rc<RunMeter>,
+    visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
+) -> Result<(), crate::admission::RunError> {
+    test_contexts(
+        program,
+        shapes,
+        guard.entry,
+        &guard.predicate,
+        &guard.witnesses,
+        reach,
+        meter,
+        visit,
+    )
 }
 
 pub(crate) fn test_contexts(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    entry:usize,predicate:&ir::Predicate,witnesses:&Rc<[(usize,Rc<crate::value::Meaning>)]>,reach:TestReach,meter:Rc<RunMeter>,
-    mut visit:impl FnMut(usize,Forest,bool)->Result<(),RunBound>,
-)->Result<(),crate::admission::RunError> {
-    use crate::{admission::{Locator,RunError},value::Reason};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        let invalid=||Reason::Host("invalid guard test context".into());
-        let tables=program.tables.borrow();
-        if tables.entries.get(entry).is_none() {return Err(invalid());}
-        visit_predicate_tests(predicate,&tables,&work,&mut |index,arguments,direct| {
-            let test=tables.tests.get(index).ok_or_else(invalid)?;
-            let body_index=program.tests.get(index).and_then(|body|*body).ok_or_else(invalid)?;
-            let body=program.bodies.get(body_index).ok_or_else(invalid)?;
-            let shape=shapes.get(body_index).and_then(Option::as_ref).ok_or_else(invalid)?;
-            if body.node!=test.body || shape.source_node!=body.node || body.arity!=1 || body.captures!=0 || body.hidden.as_slice()!=test.parameters.as_slice() {return Err(invalid());}
-            let mut meanings=super::resource::predicate_meanings(arguments,witnesses,&tables,&work)?;
-            if meanings.0.len()!=body.hidden.len() {return Err(invalid());}
-            work.edges(shape.parameters.len())?;
-            for parameter in &shape.parameters {
-                // These are test-local binders, not the creator's witness keys.
-                work.nodes(1)?;meanings.0.push(Type::Parameter(*parameter));
-            }
-            // Dormant Function syntax still validates its original body and
-            // witnesses; it does not execute a Test on the enclosing value.
-            if reach==TestReach::Value&&!direct {return Ok(());}
-            visit(body_index,meanings,direct).map_err(|bound|{meter.refuse(bound);Reason::Budget})
-        })
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    entry: usize,
+    predicate: &ir::Predicate,
+    witnesses: &Rc<[(usize, Rc<crate::value::Meaning>)]>,
+    reach: TestReach,
+    meter: Rc<RunMeter>,
+    mut visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
+) -> Result<(), crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let invalid = || Reason::Host("invalid guard test context".into());
+        let tables = program.tables.borrow();
+        if tables.entries.get(entry).is_none() {
+            return Err(invalid());
+        }
+        visit_predicate_tests(
+            predicate,
+            &tables,
+            &work,
+            &mut |index, arguments, direct| {
+                let test = tables.tests.get(index).ok_or_else(invalid)?;
+                let body_index = program
+                    .tests
+                    .get(index)
+                    .and_then(|body| *body)
+                    .ok_or_else(invalid)?;
+                let body =
+                    program.bodies.get(body_index).ok_or_else(invalid)?;
+                let shape = shapes
+                    .get(body_index)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(invalid)?;
+                if body.node != test.body
+                    || shape.source_node != body.node
+                    || body.arity != 1
+                    || body.captures != 0
+                    || body.hidden.as_slice() != test.parameters.as_slice()
+                {
+                    return Err(invalid());
+                }
+                let mut meanings = super::resource::predicate_meanings(
+                    arguments, witnesses, &tables, &work,
+                )?;
+                if meanings.0.len() != body.hidden.len() {
+                    return Err(invalid());
+                }
+                work.edges(shape.parameters.len())?;
+                for parameter in &shape.parameters {
+                    // These are test-local binders, not the creator's witness keys.
+                    work.nodes(1)?;
+                    meanings.0.push(Type::Parameter(*parameter));
+                }
+                // Dormant Function syntax still validates its original body and
+                // witnesses; it does not execute a Test on the enclosing value.
+                if reach == TestReach::Value && !direct {
+                    return Ok(());
+                }
+                visit(body_index, meanings, direct).map_err(|bound| {
+                    meter.refuse(bound);
+                    Reason::Budget
+                })
+            },
+        )
     })();
-    result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidInputReference {at:Locator::default()},|bound|RunError::LimitExceeded {bound,at:Locator::default()}))
+    result.map_err(|_: Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidInputReference {
+                at: Locator::default(),
+            },
+            |bound| RunError::LimitExceeded {
+                bound,
+                at: Locator::default(),
+            },
+        )
+    })
 }
 
-pub(crate) fn entry_witnesses(program:&crate::mir::Program,body_index:usize,meanings:&[Type],predicate:&ir::Predicate,meter:Rc<RunMeter>)->Result<Rc<[(usize,Rc<crate::value::Meaning>)]>,crate::admission::RunError> {
-    let work=super::resource::Work::bounded(Rc::clone(&meter));let body=program.bodies.get(body_index).ok_or(crate::admission::RunError::InvalidReference {at:crate::admission::Locator::default()})?;
-    super::resource::capture_predicate(predicate,true,&body.hidden,meanings,&program.tables.borrow(),&work).map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidReference {at:crate::admission::Locator::default()},Into::into))
+pub(crate) fn entry_witnesses(
+    program: &crate::mir::Program,
+    body_index: usize,
+    meanings: &[Type],
+    predicate: &ir::Predicate,
+    meter: Rc<RunMeter>,
+) -> Result<Rc<[(usize, Rc<crate::value::Meaning>)]>, crate::admission::RunError>
+{
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let body = program.bodies.get(body_index).ok_or(
+        crate::admission::RunError::InvalidReference {
+            at: crate::admission::Locator::default(),
+        },
+    )?;
+    super::resource::capture_predicate(
+        predicate,
+        true,
+        &body.hidden,
+        meanings,
+        &program.tables.borrow(),
+        &work,
+    )
+    .map_err(|_| {
+        meter.exhausted().map_or(
+            crate::admission::RunError::InvalidReference {
+                at: crate::admission::Locator::default(),
+            },
+            Into::into,
+        )
+    })
 }
 
 /// Check transparent value references in the selected physical table context.
 /// Body references and closure-owned place types are checked by the callable queue.
 pub(crate) fn value_references(
-    value:&crate::value::Value,
-    tables:&ir::Tables,
-    meter:Rc<RunMeter>,
-)->Result<(),crate::admission::RunError> {
-    use crate::{admission::{Locator,RunError},value::Reason};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=value_reference(value,tables,&work);
-    result.map_err(|_:Reason|meter.exhausted().map_or(
-        RunError::InvalidInputReference {at:Locator::default()},RunError::from,
-    ))
+    value: &crate::value::Value,
+    tables: &ir::Tables,
+    meter: Rc<RunMeter>,
+) -> Result<(), crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = value_reference(value, tables, &work);
+    result.map_err(|_: Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidInputReference {
+                at: Locator::default(),
+            },
+            RunError::from,
+        )
+    })
 }
 
 fn value_reference(
-    value:&crate::value::Value,
-    tables:&ir::Tables,
-    work:&super::resource::Work,
-)->Result<(),crate::value::Reason> {
-    use crate::value::{Reason,Value};
-        let invalid=||Reason::Host("invalid value reference".into());
-        match value {
-            Value::Record(record)=>{
-                let meaning=tables.meanings.get(record.meaning).ok_or_else(invalid)?;
-                let constructor=meaning.constructors.get(record.constructor).ok_or_else(invalid)?;
-                if constructor.fields.len()!=record.fields.len() {return Err(invalid());}
-            },
-            Value::Meaning(meaning)=>type_references(meaning.as_type(),tables,work)?,
-            Value::Resource(reference)=>{drop(super::resource::current(reference.resource_type(),tables,work)?);},
-            Value::Packed(packed)=>{
-                if packed.association().is_some() {
-                    drop(super::resource::packed_type(packed,false,tables,work)?);
-                    drop(super::resource::packed_type(packed,true,tables,work)?);
-                } else {
-                    type_references(packed.source_type(),tables,work)?;
-                    type_references(packed.target_type(),tables,work)?;
-                }
-                if let Value::Packed(inner)=packed.value() {
-                    if !super::resource::packed_link(packed,inner,work)? {return Err(invalid());}
-                }
-            },
-            _=>(),
+    value: &crate::value::Value,
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+) -> Result<(), crate::value::Reason> {
+    use crate::value::{Reason, Value};
+    let invalid = || Reason::Host("invalid value reference".into());
+    match value {
+        Value::Record(record) => {
+            let meaning =
+                tables.meanings.get(record.meaning).ok_or_else(invalid)?;
+            let constructor = meaning
+                .constructors
+                .get(record.constructor)
+                .ok_or_else(invalid)?;
+            if constructor.fields.len() != record.fields.len() {
+                return Err(invalid());
+            }
         }
-        Ok(())
- }
+        Value::Meaning(meaning) => {
+            type_references(meaning.as_type(), tables, work)?
+        }
+        Value::Resource(reference) => {
+            drop(super::resource::current(
+                reference.resource_type(),
+                tables,
+                work,
+            )?);
+        }
+        Value::Packed(packed) => {
+            if packed.association().is_some() {
+                drop(super::resource::packed_type(
+                    packed, false, tables, work,
+                )?);
+                drop(super::resource::packed_type(packed, true, tables, work)?);
+            } else {
+                type_references(packed.source_type(), tables, work)?;
+                type_references(packed.target_type(), tables, work)?;
+            }
+            if let Value::Packed(inner) = packed.value() {
+                if !super::resource::packed_link(packed, inner, work)? {
+                    return Err(invalid());
+                }
+            }
+        }
+        _ => (),
+    }
+    Ok(())
+}
 
 /// Stream the original With value's type, instantiated in its still-live owner.
 /// This is provenance projection, not graph, membership or transport admission.
@@ -272,37 +500,78 @@ pub(crate) fn visit_environment<'a>(
     machine: &'a super::Machine,
     program: &crate::mir::Program,
     meter: Rc<RunMeter>,
-    mut visit: impl FnMut(usize,&'a crate::value::Value,Forest)->Result<(),crate::admission::RunError>,
-) -> Result<(),crate::admission::RunError> {
-    use crate::admission::{Locator,RunError};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
+    mut visit: impl FnMut(
+        usize,
+        &'a crate::value::Value,
+        Forest,
+    ) -> Result<(), crate::admission::RunError>,
+) -> Result<(), crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
     for entry in &machine.environment {
         meter.nodes(1)?;
-        let (frame_index,body_index,node_index)=entry.origin.ok_or(RunError::InvalidReference {at:Locator::default()})?;
-        let at=Locator {body:Some(body_index),node:Some(node_index),..Locator::default()};
-        let invalid=||RunError::InvalidReference {at};
-        let Some(super::Frame::Body(frame))=machine.frames.get(frame_index) else {return Err(invalid())};
-        if frame.body!=body_index {return Err(invalid());}
-        let body=program.bodies.get(body_index).ok_or_else(invalid)?;
-        let tables=program.tables.borrow();
-        let node=tables.nodes.get(node_index).ok_or_else(invalid)?;
-        let crate::ir::Kind::With {key,value,..}=&node.kind else {return Err(invalid())};
-        if *key!=entry.key || tables.keys.get(*key).is_none() {return Err(invalid());}
-        let original=&tables.nodes.get(*value).ok_or_else(invalid)?.ty;
-        let projected=if machine.admission_shapes.is_empty() {
-            super::resource::materialize(original,&body.hidden,&frame.meanings,&tables,&work,&mut Ok)
-        } else {project_frame(machine,frame,program,original,&work)}
-            .map_err(|_|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))?;
+        let (frame_index, body_index, node_index) =
+            entry.origin.ok_or(RunError::InvalidReference {
+                at: Locator::default(),
+            })?;
+        let at = Locator {
+            body: Some(body_index),
+            node: Some(node_index),
+            ..Locator::default()
+        };
+        let invalid = || RunError::InvalidReference { at };
+        let Some(super::Frame::Body(frame)) = machine.frames.get(frame_index)
+        else {
+            return Err(invalid());
+        };
+        if frame.body != body_index {
+            return Err(invalid());
+        }
+        let body = program.bodies.get(body_index).ok_or_else(invalid)?;
+        let tables = program.tables.borrow();
+        let node = tables.nodes.get(node_index).ok_or_else(invalid)?;
+        let crate::ir::Kind::With { key, value, .. } = &node.kind else {
+            return Err(invalid());
+        };
+        if *key != entry.key || tables.keys.get(*key).is_none() {
+            return Err(invalid());
+        }
+        let original = &tables.nodes.get(*value).ok_or_else(invalid)?.ty;
+        let projected = if machine.admission_shapes.is_empty() {
+            super::resource::materialize(
+                original,
+                &body.hidden,
+                &frame.meanings,
+                &tables,
+                &work,
+                &mut Ok,
+            )
+        } else {
+            project_frame(machine, frame, program, original, &work)
+        }
+        .map_err(|_| {
+            meter.exhausted().map_or_else(invalid, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+        })?;
         drop(tables);
         meter.edges(1)?;
-        visit(entry.key,&entry.value,projected)?;
+        visit(entry.key, &entry.value, projected)?;
     }
     Ok(())
 }
 
-pub(crate) fn types_equal(a: &Type, b: &Type, meter: &Rc<RunMeter>) -> Result<bool, RunBound> {
-    super::resource::equal_current(a, b, &super::resource::Work::bounded(Rc::clone(meter)))
-        .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
+pub(crate) fn types_equal(
+    a: &Type,
+    b: &Type,
+    meter: &Rc<RunMeter>,
+) -> Result<bool, RunBound> {
+    super::resource::equal_current(
+        a,
+        b,
+        &super::resource::Work::bounded(Rc::clone(meter)),
+    )
+    .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
 /// Preserve raw session slots while copying syntax; semantic substitution belongs
@@ -621,34 +890,72 @@ mod tests {
 #[cfg(test)]
 mod environment_tests {
     use super::*;
-    use crate::{admission::{Limits,ProducerLimits,RunLimits,RunError,producer::{CheckedSession,Executable}}, embed::Outcome, value::{Value,Reason}, vm::{Machine,Frame}};
+    use crate::{
+        admission::{
+            producer::{CheckedSession, Executable},
+            Limits, ProducerLimits, RunError, RunLimits,
+        },
+        embed::Outcome,
+        value::{Reason, Value},
+        vm::{Frame, Machine},
+    };
 
     fn executable() -> Executable {
-        let mut declarations=crate::decl::Declarations::new();
+        let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub inspect: () -> Integer").unwrap();
-        let mut session=CheckedSession::new(declarations,crate::check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();
-        let Outcome::Done(Ok(report))=session.line("with marker 7 { inspect () }") else {panic!("source")};
-        assert!(report.diagnostics().is_empty(),"{:?}",report.diagnostics());
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(report)) =
+            session.line("with marker 7 { inspect () }")
+        else {
+            panic!("source")
+        };
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         report.executable().unwrap().clone()
     }
 
     #[test]
-    fn accepted_execution_retains_actual_environment_origin_without_a_proof_meter() {
+    fn accepted_execution_retains_actual_environment_origin_without_a_proof_meter(
+    ) {
         let code = executable();
         let mut ordinary = Machine::new(None);
         let expected = ordinary.run(&code.0.program);
         assert!(matches!(expected, Outcome::Request(_)));
-        assert!(ordinary.environment.iter().all(|entry| entry.origin.is_none()));
+        assert!(ordinary
+            .environment
+            .iter()
+            .all(|entry| entry.origin.is_none()));
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup))
-            .unwrap().finish(&[], Rc::clone(&setup)).unwrap();
+        let ready = prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap()
+        .finish(&[], Rc::clone(&setup))
+        .unwrap();
         let prepared_charges = setup.charges();
         let (program, _owners, _lease) = ready.install(&mut machine);
         assert!(machine.admission_meter.is_none());
         assert!(!machine.admission_shapes.is_empty());
         assert_eq!(run_installed(&mut machine), expected);
-        assert!(machine.environment.iter().all(|entry| entry.origin.is_some()));
+        assert!(machine
+            .environment
+            .iter()
+            .all(|entry| entry.origin.is_some()));
         let before = machine.charged();
         assert_eq!(before, ordinary.charged());
         let mut count = 0;
@@ -663,8 +970,15 @@ mod environment_tests {
         assert_eq!(count, 1);
         assert_eq!(machine.charged(), before);
         assert_eq!(setup.charges(), prepared_charges);
-        let expected = ordinary.reply(&code.0.program, crate::embed::Reply::Value(Ok(Value::Int(9))));
-        assert_eq!(machine.reply(&program, crate::embed::Reply::Value(Ok(Value::Int(9)))), expected);
+        let expected = ordinary.reply(
+            &code.0.program,
+            crate::embed::Reply::Value(Ok(Value::Int(9))),
+        );
+        assert_eq!(
+            machine
+                .reply(&program, crate::embed::Reply::Value(Ok(Value::Int(9)))),
+            expected
+        );
         assert!(matches!(expected, Outcome::Done(Ok(Value::Int(9)))));
         assert_eq!(machine.charged(), ordinary.charged());
         assert!(machine.environment.is_empty());
@@ -672,50 +986,87 @@ mod environment_tests {
 
     #[test]
     fn actual_push_reserves_entry_before_growth_with_independent_quota() {
-        let code=executable();
-        let trial=|limits| {
-            let mut machine=Machine::new(None);
+        let code = executable();
+        let trial = |limits| {
+            let mut machine = Machine::new(None);
             machine.begin(&code.0.program);
-            let program=machine.joined();
+            let program = machine.joined();
             machine.enter_next(&program).unwrap();
             loop {
-                let Frame::Body(frame)=machine.frames.last().unwrap() else {panic!("original main")};
-                let block=&program.bodies[frame.body].blocks[frame.block];
-                if matches!(block.statements.get(frame.statement),Some(crate::mir::Statement::Push {..})) {break;}
-                assert!(matches!(machine.step(&program),Ok(super::super::Flow::Continue)));
+                let Frame::Body(frame) = machine.frames.last().unwrap() else {
+                    panic!("original main")
+                };
+                let block = &program.bodies[frame.body].blocks[frame.block];
+                if matches!(
+                    block.statements.get(frame.statement),
+                    Some(crate::mir::Statement::Push { .. })
+                ) {
+                    break;
+                }
+                assert!(matches!(
+                    machine.step(&program),
+                    Ok(super::super::Flow::Continue)
+                ));
             }
-            let meter=Rc::new(RunMeter::new(limits));
-            install_meter(&mut machine,Rc::clone(&meter));
-            let capacity=machine.environment.capacity();
-            let fuel=machine.charged();
-            let result=machine.step(&program);
-            if let Err(fault)=&result {
-                assert!(matches!(fault.reason,Reason::Budget));
+            let meter = Rc::new(RunMeter::new(limits));
+            install_meter(&mut machine, Rc::clone(&meter));
+            let capacity = machine.environment.capacity();
+            let fuel = machine.charged();
+            let result = machine.step(&program);
+            if let Err(fault) = &result {
+                assert!(matches!(fault.reason, Reason::Budget));
                 assert!(machine.environment.is_empty());
-                assert_eq!(machine.environment.capacity(),capacity);
+                assert_eq!(machine.environment.capacity(), capacity);
             } else {
-                assert_eq!(machine.environment.len(),1);
-                assert_eq!(machine.environment[0].value,Value::Int(7));
+                assert_eq!(machine.environment.len(), 1);
+                assert_eq!(machine.environment[0].value, Value::Int(7));
                 assert!(machine.environment[0].origin.is_some());
             }
-            assert_eq!(machine.charged(),fuel,"proof quota does not consume original fuel");
-            (result.is_ok(),meter.charges(),meter.exhausted())
+            assert_eq!(
+                machine.charged(),
+                fuel,
+                "proof quota does not consume original fuel"
+            );
+            (result.is_ok(), meter.charges(), meter.exhausted())
         };
-        let (ok,charges,_)=trial(RunLimits::default());
+        let (ok, charges, _) = trial(RunLimits::default());
         assert!(ok);
-        let exact=RunLimits {nodes:charges.nodes,edges:charges.edges,members:charges.members,work:charges.work};
+        let exact = RunLimits {
+            nodes: charges.nodes,
+            edges: charges.edges,
+            members: charges.members,
+            work: charges.work,
+        };
         assert!(trial(exact).0);
-        for (limits,bound) in [
-            (RunLimits {nodes:0,..exact},RunBound::Nodes),
-            (RunLimits {nodes:exact.nodes-1,..exact},RunBound::Nodes),
-            (RunLimits {edges:0,..exact},RunBound::Edges),
-            (RunLimits {edges:exact.edges-1,..exact},RunBound::Edges),
-            (RunLimits {work:0,..exact},RunBound::Work),
-            (RunLimits {work:exact.work-1,..exact},RunBound::Work),
+        for (limits, bound) in [
+            (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
+            (
+                RunLimits {
+                    nodes: exact.nodes - 1,
+                    ..exact
+                },
+                RunBound::Nodes,
+            ),
+            (RunLimits { edges: 0, ..exact }, RunBound::Edges),
+            (
+                RunLimits {
+                    edges: exact.edges - 1,
+                    ..exact
+                },
+                RunBound::Edges,
+            ),
+            (RunLimits { work: 0, ..exact }, RunBound::Work),
+            (
+                RunLimits {
+                    work: exact.work - 1,
+                    ..exact
+                },
+                RunBound::Work,
+            ),
         ] {
-            let (ok,_,exhausted)=trial(limits);
+            let (ok, _, exhausted) = trial(limits);
             assert!(!ok);
-            assert_eq!(exhausted,Some(bound));
+            assert_eq!(exhausted, Some(bound));
         }
     }
 
@@ -723,28 +1074,70 @@ mod environment_tests {
     fn missing_or_mismatched_environment_origin_is_never_projected() {
         // Mechanical metadata validation, including the installed valid baseline.
         // Genuine production provenance is exercised in producer suspension tests.
-        let code=executable();
-        let mut machine=Machine::new(None);
-        assert!(matches!(machine.run(&code.0.program),Outcome::Request(_)));
-        let program=machine.joined();
-        let body=match &machine.frames[0] {Frame::Body(frame)=>frame.body,_=>panic!("original owner")};
-        let node=program.bodies[body].blocks.iter().find_map(|block|block.statements.iter().zip(&block.nodes).find_map(|(statement,node)|matches!(statement,crate::mir::Statement::Push {..}).then_some(*node))).unwrap();
-        let valid=Some((0,body,node));
-        let not_with=program.tables.borrow().nodes.iter().position(|node|!matches!(node.kind,crate::ir::Kind::With {..})).unwrap();
-        machine.environment[0].origin=valid;
+        let code = executable();
+        let mut machine = Machine::new(None);
+        assert!(matches!(machine.run(&code.0.program), Outcome::Request(_)));
+        let program = machine.joined();
+        let body = match &machine.frames[0] {
+            Frame::Body(frame) => frame.body,
+            _ => panic!("original owner"),
+        };
+        let node = program.bodies[body]
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block.statements.iter().zip(&block.nodes).find_map(
+                    |(statement, node)| {
+                        matches!(statement, crate::mir::Statement::Push { .. })
+                            .then_some(*node)
+                    },
+                )
+            })
+            .unwrap();
+        let valid = Some((0, body, node));
+        let not_with = program
+            .tables
+            .borrow()
+            .nodes
+            .iter()
+            .position(|node| !matches!(node.kind, crate::ir::Kind::With { .. }))
+            .unwrap();
+        machine.environment[0].origin = valid;
         visit_environment(&machine,&program,Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
             assert_eq!(value,&Value::Int(7));
             assert!(matches!(&ty.0[0],Type::Meaning {index,arguments} if arguments.is_empty() && program.tables.borrow().meanings[*index].label=="Integer"));
             Ok(())
         }).unwrap();
         // Mechanical negative metadata controls; none is admitted or executed.
-        for origin in [None,Some((usize::MAX,body,node)),Some((0,usize::MAX,node)),Some((0,body,usize::MAX)),Some((0,body,not_with))] {
-            machine.environment[0].origin=origin;
-            assert!(matches!(visit_environment(&machine,&program,Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|panic!("invalid root must not escape")),Err(RunError::InvalidReference {..})));
+        for origin in [
+            None,
+            Some((usize::MAX, body, node)),
+            Some((0, usize::MAX, node)),
+            Some((0, body, usize::MAX)),
+            Some((0, body, not_with)),
+        ] {
+            machine.environment[0].origin = origin;
+            assert!(matches!(
+                visit_environment(
+                    &machine,
+                    &program,
+                    Rc::new(RunMeter::new(RunLimits::default())),
+                    |_, _, _| panic!("invalid root must not escape")
+                ),
+                Err(RunError::InvalidReference { .. })
+            ));
         }
-        machine.environment[0].origin=valid;
-        machine.environment[0].key=usize::MAX;
-        assert!(matches!(visit_environment(&machine,&program,Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|panic!("wrong key must not escape")),Err(RunError::InvalidReference {..})));
+        machine.environment[0].origin = valid;
+        machine.environment[0].key = usize::MAX;
+        assert!(matches!(
+            visit_environment(
+                &machine,
+                &program,
+                Rc::new(RunMeter::new(RunLimits::default())),
+                |_, _, _| panic!("wrong key must not escape")
+            ),
+            Err(RunError::InvalidReference { .. })
+        ));
     }
 }
 
@@ -831,7 +1224,9 @@ impl PreparedProgram {
     pub(crate) fn prelude(&self) -> &crate::value::Prelude {
         &self.prelude
     }
-    pub(crate) fn target_catalog(&self) -> &crate::admission::producer::Catalog {
+    pub(crate) fn target_catalog(
+        &self,
+    ) -> &crate::admission::producer::Catalog {
         &self.code.0.catalog
     }
     pub(crate) fn intrinsics(&self) -> &crate::admission::Interface {
@@ -1241,9 +1636,11 @@ pub(crate) fn begin_installed_with_input(
     if let Err(reason) = machine.admit_input(&program, &input) {
         machine.end();
         machine.stepping = false;
-        machine.stops.push_back(super::Stop::Done(Err(
-            super::Machine::fault(&program, line, reason),
-        )));
+        machine
+            .stops
+            .push_back(super::Stop::Done(Err(super::Machine::fault(
+                &program, line, reason,
+            ))));
         return;
     }
     machine.input = Some(super::Input::Owed { value: input, line });
@@ -1254,18 +1651,14 @@ pub(crate) fn begin_installed_with_input(
 pub(crate) fn input_spot<T>(
     program: &crate::mir::Program,
     meter: &RunMeter,
-    visit: impl FnOnce(
-        &Type,
-        &ir::Tables,
-    ) -> Result<T, crate::admission::RunError>,
+    visit: impl FnOnce(&Type, &ir::Tables) -> Result<T, crate::admission::RunError>,
 ) -> Result<T, crate::admission::RunError> {
     meter.work(1)?;
     let tables = program.tables.borrow();
-    let spot = super::borrowed_input_spot(program, &tables).map_err(
-        |error| crate::admission::RunError::InputArity {
-            spots: error.spots,
-        },
-    )?;
+    let spot =
+        super::borrowed_input_spot(program, &tables).map_err(|error| {
+            crate::admission::RunError::InputArity { spots: error.spots }
+        })?;
     visit(spot, &tables)
 }
 
@@ -1353,7 +1746,11 @@ impl InvocationShape {
             )?;
             types.0.append(&mut copied.0);
         }
-        Ok(Self { types, arity, instantiation:None })
+        Ok(Self {
+            types,
+            arity,
+            instantiation: None,
+        })
     }
 }
 
@@ -1386,7 +1783,14 @@ impl super::Machine {
                         "missing invocation creation shape".into(),
                     )
                 })?;
-            invocation_context(program,(frame.body,frame.block),metadata,&work,&mut |ty|project_frame(self,frame,program,ty,&work)).map(Some)
+            invocation_context(
+                program,
+                (frame.body, frame.block),
+                metadata,
+                &work,
+                &mut |ty| project_frame(self, frame, program, ty, &work),
+            )
+            .map(Some)
         })();
         shape
     }
@@ -1485,106 +1889,170 @@ pub(crate) fn call_contract(
 }
 
 fn invocation_context(
-    program:&crate::mir::Program,
-    site:(usize,usize),
-    metadata:&crate::compile::admission::BodyShape,
-    work:&super::resource::Work,
-    project:&mut impl FnMut(&Type)->Result<Forest,crate::value::Reason>,
-)->Result<InvocationShape,crate::value::Reason> {
-    let invalid=||crate::value::Reason::Host("invalid call context".into());
-    let body=program.bodies.get(site.0).ok_or_else(invalid)?;
-    let crate::mir::Terminator::Call {args,meanings:witnesses,dest,..}=&body.blocks.get(site.1).ok_or_else(invalid)?.terminator else {return Err(invalid())};
-    let result=&body.locals.get(*dest).ok_or_else(invalid)?.ty;
-            work.pay(u64::try_from(metadata.calls.len()).unwrap_or(u64::MAX))?;
-            let parameters = metadata
-                .calls
-                .iter()
-                .find(|call|call.block==site.1)
-                .ok_or_else(|| {
-                    crate::value::Reason::Host(
-                        "missing invocation formal shapes".into(),
-                    )
-                })?;
-            let instantiation=parameters.instantiation.as_ref().map(|record|project_record(record,&program.tables.borrow(),work,project)).transpose()?;
-            let parameters=&parameters.parameters;
-            let tables = program.tables.borrow();
-            let mut types = Forest::default();
-            work.nodes(1)?;
-            work.edges(work.sum(work.sum(parameters.0.len(),1)?,witnesses.len())?)?;
-            for ty in &parameters.0 {
-                let mut copied = project(ty)?;
-                types.0.append(&mut copied.0);
-            }
-            let arity = types.0.len();
-            if arity!=args.len() {return Err(invalid());}
-            for ty in core::iter::once(result).chain(witnesses) {
-                let mut copied = project(ty)?;
-                types.0.append(&mut copied.0);
-            }
-            let mut shape=InvocationShape {types,arity,instantiation};
-            if witnesses.is_empty() {
-                if let Some(requirements) = &program.host_contracts {
-                    let selected = selected_call_use(requirements, site, work)?;
-                    if let Some((selected, bindings,adapter)) = selected {
-                        let usage = requirements
-                            .uses()
-                            .get(selected)
-                            .ok_or_else(|| {
-                                crate::value::Reason::Host(
-                                    "invalid invocation source use".into(),
-                                )
-                            })?;
-                        let pattern=if let Some((dispatch,row))=adapter {
-                            let row=tables.dispatch.get(dispatch).and_then(|member|member.rows.get(row)).ok_or_else(invalid)?;
-                            if let crate::ir::Implementation::Declared(declaration)=row.target {
-                                if !matches!(&body.blocks[site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(actual)|crate::mir::Callee::Native(actual),..} if *actual==declaration) {return Err(invalid());}
-                                Some(project(&row.ty)?)
-                            } else {None}
-                        } else {None};
-                        let actual=pattern.as_ref().map(|_|shape.callable(work,&tables)).transpose()?;
-                        let mut inferred=alloc::vec::Vec::new();
-                        if let (Some(pattern),Some(actual))=(&pattern,&actual) {
-                            if !super::resource::matches(&pattern.0[0],&actual.0[0],&mut inferred,work)? {return Err(invalid());}
+    program: &crate::mir::Program,
+    site: (usize, usize),
+    metadata: &crate::compile::admission::BodyShape,
+    work: &super::resource::Work,
+    project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
+) -> Result<InvocationShape, crate::value::Reason> {
+    let invalid = || crate::value::Reason::Host("invalid call context".into());
+    let body = program.bodies.get(site.0).ok_or_else(invalid)?;
+    let crate::mir::Terminator::Call {
+        args,
+        meanings: witnesses,
+        dest,
+        ..
+    } = &body.blocks.get(site.1).ok_or_else(invalid)?.terminator
+    else {
+        return Err(invalid());
+    };
+    let result = &body.locals.get(*dest).ok_or_else(invalid)?.ty;
+    work.pay(u64::try_from(metadata.calls.len()).unwrap_or(u64::MAX))?;
+    let parameters = metadata
+        .calls
+        .iter()
+        .find(|call| call.block == site.1)
+        .ok_or_else(|| {
+            crate::value::Reason::Host(
+                "missing invocation formal shapes".into(),
+            )
+        })?;
+    let instantiation = parameters
+        .instantiation
+        .as_ref()
+        .map(|record| {
+            project_record(record, &program.tables.borrow(), work, project)
+        })
+        .transpose()?;
+    let parameters = &parameters.parameters;
+    let tables = program.tables.borrow();
+    let mut types = Forest::default();
+    work.nodes(1)?;
+    work.edges(work.sum(work.sum(parameters.0.len(), 1)?, witnesses.len())?)?;
+    for ty in &parameters.0 {
+        let mut copied = project(ty)?;
+        types.0.append(&mut copied.0);
+    }
+    let arity = types.0.len();
+    if arity != args.len() {
+        return Err(invalid());
+    }
+    for ty in core::iter::once(result).chain(witnesses) {
+        let mut copied = project(ty)?;
+        types.0.append(&mut copied.0);
+    }
+    let mut shape = InvocationShape {
+        types,
+        arity,
+        instantiation,
+    };
+    if witnesses.is_empty() {
+        if let Some(requirements) = &program.host_contracts {
+            let selected = selected_call_use(requirements, site, work)?;
+            if let Some((selected, bindings, adapter)) = selected {
+                let usage =
+                    requirements.uses().get(selected).ok_or_else(|| {
+                        crate::value::Reason::Host(
+                            "invalid invocation source use".into(),
+                        )
+                    })?;
+                let pattern = if let Some((dispatch, row)) = adapter {
+                    let row = tables
+                        .dispatch
+                        .get(dispatch)
+                        .and_then(|member| member.rows.get(row))
+                        .ok_or_else(invalid)?;
+                    if let crate::ir::Implementation::Declared(declaration) =
+                        row.target
+                    {
+                        if !matches!(&body.blocks[site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(actual)|crate::mir::Callee::Native(actual),..} if *actual==declaration)
+                        {
+                            return Err(invalid());
                         }
-                        work.edges(usage.lowered_meanings.len())?;
-                        for ty in &usage.lowered_meanings {
-                            let bound = Forest(alloc::vec![
-                                super::resource::substitute_bindings(
-                                    ty, bindings, &tables, &work
-                                )?
-                            ]);
-                            let mut copied = project(&bound.0[0])?;
-                            if !inferred.is_empty() {
-                                copied=super::resource::materialize_borrowed(&copied.0[0],&inferred,&tables,work)?;
-                            }
-                            shape.types.0.append(&mut copied.0);
-                        }
+                        Some(project(&row.ty)?)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let actual = pattern
+                    .as_ref()
+                    .map(|_| shape.callable(work, &tables))
+                    .transpose()?;
+                let mut inferred = alloc::vec::Vec::new();
+                if let (Some(pattern), Some(actual)) = (&pattern, &actual) {
+                    if !super::resource::matches(
+                        &pattern.0[0],
+                        &actual.0[0],
+                        &mut inferred,
+                        work,
+                    )? {
+                        return Err(invalid());
                     }
                 }
+                work.edges(usage.lowered_meanings.len())?;
+                for ty in &usage.lowered_meanings {
+                    let bound = Forest(alloc::vec![
+                        super::resource::substitute_bindings(
+                            ty, bindings, &tables, &work
+                        )?
+                    ]);
+                    let mut copied = project(&bound.0[0])?;
+                    if !inferred.is_empty() {
+                        copied = super::resource::materialize_borrowed(
+                            &copied.0[0],
+                            &inferred,
+                            &tables,
+                            work,
+                        )?;
+                    }
+                    shape.types.0.append(&mut copied.0);
+                }
             }
-            Ok(shape)
+        }
+    }
+    Ok(shape)
 }
 
 /// Project the original call terminator with the same machinery as the VM's
 /// pending request; the supplied witnesses describe an entered body context.
 pub(crate) fn call_context(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    site:(usize,usize),
-    meanings:&[Type],
-    meter:Rc<RunMeter>,
-)->Result<InvocationShape,crate::admission::RunError> {
-    use crate::{admission::{Locator,RunError},value::Reason};
-    let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        let invalid=||Reason::Host("invalid call context".into());
-        let body=program.bodies.get(site.0).ok_or_else(invalid)?;
-        let metadata=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
-        let tables=program.tables.borrow();
-        invocation_context(program,site,metadata,&work,&mut |ty|project_context(ty,body,metadata,meanings,&tables,&work))
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    meanings: &[Type],
+    meter: Rc<RunMeter>,
+) -> Result<InvocationShape, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let invalid = || Reason::Host("invalid call context".into());
+        let body = program.bodies.get(site.0).ok_or_else(invalid)?;
+        let metadata = shapes
+            .get(site.0)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        let tables = program.tables.borrow();
+        invocation_context(program, site, metadata, &work, &mut |ty| {
+            project_context(ty, body, metadata, meanings, &tables, &work)
+        })
     })();
-    result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
+    result.map_err(|_: Reason| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidReference { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+    })
 }
 
 pub(crate) use super::natives::Callback as NativeCallback;
@@ -1595,14 +2063,27 @@ fn checked_native(
     meter: Rc<RunMeter>,
 ) -> Result<super::natives::Native, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {member: Some(declaration), ..Locator::default()};
-    let native = super::Natives::checked_one(&program.tables.borrow(), declaration,
-        &super::resource::Work::bounded(Rc::clone(&meter)));
+    let at = Locator {
+        member: Some(declaration),
+        ..Locator::default()
+    };
+    let native = super::Natives::checked_one(
+        &program.tables.borrow(),
+        declaration,
+        &super::resource::Work::bounded(Rc::clone(&meter)),
+    );
     native.map_err(|error| match error {
-        super::natives::CheckedNativeError::InvalidReference(_) => RunError::InvalidReference {at},
-        super::natives::CheckedNativeError::Unknown(_) => RunError::IncompatibleIntrinsic {declaration, at},
-        super::natives::CheckedNativeError::Work(_) => meter.exhausted().map_or(
-            RunError::InvalidContract {at}, |bound| RunError::LimitExceeded {bound, at}),
+        super::natives::CheckedNativeError::InvalidReference(_) => {
+            RunError::InvalidReference { at }
+        }
+        super::natives::CheckedNativeError::Unknown(_) => {
+            RunError::IncompatibleIntrinsic { declaration, at }
+        }
+        super::natives::CheckedNativeError::Work(_) => meter
+            .exhausted()
+            .map_or(RunError::InvalidContract { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            }),
     })
 }
 
@@ -1611,7 +2092,8 @@ pub(crate) fn native_callback(
     declaration: usize,
     meter: Rc<RunMeter>,
 ) -> Result<Option<NativeCallback>, crate::admission::RunError> {
-    checked_native(program, declaration, meter).map(super::natives::Native::callback)
+    checked_native(program, declaration, meter)
+        .map(super::natives::Native::callback)
 }
 
 /// `len` reads a sequence or text extent directly; any other value enters
@@ -1642,12 +2124,23 @@ pub(crate) fn native_callback_shape(
 ) -> Result<InvocationShape, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator::default();
-    let callable = shape.parameters().get(callback.parameter())
-        .ok_or(RunError::InvalidContract {at})?;
-    InvocationShape::from_callable(callable, callback.arity(), &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(&meter)))
-        .map_err(|_| meter.exhausted().map_or(RunError::InvalidContract {at},
-            |bound| RunError::LimitExceeded {bound, at}))
+    let callable = shape
+        .parameters()
+        .get(callback.parameter())
+        .ok_or(RunError::InvalidContract { at })?;
+    InvocationShape::from_callable(
+        callable,
+        callback.arity(),
+        &program.tables.borrow(),
+        &super::resource::Work::bounded(Rc::clone(&meter)),
+    )
+    .map_err(|_| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidContract { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+    })
 }
 
 pub(crate) use crate::value::structural::DefaultLeaf;
@@ -1669,36 +2162,64 @@ fn selected_row_references(
 ) -> Result<(), crate::value::Reason> {
     let work = super::resource::Work::bounded(Rc::clone(meter));
     work.nodes(3)?;
-    let scan = References {program, shapes, work: &work,
-        at: crate::admission::Locator {body: Some(site.0), block: Some(site.1),
-            member: Some(selected.0), ..crate::admission::Locator::default()},
-        pending: alloc::vec::Vec::new(), seen: alloc::vec::Vec::new(), constants: alloc::vec::Vec::new(),
+    let scan = References {
+        program,
+        shapes,
+        work: &work,
+        at: crate::admission::Locator {
+            body: Some(site.0),
+            block: Some(site.1),
+            member: Some(selected.0),
+            ..crate::admission::Locator::default()
+        },
+        pending: alloc::vec::Vec::new(),
+        seen: alloc::vec::Vec::new(),
+        constants: alloc::vec::Vec::new(),
         generations: target.map(|target| GenerationReferences {
-            origins: ReferenceOrigins::Uniform(target), target}), stale: core::cell::Cell::new(false)};
+            origins: ReferenceOrigins::Uniform(target),
+            target,
+        }),
+        stale: core::cell::Cell::new(false),
+    };
     let tables = program.tables.borrow();
     scan.check(site.0, Space::Dispatch, selected.0)?;
     scan.row(site.0, selected.0, selected.1)?;
-    let row = tables.dispatch.get(selected.0).and_then(|member| member.rows.get(selected.1))
+    let row = tables
+        .dispatch
+        .get(selected.0)
+        .and_then(|member| member.rows.get(selected.1))
         .ok_or_else(References::invalid)?;
     scan.ty(site.0, &row.receiver, &tables)?;
     scan.ty(site.0, &row.ty, &tables)?;
-    if let Some(argument) = &row.argument {scan.ty(site.0, argument, &tables)?;}
+    if let Some(argument) = &row.argument {
+        scan.ty(site.0, argument, &tables)?;
+    }
     if let Some(entry) = row.input_contract {
         scan.check(site.0, Space::Entry, entry)?;
-        let entry = tables.entries.get(entry).ok_or_else(References::invalid)?;
+        let entry =
+            tables.entries.get(entry).ok_or_else(References::invalid)?;
         scan.predicate(site.0, &entry.predicate, &tables)?;
     }
     match &row.target {
-        ir::Implementation::Definition {index, meanings} => {
+        ir::Implementation::Definition { index, meanings } => {
             scan.check(site.0, Space::Definition, *index)?;
-            if tables.definitions.get(*index).is_none() {return Err(References::invalid());}
-            for ty in meanings {work.proof(1)?; scan.ty(site.0, ty, &tables)?;}
+            if tables.definitions.get(*index).is_none() {
+                return Err(References::invalid());
+            }
+            for ty in meanings {
+                work.proof(1)?;
+                scan.ty(site.0, ty, &tables)?;
+            }
         }
         ir::Implementation::Declared(index) => {
             scan.check(site.0, Space::Declaration, *index)?;
-            if tables.declarations.get(*index).is_none() {return Err(References::invalid());}
+            if tables.declarations.get(*index).is_none() {
+                return Err(References::invalid());
+            }
         }
-        ir::Implementation::Derived {ty, ..} => scan.ty(site.0, ty, &tables)?,
+        ir::Implementation::Derived { ty, .. } => {
+            scan.ty(site.0, ty, &tables)?
+        }
         ir::Implementation::Field(_) => (),
     }
     Ok(())
@@ -1709,7 +2230,7 @@ pub(crate) enum DefaultPartKind {
     Leaf(DefaultLeaf),
     Tuple,
     Array(usize),
-    Record {meaning: usize, constructor: usize},
+    Record { meaning: usize, constructor: usize },
     Written,
     Pending,
 }
@@ -1731,93 +2252,228 @@ pub(crate) fn default_part_plan(
     prepared: Option<&PreparedProgram>,
 ) -> Result<Option<DefaultPartPlan>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
     if let Some(prepared) = prepared {
         if !core::ptr::eq(program, prepared.program())
-            || !Rc::ptr_eq(&program.tables, &prepared.code.0.catalog.tables) {
-            return Err(RunError::InvalidReference {at});
+            || !Rc::ptr_eq(&program.tables, &prepared.code.0.catalog.tables)
+        {
+            return Err(RunError::InvalidReference { at });
         }
     }
     let target = prepared.map(|prepared| prepared.code.0.catalog.as_ref());
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let mut native_failure = None;
     let result = (|| {
-        let invalid = || crate::value::Reason::Host("invalid default leaf source".into());
+        let invalid =
+            || crate::value::Reason::Host("invalid default leaf source".into());
         let tables = program.tables.borrow();
         let mut selected = None;
         let mut intrinsic = None;
-        if let Type::Meaning {index, ..} = ty {
+        if let Type::Meaning { index, .. } = ty {
             let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
             let member = super::natives::default_member(&tables, &work)?;
-            if let Some((member, selection)) = super::defaults::selection(
-                &tables, prelude, member, ty, &work)? {
-                let row = tables.dispatch.get(member).and_then(|member| member.rows.get(selection.row))
+            if let Some((member, selection)) =
+                super::defaults::selection(&tables, prelude, member, ty, &work)?
+            {
+                let row = tables
+                    .dispatch
+                    .get(member)
+                    .and_then(|member| member.rows.get(selection.row))
                     .ok_or_else(invalid)?;
-                selected_row_references(program, shapes, site, (member, selection.row), target, &meter)?;
-                let projected = super::resource::materialize(&row.ty, &[], &[], &tables, &work, &mut Ok)?;
-                work.allocation(1, selection.bindings.len(), selection.bindings.len())?;
-                let mut bindings = selection.bindings.iter().map(|(parameter, ty)| (*parameter, ty)).collect();
-                if !super::resource::matches(&projected.0[0], ty, &mut bindings, &work)? {
+                selected_row_references(
+                    program,
+                    shapes,
+                    site,
+                    (member, selection.row),
+                    target,
+                    &meter,
+                )?;
+                let projected = super::resource::materialize(
+                    &row.ty,
+                    &[],
+                    &[],
+                    &tables,
+                    &work,
+                    &mut Ok,
+                )?;
+                work.allocation(
+                    1,
+                    selection.bindings.len(),
+                    selection.bindings.len(),
+                )?;
+                let mut bindings = selection
+                    .bindings
+                    .iter()
+                    .map(|(parameter, ty)| (*parameter, ty))
+                    .collect();
+                if !super::resource::matches(
+                    &projected.0[0],
+                    ty,
+                    &mut bindings,
+                    &work,
+                )? {
                     return Err(invalid());
                 }
-                let route = super::pending::supplied_route(&row.target, |op| {
-                    let declaration = tables.declarations.get(op).ok_or_else(invalid)?;
-                    if Some(declaration.namespace) != tables.prelude_namespace {return Ok(false);}
-                    match checked_native(program, op, Rc::clone(&meter)) {
-                        Ok(_) => {intrinsic = Some(op); Ok(true)}
-                        Err(error) => {native_failure = Some(error); Err(invalid())}
-                    }
-                })?;
+                let route =
+                    super::pending::supplied_route(&row.target, |op| {
+                        let declaration =
+                            tables.declarations.get(op).ok_or_else(invalid)?;
+                        if Some(declaration.namespace)
+                            != tables.prelude_namespace
+                        {
+                            return Ok(false);
+                        }
+                        match checked_native(program, op, Rc::clone(&meter)) {
+                            Ok(_) => {
+                                intrinsic = Some(op);
+                                Ok(true)
+                            }
+                            Err(error) => {
+                                native_failure = Some(error);
+                                Err(invalid())
+                            }
+                        }
+                    })?;
                 selected = Some((member, selection));
                 if route != super::pending::SuppliedRoute::Structural {
-                    return Ok(Some(DefaultPartPlan {kind: DefaultPartKind::Written, selected, intrinsic, parts: Forest::default()}));
+                    return Ok(Some(DefaultPartPlan {
+                        kind: DefaultPartKind::Written,
+                        selected,
+                        intrinsic,
+                        parts: Forest::default(),
+                    }));
                 }
             }
             // The VM rejects intrinsic single-constructor resource defaults;
             // structural::default alone is not that admission prerequisite.
             if meaning.resource {
-                return Ok(Some(DefaultPartPlan {kind: DefaultPartKind::Pending, selected, intrinsic, parts: Forest::default()}));
+                return Ok(Some(DefaultPartPlan {
+                    kind: DefaultPartKind::Pending,
+                    selected,
+                    intrinsic,
+                    parts: Forest::default(),
+                }));
             }
         }
-        let (kind, parts) = if let Some(leaf) = crate::value::structural::default_leaf(ty, &tables, prelude) {
-            if let DefaultLeaf::Record {meaning, constructor} = leaf {
-                let Type::Meaning {index, arguments} = ty else {return Err(invalid());};
-                if *index != meaning {return Err(invalid());}
-                let _fields = record_field_types(&tables, meaning, arguments, constructor, 0, &work)?;
+        let (kind, parts) = if let Some(leaf) =
+            crate::value::structural::default_leaf(ty, &tables, prelude)
+        {
+            if let DefaultLeaf::Record {
+                meaning,
+                constructor,
+            } = leaf
+            {
+                let Type::Meaning { index, arguments } = ty else {
+                    return Err(invalid());
+                };
+                if *index != meaning {
+                    return Err(invalid());
+                }
+                let _fields = record_field_types(
+                    &tables,
+                    meaning,
+                    arguments,
+                    constructor,
+                    0,
+                    &work,
+                )?;
             }
             (DefaultPartKind::Leaf(leaf), Forest::default())
         } else {
             work.nodes(1)?;
             match ty {
-                Type::Tuple(parts) => (DefaultPartKind::Tuple,
-                    super::defaults::parts(parts.iter(), &[], &[], &tables, &work)?),
-                Type::Array {element, length} => {
+                Type::Tuple(parts) => (
+                    DefaultPartKind::Tuple,
+                    super::defaults::parts(
+                        parts.iter(),
+                        &[],
+                        &[],
+                        &tables,
+                        &work,
+                    )?,
+                ),
+                Type::Array { element, length } => {
                     let Type::Number(number) = &**length else {
-                        return Ok(Some(DefaultPartPlan {kind: DefaultPartKind::Pending, selected, intrinsic, parts: Forest::default()}));
+                        return Ok(Some(DefaultPartPlan {
+                            kind: DefaultPartKind::Pending,
+                            selected,
+                            intrinsic,
+                            parts: Forest::default(),
+                        }));
                     };
-                    work.proof(u64::try_from(number.bit_length().div_ceil(64)).map_err(|_| work.overflow())?)?;
-                    let length = super::defaults::array_length(length).ok_or_else(invalid)?;
-                    (DefaultPartKind::Array(length), super::defaults::parts(core::iter::once(element.as_ref()),
-                        &[], &[], &tables, &work)?)
+                    work.proof(
+                        u64::try_from(number.bit_length().div_ceil(64))
+                            .map_err(|_| work.overflow())?,
+                    )?;
+                    let length = super::defaults::array_length(length)
+                        .ok_or_else(invalid)?;
+                    (
+                        DefaultPartKind::Array(length),
+                        super::defaults::parts(
+                            core::iter::once(element.as_ref()),
+                            &[],
+                            &[],
+                            &tables,
+                            &work,
+                        )?,
+                    )
                 }
-                Type::Meaning {index, arguments} => {
-                    let meaning = tables.meanings.get(*index).ok_or_else(invalid)?;
+                Type::Meaning { index, arguments } => {
+                    let meaning =
+                        tables.meanings.get(*index).ok_or_else(invalid)?;
                     let [constructor] = meaning.constructors.as_slice() else {
-                        return Ok(Some(DefaultPartPlan {kind: DefaultPartKind::Pending, selected, intrinsic, parts: Forest::default()}));
+                        return Ok(Some(DefaultPartPlan {
+                            kind: DefaultPartKind::Pending,
+                            selected,
+                            intrinsic,
+                            parts: Forest::default(),
+                        }));
                     };
-                    (DefaultPartKind::Record {meaning: *index, constructor: 0}, super::defaults::parts(
-                        constructor.fields.iter().map(|field| &field.ty), &meaning.parameters, arguments, &tables, &work)?)
+                    (
+                        DefaultPartKind::Record {
+                            meaning: *index,
+                            constructor: 0,
+                        },
+                        super::defaults::parts(
+                            constructor.fields.iter().map(|field| &field.ty),
+                            &meaning.parameters,
+                            arguments,
+                            &tables,
+                            &work,
+                        )?,
+                    )
                 }
                 _ => return Ok(None),
             }
         };
-        Ok(Some(DefaultPartPlan {kind, selected, intrinsic, parts}))
+        Ok(Some(DefaultPartPlan {
+            kind,
+            selected,
+            intrinsic,
+            parts,
+        }))
     })();
-    let plan = result.map_err(|_: crate::value::Reason| native_failure.unwrap_or_else(|| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at})))?;
+    let plan = result.map_err(|_: crate::value::Reason| {
+        native_failure.unwrap_or_else(|| {
+            meter
+                .exhausted()
+                .map_or(RunError::InvalidInputReference { at }, |bound| {
+                    RunError::LimitExceeded { bound, at }
+                })
+        })
+    })?;
     if let (Some(plan), Some(prepared)) = (&plan, prepared) {
         if let Some(declaration) = plan.intrinsic {
-            prepared.target_catalog().prove_intrinsic(declaration, prepared.intrinsics(), Rc::clone(&meter), at)?;
+            prepared.target_catalog().prove_intrinsic(
+                declaration,
+                prepared.intrinsics(),
+                Rc::clone(&meter),
+                at,
+            )?;
         }
     }
     Ok(plan)
@@ -1832,10 +2488,23 @@ fn classify_default_leaf(
     meter: Rc<RunMeter>,
     prepared: Option<&PreparedProgram>,
 ) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
-    let Some(plan) = default_part_plan(program, shapes, site, ty, prelude, meter, prepared)? else {return Ok(None);};
+    let Some(plan) =
+        default_part_plan(program, shapes, site, ty, prelude, meter, prepared)?
+    else {
+        return Ok(None);
+    };
     Ok(if let DefaultPartKind::Leaf(leaf) = plan.kind {
-        Some(DefaultLeafEvidence {leaf, selected: plan.selected.as_ref().map(|(member, row)| (*member, row.row)), intrinsic: plan.intrinsic})
-    } else {None})
+        Some(DefaultLeafEvidence {
+            leaf,
+            selected: plan
+                .selected
+                .as_ref()
+                .map(|(member, row)| (*member, row.row)),
+            intrinsic: plan.intrinsic,
+        })
+    } else {
+        None
+    })
 }
 
 pub(crate) fn default_output_type(
@@ -1849,25 +2518,57 @@ pub(crate) fn default_output_type(
     prepared: Option<&PreparedProgram>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
-    if prepared.is_some_and(|prepared| !core::ptr::eq(program, prepared.program())) {
-        return Err(RunError::InvalidReference {at});
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    if prepared
+        .is_some_and(|prepared| !core::ptr::eq(program, prepared.program()))
+    {
+        return Err(RunError::InvalidReference { at });
     }
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let actual = (|| {
-        let invalid = || crate::value::Reason::Host("invalid derived default source".into());
+        let invalid = || {
+            crate::value::Reason::Host("invalid derived default source".into())
+        };
         let body = program.bodies.get(site.0).ok_or_else(invalid)?;
-        let metadata = shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
-        let Some(crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {
-            kind: ir::Derived::Default, ty}, args, ..}) = body.blocks.get(site.1).map(|block| &block.terminator)
-            else {return Err(invalid());};
-        if !args.is_empty() || !shape.parameters().is_empty() {return Err(invalid());}
+        let metadata = shapes
+            .get(site.0)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        let Some(crate::mir::Terminator::Call {
+            callee:
+                crate::mir::Callee::Derived {
+                    kind: ir::Derived::Default,
+                    ty,
+                },
+            args,
+            ..
+        }) = body.blocks.get(site.1).map(|block| &block.terminator)
+        else {
+            return Err(invalid());
+        };
+        if !args.is_empty() || !shape.parameters().is_empty() {
+            return Err(invalid());
+        }
         let tables = program.tables.borrow();
-        let actual = project_context(ty, body, metadata, meanings, &tables, &work)?;
-        if !super::resource::equal_current(&actual.0[0], shape.result(), &work)? {return Err(invalid());}
+        let actual =
+            project_context(ty, body, metadata, meanings, &tables, &work)?;
+        if !super::resource::equal_current(&actual.0[0], shape.result(), &work)?
+        {
+            return Err(invalid());
+        }
         Ok(actual)
-    })().map_err(|_: crate::value::Reason| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at}))?;
+    })()
+    .map_err(|_: crate::value::Reason| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidInputReference { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+    })?;
     Ok(actual)
 }
 
@@ -1881,15 +2582,47 @@ pub(crate) fn default_leaf_output(
     meter: Rc<RunMeter>,
     prepared: Option<&PreparedProgram>,
 ) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
-    let actual = default_output_type(program, shapes, site, meanings, shape, prelude, Rc::clone(&meter), prepared)?;
-    classify_default_leaf(program, shapes, site, &actual.0[0], prelude, meter, prepared)
+    let actual = default_output_type(
+        program,
+        shapes,
+        site,
+        meanings,
+        shape,
+        prelude,
+        Rc::clone(&meter),
+        prepared,
+    )?;
+    classify_default_leaf(
+        program,
+        shapes,
+        site,
+        &actual.0[0],
+        prelude,
+        meter,
+        prepared,
+    )
 }
 
 pub(crate) enum DefaultTarget {
-    Definition {body: usize, meanings: Forest, invocation: InvocationShape},
-    Declared {declaration: usize, invocation: InvocationShape},
-    Global {definition: usize, context: Option<(usize, Forest)>, invocation: InvocationShape},
-    Function {body: usize, meanings: Forest, invocation: InvocationShape},
+    Definition {
+        body: usize,
+        meanings: Forest,
+        invocation: InvocationShape,
+    },
+    Declared {
+        declaration: usize,
+        invocation: InvocationShape,
+    },
+    Global {
+        definition: usize,
+        context: Option<(usize, Forest)>,
+        invocation: InvocationShape,
+    },
+    Function {
+        body: usize,
+        meanings: Forest,
+        invocation: InvocationShape,
+    },
 }
 
 pub(crate) fn default_target(
@@ -1915,48 +2648,135 @@ fn row_target(
     use crate::admission::{Locator, RunError};
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let target = (|| {
-        let invalid = || crate::value::Reason::Host("invalid selected default target".into());
+        let invalid = || {
+            crate::value::Reason::Host("invalid selected default target".into())
+        };
         let tables = program.tables.borrow();
         let (member, selection) = selected;
-        let row = tables.dispatch.get(*member).and_then(|member| member.rows.get(selection.row)).ok_or_else(invalid)?;
+        let row = tables
+            .dispatch
+            .get(*member)
+            .and_then(|member| member.rows.get(selection.row))
+            .ok_or_else(invalid)?;
         match &row.target {
-            ir::Implementation::Definition {index, meanings} => {
+            ir::Implementation::Definition { index, meanings } => {
                 let definition_index = *index;
-                let invocation = InvocationShape::row((*member, selection.row), row, &selection.bindings,
-                    arity, Some(result), true, &tables, &work)?.ok_or_else(invalid)?;
+                let invocation = InvocationShape::row(
+                    (*member, selection.row),
+                    row,
+                    &selection.bindings,
+                    arity,
+                    Some(result),
+                    true,
+                    &tables,
+                    &work,
+                )?
+                .ok_or_else(invalid)?;
                 let direct = program.definitions.get(*index).copied().flatten();
-                let Some(body) = direct.or_else(|| program.globals.get(*index).copied().flatten()) else {
-                    return Ok(Some(DefaultTarget::Global {definition: definition_index, context: None, invocation}));
+                let Some(body) = direct
+                    .or_else(|| program.globals.get(*index).copied().flatten())
+                else {
+                    return Ok(Some(DefaultTarget::Global {
+                        definition: definition_index,
+                        context: None,
+                        invocation,
+                    }));
                 };
-                let definition = program.bodies.get(body).ok_or_else(invalid)?;
-                let metadata = shapes.get(body).and_then(Option::as_ref).ok_or_else(invalid)?;
-                if definition.captures != 0 || meanings.len() != definition.hidden.len() {return Err(invalid());}
-                work.allocation(1, work.sum(meanings.len(), metadata.parameters.len())?, meanings.len())?;
+                let definition =
+                    program.bodies.get(body).ok_or_else(invalid)?;
+                let metadata = shapes
+                    .get(body)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(invalid)?;
+                if definition.captures != 0
+                    || meanings.len() != definition.hidden.len()
+                {
+                    return Err(invalid());
+                }
+                work.allocation(
+                    1,
+                    work.sum(meanings.len(), metadata.parameters.len())?,
+                    meanings.len(),
+                )?;
                 let mut projected = Forest::default();
                 for ty in meanings {
-                    projected.0.push(super::resource::substitute_bindings(ty, &selection.bindings, &tables, &work)?);
+                    projected.0.push(super::resource::substitute_bindings(
+                        ty,
+                        &selection.bindings,
+                        &tables,
+                        &work,
+                    )?);
                 }
-                for parameter in &metadata.parameters {work.nodes(1)?; projected.0.push(Type::Parameter(*parameter));}
+                for parameter in &metadata.parameters {
+                    work.nodes(1)?;
+                    projected.0.push(Type::Parameter(*parameter));
+                }
                 drop(tables);
-                let projected = supplied_context(program, shapes, body, &projected.0, 0, &invocation,
-                    Rc::clone(&meter)).map_err(|_| invalid())?;
+                let projected = supplied_context(
+                    program,
+                    shapes,
+                    body,
+                    &projected.0,
+                    0,
+                    &invocation,
+                    Rc::clone(&meter),
+                )
+                .map_err(|_| invalid())?;
                 Ok(Some(if direct.is_none() {
-                    DefaultTarget::Global {definition: definition_index, context: Some((body, projected)), invocation}
-                } else if definition.arity == 0 {DefaultTarget::Definition {body, meanings: projected, invocation}}
-                else if arity != 0 && definition.arity != arity {return Ok(None);}
-                else {DefaultTarget::Function {body, meanings: projected, invocation}}))
+                    DefaultTarget::Global {
+                        definition: definition_index,
+                        context: Some((body, projected)),
+                        invocation,
+                    }
+                } else if definition.arity == 0 {
+                    DefaultTarget::Definition {
+                        body,
+                        meanings: projected,
+                        invocation,
+                    }
+                } else if arity != 0 && definition.arity != arity {
+                    return Ok(None);
+                } else {
+                    DefaultTarget::Function {
+                        body,
+                        meanings: projected,
+                        invocation,
+                    }
+                }))
             }
             ir::Implementation::Declared(declaration) => {
-                let mut actual = super::resource::materialize(result, &[], &[], &tables, &work, &mut Ok)?;
-                let invocation = InvocationShape::selected(row, &selection.bindings, 0,
-                    actual.0.pop().ok_or_else(invalid)?, &tables, &work)?;
-                Ok(Some(DefaultTarget::Declared {declaration: *declaration, invocation}))
+                let mut actual = super::resource::materialize(
+                    result,
+                    &[],
+                    &[],
+                    &tables,
+                    &work,
+                    &mut Ok,
+                )?;
+                let invocation = InvocationShape::selected(
+                    row,
+                    &selection.bindings,
+                    0,
+                    actual.0.pop().ok_or_else(invalid)?,
+                    &tables,
+                    &work,
+                )?;
+                Ok(Some(DefaultTarget::Declared {
+                    declaration: *declaration,
+                    invocation,
+                }))
             }
             _ => Ok(None),
         }
     })();
-    target.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
+    target.map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidInputReference {
+                at: Locator::default(),
+            },
+            Into::into,
+        )
+    })
 }
 
 pub(crate) fn native_default_output(
@@ -2040,12 +2860,13 @@ pub(crate) fn pending_scalar(
     parameter: Option<usize>,
 ) -> bool {
     use crate::value::Value;
-    let (Some(owed), Some((_, prelude))) =
-        (&machine.waiting, &machine.prelude)
+    let (Some(owed), Some((_, prelude))) = (&machine.waiting, &machine.prelude)
     else {
         return false;
     };
-    let Some(shape) = &owed.shape else { return false };
+    let Some(shape) = &owed.shape else {
+        return false;
+    };
     let scalar = [
         prelude.bool,
         prelude.integer,
@@ -2084,11 +2905,18 @@ pub(crate) fn pending_projection(
     machine: &super::Machine,
     path: &[crate::value::resource::ResourceStep],
     meter: Rc<RunMeter>,
-) -> Result<crate::value::resource::ResourceType, crate::value::resource::ResourceError> {
+) -> Result<
+    crate::value::resource::ResourceType,
+    crate::value::resource::ResourceError,
+> {
     use crate::value::resource::ResourceError;
-    let owed = machine.waiting.as_ref().ok_or(ResourceError::NoPendingCall)?;
+    let owed = machine
+        .waiting
+        .as_ref()
+        .ok_or(ResourceError::NoPendingCall)?;
     meter.work(1).map_err(|_| ResourceError::Budget)?;
-    owed.expected.project(path, &super::resource::Work::bounded(meter))
+    owed.expected
+        .project(path, &super::resource::Work::bounded(meter))
 }
 
 /// Borrow the sole frozen result domain before any reply consumes waiting.
@@ -2101,14 +2929,23 @@ pub(crate) fn pending_result_fits(
     use crate::admission::{Locator, RunError};
     let owed = machine.waiting.as_ref().ok_or(RunError::InvalidReply)?;
     let program = machine.program.as_ref().ok_or(RunError::InvalidReply)?;
-    let at = Locator {span: owed.site.span, ..Locator::default()};
+    let at = Locator {
+        span: owed.site.span,
+        ..Locator::default()
+    };
     meter.work(1)?;
-    let result = owed.expected.fits(value, &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(&meter)));
-    result.map_err(|_| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at},
-        |bound| RunError::LimitExceeded {bound, at},
-    ))
+    let result = owed.expected.fits(
+        value,
+        &program.tables.borrow(),
+        &super::resource::Work::bounded(Rc::clone(&meter)),
+    );
+    result.map_err(|_| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidInputReference { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+    })
 }
 
 pub(crate) fn install_shapes(
@@ -2150,113 +2987,244 @@ pub(super) fn project_frame(
     work: &super::resource::Work,
 ) -> Result<Forest, crate::value::Reason> {
     use crate::value::Reason;
-    let independent=work.independent();
-    let work=&independent;
-    let body=program.bodies.get(frame.body).ok_or_else(||Reason::Host("invalid checked body".into()))?;
-    let shape=machine.admission_shapes.get(frame.body).and_then(Option::as_ref).ok_or_else(||Reason::Host("missing checked body shape".into()))?;
-    project_context(ty,body,shape,&frame.meanings,&program.tables.borrow(),work)
+    let independent = work.independent();
+    let work = &independent;
+    let body = program
+        .bodies
+        .get(frame.body)
+        .ok_or_else(|| Reason::Host("invalid checked body".into()))?;
+    let shape = machine
+        .admission_shapes
+        .get(frame.body)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| Reason::Host("missing checked body shape".into()))?;
+    project_context(
+        ty,
+        body,
+        shape,
+        &frame.meanings,
+        &program.tables.borrow(),
+        work,
+    )
 }
 
 /// Canonicalize only positions whose original type establishes number kind.
 /// Standalone witnesses and contextual alternatives keep their original role.
-fn normalize_projected(types:&mut Forest,tables:&ir::Tables,work:&super::resource::Work)->Result<(),crate::value::Reason> {
+fn normalize_projected(
+    types: &mut Forest,
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
-    let work=work.independent();
-    work.allocation(1,types.0.len(),types.0.len())?;
-    let mut pending=types.0.iter_mut().map(|ty|(ty,false)).collect::<alloc::vec::Vec<_>>();
-    while let Some((ty,number))=pending.pop() {
+    let work = work.independent();
+    work.allocation(1, types.0.len(), types.0.len())?;
+    let mut pending = types
+        .0
+        .iter_mut()
+        .map(|ty| (ty, false))
+        .collect::<alloc::vec::Vec<_>>();
+    while let Some((ty, number)) = pending.pop() {
         work.proof(1)?;
         if number {
-            if matches!(ty,Type::Sum(_)) {
-                work.allocation(1,1,1)?;
-                let mut owned=Forest(alloc::vec![core::mem::replace(ty,Type::Unit)]);
-                normalize_number(&mut owned,&work)?;
-                *ty=owned.0.pop().expect("normalized number");
-            } else if !matches!(ty,Type::Number(_)|Type::Parameter(_)|Type::Session(_)) {
-                return Err(Reason::Host("invalid projected number kind".into()));
+            if matches!(ty, Type::Sum(_)) {
+                work.allocation(1, 1, 1)?;
+                let mut owned =
+                    Forest(alloc::vec![core::mem::replace(ty, Type::Unit)]);
+                normalize_number(&mut owned, &work)?;
+                *ty = owned.0.pop().expect("normalized number");
+            } else if !matches!(
+                ty,
+                Type::Number(_) | Type::Parameter(_) | Type::Session(_)
+            ) {
+                return Err(Reason::Host(
+                    "invalid projected number kind".into(),
+                ));
             }
             continue;
         }
         match ty {
-            Type::Array {element,length}=>{work.allocation(0,2,2)?;pending.push((element,false));pending.push((length,true));},
-            Type::Function {parameter,result}=>{work.allocation(0,2,2)?;pending.push((parameter,false));pending.push((result,false));},
-            Type::Meaning {index,arguments}=>{
+            Type::Array { element, length } => {
+                work.allocation(0, 2, 2)?;
+                pending.push((element, false));
+                pending.push((length, true));
+            }
+            Type::Function { parameter, result } => {
+                work.allocation(0, 2, 2)?;
+                pending.push((parameter, false));
+                pending.push((result, false));
+            }
+            Type::Meaning { index, arguments } => {
                 work.proof(1)?;
-                let meaning=tables.meanings.get(*index).ok_or_else(||Reason::Host("invalid projected meaning".into()))?;
-                if meaning.parameter_kinds.len()!=arguments.len()||meaning.parameters.len()!=arguments.len() {return Err(Reason::Host("invalid projected number roles".into()));}
-                work.allocation(0,arguments.len(),arguments.len())?;
-                for (part,is_type) in arguments.iter_mut().zip(&meaning.parameter_kinds) {pending.push((part,!is_type));}
-            },
-            Type::Tuple(parts)|Type::Packed(parts)|Type::All(parts)|Type::Sum(parts)=>{
-                work.allocation(0,parts.len(),parts.len())?;pending.extend(parts.iter_mut().map(|part|(part,false)));
-            },
-            Type::Not(inner)=>{work.allocation(0,1,1)?;pending.push((inner,false));},
-            _=>(),
+                let meaning = tables.meanings.get(*index).ok_or_else(|| {
+                    Reason::Host("invalid projected meaning".into())
+                })?;
+                if meaning.parameter_kinds.len() != arguments.len()
+                    || meaning.parameters.len() != arguments.len()
+                {
+                    return Err(Reason::Host(
+                        "invalid projected number roles".into(),
+                    ));
+                }
+                work.allocation(0, arguments.len(), arguments.len())?;
+                for (part, is_type) in
+                    arguments.iter_mut().zip(&meaning.parameter_kinds)
+                {
+                    pending.push((part, !is_type));
+                }
+            }
+            Type::Tuple(parts)
+            | Type::Packed(parts)
+            | Type::All(parts)
+            | Type::Sum(parts) => {
+                work.allocation(0, parts.len(), parts.len())?;
+                pending.extend(parts.iter_mut().map(|part| (part, false)));
+            }
+            Type::Not(inner) => {
+                work.allocation(0, 1, 1)?;
+                pending.push((inner, false));
+            }
+            _ => (),
         }
     }
     Ok(())
 }
 
-fn normalize_number(owned:&mut Forest,work:&super::resource::Work)->Result<(),crate::value::Reason> {
-    use crate::{types::{SourceTypes,Type as S,TypeWork},value::Reason};
-    work.allocation(2,1,1)?;
-    let mut source=SourceTypes::default();
-    while let Some(ty)=owned.0.last() {
+fn normalize_number(
+    owned: &mut Forest,
+    work: &super::resource::Work,
+) -> Result<(), crate::value::Reason> {
+    use crate::{
+        types::{SourceTypes, Type as S, TypeWork},
+        value::Reason,
+    };
+    work.allocation(2, 1, 1)?;
+    let mut source = SourceTypes::default();
+    while let Some(ty) = owned.0.last() {
         work.proof(1)?;
         match ty {
-            Type::Sum(parts)=>{work.allocation(0,parts.len(),parts.len())?;},
-            Type::Number(_)=>work.allocation(0,1,1)?,
-            Type::Parameter(_)|Type::Session(_)=>work.allocation(1,work.sum(core::mem::size_of::<usize>()*2,2)?,core::mem::size_of::<usize>()*2+2)?,
-            _=>return Err(Reason::Host("invalid numeric expression".into())),
+            Type::Sum(parts) => {
+                work.allocation(0, parts.len(), parts.len())?;
+            }
+            Type::Number(_) => work.allocation(0, 1, 1)?,
+            Type::Parameter(_) | Type::Session(_) => work.allocation(
+                1,
+                work.sum(core::mem::size_of::<usize>() * 2, 2)?,
+                core::mem::size_of::<usize>() * 2 + 2,
+            )?,
+            _ => return Err(Reason::Host("invalid numeric expression".into())),
         }
         match owned.0.pop().expect("numeric term") {
-            Type::Sum(parts)=>owned.0.extend(parts),
-            Type::Number(n)=>source.0.push(S::Number(n)),
-            Type::Parameter(id)=>source.0.push(S::Rigid(alloc::format!("p{id:0width$x}",width=core::mem::size_of::<usize>()*2))),
-            Type::Session(id)=>source.0.push(S::Rigid(alloc::format!("s{id:0width$x}",width=core::mem::size_of::<usize>()*2))),
-            _=>unreachable!("validated numeric term"),
+            Type::Sum(parts) => owned.0.extend(parts),
+            Type::Number(n) => source.0.push(S::Number(n)),
+            Type::Parameter(id) => source.0.push(S::Rigid(alloc::format!(
+                "p{id:0width$x}",
+                width = core::mem::size_of::<usize>() * 2
+            ))),
+            Type::Session(id) => source.0.push(S::Rigid(alloc::format!(
+                "s{id:0width$x}",
+                width = core::mem::size_of::<usize>() * 2
+            ))),
+            _ => unreachable!("validated numeric term"),
         }
     }
-    let mut charge=|nodes,edges,amount|work.allocation(nodes,edges,usize::try_from(amount).map_err(|_|())?).map_err(|_|());
-    let mut policy=if work.is_bounded() {TypeWork::bounded(&mut charge)}else{TypeWork::ordinary()};
-    let mut result=crate::types::normalize_sum(source,&mut policy).map_err(|_|work.overflow())?;
-    let summed=matches!(result.0.first(),Some(S::Sum(_)));
-    if summed {let S::Sum(parts)=result.0.pop().expect("sum") else {unreachable!()};result.0=parts;}
-    work.allocation(1,result.0.len(),result.0.len())?;
-    while let Some(term)=result.0.last() {
+    let mut charge = |nodes, edges, amount| {
+        work.allocation(nodes, edges, usize::try_from(amount).map_err(|_| ())?)
+            .map_err(|_| ())
+    };
+    let mut policy = if work.is_bounded() {
+        TypeWork::bounded(&mut charge)
+    } else {
+        TypeWork::ordinary()
+    };
+    let mut result = crate::types::normalize_sum(source, &mut policy)
+        .map_err(|_| work.overflow())?;
+    let summed = matches!(result.0.first(), Some(S::Sum(_)));
+    if summed {
+        let S::Sum(parts) = result.0.pop().expect("sum") else {
+            unreachable!()
+        };
+        result.0 = parts;
+    }
+    work.allocation(1, result.0.len(), result.0.len())?;
+    while let Some(term) = result.0.last() {
         work.proof(1)?;
-        if let S::Rigid(name)=term {work.proof(u64::try_from(name.len()).map_err(|_|work.overflow())?)?;}
-        let term=match result.0.pop().expect("canonical term") {
-            S::Number(n)=>Type::Number(n),
-            S::Rigid(name)=>{
-                let id=usize::from_str_radix(&name[1..],16).map_err(|_|Reason::Host("invalid numeric identity".into()))?;
-                match name.as_bytes()[0] {b'p'=>Type::Parameter(id),b's'=>Type::Session(id),_=>return Err(Reason::Host("invalid numeric identity".into()))}
-            },
-            _=>return Err(Reason::Host("invalid canonical numeric expression".into())),
+        if let S::Rigid(name) = term {
+            work.proof(
+                u64::try_from(name.len()).map_err(|_| work.overflow())?,
+            )?;
+        }
+        let term = match result.0.pop().expect("canonical term") {
+            S::Number(n) => Type::Number(n),
+            S::Rigid(name) => {
+                let id =
+                    usize::from_str_radix(&name[1..], 16).map_err(|_| {
+                        Reason::Host("invalid numeric identity".into())
+                    })?;
+                match name.as_bytes()[0] {
+                    b'p' => Type::Parameter(id),
+                    b's' => Type::Session(id),
+                    _ => {
+                        return Err(Reason::Host(
+                            "invalid numeric identity".into(),
+                        ))
+                    }
+                }
+            }
+            _ => {
+                return Err(Reason::Host(
+                    "invalid canonical numeric expression".into(),
+                ))
+            }
         };
         owned.0.push(term);
     }
-    work.proof(u64::try_from(owned.0.len()).map_err(|_|work.overflow())?)?;owned.0.reverse();
-    if summed {work.allocation(1,1,1)?;let parts=core::mem::take(&mut owned.0);owned.0.push(Type::Sum(parts));}
+    work.proof(u64::try_from(owned.0.len()).map_err(|_| work.overflow())?)?;
+    owned.0.reverse();
+    if summed {
+        work.allocation(1, 1, 1)?;
+        let parts = core::mem::take(&mut owned.0);
+        owned.0.push(Type::Sum(parts));
+    }
     Ok(())
 }
 
 fn project_context(
-    ty:&Type,
-    body:&crate::mir::Body,
-    shape:&crate::compile::admission::BodyShape,
-    meanings:&[Type],
-    tables:&ir::Tables,
-    work:&super::resource::Work,
-)->Result<Forest,crate::value::Reason> {
+    ty: &Type,
+    body: &crate::mir::Body,
+    shape: &crate::compile::admission::BodyShape,
+    meanings: &[Type],
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+) -> Result<Forest, crate::value::Reason> {
     use crate::value::Reason;
-    if shape.source_node!=body.node || meanings.len()!=work.sum(body.hidden.len(),shape.parameters.len())? {
+    if shape.source_node != body.node
+        || meanings.len()
+            != work.sum(body.hidden.len(), shape.parameters.len())?
+    {
         return Err(Reason::Host("invalid checked witness layout".into()));
     }
-    let prefix=super::resource::materialize(ty,&body.hidden,&meanings[..body.hidden.len()],tables,work,&mut Ok)?;
-    let mut projected=if shape.parameters.is_empty() {prefix}else{super::resource::materialize(&prefix.0[0],&shape.parameters,&meanings[body.hidden.len()..],tables,work,&mut Ok)?};
-    normalize_projected(&mut projected,tables,work)?;Ok(projected)
-
+    let prefix = super::resource::materialize(
+        ty,
+        &body.hidden,
+        &meanings[..body.hidden.len()],
+        tables,
+        work,
+        &mut Ok,
+    )?;
+    let mut projected = if shape.parameters.is_empty() {
+        prefix
+    } else {
+        super::resource::materialize(
+            &prefix.0[0],
+            &shape.parameters,
+            &meanings[body.hidden.len()..],
+            tables,
+            work,
+            &mut Ok,
+        )?
+    };
+    normalize_projected(&mut projected, tables, work)?;
+    Ok(projected)
 }
 
 impl super::Machine {
@@ -2271,86 +3239,165 @@ impl super::Machine {
         explicit: Option<&ir::Instantiation>,
     ) -> Result<(), crate::value::Reason> {
         use crate::value::Reason;
-        if self.admission_shapes.is_empty() {return Ok(());}
-        let work=self.resource_work().independent();
-        let body=program.bodies.get(body_index).ok_or_else(||Reason::Host("invalid checked body".into()))?;
-        let shape=self.admission_shapes.get(body_index).and_then(Option::as_ref).ok_or_else(||Reason::Host("missing checked body shape".into()))?;
-        if shape.source_node!=body.node {return Err(Reason::Host("mismatched checked body shape".into()));}
-        let prefix=body.hidden.len();
-        let total=work.sum(prefix,shape.parameters.len())?;
-        if meanings.0.len()==prefix {
+        if self.admission_shapes.is_empty() {
+            return Ok(());
+        }
+        let work = self.resource_work().independent();
+        let body = program
+            .bodies
+            .get(body_index)
+            .ok_or_else(|| Reason::Host("invalid checked body".into()))?;
+        let shape = self
+            .admission_shapes
+            .get(body_index)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| Reason::Host("missing checked body shape".into()))?;
+        if shape.source_node != body.node {
+            return Err(Reason::Host("mismatched checked body shape".into()));
+        }
+        let prefix = body.hidden.len();
+        let total = work.sum(prefix, shape.parameters.len())?;
+        if meanings.0.len() == prefix {
             work.edges(shape.parameters.len())?;
-            for (position,parameter) in shape.parameters.iter().enumerate() {
-                let creator=if position<shape.creator {self.frames.last()} else {None};
-                let mut projected=if let Some(super::Frame::Body(frame))=creator {
-                    project_frame(self,frame,program,&Type::Parameter(*parameter),&work)?
+            for (position, parameter) in shape.parameters.iter().enumerate() {
+                let creator = if position < shape.creator {
+                    self.frames.last()
                 } else {
-                    work.nodes(1)?;
-                    Forest(alloc::vec![Type::Parameter(*parameter)])
+                    None
                 };
+                let mut projected =
+                    if let Some(super::Frame::Body(frame)) = creator {
+                        project_frame(
+                            self,
+                            frame,
+                            program,
+                            &Type::Parameter(*parameter),
+                            &work,
+                        )?
+                    } else {
+                        work.nodes(1)?;
+                        Forest(alloc::vec![Type::Parameter(*parameter)])
+                    };
                 meanings.0.append(&mut projected.0);
             }
-        } else if meanings.0.len()!=total {
-            return Err(Reason::Host("invalid checked closure witnesses".into()));
+        } else if meanings.0.len() != total {
+            return Err(Reason::Host(
+                "invalid checked closure witnesses".into(),
+            ));
         }
-        if shape.parameters.is_empty() {return Ok(());}
-        if let Some(explicit)=explicit.or_else(||invocation.and_then(|invocation|invocation.instantiation.as_ref())).filter(|explicit|shape.owner==Some(explicit.target)) {
-            apply_instantiation(body,shape,meanings,explicit,&program.tables.borrow(),&work)?;
+        if shape.parameters.is_empty() {
+            return Ok(());
         }
-        let Some(invocation)=invocation else {return Ok(())};
-        let tables=program.tables.borrow();
-        let actual=invocation.callable(&work,&tables)?;
-        specialize_meanings(body,shape,meanings,&actual.0[0],filled,&tables,body.hidden.len(),&work)?;
+        if let Some(explicit) = explicit
+            .or_else(|| {
+                invocation
+                    .and_then(|invocation| invocation.instantiation.as_ref())
+            })
+            .filter(|explicit| shape.owner == Some(explicit.target))
+        {
+            apply_instantiation(
+                body,
+                shape,
+                meanings,
+                explicit,
+                &program.tables.borrow(),
+                &work,
+            )?;
+        }
+        let Some(invocation) = invocation else {
+            return Ok(());
+        };
+        let tables = program.tables.borrow();
+        let actual = invocation.callable(&work, &tables)?;
+        specialize_meanings(
+            body,
+            shape,
+            meanings,
+            &actual.0[0],
+            filled,
+            &tables,
+            body.hidden.len(),
+            &work,
+        )?;
         Ok(())
     }
 }
 
 fn apply_instantiation(
-    body:&crate::mir::Body,
-    shape:&crate::compile::admission::BodyShape,
-    meanings:&mut Forest,
-    explicit:&ir::Instantiation,
-    tables:&ir::Tables,
-    work:&super::resource::Work,
-)->Result<(),crate::value::Reason> {
+    body: &crate::mir::Body,
+    shape: &crate::compile::admission::BodyShape,
+    meanings: &mut Forest,
+    explicit: &ir::Instantiation,
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
-    let prefix=body.hidden.len();
-            let bindings=&explicit.bindings;
-            if bindings.parameters.len()!=bindings.arguments.0.len() {return Err(Reason::Host("invalid checked instantiation count".into()));}
-            work.edges(bindings.parameters.len())?;
-            work.proof(u64::try_from(bindings.parameters.len()).map_err(|_|work.overflow())?)?;
-            let mut actual:alloc::vec::Vec<(usize,&Type)>=alloc::vec::Vec::new();
-            for (parameter,ty) in bindings.parameters.iter().zip(&bindings.arguments.0) {
-                work.proof(u64::try_from(actual.len()).map_err(|_|work.overflow())?)?;
-                if let Some((_,known))=actual.iter().find(|(known,_)|known==parameter) {
-                    if !super::resource::equal_current(known,ty,work)? {return Err(Reason::Host("inconsistent checked source binder".into()));}
-                } else {actual.push((*parameter,ty));}
+    let prefix = body.hidden.len();
+    let bindings = &explicit.bindings;
+    if bindings.parameters.len() != bindings.arguments.0.len() {
+        return Err(Reason::Host("invalid checked instantiation count".into()));
+    }
+    work.edges(bindings.parameters.len())?;
+    work.proof(
+        u64::try_from(bindings.parameters.len())
+            .map_err(|_| work.overflow())?,
+    )?;
+    let mut actual: alloc::vec::Vec<(usize, &Type)> = alloc::vec::Vec::new();
+    for (parameter, ty) in bindings.parameters.iter().zip(&bindings.arguments.0)
+    {
+        work.proof(u64::try_from(actual.len()).map_err(|_| work.overflow())?)?;
+        if let Some((_, known)) =
+            actual.iter().find(|(known, _)| known == parameter)
+        {
+            if !super::resource::equal_current(known, ty, work)? {
+                return Err(Reason::Host(
+                    "inconsistent checked source binder".into(),
+                ));
             }
-            let mut suffix=Forest::default();
-            work.edges(shape.parameters.len())?;
-            for (parameter,ty) in shape.parameters.iter().zip(&meanings.0[prefix..]) {
-                work.proof(u64::try_from(actual.len()).map_err(|_|work.overflow())?)?;
-                let source=actual.iter().find_map(|(id,ty)|(id==parameter).then_some(*ty));
-                let mut copied=if let Some(source)=source {
-                    // Explicit arguments already belong to the caller's scope.
-                    super::resource::materialize_borrowed(source,&[],tables,work)?
-                } else {super::resource::materialize_borrowed(ty,&actual,tables,work)?};
-                suffix.0.append(&mut copied.0);
-            }
-            while meanings.0.len()>prefix {drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));}
-            meanings.0.append(&mut suffix.0);
+        } else {
+            actual.push((*parameter, ty));
+        }
+    }
+    let mut suffix = Forest::default();
+    work.edges(shape.parameters.len())?;
+    for (parameter, ty) in shape.parameters.iter().zip(&meanings.0[prefix..]) {
+        work.proof(u64::try_from(actual.len()).map_err(|_| work.overflow())?)?;
+        let source = actual
+            .iter()
+            .find_map(|(id, ty)| (id == parameter).then_some(*ty));
+        let mut copied = if let Some(source) = source {
+            // Explicit arguments already belong to the caller's scope.
+            super::resource::materialize_borrowed(source, &[], tables, work)?
+        } else {
+            super::resource::materialize_borrowed(ty, &actual, tables, work)?
+        };
+        suffix.0.append(&mut copied.0);
+    }
+    while meanings.0.len() > prefix {
+        drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));
+    }
+    meanings.0.append(&mut suffix.0);
     Ok(())
 }
 
 /// Project an original direct call or closure creation into its target body.
 /// Creator suffixes use the actual source context; unbound syntax stays symbolic.
 fn extend_parameters(
-    projected:&mut Forest,shape:&crate::compile::admission::BodyShape,capture_creator:bool,work:&super::resource::Work,
-    mut project:impl FnMut(&Type)->Result<Forest,crate::value::Reason>,
-)->Result<(),crate::value::Reason> {
+    projected: &mut Forest,
+    shape: &crate::compile::admission::BodyShape,
+    capture_creator: bool,
+    work: &super::resource::Work,
+    mut project: impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
+) -> Result<(), crate::value::Reason> {
     work.edges(shape.parameters.len())?;
-    for (position,parameter) in shape.parameters.iter().enumerate() {
-        if capture_creator&&position<shape.creator {let mut ty=project(&Type::Parameter(*parameter))?;projected.0.append(&mut ty.0);}else{work.nodes(1)?;projected.0.push(Type::Parameter(*parameter));}
+    for (position, parameter) in shape.parameters.iter().enumerate() {
+        if capture_creator && position < shape.creator {
+            let mut ty = project(&Type::Parameter(*parameter))?;
+            projected.0.append(&mut ty.0);
+        } else {
+            work.nodes(1)?;
+            projected.0.push(Type::Parameter(*parameter));
+        }
     }
     Ok(())
 }
@@ -2393,56 +3440,169 @@ fn initial_body_context(
 }
 
 pub(crate) fn emitted_body_context(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    site:(usize,usize),
-    creation:Option<usize>,
-    caller_meanings:&[Type],
-    invocation:Option<&InvocationShape>,
-    meter:Rc<RunMeter>,
-)->Result<(usize,Forest),crate::admission::RunError> {
-    use crate::{admission::{RunError,Locator},value::Reason};
-    let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        let invalid=||Reason::Host("invalid emitted body context".into());
-        let caller=program.bodies.get(site.0).ok_or_else(invalid)?;
-        let caller_shape=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;
-        let block=caller.blocks.get(site.1).ok_or_else(invalid)?;
-        let (index,meanings,captures)=if let Some(statement)=creation {
-            let Some(crate::mir::Statement::Assign(_,crate::mir::Rvalue::Closure {body,meanings,captures}))=block.statements.get(statement) else {return Err(invalid())};
-            (*body,meanings.as_slice(),captures.len())
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    creation: Option<usize>,
+    caller_meanings: &[Type],
+    invocation: Option<&InvocationShape>,
+    meter: Rc<RunMeter>,
+) -> Result<(usize, Forest), crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let invalid = || Reason::Host("invalid emitted body context".into());
+        let caller = program.bodies.get(site.0).ok_or_else(invalid)?;
+        let caller_shape = shapes
+            .get(site.0)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        let block = caller.blocks.get(site.1).ok_or_else(invalid)?;
+        let (index, meanings, captures) = if let Some(statement) = creation {
+            let Some(crate::mir::Statement::Assign(
+                _,
+                crate::mir::Rvalue::Closure {
+                    body,
+                    meanings,
+                    captures,
+                },
+            )) = block.statements.get(statement)
+            else {
+                return Err(invalid());
+            };
+            (*body, meanings.as_slice(), captures.len())
         } else {
-            let crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(index),args,meanings,..}=&block.terminator else {return Err(invalid())};
-            if program.bodies.get(*index).is_none_or(|body|body.arity!=args.len()) {return Err(invalid());}
-            (*index,meanings.as_slice(),0)
+            let crate::mir::Terminator::Call {
+                callee: crate::mir::Callee::Body(index),
+                args,
+                meanings,
+                ..
+            } = &block.terminator
+            else {
+                return Err(invalid());
+            };
+            if program
+                .bodies
+                .get(*index)
+                .is_none_or(|body| body.arity != args.len())
+            {
+                return Err(invalid());
+            }
+            (*index, meanings.as_slice(), 0)
         };
-        let body=program.bodies.get(index).ok_or_else(invalid)?;
-        let shape=shapes.get(index).and_then(Option::as_ref).ok_or_else(invalid)?;
-        if body.captures!=captures || body.hidden.len()!=meanings.len() || shape.source_node!=body.node {return Err(invalid());}
-        let tables=program.tables.borrow();
-        let mut projected=Forest::default();
+        let body = program.bodies.get(index).ok_or_else(invalid)?;
+        let shape = shapes
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        if body.captures != captures
+            || body.hidden.len() != meanings.len()
+            || shape.source_node != body.node
+        {
+            return Err(invalid());
+        }
+        let tables = program.tables.borrow();
+        let mut projected = Forest::default();
         work.edges(meanings.len())?;
         for ty in meanings {
-            let mut ty=project_context(ty,caller,caller_shape,caller_meanings,&tables,&work)?;
+            let mut ty = project_context(
+                ty,
+                caller,
+                caller_shape,
+                caller_meanings,
+                &tables,
+                &work,
+            )?;
             projected.0.append(&mut ty.0);
         }
-        extend_parameters(&mut projected,shape,creation.is_some(),&work,|ty|project_context(ty,caller,caller_shape,caller_meanings,&tables,&work))?;
-        let mut explicit=None;
-        if let Some(statement)=creation {
-            let next=statement.checked_add(1).ok_or_else(||work.overflow())?;
-            work.proof(u64::try_from(caller_shape.creations.len()).map_err(|_|work.overflow())?.saturating_add(1))?;
-            if let Some((_,record))=caller_shape.creations.iter().find(|(position,_)|*position==(site.1,next)) {
-                explicit=Some(project_record(record,&tables,&work,&mut |ty|project_context(ty,caller,caller_shape,caller_meanings,&tables,&work))?);
+        extend_parameters(
+            &mut projected,
+            shape,
+            creation.is_some(),
+            &work,
+            |ty| {
+                project_context(
+                    ty,
+                    caller,
+                    caller_shape,
+                    caller_meanings,
+                    &tables,
+                    &work,
+                )
+            },
+        )?;
+        let mut explicit = None;
+        if let Some(statement) = creation {
+            let next =
+                statement.checked_add(1).ok_or_else(|| work.overflow())?;
+            work.proof(
+                u64::try_from(caller_shape.creations.len())
+                    .map_err(|_| work.overflow())?
+                    .saturating_add(1),
+            )?;
+            if let Some((_, record)) = caller_shape
+                .creations
+                .iter()
+                .find(|(position, _)| *position == (site.1, next))
+            {
+                explicit =
+                    Some(project_record(record, &tables, &work, &mut |ty| {
+                        project_context(
+                            ty,
+                            caller,
+                            caller_shape,
+                            caller_meanings,
+                            &tables,
+                            &work,
+                        )
+                    })?);
             }
         }
-        if let Some(explicit)=explicit.as_ref().or(invocation.and_then(|invocation|invocation.instantiation.as_ref())).filter(|explicit|shape.owner==Some(explicit.target)) {
-            apply_instantiation(body,shape,&mut projected,explicit,&tables,&work)?;
+        if let Some(explicit) = explicit
+            .as_ref()
+            .or(invocation
+                .and_then(|invocation| invocation.instantiation.as_ref()))
+            .filter(|explicit| shape.owner == Some(explicit.target))
+        {
+            apply_instantiation(
+                body,
+                shape,
+                &mut projected,
+                explicit,
+                &tables,
+                &work,
+            )?;
         }
-        if let Some(invocation)=invocation {let actual=invocation.callable(&work,&tables)?;specialize_meanings(body,shape,&mut projected,&actual.0[0],0,&tables,0,&work)?;}
-        Ok((index,projected))
+        if let Some(invocation) = invocation {
+            let actual = invocation.callable(&work, &tables)?;
+            specialize_meanings(
+                body,
+                shape,
+                &mut projected,
+                &actual.0[0],
+                0,
+                &tables,
+                0,
+                &work,
+            )?;
+        }
+        Ok((index, projected))
     })();
-    result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
+    result.map_err(|_: Reason| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidReference { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+    })
 }
 
 /// The row a Dispatch call selects for one receiver, as the VM's `row` runs it.
@@ -2460,52 +3620,265 @@ pub(crate) enum DispatchedRow {
 /// `receiver_type` replaces the operand's projected type when the receiver was
 /// opened from a pack built at the call; it is the pack's actual source type.
 pub(crate) fn dispatched_adapter_context(
-    program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],site:(usize,usize),caller_meanings:&[Type],invocation:&InvocationShape,
-    receiver:Option<&crate::value::Value>,receiver_type:Option<&Type>,prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
-)->Result<Option<DispatchedRow>,crate::admission::RunError> {
-    use crate::{admission::{RunError,Locator},value::Reason,mir::{Callee,Terminator,Witness}};let at=Locator {body:Some(site.0),block:Some(site.1),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        let invalid=||Reason::Host("invalid dispatched receiver context".into());let caller=program.bodies.get(site.0).ok_or_else(invalid)?;let caller_shape=shapes.get(site.0).and_then(Option::as_ref).ok_or_else(invalid)?;let block=caller.blocks.get(site.1).ok_or_else(invalid)?;
-        let Terminator::Call {callee:Callee::Dispatch {member,witness},args,meanings,..}=&block.terminator else {return Ok(None);};work.proof(u64::try_from(args.len()).map_err(|_|work.overflow())?)?;
-        let tables=program.tables.borrow();
-        let operand=match witness {
-            Witness::Value(operand)=>operand,
-            Witness::Meaning(ty)=>{
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    caller_meanings: &[Type],
+    invocation: &InvocationShape,
+    receiver: Option<&crate::value::Value>,
+    receiver_type: Option<&Type>,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+) -> Result<Option<DispatchedRow>, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        mir::{Callee, Terminator, Witness},
+        value::Reason,
+    };
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let invalid =
+            || Reason::Host("invalid dispatched receiver context".into());
+        let caller = program.bodies.get(site.0).ok_or_else(invalid)?;
+        let caller_shape = shapes
+            .get(site.0)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        let block = caller.blocks.get(site.1).ok_or_else(invalid)?;
+        let Terminator::Call {
+            callee: Callee::Dispatch { member, witness },
+            args,
+            meanings,
+            ..
+        } = &block.terminator
+        else {
+            return Ok(None);
+        };
+        work.proof(u64::try_from(args.len()).map_err(|_| work.overflow())?)?;
+        let tables = program.tables.borrow();
+        let operand = match witness {
+            Witness::Value(operand) => operand,
+            Witness::Meaning(ty) => {
                 // `Self.x`: the projected witness alone decides the row; only a
                 // receiverless declared row runs without an adapter or a body.
-                let ty=project_context(ty,caller,caller_shape,caller_meanings,&tables,&work)?;
-                if !super::resource::concrete(&ty.0[0],&work)? {return Ok(None);}
-                let Some(selected)=super::dispatch::select_for(&tables,prelude,*member,Some(&ty.0[0]),None,&work)? else {return Ok(None);};
-                let row=tables.dispatch.get(*member).and_then(|member|member.rows.get(selected.row)).ok_or_else(invalid)?;
-                return Ok(match row.target {ir::Implementation::Declared(declaration) if row.receiver_spot.is_none()=>Some(DispatchedRow::Declared(declaration)),_=>None});
+                let ty = project_context(
+                    ty,
+                    caller,
+                    caller_shape,
+                    caller_meanings,
+                    &tables,
+                    &work,
+                )?;
+                if !super::resource::concrete(&ty.0[0], &work)? {
+                    return Ok(None);
+                }
+                let Some(selected) = super::dispatch::select_for(
+                    &tables,
+                    prelude,
+                    *member,
+                    Some(&ty.0[0]),
+                    None,
+                    &work,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let row = tables
+                    .dispatch
+                    .get(*member)
+                    .and_then(|member| member.rows.get(selected.row))
+                    .ok_or_else(invalid)?;
+                return Ok(match row.target {
+                    ir::Implementation::Declared(declaration)
+                        if row.receiver_spot.is_none() =>
+                    {
+                        Some(DispatchedRow::Declared(declaration))
+                    }
+                    _ => None,
+                });
             }
         };
-        let mut spots=args.iter().enumerate().filter_map(|(index,value)|(value==operand).then_some(index));let from=spots.next().ok_or_else(invalid)?;if spots.next().is_some() {return Err(invalid());}if from!=0 {return Ok(None);}
-        let ty=if let Some(ty)=receiver_type {Some(super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?)} else if let crate::mir::Operand::Local(local)=operand {Some(project_context(&caller.locals.get(*local).ok_or_else(invalid)?.ty,caller,caller_shape,caller_meanings,&tables,&work)?)}else{None};
+        let mut spots = args
+            .iter()
+            .enumerate()
+            .filter_map(|(index, value)| (value == operand).then_some(index));
+        let from = spots.next().ok_or_else(invalid)?;
+        if spots.next().is_some() {
+            return Err(invalid());
+        }
+        if from != 0 {
+            return Ok(None);
+        }
+        let ty = if let Some(ty) = receiver_type {
+            Some(super::resource::materialize(
+                ty,
+                &[],
+                &[],
+                &tables,
+                &work,
+                &mut Ok,
+            )?)
+        } else if let crate::mir::Operand::Local(local) = operand {
+            Some(project_context(
+                &caller.locals.get(*local).ok_or_else(invalid)?.ty,
+                caller,
+                caller_shape,
+                caller_meanings,
+                &tables,
+                &work,
+            )?)
+        } else {
+            None
+        };
         if receiver.is_none() {
             // Without an actual value the concrete type must decide the head:
             // a constructed meaning, a primitive scalar or a structural tuple or array.
-            let Some(ty)=&ty else {return Ok(None);};
-            if !super::resource::concrete(&ty.0[0],&work)? {return Ok(None);}
-            let decided=match &ty.0[0] {
-                Type::Meaning {index,..}=>{let meaning=tables.meanings.get(*index).ok_or_else(invalid)?;!meaning.resource&&(!meaning.constructors.is_empty()||[prelude.integer,prelude.f32,prelude.f64,prelude.string].contains(&Some(*index)))}
-                Type::Tuple(_)|Type::Array {..}=>true,
-                _=>false,
+            let Some(ty) = &ty else {
+                return Ok(None);
             };
-            if !decided {return Ok(None);}
+            if !super::resource::concrete(&ty.0[0], &work)? {
+                return Ok(None);
+            }
+            let decided = match &ty.0[0] {
+                Type::Meaning { index, .. } => {
+                    let meaning =
+                        tables.meanings.get(*index).ok_or_else(invalid)?;
+                    !meaning.resource
+                        && (!meaning.constructors.is_empty()
+                            || [
+                                prelude.integer,
+                                prelude.f32,
+                                prelude.f64,
+                                prelude.string,
+                            ]
+                            .contains(&Some(*index)))
+                }
+                Type::Tuple(_) | Type::Array { .. } => true,
+                _ => false,
+            };
+            if !decided {
+                return Ok(None);
+            }
         }
-        let Some(selected)=super::dispatch::select_for(&tables,prelude,*member,ty.as_ref().map(|ty|&ty.0[0]),receiver,&work)? else {return Ok(None);};let row=tables.dispatch.get(*member).and_then(|member|member.rows.get(selected.row)).ok_or_else(invalid)?;
-        if let ir::Implementation::Field(index)=row.target {
+        let Some(selected) = super::dispatch::select_for(
+            &tables,
+            prelude,
+            *member,
+            ty.as_ref().map(|ty| &ty.0[0]),
+            receiver,
+            &work,
+        )?
+        else {
+            return Ok(None);
+        };
+        let row = tables
+            .dispatch
+            .get(*member)
+            .and_then(|member| member.rows.get(selected.row))
+            .ok_or_else(invalid)?;
+        if let ir::Implementation::Field(index) = row.target {
             // A packed field receiver opens first; that opening stays unmodeled.
-            return Ok((!matches!(receiver,Some(crate::value::Value::Packed(_)))).then_some(DispatchedRow::Field(index)));
+            return Ok((!matches!(
+                receiver,
+                Some(crate::value::Value::Packed(_))
+            ))
+            .then_some(DispatchedRow::Field(index)));
         }
-        let mut adapter=None;for candidate in &program.receiver_adapters {work.proof(1)?;if candidate.member==*member&&candidate.row==selected.row {adapter=Some(candidate);break;}}let Some(adapter)=adapter else {return Ok(None);};let body=program.bodies.get(adapter.body).ok_or_else(invalid)?;let shape=shapes.get(adapter.body).and_then(Option::as_ref).ok_or_else(invalid)?;if body.captures!=0||shape.source_node!=body.node {return Err(invalid());}
-        let mut projected=super::calls::adapter_prefix(program,adapter,row,&selected.bindings,&work)?;
-        if program.receiver_contexts.get(adapter.body).and_then(Option::as_ref).ok_or_else(invalid)?.protocol_result.is_some() {if meanings.len()!=1 {return Err(invalid());}let mut callable=project_context(meanings.last().ok_or_else(invalid)?,caller,caller_shape,caller_meanings,&tables,&work)?;work.pay(1)?;work.edges(1)?;projected.0.push(callable.0.pop().ok_or_else(invalid)?);}
-        if projected.0.len()!=body.hidden.len() {return Err(invalid());}extend_parameters(&mut projected,shape,true,&work,|ty|project_context(ty,caller,caller_shape,caller_meanings,&tables,&work))?;
-        if let Some(explicit)=invocation.instantiation.as_ref().filter(|explicit|shape.owner==Some(explicit.target)) {apply_instantiation(body,shape,&mut projected,explicit,&tables,&work)?;}
-        Ok(Some(DispatchedRow::Adapter(*member,selected.row,adapter.body,projected)))
-    })();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at}))
+        let mut adapter = None;
+        for candidate in &program.receiver_adapters {
+            work.proof(1)?;
+            if candidate.member == *member && candidate.row == selected.row {
+                adapter = Some(candidate);
+                break;
+            }
+        }
+        let Some(adapter) = adapter else {
+            return Ok(None);
+        };
+        let body = program.bodies.get(adapter.body).ok_or_else(invalid)?;
+        let shape = shapes
+            .get(adapter.body)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        if body.captures != 0 || shape.source_node != body.node {
+            return Err(invalid());
+        }
+        let mut projected = super::calls::adapter_prefix(
+            program,
+            adapter,
+            row,
+            &selected.bindings,
+            &work,
+        )?;
+        if program
+            .receiver_contexts
+            .get(adapter.body)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?
+            .protocol_result
+            .is_some()
+        {
+            if meanings.len() != 1 {
+                return Err(invalid());
+            }
+            let mut callable = project_context(
+                meanings.last().ok_or_else(invalid)?,
+                caller,
+                caller_shape,
+                caller_meanings,
+                &tables,
+                &work,
+            )?;
+            work.pay(1)?;
+            work.edges(1)?;
+            projected.0.push(callable.0.pop().ok_or_else(invalid)?);
+        }
+        if projected.0.len() != body.hidden.len() {
+            return Err(invalid());
+        }
+        extend_parameters(&mut projected, shape, true, &work, |ty| {
+            project_context(
+                ty,
+                caller,
+                caller_shape,
+                caller_meanings,
+                &tables,
+                &work,
+            )
+        })?;
+        if let Some(explicit) = invocation
+            .instantiation
+            .as_ref()
+            .filter(|explicit| shape.owner == Some(explicit.target))
+        {
+            apply_instantiation(
+                body,
+                shape,
+                &mut projected,
+                explicit,
+                &tables,
+                &work,
+            )?;
+        }
+        Ok(Some(DispatchedRow::Adapter(
+            *member,
+            selected.row,
+            adapter.body,
+            projected,
+        )))
+    })();
+    result.map_err(|_: Reason| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidReference { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+    })
 }
 
 /// How a sort's comparison walk orders two keys of `key` type at its root.
@@ -2522,36 +3895,100 @@ pub(crate) enum WalkedComparison {
 /// value when there is one, else by the key type, and its target as
 /// `member_invoke` calls it with the receiver and one other key.
 pub(crate) fn walked_comparison(
-    program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],key:&Type,
-    receiver:Option<&crate::value::Value>,prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
-)->Result<WalkedComparison,crate::admission::RunError> {
-    use crate::{admission::{RunError,Locator},value::Reason};let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let selected=(|| {
-        let invalid=||Reason::Host("invalid walked comparison".into());let tables=program.tables.borrow();
-        let Some(member)=super::natives::cmp_member(&tables,&work)? else {return Ok(None);};
-        let Some(selected)=super::dispatch::select_for(&tables,prelude,member,Some(key),receiver,&work)? else {return Ok(None);};
-        let row=tables.dispatch.get(member).and_then(|member|member.rows.get(selected.row)).ok_or_else(invalid)?;
-        let spot=row.receiver_spot.unwrap_or(0);
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    key: &Type,
+    receiver: Option<&crate::value::Value>,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+) -> Result<WalkedComparison, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let selected = (|| {
+        let invalid = || Reason::Host("invalid walked comparison".into());
+        let tables = program.tables.borrow();
+        let Some(member) = super::natives::cmp_member(&tables, &work)? else {
+            return Ok(None);
+        };
+        let Some(selected) = super::dispatch::select_for(
+            &tables,
+            prelude,
+            member,
+            Some(key),
+            receiver,
+            &work,
+        )?
+        else {
+            return Ok(None);
+        };
+        let row = tables
+            .dispatch
+            .get(member)
+            .and_then(|member| member.rows.get(selected.row))
+            .ok_or_else(invalid)?;
+        let spot = row.receiver_spot.unwrap_or(0);
         // A prelude declaration is an intrinsic ordering the walk keeps
         // structural; any other declared row is a host's written row.
-        let written=match row.target {
-            ir::Implementation::Definition {..}=>Some(true),
-            ir::Implementation::Declared(declaration)=>(Some(tables.declarations.get(declaration).ok_or_else(invalid)?.namespace)!=tables.prelude_namespace).then_some(false),
-            _=>None,
+        let written = match row.target {
+            ir::Implementation::Definition { .. } => Some(true),
+            ir::Implementation::Declared(declaration) => (Some(
+                tables
+                    .declarations
+                    .get(declaration)
+                    .ok_or_else(invalid)?
+                    .namespace,
+            ) != tables
+                .prelude_namespace)
+                .then_some(false),
+            _ => None,
         };
-        Ok(Some((member,selected,written,spot)))
-    })().map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at:Locator::default()},|bound|RunError::LimitExceeded {bound,at:Locator::default()}))?;
-    let Some((member,selection,written,spot))=selected else {return Ok(WalkedComparison::Structural);};
+        Ok(Some((member, selected, written, spot)))
+    })()
+    .map_err(|_: Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidReference {
+                at: Locator::default(),
+            },
+            |bound| RunError::LimitExceeded {
+                bound,
+                at: Locator::default(),
+            },
+        )
+    })?;
+    let Some((member, selection, written, spot)) = selected else {
+        return Ok(WalkedComparison::Structural);
+    };
     match written {
-        Some(true)=>(),
-        Some(false)=>return Ok(WalkedComparison::Unmodeled),
-        None=>return Ok(WalkedComparison::Structural),
+        Some(true) => (),
+        Some(false) => return Ok(WalkedComparison::Unmodeled),
+        None => return Ok(WalkedComparison::Structural),
     }
-    let ordering=Type::Meaning {index:prelude.ordering.ok_or(RunError::InvalidReference {at:Locator::default()})?,arguments:alloc::vec::Vec::new()};
-    Ok(match row_target(program,shapes,&(member,selection),2,&ordering,meter)? {
-        Some(DefaultTarget::Function {body,meanings,..}) if spot<2=>WalkedComparison::Definition(body,meanings,spot),
-        _=>WalkedComparison::Unmodeled,
-    })
+    let ordering = Type::Meaning {
+        index: prelude.ordering.ok_or(RunError::InvalidReference {
+            at: Locator::default(),
+        })?,
+        arguments: alloc::vec::Vec::new(),
+    };
+    Ok(
+        match row_target(
+            program,
+            shapes,
+            &(member, selection),
+            2,
+            &ordering,
+            meter,
+        )? {
+            Some(DefaultTarget::Function { body, meanings, .. })
+                if spot < 2 =>
+            {
+                WalkedComparison::Definition(body, meanings, spot)
+            }
+            _ => WalkedComparison::Unmodeled,
+        },
+    )
 }
 
 /// A written `cmp` row the comparison walk reaches below a structural key
@@ -2571,79 +4008,209 @@ pub(crate) struct NestedComparison {
 /// row the graph cannot enter at a known field: a declared row, a packed or
 /// open type, or a written row under a sequence or multi-constructor record.
 pub(crate) fn nested_comparisons(
-    program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],key:&Type,
-    prelude:&crate::value::Prelude,meter:Rc<RunMeter>,
-)->Result<Option<alloc::vec::Vec<NestedComparison>>,crate::admission::RunError> {
-    use crate::{admission::{RunError,Locator},value::Reason};
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    key: &Type,
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+) -> Result<Option<alloc::vec::Vec<NestedComparison>>, crate::admission::RunError>
+{
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
     use alloc::vec::Vec;
-    let at=Locator::default();
-    let refuse=|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},|bound|RunError::LimitExceeded {bound,at});
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let mut found=Vec::new();
-    let mut unplaced:Vec<Type>=Vec::new();
+    let at = Locator::default();
+    let refuse = |_: Reason| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidReference { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let mut found = Vec::new();
+    let mut unplaced: Vec<Type> = Vec::new();
     // Each position: its type, forward field path (when every step to it is
     // a known field), and the meaning types above it.
-    let mut pending:Vec<(Type,Option<Vec<usize>>,Vec<Type>,bool)>=alloc::vec![(key.clone(),Some(Vec::new()),Vec::new(),true)];
-    while let Some((ty,path,above,root))=pending.pop() {
-        work.allocation(1,above.len().saturating_add(1),above.len().saturating_add(1)).map_err(refuse)?;
+    let mut pending: Vec<(Type, Option<Vec<usize>>, Vec<Type>, bool)> =
+        alloc::vec![(key.clone(), Some(Vec::new()), Vec::new(), true)];
+    while let Some((ty, path, above, root)) = pending.pop() {
+        work.allocation(
+            1,
+            above.len().saturating_add(1),
+            above.len().saturating_add(1),
+        )
+        .map_err(refuse)?;
         if !root {
-            match walked_comparison(program,shapes,&ty,None,prelude,Rc::clone(&meter))? {
-                WalkedComparison::Structural=>(),
-                WalkedComparison::Unmodeled=>return Ok(None),
-                WalkedComparison::Definition(body,meanings,spot)=>{
-                    let Some(mut fields)=path else {return Ok(None);};
+            match walked_comparison(
+                program,
+                shapes,
+                &ty,
+                None,
+                prelude,
+                Rc::clone(&meter),
+            )? {
+                WalkedComparison::Structural => (),
+                WalkedComparison::Unmodeled => return Ok(None),
+                WalkedComparison::Definition(body, meanings, spot) => {
+                    let Some(mut fields) = path else {
+                        return Ok(None);
+                    };
                     fields.reverse();
-                    found.push(NestedComparison {fields,body,meanings,spot});
+                    found.push(NestedComparison {
+                        fields,
+                        body,
+                        meanings,
+                        spot,
+                    });
                     // A written row orders the pair itself: no recursion below it.
                     continue;
                 }
             }
         }
-        let tables=program.tables.borrow();
-        let child=|path:&Option<Vec<usize>>,field:Option<usize>|path.as_ref().zip(field).map(|(path,field)|{let mut path=path.clone();path.push(field);path});
-        let mut children:Vec<(Type,Option<Vec<usize>>)>=Vec::new();
+        let tables = program.tables.borrow();
+        let child = |path: &Option<Vec<usize>>, field: Option<usize>| {
+            path.as_ref().zip(field).map(|(path, field)| {
+                let mut path = path.clone();
+                path.push(field);
+                path
+            })
+        };
+        let mut children: Vec<(Type, Option<Vec<usize>>)> = Vec::new();
         match &ty {
-            Type::Unit|Type::Number(_)|Type::Function {..}=>(),
-            Type::Tuple(parts)=>for (index,part) in parts.iter().enumerate() {children.push((part.clone(),child(&path,Some(index))));},
-            // The element count is not a type-level field path here.
-            Type::Array {element,..}=>children.push(((**element).clone(),None)),
-            Type::Meaning {index,arguments} if Some(*index)==prelude.vec||Some(*index)==prelude.deque=>{
-                if let Some(element)=arguments.first() {children.push((element.clone(),None));}
+            Type::Unit | Type::Number(_) | Type::Function { .. } => (),
+            Type::Tuple(parts) => {
+                for (index, part) in parts.iter().enumerate() {
+                    children.push((part.clone(), child(&path, Some(index))));
+                }
             }
-            Type::Meaning {index,arguments}=>{
-                let meaning=tables.meanings.get(*index).ok_or(RunError::InvalidReference {at})?;
-                let single=meaning.constructors.len()==1;
+            // The element count is not a type-level field path here.
+            Type::Array { element, .. } => {
+                children.push(((**element).clone(), None))
+            }
+            Type::Meaning { index, arguments }
+                if Some(*index) == prelude.vec
+                    || Some(*index) == prelude.deque =>
+            {
+                if let Some(element) = arguments.first() {
+                    children.push((element.clone(), None));
+                }
+            }
+            Type::Meaning { index, arguments } => {
+                let meaning = tables
+                    .meanings
+                    .get(*index)
+                    .ok_or(RunError::InvalidReference { at })?;
+                let single = meaning.constructors.len() == 1;
                 for constructor in &meaning.constructors {
-                    for (field,original) in constructor.fields.iter().enumerate() {
-                        let mut projected=super::resource::materialize(&original.ty,&meaning.parameters,arguments,&tables,&work,&mut Ok).map_err(refuse)?;
-                        let projected=projected.0.pop().ok_or(RunError::InvalidReference {at})?;
-                        children.push((projected,child(&path,single.then_some(field))));
+                    for (field, original) in
+                        constructor.fields.iter().enumerate()
+                    {
+                        let mut projected = super::resource::materialize(
+                            &original.ty,
+                            &meaning.parameters,
+                            arguments,
+                            &tables,
+                            &work,
+                            &mut Ok,
+                        )
+                        .map_err(refuse)?;
+                        let projected = projected
+                            .0
+                            .pop()
+                            .ok_or(RunError::InvalidReference { at })?;
+                        children.push((
+                            projected,
+                            child(&path, single.then_some(field)),
+                        ));
                     }
                 }
             }
-            Type::Packed(_)|Type::Parameter(_)|Type::Session(_)|Type::All(_)|Type::Not(_)|Type::Sum(_)=>return Ok(None),
+            Type::Packed(_)
+            | Type::Parameter(_)
+            | Type::Session(_)
+            | Type::All(_)
+            | Type::Not(_)
+            | Type::Sum(_) => return Ok(None),
         }
         drop(tables);
-        for (child,mut path) in children.into_iter().rev() {
-            work.pay(u64::try_from(above.len().saturating_add(unplaced.len())).unwrap_or(u64::MAX)).map_err(refuse)?;
+        for (child, mut path) in children.into_iter().rev() {
+            work.pay(
+                u64::try_from(above.len().saturating_add(unplaced.len()))
+                    .unwrap_or(u64::MAX),
+            )
+            .map_err(refuse)?;
             // A recursive position has no finite field path. Positions
             // without one reach the same rows wherever they occur, so each
             // such type is walked once.
-            if child==ty || above.contains(&child) {path=None;}
+            if child == ty || above.contains(&child) {
+                path = None;
+            }
             if path.is_none() {
-                if unplaced.contains(&child) {continue;}
+                if unplaced.contains(&child) {
+                    continue;
+                }
                 unplaced.push(child.clone());
             }
-            let mut next=above.clone();
-            if matches!(ty,Type::Meaning {..}) {next.push(ty.clone());}
-            pending.push((child,path,next,false));
+            let mut next = above.clone();
+            if matches!(ty, Type::Meaning { .. }) {
+                next.push(ty.clone());
+            }
+            pending.push((child, path, next, false));
         }
     }
     Ok(Some(found))
 }
 
-pub(crate) fn protocol_body_context(program:&crate::mir::Program,body:usize,meanings:&[Type],meter:Rc<RunMeter>)->Result<Forest,crate::admission::RunError> {
-    use crate::{admission::{RunError,Locator},value::Reason};let at=Locator {body:Some(body),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));let result=(||{let tables=program.tables.borrow();work.nodes(1)?;work.edges(meanings.len())?;let mut copied=Forest::default();for ty in meanings {let mut ty=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;copied.0.append(&mut ty.0);}if let Some(result)=program.receiver_contexts.get(body).and_then(Option::as_ref).and_then(|context|context.protocol_result.as_ref()) {let mut ty=super::calls::peel_protocol_result(&mut copied,result,&work)?;copied.0[result.meaning]=ty.0.pop().expect("one protocol result");}Ok(copied)})();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},Into::into))
+pub(crate) fn protocol_body_context(
+    program: &crate::mir::Program,
+    body: usize,
+    meanings: &[Type],
+    meter: Rc<RunMeter>,
+) -> Result<Forest, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let at = Locator {
+        body: Some(body),
+        ..Locator::default()
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let tables = program.tables.borrow();
+        work.nodes(1)?;
+        work.edges(meanings.len())?;
+        let mut copied = Forest::default();
+        for ty in meanings {
+            let mut ty = super::resource::materialize(
+                ty,
+                &[],
+                &[],
+                &tables,
+                &work,
+                &mut Ok,
+            )?;
+            copied.0.append(&mut ty.0);
+        }
+        if let Some(result) = program
+            .receiver_contexts
+            .get(body)
+            .and_then(Option::as_ref)
+            .and_then(|context| context.protocol_result.as_ref())
+        {
+            let mut ty =
+                super::calls::peel_protocol_result(&mut copied, result, &work)?;
+            copied.0[result.meaning] = ty.0.pop().expect("one protocol result");
+        }
+        Ok(copied)
+    })();
+    result.map_err(|_: Reason| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidReference { at }, Into::into)
+    })
 }
 
 pub(crate) fn local_context(
@@ -2691,11 +4258,52 @@ pub(crate) fn callable_expectation(
     ))
 }
 
-pub(crate) fn primitive_local(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],body_index:usize,local:usize,meanings:&[Type],prelude:&crate::value::Prelude,meter:Rc<RunMeter>)->Result<bool,crate::admission::RunError> {
-    use crate::{admission::{RunError,Locator},value::Reason};let at=Locator {body:Some(body_index),..Locator::default()};let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {let invalid=||Reason::Host("invalid projected parameter place".into());let body=program.bodies.get(body_index).ok_or_else(invalid)?;if local==0||local>body.arity {return Ok(false);}let Some(shape)=shapes.get(body_index).and_then(Option::as_ref) else {return Ok(false);};let ty=&body.locals.get(local).ok_or_else(invalid)?.ty;let projected=project_context(ty,body,shape,meanings,&program.tables.borrow(),&work)?;
-        Ok(matches!(projected.0[0],Type::Unit)||matches!(&projected.0[0],Type::Meaning {index,arguments} if arguments.is_empty()&&[prelude.bool,prelude.integer,prelude.f32,prelude.f64,prelude.string].contains(&Some(*index))))
-    })();result.map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at},Into::into))
+pub(crate) fn primitive_local(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    body_index: usize,
+    local: usize,
+    meanings: &[Type],
+    prelude: &crate::value::Prelude,
+    meter: Rc<RunMeter>,
+) -> Result<bool, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let at = Locator {
+        body: Some(body_index),
+        ..Locator::default()
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let invalid =
+            || Reason::Host("invalid projected parameter place".into());
+        let body = program.bodies.get(body_index).ok_or_else(invalid)?;
+        if local == 0 || local > body.arity {
+            return Ok(false);
+        }
+        let Some(shape) = shapes.get(body_index).and_then(Option::as_ref)
+        else {
+            return Ok(false);
+        };
+        let ty = &body.locals.get(local).ok_or_else(invalid)?.ty;
+        let projected = project_context(
+            ty,
+            body,
+            shape,
+            meanings,
+            &program.tables.borrow(),
+            &work,
+        )?;
+        Ok(matches!(projected.0[0], Type::Unit)
+            || matches!(&projected.0[0],Type::Meaning {index,arguments} if arguments.is_empty()&&[prelude.bool,prelude.integer,prelude.f32,prelude.f64,prelude.string].contains(&Some(*index))))
+    })();
+    result.map_err(|_: Reason| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidReference { at }, Into::into)
+    })
 }
 
 pub(crate) fn preflight_value(
@@ -3045,16 +4653,25 @@ fn record_field_types(
     count: usize,
     work: &super::resource::Work,
 ) -> Result<Forest, crate::value::Reason> {
-    let invalid = || crate::value::Reason::Host("invalid selected record fields".into());
+    let invalid =
+        || crate::value::Reason::Host("invalid selected record fields".into());
     let meaning = tables.meanings.get(meaning).ok_or_else(invalid)?;
     let variant = meaning.constructors.get(constructor).ok_or_else(invalid)?;
-    if meaning.resource || variant.fields.len() != count {return Err(invalid());}
+    if meaning.resource || variant.fields.len() != count {
+        return Err(invalid());
+    }
     work.edges(count)?;
     let mut result = Forest::default();
     for field in &variant.fields {
         work.proof(1)?;
-        let mut ty = super::resource::materialize(&field.ty, &meaning.parameters,
-            arguments, tables, work, &mut Ok)?;
+        let mut ty = super::resource::materialize(
+            &field.ty,
+            &meaning.parameters,
+            arguments,
+            tables,
+            work,
+            &mut Ok,
+        )?;
         result.0.append(&mut ty.0);
     }
     normalize_projected(&mut result, tables, work)?;
@@ -3113,7 +4730,14 @@ pub(crate) fn constructed_fields(
         {
             return Err(invalid());
         }
-        record_field_types(&tables, *index, arguments, constructor, fields.len(), &work)
+        record_field_types(
+            &tables,
+            *index,
+            arguments,
+            constructor,
+            fields.len(),
+            &work,
+        )
     })();
     result.map_err(|_| {
         meter
@@ -3131,14 +4755,30 @@ fn unchanged_record_fields(
     count: usize,
     work: &super::resource::Work,
 ) -> Result<Forest, crate::value::Reason> {
-    let invalid = || crate::value::Reason::Host("invalid native record output".into());
-    let Type::Meaning {index, arguments} = result else {return Err(invalid());};
-    if *index != meaning {return Err(invalid());}
-    let fields = record_field_types(tables, *index, arguments, constructor, count, work)?;
-    if fields.0.len() != source.0.len() {return Err(invalid());}
+    let invalid =
+        || crate::value::Reason::Host("invalid native record output".into());
+    let Type::Meaning { index, arguments } = result else {
+        return Err(invalid());
+    };
+    if *index != meaning {
+        return Err(invalid());
+    }
+    let fields = record_field_types(
+        tables,
+        *index,
+        arguments,
+        constructor,
+        count,
+        work,
+    )?;
+    if fields.0.len() != source.0.len() {
+        return Err(invalid());
+    }
     for (source, result) in source.0.iter().zip(&fields.0) {
         work.proof(1)?;
-        if !super::resource::equal_current(source, result, work)? {return Err(invalid());}
+        if !super::resource::equal_current(source, result, work)? {
+            return Err(invalid());
+        }
     }
     Ok(fields)
 }
@@ -3167,9 +4807,7 @@ fn sequence_element<'a>(
                 }
                 Ok(Some(element))
             }
-            Type::Parameter(_) | Type::Session(_) | Type::Sum(_) => {
-                Ok(None)
-            }
+            Type::Parameter(_) | Type::Session(_) | Type::Sum(_) => Ok(None),
             _ => Err(crate::value::Reason::Host(
                 "invalid mapped array length".into(),
             )),
@@ -3240,11 +4878,13 @@ pub(crate) fn mapped_output_fields(
                     )?,
                 )
             } else {
-                let Some(input) = sequence_element(input, length, prelude, &work)?
+                let Some(input) =
+                    sequence_element(input, length, prelude, &work)?
                 else {
                     return Ok(None);
                 };
-                let Some(output) = sequence_element(result, length, prelude, &work)?
+                let Some(output) =
+                    sequence_element(result, length, prelude, &work)?
                 else {
                     return Ok(None);
                 };
@@ -3381,16 +5021,51 @@ pub(crate) fn native_record_output_leaf(
     use crate::admission::{Locator, RunError};
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let checked = (|| {
-        let invalid = || crate::value::Reason::Host("invalid native leaf record output".into());
-        let DefaultLeaf::Record {meaning, constructor} = leaf else {return Err(invalid());};
-        let Type::Meaning {index, arguments} = input else {return Err(invalid());};
-        if *index != meaning {return Err(invalid());}
-        let source = record_field_types(tables, meaning, arguments, constructor, 0, &work)?;
-        let _output = unchanged_record_fields(tables, &source, result, meaning, constructor, 0, &work)?;
+        let invalid = || {
+            crate::value::Reason::Host(
+                "invalid native leaf record output".into(),
+            )
+        };
+        let DefaultLeaf::Record {
+            meaning,
+            constructor,
+        } = leaf
+        else {
+            return Err(invalid());
+        };
+        let Type::Meaning { index, arguments } = input else {
+            return Err(invalid());
+        };
+        if *index != meaning {
+            return Err(invalid());
+        }
+        let source = record_field_types(
+            tables,
+            meaning,
+            arguments,
+            constructor,
+            0,
+            &work,
+        )?;
+        let _output = unchanged_record_fields(
+            tables,
+            &source,
+            result,
+            meaning,
+            constructor,
+            0,
+            &work,
+        )?;
         Ok(())
     })();
-    checked.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
+    checked.map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidInputReference {
+                at: Locator::default(),
+            },
+            Into::into,
+        )
+    })
 }
 
 pub(crate) fn native_record_output_value(
@@ -3403,18 +5078,45 @@ pub(crate) fn native_record_output_value(
     use crate::admission::{Locator, RunError};
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let projected = (|| {
-        let invalid = || crate::value::Reason::Host("invalid native record value".into());
+        let invalid =
+            || crate::value::Reason::Host("invalid native record value".into());
         work.proof(1)?;
-        let crate::value::Value::Record(record) = value else {return Err(invalid());};
-        let Type::Meaning {index, arguments} = input else {return Err(invalid());};
-        if *index != record.meaning {return Err(invalid());}
-        let source = record_field_types(tables, *index, arguments, record.constructor, record.fields.len(), &work)?;
-        let _result = unchanged_record_fields(tables, &source, result, record.meaning,
-            record.constructor, record.fields.len(), &work)?;
+        let crate::value::Value::Record(record) = value else {
+            return Err(invalid());
+        };
+        let Type::Meaning { index, arguments } = input else {
+            return Err(invalid());
+        };
+        if *index != record.meaning {
+            return Err(invalid());
+        }
+        let source = record_field_types(
+            tables,
+            *index,
+            arguments,
+            record.constructor,
+            record.fields.len(),
+            &work,
+        )?;
+        let _result = unchanged_record_fields(
+            tables,
+            &source,
+            result,
+            record.meaning,
+            record.constructor,
+            record.fields.len(),
+            &work,
+        )?;
         Ok(())
     })();
-    projected.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at: Locator::default()}, Into::into))
+    projected.map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidInputReference {
+                at: Locator::default(),
+            },
+            Into::into,
+        )
+    })
 }
 
 /// Native field-preserving output projection. General constructor matching
@@ -3429,22 +5131,52 @@ pub(crate) fn native_record_output_fields<'a>(
     meter: Rc<RunMeter>,
 ) -> Result<(Forest, &'a [crate::mir::Operand]), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let at = Locator {body: Some(site.0), block: Some(site.1), ..Locator::default()};
-    let source = constructed_fields(program, shapes, site, creator_meanings,
-        input, Rc::clone(&meter))?;
+    let at = Locator {
+        body: Some(site.0),
+        block: Some(site.1),
+        ..Locator::default()
+    };
+    let source = constructed_fields(
+        program,
+        shapes,
+        site,
+        creator_meanings,
+        input,
+        Rc::clone(&meter),
+    )?;
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let projected = (|| {
-        let invalid = || crate::value::Reason::Host("invalid native record output".into());
-        let Some(crate::mir::Statement::Assign(_, value)) = program.bodies.get(site.0)
+        let invalid = || {
+            crate::value::Reason::Host("invalid native record output".into())
+        };
+        let Some(crate::mir::Statement::Assign(_, value)) = program
+            .bodies
+            .get(site.0)
             .and_then(|body| body.blocks.get(site.1))
-            .and_then(|block| block.statements.get(site.2)) else {return Err(invalid());};
-        let (meaning, constructor, operands) = record_parts(value).ok_or_else(invalid)?;
-        let fields = unchanged_record_fields(&program.tables.borrow(), &source, result,
-            meaning, constructor, operands.len(), &work)?;
+            .and_then(|block| block.statements.get(site.2))
+        else {
+            return Err(invalid());
+        };
+        let (meaning, constructor, operands) =
+            record_parts(value).ok_or_else(invalid)?;
+        let fields = unchanged_record_fields(
+            &program.tables.borrow(),
+            &source,
+            result,
+            meaning,
+            constructor,
+            operands.len(),
+            &work,
+        )?;
         Ok((fields, operands))
     })();
-    projected.map_err(|_: crate::value::Reason| meter.exhausted().map_or(
-        RunError::InvalidInputReference {at}, |bound| RunError::LimitExceeded {bound, at}))
+    projected.map_err(|_: crate::value::Reason| {
+        meter
+            .exhausted()
+            .map_or(RunError::InvalidInputReference { at }, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+    })
 }
 
 pub(crate) fn constructed_receiver(
@@ -3532,96 +5264,319 @@ pub(crate) fn constructed_receiver(
     })
 }
 
-pub(crate) fn receiver_openings<'a>(program:&crate::mir::Program,body:usize,meanings:&[Type],values:&[&'a crate::value::Value],meter:Rc<RunMeter>)->Result<Option<alloc::vec::Vec<(usize,&'a crate::value::Value)>>,crate::admission::RunError> {
-    use crate::{admission::{RunError,Locator},value::Reason};let invalid=||RunError::InvalidInputReference {at:Locator {body:Some(body),..Locator::default()}};
-    let context=program.receiver_contexts.get(body).and_then(Option::as_ref).ok_or_else(invalid)?;let ty=meanings.get(context.receiver_meaning).ok_or_else(invalid)?;let tables=program.tables.borrow();let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let mut receiver=Forest::default();let result=(|| {
-        work.nodes(1)?;let ty=super::resource::substitute_bindings(ty,&[],&tables,&work)?;receiver.0.push(ty);let mut row=super::calls::receiver_row(receiver.0.pop().expect("one receiver"));let mut replacements=alloc::vec::Vec::new();
-        let result=super::dispatch::unpack_borrowed((values.len(),|index|values[index]),0,&row,&[],(context.comparison==crate::mir::ReceiverComparison::Eq,context.comparison==crate::mir::ReceiverComparison::Cmp),&tables,&work,|index,value|{work.edges(1)?;replacements.push((index,value));Ok(())});
-        receiver.0.push(core::mem::replace(&mut row.receiver,Type::Unit));Ok::<_,Reason>(result?.then_some(replacements))
-    })();result.map_err(|_|meter.exhausted().map_or_else(invalid,Into::into))
+pub(crate) fn receiver_openings<'a>(
+    program: &crate::mir::Program,
+    body: usize,
+    meanings: &[Type],
+    values: &[&'a crate::value::Value],
+    meter: Rc<RunMeter>,
+) -> Result<
+    Option<alloc::vec::Vec<(usize, &'a crate::value::Value)>>,
+    crate::admission::RunError,
+> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let invalid = || RunError::InvalidInputReference {
+        at: Locator {
+            body: Some(body),
+            ..Locator::default()
+        },
+    };
+    let context = program
+        .receiver_contexts
+        .get(body)
+        .and_then(Option::as_ref)
+        .ok_or_else(invalid)?;
+    let ty = meanings.get(context.receiver_meaning).ok_or_else(invalid)?;
+    let tables = program.tables.borrow();
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let mut receiver = Forest::default();
+    let result = (|| {
+        work.nodes(1)?;
+        let ty = super::resource::substitute_bindings(ty, &[], &tables, &work)?;
+        receiver.0.push(ty);
+        let mut row =
+            super::calls::receiver_row(receiver.0.pop().expect("one receiver"));
+        let mut replacements = alloc::vec::Vec::new();
+        let result = super::dispatch::unpack_borrowed(
+            (values.len(), |index| values[index]),
+            0,
+            &row,
+            &[],
+            (
+                context.comparison == crate::mir::ReceiverComparison::Eq,
+                context.comparison == crate::mir::ReceiverComparison::Cmp,
+            ),
+            &tables,
+            &work,
+            |index, value| {
+                work.edges(1)?;
+                replacements.push((index, value));
+                Ok(())
+            },
+        );
+        receiver
+            .0
+            .push(core::mem::replace(&mut row.receiver, Type::Unit));
+        Ok::<_, Reason>(result?.then_some(replacements))
+    })();
+    result.map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
 }
 
 /// Open the paired operand of a comparison row whose receiver was constructed
 /// at the call, as `unpack_borrowed` does; `None` means the row is not entered.
-pub(crate) fn constructed_pair<'a>(program:&crate::mir::Program,body:usize,meanings:&[Type],other:&'a crate::value::Value,meter:Rc<RunMeter>)->Result<Option<&'a crate::value::Value>,crate::admission::RunError> {
-    use crate::admission::{RunError,Locator};let invalid=||RunError::InvalidInputReference {at:Locator {body:Some(body),..Locator::default()}};
-    let context=program.receiver_contexts.get(body).and_then(Option::as_ref).ok_or_else(invalid)?;let ty=meanings.get(context.receiver_meaning).ok_or_else(invalid)?;let tables=program.tables.borrow();let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {work.nodes(1)?;let receiver=Forest(alloc::vec![super::resource::substitute_bindings(ty,&[],&tables,&work)?]);super::dispatch::constructed_pair(other,&receiver.0[0],&tables,&work)})();
-    result.map_err(|_|meter.exhausted().map_or_else(invalid,Into::into))
+pub(crate) fn constructed_pair<'a>(
+    program: &crate::mir::Program,
+    body: usize,
+    meanings: &[Type],
+    other: &'a crate::value::Value,
+    meter: Rc<RunMeter>,
+) -> Result<Option<&'a crate::value::Value>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let invalid = || RunError::InvalidInputReference {
+        at: Locator {
+            body: Some(body),
+            ..Locator::default()
+        },
+    };
+    let context = program
+        .receiver_contexts
+        .get(body)
+        .and_then(Option::as_ref)
+        .ok_or_else(invalid)?;
+    let ty = meanings.get(context.receiver_meaning).ok_or_else(invalid)?;
+    let tables = program.tables.borrow();
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        work.nodes(1)?;
+        let receiver =
+            Forest(alloc::vec![super::resource::substitute_bindings(
+                ty,
+                &[],
+                &tables,
+                &work
+            )?]);
+        super::dispatch::constructed_pair(other, &receiver.0[0], &tables, &work)
+    })();
+    result.map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
 }
 
 /// Borrow a value only from this unchanged physical program's current state.
 /// A prospective join must establish its own mapping before using this seam.
-pub(crate) fn known_global<'a>(machine:&'a super::Machine,program:&crate::mir::Program,index:usize,meter:&Rc<RunMeter>)->Result<Option<&'a crate::value::Value>,crate::admission::RunError> {
+pub(crate) fn known_global<'a>(
+    machine: &'a super::Machine,
+    program: &crate::mir::Program,
+    index: usize,
+    meter: &Rc<RunMeter>,
+) -> Result<Option<&'a crate::value::Value>, crate::admission::RunError> {
     meter.work(1)?;
-    if !machine.program().is_some_and(|current|core::ptr::eq(current,program))||index>=program.tables.borrow().definitions.len() {return Err(crate::admission::RunError::InvalidReference {at:crate::admission::Locator::default()});}
+    if !machine
+        .program()
+        .is_some_and(|current| core::ptr::eq(current, program))
+        || index >= program.tables.borrow().definitions.len()
+    {
+        return Err(crate::admission::RunError::InvalidReference {
+            at: crate::admission::Locator::default(),
+        });
+    }
     Ok(machine.globals.get(index).and_then(Option::as_ref))
 }
 
 /// Whether this statement, or with `None` the terminator, reads `definition`.
 /// The step runs an unset global's initializer before any such read and stores it.
-pub(crate) fn reads_global(statement:Option<&crate::mir::Statement>,terminator:&crate::mir::Terminator,definition:usize,meter:&RunMeter)->Result<bool,crate::admission::RunError> {
-    let mut visited=0u64;
-    let mut visit=|operand:&crate::mir::Operand|{visited+=1;Ok::<_,crate::value::Reason>(matches!(operand,crate::mir::Operand::Global(index) if *index==definition).then_some(definition))};
-    let found=match statement {
-        Some(statement)=>super::globals::in_statement(statement,&mut visit),
-        None=>super::globals::in_terminator(terminator,&mut visit),
-    }.map_err(|_|crate::admission::RunError::InvalidReference {at:crate::admission::Locator::default()})?;
+pub(crate) fn reads_global(
+    statement: Option<&crate::mir::Statement>,
+    terminator: &crate::mir::Terminator,
+    definition: usize,
+    meter: &RunMeter,
+) -> Result<bool, crate::admission::RunError> {
+    let mut visited = 0u64;
+    let mut visit = |operand: &crate::mir::Operand| {
+        visited += 1;
+        Ok::<_,crate::value::Reason>(matches!(operand,crate::mir::Operand::Global(index) if *index==definition).then_some(definition))
+    };
+    let found = match statement {
+        Some(statement) => super::globals::in_statement(statement, &mut visit),
+        None => super::globals::in_terminator(terminator, &mut visit),
+    }
+    .map_err(|_| crate::admission::RunError::InvalidReference {
+        at: crate::admission::Locator::default(),
+    })?;
     meter.work(visited)?;
     Ok(found.is_some())
 }
 
-pub(crate) fn remaining_invocation(shape:&InvocationShape,applied:usize,tables:&ir::Tables,meter:Rc<RunMeter>)->Result<InvocationShape,crate::admission::RunError> {
-    shape.remainder(applied,tables,&super::resource::Work::bounded(Rc::clone(&meter))).map_err(|_|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()},Into::into))
+pub(crate) fn remaining_invocation(
+    shape: &InvocationShape,
+    applied: usize,
+    tables: &ir::Tables,
+    meter: Rc<RunMeter>,
+) -> Result<InvocationShape, crate::admission::RunError> {
+    shape
+        .remainder(
+            applied,
+            tables,
+            &super::resource::Work::bounded(Rc::clone(&meter)),
+        )
+        .map_err(|_| {
+            meter.exhausted().map_or(
+                crate::admission::RunError::InvalidInputReference {
+                    at: crate::admission::Locator::default(),
+                },
+                Into::into,
+            )
+        })
 }
 
-pub(crate) fn supplied_context(program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],body_index:usize,meanings:&[Type],filled:usize,invocation:&InvocationShape,meter:Rc<RunMeter>)->Result<Forest,crate::admission::RunError> {
-    use crate::{admission::{RunError,Locator},value::Reason};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        let invalid=||Reason::Host("invalid supplied callable context".into());let body=program.bodies.get(body_index).ok_or_else(invalid)?;let shape=shapes.get(body_index).and_then(Option::as_ref).ok_or_else(invalid)?;
-        if shape.source_node!=body.node||filled>body.arity||meanings.len()!=work.sum(body.hidden.len(),shape.parameters.len())? {return Err(invalid());}
-        let tables=program.tables.borrow();work.allocation(1,meanings.len(),meanings.len())?;let mut copied=Forest::default();for ty in meanings {let mut ty=super::resource::materialize(ty,&[],&[],&tables,&work,&mut Ok)?;copied.0.append(&mut ty.0);}
-        if shape.parameters.is_empty() {return Ok(copied);}
-        if let Some(explicit)=invocation.instantiation.as_ref().filter(|explicit|shape.owner==Some(explicit.target)) {apply_instantiation(body,shape,&mut copied,explicit,&tables,&work)?;}
+pub(crate) fn supplied_context(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    body_index: usize,
+    meanings: &[Type],
+    filled: usize,
+    invocation: &InvocationShape,
+    meter: Rc<RunMeter>,
+) -> Result<Forest, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let invalid =
+            || Reason::Host("invalid supplied callable context".into());
+        let body = program.bodies.get(body_index).ok_or_else(invalid)?;
+        let shape = shapes
+            .get(body_index)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid)?;
+        if shape.source_node != body.node
+            || filled > body.arity
+            || meanings.len()
+                != work.sum(body.hidden.len(), shape.parameters.len())?
+        {
+            return Err(invalid());
+        }
+        let tables = program.tables.borrow();
+        work.allocation(1, meanings.len(), meanings.len())?;
+        let mut copied = Forest::default();
+        for ty in meanings {
+            let mut ty = super::resource::materialize(
+                ty,
+                &[],
+                &[],
+                &tables,
+                &work,
+                &mut Ok,
+            )?;
+            copied.0.append(&mut ty.0);
+        }
+        if shape.parameters.is_empty() {
+            return Ok(copied);
+        }
+        if let Some(explicit) = invocation
+            .instantiation
+            .as_ref()
+            .filter(|explicit| shape.owner == Some(explicit.target))
+        {
+            apply_instantiation(
+                body,
+                shape,
+                &mut copied,
+                explicit,
+                &tables,
+                &work,
+            )?;
+        }
         // The incoming graph projection already owns any validated own-prefix
         // specialization; further supply preserves it like checked_meanings.
-        let actual=invocation.callable(&work,&tables)?;specialize_meanings(body,shape,&mut copied,&actual.0[0],filled,&tables,body.hidden.len(),&work)?;Ok(copied)
-    })();result.map_err(|_:Reason|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:Locator {body:Some(body_index),..Locator::default()}},Into::into))
+        let actual = invocation.callable(&work, &tables)?;
+        specialize_meanings(
+            body,
+            shape,
+            &mut copied,
+            &actual.0[0],
+            filled,
+            &tables,
+            body.hidden.len(),
+            &work,
+        )?;
+        Ok(copied)
+    })();
+    result.map_err(|_: Reason| {
+        meter.exhausted().map_or(
+            crate::admission::RunError::InvalidInputReference {
+                at: Locator {
+                    body: Some(body_index),
+                    ..Locator::default()
+                },
+            },
+            Into::into,
+        )
+    })
 }
 
 fn specialize_meanings(
-    body:&crate::mir::Body,
-    shape:&crate::compile::admission::BodyShape,
-    meanings:&mut Forest,
-    actual:&Type,
-    filled:usize,
-    tables:&ir::Tables,
-    from:usize,
-    work:&super::resource::Work,
-)->Result<(),crate::value::Reason> {
+    body: &crate::mir::Body,
+    shape: &crate::compile::admission::BodyShape,
+    meanings: &mut Forest,
+    actual: &Type,
+    filled: usize,
+    tables: &ir::Tables,
+    from: usize,
+    work: &super::resource::Work,
+) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
-    let mut callable=shape.callable.0.first().ok_or_else(||Reason::Host("missing checked callable".into()))?;
+    let mut callable = shape
+        .callable
+        .0
+        .first()
+        .ok_or_else(|| Reason::Host("missing checked callable".into()))?;
     for _ in 0..filled {
         work.proof(1)?;
-        let Type::Function {result,..}=callable else {return Err(Reason::Host("invalid checked filled callable".into()))};
-        callable=result;
+        let Type::Function { result, .. } = callable else {
+            return Err(Reason::Host("invalid checked filled callable".into()));
+        };
+        callable = result;
     }
-    let pattern=project_context(callable,body,shape,&meanings.0,tables,work)?;
-    let mut actual=super::resource::materialize(actual,&[],&[],tables,&work.independent(),&mut Ok)?;normalize_projected(&mut actual,tables,work)?;
-    let mut bindings=alloc::vec::Vec::new();
-    if !super::resource::matches(&pattern.0[0],&actual.0[0],&mut bindings,work)? {
+    let pattern =
+        project_context(callable, body, shape, &meanings.0, tables, work)?;
+    let mut actual = super::resource::materialize(
+        actual,
+        &[],
+        &[],
+        tables,
+        &work.independent(),
+        &mut Ok,
+    )?;
+    normalize_projected(&mut actual, tables, work)?;
+    let mut bindings = alloc::vec::Vec::new();
+    if !super::resource::matches(
+        &pattern.0[0],
+        &actual.0[0],
+        &mut bindings,
+        work,
+    )? {
         return Err(Reason::Host("checked callable shape mismatch".into()));
     }
-    let mut projected=Forest::default();
-    let parts=meanings.0.get(from..).ok_or_else(||Reason::Host("invalid witness specialization range".into()))?;
+    let mut projected = Forest::default();
+    let parts = meanings.0.get(from..).ok_or_else(|| {
+        Reason::Host("invalid witness specialization range".into())
+    })?;
     work.edges(parts.len())?;
     for ty in parts {
-        let mut copied=super::resource::materialize_borrowed(ty,&bindings,tables,work)?;
+        let mut copied =
+            super::resource::materialize_borrowed(ty, &bindings, tables, work)?;
         projected.0.append(&mut copied.0);
     }
-    while meanings.0.len()>from {drop(Forest(alloc::vec![meanings.0.pop().expect("specialized witness")]));}
+    while meanings.0.len() > from {
+        drop(Forest(alloc::vec![meanings
+            .0
+            .pop()
+            .expect("specialized witness")]));
+    }
     meanings.0.append(&mut projected.0);
     Ok(())
 }
@@ -3629,708 +5584,1990 @@ fn specialize_meanings(
 /// Scratch witnesses for one actual closure. Missing checked suffixes stay open
 /// until actual callable evidence binds them; no caller frame supplies captures.
 pub(crate) fn closure_context(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    closure:&crate::value::Closure,
-    expected:Option<&Type>,
-    meter:Rc<RunMeter>,
-)->Result<Forest,crate::admission::RunError> {
-    use crate::{admission::{Locator,RunError},value::Reason};
-    let at=Locator {body:Some(closure.body),..Locator::default()};
-    let invalid=||RunError::InvalidInputReference {at};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=closure_meanings(program,shapes,closure,expected,&work);
-    result.map_err(|_:Reason|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    closure: &crate::value::Closure,
+    expected: Option<&Type>,
+    meter: Rc<RunMeter>,
+) -> Result<Forest, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let at = Locator {
+        body: Some(closure.body),
+        ..Locator::default()
+    };
+    let invalid = || RunError::InvalidInputReference { at };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = closure_meanings(program, shapes, closure, expected, &work);
+    result.map_err(|_: Reason| {
+        meter
+            .exhausted()
+            .map_or_else(invalid, |bound| RunError::LimitExceeded { bound, at })
+    })
 }
 
 /// Materialize the actual callable expectation for borrowed Value-edge matching.
 pub(crate) fn invocation_callable(
-    invocation:&InvocationShape,
-    tables:&ir::Tables,
-    meter:Rc<RunMeter>,
-)->Result<Forest,crate::admission::RunError> {
-    use crate::{admission::{Locator,RunError},value::Reason};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    invocation.callable(&work,tables).map_err(|_:Reason|meter.exhausted().map_or(RunError::InvalidReference {at:Locator::default()},|bound|RunError::LimitExceeded {bound,at:Locator::default()}))
+    invocation: &InvocationShape,
+    tables: &ir::Tables,
+    meter: Rc<RunMeter>,
+) -> Result<Forest, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
+    };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    invocation.callable(&work, tables).map_err(|_: Reason| {
+        meter.exhausted().map_or(
+            RunError::InvalidReference {
+                at: Locator::default(),
+            },
+            |bound| RunError::LimitExceeded {
+                bound,
+                at: Locator::default(),
+            },
+        )
+    })
 }
 
 fn closure_meanings(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    closure:&crate::value::Closure,
-    expected:Option<&Type>,
-    work:&super::resource::Work,
-)->Result<Forest,crate::value::Reason> {
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    closure: &crate::value::Closure,
+    expected: Option<&Type>,
+    work: &super::resource::Work,
+) -> Result<Forest, crate::value::Reason> {
     use crate::value::Reason;
     work.nodes(1)?;
-    let bad=||Reason::Host("invalid closure context".into());
-    let body=program.bodies.get(closure.body).ok_or_else(bad)?;
-    let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(bad)?;
-    let prefix=body.hidden.len();
-    let total=work.sum(prefix,shape.parameters.len())?;
-    if shape.source_node!=body.node || closure.captures.len()!=body.captures
-        || shape.captures.0.len()!=body.captures || closure.filled.len()>body.arity
-        || (closure.meanings.len()!=prefix && closure.meanings.len()!=total) {
+    let bad = || Reason::Host("invalid closure context".into());
+    let body = program.bodies.get(closure.body).ok_or_else(bad)?;
+    let shape = shapes
+        .get(closure.body)
+        .and_then(Option::as_ref)
+        .ok_or_else(bad)?;
+    let prefix = body.hidden.len();
+    let total = work.sum(prefix, shape.parameters.len())?;
+    if shape.source_node != body.node
+        || closure.captures.len() != body.captures
+        || shape.captures.0.len() != body.captures
+        || closure.filled.len() > body.arity
+        || (closure.meanings.len() != prefix && closure.meanings.len() != total)
+    {
         return Err(bad());
     }
-    let tables=program.tables.borrow();
+    let tables = program.tables.borrow();
     for guard in &closure.guards {
         work.nodes(1)?;
         work.proof(1)?;
-        if tables.entries.get(guard.entry).is_none() {return Err(bad());}
-        predicate_references(&guard.predicate,&tables,work)?;
-        for (_,meaning) in guard.witnesses.iter() {
+        if tables.entries.get(guard.entry).is_none() {
+            return Err(bad());
+        }
+        predicate_references(&guard.predicate, &tables, work)?;
+        for (_, meaning) in guard.witnesses.iter() {
             work.proof(1)?;
-            type_references(meaning.as_type(),&tables,work)?;
+            type_references(meaning.as_type(), &tables, work)?;
         }
     }
-    let mut meanings=Forest::default();
+    let mut meanings = Forest::default();
     work.edges(total)?;
     for ty in &closure.meanings {
-        type_references(ty,&tables,work)?;
-        let mut copied=super::resource::materialize(ty,&[],&[],&tables,work,&mut Ok)?;
+        type_references(ty, &tables, work)?;
+        let mut copied =
+            super::resource::materialize(ty, &[], &[], &tables, work, &mut Ok)?;
         meanings.0.append(&mut copied.0);
     }
-    if meanings.0.len()==prefix {
+    if meanings.0.len() == prefix {
         for parameter in &shape.parameters {
             work.nodes(1)?;
             meanings.0.push(Type::Parameter(*parameter));
         }
     }
-    if let Some(result)=program.receiver_contexts.get(closure.body).and_then(Option::as_ref).and_then(|context|context.protocol_result.as_ref()) {
-        let mut projected=super::calls::peel_protocol_result(&mut meanings,result,work)?;
-        meanings.0[result.meaning]=projected.0.pop().expect("protocol result");
+    if let Some(result) = program
+        .receiver_contexts
+        .get(closure.body)
+        .and_then(Option::as_ref)
+        .and_then(|context| context.protocol_result.as_ref())
+    {
+        let mut projected =
+            super::calls::peel_protocol_result(&mut meanings, result, work)?;
+        meanings.0[result.meaning] =
+            projected.0.pop().expect("protocol result");
     }
-    if let Some(expected)=expected {
-        specialize_meanings(body,shape,&mut meanings,expected,closure.filled.len(),&tables,0,work)?;
+    if let Some(expected) = expected {
+        specialize_meanings(
+            body,
+            shape,
+            &mut meanings,
+            expected,
+            closure.filled.len(),
+            &tables,
+            0,
+            work,
+        )?;
     }
     Ok(meanings)
- }
+}
 
 /// Stream actual closure-owned values with their original projected place types.
 pub(crate) fn visit_closure_parts<'a>(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    closure:&'a crate::value::Closure,
-    meanings:&[Type],
-    meter:Rc<RunMeter>,
-    mut visit:impl FnMut(&'a crate::value::Value,Forest)->Result<(),crate::admission::RunError>,
-)->Result<(),crate::admission::RunError> {
-    use crate::{admission::{Locator,RunError},value::Reason};
-    let at=Locator {body:Some(closure.body),..Locator::default()};
-    let invalid=||RunError::InvalidInputReference {at};
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let project=|ty:&Type| {
-        let result=(|| {
-            let body=program.bodies.get(closure.body).ok_or_else(||Reason::Host("invalid closure body".into()))?;
-            let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(||Reason::Host("missing closure shape".into()))?;
-            project_context(ty,body,shape,meanings,&program.tables.borrow(),&work)
-        })();
-        result.map_err(|_:Reason|meter.exhausted().map_or_else(invalid,|bound|RunError::LimitExceeded {bound,at}))
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    closure: &'a crate::value::Closure,
+    meanings: &[Type],
+    meter: Rc<RunMeter>,
+    mut visit: impl FnMut(
+        &'a crate::value::Value,
+        Forest,
+    ) -> Result<(), crate::admission::RunError>,
+) -> Result<(), crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Reason,
     };
-    let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(invalid)?;
-    if shape.captures.0.len()!=closure.captures.len() {return Err(invalid());}
-    for (value,ty) in closure.captures.iter().zip(&shape.captures.0) {
-        meter.work(1)?;
-        visit(value,project(ty)?)?;
+    let at = Locator {
+        body: Some(closure.body),
+        ..Locator::default()
+    };
+    let invalid = || RunError::InvalidInputReference { at };
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let project = |ty: &Type| {
+        let result = (|| {
+            let body = program
+                .bodies
+                .get(closure.body)
+                .ok_or_else(|| Reason::Host("invalid closure body".into()))?;
+            let shape = shapes
+                .get(closure.body)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| Reason::Host("missing closure shape".into()))?;
+            project_context(
+                ty,
+                body,
+                shape,
+                meanings,
+                &program.tables.borrow(),
+                &work,
+            )
+        })();
+        result.map_err(|_: Reason| {
+            meter.exhausted().map_or_else(invalid, |bound| {
+                RunError::LimitExceeded { bound, at }
+            })
+        })
+    };
+    let shape = shapes
+        .get(closure.body)
+        .and_then(Option::as_ref)
+        .ok_or_else(invalid)?;
+    if shape.captures.0.len() != closure.captures.len() {
+        return Err(invalid());
     }
-    let mut callable=shape.callable.0.first().ok_or_else(invalid)?;
+    for (value, ty) in closure.captures.iter().zip(&shape.captures.0) {
+        meter.work(1)?;
+        visit(value, project(ty)?)?;
+    }
+    let mut callable = shape.callable.0.first().ok_or_else(invalid)?;
     for value in &closure.filled {
         meter.work(1)?;
-        let Type::Function {parameter,result}=callable else {return Err(invalid())};
-        visit(value,project(parameter)?)?;
-        callable=result;
+        let Type::Function { parameter, result } = callable else {
+            return Err(invalid());
+        };
+        visit(value, project(parameter)?)?;
+        callable = result;
     }
     Ok(())
 }
 
 /// Original remaining callable syntax, without inventing an invocation context.
 pub(crate) fn closure_callable(
-    program:&crate::mir::Program,
-    shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-    closure:&crate::value::Closure,
-    meter:Rc<RunMeter>,
-)->Result<Forest,crate::admission::RunError> {
-    let work=super::resource::Work::bounded(Rc::clone(&meter));
-    let result=(|| {
-        let meanings=closure_meanings(program,shapes,closure,None,&work)?;
-        let body=&program.bodies[closure.body];let shape=shapes[closure.body].as_ref().expect("validated shape");
-        let mut callable=&shape.callable.0[0];
-        for _ in &closure.filled {work.proof(1)?;let Type::Function {result,..}=callable else {return Err(crate::value::Reason::Host("invalid remaining callable".into()))};callable=result;}
-        project_context(callable,body,shape,&meanings.0,&program.tables.borrow(),&work)
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    closure: &crate::value::Closure,
+    meter: Rc<RunMeter>,
+) -> Result<Forest, crate::admission::RunError> {
+    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let result = (|| {
+        let meanings = closure_meanings(program, shapes, closure, None, &work)?;
+        let body = &program.bodies[closure.body];
+        let shape = shapes[closure.body].as_ref().expect("validated shape");
+        let mut callable = &shape.callable.0[0];
+        for _ in &closure.filled {
+            work.proof(1)?;
+            let Type::Function { result, .. } = callable else {
+                return Err(crate::value::Reason::Host(
+                    "invalid remaining callable".into(),
+                ));
+            };
+            callable = result;
+        }
+        project_context(
+            callable,
+            body,
+            shape,
+            &meanings.0,
+            &program.tables.borrow(),
+            &work,
+        )
     })();
-    result.map_err(|_:crate::value::Reason|meter.exhausted().map_or(crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator {body:Some(closure.body),..crate::admission::Locator::default()}},crate::admission::RunError::from))
+    result.map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or(
+            crate::admission::RunError::InvalidInputReference {
+                at: crate::admission::Locator {
+                    body: Some(closure.body),
+                    ..crate::admission::Locator::default()
+                },
+            },
+            crate::admission::RunError::from,
+        )
+    })
 }
 
 /// Scoped scratch equations for retained callable prototypes. A solution is
 /// consistency evidence only; invocation and creator authority stay separate.
-#[derive(Clone,Copy)]
-enum PrototypeNamespace {Formal(usize),Image(usize),Solved}
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum ProofStep {Choice(usize),Discovering,NumericPending,Compatible,Contradiction}
+#[derive(Clone, Copy)]
+enum PrototypeNamespace {
+    Formal(usize),
+    Image(usize),
+    Solved,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProofStep {
+    Choice(usize),
+    Discovering,
+    NumericPending,
+    Compatible,
+    Contradiction,
+}
 pub(crate) struct Prototype<'a> {
-    subst:crate::types::Subst,
-    variables:alloc::vec::Vec<(usize,bool,usize,bool,crate::types::Var)>,
-    next_scope:usize,
-    sessions:alloc::vec::Vec<(usize,bool)>,
-    retained:alloc::vec::Vec<(*const crate::value::Closure,usize)>,
-    images:alloc::vec::Vec<(usize,usize,usize)>,
-    obligations:alloc::vec::Vec<(&'a crate::value::Value,crate::types::SourceTypes,usize)>,
-    meter:Rc<RunMeter>,
+    subst: crate::types::Subst,
+    variables: alloc::vec::Vec<(usize, bool, usize, bool, crate::types::Var)>,
+    next_scope: usize,
+    sessions: alloc::vec::Vec<(usize, bool)>,
+    retained: alloc::vec::Vec<(*const crate::value::Closure, usize)>,
+    images: alloc::vec::Vec<(usize, usize, usize)>,
+    obligations: alloc::vec::Vec<(
+        &'a crate::value::Value,
+        crate::types::SourceTypes,
+        usize,
+    )>,
+    meter: Rc<RunMeter>,
 }
 impl<'a> Prototype<'a> {
-    pub(crate) fn new(meter:Rc<RunMeter>)->Result<Self,RunBound> {
+    pub(crate) fn new(meter: Rc<RunMeter>) -> Result<Self, RunBound> {
         meter.nodes(7)?;
-        Ok(Self {subst:crate::types::Subst::default(),variables:alloc::vec::Vec::new(),next_scope:1,sessions:alloc::vec::Vec::new(),retained:alloc::vec::Vec::new(),images:alloc::vec::Vec::new(),obligations:alloc::vec::Vec::new(),meter})
+        Ok(Self {
+            subst: crate::types::Subst::default(),
+            variables: alloc::vec::Vec::new(),
+            next_scope: 1,
+            sessions: alloc::vec::Vec::new(),
+            retained: alloc::vec::Vec::new(),
+            images: alloc::vec::Vec::new(),
+            obligations: alloc::vec::Vec::new(),
+            meter,
+        })
     }
-    fn replay(&mut self,operation:impl FnOnce(&mut Self)->Result<ProofStep,crate::admission::RunError>)->Result<ProofStep,crate::admission::RunError> {
+    fn replay(
+        &mut self,
+        operation: impl FnOnce(
+            &mut Self,
+        )
+            -> Result<ProofStep, crate::admission::RunError>,
+    ) -> Result<ProofStep, crate::admission::RunError> {
         self.meter.work(6)?;
-        let lengths=(self.variables.len(),self.sessions.len(),self.retained.len(),self.images.len(),self.obligations.len(),self.next_scope);
-        let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-        let copied=self.subst.copied_using(&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
-        let baseline=core::mem::replace(&mut self.subst,copied);
-        let result=operation(self);
+        let lengths = (
+            self.variables.len(),
+            self.sessions.len(),
+            self.retained.len(),
+            self.images.len(),
+            self.obligations.len(),
+            self.next_scope,
+        );
+        let meter = Rc::clone(&self.meter);
+        let mut charge = |nodes, edges, work| {
+            meter
+                .reserve(crate::admission::Charges {
+                    nodes,
+                    edges,
+                    work,
+                    ..Default::default()
+                })
+                .map_err(|_| ())
+        };
+        let copied = self
+            .subst
+            .copied_using(&mut crate::types::TypeWork::bounded(&mut charge))
+            .map_err(|_| self.limit())?;
+        let baseline = core::mem::replace(&mut self.subst, copied);
+        let result = operation(self);
         // No early return after entering replay: even exhausted quotas restore
         // the sole baseline and retire all appended owners before the trial.
-        let trial=core::mem::replace(&mut self.subst,baseline);
-        self.obligations.truncate(lengths.4);self.images.truncate(lengths.3);self.retained.truncate(lengths.2);self.sessions.truncate(lengths.1);self.variables.truncate(lengths.0);self.next_scope=lengths.5;
-        drop(trial);result
+        let trial = core::mem::replace(&mut self.subst, baseline);
+        self.obligations.truncate(lengths.4);
+        self.images.truncate(lengths.3);
+        self.retained.truncate(lengths.2);
+        self.sessions.truncate(lengths.1);
+        self.variables.truncate(lengths.0);
+        self.next_scope = lengths.5;
+        drop(trial);
+        result
     }
-    fn search(&mut self,mut branch:impl FnMut(&mut Self,&[usize],u64,u64)->Result<ProofStep,crate::admission::RunError>)->Result<bool,crate::admission::RunError> {
-        self.charge(2,1,1)?;
-        let mut pending=alloc::collections::VecDeque::new();pending.push_back((alloc::vec::Vec::new(),0u64));
-        let mut allowance=1u64;
+    fn search(
+        &mut self,
+        mut branch: impl FnMut(
+            &mut Self,
+            &[usize],
+            u64,
+            u64,
+        )
+            -> Result<ProofStep, crate::admission::RunError>,
+    ) -> Result<bool, crate::admission::RunError> {
+        self.charge(2, 1, 1)?;
+        let mut pending = alloc::collections::VecDeque::new();
+        pending.push_back((alloc::vec::Vec::new(), 0u64));
+        let mut allowance = 1u64;
         while !pending.is_empty() {
-            let count=pending.len();
+            let count = pending.len();
             for _ in 0..count {
                 self.meter.work(1)?;
-                let (prefix,position)=pending.pop_front().expect("round entry");
-                match self.replay(|proof|branch(proof,&prefix,position,allowance))? {
-                    ProofStep::Compatible=>return Ok(true),
-                    ProofStep::Contradiction=>{},
-                    ProofStep::Choice(count)=>{
+                let (prefix, position) =
+                    pending.pop_front().expect("round entry");
+                match self.replay(|proof| {
+                    branch(proof, &prefix, position, allowance)
+                })? {
+                    ProofStep::Compatible => return Ok(true),
+                    ProofStep::Contradiction => {}
+                    ProofStep::Choice(count) => {
                         for choice in 0..count {
-                            let extent=prefix.len().checked_add(1).ok_or_else(||self.limit())?;
-                            self.charge(1,extent.checked_add(1).ok_or_else(||self.limit())?,u64::try_from(extent).map_err(|_|self.limit())?)?;
-                            let mut child=alloc::vec::Vec::with_capacity(extent);child.extend_from_slice(&prefix);child.push(choice);pending.push_back((child,0));
+                            let extent = prefix
+                                .len()
+                                .checked_add(1)
+                                .ok_or_else(|| self.limit())?;
+                            self.charge(
+                                1,
+                                extent
+                                    .checked_add(1)
+                                    .ok_or_else(|| self.limit())?,
+                                u64::try_from(extent)
+                                    .map_err(|_| self.limit())?,
+                            )?;
+                            let mut child =
+                                alloc::vec::Vec::with_capacity(extent);
+                            child.extend_from_slice(&prefix);
+                            child.push(choice);
+                            pending.push_back((child, 0));
                         }
-                    },
-                    step @ (ProofStep::Discovering|ProofStep::NumericPending)=>{
-                        let next=if step==ProofStep::NumericPending {position.checked_add(1).ok_or_else(||self.limit())?}else{position};
+                    }
+                    step @ (ProofStep::Discovering
+                    | ProofStep::NumericPending) => {
+                        let next = if step == ProofStep::NumericPending {
+                            position
+                                .checked_add(1)
+                                .ok_or_else(|| self.limit())?
+                        } else {
+                            position
+                        };
                         // Replayed structural work and numeric prefix scans are paid
                         // again. New choices cannot starve siblings in this round.
                         self.meter.edges(1)?;
-                        pending.push_back((prefix,next));
-                    },
+                        pending.push_back((prefix, next));
+                    }
                 }
             }
-            allowance=allowance.saturating_mul(2);
+            allowance = allowance.saturating_mul(2);
         }
         Ok(false)
     }
-    fn invalid(&self)->crate::admission::RunError {
-        crate::admission::RunError::InvalidInputReference {at:crate::admission::Locator::default()}
+    fn invalid(&self) -> crate::admission::RunError {
+        crate::admission::RunError::InvalidInputReference {
+            at: crate::admission::Locator::default(),
+        }
     }
-    fn limit(&self)->crate::admission::RunError {
-        self.meter.exhausted().unwrap_or_else(||self.meter.refuse(RunBound::Work)).into()
+    fn limit(&self) -> crate::admission::RunError {
+        self.meter
+            .exhausted()
+            .unwrap_or_else(|| self.meter.refuse(RunBound::Work))
+            .into()
     }
-    fn charge(&self,nodes:usize,edges:usize,work:u64)->Result<(),crate::admission::RunError> {
-        self.meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(Into::into)
+    fn charge(
+        &self,
+        nodes: usize,
+        edges: usize,
+        work: u64,
+    ) -> Result<(), crate::admission::RunError> {
+        self.meter
+            .reserve(crate::admission::Charges {
+                nodes,
+                edges,
+                work,
+                ..Default::default()
+            })
+            .map_err(Into::into)
     }
-    fn variable(&mut self,scope:usize,formal:bool,id:usize,number:bool)->Result<crate::types::Var,crate::admission::RunError> {
-        let mut scope=scope;
+    fn variable(
+        &mut self,
+        scope: usize,
+        formal: bool,
+        id: usize,
+        number: bool,
+    ) -> Result<crate::types::Var, crate::admission::RunError> {
+        let mut scope = scope;
         if !formal {
-            for &(source,parameter,retained) in &self.images {
+            for &(source, parameter, retained) in &self.images {
                 self.meter.work(1)?;
-                if source==scope&&parameter==id {scope=retained;break;}
+                if source == scope && parameter == id {
+                    scope = retained;
+                    break;
+                }
             }
         }
-        for &(known,namespace,parameter,kind,var) in &self.variables {
+        for &(known, namespace, parameter, kind, var) in &self.variables {
             self.meter.work(1)?;
-            if (known,namespace,parameter)==(scope,formal,id) {
-                if kind!=number {return Err(self.invalid());}
+            if (known, namespace, parameter) == (scope, formal, id) {
+                if kind != number {
+                    return Err(self.invalid());
+                }
                 return Ok(var);
             }
         }
         self.meter.edges(1)?;
-        let meter=Rc::clone(&self.meter);
-        let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-        let var=self.subst.fresh_using(&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
-        self.variables.push((scope,formal,id,number,var));
+        let meter = Rc::clone(&self.meter);
+        let mut charge = |nodes, edges, work| {
+            meter
+                .reserve(crate::admission::Charges {
+                    nodes,
+                    edges,
+                    work,
+                    ..Default::default()
+                })
+                .map_err(|_| ())
+        };
+        let var = self
+            .subst
+            .fresh_using(&mut crate::types::TypeWork::bounded(&mut charge))
+            .map_err(|_| self.limit())?;
+        self.variables.push((scope, formal, id, number, var));
         Ok(var)
     }
-    fn nominal(&self,tag:&str,index:Option<usize>,arguments:&mut crate::types::SourceTypes)->Result<crate::types::Type,crate::admission::RunError> {
+    fn nominal(
+        &self,
+        tag: &str,
+        index: Option<usize>,
+        arguments: &mut crate::types::SourceTypes,
+    ) -> Result<crate::types::Type, crate::admission::RunError> {
         // These private symbols encode physical table identity, never labels.
-        self.charge(1,tag.len(),u64::try_from(tag.len()).map_err(|_|self.limit())?)?;
-        let origin=index.map_or(crate::resolve::Origin::This,crate::resolve::Origin::Line);
-        Ok(crate::types::Type::Named {name:crate::types::TypeName {origin,name:tag.into()},arguments:core::mem::take(&mut arguments.0)})
+        self.charge(
+            1,
+            tag.len(),
+            u64::try_from(tag.len()).map_err(|_| self.limit())?,
+        )?;
+        let origin = index
+            .map_or(crate::resolve::Origin::This, crate::resolve::Origin::Line);
+        Ok(crate::types::Type::Named {
+            name: crate::types::TypeName {
+                origin,
+                name: tag.into(),
+            },
+            arguments: core::mem::take(&mut arguments.0),
+        })
     }
-    fn convert(&mut self,root:&Type,namespace:PrototypeNamespace,number:bool,tables:&ir::Tables)->Result<crate::types::SourceTypes,crate::admission::RunError> {
-        use crate::types::{SourceTypes,Type as S};
-        enum Job<'a> {Read(&'a Type,bool),Build(&'a Type,bool,usize)}
-        self.charge(2,1,1)?;
-        let mut pending=alloc::vec![Job::Read(root,number)];let mut built=SourceTypes::default();
-        while let Some(job)=pending.pop() {
+    fn convert(
+        &mut self,
+        root: &Type,
+        namespace: PrototypeNamespace,
+        number: bool,
+        tables: &ir::Tables,
+    ) -> Result<crate::types::SourceTypes, crate::admission::RunError> {
+        use crate::types::{SourceTypes, Type as S};
+        enum Job<'a> {
+            Read(&'a Type, bool),
+            Build(&'a Type, bool, usize),
+        }
+        self.charge(2, 1, 1)?;
+        let mut pending = alloc::vec![Job::Read(root, number)];
+        let mut built = SourceTypes::default();
+        while let Some(job) = pending.pop() {
             self.meter.work(1)?;
             match job {
-                Job::Read(ty,number)=>{
-                    self.charge(1,1,1)?;
+                Job::Read(ty, number) => {
+                    self.charge(1, 1, 1)?;
                     match ty {
-                        Type::Parameter(id)=>{
-                            let var=match namespace {
-                                PrototypeNamespace::Formal(scope)=>self.variable(scope,true,*id,number)?,
-                                PrototypeNamespace::Image(scope)=>self.variable(scope,false,*id,number)?,
-                                PrototypeNamespace::Solved=>{
-                                    let var=crate::types::Var(u32::try_from(*id).map_err(|_|self.invalid())?);
-                                    let mut known=false;
-                                    for &(_,_,_,kind,prior) in &self.variables {self.meter.work(1)?;if prior==var {if kind!=number {return Err(self.invalid());}known=true;break;}}
-                                    if !known {return Err(self.invalid());}var
-                                },
-                            };built.0.push(S::Var(var));
-                        },
-                        Type::Session(id)=>{
-                            let mut known=false;
-                            for &(prior,kind) in &self.sessions {
+                        Type::Parameter(id) => {
+                            let var = match namespace {
+                                PrototypeNamespace::Formal(scope) => {
+                                    self.variable(scope, true, *id, number)?
+                                }
+                                PrototypeNamespace::Image(scope) => {
+                                    self.variable(scope, false, *id, number)?
+                                }
+                                PrototypeNamespace::Solved => {
+                                    let var = crate::types::Var(
+                                        u32::try_from(*id)
+                                            .map_err(|_| self.invalid())?,
+                                    );
+                                    let mut known = false;
+                                    for &(_, _, _, kind, prior) in
+                                        &self.variables
+                                    {
+                                        self.meter.work(1)?;
+                                        if prior == var {
+                                            if kind != number {
+                                                return Err(self.invalid());
+                                            }
+                                            known = true;
+                                            break;
+                                        }
+                                    }
+                                    if !known {
+                                        return Err(self.invalid());
+                                    }
+                                    var
+                                }
+                            };
+                            built.0.push(S::Var(var));
+                        }
+                        Type::Session(id) => {
+                            let mut known = false;
+                            for &(prior, kind) in &self.sessions {
                                 self.meter.work(1)?;
-                                if prior==*id {if kind!=number {return Err(self.invalid());}known=true;break;}
+                                if prior == *id {
+                                    if kind != number {
+                                        return Err(self.invalid());
+                                    }
+                                    known = true;
+                                    break;
+                                }
                             }
-                            if !known {self.meter.edges(1)?;self.sessions.push((*id,number));}
-                            let fixed=tables.session_meanings.get(*id).ok_or_else(||self.invalid())?;
-                            if let Some(fixed)=fixed {pending.push(Job::Read(fixed,number));}
-                            else {self.charge(1,32,32)?;built.0.push(S::Rigid(alloc::format!("session{id}")));}
-                        },
-                        Type::Number(value) if number=>{
-                            let limbs=value.bit_length()/64+1;self.charge(1,limbs,u64::try_from(limbs).map_err(|_|self.limit())?)?;
+                            if !known {
+                                self.meter.edges(1)?;
+                                self.sessions.push((*id, number));
+                            }
+                            let fixed = tables
+                                .session_meanings
+                                .get(*id)
+                                .ok_or_else(|| self.invalid())?;
+                            if let Some(fixed) = fixed {
+                                pending.push(Job::Read(fixed, number));
+                            } else {
+                                self.charge(1, 32, 32)?;
+                                built.0.push(S::Rigid(alloc::format!(
+                                    "session{id}"
+                                )));
+                            }
+                        }
+                        Type::Number(value) if number => {
+                            let limbs = value.bit_length() / 64 + 1;
+                            self.charge(
+                                1,
+                                limbs,
+                                u64::try_from(limbs)
+                                    .map_err(|_| self.limit())?,
+                            )?;
                             built.0.push(S::Number(value.clone()));
-                        },
-                        Type::Unit if !number=>built.0.push(S::Unit),
-                        Type::Array {element,length} if !number=>{
-                            self.charge(0,3,3)?;pending.push(Job::Build(ty,false,2));pending.push(Job::Read(length,true));pending.push(Job::Read(element,false));
-                        },
-                        Type::Function {parameter,result} if !number=>{
-                            self.charge(0,3,3)?;pending.push(Job::Build(ty,false,2));pending.push(Job::Read(result,false));pending.push(Job::Read(parameter,false));
-                        },
-                        Type::Not(inner) if !number=>{self.charge(0,2,2)?;pending.push(Job::Build(ty,false,1));pending.push(Job::Read(inner,false));},
-                        Type::Meaning {index,arguments} if !number=>{
-                            let meaning=tables.meanings.get(*index).ok_or_else(||self.invalid())?;
-                            if meaning.parameter_kinds.len()!=meaning.parameters.len()||meaning.parameters.len()!=arguments.len() {return Err(self.invalid());}
-                            let n=arguments.len();let extent=n.checked_add(1).ok_or_else(||self.limit())?;
-                            self.charge(0,extent,u64::try_from(extent).map_err(|_|self.limit())?)?;
-                            pending.push(Job::Build(ty,false,n));
-                            for (part,is_type) in arguments.iter().zip(&meaning.parameter_kinds).rev() {pending.push(Job::Read(part,!is_type));}
-                        },
-                        Type::Tuple(parts)|Type::Packed(parts)|Type::All(parts)|Type::Sum(parts) if !number||matches!(ty,Type::Sum(_))=>{
-                            let n=parts.len();let extent=n.checked_add(1).ok_or_else(||self.limit())?;
-                            self.charge(0,extent,u64::try_from(extent).map_err(|_|self.limit())?)?;
-                            pending.push(Job::Build(ty,number,n));
-                            for part in parts.iter().rev() {pending.push(Job::Read(part,number));}
-                        },
-                        _=>return Err(self.invalid()),
+                        }
+                        Type::Unit if !number => built.0.push(S::Unit),
+                        Type::Array { element, length } if !number => {
+                            self.charge(0, 3, 3)?;
+                            pending.push(Job::Build(ty, false, 2));
+                            pending.push(Job::Read(length, true));
+                            pending.push(Job::Read(element, false));
+                        }
+                        Type::Function { parameter, result } if !number => {
+                            self.charge(0, 3, 3)?;
+                            pending.push(Job::Build(ty, false, 2));
+                            pending.push(Job::Read(result, false));
+                            pending.push(Job::Read(parameter, false));
+                        }
+                        Type::Not(inner) if !number => {
+                            self.charge(0, 2, 2)?;
+                            pending.push(Job::Build(ty, false, 1));
+                            pending.push(Job::Read(inner, false));
+                        }
+                        Type::Meaning { index, arguments } if !number => {
+                            let meaning = tables
+                                .meanings
+                                .get(*index)
+                                .ok_or_else(|| self.invalid())?;
+                            if meaning.parameter_kinds.len()
+                                != meaning.parameters.len()
+                                || meaning.parameters.len() != arguments.len()
+                            {
+                                return Err(self.invalid());
+                            }
+                            let n = arguments.len();
+                            let extent =
+                                n.checked_add(1).ok_or_else(|| self.limit())?;
+                            self.charge(
+                                0,
+                                extent,
+                                u64::try_from(extent)
+                                    .map_err(|_| self.limit())?,
+                            )?;
+                            pending.push(Job::Build(ty, false, n));
+                            for (part, is_type) in arguments
+                                .iter()
+                                .zip(&meaning.parameter_kinds)
+                                .rev()
+                            {
+                                pending.push(Job::Read(part, !is_type));
+                            }
+                        }
+                        Type::Tuple(parts)
+                        | Type::Packed(parts)
+                        | Type::All(parts)
+                        | Type::Sum(parts)
+                            if !number || matches!(ty, Type::Sum(_)) =>
+                        {
+                            let n = parts.len();
+                            let extent =
+                                n.checked_add(1).ok_or_else(|| self.limit())?;
+                            self.charge(
+                                0,
+                                extent,
+                                u64::try_from(extent)
+                                    .map_err(|_| self.limit())?,
+                            )?;
+                            pending.push(Job::Build(ty, number, n));
+                            for part in parts.iter().rev() {
+                                pending.push(Job::Read(part, number));
+                            }
+                        }
+                        _ => return Err(self.invalid()),
                     }
-                },
-                Job::Build(ty,number,n)=>{
-                    self.charge(1,n,u64::try_from(n).map_err(|_|self.limit())?)?;
-                    let mut parts=SourceTypes(built.0.split_off(built.0.len()-n));
-                    let result=match ty {
-                        Type::Array {..}|Type::Function {..}=>{
-                            self.charge(2,2,2)?;let second=alloc::boxed::Box::new(parts.0.pop().expect("second child"));let first=alloc::boxed::Box::new(parts.0.pop().expect("first child"));
-                            if matches!(ty,Type::Array {..}) {S::Array {element:first,length:second}}else{S::Function {parameter:first,result:second}}
-                        },
-                        Type::Tuple(_)=>S::Tuple(core::mem::take(&mut parts.0)),
-                        Type::Packed(_)=>S::Either(core::mem::take(&mut parts.0)),
-                        Type::Sum(_) if number=>S::Sum(core::mem::take(&mut parts.0)),
-                        Type::Meaning {index,..}=>self.nominal("meaning",Some(*index),&mut parts)?,
-                        Type::All(_)=>self.nominal("all",None,&mut parts)?,
-                        Type::Not(_)=>self.nominal("not",None,&mut parts)?,
-                        Type::Sum(_)=>self.nominal("alternatives",None,&mut parts)?,
-                        _=>unreachable!("scheduled constructor"),
+                }
+                Job::Build(ty, number, n) => {
+                    self.charge(
+                        1,
+                        n,
+                        u64::try_from(n).map_err(|_| self.limit())?,
+                    )?;
+                    let mut parts =
+                        SourceTypes(built.0.split_off(built.0.len() - n));
+                    let result = match ty {
+                        Type::Array { .. } | Type::Function { .. } => {
+                            self.charge(2, 2, 2)?;
+                            let second = alloc::boxed::Box::new(
+                                parts.0.pop().expect("second child"),
+                            );
+                            let first = alloc::boxed::Box::new(
+                                parts.0.pop().expect("first child"),
+                            );
+                            if matches!(ty, Type::Array { .. }) {
+                                S::Array {
+                                    element: first,
+                                    length: second,
+                                }
+                            } else {
+                                S::Function {
+                                    parameter: first,
+                                    result: second,
+                                }
+                            }
+                        }
+                        Type::Tuple(_) => {
+                            S::Tuple(core::mem::take(&mut parts.0))
+                        }
+                        Type::Packed(_) => {
+                            S::Either(core::mem::take(&mut parts.0))
+                        }
+                        Type::Sum(_) if number => {
+                            S::Sum(core::mem::take(&mut parts.0))
+                        }
+                        Type::Meaning { index, .. } => {
+                            self.nominal("meaning", Some(*index), &mut parts)?
+                        }
+                        Type::All(_) => {
+                            self.nominal("all", None, &mut parts)?
+                        }
+                        Type::Not(_) => {
+                            self.nominal("not", None, &mut parts)?
+                        }
+                        Type::Sum(_) => {
+                            self.nominal("alternatives", None, &mut parts)?
+                        }
+                        _ => unreachable!("scheduled constructor"),
                     };
                     built.0.push(result);
-                },
+                }
             }
         }
         Ok(built)
     }
-    fn source_schema(&mut self,root:&Type,scope:usize,tables:&ir::Tables)->Result<crate::types::SourceTypes,crate::admission::RunError> {
-        self.convert(root,PrototypeNamespace::Image(scope),false,tables)
+    fn source_schema(
+        &mut self,
+        root: &Type,
+        scope: usize,
+        tables: &ir::Tables,
+    ) -> Result<crate::types::SourceTypes, crate::admission::RunError> {
+        self.convert(root, PrototypeNamespace::Image(scope), false, tables)
     }
-    fn freeze_sources(&mut self,schemas:&[(&'a crate::value::Value,usize,crate::types::SourceTypes)],prefix:&[usize])->Result<ProofStep,crate::admission::RunError> {
-        use crate::types::{Type as S,Var};
-        self.charge(2,0,1)?;let mut sources:alloc::vec::Vec<(usize,Var,bool)>=alloc::vec::Vec::new();let mut pending=alloc::vec::Vec::new();
-        for (_,_,source) in schemas {
-            self.meter.edges(1)?;pending.push(&source.0[0]);
-            while let Some(part)=pending.pop() {
+    fn freeze_sources(
+        &mut self,
+        schemas: &[(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )],
+        prefix: &[usize],
+    ) -> Result<ProofStep, crate::admission::RunError> {
+        use crate::types::{Type as S, Var};
+        self.charge(2, 0, 1)?;
+        let mut sources: alloc::vec::Vec<(usize, Var, bool)> =
+            alloc::vec::Vec::new();
+        let mut pending = alloc::vec::Vec::new();
+        for (_, _, source) in schemas {
+            self.meter.edges(1)?;
+            pending.push(&source.0[0]);
+            while let Some(part) = pending.pop() {
                 self.meter.work(1)?;
                 match part {
-                    S::Var(var)=>{
-                        let mut known=false;for &(_,prior,_) in &sources {self.meter.work(1)?;if prior==*var {known=true;break;}}if known {continue;}
-                        let mut origin=None;for &(scope,formal,_,number,prior) in &self.variables {self.meter.work(1)?;if prior==*var&&!formal {origin=Some((scope,number));break;}}
-                        let (origin,number)=origin.ok_or_else(||self.invalid())?;self.meter.edges(1)?;sources.push((origin,*var,number));
-                    },
-                    S::Array {element,length}|S::Function {parameter:element,result:length}=>{self.charge(0,2,2)?;pending.push(length);pending.push(element);},
-                    S::Tuple(parts)|S::Either(parts)|S::Sum(parts)|S::Named {arguments:parts,..}=>{self.charge(0,parts.len(),u64::try_from(parts.len()).map_err(|_|self.limit())?)?;pending.extend(parts.iter().rev());},
-                    S::Unit|S::Number(_)|S::Rigid(_)=>{},
-                    _=>return Err(self.invalid()),
+                    S::Var(var) => {
+                        let mut known = false;
+                        for &(_, prior, _) in &sources {
+                            self.meter.work(1)?;
+                            if prior == *var {
+                                known = true;
+                                break;
+                            }
+                        }
+                        if known {
+                            continue;
+                        }
+                        let mut origin = None;
+                        for &(scope, formal, _, number, prior) in
+                            &self.variables
+                        {
+                            self.meter.work(1)?;
+                            if prior == *var && !formal {
+                                origin = Some((scope, number));
+                                break;
+                            }
+                        }
+                        let (origin, number) =
+                            origin.ok_or_else(|| self.invalid())?;
+                        self.meter.edges(1)?;
+                        sources.push((origin, *var, number));
+                    }
+                    S::Array { element, length }
+                    | S::Function {
+                        parameter: element,
+                        result: length,
+                    } => {
+                        self.charge(0, 2, 2)?;
+                        pending.push(length);
+                        pending.push(element);
+                    }
+                    S::Tuple(parts)
+                    | S::Either(parts)
+                    | S::Sum(parts)
+                    | S::Named {
+                        arguments: parts, ..
+                    } => {
+                        self.charge(
+                            0,
+                            parts.len(),
+                            u64::try_from(parts.len())
+                                .map_err(|_| self.limit())?,
+                        )?;
+                        pending.extend(parts.iter().rev());
+                    }
+                    S::Unit | S::Number(_) | S::Rigid(_) => {}
+                    _ => return Err(self.invalid()),
                 }
             }
         }
-        self.meter.nodes(1)?;let mut classes:alloc::vec::Vec<(usize,Var,Var)>=alloc::vec::Vec::new();
-        for &(origin,var,number) in &sources {
-            self.meter.work(1)?;if number {continue;}
-            let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-            let applied=self.subst.apply_using(&S::Var(var),&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
-            let S::Var(representative)=&applied.0[0] else {return Ok(ProofStep::Contradiction)};
-            for &(prior,_,class) in &classes {self.meter.work(1)?;if prior==origin&&class==*representative {return Ok(ProofStep::Contradiction);}}
-            self.meter.edges(1)?;classes.push((origin,var,*representative));
+        self.meter.nodes(1)?;
+        let mut classes: alloc::vec::Vec<(usize, Var, Var)> =
+            alloc::vec::Vec::new();
+        for &(origin, var, number) in &sources {
+            self.meter.work(1)?;
+            if number {
+                continue;
+            }
+            let meter = Rc::clone(&self.meter);
+            let mut charge = |nodes, edges, work| {
+                meter
+                    .reserve(crate::admission::Charges {
+                        nodes,
+                        edges,
+                        work,
+                        ..Default::default()
+                    })
+                    .map_err(|_| ())
+            };
+            let applied = self
+                .subst
+                .apply_using(
+                    &S::Var(var),
+                    &mut crate::types::TypeWork::bounded(&mut charge),
+                )
+                .map_err(|_| self.limit())?;
+            let S::Var(representative) = &applied.0[0] else {
+                return Ok(ProofStep::Contradiction);
+            };
+            for &(prior, _, class) in &classes {
+                self.meter.work(1)?;
+                if prior == origin && class == *representative {
+                    return Ok(ProofStep::Contradiction);
+                }
+            }
+            self.meter.edges(1)?;
+            classes.push((origin, var, *representative));
         }
-        for (index,&(_,source,representative)) in classes.iter().enumerate() {
-            let mut known=false;for &(_,_,prior) in &classes[..index] {self.meter.work(1)?;if prior==representative {known=true;break;}}if known {continue;}
-            self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",source.0));if !self.equation(&S::Var(representative),&rigid)? {return Ok(ProofStep::Contradiction);}
+        for (index, &(_, source, representative)) in classes.iter().enumerate()
+        {
+            let mut known = false;
+            for &(_, _, prior) in &classes[..index] {
+                self.meter.work(1)?;
+                if prior == representative {
+                    known = true;
+                    break;
+                }
+            }
+            if known {
+                continue;
+            }
+            self.charge(1, 32, 32)?;
+            let rigid = S::Rigid(alloc::format!("image{}", source.0));
+            if !self.equation(&S::Var(representative), &rigid)? {
+                return Ok(ProofStep::Contradiction);
+            }
         }
         // Original numeric variables can already denote sums. Assign their
         // identities, leaving the original equations to prove those sums.
-        self.meter.nodes(2)?;let mut groups:alloc::vec::Vec<Var>=alloc::vec::Vec::new();let mut assigned=alloc::vec::Vec::new();let mut cursor=0;
-        for &(origin,var,number) in &sources {
-            self.meter.work(1)?;if !number {continue;}
-            self.meter.nodes(1)?;let mut options=alloc::vec::Vec::new();
-            for group in 0..groups.len() {
-                self.meter.work(1)?;let mut occupied=false;
-                for &(prior,prior_group) in &assigned {self.meter.work(1)?;if prior==origin&&prior_group==group {occupied=true;break;}}
-                if !occupied {self.meter.edges(1)?;options.push(group);}
+        self.meter.nodes(2)?;
+        let mut groups: alloc::vec::Vec<Var> = alloc::vec::Vec::new();
+        let mut assigned = alloc::vec::Vec::new();
+        let mut cursor = 0;
+        for &(origin, var, number) in &sources {
+            self.meter.work(1)?;
+            if !number {
+                continue;
             }
-            let choice=if options.is_empty() {0}else {
-                let count=options.len().checked_add(1).ok_or_else(||self.limit())?;
-                let Some(&choice)=prefix.get(cursor) else {return Ok(ProofStep::Choice(count))};cursor+=1;
-                if choice>=count {return Ok(ProofStep::Contradiction);}choice
+            self.meter.nodes(1)?;
+            let mut options = alloc::vec::Vec::new();
+            for group in 0..groups.len() {
+                self.meter.work(1)?;
+                let mut occupied = false;
+                for &(prior, prior_group) in &assigned {
+                    self.meter.work(1)?;
+                    if prior == origin && prior_group == group {
+                        occupied = true;
+                        break;
+                    }
+                }
+                if !occupied {
+                    self.meter.edges(1)?;
+                    options.push(group);
+                }
+            }
+            let choice = if options.is_empty() {
+                0
+            } else {
+                let count =
+                    options.len().checked_add(1).ok_or_else(|| self.limit())?;
+                let Some(&choice) = prefix.get(cursor) else {
+                    return Ok(ProofStep::Choice(count));
+                };
+                cursor += 1;
+                if choice >= count {
+                    return Ok(ProofStep::Contradiction);
+                }
+                choice
             };
-            let group=if choice==0 {self.meter.edges(1)?;let group=groups.len();groups.push(var);group}else{options[choice-1]};
-            self.meter.edges(1)?;assigned.push((origin,group));
-            self.charge(1,32,32)?;let rigid=S::Rigid(alloc::format!("image{}",groups[group].0));if !self.equation(&S::Var(var),&rigid)? {return Ok(ProofStep::Contradiction);}
+            let group = if choice == 0 {
+                self.meter.edges(1)?;
+                let group = groups.len();
+                groups.push(var);
+                group
+            } else {
+                options[choice - 1]
+            };
+            self.meter.edges(1)?;
+            assigned.push((origin, group));
+            self.charge(1, 32, 32)?;
+            let rigid = S::Rigid(alloc::format!("image{}", groups[group].0));
+            if !self.equation(&S::Var(var), &rigid)? {
+                return Ok(ProofStep::Contradiction);
+            }
         }
         Ok(ProofStep::Compatible)
     }
-    fn equation(&mut self,left:&crate::types::Type,right:&crate::types::Type)->Result<bool,crate::admission::RunError> {
-        let meter=Rc::clone(&self.meter);
-        let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-        self.subst.unify_using(left,right,&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())
+    fn equation(
+        &mut self,
+        left: &crate::types::Type,
+        right: &crate::types::Type,
+    ) -> Result<bool, crate::admission::RunError> {
+        let meter = Rc::clone(&self.meter);
+        let mut charge = |nodes, edges, work| {
+            meter
+                .reserve(crate::admission::Charges {
+                    nodes,
+                    edges,
+                    work,
+                    ..Default::default()
+                })
+                .map_err(|_| ())
+        };
+        self.subst
+            .unify_using(
+                left,
+                right,
+                &mut crate::types::TypeWork::bounded(&mut charge),
+            )
+            .map_err(|_| self.limit())
     }
     fn retained_images(
-        &mut self,closure:&crate::value::Closure,body:&crate::mir::Body,
-        shape:&crate::compile::admission::BodyShape,meanings:&[Type],scope:usize,tables:&ir::Tables,
-    )->Result<(),crate::admission::RunError> {
-        let mut retained=None;
-        for &(prior,index) in &self.retained {
+        &mut self,
+        closure: &crate::value::Closure,
+        body: &crate::mir::Body,
+        shape: &crate::compile::admission::BodyShape,
+        meanings: &[Type],
+        scope: usize,
+        tables: &ir::Tables,
+    ) -> Result<(), crate::admission::RunError> {
+        let mut retained = None;
+        for &(prior, index) in &self.retained {
             self.meter.work(1)?;
-            if core::ptr::eq(prior,closure) {retained=Some(index);break;}
+            if core::ptr::eq(prior, closure) {
+                retained = Some(index);
+                break;
+            }
         }
-        let retained=if let Some(index)=retained {index}else {
-            let index=self.next_scope;self.next_scope=self.next_scope.checked_add(1).ok_or_else(||self.limit())?;
-            self.meter.edges(1)?;self.retained.push((closure,index));index
+        let retained = if let Some(index) = retained {
+            index
+        } else {
+            let index = self.next_scope;
+            self.next_scope =
+                self.next_scope.checked_add(1).ok_or_else(|| self.limit())?;
+            self.meter.edges(1)?;
+            self.retained.push((closure, index));
+            index
         };
-        let (own,local_hidden)=match shape.owner {
-            Some(ir::InstantiationTarget::Definition(index))=>(tables.definitions.get(index).ok_or_else(||self.invalid())?.parameters.as_slice(),&[][..]),
-            Some(ir::InstantiationTarget::Slot(slot))=>(tables.slots.get(slot).ok_or_else(||self.invalid())?.parameters.as_slice(),&[][..]),
-            None=>match &tables.nodes.get(shape.source_node).ok_or_else(||self.invalid())?.kind {
-                ir::Kind::Function {parameters,hidden,..}=>(parameters.as_slice(),hidden.as_slice()),
-                _=>(&[][..],&[][..]),
+        let (own, local_hidden) = match shape.owner {
+            Some(ir::InstantiationTarget::Definition(index)) => (
+                tables
+                    .definitions
+                    .get(index)
+                    .ok_or_else(|| self.invalid())?
+                    .parameters
+                    .as_slice(),
+                &[][..],
+            ),
+            Some(ir::InstantiationTarget::Slot(slot)) => (
+                tables
+                    .slots
+                    .get(slot)
+                    .ok_or_else(|| self.invalid())?
+                    .parameters
+                    .as_slice(),
+                &[][..],
+            ),
+            None => match &tables
+                .nodes
+                .get(shape.source_node)
+                .ok_or_else(|| self.invalid())?
+                .kind
+            {
+                ir::Kind::Function {
+                    parameters, hidden, ..
+                } => (parameters.as_slice(), hidden.as_slice()),
+                _ => (&[][..], &[][..]),
             },
         };
-        let work=super::resource::Work::bounded(Rc::clone(&self.meter));
-        for id in body.hidden.iter().chain(shape.parameters.iter().take(shape.creator)) {
-            let scans=own.len().checked_add(local_hidden.len()).ok_or_else(||self.limit())?;
-            self.meter.work(u64::try_from(scans).map_err(|_|self.limit())?)?;
-            if own.contains(id)||local_hidden.contains(id) {continue;}
-            let mut quantified=false;
-            if let ir::Kind::Function {captures,..}=&tables.nodes[shape.source_node].kind {
+        let work = super::resource::Work::bounded(Rc::clone(&self.meter));
+        for id in body
+            .hidden
+            .iter()
+            .chain(shape.parameters.iter().take(shape.creator))
+        {
+            let scans = own
+                .len()
+                .checked_add(local_hidden.len())
+                .ok_or_else(|| self.limit())?;
+            self.meter
+                .work(u64::try_from(scans).map_err(|_| self.limit())?)?;
+            if own.contains(id) || local_hidden.contains(id) {
+                continue;
+            }
+            let mut quantified = false;
+            if let ir::Kind::Function { captures, .. } =
+                &tables.nodes[shape.source_node].kind
+            {
                 for slot in captures {
                     self.meter.work(1)?;
-                    let parameters=&tables.slots.get(*slot).ok_or_else(||self.invalid())?.parameters;
-                    self.meter.work(u64::try_from(parameters.len()).map_err(|_|self.limit())?)?;
-                    if parameters.contains(id) {quantified=true;break;}
+                    let parameters = &tables
+                        .slots
+                        .get(*slot)
+                        .ok_or_else(|| self.invalid())?
+                        .parameters;
+                    self.meter.work(
+                        u64::try_from(parameters.len())
+                            .map_err(|_| self.limit())?,
+                    )?;
+                    if parameters.contains(id) {
+                        quantified = true;
+                        break;
+                    }
                 }
             }
-            if quantified {continue;}
-            let image=project_context(&Type::Parameter(*id),body,shape,meanings,tables,&work).map_err(|_|self.meter.exhausted().map_or_else(||self.invalid(),Into::into))?;
-            self.charge(1,1,1)?;let mut pending=alloc::vec![&image.0[0]];
-            while let Some(part)=pending.pop() {
+            if quantified {
+                continue;
+            }
+            let image = project_context(
+                &Type::Parameter(*id),
+                body,
+                shape,
+                meanings,
+                tables,
+                &work,
+            )
+            .map_err(|_| {
+                self.meter
+                    .exhausted()
+                    .map_or_else(|| self.invalid(), Into::into)
+            })?;
+            self.charge(1, 1, 1)?;
+            let mut pending = alloc::vec![&image.0[0]];
+            while let Some(part) = pending.pop() {
                 self.meter.work(1)?;
-                if let Type::Parameter(parameter)=part {
-                    let mut known=false;
-                    for &(prior,id,_) in &self.images {self.meter.work(1)?;if prior==scope&&id==*parameter {known=true;break;}}
-                    if !known {self.meter.edges(1)?;self.images.push((scope,*parameter,retained));}
+                if let Type::Parameter(parameter) = part {
+                    let mut known = false;
+                    for &(prior, id, _) in &self.images {
+                        self.meter.work(1)?;
+                        if prior == scope && id == *parameter {
+                            known = true;
+                            break;
+                        }
+                    }
+                    if !known {
+                        self.meter.edges(1)?;
+                        self.images.push((scope, *parameter, retained));
+                    }
                 }
-                super::resource::children(part,&mut pending,&work).map_err(|_|self.limit())?;
+                super::resource::children(part, &mut pending, &work)
+                    .map_err(|_| self.limit())?;
             }
         }
         Ok(())
     }
     fn view(
-        &mut self,program:&crate::mir::Program,
-        shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],
-        closure:&'a crate::value::Closure,meanings:&[Type],scope:usize,
-    )->Result<crate::types::SourceTypes,crate::admission::RunError> {
-        let body=program.bodies.get(closure.body).ok_or_else(||self.invalid())?;
-        let shape=shapes.get(closure.body).and_then(Option::as_ref).ok_or_else(||self.invalid())?;
-        let tables=program.tables.borrow();
-        self.retained_images(closure,body,shape,meanings,scope,&tables)?;
-        if shape.captures.0.len()!=closure.captures.len() {return Err(self.invalid());}
-        for (value,ty) in closure.captures.iter().zip(&shape.captures.0) {
-            self.meter.edges(1)?;let ty=self.convert(ty,PrototypeNamespace::Formal(scope),false,&tables)?;self.obligations.push((value,ty,scope));
+        &mut self,
+        program: &crate::mir::Program,
+        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        closure: &'a crate::value::Closure,
+        meanings: &[Type],
+        scope: usize,
+    ) -> Result<crate::types::SourceTypes, crate::admission::RunError> {
+        let body = program
+            .bodies
+            .get(closure.body)
+            .ok_or_else(|| self.invalid())?;
+        let shape = shapes
+            .get(closure.body)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| self.invalid())?;
+        let tables = program.tables.borrow();
+        self.retained_images(closure, body, shape, meanings, scope, &tables)?;
+        if shape.captures.0.len() != closure.captures.len() {
+            return Err(self.invalid());
         }
-        let mut callable=shape.callable.0.first().ok_or_else(||self.invalid())?;
+        for (value, ty) in closure.captures.iter().zip(&shape.captures.0) {
+            self.meter.edges(1)?;
+            let ty = self.convert(
+                ty,
+                PrototypeNamespace::Formal(scope),
+                false,
+                &tables,
+            )?;
+            self.obligations.push((value, ty, scope));
+        }
+        let mut callable =
+            shape.callable.0.first().ok_or_else(|| self.invalid())?;
         for value in &closure.filled {
-            self.meter.work(1)?;let Type::Function {parameter,result}=callable else {return Err(self.invalid())};
-            self.meter.edges(1)?;let ty=self.convert(parameter,PrototypeNamespace::Formal(scope),false,&tables)?;self.obligations.push((value,ty,scope));callable=result;
+            self.meter.work(1)?;
+            let Type::Function { parameter, result } = callable else {
+                return Err(self.invalid());
+            };
+            self.meter.edges(1)?;
+            let ty = self.convert(
+                parameter,
+                PrototypeNamespace::Formal(scope),
+                false,
+                &tables,
+            )?;
+            self.obligations.push((value, ty, scope));
+            callable = result;
         }
-        let result=self.convert(callable,PrototypeNamespace::Formal(scope),false,&tables)?;
+        let result = self.convert(
+            callable,
+            PrototypeNamespace::Formal(scope),
+            false,
+            &tables,
+        )?;
         // Original formals and already-projected images are disjoint namespaces.
         // An image B is not recursively interpreted as another formal B.
-        let count=self.variables.len();
+        let count = self.variables.len();
         for index in 0..count {
             self.meter.work(1)?;
-            let (known,formal,id,number,var)=self.variables[index];
-            if known!=scope||!formal {continue;}
-            let work=super::resource::Work::bounded(Rc::clone(&self.meter));
-            let image=project_context(&Type::Parameter(id),body,shape,meanings,&tables,&work).map_err(|_|self.meter.exhausted().map_or_else(||self.invalid(),Into::into))?;
-            let image=self.convert(&image.0[0],PrototypeNamespace::Image(scope),number,&tables)?;
-            if !self.equation(&crate::types::Type::Var(var),&image.0[0])? {return Err(self.invalid());}
+            let (known, formal, id, number, var) = self.variables[index];
+            if known != scope || !formal {
+                continue;
+            }
+            let work = super::resource::Work::bounded(Rc::clone(&self.meter));
+            let image = project_context(
+                &Type::Parameter(id),
+                body,
+                shape,
+                meanings,
+                &tables,
+                &work,
+            )
+            .map_err(|_| {
+                self.meter
+                    .exhausted()
+                    .map_or_else(|| self.invalid(), Into::into)
+            })?;
+            let image = self.convert(
+                &image.0[0],
+                PrototypeNamespace::Image(scope),
+                number,
+                &tables,
+            )?;
+            if !self.equation(&crate::types::Type::Var(var), &image.0[0])? {
+                return Err(self.invalid());
+            }
         }
         Ok(result)
     }
     pub(crate) fn compare(
-        &mut self,required:&Type,program:&crate::mir::Program,
-        shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],child:&'a crate::value::Closure,
-    )->Result<bool,crate::admission::RunError> {
-        let scope=self.next_scope;self.next_scope=self.next_scope.checked_add(1).ok_or_else(||self.limit())?;
-        let required=self.convert(required,PrototypeNamespace::Image(0),false,&program.tables.borrow())?;
-        let meanings=closure_context(program,shapes,child,None,Rc::clone(&self.meter))?;
-        let actual=self.view(program,shapes,child,&meanings.0,scope)?;
-        self.equation(&required.0[0],&actual.0[0])
+        &mut self,
+        required: &Type,
+        program: &crate::mir::Program,
+        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        child: &'a crate::value::Closure,
+    ) -> Result<bool, crate::admission::RunError> {
+        let scope = self.next_scope;
+        self.next_scope =
+            self.next_scope.checked_add(1).ok_or_else(|| self.limit())?;
+        let required = self.convert(
+            required,
+            PrototypeNamespace::Image(0),
+            false,
+            &program.tables.borrow(),
+        )?;
+        let meanings = closure_context(
+            program,
+            shapes,
+            child,
+            None,
+            Rc::clone(&self.meter),
+        )?;
+        let actual = self.view(program, shapes, child, &meanings.0, scope)?;
+        self.equation(&required.0[0], &actual.0[0])
     }
-    fn projected(&self,root:&crate::types::Type)->Result<Forest,crate::admission::RunError> {
+    fn projected(
+        &self,
+        root: &crate::types::Type,
+    ) -> Result<Forest, crate::admission::RunError> {
         use crate::types::Type as S;
-        enum Job<'a> {Read(&'a S),Build(&'a S,usize)}
-        self.charge(2,1,1)?;let mut pending=alloc::vec![Job::Read(root)];let mut built=Forest::default();
-        while let Some(job)=pending.pop() {
+        enum Job<'a> {
+            Read(&'a S),
+            Build(&'a S, usize),
+        }
+        self.charge(2, 1, 1)?;
+        let mut pending = alloc::vec![Job::Read(root)];
+        let mut built = Forest::default();
+        while let Some(job) = pending.pop() {
             self.meter.work(1)?;
             match job {
-                Job::Read(ty)=>{
-                    self.charge(1,1,1)?;
+                Job::Read(ty) => {
+                    self.charge(1, 1, 1)?;
                     match ty {
-                        S::Unit=>built.0.push(Type::Unit),
+                        S::Unit => built.0.push(Type::Unit),
                         // Unsolved scratch variables keep the original open-domain
                         // meaning; they are never published as invocation witnesses.
-                        S::Var(var)=>built.0.push(Type::Parameter(var.0 as usize)),
-                        S::Rigid(name)=>{
-                            self.meter.work(u64::try_from(name.len()).map_err(|_|self.limit())?)?;
-                            if let Some(id)=name.strip_prefix("session").and_then(|id|id.parse().ok()) {built.0.push(Type::Session(id));}
-                            else {
-                                let id:u32=name.strip_prefix("image").and_then(|id|id.parse().ok()).ok_or_else(||self.invalid())?;
-                                let mut known=false;for &(_,_,_,_,var) in &self.variables {self.meter.work(1)?;if var.0==id {known=true;break;}}
-                                if !known {return Err(self.invalid());}built.0.push(Type::Parameter(id as usize));
+                        S::Var(var) => {
+                            built.0.push(Type::Parameter(var.0 as usize))
+                        }
+                        S::Rigid(name) => {
+                            self.meter.work(
+                                u64::try_from(name.len())
+                                    .map_err(|_| self.limit())?,
+                            )?;
+                            if let Some(id) = name
+                                .strip_prefix("session")
+                                .and_then(|id| id.parse().ok())
+                            {
+                                built.0.push(Type::Session(id));
+                            } else {
+                                let id: u32 = name
+                                    .strip_prefix("image")
+                                    .and_then(|id| id.parse().ok())
+                                    .ok_or_else(|| self.invalid())?;
+                                let mut known = false;
+                                for &(_, _, _, _, var) in &self.variables {
+                                    self.meter.work(1)?;
+                                    if var.0 == id {
+                                        known = true;
+                                        break;
+                                    }
+                                }
+                                if !known {
+                                    return Err(self.invalid());
+                                }
+                                built.0.push(Type::Parameter(id as usize));
                             }
-                        },
-                        S::Number(value)=>{let limbs=value.bit_length()/64+1;self.charge(1,limbs,u64::try_from(limbs).map_err(|_|self.limit())?)?;built.0.push(Type::Number(value.clone()));},
-                        S::Array {element,length}|S::Function {parameter:element,result:length}=>{self.charge(0,3,3)?;pending.push(Job::Build(ty,2));pending.push(Job::Read(length));pending.push(Job::Read(element));},
-                        S::Tuple(parts)|S::Either(parts)|S::Sum(parts)|S::Named {arguments:parts,..}=>{
-                            let n=parts.len();let extent=n.checked_add(1).ok_or_else(||self.limit())?;self.charge(0,extent,u64::try_from(extent).map_err(|_|self.limit())?)?;pending.push(Job::Build(ty,n));for part in parts.iter().rev() {pending.push(Job::Read(part));}
-                        },
-                        _=>return Err(self.invalid()),
+                        }
+                        S::Number(value) => {
+                            let limbs = value.bit_length() / 64 + 1;
+                            self.charge(
+                                1,
+                                limbs,
+                                u64::try_from(limbs)
+                                    .map_err(|_| self.limit())?,
+                            )?;
+                            built.0.push(Type::Number(value.clone()));
+                        }
+                        S::Array { element, length }
+                        | S::Function {
+                            parameter: element,
+                            result: length,
+                        } => {
+                            self.charge(0, 3, 3)?;
+                            pending.push(Job::Build(ty, 2));
+                            pending.push(Job::Read(length));
+                            pending.push(Job::Read(element));
+                        }
+                        S::Tuple(parts)
+                        | S::Either(parts)
+                        | S::Sum(parts)
+                        | S::Named {
+                            arguments: parts, ..
+                        } => {
+                            let n = parts.len();
+                            let extent =
+                                n.checked_add(1).ok_or_else(|| self.limit())?;
+                            self.charge(
+                                0,
+                                extent,
+                                u64::try_from(extent)
+                                    .map_err(|_| self.limit())?,
+                            )?;
+                            pending.push(Job::Build(ty, n));
+                            for part in parts.iter().rev() {
+                                pending.push(Job::Read(part));
+                            }
+                        }
+                        _ => return Err(self.invalid()),
                     }
-                },
-                Job::Build(ty,n)=>{
-                    self.charge(1,n,u64::try_from(n).map_err(|_|self.limit())?)?;let mut parts=Forest(built.0.split_off(built.0.len()-n));
-                    let result=match ty {
-                        S::Array {..}|S::Function {..}=>{self.charge(2,2,2)?;let second=alloc::boxed::Box::new(parts.0.pop().expect("second"));let first=alloc::boxed::Box::new(parts.0.pop().expect("first"));if matches!(ty,S::Array {..}) {Type::Array {element:first,length:second}}else{Type::Function {parameter:first,result:second}}},
-                        S::Tuple(_)=>Type::Tuple(core::mem::take(&mut parts.0)),S::Either(_)=>Type::Packed(core::mem::take(&mut parts.0)),S::Sum(_)=>Type::Sum(core::mem::take(&mut parts.0)),
-                        S::Named {name,..}=>{
-                            self.meter.work(u64::try_from(name.name.len()).map_err(|_|self.limit())?)?;
-                            match (&name.origin,name.name.as_str()) {
-                                (crate::resolve::Origin::This,"all")=>Type::All(core::mem::take(&mut parts.0)),
-                                (crate::resolve::Origin::This,"alternatives")=>Type::Sum(core::mem::take(&mut parts.0)),
-                                (crate::resolve::Origin::This,"not") if parts.0.len()==1=>{self.charge(1,1,1)?;Type::Not(alloc::boxed::Box::new(parts.0.pop().expect("not operand")))},
-                                (crate::resolve::Origin::Line(index),"meaning")=>Type::Meaning {index:*index,arguments:core::mem::take(&mut parts.0)},
-                                _=>return Err(self.invalid()),
+                }
+                Job::Build(ty, n) => {
+                    self.charge(
+                        1,
+                        n,
+                        u64::try_from(n).map_err(|_| self.limit())?,
+                    )?;
+                    let mut parts =
+                        Forest(built.0.split_off(built.0.len() - n));
+                    let result = match ty {
+                        S::Array { .. } | S::Function { .. } => {
+                            self.charge(2, 2, 2)?;
+                            let second = alloc::boxed::Box::new(
+                                parts.0.pop().expect("second"),
+                            );
+                            let first = alloc::boxed::Box::new(
+                                parts.0.pop().expect("first"),
+                            );
+                            if matches!(ty, S::Array { .. }) {
+                                Type::Array {
+                                    element: first,
+                                    length: second,
+                                }
+                            } else {
+                                Type::Function {
+                                    parameter: first,
+                                    result: second,
+                                }
                             }
-                        },
-                        _=>unreachable!("scheduled source constructor"),
-                    };built.0.push(result);
-                },
+                        }
+                        S::Tuple(_) => {
+                            Type::Tuple(core::mem::take(&mut parts.0))
+                        }
+                        S::Either(_) => {
+                            Type::Packed(core::mem::take(&mut parts.0))
+                        }
+                        S::Sum(_) => Type::Sum(core::mem::take(&mut parts.0)),
+                        S::Named { name, .. } => {
+                            self.meter.work(
+                                u64::try_from(name.name.len())
+                                    .map_err(|_| self.limit())?,
+                            )?;
+                            match (&name.origin, name.name.as_str()) {
+                                (crate::resolve::Origin::This, "all") => {
+                                    Type::All(core::mem::take(&mut parts.0))
+                                }
+                                (
+                                    crate::resolve::Origin::This,
+                                    "alternatives",
+                                ) => Type::Sum(core::mem::take(&mut parts.0)),
+                                (crate::resolve::Origin::This, "not")
+                                    if parts.0.len() == 1 =>
+                                {
+                                    self.charge(1, 1, 1)?;
+                                    Type::Not(alloc::boxed::Box::new(
+                                        parts.0.pop().expect("not operand"),
+                                    ))
+                                }
+                                (
+                                    crate::resolve::Origin::Line(index),
+                                    "meaning",
+                                ) => Type::Meaning {
+                                    index: *index,
+                                    arguments: core::mem::take(&mut parts.0),
+                                },
+                                _ => return Err(self.invalid()),
+                            }
+                        }
+                        _ => unreachable!("scheduled source constructor"),
+                    };
+                    built.0.push(result);
+                }
             }
         }
         Ok(built)
     }
-    pub(crate) fn retain_root(&mut self,program:&crate::mir::Program,shape:&crate::compile::admission::BodyShape,closure:&crate::value::Closure,meanings:&[Type])->Result<(),crate::admission::RunError> {
-        let body=program.bodies.get(closure.body).ok_or_else(||self.invalid())?;
-        self.retained_images(closure,body,shape,meanings,0,&program.tables.borrow())
+    pub(crate) fn retain_root(
+        &mut self,
+        program: &crate::mir::Program,
+        shape: &crate::compile::admission::BodyShape,
+        closure: &crate::value::Closure,
+        meanings: &[Type],
+    ) -> Result<(), crate::admission::RunError> {
+        let body = program
+            .bodies
+            .get(closure.body)
+            .ok_or_else(|| self.invalid())?;
+        self.retained_images(
+            closure,
+            body,
+            shape,
+            meanings,
+            0,
+            &program.tables.borrow(),
+        )
     }
-    pub(crate) fn retain(&mut self,value:&'a crate::value::Value,ty:&Type,tables:&ir::Tables)->Result<(),crate::admission::RunError> {
-        self.meter.edges(1)?;let ty=self.convert(ty,PrototypeNamespace::Image(0),false,tables)?;self.obligations.push((value,ty,0));Ok(())
+    pub(crate) fn retain(
+        &mut self,
+        value: &'a crate::value::Value,
+        ty: &Type,
+        tables: &ir::Tables,
+    ) -> Result<(), crate::admission::RunError> {
+        self.meter.edges(1)?;
+        let ty =
+            self.convert(ty, PrototypeNamespace::Image(0), false, tables)?;
+        self.obligations.push((value, ty, 0));
+        Ok(())
     }
-    fn solved_source(&self,subst:&crate::types::Subst,source:&crate::types::Type)->Result<Forest,crate::admission::RunError> {
-        let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-        let solved=subst.apply_using(source,&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
+    fn solved_source(
+        &self,
+        subst: &crate::types::Subst,
+        source: &crate::types::Type,
+    ) -> Result<Forest, crate::admission::RunError> {
+        let meter = Rc::clone(&self.meter);
+        let mut charge = |nodes, edges, work| {
+            meter
+                .reserve(crate::admission::Charges {
+                    nodes,
+                    edges,
+                    work,
+                    ..Default::default()
+                })
+                .map_err(|_| ())
+        };
+        let solved = subst
+            .apply_using(
+                source,
+                &mut crate::types::TypeWork::bounded(&mut charge),
+            )
+            .map_err(|_| self.limit())?;
         self.projected(&solved.0[0])
     }
     fn trial_values(
-        &self,trial:&crate::types::Subst,facts:&[(&'a crate::value::Value,crate::types::SourceTypes)],
-        tables:&ir::Tables,prelude:&crate::value::Prelude,work:&mut crate::types::TypeWork<'_>,schemas:&[(&'a crate::value::Value,usize,crate::types::SourceTypes)],
-    )->Result<bool,crate::admission::RunError> {
-        self.charge(1,facts.len(),u64::try_from(facts.len()).map_err(|_|self.limit())?)?;
-        let mut expected=alloc::vec::Vec::new();
-        for (value,ty) in facts {
-            self.meter.work(1)?;let solved=trial.apply_using(&ty.0[0],work).map_err(|_|self.limit())?;expected.push((*value,self.projected(&solved.0[0])?));
+        &self,
+        trial: &crate::types::Subst,
+        facts: &[(&'a crate::value::Value, crate::types::SourceTypes)],
+        tables: &ir::Tables,
+        prelude: &crate::value::Prelude,
+        work: &mut crate::types::TypeWork<'_>,
+        schemas: &[(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )],
+    ) -> Result<bool, crate::admission::RunError> {
+        self.charge(
+            1,
+            facts.len(),
+            u64::try_from(facts.len()).map_err(|_| self.limit())?,
+        )?;
+        let mut expected = alloc::vec::Vec::new();
+        for (value, ty) in facts {
+            self.meter.work(1)?;
+            let solved = trial
+                .apply_using(&ty.0[0], work)
+                .map_err(|_| self.limit())?;
+            expected.push((*value, self.projected(&solved.0[0])?));
         }
-        for (value,ty,scope) in &self.obligations {
-            self.meter.work(1)?;let solved=trial.apply_using(&ty.0[0],work).map_err(|_|self.limit())?;let projected=self.projected(&solved.0[0])?;let mut unknown=false;
-            let matches=inspect_typed(value,&projected.0[0],tables,prelude,Rc::clone(&self.meter),|value,ty| {
-                if !matches!(ty.0.first(),Some(Type::Function {..})) {return Ok(());}
-                for (prior,expected) in &expected {self.meter.work(1)?;if core::ptr::eq(*prior,value)&&types_equal(&expected.0[0],&ty.0[0],&self.meter)? {return Ok(());}}
-                unknown=true;Ok(())
-            },|actual,_,_| {
-                for (known,view,source) in schemas {self.meter.work(1)?;if *view==*scope&&core::ptr::eq(*known,actual) {return Ok(Some((self.solved_source(trial,&source.0[0])?,false)));}}
-                Err(self.invalid())
-            })?;
-            if !matches.0||matches.1 {return Ok(false);}
-            if unknown {return Err(self.invalid());}
+        for (value, ty, scope) in &self.obligations {
+            self.meter.work(1)?;
+            let solved = trial
+                .apply_using(&ty.0[0], work)
+                .map_err(|_| self.limit())?;
+            let projected = self.projected(&solved.0[0])?;
+            let mut unknown = false;
+            let matches = inspect_typed(
+                value,
+                &projected.0[0],
+                tables,
+                prelude,
+                Rc::clone(&self.meter),
+                |value, ty| {
+                    if !matches!(ty.0.first(), Some(Type::Function { .. })) {
+                        return Ok(());
+                    }
+                    for (prior, expected) in &expected {
+                        self.meter.work(1)?;
+                        if core::ptr::eq(*prior, value)
+                            && types_equal(
+                                &expected.0[0],
+                                &ty.0[0],
+                                &self.meter,
+                            )?
+                        {
+                            return Ok(());
+                        }
+                    }
+                    unknown = true;
+                    Ok(())
+                },
+                |actual, _, _| {
+                    for (known, view, source) in schemas {
+                        self.meter.work(1)?;
+                        if *view == *scope && core::ptr::eq(*known, actual) {
+                            return Ok(Some((
+                                self.solved_source(trial, &source.0[0])?,
+                                false,
+                            )));
+                        }
+                    }
+                    Err(self.invalid())
+                },
+            )?;
+            if !matches.0 || matches.1 {
+                return Ok(false);
+            }
+            if unknown {
+                return Err(self.invalid());
+            }
         }
         Ok(true)
     }
     fn consistent_values_step(
-        &mut self,callbacks:alloc::vec::Vec<(&'a crate::value::Value,Forest)>,tables:&ir::Tables,prelude:&crate::value::Prelude,schemas:&[(&'a crate::value::Value,usize,crate::types::SourceTypes)],position:u64,
-    )->Result<ProofStep,crate::admission::RunError> {
-        self.charge(2,callbacks.len(),u64::try_from(callbacks.len()).map_err(|_|self.limit())?)?;let mut facts=alloc::vec::Vec::new();
-        for (value,ty) in callbacks {self.meter.work(1)?;if matches!(ty.0.first(),Some(Type::Function {..})) {let source=self.convert(&ty.0[0],PrototypeNamespace::Solved,false,tables)?;facts.push((value,source));}}
-        self.charge(1,self.variables.len(),u64::try_from(self.variables.len()).map_err(|_|self.limit())?)?;
-        let numeric=self.variables.iter().filter_map(|(_,_,_,number,var)|number.then_some(*var)).collect::<alloc::vec::Vec<_>>();
-        self.meter.nodes(2)?;let mut vocabulary=alloc::vec::Vec::new();
-        for (id,number) in &self.sessions {self.meter.work(1)?;if *number {self.charge(1,33,33)?;vocabulary.push(alloc::format!("session{id}"));}}
-        self.charge(1,vocabulary.len(),u64::try_from(vocabulary.len()).map_err(|_|self.limit())?)?;let rigids=vocabulary.iter().map(|name|name.as_str()).collect::<alloc::vec::Vec<_>>();
-        let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());let mut failure=None;
-        let result=self.subst.consistency_step_using(&numeric,&rigids,position,&mut crate::types::TypeWork::bounded(&mut charge),|trial,work| {
-            match self.trial_values(trial,&facts,tables,prelude,work,schemas) {Ok(accepted)=>Ok(accepted),Err(error)=>{failure=Some(error);Err(crate::types::TypeLimit)}}
-        });
-        if let Some(error)=failure {return Err(error);}
-        Ok(match result.map_err(|_|self.limit())? {Some(crate::types::LengthState::Settled)=>ProofStep::Compatible,Some(crate::types::LengthState::Inconsistent)=>ProofStep::Contradiction,Some(crate::types::LengthState::Ambiguous)|None=>ProofStep::NumericPending})
+        &mut self,
+        callbacks: alloc::vec::Vec<(&'a crate::value::Value, Forest)>,
+        tables: &ir::Tables,
+        prelude: &crate::value::Prelude,
+        schemas: &[(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )],
+        position: u64,
+    ) -> Result<ProofStep, crate::admission::RunError> {
+        self.charge(
+            2,
+            callbacks.len(),
+            u64::try_from(callbacks.len()).map_err(|_| self.limit())?,
+        )?;
+        let mut facts = alloc::vec::Vec::new();
+        for (value, ty) in callbacks {
+            self.meter.work(1)?;
+            if matches!(ty.0.first(), Some(Type::Function { .. })) {
+                let source = self.convert(
+                    &ty.0[0],
+                    PrototypeNamespace::Solved,
+                    false,
+                    tables,
+                )?;
+                facts.push((value, source));
+            }
+        }
+        self.charge(
+            1,
+            self.variables.len(),
+            u64::try_from(self.variables.len()).map_err(|_| self.limit())?,
+        )?;
+        let numeric = self
+            .variables
+            .iter()
+            .filter_map(|(_, _, _, number, var)| number.then_some(*var))
+            .collect::<alloc::vec::Vec<_>>();
+        self.meter.nodes(2)?;
+        let mut vocabulary = alloc::vec::Vec::new();
+        for (id, number) in &self.sessions {
+            self.meter.work(1)?;
+            if *number {
+                self.charge(1, 33, 33)?;
+                vocabulary.push(alloc::format!("session{id}"));
+            }
+        }
+        self.charge(
+            1,
+            vocabulary.len(),
+            u64::try_from(vocabulary.len()).map_err(|_| self.limit())?,
+        )?;
+        let rigids = vocabulary
+            .iter()
+            .map(|name| name.as_str())
+            .collect::<alloc::vec::Vec<_>>();
+        let meter = Rc::clone(&self.meter);
+        let mut charge = |nodes, edges, work| {
+            meter
+                .reserve(crate::admission::Charges {
+                    nodes,
+                    edges,
+                    work,
+                    ..Default::default()
+                })
+                .map_err(|_| ())
+        };
+        let mut failure = None;
+        let result = self.subst.consistency_step_using(
+            &numeric,
+            &rigids,
+            position,
+            &mut crate::types::TypeWork::bounded(&mut charge),
+            |trial, work| match self
+                .trial_values(trial, &facts, tables, prelude, work, schemas)
+            {
+                Ok(accepted) => Ok(accepted),
+                Err(error) => {
+                    failure = Some(error);
+                    Err(crate::types::TypeLimit)
+                }
+            },
+        );
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        Ok(match result.map_err(|_| self.limit())? {
+            Some(crate::types::LengthState::Settled) => ProofStep::Compatible,
+            Some(crate::types::LengthState::Inconsistent) => {
+                ProofStep::Contradiction
+            }
+            Some(crate::types::LengthState::Ambiguous) | None => {
+                ProofStep::NumericPending
+            }
+        })
     }
-    pub(crate) fn validate(&mut self,program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],prelude:&crate::value::Prelude)->Result<bool,crate::admission::RunError> {
-        self.search(|proof,prefix,position,allowance|proof.validate_branch(program,shapes,prelude,prefix,position,allowance))
+    pub(crate) fn validate(
+        &mut self,
+        program: &crate::mir::Program,
+        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        prelude: &crate::value::Prelude,
+    ) -> Result<bool, crate::admission::RunError> {
+        self.search(|proof, prefix, position, allowance| {
+            proof.validate_branch(
+                program, shapes, prelude, prefix, position, allowance,
+            )
+        })
     }
-    fn validate_branch(&mut self,program:&crate::mir::Program,shapes:&[Option<Rc<crate::compile::admission::BodyShape>>],prelude:&crate::value::Prelude,prefix:&[usize],position:u64,allowance:u64)->Result<ProofStep,crate::admission::RunError> {
-        let tables=program.tables.borrow();
+    fn validate_branch(
+        &mut self,
+        program: &crate::mir::Program,
+        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        prelude: &crate::value::Prelude,
+        prefix: &[usize],
+        position: u64,
+        allowance: u64,
+    ) -> Result<ProofStep, crate::admission::RunError> {
+        let tables = program.tables.borrow();
         self.meter.nodes(3)?;
-        let mut schemas:alloc::vec::Vec<(&'a crate::value::Value,usize,crate::types::SourceTypes)>=alloc::vec::Vec::new();
-        let mut chosen:alloc::vec::Vec<(&'a crate::value::Value,usize,Forest)>=alloc::vec::Vec::new();
-        let mut facts:alloc::vec::Vec<(&'a crate::value::Value,Forest)>=alloc::vec::Vec::new();let mut processed=0;let mut spent=0u64;
+        let mut schemas: alloc::vec::Vec<(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )> = alloc::vec::Vec::new();
+        let mut chosen: alloc::vec::Vec<(
+            &'a crate::value::Value,
+            usize,
+            Forest,
+        )> = alloc::vec::Vec::new();
+        let mut facts: alloc::vec::Vec<(&'a crate::value::Value, Forest)> =
+            alloc::vec::Vec::new();
+        let mut processed = 0;
+        let mut spent = 0u64;
         loop {
             // Each pass walks the fixed finite obligation set, then expands its
             // finite typed observations. Appended obligations wait for next pass.
-            if spent>=allowance {return Ok(ProofStep::Discovering);}spent+=1;
+            if spent >= allowance {
+                return Ok(ProofStep::Discovering);
+            }
+            spent += 1;
             // Unification can change a variable's representative. Compare old
             // typed facts in the current substitution, avoiding fresh-use churn.
-            for (_,expected) in &mut facts {
+            for (_, expected) in &mut facts {
                 self.meter.work(1)?;
-                let source=self.convert(&expected.0[0],PrototypeNamespace::Solved,false,&tables)?;
-                let meter=Rc::clone(&self.meter);let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-                let solved=self.subst.apply_using(&source.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())?;
-                *expected=self.projected(&solved.0[0])?;
+                let source = self.convert(
+                    &expected.0[0],
+                    PrototypeNamespace::Solved,
+                    false,
+                    &tables,
+                )?;
+                let meter = Rc::clone(&self.meter);
+                let mut charge = |nodes, edges, work| {
+                    meter
+                        .reserve(crate::admission::Charges {
+                            nodes,
+                            edges,
+                            work,
+                            ..Default::default()
+                        })
+                        .map_err(|_| ())
+                };
+                let solved = self
+                    .subst
+                    .apply_using(
+                        &source.0[0],
+                        &mut crate::types::TypeWork::bounded(&mut charge),
+                    )
+                    .map_err(|_| self.limit())?;
+                *expected = self.projected(&solved.0[0])?;
             }
             self.meter.nodes(3)?;
-            let mut fresh=alloc::vec::Vec::new();let mut unknown=alloc::vec::Vec::new();let mut choices=alloc::vec::Vec::new();let mut valid=true;
-            for (value,ty,scope) in &self.obligations {
-                self.meter.work(1)?;let projected=self.solved_source(&self.subst,&ty.0[0])?;
-                let inspected=inspect_typed(value,&projected.0[0],&tables,prelude,Rc::clone(&self.meter),|value,expected| {
-                    if matches!(expected.0.first(),Some(Type::Function {..}|Type::Array {..})) {self.meter.edges(1)?;fresh.push((value,expected));}Ok(())
-                },|actual,parts,packed| {
-                    for (known,view,source) in &schemas {
-                        self.meter.work(1)?;
-                        if *view!=*scope||!core::ptr::eq(*known,actual) {continue;}
-                        let source=self.solved_source(&self.subst,&source.0[0])?;let mut exact=false;
-                        for part in parts {self.meter.work(1)?;if types_equal(part,&source.0[0],&self.meter)? {exact=true;break;}}
-                        if !exact {
-                            self.charge(1,parts.len(),u64::try_from(parts.len()).map_err(|_|self.limit())?)?;let mut copied=Forest(alloc::vec::Vec::new());
-                            for part in parts {let mut copy=copy_type(part,Rc::clone(&self.meter))?;copied.0.push(copy.0.pop().expect("copied alternative"));}
-                            self.charge(1,1,1)?;let packed=Type::Packed(core::mem::take(&mut copied.0));copied.0.push(packed);self.meter.edges(1)?;choices.push((actual,*scope,copied));
+            let mut fresh = alloc::vec::Vec::new();
+            let mut unknown = alloc::vec::Vec::new();
+            let mut choices = alloc::vec::Vec::new();
+            let mut valid = true;
+            for (value, ty, scope) in &self.obligations {
+                self.meter.work(1)?;
+                let projected = self.solved_source(&self.subst, &ty.0[0])?;
+                let inspected = inspect_typed(
+                    value,
+                    &projected.0[0],
+                    &tables,
+                    prelude,
+                    Rc::clone(&self.meter),
+                    |value, expected| {
+                        if matches!(
+                            expected.0.first(),
+                            Some(Type::Function { .. } | Type::Array { .. })
+                        ) {
+                            self.meter.edges(1)?;
+                            fresh.push((value, expected));
                         }
-                        return Ok(Some((source,true)));
-                    }
-                    self.meter.edges(1)?;unknown.push((actual,*scope));Ok(Some((copy_type(packed.source_type(),Rc::clone(&self.meter))?,true)))
-                })?;valid&=inspected.0;
+                        Ok(())
+                    },
+                    |actual, parts, packed| {
+                        for (known, view, source) in &schemas {
+                            self.meter.work(1)?;
+                            if *view != *scope || !core::ptr::eq(*known, actual)
+                            {
+                                continue;
+                            }
+                            let source =
+                                self.solved_source(&self.subst, &source.0[0])?;
+                            let mut exact = false;
+                            for part in parts {
+                                self.meter.work(1)?;
+                                if types_equal(part, &source.0[0], &self.meter)?
+                                {
+                                    exact = true;
+                                    break;
+                                }
+                            }
+                            if !exact {
+                                self.charge(
+                                    1,
+                                    parts.len(),
+                                    u64::try_from(parts.len())
+                                        .map_err(|_| self.limit())?,
+                                )?;
+                                let mut copied = Forest(alloc::vec::Vec::new());
+                                for part in parts {
+                                    let mut copy = copy_type(
+                                        part,
+                                        Rc::clone(&self.meter),
+                                    )?;
+                                    copied.0.push(
+                                        copy.0
+                                            .pop()
+                                            .expect("copied alternative"),
+                                    );
+                                }
+                                self.charge(1, 1, 1)?;
+                                let packed = Type::Packed(core::mem::take(
+                                    &mut copied.0,
+                                ));
+                                copied.0.push(packed);
+                                self.meter.edges(1)?;
+                                choices.push((actual, *scope, copied));
+                            }
+                            return Ok(Some((source, true)));
+                        }
+                        self.meter.edges(1)?;
+                        unknown.push((actual, *scope));
+                        Ok(Some((
+                            copy_type(
+                                packed.source_type(),
+                                Rc::clone(&self.meter),
+                            )?,
+                            true,
+                        )))
+                    },
+                )?;
+                valid &= inspected.0;
             }
             if !unknown.is_empty() {
-                for (value,scope) in unknown {
-                    let mut known=false;for (prior,view,_) in &schemas {self.meter.work(1)?;if *view==scope&&core::ptr::eq(*prior,value) {known=true;break;}}
-                    if known {continue;}
-                    let crate::value::Value::Packed(packed)=value else {unreachable!("observed Packed")};
-                    let source=self.source_schema(packed.source_type(),scope,&tables)?;
-                    self.meter.edges(1)?;schemas.push((value,scope,source));
+                for (value, scope) in unknown {
+                    let mut known = false;
+                    for (prior, view, _) in &schemas {
+                        self.meter.work(1)?;
+                        if *view == scope && core::ptr::eq(*prior, value) {
+                            known = true;
+                            break;
+                        }
+                    }
+                    if known {
+                        continue;
+                    }
+                    let crate::value::Value::Packed(packed) = value else {
+                        unreachable!("observed Packed")
+                    };
+                    let source = self.source_schema(
+                        packed.source_type(),
+                        scope,
+                        &tables,
+                    )?;
+                    self.meter.edges(1)?;
+                    schemas.push((value, scope, source));
                 }
                 continue;
             }
-            if !valid {return Ok(ProofStep::Contradiction);}
-            let mut selected=false;
-            for (value,scope,expected) in choices {
-                let mut known=false;
-                for (prior,view,ty) in &chosen {
-                    self.meter.work(1)?;if *view!=scope||!core::ptr::eq(*prior,value) {continue;}
-                    let source=self.convert(&ty.0[0],PrototypeNamespace::Solved,false,&tables)?;let projected=self.solved_source(&self.subst,&source.0[0])?;
-                    if types_equal(&projected.0[0],&expected.0[0],&self.meter)? {known=true;break;}
+            if !valid {
+                return Ok(ProofStep::Contradiction);
+            }
+            let mut selected = false;
+            for (value, scope, expected) in choices {
+                let mut known = false;
+                for (prior, view, ty) in &chosen {
+                    self.meter.work(1)?;
+                    if *view != scope || !core::ptr::eq(*prior, value) {
+                        continue;
+                    }
+                    let source = self.convert(
+                        &ty.0[0],
+                        PrototypeNamespace::Solved,
+                        false,
+                        &tables,
+                    )?;
+                    let projected =
+                        self.solved_source(&self.subst, &source.0[0])?;
+                    if types_equal(
+                        &projected.0[0],
+                        &expected.0[0],
+                        &self.meter,
+                    )? {
+                        known = true;
+                        break;
+                    }
                 }
-                if known {continue;}
-                let Type::Packed(parts)=&expected.0[0] else {unreachable!("copied choice")};
-                let Some(&index)=prefix.get(chosen.len()) else {return Ok(ProofStep::Choice(parts.len()))};
-                let Some(part)=parts.get(index) else {return Ok(ProofStep::Contradiction)};
-                let required=self.convert(part,PrototypeNamespace::Solved,false,&tables)?;
-                let mut source=None;for candidate in &schemas {self.meter.work(1)?;if candidate.1==scope&&core::ptr::eq(candidate.0,value) {source=Some(candidate);break;}}let source=source.expect("observed scoped source");
+                if known {
+                    continue;
+                }
+                let Type::Packed(parts) = &expected.0[0] else {
+                    unreachable!("copied choice")
+                };
+                let Some(&index) = prefix.get(chosen.len()) else {
+                    return Ok(ProofStep::Choice(parts.len()));
+                };
+                let Some(part) = parts.get(index) else {
+                    return Ok(ProofStep::Contradiction);
+                };
+                let required = self.convert(
+                    part,
+                    PrototypeNamespace::Solved,
+                    false,
+                    &tables,
+                )?;
+                let mut source = None;
+                for candidate in &schemas {
+                    self.meter.work(1)?;
+                    if candidate.1 == scope && core::ptr::eq(candidate.0, value)
+                    {
+                        source = Some(candidate);
+                        break;
+                    }
+                }
+                let source = source.expect("observed scoped source");
                 // Keep source borrowed only through the bounded copy, before
                 // unification mutates the same original substitution.
-                let actual=self.solved_source(&self.subst,&source.2.0[0])?;let actual=self.convert(&actual.0[0],PrototypeNamespace::Solved,false,&tables)?;
-                if !self.equation(&required.0[0],&actual.0[0])? {return Ok(ProofStep::Contradiction);}
-                self.meter.edges(1)?;chosen.push((value,scope,expected));selected=true;
-            }
-            if selected {continue;}
-            for (value,expected) in fresh {
-                let mut known=false;for (prior,ty) in &facts {self.meter.work(1)?;if core::ptr::eq(*prior,value)&&types_equal(&ty.0[0],&expected.0[0],&self.meter)? {known=true;break;}}
-                if !known {self.meter.edges(1)?;facts.push((value,expected));}
-            }
-            if processed==facts.len() {match self.freeze_sources(&schemas,&prefix[chosen.len()..])? {ProofStep::Compatible=>return self.consistent_values_step(facts,&tables,prelude,&schemas,position),step=>return Ok(step)}}
-            while processed<facts.len() {
-                self.meter.work(1)?;
-                let value=facts[processed].0;let expected=&facts[processed].1;
-                // These IDs are scratch Subst variables, never original IR IDs.
-                if let Type::Array {length,..}=&expected.0[0] {
-                    let crate::value::Value::Seq(values)=value else {unreachable!("typed array domain")};
-                    let length=self.convert(length,PrototypeNamespace::Solved,true,&tables)?;
-                    self.charge(1,1,1)?;let actual=crate::types::Type::Number(u64::try_from(values.len()).map_err(|_|self.limit())?.into());
-                    if !self.equation(&length.0[0],&actual)? {return Ok(ProofStep::Contradiction);}
-                } else {
-                    let crate::value::Value::Function(child)=value else {unreachable!("typed callable domain")};
-                    let expected=self.convert(&expected.0[0],PrototypeNamespace::Solved,false,&tables)?;
-                    let scope=self.next_scope;self.next_scope=self.next_scope.checked_add(1).ok_or_else(||self.limit())?;
-                    let meanings=closure_context(program,shapes,child,None,Rc::clone(&self.meter))?;
-                    let actual=self.view(program,shapes,child,&meanings.0,scope)?;
-                    if !self.equation(&expected.0[0],&actual.0[0])? {return Ok(ProofStep::Contradiction);}
+                let actual =
+                    self.solved_source(&self.subst, &source.2 .0[0])?;
+                let actual = self.convert(
+                    &actual.0[0],
+                    PrototypeNamespace::Solved,
+                    false,
+                    &tables,
+                )?;
+                if !self.equation(&required.0[0], &actual.0[0])? {
+                    return Ok(ProofStep::Contradiction);
                 }
-                processed+=1;
+                self.meter.edges(1)?;
+                chosen.push((value, scope, expected));
+                selected = true;
             }
-            if self.settle()?==crate::types::LengthState::Inconsistent {return Ok(ProofStep::Contradiction);}
+            if selected {
+                continue;
+            }
+            for (value, expected) in fresh {
+                let mut known = false;
+                for (prior, ty) in &facts {
+                    self.meter.work(1)?;
+                    if core::ptr::eq(*prior, value)
+                        && types_equal(&ty.0[0], &expected.0[0], &self.meter)?
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+                if !known {
+                    self.meter.edges(1)?;
+                    facts.push((value, expected));
+                }
+            }
+            if processed == facts.len() {
+                match self.freeze_sources(&schemas, &prefix[chosen.len()..])? {
+                    ProofStep::Compatible => {
+                        return self.consistent_values_step(
+                            facts, &tables, prelude, &schemas, position,
+                        )
+                    }
+                    step => return Ok(step),
+                }
+            }
+            while processed < facts.len() {
+                self.meter.work(1)?;
+                let value = facts[processed].0;
+                let expected = &facts[processed].1;
+                // These IDs are scratch Subst variables, never original IR IDs.
+                if let Type::Array { length, .. } = &expected.0[0] {
+                    let crate::value::Value::Seq(values) = value else {
+                        unreachable!("typed array domain")
+                    };
+                    let length = self.convert(
+                        length,
+                        PrototypeNamespace::Solved,
+                        true,
+                        &tables,
+                    )?;
+                    self.charge(1, 1, 1)?;
+                    let actual = crate::types::Type::Number(
+                        u64::try_from(values.len())
+                            .map_err(|_| self.limit())?
+                            .into(),
+                    );
+                    if !self.equation(&length.0[0], &actual)? {
+                        return Ok(ProofStep::Contradiction);
+                    }
+                } else {
+                    let crate::value::Value::Function(child) = value else {
+                        unreachable!("typed callable domain")
+                    };
+                    let expected = self.convert(
+                        &expected.0[0],
+                        PrototypeNamespace::Solved,
+                        false,
+                        &tables,
+                    )?;
+                    let scope = self.next_scope;
+                    self.next_scope = self
+                        .next_scope
+                        .checked_add(1)
+                        .ok_or_else(|| self.limit())?;
+                    let meanings = closure_context(
+                        program,
+                        shapes,
+                        child,
+                        None,
+                        Rc::clone(&self.meter),
+                    )?;
+                    let actual =
+                        self.view(program, shapes, child, &meanings.0, scope)?;
+                    if !self.equation(&expected.0[0], &actual.0[0])? {
+                        return Ok(ProofStep::Contradiction);
+                    }
+                }
+                processed += 1;
+            }
+            if self.settle()? == crate::types::LengthState::Inconsistent {
+                return Ok(ProofStep::Contradiction);
+            }
         }
     }
-    pub(crate) fn settle(&mut self)->Result<crate::types::LengthState,crate::admission::RunError> {
-        let meter=Rc::clone(&self.meter);
-        let mut charge=|nodes,edges,work|meter.reserve(crate::admission::Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-        self.subst.settle_using(&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|self.limit())
+    pub(crate) fn settle(
+        &mut self,
+    ) -> Result<crate::types::LengthState, crate::admission::RunError> {
+        let meter = Rc::clone(&self.meter);
+        let mut charge = |nodes, edges, work| {
+            meter
+                .reserve(crate::admission::Charges {
+                    nodes,
+                    edges,
+                    work,
+                    ..Default::default()
+                })
+                .map_err(|_| ())
+        };
+        self.subst
+            .settle_using(&mut crate::types::TypeWork::bounded(&mut charge))
+            .map_err(|_| self.limit())
     }
 }
 
 impl InvocationShape {
-    fn callable(&self,work:&super::resource::Work,tables:&ir::Tables)->Result<Forest,crate::value::Reason> {
-        let mut callable=super::resource::materialize(self.result(),&[],&[],tables,work,&mut Ok)?;
+    fn callable(
+        &self,
+        work: &super::resource::Work,
+        tables: &ir::Tables,
+    ) -> Result<Forest, crate::value::Reason> {
+        let mut callable = super::resource::materialize(
+            self.result(),
+            &[],
+            &[],
+            tables,
+            work,
+            &mut Ok,
+        )?;
         for parameter in self.parameters().iter().rev() {
-            work.allocation(1,2,2)?;
-            let mut parameter=super::resource::materialize(parameter,&[],&[],tables,work,&mut Ok)?;
-            let result=callable.0.pop().expect("one result");
-            callable.0.push(Type::Function {parameter:alloc::boxed::Box::new(parameter.0.pop().expect("one parameter")),result:alloc::boxed::Box::new(result)});
+            work.allocation(1, 2, 2)?;
+            let mut parameter = super::resource::materialize(
+                parameter,
+                &[],
+                &[],
+                tables,
+                work,
+                &mut Ok,
+            )?;
+            let result = callable.0.pop().expect("one result");
+            callable.0.push(Type::Function {
+                parameter: alloc::boxed::Box::new(
+                    parameter.0.pop().expect("one parameter"),
+                ),
+                result: alloc::boxed::Box::new(result),
+            });
         }
         Ok(callable)
     }
@@ -4338,222 +7575,552 @@ impl InvocationShape {
 
 impl InvocationShape {
     pub(super) fn from_callable(
-        callable:&Type,
-        arity:usize,
-        tables:&ir::Tables,
-        work:&super::resource::Work,
-    )->Result<Self,crate::value::Reason> {
-        let mut callable=callable;
-        let mut types=Forest::default();
-        work.allocation(1,work.sum(arity,1)?,arity)?;
+        callable: &Type,
+        arity: usize,
+        tables: &ir::Tables,
+        work: &super::resource::Work,
+    ) -> Result<Self, crate::value::Reason> {
+        let mut callable = callable;
+        let mut types = Forest::default();
+        work.allocation(1, work.sum(arity, 1)?, arity)?;
         for _ in 0..arity {
-            let Type::Function {parameter,result}=callable else {
-                return Err(crate::value::Reason::Host("invalid checked callback arity".into()));
+            let Type::Function { parameter, result } = callable else {
+                return Err(crate::value::Reason::Host(
+                    "invalid checked callback arity".into(),
+                ));
             };
-            let mut parameter=super::resource::materialize(parameter,&[],&[],tables,work,&mut Ok)?;
+            let mut parameter = super::resource::materialize(
+                parameter,
+                &[],
+                &[],
+                tables,
+                work,
+                &mut Ok,
+            )?;
             types.0.append(&mut parameter.0);
-            callable=result;
+            callable = result;
         }
-        let mut result=super::resource::materialize(callable,&[],&[],tables,work,&mut Ok)?;
+        let mut result = super::resource::materialize(
+            callable,
+            &[],
+            &[],
+            tables,
+            work,
+            &mut Ok,
+        )?;
         types.0.append(&mut result.0);
-        Ok(Self {types,arity,instantiation:None})
+        Ok(Self {
+            types,
+            arity,
+            instantiation: None,
+        })
     }
 
-    pub(super) fn remainder(&self,applied:usize,tables:&ir::Tables,work:&super::resource::Work)->Result<Self,crate::value::Reason> {
-        if applied>self.arity {return Err(crate::value::Reason::Host("invalid checked applied arity".into()));}
-        let arity=self.arity-applied;
-        work.allocation(1,work.sum(arity,1)?,arity)?;
-        let mut types=Forest::default();
-        for ty in self.parameters()[applied..].iter().chain(core::iter::once(self.result())) {
-            let mut copied=super::resource::materialize(ty,&[],&[],tables,work,&mut Ok)?;
+    pub(super) fn remainder(
+        &self,
+        applied: usize,
+        tables: &ir::Tables,
+        work: &super::resource::Work,
+    ) -> Result<Self, crate::value::Reason> {
+        if applied > self.arity {
+            return Err(crate::value::Reason::Host(
+                "invalid checked applied arity".into(),
+            ));
+        }
+        let arity = self.arity - applied;
+        work.allocation(1, work.sum(arity, 1)?, arity)?;
+        let mut types = Forest::default();
+        for ty in self.parameters()[applied..]
+            .iter()
+            .chain(core::iter::once(self.result()))
+        {
+            let mut copied = super::resource::materialize(
+                ty,
+                &[],
+                &[],
+                tables,
+                work,
+                &mut Ok,
+            )?;
             types.0.append(&mut copied.0);
         }
-        Ok(Self {types,arity,instantiation:None})
+        Ok(Self {
+            types,
+            arity,
+            instantiation: None,
+        })
     }
 }
 
 impl InvocationShape {
     pub(super) fn row(
-        location:(usize,usize),
-        row:&ir::DispatchRow,
-        bindings:&[(usize,Type)],
-        arity:usize,
-        result:Option<&Type>,
-        checked:bool,
-        tables:&ir::Tables,
-        work:&super::resource::Work,
-    )->Result<Option<Self>,crate::value::Reason> {
-        if !checked {return Ok(None);}
-        let work=work.independent();
-        let actual=tables.dispatch.get(location.0).and_then(|dispatch|dispatch.rows.get(location.1)).ok_or_else(||crate::value::Reason::Host("invalid selected row locator".into()))?;
-        if !core::ptr::eq(actual,row) {return Err(crate::value::Reason::Host("mismatched selected row locator".into()));}
-        let mut selected=&row.ty;
+        location: (usize, usize),
+        row: &ir::DispatchRow,
+        bindings: &[(usize, Type)],
+        arity: usize,
+        result: Option<&Type>,
+        checked: bool,
+        tables: &ir::Tables,
+        work: &super::resource::Work,
+    ) -> Result<Option<Self>, crate::value::Reason> {
+        if !checked {
+            return Ok(None);
+        }
+        let work = work.independent();
+        let actual = tables
+            .dispatch
+            .get(location.0)
+            .and_then(|dispatch| dispatch.rows.get(location.1))
+            .ok_or_else(|| {
+                crate::value::Reason::Host(
+                    "invalid selected row locator".into(),
+                )
+            })?;
+        if !core::ptr::eq(actual, row) {
+            return Err(crate::value::Reason::Host(
+                "mismatched selected row locator".into(),
+            ));
+        }
+        let mut selected = &row.ty;
         for _ in 0..arity {
             work.proof(1)?;
-            let Type::Function {result,..}=selected else {return Err(crate::value::Reason::Host("invalid selected callable arity".into()))};
-            selected=result;
+            let Type::Function { result, .. } = selected else {
+                return Err(crate::value::Reason::Host(
+                    "invalid selected callable arity".into(),
+                ));
+            };
+            selected = result;
         }
-        let mut result=if let Some(result)=result {
-            super::resource::materialize(result,&[],&[],tables,&work,&mut Ok)?
-        } else {Forest(alloc::vec![super::resource::substitute_bindings(selected,bindings,tables,&work)?])};
-        let mut shape=Self::selected(row,bindings,arity,result.0.pop().expect("selected result"),tables,&work)?;
-        work.proof(u64::try_from(tables.instantiations.len()).map_err(|_|work.overflow())?.saturating_add(1))?;
-        if let Some(record)=tables.instantiations.iter().find(|record|record.row==Some(location)) {
-            let parameters=instantiation_parameters(tables,record,&work)?;
-            work.allocation(2,work.sum(parameters.len(),record.bindings.arguments.0.len())?,parameters.len())?;
-            let mut projected=ir::InstantiationBindings {parameters:parameters.to_vec(),arguments:Forest::default()};
+        let mut result = if let Some(result) = result {
+            super::resource::materialize(
+                result,
+                &[],
+                &[],
+                tables,
+                &work,
+                &mut Ok,
+            )?
+        } else {
+            Forest(alloc::vec![super::resource::substitute_bindings(
+                selected, bindings, tables, &work
+            )?])
+        };
+        let mut shape = Self::selected(
+            row,
+            bindings,
+            arity,
+            result.0.pop().expect("selected result"),
+            tables,
+            &work,
+        )?;
+        work.proof(
+            u64::try_from(tables.instantiations.len())
+                .map_err(|_| work.overflow())?
+                .saturating_add(1),
+        )?;
+        if let Some(record) = tables
+            .instantiations
+            .iter()
+            .find(|record| record.row == Some(location))
+        {
+            let parameters = instantiation_parameters(tables, record, &work)?;
+            work.allocation(
+                2,
+                work.sum(parameters.len(), record.bindings.arguments.0.len())?,
+                parameters.len(),
+            )?;
+            let mut projected = ir::InstantiationBindings {
+                parameters: parameters.to_vec(),
+                arguments: Forest::default(),
+            };
             for ty in &record.bindings.arguments.0 {
-                projected.arguments.0.push(super::resource::substitute_bindings(ty,bindings,tables,&work)?);
+                projected.arguments.0.push(
+                    super::resource::substitute_bindings(
+                        ty, bindings, tables, &work,
+                    )?,
+                );
             }
-            shape.instantiation=Some(ir::Instantiation {node:record.node,target:record.target,row:record.row,bindings:Rc::new(projected)});
+            shape.instantiation = Some(ir::Instantiation {
+                node: record.node,
+                target: record.target,
+                row: record.row,
+                bindings: Rc::new(projected),
+            });
         }
         Ok(Some(shape))
     }
 }
 
 impl InvocationShape {
-    pub(super) fn without_parameter(mut self,index:usize,work:&super::resource::Work)->Result<Self,crate::value::Reason> {
-        if index>=self.arity {return Err(crate::value::Reason::Host("invalid checked receiver position".into()));}
-        work.proof(u64::try_from(self.types.0.len()).map_err(|_|work.overflow())?)?;
-        let removed=self.types.0.remove(index);
+    pub(super) fn without_parameter(
+        mut self,
+        index: usize,
+        work: &super::resource::Work,
+    ) -> Result<Self, crate::value::Reason> {
+        if index >= self.arity {
+            return Err(crate::value::Reason::Host(
+                "invalid checked receiver position".into(),
+            ));
+        }
+        work.proof(
+            u64::try_from(self.types.0.len()).map_err(|_| work.overflow())?,
+        )?;
+        let removed = self.types.0.remove(index);
         drop(Forest(alloc::vec![removed]));
-        self.arity-=1;
+        self.arity -= 1;
         Ok(self)
     }
 }
 
-fn instantiation_parameters<'a>(tables:&'a ir::Tables,record:&ir::Instantiation,work:&super::resource::Work)->Result<&'a [usize],crate::value::Reason> {
+fn instantiation_parameters<'a>(
+    tables: &'a ir::Tables,
+    record: &ir::Instantiation,
+    work: &super::resource::Work,
+) -> Result<&'a [usize], crate::value::Reason> {
     use crate::value::Reason;
-    let node=tables.nodes.get(record.node).ok_or_else(||Reason::Host("invalid instantiation node".into()))?;
-    let parameters=match (record.target,&node.kind) {
-        (ir::InstantiationTarget::Definition(index),ir::Kind::Definition {index:actual,..}) if index==*actual=>&tables.definitions.get(index).ok_or_else(||Reason::Host("invalid instantiation definition".into()))?.parameters,
-        (ir::InstantiationTarget::Slot(slot),ir::Kind::Local {slot:actual,..}|ir::Kind::Capture {slot:actual,..}) if slot==*actual=>&tables.slots.get(slot).ok_or_else(||Reason::Host("invalid instantiation slot".into()))?.parameters,
-        _=>return Err(Reason::Host("mismatched source instantiation target".into())),
+    let node = tables
+        .nodes
+        .get(record.node)
+        .ok_or_else(|| Reason::Host("invalid instantiation node".into()))?;
+    let parameters = match (record.target, &node.kind) {
+        (
+            ir::InstantiationTarget::Definition(index),
+            ir::Kind::Definition { index: actual, .. },
+        ) if index == *actual => {
+            &tables
+                .definitions
+                .get(index)
+                .ok_or_else(|| {
+                    Reason::Host("invalid instantiation definition".into())
+                })?
+                .parameters
+        }
+        (
+            ir::InstantiationTarget::Slot(slot),
+            ir::Kind::Local { slot: actual, .. }
+            | ir::Kind::Capture { slot: actual, .. },
+        ) if slot == *actual => {
+            &tables
+                .slots
+                .get(slot)
+                .ok_or_else(|| {
+                    Reason::Host("invalid instantiation slot".into())
+                })?
+                .parameters
+        }
+        _ => {
+            return Err(Reason::Host(
+                "mismatched source instantiation target".into(),
+            ))
+        }
     };
-    work.proof(u64::try_from(parameters.len()).map_err(|_|work.overflow())?)?;
-    if parameters.as_slice()!=record.bindings.parameters.as_slice() || parameters.len()!=record.bindings.arguments.0.len() {
-        return Err(Reason::Host("invalid source binder correspondence".into()));
+    work.proof(u64::try_from(parameters.len()).map_err(|_| work.overflow())?)?;
+    if parameters.as_slice() != record.bindings.parameters.as_slice()
+        || parameters.len() != record.bindings.arguments.0.len()
+    {
+        return Err(Reason::Host(
+            "invalid source binder correspondence".into(),
+        ));
     }
-    if let Some((dispatch,row))=record.row {
-        let target=tables.dispatch.get(dispatch).and_then(|dispatch|dispatch.rows.get(row)).map(|row|&row.target).ok_or_else(||Reason::Host("invalid instantiation row".into()))?;
-        if !matches!((record.target,target),(ir::InstantiationTarget::Definition(index),ir::Implementation::Definition {index:actual,..}) if index==*actual) {return Err(Reason::Host("mismatched instantiation row target".into()));}
+    if let Some((dispatch, row)) = record.row {
+        let target = tables
+            .dispatch
+            .get(dispatch)
+            .and_then(|dispatch| dispatch.rows.get(row))
+            .map(|row| &row.target)
+            .ok_or_else(|| Reason::Host("invalid instantiation row".into()))?;
+        if !matches!((record.target,target),(ir::InstantiationTarget::Definition(index),ir::Implementation::Definition {index:actual,..}) if index==*actual)
+        {
+            return Err(Reason::Host(
+                "mismatched instantiation row target".into(),
+            ));
+        }
     }
     Ok(parameters)
 }
 
 fn project_instantiation(
-    machine:&super::Machine,
-    frame:&super::BodyFrame,
-    program:&crate::mir::Program,
-    record:&ir::Instantiation,
-    work:&super::resource::Work,
-)->Result<ir::Instantiation,crate::value::Reason> {
-    let work=work.independent();
-    project_record(record,&program.tables.borrow(),&work,&mut |ty|project_frame(machine,frame,program,ty,&work))
-
+    machine: &super::Machine,
+    frame: &super::BodyFrame,
+    program: &crate::mir::Program,
+    record: &ir::Instantiation,
+    work: &super::resource::Work,
+) -> Result<ir::Instantiation, crate::value::Reason> {
+    let work = work.independent();
+    project_record(record, &program.tables.borrow(), &work, &mut |ty| {
+        project_frame(machine, frame, program, ty, &work)
+    })
 }
 
 fn project_record(
-    record:&ir::Instantiation,
-    tables:&ir::Tables,
-    work:&super::resource::Work,
-    project:&mut impl FnMut(&Type)->Result<Forest,crate::value::Reason>,
-)->Result<ir::Instantiation,crate::value::Reason> {
-    let parameters=instantiation_parameters(tables,record,work)?;
-    work.allocation(2,work.sum(parameters.len(),record.bindings.arguments.0.len())?,parameters.len())?;
-    let mut bindings=ir::InstantiationBindings {parameters:parameters.to_vec(),arguments:Forest::default()};
+    record: &ir::Instantiation,
+    tables: &ir::Tables,
+    work: &super::resource::Work,
+    project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
+) -> Result<ir::Instantiation, crate::value::Reason> {
+    let parameters = instantiation_parameters(tables, record, work)?;
+    work.allocation(
+        2,
+        work.sum(parameters.len(), record.bindings.arguments.0.len())?,
+        parameters.len(),
+    )?;
+    let mut bindings = ir::InstantiationBindings {
+        parameters: parameters.to_vec(),
+        arguments: Forest::default(),
+    };
     for argument in &record.bindings.arguments.0 {
-        let mut argument=project(argument)?;
+        let mut argument = project(argument)?;
         bindings.arguments.0.append(&mut argument.0);
     }
-    Ok(ir::Instantiation {node:record.node,target:record.target,row:record.row,bindings:Rc::new(bindings)})
+    Ok(ir::Instantiation {
+        node: record.node,
+        target: record.target,
+        row: record.row,
+        bindings: Rc::new(bindings),
+    })
 }
 
 impl super::Machine {
-    pub(super) fn closure_instantiation(&self,program:&crate::mir::Program)->Result<Option<ir::Instantiation>,crate::value::Reason> {
-        if self.admission_shapes.is_empty() {return Ok(None);}
-        let Some(super::Frame::Body(frame))=self.frames.last() else {return Err(crate::value::Reason::Host("missing checked closure creator".into()))};
-        let shape=self.admission_shapes.get(frame.body).and_then(Option::as_ref).ok_or_else(||crate::value::Reason::Host("missing checked closure shape".into()))?;
-        let work=self.resource_work().independent();
-        work.proof(u64::try_from(shape.creations.len()).map_err(|_|work.overflow())?.saturating_add(1))?;
-        shape.creations.iter().find(|(position,_)|*position==(frame.block,frame.statement)).map(|(_,record)|project_instantiation(self,frame,program,record,&work)).transpose()
+    pub(super) fn closure_instantiation(
+        &self,
+        program: &crate::mir::Program,
+    ) -> Result<Option<ir::Instantiation>, crate::value::Reason> {
+        if self.admission_shapes.is_empty() {
+            return Ok(None);
+        }
+        let Some(super::Frame::Body(frame)) = self.frames.last() else {
+            return Err(crate::value::Reason::Host(
+                "missing checked closure creator".into(),
+            ));
+        };
+        let shape = self
+            .admission_shapes
+            .get(frame.body)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                crate::value::Reason::Host(
+                    "missing checked closure shape".into(),
+                )
+            })?;
+        let work = self.resource_work().independent();
+        work.proof(
+            u64::try_from(shape.creations.len())
+                .map_err(|_| work.overflow())?
+                .saturating_add(1),
+        )?;
+        shape
+            .creations
+            .iter()
+            .find(|(position, _)| *position == (frame.block, frame.statement))
+            .map(|(_, record)| {
+                project_instantiation(self, frame, program, record, &work)
+            })
+            .transpose()
     }
 }
 
 #[cfg(test)]
 mod closure_context_tests {
     use super::*;
-    use crate::{admission::{RunLimits, RunError}, embed::Outcome, value::Value};
+    use crate::{
+        admission::{RunError, RunLimits},
+        embed::Outcome,
+        value::Value,
+    };
     use alloc::{boxed::Box, vec, vec::Vec};
 
     #[test]
-    fn original_prefix_only_closures_project_from_actual_callable_without_caller() {
+    fn original_prefix_only_closures_project_from_actual_callable_without_caller(
+    ) {
         let module=crate::parse::parse(crate::lex::lex("make = x => { y => (x,y) }\nidentity = x => x\n(make 7, identity, identity \"s\")")).unwrap();
-        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
-        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let mut machine=super::super::Machine::new(None);
-        let mut mapping=Vec::new();
+        let unit = crate::check::check(
+            &module,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let compiled = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let mut machine = super::super::Machine::new(None);
+        let mut mapping = Vec::new();
         // Run the original prefix-only representation, retaining the actual join
         // mapping so later checked metadata names those same physical bodies.
-        let outcome=evaluate_prepared(&mut machine,&compiled.program,|_,_,actual| {
-            mapping.extend_from_slice(actual);
-            Ok::<_,crate::admission::PrepareError>(())
-        }).unwrap();
-        let Outcome::Done(Ok(Value::Tuple(values)))=outcome else {panic!("original returned closures")};
+        let outcome = evaluate_prepared(
+            &mut machine,
+            &compiled.program,
+            |_, _, actual| {
+                mapping.extend_from_slice(actual);
+                Ok::<_, crate::admission::PrepareError>(())
+            },
+        )
+        .unwrap();
+        let Outcome::Done(Ok(Value::Tuple(values))) = outcome else {
+            panic!("original returned closures")
+        };
         assert!(matches!(&values[2],Value::Text(text) if text.as_str()=="s"));
-        let program=machine.joined();
-        install_shapes(&mut machine,&program,&mapping,&compiled.shapes,&RunMeter::new(RunLimits::default())).unwrap();
-        let tables=program.tables.borrow();
-        let prelude=crate::value::Prelude::new(&tables);
-        let scalar=|index|Type::Meaning {index,arguments:Vec::new()};
-        let integer=prelude.integer.unwrap();
-        let string=prelude.string.unwrap();
-        let expected=[
-            Type::Function {parameter:Box::new(scalar(string)),result:Box::new(Type::Tuple(vec![scalar(integer),scalar(string)]))},
-            Type::Function {parameter:Box::new(scalar(integer)),result:Box::new(scalar(integer))},
+        let program = machine.joined();
+        install_shapes(
+            &mut machine,
+            &program,
+            &mapping,
+            &compiled.shapes,
+            &RunMeter::new(RunLimits::default()),
+        )
+        .unwrap();
+        let tables = program.tables.borrow();
+        let prelude = crate::value::Prelude::new(&tables);
+        let scalar = |index| Type::Meaning {
+            index,
+            arguments: Vec::new(),
+        };
+        let integer = prelude.integer.unwrap();
+        let string = prelude.string.unwrap();
+        let expected = [
+            Type::Function {
+                parameter: Box::new(scalar(string)),
+                result: Box::new(Type::Tuple(vec![
+                    scalar(integer),
+                    scalar(string),
+                ])),
+            },
+            Type::Function {
+                parameter: Box::new(scalar(integer)),
+                result: Box::new(scalar(integer)),
+            },
         ];
         drop(tables);
-        for (value,expected) in values.iter().zip(&expected) {
-            let Value::Function(closure)=value else {panic!("actual original function")};
-            let body=&program.bodies[closure.body];
-            let shape=machine.admission_shapes[closure.body].as_ref().unwrap();
-            assert_eq!(closure.meanings.len(),body.hidden.len(),"genuine legacy prefix-only layout");
+        for (value, expected) in values.iter().zip(&expected) {
+            let Value::Function(closure) = value else {
+                panic!("actual original function")
+            };
+            let body = &program.bodies[closure.body];
+            let shape =
+                machine.admission_shapes[closure.body].as_ref().unwrap();
+            assert_eq!(
+                closure.meanings.len(),
+                body.hidden.len(),
+                "genuine legacy prefix-only layout"
+            );
             assert!(!shape.parameters.is_empty());
-            let strong=Rc::strong_count(closure);
-            let meter=Rc::new(RunMeter::new(RunLimits::default()));
-            let meanings=closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::clone(&meter)).unwrap();
-            assert_eq!(meanings.0.len(),body.hidden.len()+shape.parameters.len());
-            let work=super::super::resource::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));
-            let projected=project_context(&shape.callable.0[0],body,shape,&meanings.0,&program.tables.borrow(),&work).unwrap();
-            assert!(super::super::resource::equal_current(&projected.0[0],expected,&work).unwrap());
+            let strong = Rc::strong_count(closure);
+            let meter = Rc::new(RunMeter::new(RunLimits::default()));
+            let meanings = closure_context(
+                &program,
+                &machine.admission_shapes,
+                closure,
+                Some(expected),
+                Rc::clone(&meter),
+            )
+            .unwrap();
+            assert_eq!(
+                meanings.0.len(),
+                body.hidden.len() + shape.parameters.len()
+            );
+            let work = super::super::resource::Work::bounded(Rc::new(
+                RunMeter::new(RunLimits::default()),
+            ));
+            let projected = project_context(
+                &shape.callable.0[0],
+                body,
+                shape,
+                &meanings.0,
+                &program.tables.borrow(),
+                &work,
+            )
+            .unwrap();
+            assert!(super::super::resource::equal_current(
+                &projected.0[0],
+                expected,
+                &work
+            )
+            .unwrap());
             if !closure.captures.is_empty() {
-                assert_eq!(closure.captures.len(),1);
-                assert!(matches!(closure.captures[0],Value::Int(7)));
-                let capture=project_context(&shape.captures.0[0],body,shape,&meanings.0,&program.tables.borrow(),&work).unwrap();
-                assert!(matches!(&capture.0[0],Type::Meaning {index,..} if *index==integer));
+                assert_eq!(closure.captures.len(), 1);
+                assert!(matches!(closure.captures[0], Value::Int(7)));
+                let capture = project_context(
+                    &shape.captures.0[0],
+                    body,
+                    shape,
+                    &meanings.0,
+                    &program.tables.borrow(),
+                    &work,
+                )
+                .unwrap();
+                assert!(
+                    matches!(&capture.0[0],Type::Meaning {index,..} if *index==integer)
+                );
             }
-            assert_eq!(Rc::strong_count(closure),strong);
-            assert_eq!(closure.meanings.len(),body.hidden.len(),"scratch evidence never replaces the original Rc");
-            let used=meter.charges();
-            let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-            closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::new(RunMeter::new(exact))).unwrap();
-            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
-                let mut limits=exact;
-                match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                assert!(matches!(closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+            assert_eq!(Rc::strong_count(closure), strong);
+            assert_eq!(
+                closure.meanings.len(),
+                body.hidden.len(),
+                "scratch evidence never replaces the original Rc"
+            );
+            let used = meter.charges();
+            let exact = RunLimits {
+                nodes: used.nodes,
+                edges: used.edges,
+                members: used.members,
+                work: used.work,
+            };
+            closure_context(
+                &program,
+                &machine.admission_shapes,
+                closure,
+                Some(expected),
+                Rc::new(RunMeter::new(exact)),
+            )
+            .unwrap();
+            for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+                let mut limits = exact;
+                match bound {
+                    RunBound::Nodes => limits.nodes -= 1,
+                    RunBound::Edges => limits.edges -= 1,
+                    RunBound::Work => limits.work -= 1,
+                    _ => unreachable!(),
+                }
+                assert!(
+                    matches!(closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                );
             }
             for case in 0..6 {
-                let mut invalid=closure.as_ref().clone();
+                let mut invalid = closure.as_ref().clone();
                 match case {
-                    0=>invalid.body=usize::MAX,
-                    1=>invalid.filled=vec![Value::Unit;body.arity+1],
-                    2=>invalid.captures=vec![Value::Unit;body.captures+1],
-                    3=>invalid.meanings=vec![Type::Unit;meanings.0.len()+1],
-                    4=>invalid.guards.push(crate::value::Guard {spot:0,entry:usize::MAX,predicate:ir::Predicate::All(Vec::new()),witnesses:Rc::from([])}),
-                    5=>invalid.meanings=vec![Type::Session(usize::MAX);meanings.0.len()],
-                    _=>unreachable!(),
+                    0 => invalid.body = usize::MAX,
+                    1 => invalid.filled = vec![Value::Unit; body.arity + 1],
+                    2 => {
+                        invalid.captures = vec![Value::Unit; body.captures + 1]
+                    }
+                    3 => {
+                        invalid.meanings =
+                            vec![Type::Unit; meanings.0.len() + 1]
+                    }
+                    4 => invalid.guards.push(crate::value::Guard {
+                        spot: 0,
+                        entry: usize::MAX,
+                        predicate: ir::Predicate::All(Vec::new()),
+                        witnesses: Rc::from([]),
+                    }),
+                    5 => {
+                        invalid.meanings =
+                            vec![Type::Session(usize::MAX); meanings.0.len()]
+                    }
+                    _ => unreachable!(),
                 }
-                assert!(matches!(closure_context(&program,&machine.admission_shapes,&invalid,Some(expected),Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidInputReference {..})));
+                assert!(matches!(
+                    closure_context(
+                        &program,
+                        &machine.admission_shapes,
+                        &invalid,
+                        Some(expected),
+                        Rc::new(RunMeter::new(RunLimits::default()))
+                    ),
+                    Err(RunError::InvalidInputReference { .. })
+                ));
             }
         }
     }
@@ -4588,7 +8155,13 @@ pub(crate) fn program_generation_references(
     target: &crate::admission::producer::Catalog,
     meter: Rc<RunMeter>,
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
-    references_using(program, shapes, roots, Some(GenerationReferences {origins, target}), meter)
+    references_using(
+        program,
+        shapes,
+        roots,
+        Some(GenerationReferences { origins, target }),
+        meter,
+    )
 }
 fn references_using(
     program: &crate::mir::Program,
@@ -4598,138 +8171,279 @@ fn references_using(
     meter: Rc<RunMeter>,
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
     let work = super::resource::Work::bounded(Rc::clone(&meter));
-    let mut scan = References {program, shapes, work: &work,
-        at: crate::admission::Locator::default(), pending: alloc::vec::Vec::new(),
-        seen: alloc::vec::Vec::new(), constants: alloc::vec::Vec::new(), generations,
-        stale: core::cell::Cell::new(false)};
+    let mut scan = References {
+        program,
+        shapes,
+        work: &work,
+        at: crate::admission::Locator::default(),
+        pending: alloc::vec::Vec::new(),
+        seen: alloc::vec::Vec::new(),
+        constants: alloc::vec::Vec::new(),
+        generations,
+        stale: core::cell::Cell::new(false),
+    };
     let result = (|| {
         work.edges(roots.len())?;
-        work.proof(u64::try_from(roots.len()).map_err(|_|work.overflow())?)?;
-        scan.pending.extend(roots.iter().map(|body|(*body,0)));
+        work.proof(u64::try_from(roots.len()).map_err(|_| work.overflow())?)?;
+        scan.pending.extend(roots.iter().map(|body| (*body, 0)));
         scan.run()
     })();
-    result.map_err(|_:crate::value::Reason| meter.exhausted().map_or_else(
-        || if scan.stale.get() {crate::admission::RunError::StaleContext {at: scan.at}}
-            else {crate::admission::RunError::InvalidReference {at:scan.at}},
-        |bound|crate::admission::RunError::LimitExceeded {bound,at:scan.at},
-    ))?;
+    result.map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or_else(
+            || {
+                if scan.stale.get() {
+                    crate::admission::RunError::StaleContext { at: scan.at }
+                } else {
+                    crate::admission::RunError::InvalidReference { at: scan.at }
+                }
+            },
+            |bound| crate::admission::RunError::LimitExceeded {
+                bound,
+                at: scan.at,
+            },
+        )
+    })?;
     Ok(scan.seen)
 }
 
 struct References<'a> {
-    program:&'a crate::mir::Program,
-    shapes:&'a [Option<Rc<crate::compile::admission::BodyShape>>],
-    work:&'a super::resource::Work,
-    at:crate::admission::Locator,
-    pending:alloc::vec::Vec<(usize,usize)>,
-    seen:alloc::vec::Vec<(usize,usize)>,
-    constants:alloc::vec::Vec<(usize, usize)>,
+    program: &'a crate::mir::Program,
+    shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
+    work: &'a super::resource::Work,
+    at: crate::admission::Locator,
+    pending: alloc::vec::Vec<(usize, usize)>,
+    seen: alloc::vec::Vec<(usize, usize)>,
+    constants: alloc::vec::Vec<(usize, usize)>,
     generations: Option<GenerationReferences<'a>>,
     stale: core::cell::Cell<bool>,
 }
 impl References<'_> {
-    fn check(&self, body: usize, space: crate::admission::producer::Space, index: usize)
-        -> Result<(), crate::value::Reason> {
-        let Some(generations) = self.generations else {return Ok(());};
+    fn check(
+        &self,
+        body: usize,
+        space: crate::admission::producer::Space,
+        index: usize,
+    ) -> Result<(), crate::value::Reason> {
+        let Some(generations) = self.generations else {
+            return Ok(());
+        };
         self.work.proof(1)?;
         let origin = match generations.origins {
             ReferenceOrigins::Uniform(origin) => origin,
-            ReferenceOrigins::Bodies(origins) => origins.get(body).ok_or_else(Self::invalid)?.as_ref(),
+            ReferenceOrigins::Bodies(origins) => {
+                origins.get(body).ok_or_else(Self::invalid)?.as_ref()
+            }
         };
         let original = origin.generations.get(space, index);
-        if original.is_none() || original != generations.target.generations.get(space, index) {
+        if original.is_none()
+            || original != generations.target.generations.get(space, index)
+        {
             self.stale.set(true);
-            return Err(crate::value::Reason::Host("stale code reference".into()));
+            return Err(crate::value::Reason::Host(
+                "stale code reference".into(),
+            ));
         }
         Ok(())
     }
-    fn resolved_check(&self, body: usize, space: Space, index: usize, current: bool)
-        -> Result<(), crate::value::Reason> {
-        if !current {return self.check(body, space, index);}
-        let Some(generations) = self.generations else {return Ok(());};
+    fn resolved_check(
+        &self,
+        body: usize,
+        space: Space,
+        index: usize,
+        current: bool,
+    ) -> Result<(), crate::value::Reason> {
+        if !current {
+            return self.check(body, space, index);
+        }
+        let Some(generations) = self.generations else {
+            return Ok(());
+        };
         self.work.proof(1)?;
-        if generations.target.generations.get(space, index).is_none() {return Err(Self::invalid());}
+        if generations.target.generations.get(space, index).is_none() {
+            return Err(Self::invalid());
+        }
         Ok(())
     }
-    fn ty(&self, body: usize, ty: &Type, tables: &ir::Tables)
-        -> Result<(), crate::value::Reason> {
-        let target = self.generations.map(|generations| generations.target.tables.borrow());
-        type_references_using(ty, tables, target.as_deref().unwrap_or(tables), self.work,
-            &mut |space, index, current| self.resolved_check(body, space, index, current))
+    fn ty(
+        &self,
+        body: usize,
+        ty: &Type,
+        tables: &ir::Tables,
+    ) -> Result<(), crate::value::Reason> {
+        let target = self
+            .generations
+            .map(|generations| generations.target.tables.borrow());
+        type_references_using(
+            ty,
+            tables,
+            target.as_deref().unwrap_or(tables),
+            self.work,
+            &mut |space, index, current| {
+                self.resolved_check(body, space, index, current)
+            },
+        )
     }
-    fn predicate(&self, body: usize, predicate: &ir::Predicate, tables: &ir::Tables)
-        -> Result<(), crate::value::Reason> {
-        let target = self.generations.map(|generations| generations.target.tables.borrow());
-        visit_predicate_tests_using(predicate, tables, target.as_deref().unwrap_or(tables),
-            self.work, &mut |_, _, _| Ok(()),
-            &mut |space, index, current| self.resolved_check(body, space, index, current))
+    fn predicate(
+        &self,
+        body: usize,
+        predicate: &ir::Predicate,
+        tables: &ir::Tables,
+    ) -> Result<(), crate::value::Reason> {
+        let target = self
+            .generations
+            .map(|generations| generations.target.tables.borrow());
+        visit_predicate_tests_using(
+            predicate,
+            tables,
+            target.as_deref().unwrap_or(tables),
+            self.work,
+            &mut |_, _, _| Ok(()),
+            &mut |space, index, current| {
+                self.resolved_check(body, space, index, current)
+            },
+        )
     }
-    fn origin(&self, body: usize) -> Result<Option<&crate::admission::producer::Catalog>, crate::value::Reason> {
-        let Some(generations) = self.generations else {return Ok(None);};
+    fn origin(
+        &self,
+        body: usize,
+    ) -> Result<
+        Option<&crate::admission::producer::Catalog>,
+        crate::value::Reason,
+    > {
+        let Some(generations) = self.generations else {
+            return Ok(None);
+        };
         Ok(Some(match generations.origins {
             ReferenceOrigins::Uniform(origin) => origin,
-            ReferenceOrigins::Bodies(origins) => origins.get(body).ok_or_else(Self::invalid)?.as_ref(),
+            ReferenceOrigins::Bodies(origins) => {
+                origins.get(body).ok_or_else(Self::invalid)?.as_ref()
+            }
         }))
     }
-    fn row(&self, body: usize, dispatch: usize, row: usize) -> Result<(), crate::value::Reason> {
-        let Some(origin) = self.origin(body)? else {return Ok(());};
+    fn row(
+        &self,
+        body: usize,
+        dispatch: usize,
+        row: usize,
+    ) -> Result<(), crate::value::Reason> {
+        let Some(origin) = self.origin(body)? else {
+            return Ok(());
+        };
         self.work.proof(1)?;
         let original = origin.generations.row(dispatch, row);
-        if original.is_none() || original != self.generations.expect("generation origin").target.generations.row(dispatch, row) {
+        if original.is_none()
+            || original
+                != self
+                    .generations
+                    .expect("generation origin")
+                    .target
+                    .generations
+                    .row(dispatch, row)
+        {
             self.stale.set(true);
-            return Err(crate::value::Reason::Host("stale row reference".into()));
+            return Err(crate::value::Reason::Host(
+                "stale row reference".into(),
+            ));
         }
         Ok(())
     }
-    fn instantiation(&self, body: usize, record: &ir::Instantiation, tables: &ir::Tables)
-        -> Result<(), crate::value::Reason> {
+    fn instantiation(
+        &self,
+        body: usize,
+        record: &ir::Instantiation,
+        tables: &ir::Tables,
+    ) -> Result<(), crate::value::Reason> {
         self.check(body, Space::Node, record.node)?;
         match record.target {
-            ir::InstantiationTarget::Definition(index) => self.check(body, Space::Definition, index)?,
-            ir::InstantiationTarget::Slot(index) => self.check(body, Space::Slot, index)?,
+            ir::InstantiationTarget::Definition(index) => {
+                self.check(body, Space::Definition, index)?
+            }
+            ir::InstantiationTarget::Slot(index) => {
+                self.check(body, Space::Slot, index)?
+            }
         }
         if let Some((dispatch, row)) = record.row {
             self.check(body, Space::Dispatch, dispatch)?;
             self.row(body, dispatch, row)?;
         }
-        self.work.proof(u64::try_from(record.bindings.arguments.0.len()).map_err(|_|self.work.overflow())?)?;
-        for ty in &record.bindings.arguments.0 {self.ty(body, ty, tables)?;}
+        self.work.proof(
+            u64::try_from(record.bindings.arguments.0.len())
+                .map_err(|_| self.work.overflow())?,
+        )?;
+        for ty in &record.bindings.arguments.0 {
+            self.ty(body, ty, tables)?;
+        }
         Ok(())
     }
-    fn constant(&self, body: usize, value: &crate::value::Value, tables: &ir::Tables)
-        -> Result<(), crate::value::Reason> {
-        if self.generations.is_none() {return Ok(());}
+    fn constant(
+        &self,
+        body: usize,
+        value: &crate::value::Value,
+        tables: &ir::Tables,
+    ) -> Result<(), crate::value::Reason> {
+        if self.generations.is_none() {
+            return Ok(());
+        }
         match value {
-            crate::value::Value::Record(record) => self.check(body, Space::Meaning, record.meaning)?,
-            crate::value::Value::Meaning(meaning) => self.ty(body, meaning.as_type(), tables)?,
+            crate::value::Value::Record(record) => {
+                self.check(body, Space::Meaning, record.meaning)?
+            }
+            crate::value::Value::Meaning(meaning) => {
+                self.ty(body, meaning.as_type(), tables)?
+            }
             crate::value::Value::Packed(packed) => {
                 self.ty(body, packed.source_type(), tables)?;
                 self.ty(body, packed.target_type(), tables)?;
-            },
+            }
             _ => (),
         }
         Ok(())
     }
-    fn invalid()->crate::value::Reason {crate::value::Reason::Host("invalid code reference".into())}
-    fn queue(&mut self,body:usize,block:usize)->Result<(),crate::value::Reason> {
-        if self.program.bodies.get(body).and_then(|body|body.blocks.get(block)).is_none() {return Err(Self::invalid());}
+    fn invalid() -> crate::value::Reason {
+        crate::value::Reason::Host("invalid code reference".into())
+    }
+    fn queue(
+        &mut self,
+        body: usize,
+        block: usize,
+    ) -> Result<(), crate::value::Reason> {
+        if self
+            .program
+            .bodies
+            .get(body)
+            .and_then(|body| body.blocks.get(block))
+            .is_none()
+        {
+            return Err(Self::invalid());
+        }
         self.work.edges(1)?;
-        self.pending.push((body,block));
+        self.pending.push((body, block));
         Ok(())
     }
-    fn operand(&mut self,body:usize,operand:&crate::mir::Operand)->Result<Option<usize>,crate::value::Reason> {
+    fn operand(
+        &mut self,
+        body: usize,
+        operand: &crate::mir::Operand,
+    ) -> Result<Option<usize>, crate::value::Reason> {
         use crate::mir::Operand;
         self.work.proof(1)?;
-        let current=&self.program.bodies[body];
+        let current = &self.program.bodies[body];
         match operand {
-            Operand::Local(index) if *index<current.locals.len()=>(),
-            Operand::Capture(index) if *index<current.captures=>(),
-            Operand::Hidden(index) if *index<current.hidden.len()=>(),
-            Operand::Const(index)=>{
-                let program=self.program;
-                let value=program.constants.get(*index).ok_or_else(Self::invalid)?;
-                self.work.proof(u64::try_from(self.constants.len()).map_err(|_|self.work.overflow())?)?;
-                let scope = match self.generations.map(|generations| generations.origins) {
+            Operand::Local(index) if *index < current.locals.len() => (),
+            Operand::Capture(index) if *index < current.captures => (),
+            Operand::Hidden(index) if *index < current.hidden.len() => (),
+            Operand::Const(index) => {
+                let program = self.program;
+                let value =
+                    program.constants.get(*index).ok_or_else(Self::invalid)?;
+                self.work.proof(
+                    u64::try_from(self.constants.len())
+                        .map_err(|_| self.work.overflow())?,
+                )?;
+                let scope = match self
+                    .generations
+                    .map(|generations| generations.origins)
+                {
                     Some(ReferenceOrigins::Bodies(_)) => body,
                     _ => 0,
                 };
@@ -4737,176 +8451,414 @@ impl References<'_> {
                 if !self.constants.contains(&key) {
                     self.work.edges(1)?;
                     self.constants.push(key);
-                    let work=self.work;
-                    let shapes=self.shapes;
-                    crate::value::resource::bounded_values(value,&mut |kind,amount|super::resource::data_charge(kind,amount,work),&mut |value| {
-                        self.constant(body, value, &program.tables.borrow())?;
-                        value_reference(value,&program.tables.borrow(),work)?;
-                        if let crate::value::Value::Function(closure)=value {
-                            drop(closure_meanings(program,shapes,closure,None,work)?);
-                            self.queue(closure.body,0)?;
-                        }
-                        Ok(())
-                    })?;
+                    let work = self.work;
+                    let shapes = self.shapes;
+                    crate::value::resource::bounded_values(
+                        value,
+                        &mut |kind, amount| {
+                            super::resource::data_charge(kind, amount, work)
+                        },
+                        &mut |value| {
+                            self.constant(
+                                body,
+                                value,
+                                &program.tables.borrow(),
+                            )?;
+                            value_reference(
+                                value,
+                                &program.tables.borrow(),
+                                work,
+                            )?;
+                            if let crate::value::Value::Function(closure) =
+                                value
+                            {
+                                drop(closure_meanings(
+                                    program, shapes, closure, None, work,
+                                )?);
+                                self.queue(closure.body, 0)?;
+                            }
+                            Ok(())
+                        },
+                    )?;
                 }
-            },
-            Operand::Global(index)=>{
+            }
+            Operand::Global(index) => {
                 self.check(body, Space::Definition, *index)?;
-                if self.program.tables.borrow().definitions.get(*index).is_none() {return Err(Self::invalid());}
-                if let Some(Some(body))=self.program.globals.get(*index) {self.queue(*body,0)?;}
-            },
-            _=>return Err(Self::invalid()),
+                if self
+                    .program
+                    .tables
+                    .borrow()
+                    .definitions
+                    .get(*index)
+                    .is_none()
+                {
+                    return Err(Self::invalid());
+                }
+                if let Some(Some(body)) = self.program.globals.get(*index) {
+                    self.queue(*body, 0)?;
+                }
+            }
+            _ => return Err(Self::invalid()),
         }
         Ok(None)
     }
-    fn body(&self,index:usize)->Result<(),crate::value::Reason> {
-        let body=&self.program.bodies[index];
-        let shape=self.shapes.get(index).and_then(Option::as_ref).ok_or_else(Self::invalid)?;
-        if shape.source_node!=body.node || shape.captures.0.len()!=body.captures || shape.roles.len()!=body.hidden.len()
-            || body.locals.len()<self.work.sum(body.arity,1)? || shape.callable.0.len()!=1 {return Err(Self::invalid());}
-        let tables=self.program.tables.borrow();
+    fn body(&self, index: usize) -> Result<(), crate::value::Reason> {
+        let body = &self.program.bodies[index];
+        let shape = self
+            .shapes
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or_else(Self::invalid)?;
+        if shape.source_node != body.node
+            || shape.captures.0.len() != body.captures
+            || shape.roles.len() != body.hidden.len()
+            || body.locals.len() < self.work.sum(body.arity, 1)?
+            || shape.callable.0.len() != 1
+        {
+            return Err(Self::invalid());
+        }
+        let tables = self.program.tables.borrow();
         self.check(index, Space::Node, body.node)?;
-        if tables.nodes.get(body.node).is_none() {return Err(Self::invalid());}
+        if tables.nodes.get(body.node).is_none() {
+            return Err(Self::invalid());
+        }
         if let Some(owner) = shape.owner {
             match owner {
-                ir::InstantiationTarget::Definition(definition) => self.check(index, Space::Definition, definition)?,
-                ir::InstantiationTarget::Slot(slot) => self.check(index, Space::Slot, slot)?,
+                ir::InstantiationTarget::Definition(definition) => {
+                    self.check(index, Space::Definition, definition)?
+                }
+                ir::InstantiationTarget::Slot(slot) => {
+                    self.check(index, Space::Slot, slot)?
+                }
             }
         }
-        if let Some(binding)=&body.binding {
-            if binding.callee_capture>=body.captures || binding.open.len()!=body.arity {return Err(Self::invalid());}
+        if let Some(binding) = &body.binding {
+            if binding.callee_capture >= body.captures
+                || binding.open.len() != body.arity
+            {
+                return Err(Self::invalid());
+            }
         }
-        if let Some(Some(context))=self.program.receiver_contexts.get(index) {
-            if let Some(entry) = context.input_contract {self.check(index, Space::Entry, entry)?;}
-            if context.receiver_meaning>=body.hidden.len() || context.protocol_result.as_ref().is_some_and(|result|result.meaning>=body.hidden.len())
-                || context.input_contract.is_some_and(|entry|tables.entries.get(entry).is_none()) {return Err(Self::invalid());}
+        if let Some(Some(context)) = self.program.receiver_contexts.get(index) {
+            if let Some(entry) = context.input_contract {
+                self.check(index, Space::Entry, entry)?;
+            }
+            if context.receiver_meaning >= body.hidden.len()
+                || context
+                    .protocol_result
+                    .as_ref()
+                    .is_some_and(|result| result.meaning >= body.hidden.len())
+                || context
+                    .input_contract
+                    .is_some_and(|entry| tables.entries.get(entry).is_none())
+            {
+                return Err(Self::invalid());
+            }
         }
         for local in &body.locals {
             self.work.nodes(1)?;
-            if let Some(slot) = local.slot {self.check(index, Space::Slot, slot)?;}
-            if local.slot.is_some_and(|slot|tables.slots.get(slot).is_none()) {return Err(Self::invalid());}
+            if let Some(slot) = local.slot {
+                self.check(index, Space::Slot, slot)?;
+            }
+            if local
+                .slot
+                .is_some_and(|slot| tables.slots.get(slot).is_none())
+            {
+                return Err(Self::invalid());
+            }
             self.ty(index, &local.ty, &tables)?;
         }
-        for ty in shape.captures.0.iter().chain(&shape.callable.0) {self.ty(index, ty, &tables)?;}
+        for ty in shape.captures.0.iter().chain(&shape.callable.0) {
+            self.ty(index, ty, &tables)?;
+        }
         if self.generations.is_some() {
-            self.work.proof(u64::try_from(shape.calls.len()).map_err(|_|self.work.overflow())?)?;
+            self.work.proof(
+                u64::try_from(shape.calls.len())
+                    .map_err(|_| self.work.overflow())?,
+            )?;
             for call in &shape.calls {
-                for ty in &call.parameters.0 {self.ty(index, ty, &tables)?;}
-                if let Some(record) = &call.instantiation {self.instantiation(index, record, &tables)?;}
-            }
-            self.work.proof(u64::try_from(shape.creations.len()).map_err(|_|self.work.overflow())?)?;
-            for (_, record) in &shape.creations {self.instantiation(index, record, &tables)?;}
-        }
-        Ok(())
-    }
-    fn rvalue(&mut self,current:usize,value:&crate::mir::Rvalue)->Result<(),crate::value::Reason> {
-        use crate::mir::{Rvalue,Length};
-        let program=self.program;
-        let tables=program.tables.borrow();
-        match value {
-            Rvalue::Construct {meaning,constructor,fields}=>{
-                self.check(current, Space::Meaning, *meaning)?;
-                let fields_count=tables.meanings.get(*meaning).and_then(|meaning|meaning.constructors.get(*constructor)).ok_or_else(Self::invalid)?.fields.len();
-                if fields_count!=fields.len() {return Err(Self::invalid());}
-            },
-            Rvalue::Wrap {meaning,constructor,..}=>{
-                self.check(current, Space::Meaning, *meaning)?;
-                if tables.meanings.get(*meaning).and_then(|meaning|meaning.constructors.get(*constructor)).is_none_or(|constructor|constructor.fields.len()!=1) {return Err(Self::invalid());}
-            },
-            Rvalue::Closure {body,captures,meanings}=>{
-                let target=program.bodies.get(*body).ok_or_else(Self::invalid)?;
-                if captures.len()!=target.captures || meanings.len()!=target.hidden.len() {return Err(Self::invalid());}
-                for ty in meanings {self.ty(current, ty, &tables)?;}
-                self.queue(*body,0)?;
-            },
-            Rvalue::Repeat {length:Length::Hidden(position),..}=>{
-                if *position>=program.bodies[current].hidden.len() {return Err(Self::invalid());}
-                if !self.shapes[current].as_ref().ok_or_else(Self::invalid)?.roles[*position].length {return Err(Self::invalid());}
-            },
-            Rvalue::Cast {from,to,..}=>{
-                self.ty(current, from, &tables)?;
-                self.ty(current, to, &tables)?;
-            },
-            Rvalue::Convert {predicate,..}=>self.predicate(current, predicate, &tables)?,
-            Rvalue::Pack {tag,..}=>self.ty(current, tag, &tables)?,
-            Rvalue::Native {op,..}=>{self.check(current, Space::Declaration, *op)?;if tables.declarations.get(*op).is_none() {return Err(Self::invalid());}},
-            Rvalue::Use(_)|Rvalue::Admit {..}|Rvalue::Tuple(_)|Rvalue::Array(_)|Rvalue::Repeat {length:Length::Fixed(_),..}|Rvalue::Field(_,_)|Rvalue::Length(_)=>(),
-        }
-        Ok(())
-    }
-    fn run(&mut self)->Result<(),crate::value::Reason> {
-        use crate::mir::{Statement,Terminator,Callee,Witness};
-        while let Some((body_index,block_index))=self.pending.pop() {
-            self.at=crate::admission::Locator {body:Some(body_index),block:Some(block_index),..crate::admission::Locator::default()};
-            self.work.nodes(1)?;
-            let mut known_body=false;
-            let mut known=false;
-            for prior in &self.seen {
-                self.work.proof(1)?;
-                known_body|=prior.0==body_index;
-                if *prior==(body_index,block_index) {known=true;break;}
-            }
-            if known {continue;}
-            let program=self.program;
-            let body=program.bodies.get(body_index).ok_or_else(Self::invalid)?;
-            let block=body.blocks.get(block_index).ok_or_else(Self::invalid)?;
-            if !known_body {self.body(body_index)?;}
-            if block.nodes.len()!=self.work.sum(block.statements.len(),1)? {return Err(Self::invalid());}
-            self.work.edges(1)?;
-            self.seen.push((body_index,block_index));
-            for (index,node) in block.nodes.iter().enumerate() {
-                self.work.nodes(1)?;
-                let tables=program.tables.borrow();
-                self.check(body_index, Space::Node, *node)?;
-                let original=tables.nodes.get(*node).ok_or_else(Self::invalid)?;
-                self.check(body_index, Space::Namespace, original.namespace)?;
-                self.at.node=Some(*node);self.at.span=original.span;
-                let Some(statement)=block.statements.get(index) else {break;};
-                super::globals::in_statement(statement,&mut |operand|self.operand(body_index,operand))?;
-                match statement {
-                    Statement::Assign(dest,value)=>{
-                        if *dest>=body.locals.len() {return Err(Self::invalid());}
-                        self.rvalue(body_index,value)?;
-                    },
-                    Statement::Charge(nodes)=>{
-                        self.work.proof(u64::try_from(nodes.len()).map_err(|_|self.work.overflow())?)?;
-                        for node in nodes {self.check(body_index, Space::Node, *node)?;if tables.nodes.get(*node).is_none() {return Err(Self::invalid());}}
-                    },
-                    Statement::Store {definition,..}=>{self.check(body_index, Space::Definition, *definition)?;if tables.definitions.get(*definition).is_none() {return Err(Self::invalid());}},
-                    Statement::Enter {entry,..}=>{self.check(body_index, Space::Entry, *entry)?;let entry=tables.entries.get(*entry).ok_or_else(Self::invalid)?;self.predicate(body_index, &entry.predicate, &tables)?;},
-                    Statement::Push {key,..}=>{self.check(body_index, Space::Key, *key)?;if tables.keys.get(*key).is_none() {return Err(Self::invalid());}},
-                    Statement::Pop|Statement::Line(_)=>(),
+                for ty in &call.parameters.0 {
+                    self.ty(index, ty, &tables)?;
+                }
+                if let Some(record) = &call.instantiation {
+                    self.instantiation(index, record, &tables)?;
                 }
             }
-            super::globals::in_terminator(&block.terminator,&mut |operand|self.operand(body_index,operand))?;
-            match &block.terminator {
-                Terminator::Goto(target)=>self.queue(body_index,*target)?,
-                Terminator::Switch {cases,otherwise,..}=>{
-                    for (_,target) in cases {self.work.proof(1)?;self.queue(body_index,*target)?;}
-                    if let Some(target)=otherwise {self.queue(body_index,*target)?;}
-                },
-                Terminator::Test {predicate,pass,fail,..}=>{
-                    self.predicate(body_index, predicate, &program.tables.borrow())?;
-                    self.queue(body_index,*pass)?;self.queue(body_index,*fail)?;
-                },
-                Terminator::Call {callee,meanings,dest,target,..}=>{
-                    let tables=program.tables.borrow();
-                    if *dest>=body.locals.len() {return Err(Self::invalid());}
-                    for ty in meanings {self.ty(body_index, ty, &tables)?;}
-                    match callee {
-                        Callee::Body(body)=>self.queue(*body,0)?,
-                        Callee::Host(index)|Callee::Native(index)=>{self.check(body_index, Space::Declaration, *index)?;if tables.declarations.get(*index).is_none() {return Err(Self::invalid());}},
-                        Callee::Derived {ty,..}=>self.ty(body_index, ty, &tables)?,
-                        Callee::Dispatch {member,witness}=>{
-                            self.check(body_index, Space::Dispatch, *member)?;
-                            if tables.dispatch.get(*member).is_none() {return Err(Self::invalid());}
-                            match witness {Witness::Meaning(ty)=>self.ty(body_index, ty, &tables)?,Witness::Value(_)=>()}
-                        },
-                        Callee::Value(_)=>(),
+            self.work.proof(
+                u64::try_from(shape.creations.len())
+                    .map_err(|_| self.work.overflow())?,
+            )?;
+            for (_, record) in &shape.creations {
+                self.instantiation(index, record, &tables)?;
+            }
+        }
+        Ok(())
+    }
+    fn rvalue(
+        &mut self,
+        current: usize,
+        value: &crate::mir::Rvalue,
+    ) -> Result<(), crate::value::Reason> {
+        use crate::mir::{Length, Rvalue};
+        let program = self.program;
+        let tables = program.tables.borrow();
+        match value {
+            Rvalue::Construct {
+                meaning,
+                constructor,
+                fields,
+            } => {
+                self.check(current, Space::Meaning, *meaning)?;
+                let fields_count = tables
+                    .meanings
+                    .get(*meaning)
+                    .and_then(|meaning| meaning.constructors.get(*constructor))
+                    .ok_or_else(Self::invalid)?
+                    .fields
+                    .len();
+                if fields_count != fields.len() {
+                    return Err(Self::invalid());
+                }
+            }
+            Rvalue::Wrap {
+                meaning,
+                constructor,
+                ..
+            } => {
+                self.check(current, Space::Meaning, *meaning)?;
+                if tables
+                    .meanings
+                    .get(*meaning)
+                    .and_then(|meaning| meaning.constructors.get(*constructor))
+                    .is_none_or(|constructor| constructor.fields.len() != 1)
+                {
+                    return Err(Self::invalid());
+                }
+            }
+            Rvalue::Closure {
+                body,
+                captures,
+                meanings,
+            } => {
+                let target =
+                    program.bodies.get(*body).ok_or_else(Self::invalid)?;
+                if captures.len() != target.captures
+                    || meanings.len() != target.hidden.len()
+                {
+                    return Err(Self::invalid());
+                }
+                for ty in meanings {
+                    self.ty(current, ty, &tables)?;
+                }
+                self.queue(*body, 0)?;
+            }
+            Rvalue::Repeat {
+                length: Length::Hidden(position),
+                ..
+            } => {
+                if *position >= program.bodies[current].hidden.len() {
+                    return Err(Self::invalid());
+                }
+                if !self.shapes[current]
+                    .as_ref()
+                    .ok_or_else(Self::invalid)?
+                    .roles[*position]
+                    .length
+                {
+                    return Err(Self::invalid());
+                }
+            }
+            Rvalue::Cast { from, to, .. } => {
+                self.ty(current, from, &tables)?;
+                self.ty(current, to, &tables)?;
+            }
+            Rvalue::Convert { predicate, .. } => {
+                self.predicate(current, predicate, &tables)?
+            }
+            Rvalue::Pack { tag, .. } => self.ty(current, tag, &tables)?,
+            Rvalue::Native { op, .. } => {
+                self.check(current, Space::Declaration, *op)?;
+                if tables.declarations.get(*op).is_none() {
+                    return Err(Self::invalid());
+                }
+            }
+            Rvalue::Use(_)
+            | Rvalue::Admit { .. }
+            | Rvalue::Tuple(_)
+            | Rvalue::Array(_)
+            | Rvalue::Repeat {
+                length: Length::Fixed(_),
+                ..
+            }
+            | Rvalue::Field(_, _)
+            | Rvalue::Length(_) => (),
+        }
+        Ok(())
+    }
+    fn run(&mut self) -> Result<(), crate::value::Reason> {
+        use crate::mir::{Callee, Statement, Terminator, Witness};
+        while let Some((body_index, block_index)) = self.pending.pop() {
+            self.at = crate::admission::Locator {
+                body: Some(body_index),
+                block: Some(block_index),
+                ..crate::admission::Locator::default()
+            };
+            self.work.nodes(1)?;
+            let mut known_body = false;
+            let mut known = false;
+            for prior in &self.seen {
+                self.work.proof(1)?;
+                known_body |= prior.0 == body_index;
+                if *prior == (body_index, block_index) {
+                    known = true;
+                    break;
+                }
+            }
+            if known {
+                continue;
+            }
+            let program = self.program;
+            let body =
+                program.bodies.get(body_index).ok_or_else(Self::invalid)?;
+            let block =
+                body.blocks.get(block_index).ok_or_else(Self::invalid)?;
+            if !known_body {
+                self.body(body_index)?;
+            }
+            if block.nodes.len() != self.work.sum(block.statements.len(), 1)? {
+                return Err(Self::invalid());
+            }
+            self.work.edges(1)?;
+            self.seen.push((body_index, block_index));
+            for (index, node) in block.nodes.iter().enumerate() {
+                self.work.nodes(1)?;
+                let tables = program.tables.borrow();
+                self.check(body_index, Space::Node, *node)?;
+                let original =
+                    tables.nodes.get(*node).ok_or_else(Self::invalid)?;
+                self.check(body_index, Space::Namespace, original.namespace)?;
+                self.at.node = Some(*node);
+                self.at.span = original.span;
+                let Some(statement) = block.statements.get(index) else {
+                    break;
+                };
+                super::globals::in_statement(statement, &mut |operand| {
+                    self.operand(body_index, operand)
+                })?;
+                match statement {
+                    Statement::Assign(dest, value) => {
+                        if *dest >= body.locals.len() {
+                            return Err(Self::invalid());
+                        }
+                        self.rvalue(body_index, value)?;
                     }
-                    self.queue(body_index,*target)?;
-                },
-                Terminator::Return|Terminator::Unreachable=>(),
+                    Statement::Charge(nodes) => {
+                        self.work.proof(
+                            u64::try_from(nodes.len())
+                                .map_err(|_| self.work.overflow())?,
+                        )?;
+                        for node in nodes {
+                            self.check(body_index, Space::Node, *node)?;
+                            if tables.nodes.get(*node).is_none() {
+                                return Err(Self::invalid());
+                            }
+                        }
+                    }
+                    Statement::Store { definition, .. } => {
+                        self.check(body_index, Space::Definition, *definition)?;
+                        if tables.definitions.get(*definition).is_none() {
+                            return Err(Self::invalid());
+                        }
+                    }
+                    Statement::Enter { entry, .. } => {
+                        self.check(body_index, Space::Entry, *entry)?;
+                        let entry = tables
+                            .entries
+                            .get(*entry)
+                            .ok_or_else(Self::invalid)?;
+                        self.predicate(body_index, &entry.predicate, &tables)?;
+                    }
+                    Statement::Push { key, .. } => {
+                        self.check(body_index, Space::Key, *key)?;
+                        if tables.keys.get(*key).is_none() {
+                            return Err(Self::invalid());
+                        }
+                    }
+                    Statement::Pop | Statement::Line(_) => (),
+                }
+            }
+            super::globals::in_terminator(&block.terminator, &mut |operand| {
+                self.operand(body_index, operand)
+            })?;
+            match &block.terminator {
+                Terminator::Goto(target) => self.queue(body_index, *target)?,
+                Terminator::Switch {
+                    cases, otherwise, ..
+                } => {
+                    for (_, target) in cases {
+                        self.work.proof(1)?;
+                        self.queue(body_index, *target)?;
+                    }
+                    if let Some(target) = otherwise {
+                        self.queue(body_index, *target)?;
+                    }
+                }
+                Terminator::Test {
+                    predicate,
+                    pass,
+                    fail,
+                    ..
+                } => {
+                    self.predicate(
+                        body_index,
+                        predicate,
+                        &program.tables.borrow(),
+                    )?;
+                    self.queue(body_index, *pass)?;
+                    self.queue(body_index, *fail)?;
+                }
+                Terminator::Call {
+                    callee,
+                    meanings,
+                    dest,
+                    target,
+                    ..
+                } => {
+                    let tables = program.tables.borrow();
+                    if *dest >= body.locals.len() {
+                        return Err(Self::invalid());
+                    }
+                    for ty in meanings {
+                        self.ty(body_index, ty, &tables)?;
+                    }
+                    match callee {
+                        Callee::Body(body) => self.queue(*body, 0)?,
+                        Callee::Host(index) | Callee::Native(index) => {
+                            self.check(body_index, Space::Declaration, *index)?;
+                            if tables.declarations.get(*index).is_none() {
+                                return Err(Self::invalid());
+                            }
+                        }
+                        Callee::Derived { ty, .. } => {
+                            self.ty(body_index, ty, &tables)?
+                        }
+                        Callee::Dispatch { member, witness } => {
+                            self.check(body_index, Space::Dispatch, *member)?;
+                            if tables.dispatch.get(*member).is_none() {
+                                return Err(Self::invalid());
+                            }
+                            match witness {
+                                Witness::Meaning(ty) => {
+                                    self.ty(body_index, ty, &tables)?
+                                }
+                                Witness::Value(_) => (),
+                            }
+                        }
+                        Callee::Value(_) => (),
+                    }
+                    self.queue(body_index, *target)?;
+                }
+                Terminator::Return | Terminator::Unreachable => (),
             }
         }
         Ok(())
@@ -4916,145 +8868,380 @@ impl References<'_> {
 #[cfg(test)]
 mod code_reference_tests {
     use super::*;
-    use crate::{admission::{RunLimits,RunError},mir::{Operand,Rvalue,Statement,Terminator}};
-    use alloc::{vec,vec::Vec};
+    use crate::{
+        admission::{RunError, RunLimits},
+        mir::{Operand, Rvalue, Statement, Terminator},
+    };
+    use alloc::{vec, vec::Vec};
 
     #[test]
     fn genuine_reachable_cfg_references_are_bounded_and_never_execute() {
         let module=crate::parse::parse(crate::lex::lex("type Pair<T> { left: T, right: T }\nidentity = x => x\nmake = x => { y => (x,y) }\nf: Integer -> Integer = { 0 => 7, x => x + 1 }\nr = Pair 1 2\na = [r.left, f 0]\n((make 7) \"s\", identity a)")).unwrap();
-        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
-        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let shapes=compiled.shapes.iter().map(|shape|Some(Rc::clone(shape))).collect::<Vec<_>>();
-        let roots=[compiled.program.main];
-        let meter=Rc::new(RunMeter::new(RunLimits::default()));
-        let sites=program_references(&compiled.program,&shapes,&roots,Rc::clone(&meter)).unwrap();
-        assert!(sites.contains(&(compiled.program.main,0)));
-        assert!(sites.iter().any(|(body,_)|*body!=compiled.program.main),"actual emitted closure/direct-call bodies contribute references");
-        assert!(sites.iter().any(|(_,block)|*block!=0),"original pattern CFG successors contribute references");
-        let used=meter.charges();
-        let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-        assert_eq!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(exact))).unwrap(),sites);
-        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
-            for zero in [false,true] {
-                let mut limits=exact;
-                match bound {RunBound::Nodes=>limits.nodes=if zero {0}else{limits.nodes-1},RunBound::Edges=>limits.edges=if zero {0}else{limits.edges-1},RunBound::Work=>limits.work=if zero {0}else{limits.work-1},_=>unreachable!()}
-                assert!(matches!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+        let unit = crate::check::check(
+            &module,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let compiled = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let shapes = compiled
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect::<Vec<_>>();
+        let roots = [compiled.program.main];
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let sites = program_references(
+            &compiled.program,
+            &shapes,
+            &roots,
+            Rc::clone(&meter),
+        )
+        .unwrap();
+        assert!(sites.contains(&(compiled.program.main, 0)));
+        assert!(
+            sites.iter().any(|(body, _)| *body != compiled.program.main),
+            "actual emitted closure/direct-call bodies contribute references"
+        );
+        assert!(
+            sites.iter().any(|(_, block)| *block != 0),
+            "original pattern CFG successors contribute references"
+        );
+        let used = meter.charges();
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        assert_eq!(
+            program_references(
+                &compiled.program,
+                &shapes,
+                &roots,
+                Rc::new(RunMeter::new(exact))
+            )
+            .unwrap(),
+            sites
+        );
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+            for zero in [false, true] {
+                let mut limits = exact;
+                match bound {
+                    RunBound::Nodes => {
+                        limits.nodes = if zero { 0 } else { limits.nodes - 1 }
+                    }
+                    RunBound::Edges => {
+                        limits.edges = if zero { 0 } else { limits.edges - 1 }
+                    }
+                    RunBound::Work => {
+                        limits.work = if zero { 0 } else { limits.work - 1 }
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(
+                    matches!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                );
             }
         }
         // Mechanical metadata corruptions are distinct from the genuine source
         // above and cannot construct an Executable or an admission permit.
         for case in 0..4 {
-            let mut program=compiled.program.clone();
-            let main=program.main;
+            let mut program = compiled.program.clone();
+            let main = program.main;
             match case {
-                0=>program.bodies[main].blocks[0].terminator=Terminator::Goto(usize::MAX),
-                1=>{
-                    program.bodies[main].blocks[0].statements.insert(0,Statement::Assign(usize::MAX,Rvalue::Use(Operand::Const(0))));
-                    let node=program.bodies[main].node;
-                    program.bodies[main].blocks[0].nodes.insert(0,node);
-                },
-                2=>{
-                    program.bodies[main].blocks[0].statements.insert(0,Statement::Line(Operand::Hidden(usize::MAX)));
-                    let node=program.bodies[main].node;
-                    program.bodies[main].blocks[0].nodes.insert(0,node);
-                },
-                3=>program.bodies[main].blocks[0].nodes[0]=usize::MAX,
-                _=>unreachable!(),
+                0 => {
+                    program.bodies[main].blocks[0].terminator =
+                        Terminator::Goto(usize::MAX)
+                }
+                1 => {
+                    program.bodies[main].blocks[0].statements.insert(
+                        0,
+                        Statement::Assign(
+                            usize::MAX,
+                            Rvalue::Use(Operand::Const(0)),
+                        ),
+                    );
+                    let node = program.bodies[main].node;
+                    program.bodies[main].blocks[0].nodes.insert(0, node);
+                }
+                2 => {
+                    program.bodies[main].blocks[0].statements.insert(
+                        0,
+                        Statement::Line(Operand::Hidden(usize::MAX)),
+                    );
+                    let node = program.bodies[main].node;
+                    program.bodies[main].blocks[0].nodes.insert(0, node);
+                }
+                3 => program.bodies[main].blocks[0].nodes[0] = usize::MAX,
+                _ => unreachable!(),
             }
-            assert!(matches!(program_references(&program,&shapes,&[main],Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidReference {..})));
+            assert!(matches!(
+                program_references(
+                    &program,
+                    &shapes,
+                    &[main],
+                    Rc::new(RunMeter::new(RunLimits::default()))
+                ),
+                Err(RunError::InvalidReference { .. })
+            ));
             crate::compile::admission::drain_program(&mut program);
         }
-        assert_eq!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(RunLimits::default()))).unwrap(),sites,"refused scratch scans leave authentic source intact");
+        assert_eq!(
+            program_references(
+                &compiled.program,
+                &shapes,
+                &roots,
+                Rc::new(RunMeter::new(RunLimits::default()))
+            )
+            .unwrap(),
+            sites,
+            "refused scratch scans leave authentic source intact"
+        );
     }
     #[test]
     fn actual_function_constant_adds_its_physical_body_to_reference_work() {
-        let module=crate::parse::parse(crate::lex::lex("make = x => { y => (x,y) }\nmake 7")).unwrap();
-        let unit=crate::check::check(&module,&crate::decl::Declarations::new(),&[],crate::check::Options::default()).unwrap();
-        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let mut machine=super::super::Machine::new(None);
-        let mut shapes=Vec::new();
-        let outcome=evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
-            shapes.resize_with(program.bodies.len(),||None);
-            for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
-            Ok::<_,crate::admission::PrepareError>(())
-        }).unwrap();
-        let crate::embed::Outcome::Done(Ok(function))=outcome else {panic!("genuine closure value")};
-        let crate::value::Value::Function(closure)=&function else {panic!("returned closure")};
-        assert!(matches!(closure.captures.as_slice(),[crate::value::Value::Int(7)]));
-        let mut program=machine.program().unwrap().clone();
-        let main=program.main;
-        let body=closure.body;
-        let constant=program.constants.len();
+        let module = crate::parse::parse(crate::lex::lex(
+            "make = x => { y => (x,y) }\nmake 7",
+        ))
+        .unwrap();
+        let unit = crate::check::check(
+            &module,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let compiled = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let mut machine = super::super::Machine::new(None);
+        let mut shapes = Vec::new();
+        let outcome = evaluate_prepared(
+            &mut machine,
+            &compiled.program,
+            |_, program, mapping| {
+                shapes.resize_with(program.bodies.len(), || None);
+                for (original, physical) in mapping.iter().enumerate() {
+                    if let Some(physical) = physical {
+                        shapes[*physical] =
+                            Some(Rc::clone(&compiled.shapes[original]));
+                    }
+                }
+                Ok::<_, crate::admission::PrepareError>(())
+            },
+        )
+        .unwrap();
+        let crate::embed::Outcome::Done(Ok(function)) = outcome else {
+            panic!("genuine closure value")
+        };
+        let crate::value::Value::Function(closure) = &function else {
+            panic!("returned closure")
+        };
+        assert!(matches!(
+            closure.captures.as_slice(),
+            [crate::value::Value::Int(7)]
+        ));
+        let mut program = machine.program().unwrap().clone();
+        let main = program.main;
+        let body = closure.body;
+        let constant = program.constants.len();
         program.constants.push(function.clone());
         // Mechanical constant installation isolates the edge; the original
         // compiler does not emit Function constants. This is not a producer.
-        let node=program.bodies[main].node;
-        program.bodies[main].blocks[0]=crate::mir::Block {statements:vec![Statement::Line(Operand::Const(constant))],terminator:Terminator::Return,nodes:vec![node,node]};
-        let visited=program_references(&program,&shapes,&[main],Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        assert!(visited.contains(&(body,0)));
-        assert!(matches!(closure.captures.as_slice(),[crate::value::Value::Int(7)]));
+        let node = program.bodies[main].node;
+        program.bodies[main].blocks[0] = crate::mir::Block {
+            statements: vec![Statement::Line(Operand::Const(constant))],
+            terminator: Terminator::Return,
+            nodes: vec![node, node],
+        };
+        let visited = program_references(
+            &program,
+            &shapes,
+            &[main],
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        assert!(visited.contains(&(body, 0)));
+        assert!(matches!(
+            closure.captures.as_slice(),
+            [crate::value::Value::Int(7)]
+        ));
         crate::compile::admission::drain_program(&mut program);
     }
-
 }
 
 #[cfg(test)]
 mod call_context_tests {
     use super::*;
-    use crate::{admission::RunLimits,embed::{Outcome,Request,Reply},value::Value};
+    use crate::{
+        admission::RunLimits,
+        embed::{Outcome, Reply, Request},
+        value::Value,
+    };
     use alloc::vec::Vec;
 
     #[test]
     fn genuine_nested_call_projects_parameters_result_and_witnesses_once() {
-        let mut declarations=crate::decl::Declarations::new();
+        let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub echo: a -> a").unwrap();
-        let module=crate::parse::parse(crate::lex::lex("outer = x => { y => echo (x,y) }\n(outer 7) \"s\"")).unwrap();
-        let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
-        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let mut machine=super::super::Machine::new(None);
-        let outcome=evaluate_prepared(&mut machine,&compiled.program,|machine,program,mapping| {
-            install_shapes(machine,program,mapping,&compiled.shapes,&RunMeter::new(RunLimits::default()))?;
-            install_meter(machine,Rc::new(RunMeter::new(RunLimits::default())));
-            Ok::<_,crate::admission::PrepareError>(())
-        }).unwrap();
-        let Outcome::Request(Request::Call {arguments,..})=outcome else {panic!("real nested echo")};
-        assert!(matches!(arguments.as_slice(),[Value::Tuple(parts)] if matches!(parts.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s")));
-        let program=machine.joined();
-        let frame=machine.frames.iter().rev().find_map(|frame|if let super::super::Frame::Body(frame)=frame {Some(frame)} else {None}).unwrap();
-        let site=(frame.body,frame.block);
-        let shape=machine.admission_shapes[frame.body].as_ref().unwrap();
-        let tables=program.tables.borrow();
-        let prelude=crate::value::Prelude::new(&tables);
-        let integer=prelude.integer.unwrap();let string=prelude.string.unwrap();
-        let pair=|ty:&Type|assert!(matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Meaning {index:a,arguments:x},Type::Meaning {index:b,arguments:y}] if *a==integer && *b==string && x.is_empty() && y.is_empty())));
-        let fuel=machine.charged();
-        let projected=call_context(&program,&machine.admission_shapes,site,&frame.meanings,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        assert_eq!(projected.parameters().len(),1);pair(&projected.parameters()[0]);pair(projected.result());
-        assert_eq!(projected.witnesses().len(),1);pair(&projected.witnesses()[0]);
-        let (parameters,result,witnesses)=pending_shape(&machine).unwrap();
-        assert_eq!(parameters.len(),1);pair(&parameters[0]);pair(result);assert_eq!(witnesses.len(),1);pair(&witnesses[0]);
+        let module = crate::parse::parse(crate::lex::lex(
+            "outer = x => { y => echo (x,y) }\n(outer 7) \"s\"",
+        ))
+        .unwrap();
+        let unit = crate::check::check(
+            &module,
+            &declarations,
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let compiled = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let mut machine = super::super::Machine::new(None);
+        let outcome = evaluate_prepared(
+            &mut machine,
+            &compiled.program,
+            |machine, program, mapping| {
+                install_shapes(
+                    machine,
+                    program,
+                    mapping,
+                    &compiled.shapes,
+                    &RunMeter::new(RunLimits::default()),
+                )?;
+                install_meter(
+                    machine,
+                    Rc::new(RunMeter::new(RunLimits::default())),
+                );
+                Ok::<_, crate::admission::PrepareError>(())
+            },
+        )
+        .unwrap();
+        let Outcome::Request(Request::Call { arguments, .. }) = outcome else {
+            panic!("real nested echo")
+        };
+        assert!(
+            matches!(arguments.as_slice(),[Value::Tuple(parts)] if matches!(parts.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s"))
+        );
+        let program = machine.joined();
+        let frame = machine
+            .frames
+            .iter()
+            .rev()
+            .find_map(|frame| {
+                if let super::super::Frame::Body(frame) = frame {
+                    Some(frame)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let site = (frame.body, frame.block);
+        let shape = machine.admission_shapes[frame.body].as_ref().unwrap();
+        let tables = program.tables.borrow();
+        let prelude = crate::value::Prelude::new(&tables);
+        let integer = prelude.integer.unwrap();
+        let string = prelude.string.unwrap();
+        let pair = |ty: &Type| {
+            assert!(
+                matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Meaning {index:a,arguments:x},Type::Meaning {index:b,arguments:y}] if *a==integer && *b==string && x.is_empty() && y.is_empty()))
+            )
+        };
+        let fuel = machine.charged();
+        let projected = call_context(
+            &program,
+            &machine.admission_shapes,
+            site,
+            &frame.meanings,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        assert_eq!(projected.parameters().len(), 1);
+        pair(&projected.parameters()[0]);
+        pair(projected.result());
+        assert_eq!(projected.witnesses().len(), 1);
+        pair(&projected.witnesses()[0]);
+        let (parameters, result, witnesses) = pending_shape(&machine).unwrap();
+        assert_eq!(parameters.len(), 1);
+        pair(&parameters[0]);
+        pair(result);
+        assert_eq!(witnesses.len(), 1);
+        pair(&witnesses[0]);
         // Mechanical alias stress uses the genuine body's two original IDs;
         // it does not alter the live frame or manufacture a source inference.
-        let body=&program.bodies[frame.body];
-        let Type::Parameter(a)=shape.captures.0[0] else {panic!("original capture binder")};
-        let Type::Parameter(b)=body.locals[1].ty else {panic!("original argument binder")};
-        assert_ne!(a,b);assert_eq!(body.hidden.len()+shape.parameters.len(),2);
-        let mut aliases=Forest::default();
+        let body = &program.bodies[frame.body];
+        let Type::Parameter(a) = shape.captures.0[0] else {
+            panic!("original capture binder")
+        };
+        let Type::Parameter(b) = body.locals[1].ty else {
+            panic!("original argument binder")
+        };
+        assert_ne!(a, b);
+        assert_eq!(body.hidden.len() + shape.parameters.len(), 2);
+        let mut aliases = Forest::default();
         for parameter in body.hidden.iter().chain(&shape.parameters) {
-            aliases.0.push(if *parameter==a {Type::Parameter(b)} else {assert_eq!(*parameter,b);Type::Meaning {index:integer,arguments:Vec::new()}});
+            aliases.0.push(if *parameter == a {
+                Type::Parameter(b)
+            } else {
+                assert_eq!(*parameter, b);
+                Type::Meaning {
+                    index: integer,
+                    arguments: Vec::new(),
+                }
+            });
         }
-        let alias=call_context(&program,&machine.admission_shapes,site,&aliases.0,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let once=|ty:&Type|assert!(matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Parameter(first),Type::Meaning {index,..}] if *first==b && *index==integer)));
-        once(&alias.parameters()[0]);once(alias.result());once(&alias.witnesses()[0]);
-        assert_eq!(machine.charged(),fuel);
+        let alias = call_context(
+            &program,
+            &machine.admission_shapes,
+            site,
+            &aliases.0,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let once = |ty: &Type| {
+            assert!(
+                matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Parameter(first),Type::Meaning {index,..}] if *first==b && *index==integer))
+            )
+        };
+        once(&alias.parameters()[0]);
+        once(alias.result());
+        once(&alias.witnesses()[0]);
+        assert_eq!(machine.charged(), fuel);
         drop(tables);
-        let reply=arguments[0].clone();
-        let Outcome::Done(Ok(Value::Tuple(done)))=machine.reply(&program,Reply::Value(Ok(reply.clone()))) else {panic!("nested result")};
-        assert!(matches!(done.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s"));
-        let mut legacy=super::super::Machine::new(None);
-        assert!(matches!(legacy.run(&compiled.program),Outcome::Request(Request::Call {..})));
-        assert!(matches!(legacy.reply(&compiled.program,Reply::Value(Ok(reply))),Outcome::Done(Ok(Value::Tuple(_)))));
-        assert_eq!(machine.charged(),legacy.charged(),"metadata projection preserves original runtime fuel");
+        let reply = arguments[0].clone();
+        let Outcome::Done(Ok(Value::Tuple(done))) =
+            machine.reply(&program, Reply::Value(Ok(reply.clone())))
+        else {
+            panic!("nested result")
+        };
+        assert!(
+            matches!(done.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s")
+        );
+        let mut legacy = super::super::Machine::new(None);
+        assert!(matches!(
+            legacy.run(&compiled.program),
+            Outcome::Request(Request::Call { .. })
+        ));
+        assert!(matches!(
+            legacy.reply(&compiled.program, Reply::Value(Ok(reply))),
+            Outcome::Done(Ok(Value::Tuple(_)))
+        ));
+        assert_eq!(
+            machine.charged(),
+            legacy.charged(),
+            "metadata projection preserves original runtime fuel"
+        );
     }
 }
 
@@ -5062,40 +9249,139 @@ mod call_context_tests {
 mod instantiation_scope_tests {
     use super::*;
     use crate::admission::RunLimits;
-    use alloc::{vec,vec::Vec};
+    use alloc::{vec, vec::Vec};
 
     #[test]
-    fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel() {
+    fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel(
+    ) {
         let executable=crate::admission::producer::Executable::check_source("type W<A,B> { unit: () }\nimpl W<a,b> { probe: () -> Integer = _ => { x: W<a,b> = W ()\ny: W<c,c> = W ()\n0 }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer,String> = W ()\nx.call",crate::decl::Declarations::new(),Vec::new(),crate::check::Options::default(),crate::admission::Limits::default(),crate::admission::ProducerLimits::default()).unwrap();
-        let compiled=&executable.0;
-        let tables=compiled.program.tables.borrow();
-        let definition=tables.definitions.iter().position(|definition|definition.label=="probe").unwrap();
-        let body_index=compiled.shapes.iter().position(|shape|shape.owner==Some(ir::InstantiationTarget::Definition(definition))).unwrap();
-        let body=&compiled.program.bodies[body_index];let shape=&compiled.shapes[body_index];
-        assert!(body.hidden.is_empty());assert_eq!(tables.definitions[definition].parameters.len(),2);
-        let a=tables.definitions[definition].parameters[0];let b=tables.definitions[definition].parameters[1];
-        let c=*shape.parameters.iter().find(|parameter|**parameter!=a&&**parameter!=b).expect("original annotation-only binder");
-        let original=tables.instantiations.iter().find(|record|record.target==ir::InstantiationTarget::Definition(definition)).unwrap();
-        let integer=crate::value::Prelude::new(&tables).integer.unwrap();
+        let compiled = &executable.0;
+        let tables = compiled.program.tables.borrow();
+        let definition = tables
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "probe")
+            .unwrap();
+        let body_index = compiled
+            .shapes
+            .iter()
+            .position(|shape| {
+                shape.owner
+                    == Some(ir::InstantiationTarget::Definition(definition))
+            })
+            .unwrap();
+        let body = &compiled.program.bodies[body_index];
+        let shape = &compiled.shapes[body_index];
+        assert!(body.hidden.is_empty());
+        assert_eq!(tables.definitions[definition].parameters.len(), 2);
+        let a = tables.definitions[definition].parameters[0];
+        let b = tables.definitions[definition].parameters[1];
+        let c = *shape
+            .parameters
+            .iter()
+            .find(|parameter| **parameter != a && **parameter != b)
+            .expect("original annotation-only binder");
+        let original = tables
+            .instantiations
+            .iter()
+            .find(|record| {
+                record.target == ir::InstantiationTarget::Definition(definition)
+            })
+            .unwrap();
+        let integer = crate::value::Prelude::new(&tables).integer.unwrap();
         // Mechanical overlap uses the genuine source target and original formal
         // order, not a manufactured successful source inference or executable.
-        let mut record=original.clone();
-        record.bindings=Rc::new(ir::InstantiationBindings {parameters:vec![a,b],arguments:Forest(vec![Type::Parameter(b),Type::Meaning {index:integer,arguments:Vec::new()}])});
-        let initial=||Forest(shape.parameters.iter().map(|id|if *id==c {Type::Tuple(vec![Type::Parameter(a)])}else{Type::Parameter(*id)}).collect());
-        let meter=Rc::new(RunMeter::new(RunLimits::default()));let work=super::super::resource::Work::bounded(Rc::clone(&meter));
-        let mut meanings=initial();apply_instantiation(body,shape,&mut meanings,&record,&tables,&work).unwrap();
-        for (id,ty) in shape.parameters.iter().zip(&meanings.0) {
-            if *id==a {assert!(matches!(ty,Type::Parameter(value) if *value==b));}
-            else if *id==b {assert!(matches!(ty,Type::Meaning {index,arguments} if *index==integer&&arguments.is_empty()));}
-            else {assert_eq!(*id,c);assert!(matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Parameter(value)] if *value==b)));}
+        let mut record = original.clone();
+        record.bindings = Rc::new(ir::InstantiationBindings {
+            parameters: vec![a, b],
+            arguments: Forest(vec![
+                Type::Parameter(b),
+                Type::Meaning {
+                    index: integer,
+                    arguments: Vec::new(),
+                },
+            ]),
+        });
+        let initial = || {
+            Forest(
+                shape
+                    .parameters
+                    .iter()
+                    .map(|id| {
+                        if *id == c {
+                            Type::Tuple(vec![Type::Parameter(a)])
+                        } else {
+                            Type::Parameter(*id)
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let work = super::super::resource::Work::bounded(Rc::clone(&meter));
+        let mut meanings = initial();
+        apply_instantiation(
+            body,
+            shape,
+            &mut meanings,
+            &record,
+            &tables,
+            &work,
+        )
+        .unwrap();
+        for (id, ty) in shape.parameters.iter().zip(&meanings.0) {
+            if *id == a {
+                assert!(matches!(ty,Type::Parameter(value) if *value==b));
+            } else if *id == b {
+                assert!(
+                    matches!(ty,Type::Meaning {index,arguments} if *index==integer&&arguments.is_empty())
+                );
+            } else {
+                assert_eq!(*id, c);
+                assert!(
+                    matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Parameter(value)] if *value==b))
+                );
+            }
         }
-        let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-        let mut meanings=initial();apply_instantiation(body,shape,&mut meanings,&record,&tables,&super::super::resource::Work::bounded(Rc::new(RunMeter::new(exact)))).unwrap();
-        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
-            let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-            let meter=Rc::new(RunMeter::new(limits));let mut meanings=initial();
-            assert!(apply_instantiation(body,shape,&mut meanings,&record,&tables,&super::super::resource::Work::bounded(Rc::clone(&meter))).is_err());
-            assert_eq!(meter.exhausted(),Some(bound));
+        let used = meter.charges();
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        let mut meanings = initial();
+        apply_instantiation(
+            body,
+            shape,
+            &mut meanings,
+            &record,
+            &tables,
+            &super::super::resource::Work::bounded(Rc::new(RunMeter::new(
+                exact,
+            ))),
+        )
+        .unwrap();
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+            let mut limits = exact;
+            match bound {
+                RunBound::Nodes => limits.nodes -= 1,
+                RunBound::Edges => limits.edges -= 1,
+                RunBound::Work => limits.work -= 1,
+                _ => unreachable!(),
+            }
+            let meter = Rc::new(RunMeter::new(limits));
+            let mut meanings = initial();
+            assert!(apply_instantiation(
+                body,
+                shape,
+                &mut meanings,
+                &record,
+                &tables,
+                &super::super::resource::Work::bounded(Rc::clone(&meter))
+            )
+            .is_err());
+            assert_eq!(meter.exhausted(), Some(bound));
         }
     }
 }
@@ -5103,69 +9389,247 @@ mod instantiation_scope_tests {
 #[cfg(test)]
 mod generic_guard_context_tests {
     use super::*;
-    use crate::{admission::RunLimits,embed::{Outcome,Reply,Request},value::Value};
-    use alloc::{vec,vec::Vec};
+    use crate::{
+        admission::RunLimits,
+        embed::{Outcome, Reply, Request},
+        value::Value,
+    };
+    use alloc::{vec, vec::Vec};
 
     #[test]
-    fn genuine_generic_retained_tests_separate_creator_witnesses_and_local_suffixes() {
-        for name in ["Integer","String"] {
-            let mut declarations=crate::decl::Declarations::new();
+    fn genuine_generic_retained_tests_separate_creator_witnesses_and_local_suffixes(
+    ) {
+        for name in ["Integer", "String"] {
+            let mut declarations = crate::decl::Declarations::new();
             declarations.module("host",&alloc::format!("pub items: () -> Vec<{name}>\npub after: () -> Integer\npub save: a -> ()")).unwrap();
             let source=super::super::resource::tests::CAPTURE_SOURCE
                 .replace("type Sorted<T: Ord>: Vec<T> where is_sorted self","type Marker<T> { unit: () }\ntype Sorted<T: Ord>: Vec<T> where { marker: Marker<b> = Marker ()\nis_sorted self }")
                 .replace("apply = f x => f x","apply = f x => { host.save f\nf x }");
-            let module=crate::parse::parse(crate::lex::lex(&source)).unwrap();
-            let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
-            let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-            let mut machine=super::super::Machine::new(None);
-            let outcome=evaluate_prepared(&mut machine,&compiled.program,|machine,program,mapping| {
-                install_shapes(machine,program,mapping,&compiled.shapes,&RunMeter::new(RunLimits::default()))?;
-                install_meter(machine,Rc::new(RunMeter::new(RunLimits::default())));
-                Ok::<_,crate::admission::PrepareError>(())
-            }).unwrap();
-            let Outcome::Request(Request::Call {declaration,..})=outcome else {panic!("original items request")};
-            assert_eq!(machine.joined().tables.borrow().declarations[declaration].label,"items");
-            let values=if name=="Integer" {vec![Value::Int(1),Value::Int(2)]} else {vec![Value::text("a"),Value::text("b")]};
-            let outcome=machine.reply(&compiled.program,Reply::Value(Ok(Value::Seq(Rc::new(values)))));
-            let Outcome::Request(Request::Call {declaration,arguments,..})=outcome else {panic!("original post-Enter save request")};
-            let program=machine.joined();let tables=program.tables.borrow();
-            assert_eq!(tables.declarations[declaration].label,"save");
-            let [Value::Function(closure)]=arguments.as_slice() else {panic!("actual escaped guarded callback")};
+            let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();
+            let unit = crate::check::check(
+                &module,
+                &declarations,
+                &[],
+                crate::check::Options::default(),
+            )
+            .unwrap();
+            let compiled = crate::compile::admission::compile(
+                &unit,
+                Rc::new(RunMeter::new(RunLimits::default())),
+            )
+            .unwrap();
+            let mut machine = super::super::Machine::new(None);
+            let outcome = evaluate_prepared(
+                &mut machine,
+                &compiled.program,
+                |machine, program, mapping| {
+                    install_shapes(
+                        machine,
+                        program,
+                        mapping,
+                        &compiled.shapes,
+                        &RunMeter::new(RunLimits::default()),
+                    )?;
+                    install_meter(
+                        machine,
+                        Rc::new(RunMeter::new(RunLimits::default())),
+                    );
+                    Ok::<_, crate::admission::PrepareError>(())
+                },
+            )
+            .unwrap();
+            let Outcome::Request(Request::Call { declaration, .. }) = outcome
+            else {
+                panic!("original items request")
+            };
+            assert_eq!(
+                machine.joined().tables.borrow().declarations[declaration]
+                    .label,
+                "items"
+            );
+            let values = if name == "Integer" {
+                vec![Value::Int(1), Value::Int(2)]
+            } else {
+                vec![Value::text("a"), Value::text("b")]
+            };
+            let outcome = machine.reply(
+                &compiled.program,
+                Reply::Value(Ok(Value::Seq(Rc::new(values)))),
+            );
+            let Outcome::Request(Request::Call {
+                declaration,
+                arguments,
+                ..
+            }) = outcome
+            else {
+                panic!("original post-Enter save request")
+            };
+            let program = machine.joined();
+            let tables = program.tables.borrow();
+            assert_eq!(tables.declarations[declaration].label, "save");
+            let [Value::Function(closure)] = arguments.as_slice() else {
+                panic!("actual escaped guarded callback")
+            };
             assert!(!closure.guards.is_empty());
-            let prelude=crate::value::Prelude::new(&tables);let expected=if name=="Integer" {prelude.integer.unwrap()} else {prelude.string.unwrap()};
-            let fuel=machine.charged();let mut found=0;
+            let prelude = crate::value::Prelude::new(&tables);
+            let expected = if name == "Integer" {
+                prelude.integer.unwrap()
+            } else {
+                prelude.string.unwrap()
+            };
+            let fuel = machine.charged();
+            let mut found = 0;
             for guard in &closure.guards {
-                let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut projected=None;
-                guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::clone(&meter),|body,meanings,_direct| {
-                    assert!(projected.is_none());projected=Some((body,meanings));Ok(())
-                }).unwrap();
-                let Some((body,meanings))=projected else {continue};found+=1;
-                let dormant=crate::value::Guard {spot:guard.spot,entry:guard.entry,predicate:ir::Predicate::All(vec![ir::Predicate::Function {parameter:alloc::boxed::Box::new(guard.predicate.clone()),result:alloc::boxed::Box::new(ir::Predicate::All(Vec::new()))}]),witnesses:Rc::clone(&guard.witnesses)};
-                let mut dormant_count=0;guard_test_contexts(&program,&machine.admission_shapes,&dormant,TestReach::Value,Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|{dormant_count+=1;Ok(())}).unwrap();assert_eq!(dormant_count,0,"ordinary Function beneath All never executes its Test children");
-                let mut invalid=(*program).clone();let test=invalid.tests.iter().position(|known|*known==Some(body)).unwrap();invalid.tests[test]=None;
+                let meter = Rc::new(RunMeter::new(RunLimits::default()));
+                let mut projected = None;
+                guard_test_contexts(
+                    &program,
+                    &machine.admission_shapes,
+                    guard,
+                    TestReach::References,
+                    Rc::clone(&meter),
+                    |body, meanings, _direct| {
+                        assert!(projected.is_none());
+                        projected = Some((body, meanings));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                let Some((body, meanings)) = projected else {
+                    continue;
+                };
+                found += 1;
+                let dormant = crate::value::Guard {
+                    spot: guard.spot,
+                    entry: guard.entry,
+                    predicate: ir::Predicate::All(vec![
+                        ir::Predicate::Function {
+                            parameter: alloc::boxed::Box::new(
+                                guard.predicate.clone(),
+                            ),
+                            result: alloc::boxed::Box::new(ir::Predicate::All(
+                                Vec::new(),
+                            )),
+                        },
+                    ]),
+                    witnesses: Rc::clone(&guard.witnesses),
+                };
+                let mut dormant_count = 0;
+                guard_test_contexts(
+                    &program,
+                    &machine.admission_shapes,
+                    &dormant,
+                    TestReach::Value,
+                    Rc::new(RunMeter::new(RunLimits::default())),
+                    |_, _, _| {
+                        dormant_count += 1;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(dormant_count,0,"ordinary Function beneath All never executes its Test children");
+                let mut invalid = (*program).clone();
+                let test = invalid
+                    .tests
+                    .iter()
+                    .position(|known| *known == Some(body))
+                    .unwrap();
+                invalid.tests[test] = None;
                 assert!(matches!(guard_test_contexts(&invalid,&machine.admission_shapes,&dormant,TestReach::Value,Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|Ok(())),Err(crate::admission::RunError::InvalidInputReference {..})),"dormant Function syntax still validates original Test body mapping");
-                let raw=&program.bodies[body];let shape=machine.admission_shapes[body].as_ref().unwrap();
-                assert_eq!(raw.hidden.len(),1,"one original Sorted owner parameter");
-                assert!(!shape.parameters.is_empty(),"fresh annotation-only Marker<b> is in the private suffix");
+                let raw = &program.bodies[body];
+                let shape = machine.admission_shapes[body].as_ref().unwrap();
+                assert_eq!(
+                    raw.hidden.len(),
+                    1,
+                    "one original Sorted owner parameter"
+                );
+                assert!(
+                    !shape.parameters.is_empty(),
+                    "fresh annotation-only Marker<b> is in the private suffix"
+                );
                 assert!(!guard.witnesses.is_empty());
-                assert!(raw.hidden.iter().any(|parameter|!guard.witnesses.iter().any(|(id,_)|id==parameter)),"test formals and creator capture IDs are distinct");
-                assert!(matches!(&meanings.0[0],Type::Meaning {index,arguments} if *index==expected&&arguments.is_empty()));
-                for (parameter,meaning) in shape.parameters.iter().zip(&meanings.0[raw.hidden.len()..]) {
-                    assert!(matches!(meaning,Type::Parameter(actual) if actual==parameter),"local suffix retains its original scope");
+                assert!(
+                    raw.hidden.iter().any(|parameter| !guard
+                        .witnesses
+                        .iter()
+                        .any(|(id, _)| id == parameter)),
+                    "test formals and creator capture IDs are distinct"
+                );
+                assert!(
+                    matches!(&meanings.0[0],Type::Meaning {index,arguments} if *index==expected&&arguments.is_empty())
+                );
+                for (parameter, meaning) in
+                    shape.parameters.iter().zip(&meanings.0[raw.hidden.len()..])
+                {
+                    assert!(
+                        matches!(meaning,Type::Parameter(actual) if actual==parameter),
+                        "local suffix retains its original scope"
+                    );
                 }
-                let call=raw.blocks.iter().enumerate().find_map(|(block,body)|matches!(body.terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(_),..}).then_some(block)).expect("original is_sorted invocation");
-                let actual=call_context(&program,&machine.admission_shapes,(body,call),&meanings.0,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-                assert!(matches!(actual.parameters(),[Type::Meaning {index,arguments}] if Some(*index)==prelude.vec&&matches!(arguments.as_slice(),[Type::Meaning {index,..}] if *index==expected)));
-                assert!(matches!(actual.result(),Type::Meaning {index,..} if Some(*index)==prelude.bool));
-                assert!(matches!(actual.witnesses(),[Type::Meaning {index,..}] if *index==expected));
-                let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-                guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::new(RunMeter::new(exact)),|_,_,_|Ok(())).unwrap();
-                for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
-                    let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                    assert!(matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+                let call = raw
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .find_map(|(block, body)| {
+                        matches!(
+                            body.terminator,
+                            crate::mir::Terminator::Call {
+                                callee: crate::mir::Callee::Body(_),
+                                ..
+                            }
+                        )
+                        .then_some(block)
+                    })
+                    .expect("original is_sorted invocation");
+                let actual = call_context(
+                    &program,
+                    &machine.admission_shapes,
+                    (body, call),
+                    &meanings.0,
+                    Rc::new(RunMeter::new(RunLimits::default())),
+                )
+                .unwrap();
+                assert!(
+                    matches!(actual.parameters(),[Type::Meaning {index,arguments}] if Some(*index)==prelude.vec&&matches!(arguments.as_slice(),[Type::Meaning {index,..}] if *index==expected))
+                );
+                assert!(
+                    matches!(actual.result(),Type::Meaning {index,..} if Some(*index)==prelude.bool)
+                );
+                assert!(
+                    matches!(actual.witnesses(),[Type::Meaning {index,..}] if *index==expected)
+                );
+                let used = meter.charges();
+                let exact = RunLimits {
+                    nodes: used.nodes,
+                    edges: used.edges,
+                    members: used.members,
+                    work: used.work,
+                };
+                guard_test_contexts(
+                    &program,
+                    &machine.admission_shapes,
+                    guard,
+                    TestReach::References,
+                    Rc::new(RunMeter::new(exact)),
+                    |_, _, _| Ok(()),
+                )
+                .unwrap();
+                for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work]
+                {
+                    let mut limits = exact;
+                    match bound {
+                        RunBound::Nodes => limits.nodes -= 1,
+                        RunBound::Edges => limits.edges -= 1,
+                        RunBound::Work => limits.work -= 1,
+                        _ => unreachable!(),
+                    }
+                    assert!(
+                        matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                    );
                 }
             }
-            assert!(found>0);assert_eq!(machine.charged(),fuel);
+            assert!(found > 0);
+            assert_eq!(machine.charged(), fuel);
         }
     }
 }
@@ -5173,116 +9637,476 @@ mod generic_guard_context_tests {
 #[cfg(test)]
 mod prototype_conversion_tests {
     use super::*;
-    use crate::{admission::{Charges,RunError,RunLimits},types::{LengthState,Type as S}};
-    use alloc::{boxed::Box,vec,vec::Vec};
-    fn number(n:u64)->Type {Type::Number(n.into())}
-    fn tables()->ir::Tables {
-        let mut tables=ir::Tables::default();
-        for _ in 0..2 {tables.meanings.push(ir::Meaning {resource:false,parameter_kinds:vec![true,false],label:"same display text".into(),namespace:0,parameters:vec![0,1],constructors:Vec::new()});}
-        tables.session_meanings.extend([None,None]);tables
+    use crate::{
+        admission::{Charges, RunError, RunLimits},
+        types::{LengthState, Type as S},
+    };
+    use alloc::{boxed::Box, vec, vec::Vec};
+    fn number(n: u64) -> Type {
+        Type::Number(n.into())
     }
-    fn root(length:Type)->Type {
+    fn tables() -> ir::Tables {
+        let mut tables = ir::Tables::default();
+        for _ in 0..2 {
+            tables.meanings.push(ir::Meaning {
+                resource: false,
+                parameter_kinds: vec![true, false],
+                label: "same display text".into(),
+                namespace: 0,
+                parameters: vec![0, 1],
+                constructors: Vec::new(),
+            });
+        }
+        tables.session_meanings.extend([None, None]);
+        tables
+    }
+    fn root(length: Type) -> Type {
         Type::Tuple(vec![
-            Type::Meaning {index:0,arguments:vec![Type::Unit,length]},
-            Type::Packed(vec![Type::Unit,Type::Not(Box::new(Type::Unit))]),
-            Type::All(vec![Type::Unit,Type::Sum(vec![Type::Tuple(vec![]),Type::Tuple(vec![Type::Unit])])]),
-            Type::Function {parameter:Box::new(Type::Unit),result:Box::new(Type::Array {element:Box::new(Type::Unit),length:Box::new(Type::Parameter(0))})},
+            Type::Meaning {
+                index: 0,
+                arguments: vec![Type::Unit, length],
+            },
+            Type::Packed(vec![Type::Unit, Type::Not(Box::new(Type::Unit))]),
+            Type::All(vec![
+                Type::Unit,
+                Type::Sum(vec![
+                    Type::Tuple(vec![]),
+                    Type::Tuple(vec![Type::Unit]),
+                ]),
+            ]),
+            Type::Function {
+                parameter: Box::new(Type::Unit),
+                result: Box::new(Type::Array {
+                    element: Box::new(Type::Unit),
+                    length: Box::new(Type::Parameter(0)),
+                }),
+            },
         ])
     }
-    fn solve(limits:RunLimits)->(Result<(),RunError>,Charges) {
-        let meter=Rc::new(RunMeter::new(limits));
-        let result=(|| {
-            let tables=tables();let mut proof=Prototype::new(Rc::clone(&meter))?;
-            let left=proof.convert(&root(Type::Sum(vec![Type::Parameter(0),number(1)])),PrototypeNamespace::Image(0),false,&tables)?;
-            let mut actual=root(number(3));
-            let Type::Tuple(parts)=&mut actual else {unreachable!()};
-            let Type::Function {result,..}=&mut parts[3] else {unreachable!()};
-            let Type::Array {length,..}=&mut **result else {unreachable!()};**length=number(2);
-            let actual=Forest(vec![actual]);let right=proof.convert(&actual.0[0],PrototypeNamespace::Image(1),false,&tables)?;
-            assert!(proof.equation(&left.0[0],&right.0[0])?);assert_eq!(proof.settle()?,LengthState::Settled);
-            let mut charge=|nodes,edges,work|meter.reserve(Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-            let solved=proof.subst.apply_using(&left.0[0],&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|proof.limit())?;
-            let projected=proof.projected(&solved.0[0])?;assert!(types_equal(&projected.0[0],&actual.0[0],&meter)?);
-            let var=proof.variables.iter().find(|(scope,formal,id,_,_)|(*scope,*formal,*id)==(0,false,0)).unwrap().4;
-            let mut charge=|nodes,edges,work|meter.reserve(Charges {nodes,edges,work,..Default::default()}).map_err(|_|());
-            let solved=proof.subst.apply_using(&S::Var(var),&mut crate::types::TypeWork::bounded(&mut charge)).map_err(|_|proof.limit())?;
+    fn solve(limits: RunLimits) -> (Result<(), RunError>, Charges) {
+        let meter = Rc::new(RunMeter::new(limits));
+        let result = (|| {
+            let tables = tables();
+            let mut proof = Prototype::new(Rc::clone(&meter))?;
+            let left = proof.convert(
+                &root(Type::Sum(vec![Type::Parameter(0), number(1)])),
+                PrototypeNamespace::Image(0),
+                false,
+                &tables,
+            )?;
+            let mut actual = root(number(3));
+            let Type::Tuple(parts) = &mut actual else {
+                unreachable!()
+            };
+            let Type::Function { result, .. } = &mut parts[3] else {
+                unreachable!()
+            };
+            let Type::Array { length, .. } = &mut **result else {
+                unreachable!()
+            };
+            **length = number(2);
+            let actual = Forest(vec![actual]);
+            let right = proof.convert(
+                &actual.0[0],
+                PrototypeNamespace::Image(1),
+                false,
+                &tables,
+            )?;
+            assert!(proof.equation(&left.0[0], &right.0[0])?);
+            assert_eq!(proof.settle()?, LengthState::Settled);
+            let mut charge = |nodes, edges, work| {
+                meter
+                    .reserve(Charges {
+                        nodes,
+                        edges,
+                        work,
+                        ..Default::default()
+                    })
+                    .map_err(|_| ())
+            };
+            let solved = proof
+                .subst
+                .apply_using(
+                    &left.0[0],
+                    &mut crate::types::TypeWork::bounded(&mut charge),
+                )
+                .map_err(|_| proof.limit())?;
+            let projected = proof.projected(&solved.0[0])?;
+            assert!(types_equal(&projected.0[0], &actual.0[0], &meter)?);
+            let var = proof
+                .variables
+                .iter()
+                .find(|(scope, formal, id, _, _)| {
+                    (*scope, *formal, *id) == (0, false, 0)
+                })
+                .unwrap()
+                .4;
+            let mut charge = |nodes, edges, work| {
+                meter
+                    .reserve(Charges {
+                        nodes,
+                        edges,
+                        work,
+                        ..Default::default()
+                    })
+                    .map_err(|_| ())
+            };
+            let solved = proof
+                .subst
+                .apply_using(
+                    &S::Var(var),
+                    &mut crate::types::TypeWork::bounded(&mut charge),
+                )
+                .map_err(|_| proof.limit())?;
             assert!(matches!(&solved.0[0],S::Number(n) if n.to_u64()==Some(2)));
             Ok(())
         })();
-        (result,meter.charges())
+        (result, meter.charges())
     }
     #[test]
     fn constructors_numeric_roles_and_exact_conversion_limits() {
-        let (result,used)=solve(RunLimits::default());result.unwrap();
-        let exact=RunLimits {nodes:used.nodes,edges:used.edges,work:used.work,..RunLimits::default()};solve(exact).0.unwrap();
-        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
-            for zero in [false,true] {
-                let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes=if zero {0}else{used.nodes-1},RunBound::Edges=>limits.edges=if zero {0}else{used.edges-1},RunBound::Work=>limits.work=if zero {0}else{used.work-1},_=>unreachable!()}
-                assert!(matches!(solve(limits).0,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+        let (result, used) = solve(RunLimits::default());
+        result.unwrap();
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            work: used.work,
+            ..RunLimits::default()
+        };
+        solve(exact).0.unwrap();
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+            for zero in [false, true] {
+                let mut limits = exact;
+                match bound {
+                    RunBound::Nodes => {
+                        limits.nodes = if zero { 0 } else { used.nodes - 1 }
+                    }
+                    RunBound::Edges => {
+                        limits.edges = if zero { 0 } else { used.edges - 1 }
+                    }
+                    RunBound::Work => {
+                        limits.work = if zero { 0 } else { used.work - 1 }
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(
+                    matches!(solve(limits).0,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                );
             }
         }
     }
     #[test]
     fn image_namespaces_kinds_and_numeric_sessions_are_distinct() {
-        let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut proof=Prototype::new(Rc::clone(&meter)).unwrap();let tables=tables();
-        let formal=proof.convert(&Type::Parameter(0),PrototypeNamespace::Formal(1),false,&tables).unwrap();
-        let image=proof.convert(&Type::Parameter(1),PrototypeNamespace::Image(1),false,&tables).unwrap();
-        assert!(proof.equation(&formal.0[0],&image.0[0]).unwrap());
-        let other_formal=proof.convert(&Type::Parameter(1),PrototypeNamespace::Formal(1),false,&tables).unwrap();assert!(proof.equation(&other_formal.0[0],&S::Unit).unwrap());
-        let function=proof.convert(&Type::Function {parameter:Box::new(Type::Unit),result:Box::new(Type::Unit)},PrototypeNamespace::Image(2),false,&tables).unwrap();
-        assert!(proof.equation(&image.0[0],&function.0[0]).unwrap(),"formal1 is not image1; projection is one pass");
-        let independent=proof.convert(&Type::Parameter(1),PrototypeNamespace::Image(2),false,&tables).unwrap();assert!(proof.equation(&independent.0[0],&S::Unit).unwrap());
-        assert!(matches!(proof.convert(&Type::Parameter(1),PrototypeNamespace::Image(1),true,&tables),Err(RunError::InvalidInputReference {..})),"one scoped binder has one kind");
-        let first=proof.convert(&Type::Session(0),PrototypeNamespace::Image(0),true,&tables).unwrap();let second=proof.convert(&Type::Session(1),PrototypeNamespace::Image(0),true,&tables).unwrap();
-        assert!(!proof.equation(&first.0[0],&second.0[0]).unwrap(),"distinct numeric Session atoms cannot cancel");
-        assert!(matches!(proof.convert(&Type::Session(0),PrototypeNamespace::Image(0),false,&tables),Err(RunError::InvalidInputReference {..})),"Session roles remain consistent across equations");
-        assert!(matches!(proof.convert(&Type::Unit,PrototypeNamespace::Image(0),true,&tables),Err(RunError::InvalidInputReference {..})),"numeric sums never admit nominal/type terms");
-        let left=proof.convert(&Type::Meaning {index:0,arguments:vec![Type::Unit,number(2)]},PrototypeNamespace::Image(0),false,&tables).unwrap();
-        let right=proof.convert(&Type::Meaning {index:1,arguments:vec![Type::Unit,number(2)]},PrototypeNamespace::Image(0),false,&tables).unwrap();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut proof = Prototype::new(Rc::clone(&meter)).unwrap();
+        let tables = tables();
+        let formal = proof
+            .convert(
+                &Type::Parameter(0),
+                PrototypeNamespace::Formal(1),
+                false,
+                &tables,
+            )
+            .unwrap();
+        let image = proof
+            .convert(
+                &Type::Parameter(1),
+                PrototypeNamespace::Image(1),
+                false,
+                &tables,
+            )
+            .unwrap();
+        assert!(proof.equation(&formal.0[0], &image.0[0]).unwrap());
+        let other_formal = proof
+            .convert(
+                &Type::Parameter(1),
+                PrototypeNamespace::Formal(1),
+                false,
+                &tables,
+            )
+            .unwrap();
+        assert!(proof.equation(&other_formal.0[0], &S::Unit).unwrap());
+        let function = proof
+            .convert(
+                &Type::Function {
+                    parameter: Box::new(Type::Unit),
+                    result: Box::new(Type::Unit),
+                },
+                PrototypeNamespace::Image(2),
+                false,
+                &tables,
+            )
+            .unwrap();
+        assert!(
+            proof.equation(&image.0[0], &function.0[0]).unwrap(),
+            "formal1 is not image1; projection is one pass"
+        );
+        let independent = proof
+            .convert(
+                &Type::Parameter(1),
+                PrototypeNamespace::Image(2),
+                false,
+                &tables,
+            )
+            .unwrap();
+        assert!(proof.equation(&independent.0[0], &S::Unit).unwrap());
+        assert!(
+            matches!(
+                proof.convert(
+                    &Type::Parameter(1),
+                    PrototypeNamespace::Image(1),
+                    true,
+                    &tables
+                ),
+                Err(RunError::InvalidInputReference { .. })
+            ),
+            "one scoped binder has one kind"
+        );
+        let first = proof
+            .convert(
+                &Type::Session(0),
+                PrototypeNamespace::Image(0),
+                true,
+                &tables,
+            )
+            .unwrap();
+        let second = proof
+            .convert(
+                &Type::Session(1),
+                PrototypeNamespace::Image(0),
+                true,
+                &tables,
+            )
+            .unwrap();
+        assert!(
+            !proof.equation(&first.0[0], &second.0[0]).unwrap(),
+            "distinct numeric Session atoms cannot cancel"
+        );
+        assert!(
+            matches!(
+                proof.convert(
+                    &Type::Session(0),
+                    PrototypeNamespace::Image(0),
+                    false,
+                    &tables
+                ),
+                Err(RunError::InvalidInputReference { .. })
+            ),
+            "Session roles remain consistent across equations"
+        );
+        assert!(
+            matches!(
+                proof.convert(
+                    &Type::Unit,
+                    PrototypeNamespace::Image(0),
+                    true,
+                    &tables
+                ),
+                Err(RunError::InvalidInputReference { .. })
+            ),
+            "numeric sums never admit nominal/type terms"
+        );
+        let left = proof
+            .convert(
+                &Type::Meaning {
+                    index: 0,
+                    arguments: vec![Type::Unit, number(2)],
+                },
+                PrototypeNamespace::Image(0),
+                false,
+                &tables,
+            )
+            .unwrap();
+        let right = proof
+            .convert(
+                &Type::Meaning {
+                    index: 1,
+                    arguments: vec![Type::Unit, number(2)],
+                },
+                PrototypeNamespace::Image(0),
+                false,
+                &tables,
+            )
+            .unwrap();
         assert!(!proof.equation(&left.0[0],&right.0[0]).unwrap(),"same display label never merges distinct physical nominal identities");
-        let projected=proof.projected(&left.0[0]).unwrap();assert!(matches!(&projected.0[0],Type::Meaning {index:0,arguments} if arguments.len()==2));
+        let projected = proof.projected(&left.0[0]).unwrap();
+        assert!(
+            matches!(&projected.0[0],Type::Meaning {index:0,arguments} if arguments.len()==2)
+        );
     }
     #[test]
     fn deep_conversion_projection_and_refusal_cleanup_are_iterative() {
         extern crate std;
-        std::thread::Builder::new().stack_size(64*1024).spawn(|| {
-            let mut root=Forest(vec![Type::Unit]);for _ in 0..20_000 {let parts=core::mem::take(&mut root.0);root.0.push(Type::Tuple(parts));}
-            let tables=tables();
-            for nodes in [300,30_000] {
-                let limits=RunLimits {nodes,..RunLimits::default()};let mut refused=Prototype::new(Rc::new(RunMeter::new(limits))).unwrap();
-                assert!(matches!(refused.convert(&root.0[0],PrototypeNamespace::Image(0),false,&tables),Err(RunError::LimitExceeded {bound:RunBound::Nodes,..})));assert_eq!(refused.meter.charges().nodes,nodes);drop(refused);
-            }
-            let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let source=proof.convert(&root.0[0],PrototypeNamespace::Image(0),false,&tables).unwrap();
-            let refused=Prototype::new(Rc::new(RunMeter::new(RunLimits {nodes:30_000,..RunLimits::default()}))).unwrap();assert!(matches!(refused.projected(&source.0[0]),Err(RunError::LimitExceeded {bound:RunBound::Nodes,..})));assert_eq!(refused.meter.charges().nodes,30_000);drop(refused);
-            let projected=proof.projected(&source.0[0]).unwrap();
-            assert!(types_equal(&root.0[0],&projected.0[0],&proof.meter).unwrap());drop(projected);drop(source);drop(root);drop(proof);
-        }).unwrap().join().unwrap();
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(|| {
+                let mut root = Forest(vec![Type::Unit]);
+                for _ in 0..20_000 {
+                    let parts = core::mem::take(&mut root.0);
+                    root.0.push(Type::Tuple(parts));
+                }
+                let tables = tables();
+                for nodes in [300, 30_000] {
+                    let limits = RunLimits {
+                        nodes,
+                        ..RunLimits::default()
+                    };
+                    let mut refused =
+                        Prototype::new(Rc::new(RunMeter::new(limits))).unwrap();
+                    assert!(matches!(
+                        refused.convert(
+                            &root.0[0],
+                            PrototypeNamespace::Image(0),
+                            false,
+                            &tables
+                        ),
+                        Err(RunError::LimitExceeded {
+                            bound: RunBound::Nodes,
+                            ..
+                        })
+                    ));
+                    assert_eq!(refused.meter.charges().nodes, nodes);
+                    drop(refused);
+                }
+                let mut proof = Prototype::new(Rc::new(RunMeter::new(
+                    RunLimits::default(),
+                )))
+                .unwrap();
+                let source = proof
+                    .convert(
+                        &root.0[0],
+                        PrototypeNamespace::Image(0),
+                        false,
+                        &tables,
+                    )
+                    .unwrap();
+                let refused =
+                    Prototype::new(Rc::new(RunMeter::new(RunLimits {
+                        nodes: 30_000,
+                        ..RunLimits::default()
+                    })))
+                    .unwrap();
+                assert!(matches!(
+                    refused.projected(&source.0[0]),
+                    Err(RunError::LimitExceeded {
+                        bound: RunBound::Nodes,
+                        ..
+                    })
+                ));
+                assert_eq!(refused.meter.charges().nodes, 30_000);
+                drop(refused);
+                let projected = proof.projected(&source.0[0]).unwrap();
+                assert!(types_equal(&root.0[0], &projected.0[0], &proof.meter)
+                    .unwrap());
+                drop(projected);
+                drop(source);
+                drop(root);
+                drop(proof);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
-
 }
 
 #[cfg(test)]
 mod numeric_projection_tests {
     use super::*;
     use crate::admission::RunLimits;
-    use alloc::{boxed::Box,vec,vec::Vec};
-    fn sum()->Type {Type::Sum(vec![Type::Number(3.into()),Type::Number(2.into())])}
-    fn run(limits:RunLimits)->(Result<Forest,crate::value::Reason>,crate::admission::Charges,Option<RunBound>) {
-        let meter=Rc::new(RunMeter::new(limits));let work=super::super::resource::Work::bounded(Rc::clone(&meter));
-        let mut tables=ir::Tables::default();tables.meanings.push(ir::Meaning {resource:false,parameter_kinds:vec![true,false],label:"Phantom".into(),namespace:0,parameters:vec![0,1],constructors:Vec::new()});
-        let mut roots=Forest(vec![sum(),Type::Sum(vec![Type::Tuple(vec![Type::Unit]),Type::Tuple(vec![])]),Type::Array {element:Box::new(Type::Unit),length:Box::new(Type::Sum(vec![Type::Session(usize::MAX),Type::Parameter(usize::MAX),Type::Number(2.into()),Type::Number(3.into())]))},Type::Meaning {index:0,arguments:vec![Type::Array {element:Box::new(Type::Unit),length:Box::new(sum())},sum()]}]);
-        let result=normalize_projected(&mut roots,&tables,&work).map(|()|roots);
-        (result,meter.charges(),meter.exhausted())
+    use alloc::{boxed::Box, vec, vec::Vec};
+    fn sum() -> Type {
+        Type::Sum(vec![Type::Number(3.into()), Type::Number(2.into())])
+    }
+    fn run(
+        limits: RunLimits,
+    ) -> (
+        Result<Forest, crate::value::Reason>,
+        crate::admission::Charges,
+        Option<RunBound>,
+    ) {
+        let meter = Rc::new(RunMeter::new(limits));
+        let work = super::super::resource::Work::bounded(Rc::clone(&meter));
+        let mut tables = ir::Tables::default();
+        tables.meanings.push(ir::Meaning {
+            resource: false,
+            parameter_kinds: vec![true, false],
+            label: "Phantom".into(),
+            namespace: 0,
+            parameters: vec![0, 1],
+            constructors: Vec::new(),
+        });
+        let mut roots = Forest(vec![
+            sum(),
+            Type::Sum(vec![Type::Tuple(vec![Type::Unit]), Type::Tuple(vec![])]),
+            Type::Array {
+                element: Box::new(Type::Unit),
+                length: Box::new(Type::Sum(vec![
+                    Type::Session(usize::MAX),
+                    Type::Parameter(usize::MAX),
+                    Type::Number(2.into()),
+                    Type::Number(3.into()),
+                ])),
+            },
+            Type::Meaning {
+                index: 0,
+                arguments: vec![
+                    Type::Array {
+                        element: Box::new(Type::Unit),
+                        length: Box::new(sum()),
+                    },
+                    sum(),
+                ],
+            },
+        ]);
+        let result =
+            normalize_projected(&mut roots, &tables, &work).map(|()| roots);
+        (result, meter.charges(), meter.exhausted())
     }
     #[test]
-    fn numeric_roles_preserve_original_ids_and_unclassified_roots_with_exact_quotas() {
-        let (result,used,_)=run(RunLimits::default());let roots=result.unwrap();
-        assert!(matches!(&roots.0[0],Type::Sum(parts) if matches!(parts.as_slice(),[Type::Number(a),Type::Number(b)] if a.to_u64()==Some(3)&&b.to_u64()==Some(2))),"standalone witness has no established numeric role");
-        assert!(matches!(&roots.0[1],Type::Sum(parts) if matches!(parts.as_slice(),[Type::Tuple(a),Type::Tuple(b)] if a.len()==1&&b.is_empty())),"contextual alternative order remains intact");
+    fn numeric_roles_preserve_original_ids_and_unclassified_roots_with_exact_quotas(
+    ) {
+        let (result, used, _) = run(RunLimits::default());
+        let roots = result.unwrap();
+        assert!(
+            matches!(&roots.0[0],Type::Sum(parts) if matches!(parts.as_slice(),[Type::Number(a),Type::Number(b)] if a.to_u64()==Some(3)&&b.to_u64()==Some(2))),
+            "standalone witness has no established numeric role"
+        );
+        assert!(
+            matches!(&roots.0[1],Type::Sum(parts) if matches!(parts.as_slice(),[Type::Tuple(a),Type::Tuple(b)] if a.len()==1&&b.is_empty())),
+            "contextual alternative order remains intact"
+        );
         assert!(matches!(&roots.0[2],Type::Array {length,..} if matches!(&**length,Type::Sum(parts) if matches!(parts.as_slice(),[Type::Parameter(p),Type::Session(s),Type::Number(n)] if *p==usize::MAX&&*s==usize::MAX&&n.to_u64()==Some(5)))),"mechanical open syntax preserves usize identities above u32 without certifying references");
-        assert!(matches!(&roots.0[3],Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[Type::Array {length,..},Type::Number(n)] if matches!(&**length,Type::Number(m) if m.to_u64()==Some(5))&&n.to_u64()==Some(5))),"original nominal numeric roles include phantom parameters");
-        let exact=RunLimits {nodes:used.nodes,edges:used.edges,work:used.work,..RunLimits::default()};run(exact).0.unwrap();
-        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {for zero in [false,true] {let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes=if zero {0}else{used.nodes-1},RunBound::Edges=>limits.edges=if zero {0}else{used.edges-1},RunBound::Work=>limits.work=if zero {0}else{used.work-1},_=>unreachable!()}let (result,_,failed)=run(limits);assert!(result.is_err());assert_eq!(failed,Some(bound));}}
+        assert!(
+            matches!(&roots.0[3],Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[Type::Array {length,..},Type::Number(n)] if matches!(&**length,Type::Number(m) if m.to_u64()==Some(5))&&n.to_u64()==Some(5))),
+            "original nominal numeric roles include phantom parameters"
+        );
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            work: used.work,
+            ..RunLimits::default()
+        };
+        run(exact).0.unwrap();
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+            for zero in [false, true] {
+                let mut limits = exact;
+                match bound {
+                    RunBound::Nodes => {
+                        limits.nodes = if zero { 0 } else { used.nodes - 1 }
+                    }
+                    RunBound::Edges => {
+                        limits.edges = if zero { 0 } else { used.edges - 1 }
+                    }
+                    RunBound::Work => {
+                        limits.work = if zero { 0 } else { used.work - 1 }
+                    }
+                    _ => unreachable!(),
+                }
+                let (result, _, failed) = run(limits);
+                assert!(result.is_err());
+                assert_eq!(failed, Some(bound));
+            }
+        }
     }
     #[test]
     fn large_numeric_normalization_and_deep_refusal_drop_use_original_kernel() {
@@ -5304,195 +10128,754 @@ mod numeric_projection_tests {
 #[cfg(test)]
 mod packed_inspection_tests {
     use super::*;
-    use crate::{admission::{Locator,RunError,RunLimits},value::{Closure,Packed,Value}};
-    use alloc::{boxed::Box,vec,vec::Vec};
-    fn callable(length:Type)->Type {Type::Function {parameter:Box::new(Type::Unit),result:Box::new(Type::Array {element:Box::new(Type::Unit),length:Box::new(length)})}}
+    use crate::{
+        admission::{Locator, RunError, RunLimits},
+        value::{Closure, Packed, Value},
+    };
+    use alloc::{boxed::Box, vec, vec::Vec};
+    fn callable(length: Type) -> Type {
+        Type::Function {
+            parameter: Box::new(Type::Unit),
+            result: Box::new(Type::Array {
+                element: Box::new(Type::Unit),
+                length: Box::new(length),
+            }),
+        }
+    }
     #[test]
     fn deferred_domain_inspection_never_omits_strict_membership_or_payload() {
-        let source=callable(Type::Number(5.into()));let symbolic=Type::Packed(vec![callable(Type::Sum(vec![Type::Parameter(0),Type::Parameter(1)])),Type::Unit]);
+        let source = callable(Type::Number(5.into()));
+        let symbolic = Type::Packed(vec![
+            callable(Type::Sum(vec![Type::Parameter(0), Type::Parameter(1)])),
+            Type::Unit,
+        ]);
         // Mechanical walker probe only: body reference certification is separate.
-        let payload=Value::Function(Rc::new(Closure {body:0,captures:Vec::new(),meanings:Vec::new(),filled:Vec::new(),guards:Vec::new()}));let packed=Value::Packed(Rc::new(Packed::from_data(source.clone(),symbolic.clone(),&payload).unwrap()));
-        let tables=ir::Tables::default();let prelude=crate::value::Prelude::new(&tables);let meter=Rc::new(RunMeter::new(RunLimits::default()));
-        assert!(!visit_typed(&packed,&symbolic,&tables,&prelude,Rc::clone(&meter),|_,_|Ok(())).unwrap());
-        for (defer,exact,expected) in [(false,false,(false,false)),(true,false,(true,true)),(true,true,(true,false))] {
-            let ty=if exact {Type::Packed(vec![source.clone(),Type::Unit])}else{symbolic.clone()};let mut seen=0;
+        let payload = Value::Function(Rc::new(Closure {
+            body: 0,
+            captures: Vec::new(),
+            meanings: Vec::new(),
+            filled: Vec::new(),
+            guards: Vec::new(),
+        }));
+        let packed = Value::Packed(Rc::new(
+            Packed::from_data(source.clone(), symbolic.clone(), &payload)
+                .unwrap(),
+        ));
+        let tables = ir::Tables::default();
+        let prelude = crate::value::Prelude::new(&tables);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        assert!(!visit_typed(
+            &packed,
+            &symbolic,
+            &tables,
+            &prelude,
+            Rc::clone(&meter),
+            |_, _| Ok(())
+        )
+        .unwrap());
+        for (defer, exact, expected) in [
+            (false, false, (false, false)),
+            (true, false, (true, true)),
+            (true, true, (true, false)),
+        ] {
+            let ty = if exact {
+                Type::Packed(vec![source.clone(), Type::Unit])
+            } else {
+                symbolic.clone()
+            };
+            let mut seen = 0;
             let actual=inspect_typed(&packed,&ty,&tables,&prelude,Rc::clone(&meter),|value,ty|{if matches!(value,Value::Function(_)) {seen+=1;assert!(matches!(&ty.0[0],Type::Function {result,..} if matches!(&**result,Type::Array {length,..} if matches!(&**length,Type::Number(n) if n.to_u64()==Some(5)))));}Ok(())},|_,_,packed|Ok(Some((copy_type(packed.source_type(),Rc::clone(&meter)).map_err(RunError::from)?,defer)))).unwrap();
-            assert_eq!(actual,expected);assert_eq!(seen,usize::from(expected.0));
+            assert_eq!(actual, expected);
+            assert_eq!(seen, usize::from(expected.0));
         }
-        let wrong=Value::Packed(Rc::new(Packed::from_data(source,symbolic.clone(),&Value::Int(7)).unwrap()));
-        assert_eq!(inspect_typed(&wrong,&symbolic,&tables,&prelude,Rc::clone(&meter),|_,_|Ok(()),|_,_,packed|Ok(Some((copy_type(packed.source_type(),Rc::clone(&meter)).map_err(RunError::from)?,true)))).unwrap(),(false,true),"a descriptive source never certifies a wrong payload");
-        let invalid=RunError::InvalidInputReference {at:Locator::default()};assert!(matches!(inspect_typed(&packed,&symbolic,&tables,&prelude,Rc::clone(&meter),|_,_|Ok(()),|_,_,_|Err(invalid.clone())),Err(RunError::InvalidInputReference {..})));assert_eq!(meter.exhausted(),None,"nonquota policy failure is not fabricated budget exhaustion");
+        let wrong = Value::Packed(Rc::new(
+            Packed::from_data(source, symbolic.clone(), &Value::Int(7))
+                .unwrap(),
+        ));
+        assert_eq!(
+            inspect_typed(
+                &wrong,
+                &symbolic,
+                &tables,
+                &prelude,
+                Rc::clone(&meter),
+                |_, _| Ok(()),
+                |_, _, packed| Ok(Some((
+                    copy_type(packed.source_type(), Rc::clone(&meter))
+                        .map_err(RunError::from)?,
+                    true
+                )))
+            )
+            .unwrap(),
+            (false, true),
+            "a descriptive source never certifies a wrong payload"
+        );
+        let invalid = RunError::InvalidInputReference {
+            at: Locator::default(),
+        };
+        assert!(matches!(
+            inspect_typed(
+                &packed,
+                &symbolic,
+                &tables,
+                &prelude,
+                Rc::clone(&meter),
+                |_, _| Ok(()),
+                |_, _, _| Err(invalid.clone())
+            ),
+            Err(RunError::InvalidInputReference { .. })
+        ));
+        assert_eq!(
+            meter.exhausted(),
+            None,
+            "nonquota policy failure is not fabricated budget exhaustion"
+        );
     }
 }
 
 #[cfg(test)]
 mod proof_replay_tests {
     use super::*;
-    use crate::{admission::{Locator,RunError,RunLimits},types::{SourceTypes,Type as S},value::{Closure,Value}};
-    use alloc::{vec,vec::Vec};
+    use crate::{
+        admission::{Locator, RunError, RunLimits},
+        types::{SourceTypes, Type as S},
+        value::{Closure, Value},
+    };
+    use alloc::{vec, vec::Vec};
     #[test]
     fn numeric_source_alignment_preserves_repeated_symbolic_lengths() {
         // Mechanical equation isolates source alignment; the graph test supplies
         // the genuine source creation and retained layout.
-        let tables=ir::Tables::default();let prelude=crate::value::Prelude::new(&tables);let value=Value::Unit;
-        let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let array=||Type::Array {element:alloc::boxed::Box::new(Type::Unit),length:alloc::boxed::Box::new(Type::Sum(vec![Type::Parameter(7),Type::Parameter(7)]))};
-        let original=Type::Function {parameter:alloc::boxed::Box::new(array()),result:alloc::boxed::Box::new(array())};
-        assert!(proof.search(|proof,prefix,position,_| {
-            let left=proof.source_schema(&original,1,&tables)?;let right=proof.source_schema(&original,2,&tables)?;
-            assert!(proof.equation(&left.0[0],&right.0[0])?);
-            let schemas=vec![(&value,1,left),(&value,2,right)];
-            match proof.freeze_sources(&schemas,prefix)? {ProofStep::Compatible=>proof.consistent_values_step(Vec::new(),&tables,&prelude,&schemas,position),step=>Ok(step)}
-        }).unwrap(),"alpha-equivalent numeric sources admit one shared requirement");
+        let tables = ir::Tables::default();
+        let prelude = crate::value::Prelude::new(&tables);
+        let value = Value::Unit;
+        let mut proof =
+            Prototype::new(Rc::new(RunMeter::new(RunLimits::default())))
+                .unwrap();
+        let array = || Type::Array {
+            element: alloc::boxed::Box::new(Type::Unit),
+            length: alloc::boxed::Box::new(Type::Sum(vec![
+                Type::Parameter(7),
+                Type::Parameter(7),
+            ])),
+        };
+        let original = Type::Function {
+            parameter: alloc::boxed::Box::new(array()),
+            result: alloc::boxed::Box::new(array()),
+        };
+        assert!(
+            proof
+                .search(|proof, prefix, position, _| {
+                    let left = proof.source_schema(&original, 1, &tables)?;
+                    let right = proof.source_schema(&original, 2, &tables)?;
+                    assert!(proof.equation(&left.0[0], &right.0[0])?);
+                    let schemas = vec![(&value, 1, left), (&value, 2, right)];
+                    match proof.freeze_sources(&schemas, prefix)? {
+                        ProofStep::Compatible => proof.consistent_values_step(
+                            Vec::new(),
+                            &tables,
+                            &prelude,
+                            &schemas,
+                            position,
+                        ),
+                        step => Ok(step),
+                    }
+                })
+                .unwrap(),
+            "alpha-equivalent numeric sources admit one shared requirement"
+        );
     }
     #[test]
     fn numeric_source_alignment_handles_sums_roles_and_quota_replay() {
         use alloc::boxed::Box;
-        fn run(case:usize,reverse:bool,limits:RunLimits)->(Result<bool,RunError>,crate::admission::Charges,Option<RunBound>) {
-            let tables=ir::Tables::default();let prelude=crate::value::Prelude::new(&tables);let value=Value::Unit;let meter=Rc::new(RunMeter::new(limits));
-            let result=(|| {
-                let mut proof=Prototype::new(Rc::clone(&meter))?;
-                let result=proof.search(|proof,prefix,position,_| {
-                    let array=|length|Type::Array {element:Box::new(Type::Unit),length:Box::new(length)};
-                    let sum=|id,other,constant:u64|Type::Sum(vec![Type::Parameter(id),Type::Parameter(other),Type::Parameter(id),Type::Number(constant.into())]);
-                    let (left_type,right_type)=if case<3 {(array(sum(7,8,3u64)),array(if reverse {Type::Sum(vec![Type::Parameter(8),Type::Parameter(7),Type::Number((if case==2 {4u64}else{3}).into()),Type::Parameter(7)])}else{sum(7,8,if case==2 {4}else{3})}))}else{(array(Type::Parameter(7)),array(Type::Parameter(8)))};
-                    let left=proof.source_schema(&left_type,1,&tables)?;let right=proof.source_schema(&right_type,if case==1||case==5 {1}else{2},&tables)?;
-                    let n=proof.variable(1,false,7,true)?;let m=proof.variable(if case==1||case==5 {1}else{2},false,if case<3 {7}else{8},true)?;
-                    if case<3 {assert!(proof.equation(&left.0[0],&right.0[0])?);}
-                    else if case==3||case==4 {
-                        let extra=proof.variable(9,false,99,true)?;assert!(proof.equation(&S::Var(n),&S::Sum(vec![S::Var(m),S::Var(extra)]))?);
-                        if case==4 {assert!(proof.equation(&S::Var(extra),&S::Number(1.into()))?);}
-                    }else if case==6 {assert!(proof.equation(&S::Var(n),&S::Rigid("session0".into()))?);}
-                    else {assert!(proof.equation(&S::Var(n),&S::Var(m))?);}
-                    let mut schemas=if reverse {vec![(&value,2,right),(&value,1,left)]}else{vec![(&value,1,left),(&value,2,right)]};
-                    if case==7 {let other=proof.source_schema(&Type::Parameter(77),3,&tables)?;assert!(proof.equation(&S::Var(n),&other.0[0])?);schemas.push((&value,3,other));}
-                    match proof.freeze_sources(&schemas,prefix)? {ProofStep::Compatible=>proof.consistent_values_step(Vec::new(),&tables,&prelude,&schemas,position),step=>Ok(step)}
+        fn run(
+            case: usize,
+            reverse: bool,
+            limits: RunLimits,
+        ) -> (
+            Result<bool, RunError>,
+            crate::admission::Charges,
+            Option<RunBound>,
+        ) {
+            let tables = ir::Tables::default();
+            let prelude = crate::value::Prelude::new(&tables);
+            let value = Value::Unit;
+            let meter = Rc::new(RunMeter::new(limits));
+            let result = (|| {
+                let mut proof = Prototype::new(Rc::clone(&meter))?;
+                let result = proof.search(|proof, prefix, position, _| {
+                    let array = |length| Type::Array {
+                        element: Box::new(Type::Unit),
+                        length: Box::new(length),
+                    };
+                    let sum = |id, other, constant: u64| {
+                        Type::Sum(vec![
+                            Type::Parameter(id),
+                            Type::Parameter(other),
+                            Type::Parameter(id),
+                            Type::Number(constant.into()),
+                        ])
+                    };
+                    let (left_type, right_type) = if case < 3 {
+                        (
+                            array(sum(7, 8, 3u64)),
+                            array(if reverse {
+                                Type::Sum(vec![
+                                    Type::Parameter(8),
+                                    Type::Parameter(7),
+                                    Type::Number(
+                                        (if case == 2 { 4u64 } else { 3 })
+                                            .into(),
+                                    ),
+                                    Type::Parameter(7),
+                                ])
+                            } else {
+                                sum(7, 8, if case == 2 { 4 } else { 3 })
+                            }),
+                        )
+                    } else {
+                        (array(Type::Parameter(7)), array(Type::Parameter(8)))
+                    };
+                    let left = proof.source_schema(&left_type, 1, &tables)?;
+                    let right = proof.source_schema(
+                        &right_type,
+                        if case == 1 || case == 5 { 1 } else { 2 },
+                        &tables,
+                    )?;
+                    let n = proof.variable(1, false, 7, true)?;
+                    let m = proof.variable(
+                        if case == 1 || case == 5 { 1 } else { 2 },
+                        false,
+                        if case < 3 { 7 } else { 8 },
+                        true,
+                    )?;
+                    if case < 3 {
+                        assert!(proof.equation(&left.0[0], &right.0[0])?);
+                    } else if case == 3 || case == 4 {
+                        let extra = proof.variable(9, false, 99, true)?;
+                        assert!(proof.equation(
+                            &S::Var(n),
+                            &S::Sum(vec![S::Var(m), S::Var(extra)])
+                        )?);
+                        if case == 4 {
+                            assert!(proof.equation(
+                                &S::Var(extra),
+                                &S::Number(1.into())
+                            )?);
+                        }
+                    } else if case == 6 {
+                        assert!(proof.equation(
+                            &S::Var(n),
+                            &S::Rigid("session0".into())
+                        )?);
+                    } else {
+                        assert!(proof.equation(&S::Var(n), &S::Var(m))?);
+                    }
+                    let mut schemas = if reverse {
+                        vec![(&value, 2, right), (&value, 1, left)]
+                    } else {
+                        vec![(&value, 1, left), (&value, 2, right)]
+                    };
+                    if case == 7 {
+                        let other = proof.source_schema(
+                            &Type::Parameter(77),
+                            3,
+                            &tables,
+                        )?;
+                        assert!(proof.equation(&S::Var(n), &other.0[0])?);
+                        schemas.push((&value, 3, other));
+                    }
+                    match proof.freeze_sources(&schemas, prefix)? {
+                        ProofStep::Compatible => proof.consistent_values_step(
+                            Vec::new(),
+                            &tables,
+                            &prelude,
+                            &schemas,
+                            position,
+                        ),
+                        step => Ok(step),
+                    }
                 });
-                assert!(proof.variables.is_empty());assert_eq!(proof.subst,crate::types::Subst::default());result
-            })();(result,meter.charges(),meter.exhausted())
+                assert!(proof.variables.is_empty());
+                assert_eq!(proof.subst, crate::types::Subst::default());
+                result
+            })();
+            (result, meter.charges(), meter.exhausted())
         }
-        for case in 0..8 {for reverse in [false,true] {
-            let (result,used,exhausted)=run(case,reverse,RunLimits::default());assert_eq!(result,Ok(matches!(case,0|1|3)),"case {case}, reverse {reverse}");assert_eq!(exhausted,None);
-            if case!=3 {continue;}
-            for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {let amount=match bound {RunBound::Nodes=>used.nodes as u64,RunBound::Edges=>used.edges as u64,RunBound::Work=>used.work,_=>unreachable!()};for quota in [0,amount-1,amount] {
-                let mut limits=RunLimits::default();match bound {RunBound::Nodes=>limits.nodes=quota as usize,RunBound::Edges=>limits.edges=quota as usize,RunBound::Work=>limits.work=quota,_=>unreachable!()}
-                let (result,_,exhausted)=run(case,reverse,limits);if quota==amount {assert_eq!(result,Ok(true));assert_eq!(exhausted,None);}else{assert!(matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));assert_eq!(exhausted,Some(bound));}
-            }}
-        }}
+        for case in 0..8 {
+            for reverse in [false, true] {
+                let (result, used, exhausted) =
+                    run(case, reverse, RunLimits::default());
+                assert_eq!(
+                    result,
+                    Ok(matches!(case, 0 | 1 | 3)),
+                    "case {case}, reverse {reverse}"
+                );
+                assert_eq!(exhausted, None);
+                if case != 3 {
+                    continue;
+                }
+                for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work]
+                {
+                    let amount = match bound {
+                        RunBound::Nodes => used.nodes as u64,
+                        RunBound::Edges => used.edges as u64,
+                        RunBound::Work => used.work,
+                        _ => unreachable!(),
+                    };
+                    for quota in [0, amount - 1, amount] {
+                        let mut limits = RunLimits::default();
+                        match bound {
+                            RunBound::Nodes => limits.nodes = quota as usize,
+                            RunBound::Edges => limits.edges = quota as usize,
+                            RunBound::Work => limits.work = quota,
+                            _ => unreachable!(),
+                        }
+                        let (result, _, exhausted) = run(case, reverse, limits);
+                        if quota == amount {
+                            assert_eq!(result, Ok(true));
+                            assert_eq!(exhausted, None);
+                        } else {
+                            assert!(
+                                matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                            );
+                            assert_eq!(exhausted, Some(bound));
+                        }
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn numeric_source_partitions_do_not_starve_later_alignments() {
         use alloc::boxed::Box;
-        let tables=ir::Tables::default();let prelude=crate::value::Prelude::new(&tables);let value=Value::Unit;
-        let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let mut pending_first=false;let mut aligned=false;
-        assert!(proof.search(|proof,prefix,position,_| {
-            let array=|id|Type::Array {element:Box::new(Type::Unit),length:Box::new(Type::Parameter(id))};
-            let left=proof.source_schema(&array(7),1,&tables)?;let right=proof.source_schema(&array(8),2,&tables)?;
-            let n=proof.variable(1,false,7,true)?;let m=proof.variable(2,false,8,true)?;let q=proof.variable(3,false,9,true)?;
-            assert!(proof.equation(&S::Sum(vec![S::Var(q),S::Var(q)]),&S::Sum(vec![S::Var(n),S::Var(m)]))?);
-            let schemas=vec![(&value,1,left),(&value,2,right)];
-            let step=match proof.freeze_sources(&schemas,prefix)? {ProofStep::Compatible=>proof.consistent_values_step(Vec::new(),&tables,&prelude,&schemas,position)?,step=>step};
-            pending_first|=prefix==[0]&&step==ProofStep::NumericPending;aligned|=prefix==[1]&&step==ProofStep::Compatible;Ok(step)
-        }).unwrap());assert!(pending_first&&aligned);assert!(proof.variables.is_empty());assert_eq!(proof.subst,crate::types::Subst::default());
+        let tables = ir::Tables::default();
+        let prelude = crate::value::Prelude::new(&tables);
+        let value = Value::Unit;
+        let mut proof =
+            Prototype::new(Rc::new(RunMeter::new(RunLimits::default())))
+                .unwrap();
+        let mut pending_first = false;
+        let mut aligned = false;
+        assert!(proof
+            .search(|proof, prefix, position, _| {
+                let array = |id| Type::Array {
+                    element: Box::new(Type::Unit),
+                    length: Box::new(Type::Parameter(id)),
+                };
+                let left = proof.source_schema(&array(7), 1, &tables)?;
+                let right = proof.source_schema(&array(8), 2, &tables)?;
+                let n = proof.variable(1, false, 7, true)?;
+                let m = proof.variable(2, false, 8, true)?;
+                let q = proof.variable(3, false, 9, true)?;
+                assert!(proof.equation(
+                    &S::Sum(vec![S::Var(q), S::Var(q)]),
+                    &S::Sum(vec![S::Var(n), S::Var(m)])
+                )?);
+                let schemas = vec![(&value, 1, left), (&value, 2, right)];
+                let step = match proof.freeze_sources(&schemas, prefix)? {
+                    ProofStep::Compatible => proof.consistent_values_step(
+                        Vec::new(),
+                        &tables,
+                        &prelude,
+                        &schemas,
+                        position,
+                    )?,
+                    step => step,
+                };
+                pending_first |=
+                    prefix == [0] && step == ProofStep::NumericPending;
+                aligned |= prefix == [1] && step == ProofStep::Compatible;
+                Ok(step)
+            })
+            .unwrap());
+        assert!(pending_first && aligned);
+        assert!(proof.variables.is_empty());
+        assert_eq!(proof.subst, crate::types::Subst::default());
     }
     #[test]
     fn source_alignment_preserves_scopes_injectivity_and_abstract_structure() {
-        let tables=ir::Tables::default();let value=Value::Unit;
+        let tables = ir::Tables::default();
+        let value = Value::Unit;
         for case in 0..5 {
-            let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();proof.meter.edges(3).unwrap();proof.images.push((1,7,10));proof.images.push((2,7,10));proof.images.push((1,8,10));
-            let first=proof.source_schema(&Type::Parameter(7),1,&tables).unwrap();let shared=proof.source_schema(&Type::Parameter(7),2,&tables).unwrap();let other=proof.source_schema(&Type::Parameter(7),3,&tables).unwrap();assert_eq!(first.0,shared.0);assert_ne!(first.0,other.0);
-            if case==1 {assert!(proof.equation(&first.0[0],&other.0[0]).unwrap());}
-            if case==2 {assert!(proof.equation(&first.0[0],&S::Unit).unwrap());}
-            if case==3 {assert!(proof.equation(&first.0[0],&S::Tuple(vec![S::Unit])).unwrap());}
-            let second=proof.source_schema(&Type::Parameter(8),1,&tables).unwrap();if case==4 {assert!(proof.equation(&first.0[0],&second.0[0]).unwrap());}
-            let schemas=vec![(&value,1,first),(&value,2,shared),(&value,3,other),(&value,1,second)];assert_eq!(proof.freeze_sources(&schemas,&[]).unwrap()==ProofStep::Compatible,case<2);
-            assert!(matches!(proof.convert(&Type::Parameter(7),PrototypeNamespace::Image(2),true,&tables),Err(RunError::InvalidInputReference {..})));assert_eq!(proof.meter.exhausted(),None);
+            let mut proof =
+                Prototype::new(Rc::new(RunMeter::new(RunLimits::default())))
+                    .unwrap();
+            proof.meter.edges(3).unwrap();
+            proof.images.push((1, 7, 10));
+            proof.images.push((2, 7, 10));
+            proof.images.push((1, 8, 10));
+            let first = proof
+                .source_schema(&Type::Parameter(7), 1, &tables)
+                .unwrap();
+            let shared = proof
+                .source_schema(&Type::Parameter(7), 2, &tables)
+                .unwrap();
+            let other = proof
+                .source_schema(&Type::Parameter(7), 3, &tables)
+                .unwrap();
+            assert_eq!(first.0, shared.0);
+            assert_ne!(first.0, other.0);
+            if case == 1 {
+                assert!(proof.equation(&first.0[0], &other.0[0]).unwrap());
+            }
+            if case == 2 {
+                assert!(proof.equation(&first.0[0], &S::Unit).unwrap());
+            }
+            if case == 3 {
+                assert!(proof
+                    .equation(&first.0[0], &S::Tuple(vec![S::Unit]))
+                    .unwrap());
+            }
+            let second = proof
+                .source_schema(&Type::Parameter(8), 1, &tables)
+                .unwrap();
+            if case == 4 {
+                assert!(proof.equation(&first.0[0], &second.0[0]).unwrap());
+            }
+            let schemas = vec![
+                (&value, 1, first),
+                (&value, 2, shared),
+                (&value, 3, other),
+                (&value, 1, second),
+            ];
+            assert_eq!(
+                proof.freeze_sources(&schemas, &[]).unwrap()
+                    == ProofStep::Compatible,
+                case < 2
+            );
+            assert!(matches!(
+                proof.convert(
+                    &Type::Parameter(7),
+                    PrototypeNamespace::Image(2),
+                    true,
+                    &tables
+                ),
+                Err(RunError::InvalidInputReference { .. })
+            ));
+            assert_eq!(proof.meter.exhausted(), None);
         }
     }
     #[test]
     fn a_late_source_specialization_rejects_only_its_choice() {
-        let mut proof=Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();let tables=ir::Tables::default();let value=Value::Unit;let mut saw_conflict=false;let mut saw_success=false;
-        assert!(proof.search(|proof,prefix,_,_| {
-            if prefix.is_empty() {return Ok(ProofStep::Choice(2));}
-            let source=proof.source_schema(&Type::Parameter(7),0,&tables)?;
-            if prefix==[0] {assert!(proof.equation(&source.0[0],&S::Unit)?);}
-            if proof.freeze_sources(&[(&value,0,source)],&[])?==ProofStep::Compatible {saw_success=true;Ok(ProofStep::Compatible)}else{saw_conflict=true;Ok(ProofStep::Contradiction)}
-        }).unwrap());assert!(saw_conflict&&saw_success);assert!(proof.variables.is_empty());assert_eq!(proof.meter.exhausted(),None);
+        let mut proof =
+            Prototype::new(Rc::new(RunMeter::new(RunLimits::default())))
+                .unwrap();
+        let tables = ir::Tables::default();
+        let value = Value::Unit;
+        let mut saw_conflict = false;
+        let mut saw_success = false;
+        assert!(proof
+            .search(|proof, prefix, _, _| {
+                if prefix.is_empty() {
+                    return Ok(ProofStep::Choice(2));
+                }
+                let source =
+                    proof.source_schema(&Type::Parameter(7), 0, &tables)?;
+                if prefix == [0] {
+                    assert!(proof.equation(&source.0[0], &S::Unit)?);
+                }
+                if proof.freeze_sources(&[(&value, 0, source)], &[])?
+                    == ProofStep::Compatible
+                {
+                    saw_success = true;
+                    Ok(ProofStep::Compatible)
+                } else {
+                    saw_conflict = true;
+                    Ok(ProofStep::Contradiction)
+                }
+            })
+            .unwrap());
+        assert!(saw_conflict && saw_success);
+        assert!(proof.variables.is_empty());
+        assert_eq!(proof.meter.exhausted(), None);
     }
     #[test]
     fn prefix_rounds_do_not_starve_later_choices_and_restore_at_every_quota() {
-        fn run(limits:RunLimits)->(Result<bool,RunError>,crate::admission::Charges,Option<RunBound>) {
-            let meter=Rc::new(RunMeter::new(limits));
-            let result=(|| {
-                let mut proof=Prototype::new(Rc::clone(&meter))?;
-                let base=proof.variable(0,false,99,false)?;assert!(proof.equation(&S::Var(base),&S::Unit)?);
-                let original=proof.subst.clone();let lengths=(proof.variables.len(),proof.next_scope);
-                let mut saw_later=false;let mut first_pending=0;
-                let result=proof.search(|proof,prefix,position,allowance| {
-                    let var=proof.variable(1,false,100,false)?;assert!(proof.equation(&S::Var(var),&S::Unit)?);proof.next_scope=2;
-                    match prefix {
-                        []=>Ok(ProofStep::Choice(2)),
-                        [0]=>{first_pending+=1;Ok(ProofStep::NumericPending)},
-                        [1] if allowance<4=>Ok(ProofStep::Discovering),
-                        [1]=>Ok(ProofStep::Choice(2)),
-                        [1,0]=>Ok(ProofStep::Contradiction),
-                        [1,1]=>{saw_later=true;Ok(if position<2 {ProofStep::NumericPending}else{ProofStep::Compatible})},
-                        _=>unreachable!("prefix-relative choices"),
-                    }
-                });
-                assert_eq!(proof.subst,original);assert_eq!((proof.variables.len(),proof.next_scope),lengths);
-                if result.is_ok() {assert!(saw_later&&first_pending>=3);}
+        fn run(
+            limits: RunLimits,
+        ) -> (
+            Result<bool, RunError>,
+            crate::admission::Charges,
+            Option<RunBound>,
+        ) {
+            let meter = Rc::new(RunMeter::new(limits));
+            let result = (|| {
+                let mut proof = Prototype::new(Rc::clone(&meter))?;
+                let base = proof.variable(0, false, 99, false)?;
+                assert!(proof.equation(&S::Var(base), &S::Unit)?);
+                let original = proof.subst.clone();
+                let lengths = (proof.variables.len(), proof.next_scope);
+                let mut saw_later = false;
+                let mut first_pending = 0;
+                let result =
+                    proof.search(|proof, prefix, position, allowance| {
+                        let var = proof.variable(1, false, 100, false)?;
+                        assert!(proof.equation(&S::Var(var), &S::Unit)?);
+                        proof.next_scope = 2;
+                        match prefix {
+                            [] => Ok(ProofStep::Choice(2)),
+                            [0] => {
+                                first_pending += 1;
+                                Ok(ProofStep::NumericPending)
+                            }
+                            [1] if allowance < 4 => Ok(ProofStep::Discovering),
+                            [1] => Ok(ProofStep::Choice(2)),
+                            [1, 0] => Ok(ProofStep::Contradiction),
+                            [1, 1] => {
+                                saw_later = true;
+                                Ok(if position < 2 {
+                                    ProofStep::NumericPending
+                                } else {
+                                    ProofStep::Compatible
+                                })
+                            }
+                            _ => unreachable!("prefix-relative choices"),
+                        }
+                    });
+                assert_eq!(proof.subst, original);
+                assert_eq!((proof.variables.len(), proof.next_scope), lengths);
+                if result.is_ok() {
+                    assert!(saw_later && first_pending >= 3);
+                }
                 result
             })();
-            (result,meter.charges(),meter.exhausted())
+            (result, meter.charges(), meter.exhausted())
         }
-        let (result,used,exhausted)=run(RunLimits::default());assert_eq!(result,Ok(true));assert_eq!(exhausted,None);
-        for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
-            let amount=match bound {RunBound::Nodes=>used.nodes as u64,RunBound::Edges=>used.edges as u64,RunBound::Work=>used.work,_=>unreachable!()};
-            for quota in [0,amount-1,amount] {
-                let mut limits=RunLimits::default();match bound {RunBound::Nodes=>limits.nodes=quota as usize,RunBound::Edges=>limits.edges=quota as usize,RunBound::Work=>limits.work=quota,_=>unreachable!()}
-                let (result,_,exhausted)=run(limits);
-                if quota==amount {assert_eq!(result,Ok(true));assert_eq!(exhausted,None);}else{assert!(matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));assert_eq!(exhausted,Some(bound));}
+        let (result, used, exhausted) = run(RunLimits::default());
+        assert_eq!(result, Ok(true));
+        assert_eq!(exhausted, None);
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+            let amount = match bound {
+                RunBound::Nodes => used.nodes as u64,
+                RunBound::Edges => used.edges as u64,
+                RunBound::Work => used.work,
+                _ => unreachable!(),
+            };
+            for quota in [0, amount - 1, amount] {
+                let mut limits = RunLimits::default();
+                match bound {
+                    RunBound::Nodes => limits.nodes = quota as usize,
+                    RunBound::Edges => limits.edges = quota as usize,
+                    RunBound::Work => limits.work = quota,
+                    _ => unreachable!(),
+                }
+                let (result, _, exhausted) = run(limits);
+                if quota == amount {
+                    assert_eq!(result, Ok(true));
+                    assert_eq!(exhausted, None);
+                } else {
+                    assert!(
+                        matches!(result,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                    );
+                    assert_eq!(exhausted, Some(bound));
+                }
             }
         }
     }
     #[test]
     fn every_replay_outcome_restores_the_same_baseline_and_drops_deep_trials() {
         extern crate std;
-        std::thread::Builder::new().stack_size(64*1024).spawn(|| {
-            let value=Value::Unit;let closure=Closure {body:0,captures:Vec::new(),meanings:Vec::new(),filled:Vec::new(),guards:Vec::new()};let mut deep=SourceTypes(vec![S::Unit]);for _ in 0..20_000 {let parts=core::mem::take(&mut deep.0);deep.0.push(S::Tuple(parts));}
-            for outcome in 0..7 {
-                let meter=Rc::new(RunMeter::new(RunLimits::default()));let mut proof=Prototype::new(Rc::clone(&meter)).unwrap();let mut tables=ir::Tables::default();tables.session_meanings.push(None);
-                let base=proof.variable(0,false,99,false).unwrap();assert!(proof.equation(&S::Var(base),&S::Unit).unwrap());proof.retain(&value,&Type::Unit,&tables).unwrap();
-                let original=proof.subst.clone();let lengths=(proof.variables.len(),proof.sessions.len(),proof.retained.len(),proof.images.len(),proof.obligations.len(),proof.next_scope);
-                let result=proof.replay(|proof| {
-                    let var=proof.variable(7,false,100,false)?;proof.convert(&Type::Session(0),PrototypeNamespace::Image(7),true,&tables)?;proof.meter.edges(2)?;proof.retained.push((&closure,7));proof.images.push((7,100,7));proof.retain(&value,&Type::Unit,&tables)?;proof.next_scope=8;
-                    assert!(proof.equation(&S::Var(var),&deep.0[0])?);
-                    match outcome {0=>Ok(ProofStep::Choice(2)),1=>Ok(ProofStep::Discovering),2=>Ok(ProofStep::NumericPending),3=>Ok(ProofStep::Compatible),4=>Ok(ProofStep::Contradiction),5=>Err(RunError::InvalidInputReference {at:Locator::default()}),_=>{proof.meter.work(u64::MAX).map_err(RunError::from)?;unreachable!()}}
-                });
-                assert_eq!(proof.subst,original);assert_eq!((proof.variables.len(),proof.sessions.len(),proof.retained.len(),proof.images.len(),proof.obligations.len(),proof.next_scope),lengths);
-                if outcome==5 {assert!(matches!(result,Err(RunError::InvalidInputReference {..})));assert_eq!(meter.exhausted(),None);}else if outcome==6 {assert!(matches!(result,Err(RunError::LimitExceeded {bound:RunBound::Work,..})));}else{assert!(result.is_ok());}
-                assert!(matches!(proof.subst.apply(&S::Var(base)),S::Unit));drop(proof);
-            }
-            drop(deep);
-        }).unwrap().join().unwrap();
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(|| {
+                let value = Value::Unit;
+                let closure = Closure {
+                    body: 0,
+                    captures: Vec::new(),
+                    meanings: Vec::new(),
+                    filled: Vec::new(),
+                    guards: Vec::new(),
+                };
+                let mut deep = SourceTypes(vec![S::Unit]);
+                for _ in 0..20_000 {
+                    let parts = core::mem::take(&mut deep.0);
+                    deep.0.push(S::Tuple(parts));
+                }
+                for outcome in 0..7 {
+                    let meter = Rc::new(RunMeter::new(RunLimits::default()));
+                    let mut proof = Prototype::new(Rc::clone(&meter)).unwrap();
+                    let mut tables = ir::Tables::default();
+                    tables.session_meanings.push(None);
+                    let base = proof.variable(0, false, 99, false).unwrap();
+                    assert!(proof.equation(&S::Var(base), &S::Unit).unwrap());
+                    proof.retain(&value, &Type::Unit, &tables).unwrap();
+                    let original = proof.subst.clone();
+                    let lengths = (
+                        proof.variables.len(),
+                        proof.sessions.len(),
+                        proof.retained.len(),
+                        proof.images.len(),
+                        proof.obligations.len(),
+                        proof.next_scope,
+                    );
+                    let result = proof.replay(|proof| {
+                        let var = proof.variable(7, false, 100, false)?;
+                        proof.convert(
+                            &Type::Session(0),
+                            PrototypeNamespace::Image(7),
+                            true,
+                            &tables,
+                        )?;
+                        proof.meter.edges(2)?;
+                        proof.retained.push((&closure, 7));
+                        proof.images.push((7, 100, 7));
+                        proof.retain(&value, &Type::Unit, &tables)?;
+                        proof.next_scope = 8;
+                        assert!(proof.equation(&S::Var(var), &deep.0[0])?);
+                        match outcome {
+                            0 => Ok(ProofStep::Choice(2)),
+                            1 => Ok(ProofStep::Discovering),
+                            2 => Ok(ProofStep::NumericPending),
+                            3 => Ok(ProofStep::Compatible),
+                            4 => Ok(ProofStep::Contradiction),
+                            5 => Err(RunError::InvalidInputReference {
+                                at: Locator::default(),
+                            }),
+                            _ => {
+                                proof
+                                    .meter
+                                    .work(u64::MAX)
+                                    .map_err(RunError::from)?;
+                                unreachable!()
+                            }
+                        }
+                    });
+                    assert_eq!(proof.subst, original);
+                    assert_eq!(
+                        (
+                            proof.variables.len(),
+                            proof.sessions.len(),
+                            proof.retained.len(),
+                            proof.images.len(),
+                            proof.obligations.len(),
+                            proof.next_scope
+                        ),
+                        lengths
+                    );
+                    if outcome == 5 {
+                        assert!(matches!(
+                            result,
+                            Err(RunError::InvalidInputReference { .. })
+                        ));
+                        assert_eq!(meter.exhausted(), None);
+                    } else if outcome == 6 {
+                        assert!(matches!(
+                            result,
+                            Err(RunError::LimitExceeded {
+                                bound: RunBound::Work,
+                                ..
+                            })
+                        ));
+                    } else {
+                        assert!(result.is_ok());
+                    }
+                    assert!(matches!(
+                        proof.subst.apply(&S::Var(base)),
+                        S::Unit
+                    ));
+                    drop(proof);
+                }
+                drop(deep);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
 
 #[cfg(test)]
 mod receiver_opening_tests {
     use super::*;
-    use crate::{admission::{Limits,ProducerLimits},admission::producer::Executable,embed::Outcome,value::{Value,Prelude},vm::Machine};
+    use crate::{
+        admission::producer::Executable,
+        admission::{Limits, ProducerLimits},
+        embed::Outcome,
+        value::{Prelude, Value},
+        vm::Machine,
+    };
 
     #[test]
-    fn comparison_false_discards_staged_receiver_openings_without_changing_operands() {
+    fn comparison_false_discards_staged_receiver_openings_without_changing_operands(
+    ) {
         let source="type Key: Eq & Show\ntype C: Key { n: Integer }\ntype D: Key { m: Integer }\nk: Key = C 1\nd: Key = D 1\n(k, d, k == d)";
-        let executable=Executable::check_source(source,crate::decl::Declarations::new(),alloc::vec::Vec::new(),crate::check::Options::default(),Limits::default(),ProducerLimits::default()).unwrap();let mut machine=Machine::new(None);let Outcome::Done(Ok(Value::Tuple(values)))=machine.run(&executable.0.program) else {panic!("original packed comparison source")};let program=machine.program().unwrap();let tables=program.tables.borrow();assert_eq!(values[2],Prelude::new(&tables).bool(false));
-        let (Value::Packed(left),Value::Packed(right))=(&values[0],&values[1]) else {panic!("actual C/D packed values")};let mut receiver=copy_type(left.source_type(),Rc::new(RunMeter::new(crate::admission::RunLimits::default()))).unwrap();let mut row=super::super::calls::receiver_row(receiver.0.pop().unwrap());
-        let meter=Rc::new(RunMeter::new(crate::admission::RunLimits::default()));let work=super::super::resource::Work::bounded(Rc::clone(&meter));work.nodes(1).unwrap();let mut staged=alloc::vec::Vec::new();
-        let result=super::super::dispatch::unpack_borrowed((2,|index|&values[index]),0,&row,&[],(true,false),&tables,&work,|index,value|{work.edges(1)?;staged.push((index,value));Ok(())}).unwrap();assert!(!result);assert!(matches!(staged.first(),Some((0,value)) if core::ptr::eq(*value,left.value())),"receiver opening is staged before paired C/D mismatch");
-        let mut operands=alloc::vec![values[0].clone(),values[1].clone()];assert!(!super::super::dispatch::unpack(&mut operands,0,&row,&[],(true,false),&tables,&super::super::resource::Work::bounded(Rc::new(RunMeter::new(crate::admission::RunLimits::default())))).unwrap());assert!(matches!(&operands[0],Value::Packed(value) if Rc::ptr_eq(value,left)));assert!(matches!(&operands[1],Value::Packed(value) if Rc::ptr_eq(value,right)));
-        receiver.0.push(core::mem::replace(&mut row.receiver,Type::Unit));
+        let executable = Executable::check_source(
+            source,
+            crate::decl::Declarations::new(),
+            alloc::vec::Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = Machine::new(None);
+        let Outcome::Done(Ok(Value::Tuple(values))) =
+            machine.run(&executable.0.program)
+        else {
+            panic!("original packed comparison source")
+        };
+        let program = machine.program().unwrap();
+        let tables = program.tables.borrow();
+        assert_eq!(values[2], Prelude::new(&tables).bool(false));
+        let (Value::Packed(left), Value::Packed(right)) =
+            (&values[0], &values[1])
+        else {
+            panic!("actual C/D packed values")
+        };
+        let mut receiver = copy_type(
+            left.source_type(),
+            Rc::new(RunMeter::new(crate::admission::RunLimits::default())),
+        )
+        .unwrap();
+        let mut row =
+            super::super::calls::receiver_row(receiver.0.pop().unwrap());
+        let meter =
+            Rc::new(RunMeter::new(crate::admission::RunLimits::default()));
+        let work = super::super::resource::Work::bounded(Rc::clone(&meter));
+        work.nodes(1).unwrap();
+        let mut staged = alloc::vec::Vec::new();
+        let result = super::super::dispatch::unpack_borrowed(
+            (2, |index| &values[index]),
+            0,
+            &row,
+            &[],
+            (true, false),
+            &tables,
+            &work,
+            |index, value| {
+                work.edges(1)?;
+                staged.push((index, value));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(!result);
+        assert!(
+            matches!(staged.first(),Some((0,value)) if core::ptr::eq(*value,left.value())),
+            "receiver opening is staged before paired C/D mismatch"
+        );
+        let mut operands = alloc::vec![values[0].clone(), values[1].clone()];
+        assert!(!super::super::dispatch::unpack(
+            &mut operands,
+            0,
+            &row,
+            &[],
+            (true, false),
+            &tables,
+            &super::super::resource::Work::bounded(Rc::new(RunMeter::new(
+                crate::admission::RunLimits::default()
+            )))
+        )
+        .unwrap());
+        assert!(
+            matches!(&operands[0],Value::Packed(value) if Rc::ptr_eq(value,left))
+        );
+        assert!(
+            matches!(&operands[1],Value::Packed(value) if Rc::ptr_eq(value,right))
+        );
+        receiver
+            .0
+            .push(core::mem::replace(&mut row.receiver, Type::Unit));
     }
 }
 
@@ -5502,69 +10885,132 @@ mod pending_proof_tests {
     use crate::{
         admission::{producer::Executable, Limits, ProducerLimits, RunLimits},
         embed::{Outcome, Reply, Request},
-        value::{resource::{ResourceDomain, ResourceError, ResourceStep}, Value},
+        value::{
+            resource::{ResourceDomain, ResourceError, ResourceStep},
+            Value,
+        },
         vm::Machine,
     };
 
     #[test]
     fn pure_owed_projection_and_fit_preserve_waiting_until_original_reply() {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub type resource Handle\npub make: () -> (Handle * Integer)").unwrap();
-        let code = Executable::check_source("use host\nhost.make ()", declarations,
-            alloc::vec::Vec::new(), crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap();
+        declarations
+            .module(
+                "host",
+                "pub type resource Handle\npub make: () -> (Handle * Integer)",
+            )
+            .unwrap();
+        let code = Executable::check_source(
+            "use host\nhost.make ()",
+            declarations,
+            alloc::vec::Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let mut ordinary = Machine::new(None);
-        assert!(matches!(ordinary.run(&code.0.program), Outcome::Request(Request::Call {..})));
+        assert!(matches!(
+            ordinary.run(&code.0.program),
+            Outcome::Request(Request::Call { .. })
+        ));
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup))
-            .unwrap().finish(&[], Rc::clone(&setup)).unwrap();
+        let ready = prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap()
+        .finish(&[], Rc::clone(&setup))
+        .unwrap();
         let (program, _owners, _lease) = ready.install(&mut machine);
-        assert!(matches!(run_installed(&mut machine), Outcome::Request(Request::Call {..})));
+        assert!(matches!(
+            run_installed(&mut machine),
+            Outcome::Request(Request::Call { .. })
+        ));
         let state = |machine: &Machine| {
             let owed = machine.waiting.as_ref().unwrap();
-            let shape = owed.shape.as_ref().expect("checked call retains its original shape");
+            let shape = owed
+                .shape
+                .as_ref()
+                .expect("checked call retains its original shape");
             (
                 machine.charged(),
                 owed as *const super::super::Owed as usize,
-                &owed.expected as *const super::super::resource::Frozen as usize,
-                (shape as *const InvocationShape as usize, shape.types.0.as_ptr() as usize),
+                &owed.expected as *const super::super::resource::Frozen
+                    as usize,
+                (
+                    shape as *const InvocationShape as usize,
+                    shape.types.0.as_ptr() as usize,
+                ),
                 owed.refused,
                 Rc::as_ptr(machine.program.as_ref().unwrap()) as usize,
                 (machine.frames.as_ptr() as usize, machine.frames.len()),
                 (machine.globals.as_ptr() as usize, machine.globals.len()),
-                (Rc::as_ptr(&machine.natives.as_ref().unwrap().1) as usize,
-                    Rc::as_ptr(&machine.prelude.as_ref().unwrap().1) as usize),
+                (
+                    Rc::as_ptr(&machine.natives.as_ref().unwrap().1) as usize,
+                    Rc::as_ptr(&machine.prelude.as_ref().unwrap().1) as usize,
+                ),
                 (machine.stage, machine.stepping, machine.stops.len()),
             )
         };
         let before = state(&machine);
         let path = [ResourceStep::Tuple(0)];
         let projection = Rc::new(RunMeter::new(RunLimits::default()));
-        let witness = pending_projection(&machine, &path, Rc::clone(&projection)).unwrap();
+        let witness =
+            pending_projection(&machine, &path, Rc::clone(&projection))
+                .unwrap();
         let value = Value::Tuple(Rc::new(alloc::vec![
-            ResourceDomain::new().issue(&witness, Rc::from(&b"actual private handle"[..])),
+            ResourceDomain::new()
+                .issue(&witness, Rc::from(&b"actual private handle"[..])),
             Value::Int(7),
         ]));
         let fit = Rc::new(RunMeter::new(RunLimits::default()));
         assert!(pending_result_fits(&machine, &value, Rc::clone(&fit)).unwrap());
-        assert!(!pending_result_fits(&machine, &Value::Unit,
-            Rc::new(RunMeter::new(RunLimits::default()))).unwrap());
-        assert!(matches!(pending_projection(&machine, &[ResourceStep::Tuple(99)],
-            Rc::new(RunMeter::new(RunLimits::default()))), Err(ResourceError::InvalidPath {..})));
+        assert!(!pending_result_fits(
+            &machine,
+            &Value::Unit,
+            Rc::new(RunMeter::new(RunLimits::default()))
+        )
+        .unwrap());
+        assert!(matches!(
+            pending_projection(
+                &machine,
+                &[ResourceStep::Tuple(99)],
+                Rc::new(RunMeter::new(RunLimits::default()))
+            ),
+            Err(ResourceError::InvalidPath { .. })
+        ));
         assert_eq!(state(&machine), before);
-        for (project, used) in [(true, projection.charges()), (false, fit.charges())] {
-            let exact = RunLimits {nodes: used.nodes, edges: used.edges,
-                members: used.members, work: used.work};
+        for (project, used) in
+            [(true, projection.charges()), (false, fit.charges())]
+        {
+            let exact = RunLimits {
+                nodes: used.nodes,
+                edges: used.edges,
+                members: used.members,
+                work: used.work,
+            };
             let meter = Rc::new(RunMeter::new(exact));
             if project {
-                assert_eq!(pending_projection(&machine, &path, meter).unwrap(), witness);
+                assert_eq!(
+                    pending_projection(&machine, &path, meter).unwrap(),
+                    witness
+                );
             } else {
                 assert!(pending_result_fits(&machine, &value, meter).unwrap());
             }
             assert!(used.nodes > 0 && used.edges > 0 && used.work > 0);
-            for (bound, count) in [(RunBound::Nodes, used.nodes as u64),
-                (RunBound::Edges, used.edges as u64), (RunBound::Work, used.work)] {
+            for (bound, count) in [
+                (RunBound::Nodes, used.nodes as u64),
+                (RunBound::Edges, used.edges as u64),
+                (RunBound::Work, used.work),
+            ] {
                 for limit in [0, count - 1] {
                     let mut limits = RunLimits::default();
                     match bound {
@@ -5575,58 +11021,112 @@ mod pending_proof_tests {
                     }
                     let meter = Rc::new(RunMeter::new(limits));
                     if project {
-                        assert_eq!(pending_projection(&machine, &path, Rc::clone(&meter)),
-                            Err(ResourceError::Budget));
+                        assert_eq!(
+                            pending_projection(
+                                &machine,
+                                &path,
+                                Rc::clone(&meter)
+                            ),
+                            Err(ResourceError::Budget)
+                        );
                     } else {
-                        assert!(matches!(pending_result_fits(&machine, &value, Rc::clone(&meter)),
-                            Err(crate::admission::RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+                        assert!(
+                            matches!(pending_result_fits(&machine, &value, Rc::clone(&meter)),
+                            Err(crate::admission::RunError::LimitExceeded {bound: actual, ..}) if actual == bound)
+                        );
                     }
                     assert_eq!(meter.exhausted(), Some(bound));
                     assert_eq!(state(&machine), before);
                 }
             }
         }
-        let expected = ordinary.reply(&code.0.program, Reply::Value(Ok(value.clone())));
+        let expected =
+            ordinary.reply(&code.0.program, Reply::Value(Ok(value.clone())));
         let actual = machine.reply(&program, Reply::Value(Ok(value)));
         assert_eq!(actual, expected);
         assert!(matches!(actual, Outcome::Done(Ok(Value::Tuple(_)))));
         assert_eq!(machine.charged(), ordinary.charged());
         assert!(machine.waiting.is_none());
-        assert!(matches!(pending_result_fits(&machine, &Value::Unit,
-            Rc::new(RunMeter::new(RunLimits::default()))), Err(crate::admission::RunError::InvalidReply)));
+        assert!(matches!(
+            pending_result_fits(
+                &machine,
+                &Value::Unit,
+                Rc::new(RunMeter::new(RunLimits::default()))
+            ),
+            Err(crate::admission::RunError::InvalidReply)
+        ));
     }
 }
 
 #[cfg(test)]
 mod prepared_program_tests {
     use super::*;
-    use crate::{admission::{Limits, ProducerLimits, RunLimits}, embed::{Outcome, Reply, Request}, value::Value, vm::Machine};
+    use crate::{
+        admission::{Limits, ProducerLimits, RunLimits},
+        embed::{Outcome, Reply, Request},
+        value::Value,
+        vm::Machine,
+    };
     use alloc::vec::Vec;
 
     #[test]
     fn accepted_dynamic_definition_preserves_consumed_generic_witnesses() {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub kind: a -> Integer").unwrap();
+        declarations
+            .module("host", "pub kind: a -> Integer")
+            .unwrap();
         let code = crate::admission::producer::Executable::check_source(
             "use host\ntype W<T> { value: T }\nimpl W<a> { op: b -> Self -> Integer = value self => host.kind value }\nget = receiver => receiver.op 7\nget (W \"receiver\")",
             declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
-        assert!(code.0.program.bodies.iter().any(|body| body.blocks.iter().any(|block|
-            matches!(block.terminator, crate::mir::Terminator::Call {
-                callee: crate::mir::Callee::Dispatch {witness: crate::mir::Witness::Value(_), ..}, ..}))),
-            "the original inferred caller performs value dispatch");
+        assert!(
+            code.0
+                .program
+                .bodies
+                .iter()
+                .any(|body| body.blocks.iter().any(|block| matches!(
+                    block.terminator,
+                    crate::mir::Terminator::Call {
+                        callee: crate::mir::Callee::Dispatch {
+                            witness: crate::mir::Witness::Value(_),
+                            ..
+                        },
+                        ..
+                    }
+                ))),
+            "the original inferred caller performs value dispatch"
+        );
         let mut ordinary = Machine::new(None);
         let expected = ordinary.run(&code.0.program);
-        assert!(matches!(expected, Outcome::Request(Request::Call {ref arguments, ..})
-            if arguments.as_slice() == [Value::Int(7)]));
+        assert!(
+            matches!(expected, Outcome::Request(Request::Call {ref arguments, ..})
+            if arguments.as_slice() == [Value::Int(7)])
+        );
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
+        let prepared = prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         // Cache installation primitive only; selected source/profile proof is
         // independently exercised by the runtime binding controls.
-        let selected = prepared.program().tables.borrow().declarations.iter().enumerate()
-            .filter_map(|(index, declaration)| (Some(declaration.namespace)
-                == prepared.program().tables.borrow().prelude_namespace).then_some(index))
+        let selected = prepared
+            .program()
+            .tables
+            .borrow()
+            .declarations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, declaration)| {
+                (Some(declaration.namespace)
+                    == prepared.program().tables.borrow().prelude_namespace)
+                    .then_some(index)
+            })
             .collect::<Vec<_>>();
         let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
         let charges = setup.charges();
@@ -5636,15 +11136,21 @@ mod prepared_program_tests {
         assert_eq!(machine.charged(), ordinary.charged());
         let (parameters, result, witnesses) = pending_shape(&machine).unwrap();
         let integer = machine.prelude().integer.unwrap();
-        let is_integer = |ty: &Type| matches!(ty, Type::Meaning {index, arguments}
-            if *index == integer && arguments.is_empty());
+        let is_integer = |ty: &Type| {
+            matches!(ty, Type::Meaning {index, arguments}
+            if *index == integer && arguments.is_empty())
+        };
         assert!(matches!(parameters, [parameter] if is_integer(parameter)));
         assert!(is_integer(result));
         assert!(witnesses.iter().any(is_integer),
             "the consumed method parameter remains concrete at its actual Host use");
         assert_eq!(setup.charges(), charges);
-        let expected = ordinary.reply(&code.0.program, Reply::Value(Ok(Value::Int(9))));
-        assert_eq!(machine.reply(&program, Reply::Value(Ok(Value::Int(9)))), expected);
+        let expected =
+            ordinary.reply(&code.0.program, Reply::Value(Ok(Value::Int(9))));
+        assert_eq!(
+            machine.reply(&program, Reply::Value(Ok(Value::Int(9)))),
+            expected
+        );
         assert!(matches!(expected, Outcome::Done(Ok(Value::Int(9)))));
         assert_eq!(machine.charged(), ordinary.charged());
     }
@@ -5652,41 +11158,67 @@ mod prepared_program_tests {
     #[test]
     fn accepted_sort_keeps_nested_generic_key_and_written_row_shapes() {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub compare: a -> a -> Ordering").unwrap();
+        declarations
+            .module("host", "pub compare: a -> a -> Ordering")
+            .unwrap();
         let code = crate::admission::producer::Executable::check_source(
             "use host\ntype Key<T: Ord>: Ord { value: T }\nimpl Key<a>: Ord { cmp = self other => host.compare self.value other.value }\ntype Outer<T: Ord>: Ord { key: Key<T> }\n[2, 1] | sort --by (n => Outer (Key n))",
             declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
-        let finish = |machine: &mut Machine, program: &crate::mir::Program,
-            mut outcome: Outcome<Result<Value, crate::vm::Fault>>, checked: bool| {
+        let finish = |machine: &mut Machine,
+                      program: &crate::mir::Program,
+                      mut outcome: Outcome<Result<Value, crate::vm::Fault>>,
+                      checked: bool| {
             let mut calls = 0;
             loop {
                 match outcome {
-                    Outcome::Request(Request::Call {declaration, arguments, ..}) => {
-                        assert_eq!(program.tables.borrow().declarations[declaration].label, "compare");
-                        let [Value::Int(left), Value::Int(right)] = arguments.as_slice() else {
+                    Outcome::Request(Request::Call {
+                        declaration,
+                        arguments,
+                        ..
+                    }) => {
+                        assert_eq!(
+                            program.tables.borrow().declarations[declaration]
+                                .label,
+                            "compare"
+                        );
+                        let [Value::Int(left), Value::Int(right)] =
+                            arguments.as_slice()
+                        else {
                             panic!("original written row compares actual Integer fields");
                         };
                         if checked {
-                            let (parameters, result, witnesses) = pending_shape(machine).unwrap();
+                            let (parameters, result, witnesses) =
+                                pending_shape(machine).unwrap();
                             let prelude = machine.prelude();
                             assert!(parameters.len() == 2 && parameters.iter().all(|ty|
                                 matches!(ty, Type::Meaning {index, arguments}
                                     if Some(*index) == prelude.integer && arguments.is_empty())),
                                 "actual parameters={parameters:?}, result={result:?}, witnesses={witnesses:?}");
-                            assert!(matches!(result, Type::Meaning {index, arguments}
-                                if Some(*index) == prelude.ordering && arguments.is_empty()));
+                            assert!(
+                                matches!(result, Type::Meaning {index, arguments}
+                                if Some(*index) == prelude.ordering && arguments.is_empty())
+                            );
                             assert!(witnesses.iter().any(|ty| matches!(ty,
                                 Type::Meaning {index, arguments} if Some(*index) == prelude.integer && arguments.is_empty())),
                                 "Sort key and derived outer-field projection preserve the written row's generic witness");
                         }
                         calls += 1;
                         assert!(calls <= 4);
-                        let answer = crate::value::Prelude::new(&program.tables.borrow()).ordering(left.cmp(right));
-                        outcome = machine.reply(program, Reply::Value(Ok(answer)));
+                        let answer = crate::value::Prelude::new(
+                            &program.tables.borrow(),
+                        )
+                        .ordering(left.cmp(right));
+                        outcome =
+                            machine.reply(program, Reply::Value(Ok(answer)));
                     }
-                    Outcome::Done(result) => {assert_ne!(calls, 0); break (result, machine.charged(), calls);}
-                    _ => panic!("only the declared original comparison is requested"),
+                    Outcome::Done(result) => {
+                        assert_ne!(calls, 0);
+                        break (result, machine.charged(), calls);
+                    }
+                    _ => panic!(
+                        "only the declared original comparison is requested"
+                    ),
                 }
             }
         };
@@ -5697,10 +11229,27 @@ mod prepared_program_tests {
             if values.as_slice() == [Value::Int(1), Value::Int(2)]));
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
-        let selected = prepared.program().tables.borrow().declarations.iter().enumerate()
-            .filter_map(|(index, declaration)| (Some(declaration.namespace)
-                == prepared.program().tables.borrow().prelude_namespace).then_some(index))
+        let prepared = prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        let selected = prepared
+            .program()
+            .tables
+            .borrow()
+            .declarations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, declaration)| {
+                (Some(declaration.namespace)
+                    == prepared.program().tables.borrow().prelude_namespace)
+                    .then_some(index)
+            })
             .collect::<Vec<_>>();
         let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
         let charges = setup.charges();
@@ -5713,15 +11262,26 @@ mod prepared_program_tests {
     }
 
     #[test]
-    fn accepted_excess_application_specializes_the_returned_callable_own_parameter() {
+    fn accepted_excess_application_specializes_the_returned_callable_own_parameter(
+    ) {
         let mut declarations = crate::decl::Declarations::new();
-        declarations.module("host", "pub kind: a -> Integer").unwrap();
+        declarations
+            .module("host", "pub kind: a -> Integer")
+            .unwrap();
         let code = crate::admission::producer::Executable::check_source(
             "use host\ngeneric: b -> Integer = value => host.kind value\nfactory: a -> (b -> Integer) = saved => generic\napply2 = fn x y => fn x y\napply2 factory \"prefix\" 7",
             declarations, Vec::new(), crate::check::Options::default(),
             Limits::default(), ProducerLimits::default()).unwrap();
-        let definition = |name: &str| code.0.program.tables.borrow().definitions.iter()
-            .position(|definition| definition.label == name).unwrap();
+        let definition = |name: &str| {
+            code.0
+                .program
+                .tables
+                .borrow()
+                .definitions
+                .iter()
+                .position(|definition| definition.label == name)
+                .unwrap()
+        };
         let factory = definition("factory");
         let generic = definition("generic");
         let drive = |machine: &mut Machine, checked: bool| {
@@ -5738,34 +11298,58 @@ mod prepared_program_tests {
                 assert_eq!(program.bodies[factory].arity, 1);
                 assert_eq!(program.bodies[generic].arity, 1);
                 let integer = machine.prelude().integer.unwrap();
-                let is_integer = |ty: &Type| matches!(ty, Type::Meaning {index, arguments}
-                    if *index == integer && arguments.is_empty());
+                let is_integer = |ty: &Type| {
+                    matches!(ty, Type::Meaning {index, arguments}
+                    if *index == integer && arguments.is_empty())
+                };
                 for frame in &machine.frames {
                     match frame {
-                        super::super::Frame::Body(frame) if frame.body == factory => factory_seen = true,
-                        super::super::Frame::Body(frame) if frame.body == generic => {
+                        super::super::Frame::Body(frame)
+                            if frame.body == factory =>
+                        {
+                            factory_seen = true
+                        }
+                        super::super::Frame::Body(frame)
+                            if frame.body == generic =>
+                        {
                             returned_seen = true;
                             assert_eq!(frame.locals[1], Value::Int(7));
-                            let Type::Parameter(parameter) = program.bodies[generic].locals[1].ty else {
+                            let Type::Parameter(parameter) =
+                                program.bodies[generic].locals[1].ty
+                            else {
                                 panic!("returned generic has an actual own formal parameter");
                             };
                             assert!(!program.bodies[generic].hidden.contains(&parameter),
                                 "the witness under test is checked suffix, not a captured creator prefix");
                             if checked {
-                                let shape = machine.admission_shapes[generic].as_ref().unwrap();
-                                let suffix = shape.parameters.iter().position(|id| *id == parameter).unwrap();
+                                let shape = machine.admission_shapes[generic]
+                                    .as_ref()
+                                    .unwrap();
+                                let suffix = shape
+                                    .parameters
+                                    .iter()
+                                    .position(|id| *id == parameter)
+                                    .unwrap();
                                 let witness = frame.meanings.get(program.bodies[generic].hidden.len() + suffix)
                                     .expect("returned callable retains its own checked projection");
-                                assert!(is_integer(witness), "returned own parameter={witness:?}");
+                                assert!(
+                                    is_integer(witness),
+                                    "returned own parameter={witness:?}"
+                                );
                             }
                         }
                         super::super::Frame::Native(frame) => {
                             if matches!(&frame.pending, super::super::pending::Pending::Apply {rest: Some(rest), ..}
-                                if rest.as_slice() == [Value::Int(7)]) {
+                                if rest.as_slice() == [Value::Int(7)])
+                            {
                                 excess_seen = true;
                                 if checked {
-                                    let shape = frame.result.as_ref().expect("actual excess continuation shape");
-                                    assert!(matches!(shape.parameters(), [parameter] if is_integer(parameter)));
+                                    let shape = frame.result.as_ref().expect(
+                                        "actual excess continuation shape",
+                                    );
+                                    assert!(
+                                        matches!(shape.parameters(), [parameter] if is_integer(parameter))
+                                    );
                                     assert!(is_integer(shape.result()));
                                     assert!(shape.instantiation.is_none(),
                                         "factory instantiation must not retarget the independent returned callable");
@@ -5776,13 +11360,24 @@ mod prepared_program_tests {
                     }
                 }
                 match stop {
-                    super::super::Stop::Request(Request::Call {declaration, arguments, ..}) => {
-                        assert_eq!(program.tables.borrow().declarations[declaration].label, "kind");
+                    super::super::Stop::Request(Request::Call {
+                        declaration,
+                        arguments,
+                        ..
+                    }) => {
+                        assert_eq!(
+                            program.tables.borrow().declarations[declaration]
+                                .label,
+                            "kind"
+                        );
                         assert_eq!(arguments, [Value::Int(7)]);
                         requests += 1;
                         if checked {
-                            let (parameters, result, witnesses) = pending_shape(machine).unwrap();
-                            assert!(matches!(parameters, [parameter] if is_integer(parameter)));
+                            let (parameters, result, witnesses) =
+                                pending_shape(machine).unwrap();
+                            assert!(
+                                matches!(parameters, [parameter] if is_integer(parameter))
+                            );
                             assert!(is_integer(result));
                             assert!(witnesses.iter().any(is_integer));
                         }
@@ -5794,7 +11389,8 @@ mod prepared_program_tests {
                         assert!(matches!(result, Ok(Value::Int(9))));
                         return (result, machine.charged());
                     }
-                    super::super::Stop::Before(_) | super::super::Stop::After(_, _) => (),
+                    super::super::Stop::Before(_)
+                    | super::super::Stop::After(_, _) => (),
                     _ => panic!("only original kind is requested"),
                 }
             }
@@ -5805,10 +11401,27 @@ mod prepared_program_tests {
         let expected = drive(&mut ordinary, false);
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(&machine, &code, &[], None, true, Rc::clone(&setup)).unwrap();
-        let selected = prepared.program().tables.borrow().declarations.iter().enumerate()
-            .filter_map(|(index, declaration)| (Some(declaration.namespace)
-                == prepared.program().tables.borrow().prelude_namespace).then_some(index))
+        let prepared = prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        let selected = prepared
+            .program()
+            .tables
+            .borrow()
+            .declarations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, declaration)| {
+                (Some(declaration.namespace)
+                    == prepared.program().tables.borrow().prelude_namespace)
+                    .then_some(index)
+            })
             .collect::<Vec<_>>();
         let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
         let charges = setup.charges();
@@ -5820,82 +11433,159 @@ mod prepared_program_tests {
         assert_eq!(setup.charges(), charges);
     }
 
-    fn finish_echoes(machine: &mut Machine, program: &crate::mir::Program,
-        mut outcome: Outcome<Result<Value, crate::vm::Fault>>, checked: bool)
-        -> (Result<Value, crate::vm::Fault>, Vec<u64>) {
+    fn finish_echoes(
+        machine: &mut Machine,
+        program: &crate::mir::Program,
+        mut outcome: Outcome<Result<Value, crate::vm::Fault>>,
+        checked: bool,
+    ) -> (Result<Value, crate::vm::Fault>, Vec<u64>) {
         let mut charged = Vec::new();
         loop {
             match outcome {
-                Outcome::Request(Request::Call {declaration, arguments, ..}) => {
-                    assert_eq!(program.tables.borrow().declarations[declaration].label, "echo");
+                Outcome::Request(Request::Call {
+                    declaration,
+                    arguments,
+                    ..
+                }) => {
+                    assert_eq!(
+                        program.tables.borrow().declarations[declaration].label,
+                        "echo"
+                    );
                     assert!(matches!(arguments.as_slice(), [Value::Int(7)]));
                     if checked {
-                        let (parameters, result, _) = pending_shape(machine).expect("accepted checked request retains invocation shape");
-                        let prelude = crate::value::Prelude::new(&program.tables.borrow());
-                        assert!(matches!(parameters, [Type::Meaning {index, arguments}]
-                            if *index == prelude.integer.unwrap() && arguments.is_empty()));
-                        assert!(matches!(result, Type::Meaning {index, arguments}
-                            if *index == prelude.integer.unwrap() && arguments.is_empty()));
+                        let (parameters, result, _) = pending_shape(machine)
+                            .expect(
+                            "accepted checked request retains invocation shape",
+                        );
+                        let prelude = crate::value::Prelude::new(
+                            &program.tables.borrow(),
+                        );
+                        assert!(
+                            matches!(parameters, [Type::Meaning {index, arguments}]
+                            if *index == prelude.integer.unwrap() && arguments.is_empty())
+                        );
+                        assert!(
+                            matches!(result, Type::Meaning {index, arguments}
+                            if *index == prelude.integer.unwrap() && arguments.is_empty())
+                        );
                     }
                     charged.push(machine.charged());
-                    outcome = machine.reply(program, Reply::Value(Ok(arguments[0].clone())));
-                },
-                Outcome::Done(result) => {charged.push(machine.charged()); return (result, charged);},
+                    outcome = machine
+                        .reply(program, Reply::Value(Ok(arguments[0].clone())));
+                }
+                Outcome::Done(result) => {
+                    charged.push(machine.charged());
+                    return (result, charged);
+                }
                 _ => panic!("only actual echo requests"),
             }
         }
     }
 
     #[test]
-    fn exact_program_proof_budget_preserves_repeated_execution_fuel_and_owed_shapes() {
+    fn exact_program_proof_budget_preserves_repeated_execution_fuel_and_owed_shapes(
+    ) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: a -> a").unwrap();
-        let mut source = crate::admission::producer::CheckedSession::new(declarations,
-            crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let mut source = crate::admission::producer::CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
         let text = "use host\ntype Inputs { items: [Maybe<Integer>; 512] }\ninputs: Inputs = Inputs\ncallback: Maybe<Integer> -> Integer = _ => host.echo 7\ninputs.items | map callback";
         let report = match source.line(text) {
-            Outcome::Done(report) => report.expect("original repeated callback preparation"),
-            Outcome::Request(Request::File {stem}) => panic!("unexpected source file: {stem}"),
-            Outcome::Request(Request::Call {declaration, ..}) => panic!("unexpected compile Host call: {declaration}"),
+            Outcome::Done(report) => {
+                report.expect("original repeated callback preparation")
+            }
+            Outcome::Request(Request::File { stem }) => {
+                panic!("unexpected source file: {stem}")
+            }
+            Outcome::Request(Request::Call { declaration, .. }) => {
+                panic!("unexpected compile Host call: {declaration}")
+            }
         };
-        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         let code = report.into_executable().unwrap();
         let machine = Machine::new(None);
         let measure = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(&machine, &code, &[], None, true, Rc::clone(&measure)).unwrap();
+        let prepared = prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&measure),
+        )
+        .unwrap();
         let mut selected = Vec::new();
         // This fixture uses only canonical intrinsics; runtime selection is a
         // separate graph gate, not this cache/installation primitive control.
         for body in &prepared.program().bodies {
             for block in &body.blocks {
                 for statement in &block.statements {
-                    if let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Native {op, ..}) = statement {
-                        if !selected.contains(op) {selected.push(*op);}
+                    if let crate::mir::Statement::Assign(
+                        _,
+                        crate::mir::Rvalue::Native { op, .. },
+                    ) = statement
+                    {
+                        if !selected.contains(op) {
+                            selected.push(*op);
+                        }
                     }
                 }
-                if let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(op), ..} = &block.terminator {
-                    if !selected.contains(op) {selected.push(*op);}
+                if let crate::mir::Terminator::Call {
+                    callee: crate::mir::Callee::Native(op),
+                    ..
+                } = &block.terminator
+                {
+                    if !selected.contains(op) {
+                        selected.push(*op);
+                    }
                 }
             }
         }
         drop(prepared.finish(&selected, Rc::clone(&measure)).unwrap());
         let used = measure.charges();
-        let exact = RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work};
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
         let mut ordinary = Machine::new(None);
         let outcome = ordinary.run(&code.0.program);
-        let expected = finish_echoes(&mut ordinary, &code.0.program, outcome, false);
+        let expected =
+            finish_echoes(&mut ordinary, &code.0.program, outcome, false);
         assert_eq!(expected.1.len(), 513);
-        assert!(matches!(&expected.0, Ok(Value::Seq(values)) if values.len() == 512
-            && values.iter().all(|value| matches!(value, Value::Int(7)))));
+        assert!(
+            matches!(&expected.0, Ok(Value::Seq(values)) if values.len() == 512
+            && values.iter().all(|value| matches!(value, Value::Int(7))))
+        );
         let total = ordinary.charged();
         for budget in [None, Some(total), Some(total - 1)] {
             let mut ordinary = Machine::new(budget);
             let outcome = ordinary.run(&code.0.program);
-            let expected = finish_echoes(&mut ordinary, &code.0.program, outcome, false);
+            let expected =
+                finish_echoes(&mut ordinary, &code.0.program, outcome, false);
             let mut checked = Machine::new(budget);
             let proof = Rc::new(RunMeter::new(exact));
-            let ready = prepare_program(&checked, &code, &[], None, true, Rc::clone(&proof)).unwrap()
-                .finish(&selected, Rc::clone(&proof)).unwrap();
+            let ready = prepare_program(
+                &checked,
+                &code,
+                &[],
+                None,
+                true,
+                Rc::clone(&proof),
+            )
+            .unwrap()
+            .finish(&selected, Rc::clone(&proof))
+            .unwrap();
             assert_eq!(proof.charges(), used);
             let planned_main = ready.prepared.program().main;
             let planned_count = ready.prepared.program().bodies.len();
@@ -5911,7 +11601,11 @@ mod prepared_program_tests {
             let actual = finish_echoes(&mut checked, &program, outcome, true);
             assert_eq!(actual, expected);
             assert_eq!(checked.charged(), ordinary.charged());
-            assert_eq!(proof.charges(), used, "accepted repeated work does not spend event proof quota");
+            assert_eq!(
+                proof.charges(),
+                used,
+                "accepted repeated work does not spend event proof quota"
+            );
         }
     }
 }
@@ -5919,69 +11613,155 @@ mod prepared_program_tests {
 #[cfg(test)]
 mod generation_reference_tests {
     use super::*;
-    use crate::admission::{Limits, ProducerLimits, RunLimits, RunError};
-    use crate::admission::producer::{CheckedSession, CheckedReport};
+    use crate::admission::producer::{CheckedReport, CheckedSession};
+    use crate::admission::{Limits, ProducerLimits, RunError, RunLimits};
     use crate::embed::Outcome;
     use alloc::vec::Vec;
 
     fn checked(source: &mut CheckedSession, text: &str) -> CheckedReport {
-        let Outcome::Done(report) = source.line(text) else {panic!("original source publication");};
+        let Outcome::Done(report) = source.line(text) else {
+            panic!("original source publication");
+        };
         let report = report.unwrap();
-        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         report
     }
     fn new_source() -> CheckedSession {
-        CheckedSession::new(crate::decl::Declarations::new(), crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap()
+        CheckedSession::new(
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap()
     }
 
     #[test]
-    fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
+    fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses()
+    {
         let mut source = new_source();
         let original = checked(&mut source, "[empty] = [[]]\nempty");
         let code = original.executable().unwrap();
-        let slot = code.0.catalog.tables.borrow().session_meanings.iter()
-            .position(Option::is_none).expect("actual weak Session slot");
-        let mut pending = alloc::vec![&code.0.program.bodies[code.0.program.main].locals[0].ty];
-        let setup = super::super::resource::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));
+        let slot = code
+            .0
+            .catalog
+            .tables
+            .borrow()
+            .session_meanings
+            .iter()
+            .position(Option::is_none)
+            .expect("actual weak Session slot");
+        let mut pending = alloc::vec![
+            &code.0.program.bodies[code.0.program.main].locals[0].ty
+        ];
+        let setup = super::super::resource::Work::bounded(Rc::new(
+            RunMeter::new(RunLimits::default()),
+        ));
         let mut observed = false;
         while let Some(ty) = pending.pop() {
-            if matches!(ty, Type::Session(index) if *index == slot) {observed = true;}
+            if matches!(ty, Type::Session(index) if *index == slot) {
+                observed = true;
+            }
             super::super::resource::children(ty, &mut pending, &setup).unwrap();
         }
-        assert!(observed, "actual old main result contains the unresolved witness");
+        assert!(
+            observed,
+            "actual old main result contains the unresolved witness"
+        );
         let fixed = checked(&mut source, "type Token: Default {}\nimpl Token: Default { default = Self {} }\ntype Holder: Default { item: Token }\nfixed: [Token; 0] = empty\nliteral: Token = Token {}\nHolder.default");
         let target = &fixed.executable().unwrap().0.catalog;
-        let token = target.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Token").unwrap();
-        assert!(code.0.catalog.generations.get(Space::Meaning, token).is_none());
-        assert_eq!(code.0.catalog.generations.get(Space::Session, slot), target.generations.get(Space::Session, slot));
+        let token = target
+            .tables
+            .borrow()
+            .meanings
+            .iter()
+            .position(|meaning| meaning.label == "Token")
+            .unwrap();
+        assert!(code
+            .0
+            .catalog
+            .generations
+            .get(Space::Meaning, token)
+            .is_none());
+        assert_eq!(
+            code.0.catalog.generations.get(Space::Session, slot),
+            target.generations.get(Space::Session, slot)
+        );
         assert!(matches!(&target.tables.borrow().session_meanings[slot],
             Some(Type::Meaning {index, arguments}) if *index == token && arguments.is_empty()));
-        let shapes = code.0.shapes.iter().map(|shape| Some(Rc::clone(shape))).collect::<Vec<_>>();
+        let shapes = code
+            .0
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect::<Vec<_>>();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let references = program_generation_references(&code.0.program, &shapes,
-            &[code.0.program.main], ReferenceOrigins::Uniform(&code.0.catalog), target,
-            Rc::clone(&meter)).unwrap();
+        let references = program_generation_references(
+            &code.0.program,
+            &shapes,
+            &[code.0.program.main],
+            ReferenceOrigins::Uniform(&code.0.catalog),
+            target,
+            Rc::clone(&meter),
+        )
+        .unwrap();
         assert!(references.contains(&(code.0.program.main, 0)));
         let used = meter.charges();
-        let origins = code.0.program.bodies.iter().map(|_| Rc::clone(&code.0.catalog)).collect::<Vec<_>>();
-        program_generation_references(&code.0.program, &shapes, &[code.0.program.main],
-            ReferenceOrigins::Bodies(&origins), target,
-            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let refreshed = code.in_latest(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let origins = code
+            .0
+            .program
+            .bodies
+            .iter()
+            .map(|_| Rc::clone(&code.0.catalog))
+            .collect::<Vec<_>>();
+        program_generation_references(
+            &code.0.program,
+            &shapes,
+            &[code.0.program.main],
+            ReferenceOrigins::Bodies(&origins),
+            target,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let refreshed = code
+            .in_latest(Rc::new(RunMeter::new(RunLimits::default())))
+            .unwrap();
         assert!(Rc::ptr_eq(&refreshed.0.catalog, target));
         assert!(Rc::ptr_eq(&refreshed.0.owner, &code.0.owner));
         assert_eq!(refreshed.0.roots, code.0.roots);
-        assert!(code.0.catalog.tables.borrow().session_meanings[slot].is_none(),
-            "old accepted catalog remains frozen");
+        assert!(
+            code.0.catalog.tables.borrow().session_meanings[slot].is_none(),
+            "old accepted catalog remains frozen"
+        );
         let mut ordinary = crate::vm::Machine::new(None);
-        assert!(matches!(ordinary.run(&refreshed.0.program), Outcome::Done(Ok(crate::value::Value::Seq(values)))
-            if values.is_empty()));
-        let exact = RunLimits {nodes: used.nodes, edges: used.edges, members: used.members, work: used.work};
-        program_generation_references(&code.0.program, &shapes, &[code.0.program.main],
-            ReferenceOrigins::Uniform(&code.0.catalog), target, Rc::new(RunMeter::new(exact))).unwrap();
-        for (bound, amount) in [(RunBound::Nodes, used.nodes as u64),
-            (RunBound::Edges, used.edges as u64), (RunBound::Work, used.work)] {
+        assert!(
+            matches!(ordinary.run(&refreshed.0.program), Outcome::Done(Ok(crate::value::Value::Seq(values)))
+            if values.is_empty())
+        );
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        program_generation_references(
+            &code.0.program,
+            &shapes,
+            &[code.0.program.main],
+            ReferenceOrigins::Uniform(&code.0.catalog),
+            target,
+            Rc::new(RunMeter::new(exact)),
+        )
+        .unwrap();
+        for (bound, amount) in [
+            (RunBound::Nodes, used.nodes as u64),
+            (RunBound::Edges, used.edges as u64),
+            (RunBound::Work, used.work),
+        ] {
             assert!(amount > 0);
             for remaining in [0, amount - 1] {
                 let mut limits = exact;
@@ -5991,20 +11771,33 @@ mod generation_reference_tests {
                     RunBound::Work => limits.work = remaining,
                     _ => unreachable!(),
                 }
-                assert!(matches!(program_generation_references(&code.0.program, &shapes,
+                assert!(
+                    matches!(program_generation_references(&code.0.program, &shapes,
                     &[code.0.program.main], ReferenceOrigins::Uniform(&code.0.catalog), target,
                     Rc::new(RunMeter::new(limits))),
-                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound)
+                );
             }
         }
         // The type/route classifier is not call-owned evidence. Project the
         // surviving old body's actual Session result, then select in the target.
         let mut installed = crate::vm::Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(&installed, code, &[], None, true, Rc::clone(&setup)).unwrap()
-            .finish(&[], Rc::clone(&setup)).unwrap();
+        let ready = prepare_program(
+            &installed,
+            code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap()
+        .finish(&[], Rc::clone(&setup))
+        .unwrap();
         let (old_program, owners, _lease) = ready.install(&mut installed);
-        assert!(matches!(run_installed(&mut installed), Outcome::Done(Ok(crate::value::Value::Seq(values))) if values.is_empty()));
+        assert!(
+            matches!(run_installed(&mut installed), Outcome::Done(Ok(crate::value::Value::Seq(values))) if values.is_empty())
+        );
         let kept_body = old_program.main;
         let selected_from = |prepared: &PreparedProgram| {
             let program = prepared.program();
@@ -6012,50 +11805,127 @@ mod generation_reference_tests {
             let shape = prepared.shapes()[kept_body].as_ref().unwrap();
             assert!(body.hidden.is_empty() && shape.parameters.is_empty());
             let proof = Rc::new(RunMeter::new(RunLimits::default()));
-            let actual = project_context(&body.locals[0].ty, body, shape, &[],
-                &program.tables.borrow(), &super::super::resource::Work::bounded(Rc::clone(&proof))).unwrap();
-            let Type::Array {element, ..} = &actual.0[0] else {panic!("actual weak-result array");};
+            let actual = project_context(
+                &body.locals[0].ty,
+                body,
+                shape,
+                &[],
+                &program.tables.borrow(),
+                &super::super::resource::Work::bounded(Rc::clone(&proof)),
+            )
+            .unwrap();
+            let Type::Array { element, .. } = &actual.0[0] else {
+                panic!("actual weak-result array");
+            };
             assert!(matches!(&**element, Type::Meaning {index, arguments} if *index == token && arguments.is_empty()),
                 "actual projected element must be the new target Meaning: {element:?}");
-            assert!(classify_default_leaf(program, prepared.shapes(), (kept_body, 0), element,
-                prepared.prelude(), Rc::clone(&proof), Some(prepared)).unwrap().is_none(),
-                "the actual newly selected written route remains nonintrinsic");
+            assert!(
+                classify_default_leaf(
+                    program,
+                    prepared.shapes(),
+                    (kept_body, 0),
+                    element,
+                    prepared.prelude(),
+                    Rc::clone(&proof),
+                    Some(prepared)
+                )
+                .unwrap()
+                .is_none(),
+                "the actual newly selected written route remains nonintrinsic"
+            );
             let work = super::super::resource::Work::bounded(proof);
             let tables = program.tables.borrow();
-            let member = super::super::natives::default_member(&tables, &work).unwrap();
-            let (member, selected) = super::super::defaults::selection(&tables,
-                prepared.prelude(), member, element, &work).unwrap().expect("actual written Default selection");
-            assert!(matches!(tables.dispatch[member].rows[selected.row].target,
-                ir::Implementation::Definition {..}));
+            let member =
+                super::super::natives::default_member(&tables, &work).unwrap();
+            let (member, selected) = super::super::defaults::selection(
+                &tables,
+                prepared.prelude(),
+                member,
+                element,
+                &work,
+            )
+            .unwrap()
+            .expect("actual written Default selection");
+            assert!(matches!(
+                tables.dispatch[member].rows[selected.row].target,
+                ir::Implementation::Definition { .. }
+            ));
             (member, selected.row)
         };
-        let prepared = prepare_program(&installed, fixed.executable().unwrap(), &owners,
-            Some(&code.0.catalog), false, Rc::clone(&setup)).unwrap();
+        let prepared = prepare_program(
+            &installed,
+            fixed.executable().unwrap(),
+            &owners,
+            Some(&code.0.catalog),
+            false,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         assert!(Rc::ptr_eq(&prepared.owners()[kept_body], &code.0.catalog));
-        program_generation_references(prepared.program(), prepared.shapes(), &[kept_body],
-            ReferenceOrigins::Bodies(prepared.owners()), target, Rc::clone(&setup)).unwrap();
+        program_generation_references(
+            prepared.program(),
+            prepared.shapes(),
+            &[kept_body],
+            ReferenceOrigins::Bodies(prepared.owners()),
+            target,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         {
             let mut control = crate::vm::Machine::new(None);
-            let ready = prepare_program(&control, code, &[], None, true, Rc::clone(&setup)).unwrap()
-                .finish(&[], Rc::clone(&setup)).unwrap();
+            let ready = prepare_program(
+                &control,
+                code,
+                &[],
+                None,
+                true,
+                Rc::clone(&setup),
+            )
+            .unwrap()
+            .finish(&[], Rc::clone(&setup))
+            .unwrap();
             let (_old, control_owners, _lease) = ready.install(&mut control);
-            assert!(matches!(run_installed(&mut control), Outcome::Done(Ok(crate::value::Value::Seq(values))) if values.is_empty()));
-            let plan = prepare_program(&control, fixed.executable().unwrap(), &control_owners,
-                Some(&code.0.catalog), false, Rc::clone(&setup)).unwrap();
+            assert!(
+                matches!(run_installed(&mut control), Outcome::Done(Ok(crate::value::Value::Seq(values))) if values.is_empty())
+            );
+            let plan = prepare_program(
+                &control,
+                fixed.executable().unwrap(),
+                &control_owners,
+                Some(&code.0.catalog),
+                false,
+                Rc::clone(&setup),
+            )
+            .unwrap();
             let mut natives = Vec::new();
             for body in &plan.program().bodies {
                 for block in &body.blocks {
                     for statement in &block.statements {
-                        if let crate::mir::Statement::Assign(_, crate::mir::Rvalue::Native {op, ..}) = statement {
-                            if !natives.contains(op) {natives.push(*op);}
+                        if let crate::mir::Statement::Assign(
+                            _,
+                            crate::mir::Rvalue::Native { op, .. },
+                        ) = statement
+                        {
+                            if !natives.contains(op) {
+                                natives.push(*op);
+                            }
                         }
                     }
-                    if let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(op), ..} = &block.terminator {
-                        if !natives.contains(op) {natives.push(*op);}
+                    if let crate::mir::Terminator::Call {
+                        callee: crate::mir::Callee::Native(op),
+                        ..
+                    } = &block.terminator
+                    {
+                        if !natives.contains(op) {
+                            natives.push(*op);
+                        }
                     }
                 }
             }
-            let (_program, _owners, _lease) = plan.finish(&natives, Rc::clone(&setup)).unwrap().install(&mut control);
+            let (_program, _owners, _lease) = plan
+                .finish(&natives, Rc::clone(&setup))
+                .unwrap()
+                .install(&mut control);
             assert!(matches!(run_installed(&mut control), Outcome::Done(Ok(crate::value::Value::Record(holder)))
                 if matches!(holder.fields.as_slice(), [crate::value::Value::Record(value)] if value.meaning == token && value.fields.is_empty())),
                 "the actual demanded written default is used by the composite default");
@@ -6063,54 +11933,134 @@ mod generation_reference_tests {
         let selected = selected_from(&prepared);
         let (member, row) = selected;
         assert!(code.0.catalog.generations.row(member, row).is_none());
-        let first_row = target.generations.row(member, row).expect("new target owns its selected row");
+        let first_row = target
+            .generations
+            .row(member, row)
+            .expect("new target owns its selected row");
         source.withdraw(fixed.accepted().unwrap()).unwrap().unwrap();
         let replacement = checked(&mut source, "type Replacement: Default {}\nimpl Replacement: Default { default = Self {} }\ntype Holder: Default { item: Replacement }\nfixed: [Replacement; 0] = empty\nliteral: Replacement = Replacement {}\nHolder.default");
         let current = &replacement.executable().unwrap().0.catalog;
-        let replacement_type = current.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Replacement").unwrap();
-        assert_eq!(replacement_type, token, "actual withdrawn Meaning index is reused");
-        let next = prepare_program(&installed, replacement.executable().unwrap(), &owners,
-            Some(&code.0.catalog), false, Rc::clone(&setup)).unwrap();
-        program_generation_references(next.program(), next.shapes(), &[kept_body],
-            ReferenceOrigins::Bodies(next.owners()), current, Rc::clone(&setup)).unwrap();
+        let replacement_type = current
+            .tables
+            .borrow()
+            .meanings
+            .iter()
+            .position(|meaning| meaning.label == "Replacement")
+            .unwrap();
+        assert_eq!(
+            replacement_type, token,
+            "actual withdrawn Meaning index is reused"
+        );
+        let next = prepare_program(
+            &installed,
+            replacement.executable().unwrap(),
+            &owners,
+            Some(&code.0.catalog),
+            false,
+            Rc::clone(&setup),
+        )
+        .unwrap();
+        program_generation_references(
+            next.program(),
+            next.shapes(),
+            &[kept_body],
+            ReferenceOrigins::Bodies(next.owners()),
+            current,
+            Rc::clone(&setup),
+        )
+        .unwrap();
         let fresh_selected = selected_from(&next);
-        assert_eq!(fresh_selected, (member, row), "actual selected row index is reused");
+        assert_eq!(
+            fresh_selected,
+            (member, row),
+            "actual selected row index is reused"
+        );
         assert_ne!(current.generations.row(member, row), Some(first_row));
-        assert_ne!(target.generations.get(Space::Meaning, token), current.generations.get(Space::Meaning, token));
-        assert_eq!(selected_from(&prepared), selected, "held proof snapshot keeps its original row/type authority");
-        assert!(!Rc::ptr_eq(&prepared.program().tables, &next.program().tables));
-        assert_eq!(prepared.program().tables.borrow().meanings[token].label, "Token");
-        assert_eq!(next.program().tables.borrow().meanings[token].label, "Replacement");
+        assert_ne!(
+            target.generations.get(Space::Meaning, token),
+            current.generations.get(Space::Meaning, token)
+        );
+        assert_eq!(
+            selected_from(&prepared),
+            selected,
+            "held proof snapshot keeps its original row/type authority"
+        );
+        assert!(!Rc::ptr_eq(
+            &prepared.program().tables,
+            &next.program().tables
+        ));
+        assert_eq!(
+            prepared.program().tables.borrow().meanings[token].label,
+            "Token"
+        );
+        assert_eq!(
+            next.program().tables.borrow().meanings[token].label,
+            "Replacement"
+        );
         assert!(matches!(fixed.executable().unwrap().in_latest(Rc::clone(&setup)), Err(RunError::StaleContext {..})),
             "withdrawn literal source cannot be rebased onto reused numeric indices");
-        assert!(core::ptr::eq(installed.program().unwrap(), old_program.as_ref()));
+        assert!(core::ptr::eq(
+            installed.program().unwrap(),
+            old_program.as_ref()
+        ));
         let mut other = new_source();
         let old = checked(&mut other, "[empty] = [[]]\nempty");
         let old_code = old.executable().unwrap();
-        let slot = old_code.0.catalog.tables.borrow().session_meanings.iter().position(Option::is_none).unwrap();
+        let slot = old_code
+            .0
+            .catalog
+            .tables
+            .borrow()
+            .session_meanings
+            .iter()
+            .position(Option::is_none)
+            .unwrap();
         other.withdraw(old.accepted().unwrap()).unwrap().unwrap();
         let replacement = checked(&mut other, "[other] = [[]]\nother");
         let current = &replacement.executable().unwrap().0.catalog;
-        assert!(matches!(old_code.in_latest(Rc::new(RunMeter::new(RunLimits::default()))),
-            Err(RunError::StaleContext {..})));
+        assert!(matches!(
+            old_code.in_latest(Rc::new(RunMeter::new(RunLimits::default()))),
+            Err(RunError::StaleContext { .. })
+        ));
         assert!(current.tables.borrow().session_meanings.get(slot).is_some());
-        assert_ne!(old_code.0.catalog.generations.get(Space::Session, slot), current.generations.get(Space::Session, slot));
-        let shapes = old_code.0.shapes.iter().map(|shape| Some(Rc::clone(shape))).collect::<Vec<_>>();
-        assert!(matches!(program_generation_references(&old_code.0.program, &shapes,
-            &[old_code.0.program.main], ReferenceOrigins::Uniform(&old_code.0.catalog), current,
-            Rc::new(RunMeter::new(RunLimits::default()))), Err(RunError::StaleContext {..})));
+        assert_ne!(
+            old_code.0.catalog.generations.get(Space::Session, slot),
+            current.generations.get(Space::Session, slot)
+        );
+        let shapes = old_code
+            .0
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            program_generation_references(
+                &old_code.0.program,
+                &shapes,
+                &[old_code.0.program.main],
+                ReferenceOrigins::Uniform(&old_code.0.catalog),
+                current,
+                Rc::new(RunMeter::new(RunLimits::default()))
+            ),
+            Err(RunError::StaleContext { .. })
+        ));
     }
 }
 
 #[cfg(test)]
 mod default_leaf_authority_tests {
     use super::*;
-    use crate::{admission::{Limits, ProducerLimits, RunLimits}, embed::{Outcome, Reply, Request},
-        value::{Value, Record}, vm::Machine};
+    use crate::{
+        admission::{Limits, ProducerLimits, RunLimits},
+        embed::{Outcome, Reply, Request},
+        value::{Record, Value},
+        vm::Machine,
+    };
     use alloc::vec::Vec;
 
     #[test]
-    fn actual_external_default_override_and_resource_schema_cannot_issue_intrinsic_leaf() {
+    fn actual_external_default_override_and_resource_schema_cannot_issue_intrinsic_leaf(
+    ) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub type Token<T>: Default { Only }\nimpl Token<a>: Default { default: Self }").unwrap();
         let code = crate::admission::producer::Executable::check_source(
@@ -6119,68 +12069,155 @@ mod default_leaf_authority_tests {
             Limits::default(), ProducerLimits::default()).unwrap();
         let mut ordinary = Machine::new(None);
         let outcome = ordinary.run(&code.0.program);
-        assert!(matches!(outcome, Outcome::Request(Request::Call {arguments, ..}) if arguments.is_empty()));
+        assert!(
+            matches!(outcome, Outcome::Request(Request::Call {arguments, ..}) if arguments.is_empty())
+        );
         let mut checked = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(&checked, &code, &[], None, true, Rc::clone(&setup)).unwrap()
-            .finish(&[], Rc::clone(&setup)).unwrap();
+        let ready = prepare_program(
+            &checked,
+            &code,
+            &[],
+            None,
+            true,
+            Rc::clone(&setup),
+        )
+        .unwrap()
+        .finish(&[], Rc::clone(&setup))
+        .unwrap();
         let (_installed, _owners, _lease) = ready.install(&mut checked);
         let outcome = run_installed(&mut checked);
-        let Outcome::Request(Request::Call {declaration, arguments, ..}) = outcome else {
+        let Outcome::Request(Request::Call {
+            declaration,
+            arguments,
+            ..
+        }) = outcome
+        else {
             panic!("original selected external default executes before zero array result");
         };
         assert!(arguments.is_empty());
-        assert_eq!(code.0.program.tables.borrow().declarations[declaration].label, "default");
+        assert_eq!(
+            code.0.program.tables.borrow().declarations[declaration].label,
+            "default"
+        );
         let (parameters, result, witnesses) = pending_shape(&checked).unwrap();
         assert!(parameters.is_empty());
         assert_eq!(witnesses.len(), 1);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let actual = copy_type(result, Rc::clone(&meter)).unwrap();
-        let Type::Meaning {index: token, arguments} = &actual.0[0] else {panic!("actual Token result");};
+        let Type::Meaning {
+            index: token,
+            arguments,
+        } = &actual.0[0]
+        else {
+            panic!("actual Token result");
+        };
         assert!(matches!(arguments.as_slice(), [Type::Meaning {index, ..}]
             if Some(*index) == crate::value::Prelude::new(&code.0.program.tables.borrow()).integer));
         let token = *token;
         let fresh = Machine::new(None);
-        let prepared = prepare_program(&fresh, &code, &[], None, true, Rc::clone(&meter)).unwrap();
+        let prepared =
+            prepare_program(&fresh, &code, &[], None, true, Rc::clone(&meter))
+                .unwrap();
         let program = prepared.program();
         assert!(matches!(crate::value::structural::default_leaf(&actual.0[0],
             &program.tables.borrow(), prepared.prelude()), Some(DefaultLeaf::Record {meaning, constructor: 0}) if meaning == token),
             "the nominal leaf alone would incorrectly bypass this actual written override");
-        let site = program.bodies.iter().enumerate().find_map(|(body, value)|
-            value.blocks.iter().enumerate().find_map(|(block, value)| {
-                let crate::mir::Terminator::Call {callee, ..} = &value.terminator else {return None;};
-                let actual = match callee {
-                    crate::mir::Callee::Host(index) => *index == declaration,
-                    crate::mir::Callee::Native(index) => matches!(checked_native(program, *index,
-                        Rc::clone(&meter)), Ok(super::super::natives::Native::Default(_))),
-                    crate::mir::Callee::Derived {kind: ir::Derived::Default, ..} => true,
-                    _ => false,
-                };
-                actual.then_some((body, block))
-            })).expect("actual source Host/Native/Derived default operation locator");
+        let site = program
+            .bodies
+            .iter()
+            .enumerate()
+            .find_map(|(body, value)| {
+                value.blocks.iter().enumerate().find_map(|(block, value)| {
+                    let crate::mir::Terminator::Call { callee, .. } =
+                        &value.terminator
+                    else {
+                        return None;
+                    };
+                    let actual = match callee {
+                        crate::mir::Callee::Host(index) => {
+                            *index == declaration
+                        }
+                        crate::mir::Callee::Native(index) => matches!(
+                            checked_native(program, *index, Rc::clone(&meter)),
+                            Ok(super::super::natives::Native::Default(_))
+                        ),
+                        crate::mir::Callee::Derived {
+                            kind: ir::Derived::Default,
+                            ..
+                        } => true,
+                        _ => false,
+                    };
+                    actual.then_some((body, block))
+                })
+            })
+            .expect(
+                "actual source Host/Native/Derived default operation locator",
+            );
         assert!(classify_default_leaf(program, prepared.shapes(), site, &actual.0[0],
             prepared.prelude(), Rc::clone(&meter), Some(&prepared)).unwrap().is_none(),
             "the actual nonnative Declared route cannot yield intrinsic leaf evidence");
-        let plain = program.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Plain").unwrap();
-        let plain_type = Type::Meaning {index: plain, arguments: Vec::new()};
-        let accepted = classify_default_leaf(program, prepared.shapes(), site, &plain_type,
-            prepared.prelude(), Rc::clone(&meter), Some(&prepared)).unwrap().unwrap();
-        assert!(matches!(accepted.leaf, DefaultLeaf::Record {meaning, constructor: 0} if meaning == plain));
+        let plain = program
+            .tables
+            .borrow()
+            .meanings
+            .iter()
+            .position(|meaning| meaning.label == "Plain")
+            .unwrap();
+        let plain_type = Type::Meaning {
+            index: plain,
+            arguments: Vec::new(),
+        };
+        let accepted = classify_default_leaf(
+            program,
+            prepared.shapes(),
+            site,
+            &plain_type,
+            prepared.prelude(),
+            Rc::clone(&meter),
+            Some(&prepared),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            matches!(accepted.leaf, DefaultLeaf::Record {meaning, constructor: 0} if meaning == plain)
+        );
         assert!(accepted.selected.is_some() && accepted.intrinsic.is_none());
         // Mechanical resource-schema corruption isolates the VM's resource
         // prerequisite; it is not a source-valid resource-default Executable.
         program.tables.borrow_mut().meanings[plain].resource = true;
-        let refused = classify_default_leaf(program, prepared.shapes(), site, &plain_type,
-            prepared.prelude(), Rc::clone(&meter), Some(&prepared));
+        let refused = classify_default_leaf(
+            program,
+            prepared.shapes(),
+            site,
+            &plain_type,
+            prepared.prelude(),
+            Rc::clone(&meter),
+            Some(&prepared),
+        );
         program.tables.borrow_mut().meanings[plain].resource = false;
         assert!(refused.unwrap().is_none());
-        let reply = Value::Record(Rc::new(Record {meaning: token, constructor: 0, fields: Vec::new()}));
-        for (machine, program) in [(&mut ordinary, &code.0.program), (&mut checked, _installed.as_ref())] {
-            let Outcome::Done(Ok(Value::Tuple(values))) = machine.reply(program,
-                Reply::Value(Ok(reply.clone()))) else {panic!("one external default then original completion");};
-            assert!(matches!(&values[0], Value::Record(holder) if matches!(holder.fields.as_slice(),
-                [Value::Seq(values)] if values.is_empty())));
-            assert!(matches!(&values[1], Value::Record(value) if value.meaning == plain && value.fields.is_empty()));
+        let reply = Value::Record(Rc::new(Record {
+            meaning: token,
+            constructor: 0,
+            fields: Vec::new(),
+        }));
+        for (machine, program) in [
+            (&mut ordinary, &code.0.program),
+            (&mut checked, _installed.as_ref()),
+        ] {
+            let Outcome::Done(Ok(Value::Tuple(values))) =
+                machine.reply(program, Reply::Value(Ok(reply.clone())))
+            else {
+                panic!("one external default then original completion");
+            };
+            assert!(
+                matches!(&values[0], Value::Record(holder) if matches!(holder.fields.as_slice(),
+                [Value::Seq(values)] if values.is_empty()))
+            );
+            assert!(
+                matches!(&values[1], Value::Record(value) if value.meaning == plain && value.fields.is_empty())
+            );
         }
         assert_eq!(ordinary.charged(), checked.charged());
         assert!(fresh.program().is_none());

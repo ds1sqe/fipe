@@ -588,7 +588,8 @@ pub(crate) fn bounded_values<'a, E>(
     scan_values(value, charge, true, true, &mut |value| {
         visit(value)?;
         Ok(true)
-    }).map(|_| ())
+    })
+    .map(|_| ())
 }
 
 fn scan_values<'a, E>(

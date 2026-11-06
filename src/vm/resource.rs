@@ -73,17 +73,38 @@ impl Work {
         }
         Reason::Budget
     }
-    pub(super) fn sum(&self, left: usize, right: usize) -> Result<usize, Reason> {
+    pub(super) fn sum(
+        &self,
+        left: usize,
+        right: usize,
+    ) -> Result<usize, Reason> {
         left.checked_add(right).ok_or_else(|| self.overflow())
     }
-    pub(super) fn product(&self, left: usize, right: usize) -> Result<usize, Reason> {
+    pub(super) fn product(
+        &self,
+        left: usize,
+        right: usize,
+    ) -> Result<usize, Reason> {
         left.checked_mul(right).ok_or_else(|| self.overflow())
     }
     /// Allocation slots and copies contribute work as in nodes/edges.
-    pub(super) fn allocation(&self, nodes: usize, edges: usize, work: usize) -> Result<(), Reason> {
+    pub(super) fn allocation(
+        &self,
+        nodes: usize,
+        edges: usize,
+        work: usize,
+    ) -> Result<(), Reason> {
         if let Some(meter) = &self.admission {
-            let work = u64::try_from(self.sum(self.sum(nodes, edges)?, work)?).map_err(|_| self.overflow())?;
-            meter.reserve(crate::admission::Charges { nodes, edges, work, members: 0 }).map_err(|_| Reason::Budget)?;
+            let work = u64::try_from(self.sum(self.sum(nodes, edges)?, work)?)
+                .map_err(|_| self.overflow())?;
+            meter
+                .reserve(crate::admission::Charges {
+                    nodes,
+                    edges,
+                    work,
+                    members: 0,
+                })
+                .map_err(|_| Reason::Budget)?;
         }
         Ok(())
     }
@@ -328,7 +349,11 @@ pub(super) fn predicate_meanings(
         work.pay(u64::try_from(witnesses.len()).unwrap_or(u64::MAX))?;
         if bindings.is_empty() {
             work.edges(witnesses.len())?;
-            bindings.extend(witnesses.iter().map(|(id, meaning)| (*id, meaning.as_type())));
+            bindings.extend(
+                witnesses
+                    .iter()
+                    .map(|(id, meaning)| (*id, meaning.as_type())),
+            );
         }
         let mut copied = materialize_bound(
             argument, &bindings, tables, work, true, &mut Ok,
@@ -1208,13 +1233,25 @@ pub(super) fn data_charge(
     work: &Work,
 ) -> Result<(), Reason> {
     use crate::value::resource::DataCharge;
-    let count=usize::try_from(amount).map_err(|_| work.overflow())?;
+    let count = usize::try_from(amount).map_err(|_| work.overflow())?;
     match kind {
-        DataCharge::Visit=>{work.nodes(count)?;work.pay(amount)},
-        DataCharge::Edges=>{work.edges(count)?;work.pay(amount)},
-        DataCharge::Allocation=>{work.nodes(count)?;work.proof(amount)},
-        DataCharge::PackedEdge=>{work.edges(count)?;work.proof(amount)},
-        DataCharge::Search=>work.proof(amount),
+        DataCharge::Visit => {
+            work.nodes(count)?;
+            work.pay(amount)
+        }
+        DataCharge::Edges => {
+            work.edges(count)?;
+            work.pay(amount)
+        }
+        DataCharge::Allocation => {
+            work.nodes(count)?;
+            work.proof(amount)
+        }
+        DataCharge::PackedEdge => {
+            work.edges(count)?;
+            work.proof(amount)
+        }
+        DataCharge::Search => work.proof(amount),
     }
 }
 
@@ -1787,11 +1824,11 @@ pub(super) fn current(
 
 pub(super) fn materialize_borrowed(
     ty: &Type,
-    bindings: &[(usize,&Type)],
+    bindings: &[(usize, &Type)],
     tables: &ir::Tables,
     work: &Work,
-) -> Result<Forest,Reason> {
-    materialize_bound(ty,bindings,tables,work,true,&mut Ok)
+) -> Result<Forest, Reason> {
+    materialize_bound(ty, bindings, tables, work, true, &mut Ok)
 }
 
 pub(super) fn substitute_bindings(
@@ -2179,40 +2216,117 @@ pub(super) mod tests {
     pub(in crate::vm) const CAPTURE_SOURCE: &str = "use host\nstep = { (b, Nothing) x => (b, Just x), (b, Just p) x => (if p <= x { b } else { False }, Just x) }\nis_sorted: Ord a => Vec<a> -> Bool = xs => { (b, _) = xs | fold (True, Nothing) step\n b }\ntype Sorted<T: Ord>: Vec<T> where is_sorted self\nkeep: Ord a => Sorted<a> -> Integer = xs => host.after ()\napply = f x => f x\ngo = xs => apply keep xs\ngo (host.items ())\n";
 
     #[test]
-    fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_fuel() {
-        let tables=ir::Tables::default();
-        for (arguments,with_witness,expected,fuel) in [
-            (vec![],true,vec![],0),
-            (vec![Type::Unit,Type::Unit],false,vec![Type::Unit,Type::Unit],4),
-            (vec![Type::Parameter(0),Type::Parameter(0)],true,vec![Type::Unit,Type::Unit],10),
-            (vec![Type::Parameter(0)],false,vec![Type::Parameter(0)],2),
+    fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_fuel(
+    ) {
+        let tables = ir::Tables::default();
+        for (arguments, with_witness, expected, fuel) in [
+            (vec![], true, vec![], 0),
+            (
+                vec![Type::Unit, Type::Unit],
+                false,
+                vec![Type::Unit, Type::Unit],
+                4,
+            ),
+            (
+                vec![Type::Parameter(0), Type::Parameter(0)],
+                true,
+                vec![Type::Unit, Type::Unit],
+                10,
+            ),
+            (vec![Type::Parameter(0)], false, vec![Type::Parameter(0)], 2),
         ] {
             // Mechanical materializer control; source-owned remapping is covered
             // by the genuine retained Sorted guard projection test.
-            let witnesses:Witnesses=if with_witness {Rc::from(vec![(0,Rc::new(crate::value::Meaning::new(Type::Unit)))])} else {Rc::from([])};
-            let ordinary=Work::new(Some(fuel));
-            let result=predicate_meanings(&arguments,&witnesses,&tables,&ordinary).unwrap();
-            assert_eq!(result.0,expected);assert_eq!(ordinary.spent(),fuel);
-            let meter=Rc::new(crate::admission::RunMeter::new(crate::admission::RunLimits::default()));
-            let checked=Work::bounded_with_left(Rc::clone(&meter),Some(fuel));
-            assert_eq!(predicate_meanings(&arguments,&witnesses,&tables,&checked).unwrap().0,expected);
-            assert_eq!(checked.spent(),fuel);
-            if fuel==0 {assert_eq!(meter.charges(),crate::admission::Charges::default());continue;}
-            for guarded in [false,true] {
-                let meter=Rc::new(crate::admission::RunMeter::new(crate::admission::RunLimits::default()));
-                let work=if guarded {Work::bounded_with_left(Rc::clone(&meter),Some(fuel-1))} else {Work::new(Some(fuel-1))};
-                assert!(matches!(predicate_meanings(&arguments,&witnesses,&tables,&work),Err(Reason::Budget)));
-                assert_eq!(work.spent(),fuel-1);assert_eq!(meter.exhausted(),None,"ordinary fuel exhaustion is not a proof bound");
+            let witnesses: Witnesses = if with_witness {
+                Rc::from(vec![(
+                    0,
+                    Rc::new(crate::value::Meaning::new(Type::Unit)),
+                )])
+            } else {
+                Rc::from([])
+            };
+            let ordinary = Work::new(Some(fuel));
+            let result =
+                predicate_meanings(&arguments, &witnesses, &tables, &ordinary)
+                    .unwrap();
+            assert_eq!(result.0, expected);
+            assert_eq!(ordinary.spent(), fuel);
+            let meter = Rc::new(crate::admission::RunMeter::new(
+                crate::admission::RunLimits::default(),
+            ));
+            let checked =
+                Work::bounded_with_left(Rc::clone(&meter), Some(fuel));
+            assert_eq!(
+                predicate_meanings(&arguments, &witnesses, &tables, &checked)
+                    .unwrap()
+                    .0,
+                expected
+            );
+            assert_eq!(checked.spent(), fuel);
+            if fuel == 0 {
+                assert_eq!(
+                    meter.charges(),
+                    crate::admission::Charges::default()
+                );
+                continue;
             }
-            let used=meter.charges();
-            let exact=crate::admission::RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-            predicate_meanings(&arguments,&witnesses,&tables,&Work::bounded(Rc::new(crate::admission::RunMeter::new(exact)))).unwrap();
-            for bound in [crate::admission::RunBound::Nodes,crate::admission::RunBound::Edges,crate::admission::RunBound::Work] {
-                let mut limits=exact;
-                match bound {crate::admission::RunBound::Nodes=>limits.nodes-=1,crate::admission::RunBound::Edges=>limits.edges-=1,crate::admission::RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                let meter=Rc::new(crate::admission::RunMeter::new(limits));
-                assert!(matches!(predicate_meanings(&arguments,&witnesses,&tables,&Work::bounded(Rc::clone(&meter))),Err(Reason::Budget)));
-                assert_eq!(meter.exhausted(),Some(bound));
+            for guarded in [false, true] {
+                let meter = Rc::new(crate::admission::RunMeter::new(
+                    crate::admission::RunLimits::default(),
+                ));
+                let work = if guarded {
+                    Work::bounded_with_left(Rc::clone(&meter), Some(fuel - 1))
+                } else {
+                    Work::new(Some(fuel - 1))
+                };
+                assert!(matches!(
+                    predicate_meanings(&arguments, &witnesses, &tables, &work),
+                    Err(Reason::Budget)
+                ));
+                assert_eq!(work.spent(), fuel - 1);
+                assert_eq!(
+                    meter.exhausted(),
+                    None,
+                    "ordinary fuel exhaustion is not a proof bound"
+                );
+            }
+            let used = meter.charges();
+            let exact = crate::admission::RunLimits {
+                nodes: used.nodes,
+                edges: used.edges,
+                members: used.members,
+                work: used.work,
+            };
+            predicate_meanings(
+                &arguments,
+                &witnesses,
+                &tables,
+                &Work::bounded(Rc::new(crate::admission::RunMeter::new(exact))),
+            )
+            .unwrap();
+            for bound in [
+                crate::admission::RunBound::Nodes,
+                crate::admission::RunBound::Edges,
+                crate::admission::RunBound::Work,
+            ] {
+                let mut limits = exact;
+                match bound {
+                    crate::admission::RunBound::Nodes => limits.nodes -= 1,
+                    crate::admission::RunBound::Edges => limits.edges -= 1,
+                    crate::admission::RunBound::Work => limits.work -= 1,
+                    _ => unreachable!(),
+                }
+                let meter = Rc::new(crate::admission::RunMeter::new(limits));
+                assert!(matches!(
+                    predicate_meanings(
+                        &arguments,
+                        &witnesses,
+                        &tables,
+                        &Work::bounded(Rc::clone(&meter))
+                    ),
+                    Err(Reason::Budget)
+                ));
+                assert_eq!(meter.exhausted(), Some(bound));
             }
         }
     }
@@ -3202,7 +3316,15 @@ pub(super) mod tests {
         crate::mir::Program {
             host_contracts: None,
             tables: Rc::new(core::cell::RefCell::new(tables)),
-            bodies: vec![crate::mir::Body {node:0,arity:0,captures:0,binding:None,hidden:vec![0],locals:Vec::new(),blocks:Vec::new()}],
+            bodies: vec![crate::mir::Body {
+                node: 0,
+                arity: 0,
+                captures: 0,
+                binding: None,
+                hidden: vec![0],
+                locals: Vec::new(),
+                blocks: Vec::new(),
+            }],
             receiver_adapters: Vec::new(),
             receiver_contexts: Vec::new(),
             constants: Vec::new(),

@@ -7,31 +7,44 @@
 //! brought, a definition's, a test's or a global's, is not brought
 //! again. A body's index there never changes while the tables are the
 //! same.
+use crate::admission::{Locator, RunBound, RunError, RunMeter};
 use crate::mir::{
     Body, Callee, Operand, Program, Rvalue, Statement, Terminator,
 };
 use alloc::{rc::Rc, vec, vec::Vec};
-use crate::admission::{Locator, RunBound, RunError, RunMeter};
 
 struct BodyCopy(Option<Body>);
 impl Drop for BodyCopy {
     fn drop(&mut self) {
         if let Some(body) = &mut self.0 {
-            crate::compile::admission::drain_bodies(core::slice::from_mut(body));
+            crate::compile::admission::drain_bodies(core::slice::from_mut(
+                body,
+            ));
         }
     }
 }
 
 impl crate::admission::producer::Copier {
-    fn mir_scalars<T: Copy>(&self, values: &[T]) -> Result<Vec<T>, crate::admission::RunBound> {
+    fn mir_scalars<T: Copy>(
+        &self,
+        values: &[T],
+    ) -> Result<Vec<T>, crate::admission::RunBound> {
         self.meter.edges(values.len())?;
         Ok(values.to_vec())
     }
-    fn mir_body(&self, body: &Body) -> Result<BodyCopy, crate::admission::RunBound> {
+    fn mir_body(
+        &self,
+        body: &Body,
+    ) -> Result<BodyCopy, crate::admission::RunBound> {
         self.meter.nodes(1)?;
         let mut owned = BodyCopy(Some(Body {
-            node: body.node, arity: body.arity, captures: body.captures,
-            binding: None, hidden: Vec::new(), locals: Vec::new(), blocks: Vec::new(),
+            node: body.node,
+            arity: body.arity,
+            captures: body.captures,
+            binding: None,
+            hidden: Vec::new(),
+            locals: Vec::new(),
+            blocks: Vec::new(),
         }));
         let copied = owned.0.as_mut().expect("owned body copy");
         copied.hidden = self.mir_scalars(&body.hidden)?;
@@ -45,23 +58,44 @@ impl crate::admission::producer::Copier {
         self.meter.edges(body.locals.len())?;
         for local in &body.locals {
             self.meter.nodes(1)?;
-            copied.locals.push(crate::mir::Local {ty: self.ty(&local.ty)?, slot: local.slot});
+            copied.locals.push(crate::mir::Local {
+                ty: self.ty(&local.ty)?,
+                slot: local.slot,
+            });
         }
         self.meter.edges(body.blocks.len())?;
         for block in &body.blocks {
             self.meter.nodes(1)?;
-            copied.blocks.push(crate::mir::Block {statements: Vec::new(),
-                terminator: Terminator::Unreachable, nodes: self.mir_scalars(&block.nodes)?});
+            copied.blocks.push(crate::mir::Block {
+                statements: Vec::new(),
+                terminator: Terminator::Unreachable,
+                nodes: self.mir_scalars(&block.nodes)?,
+            });
             let copied = copied.blocks.last_mut().expect("owned block copy");
             self.meter.edges(block.statements.len())?;
             for statement in &block.statements {
                 self.meter.nodes(1)?;
                 copied.statements.push(match statement {
-                    Statement::Assign(local, value) => Statement::Assign(*local, self.mir_rvalue(value)?),
-                    Statement::Charge(nodes) => Statement::Charge(self.mir_scalars(nodes)?),
-                    Statement::Store {definition, value} => Statement::Store {definition: *definition, value: *value},
-                    Statement::Enter {entry, value} => Statement::Enter {entry: *entry, value: *value},
-                    Statement::Push {key, value} => Statement::Push {key: *key, value: *value},
+                    Statement::Assign(local, value) => {
+                        Statement::Assign(*local, self.mir_rvalue(value)?)
+                    }
+                    Statement::Charge(nodes) => {
+                        Statement::Charge(self.mir_scalars(nodes)?)
+                    }
+                    Statement::Store { definition, value } => {
+                        Statement::Store {
+                            definition: *definition,
+                            value: *value,
+                        }
+                    }
+                    Statement::Enter { entry, value } => Statement::Enter {
+                        entry: *entry,
+                        value: *value,
+                    },
+                    Statement::Push { key, value } => Statement::Push {
+                        key: *key,
+                        value: *value,
+                    },
                     Statement::Pop => Statement::Pop,
                     Statement::Line(value) => Statement::Line(*value),
                 });
@@ -70,67 +104,178 @@ impl crate::admission::producer::Copier {
         }
         Ok(owned)
     }
-    fn mir_rvalue(&self, value: &Rvalue) -> Result<Rvalue, crate::admission::RunBound> {
+    fn mir_rvalue(
+        &self,
+        value: &Rvalue,
+    ) -> Result<Rvalue, crate::admission::RunBound> {
         self.meter.nodes(1)?;
         Ok(match value {
             Rvalue::Use(value) => Rvalue::Use(*value),
-            Rvalue::Admit {values, spot} => Rvalue::Admit {values: *values, spot: *spot},
-            Rvalue::Construct {meaning, constructor, fields} => Rvalue::Construct {
-                meaning: *meaning, constructor: *constructor, fields: self.mir_scalars(fields)?},
+            Rvalue::Admit { values, spot } => Rvalue::Admit {
+                values: *values,
+                spot: *spot,
+            },
+            Rvalue::Construct {
+                meaning,
+                constructor,
+                fields,
+            } => Rvalue::Construct {
+                meaning: *meaning,
+                constructor: *constructor,
+                fields: self.mir_scalars(fields)?,
+            },
             Rvalue::Tuple(values) => Rvalue::Tuple(self.mir_scalars(values)?),
             Rvalue::Array(values) => Rvalue::Array(self.mir_scalars(values)?),
-            Rvalue::Repeat {value, length} => Rvalue::Repeat {value: *value, length: *length},
+            Rvalue::Repeat { value, length } => Rvalue::Repeat {
+                value: *value,
+                length: *length,
+            },
             Rvalue::Field(value, index) => Rvalue::Field(*value, *index),
             Rvalue::Length(value) => Rvalue::Length(*value),
-            Rvalue::Closure {body, captures, meanings} => {
+            Rvalue::Closure {
+                body,
+                captures,
+                meanings,
+            } => {
                 let captures = self.mir_scalars(captures)?;
-                Rvalue::Closure {body: *body, captures, meanings: self.types(meanings)?}
+                Rvalue::Closure {
+                    body: *body,
+                    captures,
+                    meanings: self.types(meanings)?,
+                }
+            }
+            Rvalue::Wrap {
+                meaning,
+                constructor,
+                value,
+            } => Rvalue::Wrap {
+                meaning: *meaning,
+                constructor: *constructor,
+                value: *value,
             },
-            Rvalue::Wrap {meaning, constructor, value} => Rvalue::Wrap {
-                meaning: *meaning, constructor: *constructor, value: *value},
-            Rvalue::Cast {row, from, to, value} => {
-                let mut types = crate::vm::admission::copy_type(from, Rc::clone(&self.meter))?;
+            Rvalue::Cast {
+                row,
+                from,
+                to,
+                value,
+            } => {
+                let mut types = crate::vm::admission::copy_type(
+                    from,
+                    Rc::clone(&self.meter),
+                )?;
                 self.meter.edges(1)?;
                 types.0.push(self.ty(to)?);
                 let to = types.0.pop().expect("copied cast target");
-                Rvalue::Cast {row: *row, from: types.0.pop().expect("copied cast source"), to, value: *value}
+                Rvalue::Cast {
+                    row: *row,
+                    from: types.0.pop().expect("copied cast source"),
+                    to,
+                    value: *value,
+                }
+            }
+            Rvalue::Convert {
+                mode,
+                predicate,
+                value,
+            } => {
+                let mut predicate = crate::vm::admission::copy_predicate(
+                    predicate,
+                    Rc::clone(&self.meter),
+                )?;
+                Rvalue::Convert {
+                    mode: *mode,
+                    predicate: predicate
+                        .0
+                        .pop()
+                        .expect("copied conversion predicate"),
+                    value: *value,
+                }
+            }
+            Rvalue::Pack { tag, value } => Rvalue::Pack {
+                tag: self.ty(tag)?,
+                value: *value,
             },
-            Rvalue::Convert {mode, predicate, value} => {
-                let mut predicate = crate::vm::admission::copy_predicate(predicate, Rc::clone(&self.meter))?;
-                Rvalue::Convert {mode: *mode, predicate: predicate.0.pop().expect("copied conversion predicate"), value: *value}
+            Rvalue::Native { op, args } => Rvalue::Native {
+                op: *op,
+                args: self.mir_scalars(args)?,
             },
-            Rvalue::Pack {tag, value} => Rvalue::Pack {tag: self.ty(tag)?, value: *value},
-            Rvalue::Native {op, args} => Rvalue::Native {op: *op, args: self.mir_scalars(args)?},
         })
     }
-    fn mir_terminator(&self, terminator: &Terminator) -> Result<Terminator, crate::admission::RunBound> {
+    fn mir_terminator(
+        &self,
+        terminator: &Terminator,
+    ) -> Result<Terminator, crate::admission::RunBound> {
         self.meter.nodes(1)?;
         Ok(match terminator {
             Terminator::Goto(block) => Terminator::Goto(*block),
-            Terminator::Switch {value, cases, otherwise} => Terminator::Switch {
-                value: *value, cases: self.mir_scalars(cases)?, otherwise: *otherwise},
-            Terminator::Test {predicate, value, pass, fail} => {
-                let mut predicate = crate::vm::admission::copy_predicate(predicate, Rc::clone(&self.meter))?;
-                Terminator::Test {predicate: predicate.0.pop().expect("copied test predicate"),
-                    value: *value, pass: *pass, fail: *fail}
+            Terminator::Switch {
+                value,
+                cases,
+                otherwise,
+            } => Terminator::Switch {
+                value: *value,
+                cases: self.mir_scalars(cases)?,
+                otherwise: *otherwise,
             },
-            Terminator::Call {callee, args, meanings, dest, target} => {
+            Terminator::Test {
+                predicate,
+                value,
+                pass,
+                fail,
+            } => {
+                let mut predicate = crate::vm::admission::copy_predicate(
+                    predicate,
+                    Rc::clone(&self.meter),
+                )?;
+                Terminator::Test {
+                    predicate: predicate
+                        .0
+                        .pop()
+                        .expect("copied test predicate"),
+                    value: *value,
+                    pass: *pass,
+                    fail: *fail,
+                }
+            }
+            Terminator::Call {
+                callee,
+                args,
+                meanings,
+                dest,
+                target,
+            } => {
                 let args = self.mir_scalars(args)?;
-                let mut meanings = crate::value::resource::Forest(self.types(meanings)?);
+                let mut meanings =
+                    crate::value::resource::Forest(self.types(meanings)?);
                 let callee = match callee {
                     Callee::Body(body) => Callee::Body(*body),
                     Callee::Native(op) => Callee::Native(*op),
                     Callee::Host(declaration) => Callee::Host(*declaration),
                     Callee::Value(value) => Callee::Value(*value),
-                    Callee::Derived {kind, ty} => Callee::Derived {kind: *kind, ty: self.ty(ty)?},
-                    Callee::Dispatch {member, witness} => Callee::Dispatch {member: *member,
+                    Callee::Derived { kind, ty } => Callee::Derived {
+                        kind: *kind,
+                        ty: self.ty(ty)?,
+                    },
+                    Callee::Dispatch { member, witness } => Callee::Dispatch {
+                        member: *member,
                         witness: match witness {
-                            crate::mir::Witness::Value(value) => crate::mir::Witness::Value(*value),
-                            crate::mir::Witness::Meaning(ty) => crate::mir::Witness::Meaning(self.ty(ty)?),
-                        }},
+                            crate::mir::Witness::Value(value) => {
+                                crate::mir::Witness::Value(*value)
+                            }
+                            crate::mir::Witness::Meaning(ty) => {
+                                crate::mir::Witness::Meaning(self.ty(ty)?)
+                            }
+                        },
+                    },
                 };
-                Terminator::Call {callee, args, meanings: core::mem::take(&mut meanings.0), dest: *dest, target: *target}
-            },
+                Terminator::Call {
+                    callee,
+                    args,
+                    meanings: core::mem::take(&mut meanings.0),
+                    dest: *dest,
+                    target: *target,
+                }
+            }
             Terminator::Return => Terminator::Return,
             Terminator::Unreachable => Terminator::Unreachable,
         })
@@ -155,18 +300,37 @@ impl Prepared {
     pub(super) fn program(&self) -> &Program {
         self.program.as_ref().expect("unpublished prepared program")
     }
-    pub(super) fn into_parts(mut self) -> (Rc<Program>, Vec<Option<usize>>, bool) {
-        (Rc::new(self.program.take().expect("prepared program committed once")),
-            core::mem::take(&mut self.mapping), self.fresh)
+    pub(super) fn into_parts(
+        mut self,
+    ) -> (Rc<Program>, Vec<Option<usize>>, bool) {
+        (
+            Rc::new(
+                self.program
+                    .take()
+                    .expect("prepared program committed once"),
+            ),
+            core::mem::take(&mut self.mapping),
+            self.fresh,
+        )
     }
 }
 fn skeleton(
     tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
     host_contracts: Option<Rc<crate::admission::Requirements>>,
 ) -> Program {
-    Program {tables, host_contracts, bodies: Vec::new(), receiver_adapters: Vec::new(),
-        receiver_contexts: Vec::new(), constants: Vec::new(), definitions: Vec::new(),
-        tests: Vec::new(), inits: Vec::new(), globals: Vec::new(), main: 0}
+    Program {
+        tables,
+        host_contracts,
+        bodies: Vec::new(),
+        receiver_adapters: Vec::new(),
+        receiver_contexts: Vec::new(),
+        constants: Vec::new(),
+        definitions: Vec::new(),
+        tests: Vec::new(),
+        inits: Vec::new(),
+        globals: Vec::new(),
+        main: 0,
+    }
 }
 
 pub(super) fn prepare(
@@ -177,34 +341,52 @@ pub(super) fn prepare(
 ) -> Result<Prepared, crate::admission::RunError> {
     if !fresh && kept.is_none() {
         return Err(crate::admission::RunError::InvalidReference {
-            at: crate::admission::Locator::default()});
+            at: crate::admission::Locator::default(),
+        });
     }
     meter.nodes(2)?;
     meter.edges(2)?;
-    let contracts = if fresh {Some(crate::admission::Requirements::empty())}
-        else {kept.and_then(|program| program.host_contracts.as_ref().map(Rc::clone))};
-    let mut prepared = Prepared {program: Some(skeleton(Rc::clone(&incoming.tables), contracts)),
-        mapping: Vec::new(), fresh};
-    let copier = crate::admission::producer::Copier {meter: Rc::clone(&meter)};
+    let contracts = if fresh {
+        Some(crate::admission::Requirements::empty())
+    } else {
+        kept.and_then(|program| program.host_contracts.as_ref().map(Rc::clone))
+    };
+    let mut prepared = Prepared {
+        program: Some(skeleton(Rc::clone(&incoming.tables), contracts)),
+        mapping: Vec::new(),
+        fresh,
+    };
+    let copier = crate::admission::producer::Copier {
+        meter: Rc::clone(&meter),
+    };
     if !fresh {
         let kept = kept.expect("validated reuse has a kept program");
-        let destination = prepared.program.as_mut().expect("scratch destination");
+        let destination =
+            prepared.program.as_mut().expect("scratch destination");
         meter.edges(kept.bodies.len())?;
         for body in &kept.bodies {
             let mut body = copier.mir_body(body)?;
-            destination.bodies.push(body.0.take().expect("completed kept body copy"));
+            destination
+                .bodies
+                .push(body.0.take().expect("completed kept body copy"));
         }
         meter.nodes(kept.constants.len())?;
         meter.edges(kept.constants.len())?;
         for value in &kept.constants {
             // Every current Value is scalar or a shared owner; no nested Clone.
             destination.constants.push(match value {
-                crate::value::Value::Unit | crate::value::Value::Resource(_)
-                | crate::value::Value::Int(_) | crate::value::Value::Big(_)
-                | crate::value::Value::F32(_) | crate::value::Value::F64(_)
-                | crate::value::Value::Text(_) | crate::value::Value::Seq(_)
-                | crate::value::Value::Tuple(_) | crate::value::Value::Record(_)
-                | crate::value::Value::Function(_) | crate::value::Value::Meaning(_)
+                crate::value::Value::Unit
+                | crate::value::Value::Resource(_)
+                | crate::value::Value::Int(_)
+                | crate::value::Value::Big(_)
+                | crate::value::Value::F32(_)
+                | crate::value::Value::F64(_)
+                | crate::value::Value::Text(_)
+                | crate::value::Value::Seq(_)
+                | crate::value::Value::Tuple(_)
+                | crate::value::Value::Record(_)
+                | crate::value::Value::Function(_)
+                | crate::value::Value::Meaning(_)
                 | crate::value::Value::Packed(_) => value.clone(),
             });
         }
@@ -215,14 +397,22 @@ pub(super) fn prepare(
         destination.main = kept.main;
         meter.nodes(kept.receiver_adapters.len())?;
         meter.edges(kept.receiver_adapters.len())?;
-        destination.receiver_adapters.extend(kept.receiver_adapters.iter().cloned());
+        destination
+            .receiver_adapters
+            .extend(kept.receiver_adapters.iter().cloned());
         meter.edges(kept.receiver_contexts.len())?;
         for context in &kept.receiver_contexts {
-            destination.receiver_contexts.push(copy_receiver_context(context.as_ref(), &copier)?);
+            destination
+                .receiver_contexts
+                .push(copy_receiver_context(context.as_ref(), &copier)?);
         }
     }
-    prepared.mapping = Joining::new(prepared.program.as_mut().expect("scratch destination"),
-        incoming, Some(Rc::clone(&meter)))?.join()?;
+    prepared.mapping = Joining::new(
+        prepared.program.as_mut().expect("scratch destination"),
+        incoming,
+        Some(Rc::clone(&meter)),
+    )?
+    .join()?;
     meter.nodes(1)?;
     Ok(prepared)
 }
@@ -230,7 +420,9 @@ fn copy_receiver_context(
     context: Option<&crate::mir::ReceiverContext>,
     copier: &crate::admission::producer::Copier,
 ) -> Result<Option<crate::mir::ReceiverContext>, crate::admission::RunBound> {
-    let Some(context) = context else {return Ok(None);};
+    let Some(context) = context else {
+        return Ok(None);
+    };
     copier.meter.nodes(1)?;
     Ok(Some(crate::mir::ReceiverContext {
         input_contract: context.input_contract,
@@ -260,12 +452,15 @@ pub(super) fn merge_with_map(
         .is_none_or(|kept| !Rc::ptr_eq(&kept.tables, &program.tables));
     if fresh {
         super::release_program(merged);
-        *merged = Some(Rc::new(skeleton(Rc::clone(&program.tables),
-            Some(crate::admission::Requirements::empty()))));
+        *merged = Some(Rc::new(skeleton(
+            Rc::clone(&program.tables),
+            Some(crate::admission::Requirements::empty()),
+        )));
     }
     let kept = Rc::make_mut(merged.as_mut().expect("a program"));
     let mapping = Joining::new(kept, program, None)
-        .and_then(Joining::join).expect("ordinary joining has no proof limit");
+        .and_then(Joining::join)
+        .expect("ordinary joining has no proof limit");
     (fresh, mapping)
 }
 
@@ -322,13 +517,28 @@ struct Joining<'a> {
 }
 
 impl<'a> Joining<'a> {
-    fn new(kept: &'a mut Program, program: &'a Program,
-        meter: Option<Rc<RunMeter>>) -> Result<Self, RunError> {
+    fn new(
+        kept: &'a mut Program,
+        program: &'a Program,
+        meter: Option<Rc<RunMeter>>,
+    ) -> Result<Self, RunError> {
         if let Some(meter) = &meter {
             meter.nodes(1)?;
-            let added = program.definitions.len().saturating_sub(kept.definitions.len())
-                .checked_add(program.definitions.len().saturating_sub(kept.globals.len()))
-                .and_then(|count| count.checked_add(program.tests.len().saturating_sub(kept.tests.len())))
+            let added = program
+                .definitions
+                .len()
+                .saturating_sub(kept.definitions.len())
+                .checked_add(
+                    program
+                        .definitions
+                        .len()
+                        .saturating_sub(kept.globals.len()),
+                )
+                .and_then(|count| {
+                    count.checked_add(
+                        program.tests.len().saturating_sub(kept.tests.len()),
+                    )
+                })
                 .and_then(|count| count.checked_add(program.bodies.len()))
                 .and_then(|count| count.checked_add(program.constants.len()))
                 .ok_or_else(|| meter.refuse(RunBound::Edges))?;
@@ -355,29 +565,47 @@ impl<'a> Joining<'a> {
         let program = self.program;
         // A body the kept program holds already is the same body: the
         // tables are shared and a definition never changes.
-        let known = |kept: &[Option<usize>], own: &[Option<usize>]| -> Result<Vec<_>, RunError> {
+        let known = |kept: &[Option<usize>],
+                     own: &[Option<usize>]|
+         -> Result<Vec<_>, RunError> {
             if let Some(meter) = &self.meter {
-                meter.work(u64::try_from(own.len().min(kept.len()))
-                    .map_err(|_| meter.refuse(RunBound::Work))?)?;
+                meter.work(
+                    u64::try_from(own.len().min(kept.len()))
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
                 meter.edges(own.len().min(kept.len()))?;
             }
-            Ok(own.iter().zip(kept).filter_map(|(own, kept)| Some(((*own)?, (*kept)?))).collect())
+            Ok(own
+                .iter()
+                .zip(kept)
+                .filter_map(|(own, kept)| Some(((*own)?, (*kept)?)))
+                .collect())
         };
         for (own, kept) in known(&self.kept.definitions, &program.definitions)?
             .into_iter()
             .chain(known(&self.kept.tests, &program.tests)?)
-            .chain(known(&self.kept.globals, &program.globals)?) {
-            if self.meter.is_some() && (own >= self.bodies.len() || kept >= self.kept.bodies.len()) {
-                return Err(RunError::InvalidReference {at: Locator::default()});
+            .chain(known(&self.kept.globals, &program.globals)?)
+        {
+            if self.meter.is_some()
+                && (own >= self.bodies.len() || kept >= self.kept.bodies.len())
+            {
+                return Err(RunError::InvalidReference {
+                    at: Locator::default(),
+                });
             }
             self.bodies[own] = Some(kept);
         }
         let mut order = Vec::new();
         if let Some(meter) = &self.meter {
-            let roots = program.definitions.len().checked_add(program.tests.len())
+            let roots = program
+                .definitions
+                .len()
+                .checked_add(program.tests.len())
                 .and_then(|count| count.checked_add(program.globals.len()))
                 .and_then(|count| count.checked_add(program.inits.len()))
-                .and_then(|count| count.checked_add(program.receiver_adapters.len()))
+                .and_then(|count| {
+                    count.checked_add(program.receiver_adapters.len())
+                })
                 .and_then(|count| count.checked_add(1))
                 .ok_or_else(|| meter.refuse(RunBound::Edges))?;
             meter.edges(roots)?;
@@ -393,23 +621,39 @@ impl<'a> Joining<'a> {
             .chain([program.main]);
         let mut pending: Vec<usize> = roots.collect();
         while !pending.is_empty() {
-            if let Some(meter) = &self.meter {meter.work(1)?;}
+            if let Some(meter) = &self.meter {
+                meter.work(1)?;
+            }
             let body = pending.pop().expect("pending reachable body");
             if self.meter.is_some() && body >= self.bodies.len() {
-                return Err(RunError::InvalidReference {at: Locator::default()});
+                return Err(RunError::InvalidReference {
+                    at: Locator::default(),
+                });
             }
-            if self.bodies[body].is_some() {continue;}
-            if let Some(meter) = &self.meter {meter.edges(2)?;}
-            self.bodies[body] = Some(self.kept.bodies.len().checked_add(order.len())
-                .ok_or(RunError::InvalidReference {at: Locator::default()})?);
+            if self.bodies[body].is_some() {
+                continue;
+            }
+            if let Some(meter) = &self.meter {
+                meter.edges(2)?;
+            }
+            self.bodies[body] =
+                Some(self.kept.bodies.len().checked_add(order.len()).ok_or(
+                    RunError::InvalidReference {
+                        at: Locator::default(),
+                    },
+                )?);
             order.push(body);
             each_body(&program.bodies[body], self.meter.as_ref(), |next| {
-                if let Some(meter) = &self.meter {meter.edges(1)?;}
+                if let Some(meter) = &self.meter {
+                    meter.edges(1)?;
+                }
                 pending.push(next);
                 Ok(())
             })?;
         }
-        if let Some(meter) = &self.meter {meter.edges(order.len())?;}
+        if let Some(meter) = &self.meter {
+            meter.edges(order.len())?;
+        }
         for body in order {
             let renumbered = self.renumbered(&program.bodies[body])?;
             self.kept.bodies.push(renumbered);
@@ -418,8 +662,12 @@ impl<'a> Joining<'a> {
             bodies[body].expect("every root is joined")
         };
         if let Some(meter) = &self.meter {
-            for own in [&program.definitions, &program.tests, &program.globals] {
-                meter.work(u64::try_from(own.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+            for own in [&program.definitions, &program.tests, &program.globals]
+            {
+                meter.work(
+                    u64::try_from(own.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
             }
         }
         for (map, own) in [
@@ -435,12 +683,19 @@ impl<'a> Joining<'a> {
         }
         if let Some(meter) = &self.meter {
             if self.kept.receiver_contexts.len() > self.kept.bodies.len()
-                || program.receiver_contexts.len() > self.bodies.len() {
-                return Err(RunError::InvalidReference {at: Locator::default()});
+                || program.receiver_contexts.len() > self.bodies.len()
+            {
+                return Err(RunError::InvalidReference {
+                    at: Locator::default(),
+                });
             }
-            meter.edges(self.kept.bodies.len() - self.kept.receiver_contexts.len())?;
-            meter.work(u64::try_from(program.receiver_contexts.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.edges(
+                self.kept.bodies.len() - self.kept.receiver_contexts.len(),
+            )?;
+            meter.work(
+                u64::try_from(program.receiver_contexts.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
         }
         self.kept
             .receiver_contexts
@@ -450,26 +705,40 @@ impl<'a> Joining<'a> {
                 if let Some(context) = context {
                     self.kept.receiver_contexts[kept] = match &self.meter {
                         Some(meter) => {
-                            if let Some(old) = &self.kept.receiver_contexts[kept] {
-                                meter.work(u64::try_from(old.input_parameters.len())
-                                    .map_err(|_| meter.refuse(RunBound::Work))?)?;
+                            if let Some(old) =
+                                &self.kept.receiver_contexts[kept]
+                            {
+                                meter.work(
+                                    u64::try_from(old.input_parameters.len())
+                                        .map_err(|_| {
+                                        meter.refuse(RunBound::Work)
+                                    })?,
+                                )?;
                             }
-                            copy_receiver_context(Some(context),
-                                &crate::admission::producer::Copier {meter: Rc::clone(meter)})?
-                        },
+                            copy_receiver_context(
+                                Some(context),
+                                &crate::admission::producer::Copier {
+                                    meter: Rc::clone(meter),
+                                },
+                            )?
+                        }
                         None => Some(context.clone()),
                     };
                 }
             }
         }
         if let Some(meter) = &self.meter {
-            meter.work(u64::try_from(program.receiver_adapters.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(program.receiver_adapters.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
         }
         for adapter in &program.receiver_adapters {
             if let Some(meter) = &self.meter {
-                meter.work(u64::try_from(self.kept.receiver_adapters.len())
-                    .map_err(|_| meter.refuse(RunBound::Work))?)?;
+                meter.work(
+                    u64::try_from(self.kept.receiver_adapters.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
             }
             let mut adapter = adapter.clone();
             adapter.body = at(adapter.body, &self.bodies);
@@ -479,29 +748,35 @@ impl<'a> Joining<'a> {
                     && kept.target == adapter.target
                     && kept.receiver_spot == adapter.receiver_spot
             }) {
-                if let Some(meter) = &self.meter {meter.nodes(1)?; meter.edges(1)?;}
+                if let Some(meter) = &self.meter {
+                    meter.nodes(1)?;
+                    meter.edges(1)?;
+                }
                 self.kept.receiver_adapters.push(adapter);
             }
         }
         self.kept.host_contracts = match &self.meter {
             Some(meter) => crate::admission::Requirements::joined_bounded(
-            self.kept.host_contracts.as_deref(),
-            program.host_contracts.as_deref(),
-            &self.bodies,
-            self.kept.bodies.len(),
-            &self.kept.tables.borrow(), Rc::clone(meter),
-        )?,
+                self.kept.host_contracts.as_deref(),
+                program.host_contracts.as_deref(),
+                &self.bodies,
+                self.kept.bodies.len(),
+                &self.kept.tables.borrow(),
+                Rc::clone(meter),
+            )?,
             None => crate::admission::Requirements::joined(
-            self.kept.host_contracts.as_deref(),
-            program.host_contracts.as_deref(),
-            &self.bodies,
-            self.kept.bodies.len(),
-            &self.kept.tables.borrow(),
-        ),
+                self.kept.host_contracts.as_deref(),
+                program.host_contracts.as_deref(),
+                &self.bodies,
+                self.kept.bodies.len(),
+                &self.kept.tables.borrow(),
+            ),
         };
         if let Some(meter) = &self.meter {
-            meter.work(u64::try_from(self.kept.inits.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(self.kept.inits.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
             meter.edges(program.inits.len())?;
         }
         self.kept.inits = program
@@ -516,16 +791,25 @@ impl<'a> Joining<'a> {
     /// A body of `program` with its body and constant indices in `kept`.
     fn renumbered(&mut self, body: &Body) -> Result<Body, RunError> {
         let mut owned = match &self.meter {
-            Some(meter) => crate::admission::producer::Copier {meter: Rc::clone(meter)}.mir_body(body)?,
+            Some(meter) => crate::admission::producer::Copier {
+                meter: Rc::clone(meter),
+            }
+            .mir_body(body)?,
             None => BodyCopy(Some(body.clone())),
         };
         let body = owned.0.as_mut().expect("owned renumbered body");
         if let Some(meter) = &self.meter {
-            meter.work(u64::try_from(body.blocks.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(body.blocks.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
         }
         for block in &mut body.blocks {
             if let Some(meter) = &self.meter {
-                meter.work(u64::try_from(block.statements.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                meter.work(
+                    u64::try_from(block.statements.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
                 meter.work(1)?;
             }
             for statement in &mut block.statements {
@@ -555,7 +839,10 @@ impl<'a> Joining<'a> {
                         | Callee::Dispatch { .. } => {}
                     }
                     if let Some(meter) = &self.meter {
-                        meter.work(u64::try_from(args.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                        meter.work(
+                            u64::try_from(args.len())
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
                     }
                     for arg in args.iter_mut() {
                         self.operand(arg)?;
@@ -589,7 +876,10 @@ impl<'a> Joining<'a> {
             | Rvalue::Array(values)
             | Rvalue::Native { args: values, .. } => {
                 if let Some(meter) = &self.meter {
-                    meter.work(u64::try_from(values.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                    meter.work(
+                        u64::try_from(values.len())
+                            .map_err(|_| meter.refuse(RunBound::Work))?,
+                    )?;
                 }
                 for value in values.iter_mut() {
                     self.operand(value)?;
@@ -598,26 +888,37 @@ impl<'a> Joining<'a> {
             Rvalue::Closure { body, captures, .. } => {
                 *body = self.body(*body)?;
                 if let Some(meter) = &self.meter {
-                    meter.work(u64::try_from(captures.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                    meter.work(
+                        u64::try_from(captures.len())
+                            .map_err(|_| meter.refuse(RunBound::Work))?,
+                    )?;
                 }
                 for value in captures.iter_mut() {
                     self.operand(value)?;
                 }
             }
         }
-    Ok(())
+        Ok(())
     }
 
     fn operand(&mut self, operand: &mut Operand) -> Result<(), RunError> {
         if let Operand::Const(index) = operand {
             let own = *index;
-            if self.meter.is_some() && (own >= self.constants.len() || own >= self.program.constants.len()) {
-                return Err(RunError::InvalidReference {at: Locator::default()});
+            if self.meter.is_some()
+                && (own >= self.constants.len()
+                    || own >= self.program.constants.len())
+            {
+                return Err(RunError::InvalidReference {
+                    at: Locator::default(),
+                });
             }
             *index = if let Some(kept) = self.constants[own] {
                 kept
             } else {
-                if let Some(meter) = &self.meter {meter.nodes(1)?; meter.edges(1)?;}
+                if let Some(meter) = &self.meter {
+                    meter.nodes(1)?;
+                    meter.edges(1)?;
+                }
                 self.kept
                     .constants
                     .push(self.program.constants[own].clone());
@@ -632,27 +933,49 @@ impl<'a> Joining<'a> {
     fn body(&self, index: usize) -> Result<usize, RunError> {
         if self.meter.is_some() {
             return self.bodies.get(index).copied().flatten().ok_or(
-                RunError::InvalidReference {at: Locator::default()});
+                RunError::InvalidReference {
+                    at: Locator::default(),
+                },
+            );
         }
         Ok(self.bodies[index].expect("a reachable body is joined"))
     }
 }
 
 /// Every body a body names: a closure's and a direct call's.
-fn each_body(body: &Body, meter: Option<&Rc<RunMeter>>,
-    mut found: impl FnMut(usize) -> Result<(), RunError>) -> Result<(), RunError> {
+fn each_body(
+    body: &Body,
+    meter: Option<&Rc<RunMeter>>,
+    mut found: impl FnMut(usize) -> Result<(), RunError>,
+) -> Result<(), RunError> {
     if let Some(meter) = meter {
-        meter.work(u64::try_from(body.blocks.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+        meter.work(
+            u64::try_from(body.blocks.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
     }
     for block in &body.blocks {
         if let Some(meter) = meter {
-            meter.work(u64::try_from(block.statements.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+            meter.work(
+                u64::try_from(block.statements.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
             meter.work(1)?;
         }
         for statement in &block.statements {
-            if let Statement::Assign(_, Rvalue::Closure { body, .. }) = statement {found(*body)?;}
+            if let Statement::Assign(_, Rvalue::Closure { body, .. }) =
+                statement
+            {
+                found(*body)?;
+            }
         }
-        if let Terminator::Call {callee: Callee::Body(body), ..} = &block.terminator {found(*body)?;}
+        if let Terminator::Call {
+            callee: Callee::Body(body),
+            ..
+        } = &block.terminator
+        {
+            found(*body)?;
+        }
     }
     Ok(())
 }
@@ -665,19 +988,36 @@ mod tests {
     #[test]
     fn prepared_join_reuses_original_mapping_without_mutating_kept_program() {
         let mut source = crate::admission::producer::CheckedSession::new(
-            crate::decl::Declarations::new(), crate::check::Options::default(),
-            Limits::default(), ProducerLimits::default()).unwrap();
-        let crate::embed::Outcome::Done(Ok(first)) = source.line(
-            "type Box<T> { value: T }\nfirst = x => Box x\nfirst 7")
-        else {panic!("original first source");};
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let crate::embed::Outcome::Done(Ok(first)) = source
+            .line("type Box<T> { value: T }\nfirst = x => Box x\nfirst 7")
+        else {
+            panic!("original first source");
+        };
         assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
         let first = first.into_executable().unwrap();
-        let kept = prepare(None, &first.0.program, true,
-            Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let crate::embed::Outcome::Done(Ok(second)) = source.line(
-            "second = x => first x\n(second \"s\", first 8)")
-        else {panic!("original later source");};
-        assert!(second.diagnostics().is_empty(), "{:?}", second.diagnostics());
+        let kept = prepare(
+            None,
+            &first.0.program,
+            true,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let crate::embed::Outcome::Done(Ok(second)) =
+            source.line("second = x => first x\n(second \"s\", first 8)")
+        else {
+            panic!("original later source");
+        };
+        assert!(
+            second.diagnostics().is_empty(),
+            "{:?}",
+            second.diagnostics()
+        );
         let second = second.into_executable().unwrap();
         assert!(Rc::ptr_eq(&first.0.owner, &second.0.owner));
         assert!(!Rc::ptr_eq(&first.0.catalog, &second.0.catalog));
@@ -685,8 +1025,13 @@ mod tests {
         let constants_storage = kept.program().constants.as_ptr();
         let tables = Rc::as_ptr(&kept.program().tables);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let joined = prepare(Some(kept.program()), &second.0.program, false,
-            Rc::clone(&meter)).unwrap();
+        let joined = prepare(
+            Some(kept.program()),
+            &second.0.program,
+            false,
+            Rc::clone(&meter),
+        )
+        .unwrap();
         assert!(!joined.fresh);
         let mut ordinary = kept.program().clone();
         ordinary.tables = Rc::clone(&second.0.program.tables);
@@ -702,17 +1047,35 @@ mod tests {
         assert_eq!(joined.program().globals, ordinary_program.globals);
         assert_eq!(joined.program().inits, ordinary_program.inits);
         assert_eq!(joined.program().main, ordinary_program.main);
-        assert_eq!(joined.program().receiver_adapters, ordinary_program.receiver_adapters);
-        assert_eq!(joined.program().receiver_contexts, ordinary_program.receiver_contexts);
+        assert_eq!(
+            joined.program().receiver_adapters,
+            ordinary_program.receiver_adapters
+        );
+        assert_eq!(
+            joined.program().receiver_contexts,
+            ordinary_program.receiver_contexts
+        );
         assert!(joined.mapping.iter().enumerate().any(|(own, target)| target.is_some_and(|target| target != own)),
             "actual nonidentity physical body mapping");
         let used = meter.charges();
-        let exact = RunLimits {nodes: used.nodes, edges: used.edges,
-            members: used.members, work: used.work};
-        prepare(Some(kept.program()), &second.0.program, false,
-            Rc::new(RunMeter::new(exact))).unwrap();
-        for (bound, amount) in [(RunBound::Nodes, used.nodes as u64),
-            (RunBound::Edges, used.edges as u64), (RunBound::Work, used.work)] {
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        prepare(
+            Some(kept.program()),
+            &second.0.program,
+            false,
+            Rc::new(RunMeter::new(exact)),
+        )
+        .unwrap();
+        for (bound, amount) in [
+            (RunBound::Nodes, used.nodes as u64),
+            (RunBound::Edges, used.edges as u64),
+            (RunBound::Work, used.work),
+        ] {
             assert!(amount > 0);
             for remaining in [0, amount - 1] {
                 let mut limits = exact;
@@ -722,11 +1085,16 @@ mod tests {
                     RunBound::Work => limits.work = remaining,
                     _ => unreachable!(),
                 }
-                assert!(matches!(prepare(Some(kept.program()), &second.0.program, false,
+                assert!(
+                    matches!(prepare(Some(kept.program()), &second.0.program, false,
                     Rc::new(RunMeter::new(limits))),
-                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
+                    Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound)
+                );
                 assert_eq!(kept.program().bodies.as_ptr(), body_storage);
-                assert_eq!(kept.program().constants.as_ptr(), constants_storage);
+                assert_eq!(
+                    kept.program().constants.as_ptr(),
+                    constants_storage
+                );
                 assert_eq!(Rc::as_ptr(&kept.program().tables), tables);
             }
         }

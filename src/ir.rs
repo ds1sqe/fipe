@@ -64,11 +64,14 @@ pub struct Tables {
 pub(crate) struct Instantiation {
     pub(crate) node: usize,
     pub(crate) target: InstantiationTarget,
-    pub(crate) row: Option<(usize,usize)>,
+    pub(crate) row: Option<(usize, usize)>,
     pub(crate) bindings: Rc<InstantiationBindings>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InstantiationTarget { Slot(usize), Definition(usize) }
+pub(crate) enum InstantiationTarget {
+    Slot(usize),
+    Definition(usize),
+}
 /// Shared immutable roots make ordinary index forks shallow at this seam.
 #[derive(Default)]
 pub(crate) struct InstantiationBindings {
@@ -76,13 +79,23 @@ pub(crate) struct InstantiationBindings {
     pub(crate) arguments: crate::value::resource::Forest,
 }
 impl core::fmt::Debug for InstantiationBindings {
-    fn fmt(&self,f:&mut core::fmt::Formatter<'_>)->core::fmt::Result {
-        f.debug_struct("InstantiationBindings").field("parameters",&self.parameters).field("arguments",&self.arguments.0.len()).finish()
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("InstantiationBindings")
+            .field("parameters", &self.parameters)
+            .field("arguments", &self.arguments.0.len())
+            .finish()
     }
 }
 impl PartialEq for InstantiationBindings {
-    fn eq(&self,other:&Self)->bool {
-        self.parameters==other.parameters && self.arguments.0.len()==other.arguments.0.len() && self.arguments.0.iter().zip(&other.arguments.0).all(|(a,b)|crate::value::resource::type_equal(a,b))
+    fn eq(&self, other: &Self) -> bool {
+        self.parameters == other.parameters
+            && self.arguments.0.len() == other.arguments.0.len()
+            && self
+                .arguments
+                .0
+                .iter()
+                .zip(&other.arguments.0)
+                .all(|(a, b)| crate::value::resource::type_equal(a, b))
     }
 }
 impl Eq for InstantiationBindings {}

@@ -90,7 +90,7 @@ impl Run {
         work: &super::resource::Work,
     ) -> Result<Self, Reason> {
         let entry = job.guard().entry;
-        if let Err(reason)=work.allocation(1,1,1) {
+        if let Err(reason) = work.allocation(1, 1, 1) {
             crate::value::resource::Values::drain(value);
             return Err(reason);
         }
@@ -112,8 +112,8 @@ impl Run {
         tables: &ir::Tables,
         work: &super::resource::Work,
     ) -> Result<Self, Reason> {
-        let mut values=crate::value::resource::Values(values);
-        work.allocation(1,1,values.0.len())?;
+        let mut values = crate::value::resource::Values(values);
+        work.allocation(1, 1, values.0.len())?;
         let mut copied =
             super::resource::copy_predicate(root.predicate(), tables, work)?;
         values.0.reverse();
@@ -154,9 +154,14 @@ impl Run {
                 Ok(copied) => copied,
                 Err(reason) => return Some(Step::Fault(reason)),
             };
-            if let Err(reason)=ctx.work.allocation(1,2,2) {return Some(Step::Fault(reason));}
-            let value=self.rest.pop().expect("next component");
-            crate::value::resource::Values::drain(core::mem::replace(&mut self.value,value));
+            if let Err(reason) = ctx.work.allocation(1, 2, 2) {
+                return Some(Step::Fault(reason));
+            }
+            let value = self.rest.pop().expect("next component");
+            crate::value::resource::Values::drain(core::mem::replace(
+                &mut self.value,
+                value,
+            ));
             self.stack = alloc::vec![Node {
                 kind: Kind::All,
                 parts: core::mem::take(&mut copied.0),
@@ -176,17 +181,19 @@ impl Run {
     ) -> Step {
         let mut result = returned.map(|value| ctx.prelude.is_true(&value));
         loop {
-            if let Err(reason)=ctx.work.proof(1) {return Step::Fault(reason);}
+            if let Err(reason) = ctx.work.proof(1) {
+                return Step::Fault(reason);
+            }
             if let Some(decided) = result.take() {
-                match self.settle(decided,ctx.work) {
-                    Err(reason)=>return Step::Fault(reason),
-                    Ok(result)=>match result {
-                    Some(verdict) => match self.conclude(verdict, ctx) {
-                        Some(step) => return step,
+                match self.settle(decided, ctx.work) {
+                    Err(reason) => return Step::Fault(reason),
+                    Ok(result) => match result {
+                        Some(verdict) => match self.conclude(verdict, ctx) {
+                            Some(step) => return step,
+                            None => continue,
+                        },
                         None => continue,
                     },
-                    None => continue,
-                    }
                 }
             }
             let Some(node) = self.stack.last_mut() else {
@@ -209,7 +216,9 @@ impl Run {
                 result = Some(exhausted);
                 continue;
             }
-            if let Err(reason)=ctx.work.allocation(3,2,2) {return Step::Fault(reason);}
+            if let Err(reason) = ctx.work.allocation(3, 2, 2) {
+                return Step::Fault(reason);
+            }
             let part = core::mem::replace(
                 &mut node.parts[node.next],
                 Predicate::All(Vec::new()),
@@ -271,7 +280,9 @@ impl Run {
                         Ok(meanings) => meanings,
                         Err(reason) => return Step::Fault(reason),
                     };
-                    if let Err(reason)=ctx.work.allocation(1,1,1) {return Step::Fault(reason);}
+                    if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+                        return Step::Fault(reason);
+                    }
                     return Step::Call(Invoke::Body {
                         body,
                         args: alloc::vec![self.value.clone()],
@@ -285,17 +296,25 @@ impl Run {
 
     /// Fold a leaf's verdict into the combinators above it; the run's
     /// verdict when they are all decided.
-    fn settle(&mut self, mut decided: bool, work:&super::resource::Work) -> Result<Option<bool>,Reason> {
+    fn settle(
+        &mut self,
+        mut decided: bool,
+        work: &super::resource::Work,
+    ) -> Result<Option<bool>, Reason> {
         loop {
             work.proof(1)?;
-            let Some(node) = self.stack.last_mut() else {return Ok(None)};
+            let Some(node) = self.stack.last_mut() else {
+                return Ok(None);
+            };
             let short = match node.kind {
                 Kind::All if !decided => Some(false),
                 Kind::Any if decided => Some(true),
                 Kind::Not => Some(!decided),
                 Kind::All | Kind::Any => None,
             };
-            let Some(verdict) = short else {return Ok(None)};
+            let Some(verdict) = short else {
+                return Ok(None);
+            };
             self.stack.pop();
             if self.stack.is_empty() {
                 return Ok(Some(verdict));
@@ -305,15 +324,25 @@ impl Run {
     }
 
     fn finish(&mut self, verdict: bool, ctx: &Ctx<'_>) -> Step {
-        if let Err(reason)=ctx.work.allocation(1,1,1) {return Step::Fault(reason);}
-        let output=match self.after {
-            After::Branch=>ctx.work.allocation(1,0,1),
-            After::Convert(ir::ConversionMode::TryCheck)=>ctx.work.allocation(if verdict {1} else {2},1,1),
-            _=>Ok(()),
+        if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+            return Step::Fault(reason);
+        }
+        let output = match self.after {
+            After::Branch => ctx.work.allocation(1, 0, 1),
+            After::Convert(ir::ConversionMode::TryCheck) => {
+                ctx.work.allocation(if verdict { 1 } else { 2 }, 1, 1)
+            }
+            _ => Ok(()),
         };
-        if let Err(reason)=output {return Step::Fault(reason);}
+        if let Err(reason) = output {
+            return Step::Fault(reason);
+        }
         self.verdict = Some(verdict);
-        let mut value=crate::value::resource::Values(alloc::vec![core::mem::replace(&mut self.value,Value::Unit)]);
+        let mut value =
+            crate::value::resource::Values(alloc::vec![core::mem::replace(
+                &mut self.value,
+                Value::Unit
+            )]);
         match self.after {
             After::Branch => Step::Done(ctx.prelude.bool(verdict)),
             After::Enter(_) if verdict => Step::Done(Value::Unit),
@@ -361,7 +390,12 @@ impl Drop for Node {
 impl Drop for Run {
     fn drop(&mut self) {
         self.stack.clear();
-        crate::value::resource::Values::drain(core::mem::replace(&mut self.value, Value::Unit));
-        drop(crate::value::resource::Values(core::mem::take(&mut self.rest)));
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.value,
+            Value::Unit,
+        ));
+        drop(crate::value::resource::Values(core::mem::take(
+            &mut self.rest,
+        )));
     }
 }

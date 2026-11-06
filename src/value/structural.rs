@@ -325,25 +325,44 @@ pub(crate) enum DefaultLeaf {
     Record { meaning: usize, constructor: usize },
 }
 
-pub(crate) fn default_leaf(ty: &ir::Type, tables: &ir::Tables, prelude: &Prelude)
-    -> Option<DefaultLeaf> {
+pub(crate) fn default_leaf(
+    ty: &ir::Type,
+    tables: &ir::Tables,
+    prelude: &Prelude,
+) -> Option<DefaultLeaf> {
     let index = match ty {
         ir::Type::Unit => return Some(DefaultLeaf::Unit),
-        ir::Type::Meaning {index, ..} => *index,
+        ir::Type::Meaning { index, .. } => *index,
         _ => return None,
     };
-    Some(if Some(index) == prelude.integer {DefaultLeaf::Integer}
-        else if Some(index) == prelude.f32 {DefaultLeaf::F32}
-        else if Some(index) == prelude.f64 {DefaultLeaf::F64}
-        else if Some(index) == prelude.string {DefaultLeaf::Text}
-        else if [prelude.vec, prelude.deque].contains(&Some(index)) {DefaultLeaf::Sequence}
-        else if [prelude.maybe, prelude.bool].contains(&Some(index)) {
-            DefaultLeaf::Record {meaning: index, constructor: 1}
-        } else {
-            let [constructor] = tables.meanings.get(index)?.constructors.as_slice() else {return None;};
-            if !constructor.fields.is_empty() {return None;}
-            DefaultLeaf::Record {meaning: index, constructor: 0}
-        })
+    Some(if Some(index) == prelude.integer {
+        DefaultLeaf::Integer
+    } else if Some(index) == prelude.f32 {
+        DefaultLeaf::F32
+    } else if Some(index) == prelude.f64 {
+        DefaultLeaf::F64
+    } else if Some(index) == prelude.string {
+        DefaultLeaf::Text
+    } else if [prelude.vec, prelude.deque].contains(&Some(index)) {
+        DefaultLeaf::Sequence
+    } else if [prelude.maybe, prelude.bool].contains(&Some(index)) {
+        DefaultLeaf::Record {
+            meaning: index,
+            constructor: 1,
+        }
+    } else {
+        let [constructor] = tables.meanings.get(index)?.constructors.as_slice()
+        else {
+            return None;
+        };
+        if !constructor.fields.is_empty() {
+            return None;
+        }
+        DefaultLeaf::Record {
+            meaning: index,
+            constructor: 0,
+        }
+    })
 }
 
 /// The default of a type: `0`, `0.0`, `""`, `[]`, `Nothing`, `False`,
@@ -365,8 +384,13 @@ pub fn default(
             DefaultLeaf::F64 => Value::F64(0.0),
             DefaultLeaf::Text => Value::text(""),
             DefaultLeaf::Sequence => Value::seq(Vec::new()),
-            DefaultLeaf::Record {meaning, constructor} => Value::Record(Rc::new(Record {
-                meaning, constructor, fields: Vec::new(),
+            DefaultLeaf::Record {
+                meaning,
+                constructor,
+            } => Value::Record(Rc::new(Record {
+                meaning,
+                constructor,
+                fields: Vec::new(),
             })),
         });
     }

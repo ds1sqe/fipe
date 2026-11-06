@@ -78,7 +78,7 @@ impl Machine {
                     return Err(invalid());
                 };
                 let mut values = crate::value::resource::Values(
-                    alloc::rc::Rc::try_unwrap(values).map_err(|_| invalid())?
+                    alloc::rc::Rc::try_unwrap(values).map_err(|_| invalid())?,
                 );
                 let end = arity.checked_add(1).ok_or_else(invalid)?;
                 let shape = program.bodies.get(body).ok_or_else(invalid)?;
@@ -91,7 +91,9 @@ impl Machine {
                 if frame.body != body || end > frame.locals.len() {
                     return Err(invalid());
                 }
-                for (spot, value) in core::mem::take(&mut values.0).into_iter().enumerate() {
+                for (spot, value) in
+                    core::mem::take(&mut values.0).into_iter().enumerate()
+                {
                     frame.set_local(spot + 1, value);
                 }
                 Ok(Flow::Continue)
@@ -141,7 +143,7 @@ impl Machine {
                     .result
                     .as_ref()
                     .map(super::admission::InvocationShape::result),
-                shape: if checked {frame.result.as_ref()} else {None},
+                shape: if checked { frame.result.as_ref() } else { None },
                 checked,
                 work: &work,
             };
@@ -181,7 +183,8 @@ impl Machine {
         pending: Pending,
         start: Start,
     ) -> Result<Flow, Fault> {
-        NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,start.node,reason))?;
+        NativeFrame::reserve(&self.resource_work().independent())
+            .map_err(|reason| Self::fault(program, start.node, reason))?;
         self.frames.push(Frame::Native(NativeFrame {
             node: start.node,
             pending,
@@ -200,9 +203,14 @@ impl Machine {
         node: usize,
     ) -> Result<Flow, Fault> {
         match invoke {
-            Invoke::Function(function, args, shape) => {
-                self.call_value_shaped(program, &function, args, shape.as_ref(), back, node)
-            }
+            Invoke::Function(function, args, shape) => self.call_value_shaped(
+                program,
+                &function,
+                args,
+                shape.as_ref(),
+                back,
+                node,
+            ),
             Invoke::Body {
                 body,
                 args,
@@ -210,7 +218,15 @@ impl Machine {
                 shape,
             } => {
                 let mut meanings = crate::value::resource::Forest(meanings);
-                self.checked_meanings(program,body,&mut meanings,shape.as_ref(),0,None).map_err(|reason|Self::fault(program,node,reason))?;
+                self.checked_meanings(
+                    program,
+                    body,
+                    &mut meanings,
+                    shape.as_ref(),
+                    0,
+                    None,
+                )
+                .map_err(|reason| Self::fault(program, node, reason))?;
                 BodyFrame::reserve(
                     program,
                     body,

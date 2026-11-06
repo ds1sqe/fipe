@@ -61,14 +61,19 @@ pub struct NativeFrame {
 }
 
 impl NativeFrame {
-    pub(super) fn reserve(work: &super::resource::Work) -> Result<(),crate::value::Reason> {
-        work.allocation(1,1,1)
+    pub(super) fn reserve(
+        work: &super::resource::Work,
+    ) -> Result<(), crate::value::Reason> {
+        work.allocation(1, 1, 1)
     }
 }
 
 impl BodyFrame {
     pub(super) fn set_local(&mut self, index: usize, value: Value) {
-        crate::value::resource::Values::drain(core::mem::replace(&mut self.locals[index], Value::Unit));
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.locals[index],
+            Value::Unit,
+        ));
         self.locals[index] = value;
     }
 

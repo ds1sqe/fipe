@@ -15,8 +15,19 @@ use crate::{
 };
 use alloc::{format, rc::Rc, vec::Vec};
 
-pub(super) fn receiver_row(receiver:ir::Type)->ir::DispatchRow {
-    ir::DispatchRow {input_contract:None,ty:ir::Type::Unit,declared_arity:None,receiver,receiver_spot:Some(0),argument:None,target:ir::Implementation::Derived {kind:ir::Derived::Default,ty:ir::Type::Unit}}
+pub(super) fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
+    ir::DispatchRow {
+        input_contract: None,
+        ty: ir::Type::Unit,
+        declared_arity: None,
+        receiver,
+        receiver_spot: Some(0),
+        argument: None,
+        target: ir::Implementation::Derived {
+            kind: ir::Derived::Default,
+            ty: ir::Type::Unit,
+        },
+    }
 }
 
 /// The selected adapter's receiver and operation witnesses; the caller retains
@@ -32,13 +43,19 @@ pub(super) fn adapter_prefix(
     let tables = program.tables.borrow();
     let invalid = || Reason::Host("invalid selected receiver adapter".into());
     let body = program.bodies.get(adapter.body).ok_or_else(invalid)?;
-    let context = program.receiver_contexts.get(adapter.body)
-        .and_then(Option::as_ref).ok_or_else(invalid)?;
+    let context = program
+        .receiver_contexts
+        .get(adapter.body)
+        .and_then(Option::as_ref)
+        .ok_or_else(invalid)?;
     work.nodes(1)?;
     work.edges(1)?;
     let mut types = Forest::default();
     let receiver = super::resource::substitute_bindings(
-        &row.receiver, bindings, &tables, work,
+        &row.receiver,
+        bindings,
+        &tables,
+        work,
     )?;
     types.0.push(receiver);
     let mut operation = Forest::default();
@@ -46,11 +63,15 @@ pub(super) fn adapter_prefix(
         work.nodes(1)?;
         work.edges(meanings.len())?;
         for ty in meanings {
-            let ty = super::resource::substitute_bindings(ty, bindings, &tables, work)?;
+            let ty = super::resource::substitute_bindings(
+                ty, bindings, &tables, work,
+            )?;
             operation.0.push(ty);
         }
     } else {
-        let end = context.protocol_result.as_ref()
+        let end = context
+            .protocol_result
+            .as_ref()
             .map_or(body.hidden.len(), |result| result.meaning);
         let hidden = body.hidden.get(1..end).ok_or_else(invalid)?;
         for id in &context.input_parameters {
@@ -64,7 +85,10 @@ pub(super) fn adapter_prefix(
         work.edges(hidden.len())?;
         for id in hidden {
             let ty = super::resource::substitute_bindings(
-                &ir::Type::Parameter(*id), bindings, &tables, work,
+                &ir::Type::Parameter(*id),
+                bindings,
+                &tables,
+                work,
             )?;
             operation.0.push(ty);
         }
@@ -99,10 +123,14 @@ pub(super) enum Invoke {
 }
 
 impl Invoke {
-    pub(super) fn with_shape(mut self,shape:Option<super::admission::InvocationShape>)->Self {
+    pub(super) fn with_shape(
+        mut self,
+        shape: Option<super::admission::InvocationShape>,
+    ) -> Self {
         match &mut self {
-            Self::Function(_,_,current)|Self::Body {shape:current,..}=>*current=shape,
-            Self::Value(_)|Self::Declared {..}|Self::Native(_)=>(),
+            Self::Function(_, _, current)
+            | Self::Body { shape: current, .. } => *current = shape,
+            Self::Value(_) | Self::Declared { .. } | Self::Native(_) => (),
         }
         self
     }
@@ -128,7 +156,15 @@ impl Machine {
         let fault = |reason| Self::fault(program, node, reason);
         match callee {
             Callee::Body(body) => {
-                self.checked_meanings(program,*body,&mut meanings,shape.as_ref(),0,None).map_err(fault)?;
+                self.checked_meanings(
+                    program,
+                    *body,
+                    &mut meanings,
+                    shape.as_ref(),
+                    0,
+                    None,
+                )
+                .map_err(fault)?;
                 BodyFrame::reserve(
                     program,
                     *body,
@@ -259,7 +295,14 @@ impl Machine {
             Callee::Value(operand) => {
                 let function =
                     self.operand(program, *operand).map_err(&fault)?;
-                self.call_value_shaped(program, &function, args, shape.as_ref(), back, node)
+                self.call_value_shaped(
+                    program,
+                    &function,
+                    args,
+                    shape.as_ref(),
+                    back,
+                    node,
+                )
             }
         }
     }
@@ -307,7 +350,7 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut args=crate::value::resource::Values(args);
+        let mut args = crate::value::resource::Values(args);
         let natives = self.natives();
         // A declared row of a host's namespace is a host call.
         let Some(native) = natives
@@ -315,7 +358,14 @@ impl Machine {
             .map_err(|reason| Self::fault(program, node, reason))?
         else {
             let shape = shape.expect("a host call has an actual result");
-            return self.host_shaped(program, op, core::mem::take(&mut args.0), shape, back, node);
+            return self.host_shaped(
+                program,
+                op,
+                core::mem::take(&mut args.0),
+                shape,
+                back,
+                node,
+            );
         };
         self.pay_native(native, &args.0)
             .map_err(|reason| Self::fault(program, node, reason))?;
@@ -332,13 +382,18 @@ impl Machine {
                 result: shape
                     .as_ref()
                     .map(super::admission::InvocationShape::result),
-                shape: if self.has_checked_context() {shape.as_ref()} else {None},
+                shape: if self.has_checked_context() {
+                    shape.as_ref()
+                } else {
+                    None
+                },
                 checked: self.has_checked_context(),
                 work: &work,
             };
             natives.call(op, core::mem::take(&mut args.0), &ctx)
         };
-        self.pay(work.spent()).map_err(|reason|Self::fault(program,node,reason))?;
+        self.pay(work.spent())
+            .map_err(|reason| Self::fault(program, node, reason))?;
         match step {
             Ok(Step::Done(value)) => self.deliver(program, value, back),
             Ok(Step::Start(pending)) => {
@@ -418,11 +473,28 @@ impl Machine {
         }
         match &row.target {
             ir::Implementation::Field(index) => {
-                let mut args=crate::value::resource::Values(args);
-                let shape=super::admission::InvocationShape::row((member,selected.row),row,&selected.bindings,args.0.len(),Some(&result.0[0]),self.has_checked_context(),&program.tables.borrow(),&self.resource_work().independent())
-                    .map_err(|reason|Self::fault(program,node,reason))?;
-                self.field_call(program,*index,core::mem::take(&mut args.0),receiver_spot.unwrap_or(0),shape,back,node)
-            },
+                let mut args = crate::value::resource::Values(args);
+                let shape = super::admission::InvocationShape::row(
+                    (member, selected.row),
+                    row,
+                    &selected.bindings,
+                    args.0.len(),
+                    Some(&result.0[0]),
+                    self.has_checked_context(),
+                    &program.tables.borrow(),
+                    &self.resource_work().independent(),
+                )
+                .map_err(|reason| Self::fault(program, node, reason))?;
+                self.field_call(
+                    program,
+                    *index,
+                    core::mem::take(&mut args.0),
+                    receiver_spot.unwrap_or(0),
+                    shape,
+                    back,
+                    node,
+                )
+            }
             ir::Implementation::Declared(declaration) => {
                 if self.has_checked_context() {
                     let work = self.resource_work().independent();
@@ -499,9 +571,18 @@ impl Machine {
                 self.start(program, Pending::Walk(walk), start)
             }
             ir::Implementation::Definition { index, meanings } => {
-                let mut args=crate::value::resource::Values(args);
-                let shape=super::admission::InvocationShape::row((member,selected.row),row,&selected.bindings,args.0.len(),Some(&result.0[0]),self.has_checked_context(),&program.tables.borrow(),&self.resource_work().independent())
-                    .map_err(|reason|Self::fault(program,node,reason))?;
+                let mut args = crate::value::resource::Values(args);
+                let shape = super::admission::InvocationShape::row(
+                    (member, selected.row),
+                    row,
+                    &selected.bindings,
+                    args.0.len(),
+                    Some(&result.0[0]),
+                    self.has_checked_context(),
+                    &program.tables.borrow(),
+                    &self.resource_work().independent(),
+                )
+                .map_err(|reason| Self::fault(program, node, reason))?;
                 let meanings = self
                     .bound_types(program, meanings, &selected.bindings)
                     .map_err(|reason| Self::fault(program, node, reason))?;
@@ -511,7 +592,8 @@ impl Machine {
                     *index,
                     core::mem::take(&mut args.0),
                     meanings,
-                ).with_shape(shape);
+                )
+                .with_shape(shape);
                 self.invoke(program, invoke, back, node)
             }
         }
@@ -551,16 +633,30 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut args=crate::value::resource::Values(args);
-        let shape=shape.map(|shape|shape.without_parameter(receiver_spot,&self.resource_work().independent())).transpose()
-            .map_err(|reason|Self::fault(program,node,reason))?;
-        let receiver=args.0.remove(receiver_spot);
-        let result=(|| {
-            let value=super::step::field(&receiver,index);
+        let mut args = crate::value::resource::Values(args);
+        let shape = shape
+            .map(|shape| {
+                shape.without_parameter(
+                    receiver_spot,
+                    &self.resource_work().independent(),
+                )
+            })
+            .transpose()
+            .map_err(|reason| Self::fault(program, node, reason))?;
+        let receiver = args.0.remove(receiver_spot);
+        let result = (|| {
+            let value = super::step::field(&receiver, index);
             if args.0.is_empty() {
-                self.deliver(program,value,back)
+                self.deliver(program, value, back)
             } else {
-                self.call_value_shaped(program,&value,core::mem::take(&mut args.0),shape.as_ref(),back,node)
+                self.call_value_shaped(
+                    program,
+                    &value,
+                    core::mem::take(&mut args.0),
+                    shape.as_ref(),
+                    back,
+                    node,
+                )
             }
         })();
         crate::value::resource::Values::drain(receiver);
@@ -596,11 +692,11 @@ impl Machine {
         meanings: &mut crate::value::resource::Forest,
         result: &mir::ReceiverResult,
     ) -> Result<(), Reason> {
-        let work=self.resource_work();
-        let projected=peel_protocol_result(meanings,result,&work);
+        let work = self.resource_work();
+        let projected = peel_protocol_result(meanings, result, &work);
         self.pay(work.spent())?;
-        let mut tail=projected?;
-        meanings.0[result.meaning]=tail.0.pop().expect("protocol result");
+        let mut tail = projected?;
+        meanings.0[result.meaning] = tail.0.pop().expect("protocol result");
         Ok(())
     }
 
@@ -613,10 +709,13 @@ impl Machine {
         callable: &mut crate::value::resource::Forest,
         node: usize,
     ) -> Result<crate::value::resource::Forest, Fault> {
-        let work=self.resource_work();
-        let result=adapter_prefix(program,adapter,row,&selected.bindings,&work);
-        self.pay(work.spent()).map_err(|reason|Self::fault(program,node,reason))?;
-        let mut types=result.map_err(|reason|Self::fault(program,node,reason))?;
+        let work = self.resource_work();
+        let result =
+            adapter_prefix(program, adapter, row, &selected.bindings, &work);
+        self.pay(work.spent())
+            .map_err(|reason| Self::fault(program, node, reason))?;
+        let mut types =
+            result.map_err(|reason| Self::fault(program, node, reason))?;
         if program.receiver_contexts[adapter.body]
             .as_ref()
             .expect("adapter context")
@@ -648,11 +747,19 @@ impl Machine {
             .and_then(|context| context.protocol_result.as_ref())
             .map(|result| result.meaning);
         let mut meanings = crate::value::resource::Forest::default();
-        let prefix=program.bodies[closure.body].hidden.len();
+        let prefix = program.bodies[closure.body].hidden.len();
         for (position, ty) in closure.meanings.iter().enumerate() {
-            if position>=prefix && !self.admission_shapes.is_empty() {
-                let work=self.resource_work().independent();
-                let mut copied=super::resource::materialize(ty,&[],&[],&program.tables.borrow(),&work,&mut Ok).map_err(|reason|Self::fault(program,node,reason))?;
+            if position >= prefix && !self.admission_shapes.is_empty() {
+                let work = self.resource_work().independent();
+                let mut copied = super::resource::materialize(
+                    ty,
+                    &[],
+                    &[],
+                    &program.tables.borrow(),
+                    &work,
+                    &mut Ok,
+                )
+                .map_err(|reason| Self::fault(program, node, reason))?;
                 meanings.0.append(&mut copied.0);
             } else if callable == Some(position) || guarded_partial {
                 let work = self.resource_work();
@@ -779,7 +886,7 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut args=crate::value::resource::Values(args);
+        let mut args = crate::value::resource::Values(args);
         self.prepay_partial_slots(closure, args.0.len())
             .map_err(|reason| Self::fault(program, node, reason))?;
         let mut filled = crate::value::resource::Values(closure.filled.clone());
@@ -842,7 +949,10 @@ impl Machine {
             };
             let pending = super::pending::Arguments::partial(partial, guarded)
                 .map_err(|reason| Self::fault(program, node, reason))?;
-            super::frames::NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,node,reason))?;
+            super::frames::NativeFrame::reserve(
+                &self.resource_work().independent(),
+            )
+            .map_err(|reason| Self::fault(program, node, reason))?;
             self.frames.push(Frame::Native(super::frames::NativeFrame {
                 node,
                 pending: Pending::Arguments(pending),
@@ -865,7 +975,7 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        self.call_value_shaped(program,function,args,None,back,node)
+        self.call_value_shaped(program, function, args, None, back, node)
     }
 
     pub(super) fn call_value_shaped(
@@ -877,7 +987,7 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut args=crate::value::resource::Values(args);
+        let mut args = crate::value::resource::Values(args);
         let Value::Function(closure) = function else {
             unreachable!("a function value, not {function:?}")
         };
@@ -889,11 +999,24 @@ impl Machine {
             node,
             args.0.len() < remaining && !closure.guards.is_empty(),
         )?;
-        self.checked_meanings(program,closure.body,&mut meanings,shape,closure.filled.len(),None)
-            .map_err(|reason|Self::fault(program,node,reason))?;
+        self.checked_meanings(
+            program,
+            closure.body,
+            &mut meanings,
+            shape,
+            closure.filled.len(),
+            None,
+        )
+        .map_err(|reason| Self::fault(program, node, reason))?;
         if args.0.len() < remaining {
-            return self
-                .partial_call(program, closure, core::mem::take(&mut args.0), meanings, back, node);
+            return self.partial_call(
+                program,
+                closure,
+                core::mem::take(&mut args.0),
+                meanings,
+                back,
+                node,
+            );
         }
         let work = self.resource_work().independent();
         BodyFrame::reserve(program, closure.body, &work)
@@ -912,7 +1035,8 @@ impl Machine {
                 })
                 .map_err(|reason| Self::fault(program, node, reason))?;
         }
-        let mut rest = crate::value::resource::Values(args.0.split_off(remaining));
+        let mut rest =
+            crate::value::resource::Values(args.0.split_off(remaining));
         let mut spots = crate::value::resource::Values(closure.filled.clone());
         spots.0.append(&mut args.0);
         if let Some(context) = program
@@ -941,14 +1065,24 @@ impl Machine {
         let back = if rest.0.is_empty() && beyond.is_empty() {
             back
         } else {
-            super::frames::NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,node,reason))?;
-            let remaining_shape=if let Some(shape)=shape {
-                Some(shape.remainder(remaining,&program.tables.borrow(),&work).map_err(|reason|Self::fault(program,node,reason))?)
-            } else {None};
+            super::frames::NativeFrame::reserve(
+                &self.resource_work().independent(),
+            )
+            .map_err(|reason| Self::fault(program, node, reason))?;
+            let remaining_shape = if let Some(shape) = shape {
+                Some(
+                    shape
+                        .remainder(remaining, &program.tables.borrow(), &work)
+                        .map_err(|reason| Self::fault(program, node, reason))?,
+                )
+            } else {
+                None
+            };
             self.frames.push(Frame::Native(super::frames::NativeFrame {
                 node,
                 pending: Pending::Apply {
-                    rest: (!rest.0.is_empty()).then(|| core::mem::take(&mut rest.0)),
+                    rest: (!rest.0.is_empty())
+                        .then(|| core::mem::take(&mut rest.0)),
                     guards: beyond,
                 },
                 back,
@@ -980,7 +1114,10 @@ impl Machine {
                 .map_err(|reason| Self::fault(program, node, reason))?;
         }
         if !guarded.is_empty() {
-            super::frames::NativeFrame::reserve(&self.resource_work().independent()).map_err(|reason|Self::fault(program,node,reason))?;
+            super::frames::NativeFrame::reserve(
+                &self.resource_work().independent(),
+            )
+            .map_err(|reason| Self::fault(program, node, reason))?;
         }
         let pending = (!guarded.is_empty())
             .then(|| super::pending::Arguments::new(spots.0.clone(), guarded));
@@ -1067,26 +1204,35 @@ pub(super) fn definition_invoke(
 /// Move the stored caller callable to its protocol result without publishing it.
 /// The runtime pays before installing the returned root; graph callers use scratch.
 pub(super) fn peel_protocol_result(
-    meanings:&mut crate::value::resource::Forest,
-    result:&mir::ReceiverResult,
-    work:&super::resource::Work,
-)->Result<crate::value::resource::Forest,Reason> {
-    work.allocation(2,1,0)?;
-    let source=meanings.0.get_mut(result.meaning).ok_or_else(||Reason::Host("missing method callable".into()))?;
-    let mut tail=crate::value::resource::Forest(alloc::vec![core::mem::replace(source,ir::Type::Unit)]);
-    let mut discarded=crate::value::resource::Forest::default();
+    meanings: &mut crate::value::resource::Forest,
+    result: &mir::ReceiverResult,
+    work: &super::resource::Work,
+) -> Result<crate::value::resource::Forest, Reason> {
+    work.allocation(2, 1, 0)?;
+    let source = meanings
+        .0
+        .get_mut(result.meaning)
+        .ok_or_else(|| Reason::Host("missing method callable".into()))?;
+    let mut tail =
+        crate::value::resource::Forest(alloc::vec![core::mem::replace(
+            source,
+            ir::Type::Unit
+        )]);
+    let mut discarded = crate::value::resource::Forest::default();
     for _ in 0..result.arity {
         work.pay(2)?;
         work.edges(1)?;
-        match core::mem::replace(&mut tail.0[0],ir::Type::Unit) {
-            ir::Type::Function {parameter,result}=>{
+        match core::mem::replace(&mut tail.0[0], ir::Type::Unit) {
+            ir::Type::Function { parameter, result } => {
                 discarded.0.push(*parameter);
-                tail.0[0]=*result;
-            },
-            other=>{
-                tail.0[0]=other;
-                return Err(Reason::Host("the method callable is not known".into()));
-            },
+                tail.0[0] = *result;
+            }
+            other => {
+                tail.0[0] = other;
+                return Err(Reason::Host(
+                    "the method callable is not known".into(),
+                ));
+            }
         }
     }
     Ok(tail)

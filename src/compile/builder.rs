@@ -107,19 +107,43 @@ impl<'l, 'a> Builder<'l, 'a> {
         })
     }
 
-    pub(super) fn creation_instantiations(&self,meter:&crate::admission::RunMeter)->Result<Vec<((usize,usize),ir::Instantiation)>,crate::admission::RunBound> {
-        let mut found=Vec::new();
-        for (block_index,block) in self.blocks.iter().enumerate() {
+    pub(super) fn creation_instantiations(
+        &self,
+        meter: &crate::admission::RunMeter,
+    ) -> Result<
+        Vec<((usize, usize), ir::Instantiation)>,
+        crate::admission::RunBound,
+    > {
+        let mut found = Vec::new();
+        for (block_index, block) in self.blocks.iter().enumerate() {
             meter.work(1)?;
-            for (index,statement) in block.statements.iter().enumerate() {
+            for (index, statement) in block.statements.iter().enumerate() {
                 meter.work(1)?;
-                if !matches!(statement,Statement::Assign(_,Rvalue::Closure {..})) {continue;}
-                let node=block.nodes[index];
-                meter.work(u64::try_from(self.tables().instantiations.len()).unwrap_or(u64::MAX).saturating_add(1))?;
-                if let Some(record)=self.tables().instantiations.iter().find(|record|record.node==node) {
-                    meter.nodes(1)?;meter.edges(4)?;
-                    let statement=index.checked_add(usize::from(!block.charged.is_empty())).and_then(|n|n.checked_add(1)).ok_or(crate::admission::RunBound::Edges)?;
-                    found.push(((block_index,statement),record.clone()));
+                if !matches!(
+                    statement,
+                    Statement::Assign(_, Rvalue::Closure { .. })
+                ) {
+                    continue;
+                }
+                let node = block.nodes[index];
+                meter.work(
+                    u64::try_from(self.tables().instantiations.len())
+                        .unwrap_or(u64::MAX)
+                        .saturating_add(1),
+                )?;
+                if let Some(record) = self
+                    .tables()
+                    .instantiations
+                    .iter()
+                    .find(|record| record.node == node)
+                {
+                    meter.nodes(1)?;
+                    meter.edges(4)?;
+                    let statement = index
+                        .checked_add(usize::from(!block.charged.is_empty()))
+                        .and_then(|n| n.checked_add(1))
+                        .ok_or(crate::admission::RunBound::Edges)?;
+                    found.push(((block_index, statement), record.clone()));
                 }
             }
         }
@@ -253,25 +277,56 @@ impl<'l, 'a> Builder<'l, 'a> {
             let tables = self.lowering.tables;
             for (index, usage) in tables.host_uses.iter().enumerate() {
                 self.lowering.charge(0, 0, 1)?;
-                if usage.node != node { continue; }
+                if usage.node != node {
+                    continue;
+                }
                 let member = &usage.usage.source.member;
-                let origin = if member.origin == crate::resolve::Origin::This { &usage.origin } else { &member.origin };
+                let origin = if member.origin == crate::resolve::Origin::This {
+                    &usage.origin
+                } else {
+                    &member.origin
+                };
                 let mut matched = false;
                 for selected in &tables.host_targets {
                     let size = |origin: &crate::resolve::Origin| match origin {
-                        crate::resolve::Origin::Host(name) | crate::resolve::Origin::File(name) => name.len(),
+                        crate::resolve::Origin::Host(name)
+                        | crate::resolve::Origin::File(name) => name.len(),
                         _ => 0,
                     };
-                    self.lowering.charge(0, 0, u64::try_from(size(&selected.origin).max(size(origin))).map_err(|_| crate::admission::RunBound::Work)?.checked_add(1).ok_or(crate::admission::RunBound::Work)?)?;
-                    if &selected.origin != origin || selected.site != member.declaration { continue; }
+                    self.lowering.charge(
+                        0,
+                        0,
+                        u64::try_from(size(&selected.origin).max(size(origin)))
+                            .map_err(|_| crate::admission::RunBound::Work)?
+                            .checked_add(1)
+                            .ok_or(crate::admission::RunBound::Work)?,
+                    )?;
+                    if &selected.origin != origin
+                        || selected.site != member.declaration
+                    {
+                        continue;
+                    }
                     matched = match (&selected.target, target) {
-                        (ir::Implementation::Declared(a), ir::Implementation::Declared(b)) => a == b,
-                        (ir::Implementation::Definition { index: a, .. }, ir::Implementation::Definition { index: b, .. }) => a == b,
+                        (
+                            ir::Implementation::Declared(a),
+                            ir::Implementation::Declared(b),
+                        ) => a == b,
+                        (
+                            ir::Implementation::Definition { index: a, .. },
+                            ir::Implementation::Definition { index: b, .. },
+                        ) => a == b,
                         _ => false,
                     };
-                    if matched { break; }
+                    if matched {
+                        break;
+                    }
                 }
-                if matched { self.record_contract(crate::admission::BodyUse::Node(index), &operation)?; }
+                if matched {
+                    self.record_contract(
+                        crate::admission::BodyUse::Node(index),
+                        &operation,
+                    )?;
+                }
             }
             Ok(())
         })();
@@ -279,17 +334,33 @@ impl<'l, 'a> Builder<'l, 'a> {
         result
     }
 
-    fn record_contract(&mut self, reference: crate::admission::BodyUse, operation: &crate::admission::Operation) -> super::Lowered<()> {
+    fn record_contract(
+        &mut self,
+        reference: crate::admission::BodyUse,
+        operation: &crate::admission::Operation,
+    ) -> super::Lowered<()> {
         for known in &self.host_uses {
             self.lowering.charge(0, 0, 1)?;
-            if known.reference == reference && known.operation.same(operation, self.lowering.admission_meter.as_ref())? { return Ok(()); }
+            if known.reference == reference
+                && known
+                    .operation
+                    .same(operation, self.lowering.admission_meter.as_ref())?
+            {
+                return Ok(());
+            }
         }
         self.lowering.charge(1, 1, 1)?;
         let operation = match &self.lowering.admission_meter {
-            Some(meter) => crate::admission::producer::Copier { meter: alloc::rc::Rc::clone(meter) }.operation(operation)?,
+            Some(meter) => crate::admission::producer::Copier {
+                meter: alloc::rc::Rc::clone(meter),
+            }
+            .operation(operation)?,
             None => operation.clone(),
         };
-        self.host_uses.push(crate::admission::BodyRecord { reference, operation });
+        self.host_uses.push(crate::admission::BodyRecord {
+            reference,
+            operation,
+        });
         Ok(())
     }
 
@@ -311,7 +382,16 @@ impl<'l, 'a> Builder<'l, 'a> {
                     for index in 0..self.lowering.definitions.len() {
                         self.lowering.charge(0, 0, 1)?;
                         if self.lowering.definitions[index] == Some(*body) {
-                            self.record_contract_target(node, &ir::Implementation::Definition { index, meanings: Vec::new() }, crate::admission::Operation::Call { block: self.current })?;
+                            self.record_contract_target(
+                                node,
+                                &ir::Implementation::Definition {
+                                    index,
+                                    meanings: Vec::new(),
+                                },
+                                crate::admission::Operation::Call {
+                                    block: self.current,
+                                },
+                            )?;
                         }
                     }
                 }
@@ -335,7 +415,14 @@ impl<'l, 'a> Builder<'l, 'a> {
                     for (index, usage) in tables.host_rows.iter().enumerate() {
                         self.lowering.charge(0, 0, 1)?;
                         if usage.dispatch == *member {
-                            self.record_contract(crate::admission::BodyUse::Row(index), &crate::admission::Operation::DynamicRow { dispatch: usage.dispatch, row: usage.row, block: self.current })?;
+                            self.record_contract(
+                                crate::admission::BodyUse::Row(index),
+                                &crate::admission::Operation::DynamicRow {
+                                    dispatch: usage.dispatch,
+                                    row: usage.row,
+                                    block: self.current,
+                                },
+                            )?;
                         }
                     }
                 }
@@ -344,26 +431,55 @@ impl<'l, 'a> Builder<'l, 'a> {
         })
     }
 
-    fn record_walked_contracts(&mut self, labels: &[&str]) -> super::Lowered<()> {
+    fn record_walked_contracts(
+        &mut self,
+        labels: &[&str],
+    ) -> super::Lowered<()> {
         let tables = self.lowering.tables;
         for (index, usage) in tables.host_rows.iter().enumerate() {
             let label = tables.dispatch[usage.dispatch].label.as_str();
-            let comparisons = label.len().checked_add(1).and_then(|n| n.checked_mul(labels.len())).ok_or(crate::admission::RunBound::Work)?;
-            self.lowering.charge(0, 0, u64::try_from(comparisons).map_err(|_| crate::admission::RunBound::Work)?.checked_add(1).ok_or(crate::admission::RunBound::Work)?)?;
+            let comparisons = label
+                .len()
+                .checked_add(1)
+                .and_then(|n| n.checked_mul(labels.len()))
+                .ok_or(crate::admission::RunBound::Work)?;
+            self.lowering.charge(
+                0,
+                0,
+                u64::try_from(comparisons)
+                    .map_err(|_| crate::admission::RunBound::Work)?
+                    .checked_add(1)
+                    .ok_or(crate::admission::RunBound::Work)?,
+            )?;
             if labels.contains(&label) {
-                self.record_contract(crate::admission::BodyUse::Row(index), &crate::admission::Operation::WalkedRow { dispatch: usage.dispatch, row: usage.row, block: self.current })?;
+                self.record_contract(
+                    crate::admission::BodyUse::Row(index),
+                    &crate::admission::Operation::WalkedRow {
+                        dispatch: usage.dispatch,
+                        row: usage.row,
+                        block: self.current,
+                    },
+                )?;
             }
         }
         Ok(())
     }
 
-    pub(super) fn record_contract_row(&mut self, dispatch: usize, row: usize, mut operation: crate::admission::Operation) -> super::Lowered<()> {
+    pub(super) fn record_contract_row(
+        &mut self,
+        dispatch: usize,
+        row: usize,
+        mut operation: crate::admission::Operation,
+    ) -> super::Lowered<()> {
         let result = (|| {
             let tables = self.lowering.tables;
             for (index, usage) in tables.host_rows.iter().enumerate() {
                 self.lowering.charge(0, 0, 1)?;
                 if usage.dispatch == dispatch && usage.row == row {
-                    self.record_contract(crate::admission::BodyUse::Row(index), &operation)?;
+                    self.record_contract(
+                        crate::admission::BodyUse::Row(index),
+                        &operation,
+                    )?;
                 }
             }
             Ok(())
@@ -428,8 +544,9 @@ impl<'l, 'a> Builder<'l, 'a> {
                 super::admission::drain_terminator(&mut terminator);
                 return Err(bound);
             }
-            if let Terminator::Call {callee,args,..}=&terminator {
-                if let Err(bound)=self.record_actual_call(callee,args,None) {
+            if let Terminator::Call { callee, args, .. } = &terminator {
+                if let Err(bound) = self.record_actual_call(callee, args, None)
+                {
                     super::admission::drain_terminator(&mut terminator);
                     return Err(bound);
                 }
