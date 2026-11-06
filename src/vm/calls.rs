@@ -484,8 +484,7 @@ impl Machine {
                 let mut args = crate::value::resource::Values(args);
                 let shape = super::admission::InvocationShape::row(
                     (member, selected.row),
-                    row,
-                    &selected.bindings,
+                    (row, &selected.bindings),
                     args.0.len(),
                     Some(&result.0[0]),
                     self.has_checked_context(),
@@ -495,9 +494,8 @@ impl Machine {
                 .map_err(|reason| Self::fault(program, node, reason))?;
                 self.field_call(
                     program,
-                    *index,
+                    (*index, receiver_spot.unwrap_or(0)),
                     core::mem::take(&mut args.0),
-                    receiver_spot.unwrap_or(0),
                     shape,
                     back,
                     node,
@@ -582,8 +580,7 @@ impl Machine {
                 let mut args = crate::value::resource::Values(args);
                 let shape = super::admission::InvocationShape::row(
                     (member, selected.row),
-                    row,
-                    &selected.bindings,
+                    (row, &selected.bindings),
                     args.0.len(),
                     Some(&result.0[0]),
                     self.has_checked_context(),
@@ -631,20 +628,16 @@ impl Machine {
         unpacked.map_err(|reason| Self::fault(program, node, reason))
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the same call operands as `call` and `row`, plus the receiver spot"
-    )]
     fn field_call(
         &mut self,
         program: &mir::Program,
-        index: usize,
+        field: (usize, usize),
         args: Vec<Value>,
-        receiver_spot: usize,
         shape: Option<super::admission::InvocationShape>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
+        let (index, receiver_spot) = field;
         let mut args = crate::value::resource::Values(args);
         let shape = shape
             .map(|shape| {

@@ -230,10 +230,9 @@ pub(super) fn unpack(
 ) -> Result<bool, Reason> {
     let mut replacements = Vec::new();
     let admitted = unpack_borrowed(
-        (args.len(), |index| &args[index]),
+        (args.len(), &|index| &args[index]),
         spot,
-        row,
-        bindings,
+        (row, bindings),
         comparison,
         tables,
         work,
@@ -252,21 +251,16 @@ pub(super) fn unpack(
 
 /// Report original receiver openings without copying or changing the operands.
 /// The caller discards replacements when a paired comparison returns false.
-#[allow(
-    clippy::too_many_arguments,
-    clippy::needless_pass_by_value,
-    reason = "the parameters are shared with callers in src/vm/admission.rs, which this change does not edit"
-)]
 pub(super) fn unpack_borrowed<'a>(
-    args: (usize, impl Fn(usize) -> &'a Value),
+    args: (usize, &impl Fn(usize) -> &'a Value),
     spot: usize,
-    row: &ir::DispatchRow,
-    bindings: &[(usize, ir::Type)],
+    selected: (&ir::DispatchRow, &[(usize, ir::Type)]),
     comparison: (bool, bool),
     tables: &ir::Tables,
     work: &Work,
     mut replace: impl FnMut(usize, &'a Value) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
+    let (row, bindings) = selected;
     let (eq, cmp) = comparison;
     let ordinary = work.independent();
     let work = if tables.has_resources {
@@ -305,7 +299,7 @@ pub(super) fn unpack_borrowed<'a>(
     if (eq || cmp)
         && !comparison_operands(
             args.0,
-            &args.1,
+            args.1,
             spot,
             &receiver.0[0],
             (eq, cmp, retained),

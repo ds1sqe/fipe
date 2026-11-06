@@ -162,13 +162,11 @@ struct EnvironmentEntry {
     key: usize,
     value: Value,
     /// Original live frame index, body and With node; absent in legacy mode.
-    // `allow`, not `expect`: whether production reads this depends on
-    // `vm::admission::visit_environment`, which is itself unused today.
     #[cfg_attr(
         not(test),
-        allow(
+        expect(
             dead_code,
-            reason = "read only by checked-environment proofs and their tests"
+            reason = "read only by the test-only `vm::admission::visit_environment`"
         )
     )]
     origin: Option<(usize, usize, usize)>,

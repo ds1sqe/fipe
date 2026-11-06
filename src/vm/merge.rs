@@ -159,10 +159,8 @@ impl crate::admission::producer::Copier {
                 to,
                 value,
             } => {
-                let mut types = crate::vm::admission::copy_type(
-                    from,
-                    Rc::clone(&self.meter),
-                )?;
+                let mut types =
+                    crate::vm::admission::copy_type(from, &self.meter)?;
                 self.meter.edges(1)?;
                 types.0.push(self.ty(to)?);
                 let to = types.0.pop().expect("copied cast target");
@@ -180,7 +178,7 @@ impl crate::admission::producer::Copier {
             } => {
                 let mut predicate = crate::vm::admission::copy_predicate(
                     predicate,
-                    Rc::clone(&self.meter),
+                    &self.meter,
                 )?;
                 Rvalue::Convert {
                     mode: *mode,
@@ -225,7 +223,7 @@ impl crate::admission::producer::Copier {
             } => {
                 let mut predicate = crate::vm::admission::copy_predicate(
                     predicate,
-                    Rc::clone(&self.meter),
+                    &self.meter,
                 )?;
                 Terminator::Test {
                     predicate: predicate
@@ -333,15 +331,11 @@ const fn skeleton(
     }
 }
 
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "the parameters are shared with callers in src/vm/admission.rs, which this change does not edit"
-)]
 pub(super) fn prepare(
     kept: Option<&Program>,
     incoming: &Program,
     fresh: bool,
-    meter: Rc<crate::admission::RunMeter>,
+    meter: &Rc<crate::admission::RunMeter>,
 ) -> Result<Prepared, crate::admission::RunError> {
     if !fresh && kept.is_none() {
         return Err(crate::admission::RunError::InvalidReference {
@@ -361,7 +355,7 @@ pub(super) fn prepare(
         fresh,
     };
     let copier = crate::admission::producer::Copier {
-        meter: Rc::clone(&meter),
+        meter: Rc::clone(meter),
     };
     if !fresh {
         let kept = kept.expect("validated reuse has a kept program");
@@ -414,7 +408,7 @@ pub(super) fn prepare(
     prepared.mapping = Joining::new(
         prepared.program.as_mut().expect("scratch destination"),
         incoming,
-        Some(Rc::clone(&meter)),
+        Some(Rc::clone(meter)),
     )?
     .join()?;
     meter.nodes(1)?;
@@ -1005,7 +999,7 @@ mod tests {
             None,
             &first.0.program,
             true,
-            Rc::new(RunMeter::new(RunLimits::default())),
+            &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
         let crate::embed::Outcome::Done(Ok(second)) =
@@ -1025,13 +1019,9 @@ mod tests {
         let constants_storage = kept.program().constants.as_ptr();
         let tables = Rc::as_ptr(&kept.program().tables);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let joined = prepare(
-            Some(kept.program()),
-            &second.0.program,
-            false,
-            Rc::clone(&meter),
-        )
-        .unwrap();
+        let joined =
+            prepare(Some(kept.program()), &second.0.program, false, &meter)
+                .unwrap();
         assert!(!joined.fresh);
         let mut ordinary = kept.program().clone();
         ordinary.tables = Rc::clone(&second.0.program.tables);
@@ -1068,7 +1058,7 @@ mod tests {
             Some(kept.program()),
             &second.0.program,
             false,
-            Rc::new(RunMeter::new(exact)),
+            &Rc::new(RunMeter::new(exact)),
         )
         .unwrap();
         for (bound, amount) in [
@@ -1091,7 +1081,7 @@ mod tests {
                 }
                 assert!(
                     matches!(prepare(Some(kept.program()), &second.0.program, false,
-                    Rc::new(RunMeter::new(limits))),
+                    &Rc::new(RunMeter::new(limits))),
                     Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound)
                 );
                 assert_eq!(kept.program().bodies.as_ptr(), body_storage);

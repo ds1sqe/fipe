@@ -14,7 +14,7 @@ pub fn visit_typed<'a>(
     ty: &Type,
     tables: &ir::Tables,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
 ) -> Result<bool, crate::admission::RunError> {
     inspect_typed(value, ty, tables, prelude, meter, visit, |_, _, _| Ok(None))
@@ -26,7 +26,7 @@ pub fn inspect_typed<'a>(
     ty: &Type,
     tables: &ir::Tables,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     mut visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
     mut packed: impl FnMut(
         &'a crate::value::Value,
@@ -37,7 +37,7 @@ pub fn inspect_typed<'a>(
         crate::admission::RunError,
     >,
 ) -> Result<(bool, bool), crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let mut failure = None;
     let result = super::fits::inspect(
         value,
@@ -77,12 +77,12 @@ pub fn inspect_typed<'a>(
 
 pub fn visit_values<'a>(
     value: &'a crate::value::Value,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     mut visit: impl FnMut(
         &'a crate::value::Value,
     ) -> Result<(), crate::admission::RunError>,
 ) -> Result<(), crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     crate::value::resource::bounded_values(
         value,
         &mut |kind, amount| {
@@ -175,9 +175,9 @@ fn type_references_using(
 /// Open retained prototypes do not supply an actual universal instantiation.
 pub fn concrete_type(
     root: &Type,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<bool, RunBound> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         work.edges(1)?;
         let mut pending = alloc::vec![root];
@@ -291,15 +291,13 @@ pub fn guard_test_contexts(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     guard: &crate::value::Guard,
     reach: TestReach,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
 ) -> Result<(), crate::admission::RunError> {
     test_contexts(
         program,
         shapes,
-        guard.entry,
-        &guard.predicate,
-        &guard.witnesses,
+        (guard.entry, &guard.predicate, &guard.witnesses),
         reach,
         meter,
         visit,
@@ -309,18 +307,17 @@ pub fn guard_test_contexts(
 pub fn test_contexts(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
-    entry: usize,
-    predicate: &ir::Predicate,
-    witnesses: &super::resource::Witnesses,
+    test: (usize, &ir::Predicate, &super::resource::Witnesses),
     reach: TestReach,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     mut visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let (entry, predicate, witnesses) = test;
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || Reason::Host("invalid guard test context".into());
         let tables = program.tables.borrow();
@@ -394,9 +391,9 @@ pub fn entry_witnesses(
     body_index: usize,
     meanings: &[Type],
     predicate: &ir::Predicate,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<super::resource::Witnesses, crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let body = program.bodies.get(body_index).ok_or_else(|| {
         crate::admission::RunError::InvalidReference {
             at: crate::admission::Locator::default(),
@@ -425,13 +422,13 @@ pub fn entry_witnesses(
 pub fn value_references(
     value: &crate::value::Value,
     tables: &ir::Tables,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = value_reference(value, tables, &work);
     result.map_err(|_: Reason| {
         meter.exhausted().map_or_else(
@@ -499,7 +496,7 @@ fn value_reference(
 pub fn visit_environment<'a>(
     machine: &'a super::Machine,
     program: &crate::mir::Program,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     mut visit: impl FnMut(
         usize,
         &'a crate::value::Value,
@@ -507,7 +504,7 @@ pub fn visit_environment<'a>(
     ) -> Result<(), crate::admission::RunError>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     for entry in &machine.environment {
         meter.nodes(1)?;
         let (frame_index, body_index, node_index) =
@@ -576,8 +573,8 @@ pub fn types_equal(
 
 /// Preserve raw session slots while copying syntax; semantic substitution belongs
 /// to the event's immutable catalog, not to a producer snapshot copy.
-pub fn copy_type(ty: &Type, meter: Rc<RunMeter>) -> Result<Forest, RunBound> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+pub fn copy_type(ty: &Type, meter: &Rc<RunMeter>) -> Result<Forest, RunBound> {
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     super::resource::materialize(
         ty,
         &[],
@@ -594,9 +591,9 @@ pub fn project_type(
     parameters: &[usize],
     arguments: &[Type],
     tables: &ir::Tables,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Forest, RunBound> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     super::resource::materialize(
         ty, parameters, arguments, tables, &work, &mut Ok,
     )
@@ -606,13 +603,13 @@ pub fn project_type(
 pub fn bound_type(
     ty: &Type,
     bindings: &[(usize, Type)],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Type, RunBound> {
     super::resource::substitute_bindings(
         ty,
         bindings,
         &ir::Tables::default(),
-        &super::resource::Work::bounded(Rc::clone(&meter)),
+        &super::resource::Work::bounded(Rc::clone(meter)),
     )
     .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
@@ -620,10 +617,10 @@ pub fn bound_type(
 pub fn predicates_equal(
     a: &ir::Predicate,
     b: &ir::Predicate,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<bool, RunBound> {
     use ir::Predicate as P;
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         work.edges(1)?;
         let mut pending = alloc::vec![(a, b)];
@@ -691,9 +688,9 @@ pub fn predicates_equal(
 
 pub fn copy_predicate(
     predicate: &ir::Predicate,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<crate::value::resource::Predicates, RunBound> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     super::resource::copy_predicate(predicate, &ir::Tables::default(), &work)
         .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
@@ -719,10 +716,10 @@ pub fn checked_natives(
 pub fn checked_native_table(
     tables: &ir::Tables,
     selected: &[usize],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Rc<super::Natives>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    checked_natives(tables, selected, Rc::clone(&meter)).map_err(|error| {
+    checked_natives(tables, selected, Rc::clone(meter)).map_err(|error| {
         match error {
             CheckedNativeError::InvalidReference(declaration) => {
                 RunError::InvalidReference {
@@ -738,7 +735,7 @@ pub fn checked_native_table(
                     at: Locator::default(),
                 }
             }
-            CheckedNativeError::Work(_) => meter.exhausted().map_or_else(
+            CheckedNativeError::Work(()) => meter.exhausted().map_or_else(
                 || RunError::InvalidContract {
                     at: Locator::default(),
                 },
@@ -852,7 +849,7 @@ mod tests {
             syntax.0.push(Type::Not(Box::new(inner)));
         }
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let copied = copy_type(&syntax.0[0], Rc::clone(&meter)).unwrap();
+        let copied = copy_type(&syntax.0[0], &meter).unwrap();
         let exact = meter.charges();
         assert_eq!(exact.nodes, 4097);
         assert!(exact.edges >= 4097);
@@ -870,7 +867,7 @@ mod tests {
                 ..RunLimits::default()
             },
         ] {
-            assert!(copy_type(&syntax.0[0], Rc::new(RunMeter::new(limits)))
+            assert!(copy_type(&syntax.0[0], &Rc::new(RunMeter::new(limits)))
                 .is_err());
         }
         let exact_limits = RunLimits {
@@ -880,7 +877,7 @@ mod tests {
             work: exact.work,
         };
         assert!(
-            copy_type(&syntax.0[0], Rc::new(RunMeter::new(exact_limits)))
+            copy_type(&syntax.0[0], &Rc::new(RunMeter::new(exact_limits)))
                 .is_ok()
         );
         drop(copied);
@@ -937,17 +934,10 @@ mod environment_tests {
             .all(|entry| entry.origin.is_none()));
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(
-            &machine,
-            &code,
-            &[],
-            None,
-            true,
-            Rc::clone(&setup),
-        )
-        .unwrap()
-        .finish(&[], Rc::clone(&setup))
-        .unwrap();
+        let ready = prepare_program(&machine, &code, &[], None, true, &setup)
+            .unwrap()
+            .finish(&[], &setup)
+            .unwrap();
         let prepared_charges = setup.charges();
         let (program, _owners, _lease) = ready.install(&mut machine);
         assert!(machine.admission_meter.is_none());
@@ -961,7 +951,7 @@ mod environment_tests {
         assert_eq!(before, ordinary.charged());
         let mut count = 0;
         visit_environment(&machine, &program,
-            Rc::new(RunMeter::new(RunLimits::default())), |_, value, expected| {
+            &Rc::new(RunMeter::new(RunLimits::default())), |_, value, expected| {
                 assert_eq!(value, &Value::Int(7));
                 assert!(matches!(&expected.0[0], Type::Meaning {index, arguments}
                     if arguments.is_empty() && program.tables.borrow().meanings[*index].label == "Integer"));
@@ -1104,7 +1094,7 @@ mod environment_tests {
             .position(|node| !matches!(node.kind, crate::ir::Kind::With { .. }))
             .unwrap();
         machine.environment[0].origin = valid;
-        visit_environment(&machine,&program,Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
+        visit_environment(&machine,&program,&Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
             assert_eq!(value,&Value::Int(7));
             assert!(matches!(&ty.0[0],Type::Meaning {index,arguments} if arguments.is_empty() && program.tables.borrow().meanings[*index].label=="Integer"));
             Ok(())
@@ -1122,7 +1112,7 @@ mod environment_tests {
                 visit_environment(
                     &machine,
                     &program,
-                    Rc::new(RunMeter::new(RunLimits::default())),
+                    &Rc::new(RunMeter::new(RunLimits::default())),
                     |_, _, _| panic!("invalid root must not escape")
                 ),
                 Err(RunError::InvalidReference { .. })
@@ -1134,7 +1124,7 @@ mod environment_tests {
             visit_environment(
                 &machine,
                 &program,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
                 |_, _, _| panic!("wrong key must not escape")
             ),
             Err(RunError::InvalidReference { .. })
@@ -1211,7 +1201,7 @@ pub struct ReadyProgram {
     natives: Rc<super::Natives>,
 }
 impl PreparedProgram {
-    pub(crate) fn program(&self) -> &crate::mir::Program {
+    pub(crate) const fn program(&self) -> &crate::mir::Program {
         self.joined.program()
     }
     pub(crate) fn shapes(
@@ -1424,7 +1414,7 @@ impl PreparedProgram {
     pub(crate) fn finish(
         self,
         selected: &[usize],
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<ReadyProgram, crate::admission::RunError> {
         let natives = checked_native_table(
             &self.program().tables.borrow(),
@@ -1484,7 +1474,7 @@ pub fn prepare_program(
     kept_owners: &[Rc<crate::admission::producer::Catalog>],
     kept_catalog: Option<&Rc<crate::admission::producer::Catalog>>,
     fresh: bool,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<PreparedProgram, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let invalid = || RunError::InvalidReference {
@@ -1525,7 +1515,7 @@ pub fn prepare_program(
         machine.program.as_deref(),
         &code.0.program,
         fresh,
-        Rc::clone(&meter),
+        meter,
     )?;
     let program = joined.program();
     if joined.mapping.len() != code.0.shapes.len() {
@@ -1601,7 +1591,7 @@ pub fn prepare_program(
                 .map_err(|_| meter.refuse(RunBound::Work))?,
         )?;
     }
-    let prelude = checked_prelude(&tables, &meter)?;
+    let prelude = checked_prelude(&tables, meter)?;
     drop(tables);
     meter.edges(1)?;
     Ok(PreparedProgram {
@@ -1850,12 +1840,15 @@ fn selected_call_use<'a>(
     Ok(None)
 }
 
-pub fn call_contract(
-    program: &crate::mir::Program,
+pub fn call_contract<'a>(
+    program: &'a crate::mir::Program,
     site: (usize, usize),
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<
-    Option<(&crate::admission::Use, &crate::admission::SourceContract)>,
+    Option<(
+        &'a crate::admission::Use,
+        &'a crate::admission::SourceContract,
+    )>,
     crate::admission::RunError,
 > {
     use crate::admission::{Locator, RunError};
@@ -1879,7 +1872,7 @@ pub fn call_contract(
     let Some(requirements) = &program.host_contracts else {
         return Ok(None);
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let selected = selected_call_use(requirements, site, &work)
         .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
     let Some((index, _, _)) = selected else {
@@ -2038,7 +2031,7 @@ pub fn call_context(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
     meanings: &[Type],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
@@ -2049,7 +2042,7 @@ pub fn call_context(
         block: Some(site.1),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || Reason::Host("invalid call context".into());
         let body = program.bodies.get(site.0).ok_or_else(invalid)?;
@@ -2080,7 +2073,7 @@ pub(crate) use super::natives::Callback as NativeCallback;
 fn checked_native(
     program: &crate::mir::Program,
     declaration: usize,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<super::natives::Native, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {
@@ -2090,7 +2083,7 @@ fn checked_native(
     let native = super::Natives::checked_one(
         &program.tables.borrow(),
         declaration,
-        &super::resource::Work::bounded(Rc::clone(&meter)),
+        &super::resource::Work::bounded(Rc::clone(meter)),
     );
     native.map_err(|error| match error {
         super::natives::CheckedNativeError::InvalidReference(_) => {
@@ -2099,7 +2092,7 @@ fn checked_native(
         super::natives::CheckedNativeError::Unknown(_) => {
             RunError::IncompatibleIntrinsic { declaration, at }
         }
-        super::natives::CheckedNativeError::Work(_) => meter
+        super::natives::CheckedNativeError::Work(()) => meter
             .exhausted()
             .map_or(RunError::InvalidContract { at }, |bound| {
                 RunError::LimitExceeded { bound, at }
@@ -2110,7 +2103,7 @@ fn checked_native(
 pub fn native_callback(
     program: &crate::mir::Program,
     declaration: usize,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<NativeCallback>, crate::admission::RunError> {
     checked_native(program, declaration, meter)
         .map(super::natives::Native::callback)
@@ -2121,7 +2114,7 @@ pub fn native_callback(
 pub fn native_len(
     program: &crate::mir::Program,
     declaration: usize,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
     checked_native(program, declaration, meter)
         .map(|native| native == super::natives::Native::Len)
@@ -2130,7 +2123,7 @@ pub fn native_len(
 pub fn native_default(
     program: &crate::mir::Program,
     declaration: usize,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
     checked_native(program, declaration, meter)
         .map(|native| matches!(native, super::natives::Native::Default(_)))
@@ -2140,7 +2133,7 @@ pub fn native_callback_shape(
     program: &crate::mir::Program,
     shape: &InvocationShape,
     callback: NativeCallback,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator::default();
@@ -2152,7 +2145,7 @@ pub fn native_callback_shape(
         callable,
         callback.arity(),
         &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(&meter)),
+        &super::resource::Work::bounded(Rc::clone(meter)),
     )
     .map_err(|_| {
         meter
@@ -2276,7 +2269,7 @@ pub fn default_part_plan(
     site: (usize, usize),
     ty: &Type,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     prepared: Option<&PreparedProgram>,
 ) -> Result<Option<DefaultPartPlan>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
@@ -2293,7 +2286,7 @@ pub fn default_part_plan(
         }
     }
     let target = prepared.map(|prepared| prepared.code.0.catalog.as_ref());
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let mut native_failure = None;
     let result = (|| {
         let invalid =
@@ -2318,7 +2311,7 @@ pub fn default_part_plan(
                     site,
                     (member, selection.row),
                     target,
-                    &meter,
+                    meter,
                 )?;
                 let projected = super::resource::materialize(
                     &row.ty,
@@ -2355,7 +2348,7 @@ pub fn default_part_plan(
                         {
                             return Ok(false);
                         }
-                        match checked_native(program, op, Rc::clone(&meter)) {
+                        match checked_native(program, op, meter) {
                             Ok(_) => {
                                 intrinsic = Some(op);
                                 Ok(true)
@@ -2499,7 +2492,7 @@ pub fn default_part_plan(
             prepared.target_catalog().prove_intrinsic(
                 declaration,
                 prepared.intrinsics(),
-                Rc::clone(&meter),
+                meter,
                 at,
             )?;
         }
@@ -2514,7 +2507,7 @@ fn classify_default_leaf(
     site: (usize, usize),
     ty: &Type,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     prepared: Option<&PreparedProgram>,
 ) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
     let Some(plan) =
@@ -2542,8 +2535,7 @@ pub fn default_output_type(
     site: (usize, usize),
     meanings: &[Type],
     shape: &InvocationShape,
-    prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     prepared: Option<&PreparedProgram>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
@@ -2557,7 +2549,7 @@ pub fn default_output_type(
     {
         return Err(RunError::InvalidReference { at });
     }
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let actual = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid derived default source".into())
@@ -2605,22 +2597,15 @@ pub fn default_output_type(
 pub fn default_leaf_output(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
-    site: (usize, usize),
-    meanings: &[Type],
+    caller: ((usize, usize), &[Type]),
     shape: &InvocationShape,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     prepared: Option<&PreparedProgram>,
 ) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
+    let (site, meanings) = caller;
     let actual = default_output_type(
-        program,
-        shapes,
-        site,
-        meanings,
-        shape,
-        prelude,
-        Rc::clone(&meter),
-        prepared,
+        program, shapes, site, meanings, shape, meter, prepared,
     )?;
     classify_default_leaf(
         program,
@@ -2660,7 +2645,7 @@ pub fn default_target(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     selected: &(usize, crate::compile::dispatch::Selected),
     result: &Type,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
     row_target(program, shapes, selected, 0, result, meter)
 }
@@ -2677,10 +2662,10 @@ fn row_target(
     selected: &(usize, crate::compile::dispatch::Selected),
     arity: usize,
     result: &Type,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let target = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid selected default target".into())
@@ -2697,8 +2682,7 @@ fn row_target(
                 let definition_index = *index;
                 let invocation = InvocationShape::row(
                     (*member, selection.row),
-                    row,
-                    &selection.bindings,
+                    (row, &selection.bindings),
                     arity,
                     Some(result),
                     true,
@@ -2753,7 +2737,7 @@ fn row_target(
                     &projected.0,
                     0,
                     &invocation,
-                    Rc::clone(&meter),
+                    meter,
                 )
                 .map_err(|_| invalid())?;
                 Ok(Some(if direct.is_none() {
@@ -2818,7 +2802,7 @@ pub fn native_default_output(
     site: (usize, usize),
     shape: &InvocationShape,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<DefaultLeafEvidence>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {
@@ -2839,7 +2823,7 @@ pub fn native_default_output(
     else {
         return Err(RunError::InvalidReference { at });
     };
-    if !native_default(program, *declaration, Rc::clone(&meter))? {
+    if !native_default(program, *declaration, meter)? {
         return Ok(None);
     }
     if !args.is_empty()
@@ -2956,7 +2940,7 @@ pub fn pending_projection(
 pub fn pending_result_fits(
     machine: &super::Machine,
     value: &crate::value::Value,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let owed = machine.waiting.as_ref().ok_or(RunError::InvalidReply)?;
@@ -2969,7 +2953,7 @@ pub fn pending_result_fits(
     let result = owed.expected.fits(
         value,
         &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(&meter)),
+        &super::resource::Work::bounded(Rc::clone(meter)),
     );
     result.map_err(|_| {
         meter
@@ -3481,7 +3465,7 @@ pub fn emitted_body_context(
     creation: Option<usize>,
     caller_meanings: &[Type],
     invocation: Option<&InvocationShape>,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<(usize, Forest), crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
@@ -3492,7 +3476,7 @@ pub fn emitted_body_context(
         block: Some(site.1),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || Reason::Host("invalid emitted body context".into());
         let caller = program.bodies.get(site.0).ok_or_else(invalid)?;
@@ -3662,25 +3646,25 @@ pub enum DispatchedRow {
 pub fn dispatched_adapter_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
-    site: (usize, usize),
-    caller_meanings: &[Type],
+    caller: ((usize, usize), &[Type]),
     invocation: &InvocationShape,
-    receiver: Option<&crate::value::Value>,
-    receiver_type: Option<&Type>,
+    receiver: (Option<&crate::value::Value>, Option<&Type>),
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<DispatchedRow>, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
         mir::{Callee, Terminator, Witness},
         value::Reason,
     };
+    let (site, caller_meanings) = caller;
+    let (receiver, receiver_type) = receiver;
     let at = Locator {
         body: Some(site.0),
         block: Some(site.1),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
             || Reason::Host("invalid dispatched receiver context".into());
@@ -3940,13 +3924,13 @@ pub fn walked_comparison(
     key: &Type,
     receiver: Option<&crate::value::Value>,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<WalkedComparison, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let selected = (|| {
         let invalid = || Reason::Host("invalid walked comparison".into());
         let tables = program.tables.borrow();
@@ -4065,7 +4049,7 @@ pub fn nested_comparisons(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     key: &Type,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<alloc::vec::Vec<NestedComparison>>, crate::admission::RunError>
 {
     use crate::{
@@ -4081,7 +4065,7 @@ pub fn nested_comparisons(
                 RunError::LimitExceeded { bound, at }
             })
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let mut found = Vec::new();
     let mut unplaced: Vec<Type> = Vec::new();
     let mut pending: Vec<KeyPosition> =
@@ -4094,14 +4078,8 @@ pub fn nested_comparisons(
         )
         .map_err(refuse)?;
         if !root {
-            match walked_comparison(
-                program,
-                shapes,
-                &ty,
-                None,
-                prelude,
-                Rc::clone(&meter),
-            )? {
+            match walked_comparison(program, shapes, &ty, None, prelude, meter)?
+            {
                 WalkedComparison::Structural => (),
                 WalkedComparison::Unmodeled => return Ok(None),
                 WalkedComparison::Definition(body, meanings, spot) => {
@@ -4218,7 +4196,7 @@ pub fn protocol_body_context(
     program: &crate::mir::Program,
     body: usize,
     meanings: &[Type],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
@@ -4228,7 +4206,7 @@ pub fn protocol_body_context(
         body: Some(body),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let tables = program.tables.borrow();
         work.nodes(1)?;
@@ -4270,7 +4248,7 @@ pub fn local_context(
     body: usize,
     local: usize,
     meanings: &[Type],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {
@@ -4290,7 +4268,7 @@ pub fn local_context(
         shape,
         meanings,
         &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(&meter)),
+        &super::resource::Work::bounded(Rc::clone(meter)),
     )
     .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
 }
@@ -4299,11 +4277,11 @@ pub fn local_context(
 /// It is never installed as an invocation witness or execution authority.
 pub fn callable_expectation(
     ty: &Type,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
     meter.nodes(1)?;
     meter.edges(1)?;
-    let mut ty = copy_type(ty, Rc::clone(&meter))?;
+    let mut ty = copy_type(ty, meter)?;
     Ok(InvocationShape::result_only(
         ty.0.pop().expect("copied expectation"),
     ))
@@ -4316,7 +4294,7 @@ pub fn primitive_local(
     local: usize,
     meanings: &[Type],
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
@@ -4326,7 +4304,7 @@ pub fn primitive_local(
         body: Some(body_index),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
             || Reason::Host("invalid projected parameter place".into());
@@ -4360,9 +4338,9 @@ pub fn primitive_local(
 pub fn preflight_value(
     program: &crate::mir::Program,
     value: &crate::value::Value,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     super::dispatch::preflight(value, &program.tables.borrow(), &work).map_err(
         |_| {
             meter.exhausted().map_or_else(
@@ -4401,7 +4379,7 @@ pub fn switch_aggregate_key(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize, usize),
     meanings: &[Type],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<usize>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {
@@ -4423,7 +4401,7 @@ pub fn switch_aggregate_key(
         return Ok(Some(constructor));
     }
     if let crate::mir::Rvalue::Pack { tag, .. } = value {
-        let work = super::resource::Work::bounded(Rc::clone(&meter));
+        let work = super::resource::Work::bounded(Rc::clone(meter));
         let shape = shapes
             .get(site.0)
             .and_then(Option::as_ref)
@@ -4523,7 +4501,7 @@ pub fn aggregate_schema<'a>(
     creator_meanings: &[Type],
     expected: &Type,
     prelude: &crate::value::Prelude,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<
     (Forest, &'a [crate::mir::Operand], bool, bool),
     crate::admission::RunError,
@@ -4551,8 +4529,7 @@ pub fn aggregate_schema<'a>(
     else {
         return Err(RunError::InvalidReference { at });
     };
-    let (operands, ready) =
-        aggregate_operands(value, creator_meanings, &meter)?;
+    let (operands, ready) = aggregate_operands(value, creator_meanings, meter)?;
     if record_parts(value).is_some() {
         return constructed_fields(
             program,
@@ -4564,7 +4541,7 @@ pub fn aggregate_schema<'a>(
         )
         .map(|fields| (fields, operands, ready, false));
     }
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let tables = program.tables.borrow();
         let actual = project_context(
@@ -4679,9 +4656,9 @@ pub fn packed_source_link(
     program: &crate::mir::Program,
     source: &Type,
     inner: &crate::value::Packed,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let tables = program.tables.borrow();
     let result = (|| {
         let bindings =
@@ -4739,7 +4716,7 @@ pub fn constructed_fields(
     site: (usize, usize, usize),
     creator_meanings: &[Type],
     expected: &Type,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {
@@ -4750,7 +4727,7 @@ pub fn constructed_fields(
     let invalid = || {
         crate::value::Reason::Host("invalid constructed field source".into())
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         work.nodes(1)?;
         work.proof(1)?;
@@ -4881,17 +4858,17 @@ fn sequence_element<'a>(
 
 /// Project only the runtime fields created by the selected Map operation.
 pub fn mapped_output_fields(
-    input: &Type,
-    result: &Type,
+    types: (&Type, &Type),
     invocation: &InvocationShape,
     record: Option<(usize, usize)>,
     length: u64,
     prelude: &crate::value::Prelude,
     tables: &ir::Tables,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<Forest>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let (input, result) = types;
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid mapped output layout".into())
@@ -4991,17 +4968,17 @@ pub fn mapped_output_fields(
 }
 
 pub fn filtered_output_element(
-    input: &Type,
-    result: &Type,
+    types: (&Type, &Type),
     predicate: &InvocationShape,
     callback: NativeCallback,
     input_extent: u64,
     prelude: &crate::value::Prelude,
     tables: &ir::Tables,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<Forest>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let (input, result) = types;
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let checked = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid filtered output schema".into())
@@ -5071,10 +5048,10 @@ pub fn native_record_output_leaf(
     input: &Type,
     result: &Type,
     tables: &ir::Tables,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let checked = (|| {
         let invalid = || {
             crate::value::Reason::Host(
@@ -5128,10 +5105,10 @@ pub fn native_record_output_value(
     input: &Type,
     result: &Type,
     tables: &ir::Tables,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let projected = (|| {
         let invalid =
             || crate::value::Reason::Host("invalid native record value".into());
@@ -5183,7 +5160,7 @@ pub fn native_record_output_fields<'a>(
     creator_meanings: &[Type],
     input: &Type,
     result: &Type,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<(Forest, &'a [crate::mir::Operand]), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let at = Locator {
@@ -5197,9 +5174,9 @@ pub fn native_record_output_fields<'a>(
         site,
         creator_meanings,
         input,
-        Rc::clone(&meter),
+        meter,
     )?;
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let projected = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid native record output".into())
@@ -5241,7 +5218,7 @@ pub fn constructed_receiver(
     creator_meanings: &[Type],
     target: usize,
     meanings: &[Type],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
@@ -5252,7 +5229,7 @@ pub fn constructed_receiver(
         block: Some(site.1),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
             || Reason::Host("invalid constructed receiver source".into());
@@ -5324,7 +5301,7 @@ pub fn receiver_openings<'a>(
     body: usize,
     meanings: &[Type],
     values: &[&'a crate::value::Value],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<
     Option<alloc::vec::Vec<(usize, &'a crate::value::Value)>>,
     crate::admission::RunError,
@@ -5346,7 +5323,7 @@ pub fn receiver_openings<'a>(
         .ok_or_else(invalid)?;
     let ty = meanings.get(context.receiver_meaning).ok_or_else(invalid)?;
     let tables = program.tables.borrow();
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let mut receiver = Forest::default();
     let result = (|| {
         work.nodes(1)?;
@@ -5356,10 +5333,9 @@ pub fn receiver_openings<'a>(
             super::calls::receiver_row(receiver.0.pop().expect("one receiver"));
         let mut replacements = alloc::vec::Vec::new();
         let result = super::dispatch::unpack_borrowed(
-            (values.len(), |index| values[index]),
+            (values.len(), &|index| values[index]),
             0,
-            &row,
-            &[],
+            (&row, &[]),
             (
                 context.comparison == crate::mir::ReceiverComparison::Eq,
                 context.comparison == crate::mir::ReceiverComparison::Cmp,
@@ -5387,7 +5363,7 @@ pub fn constructed_pair<'a>(
     body: usize,
     meanings: &[Type],
     other: &'a crate::value::Value,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Option<&'a crate::value::Value>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let invalid = || RunError::InvalidInputReference {
@@ -5403,7 +5379,7 @@ pub fn constructed_pair<'a>(
         .ok_or_else(invalid)?;
     let ty = meanings.get(context.receiver_meaning).ok_or_else(invalid)?;
     let tables = program.tables.borrow();
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         work.nodes(1)?;
         let receiver =
@@ -5467,13 +5443,13 @@ pub fn remaining_invocation(
     shape: &InvocationShape,
     applied: usize,
     tables: &ir::Tables,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
     shape
         .remainder(
             applied,
             tables,
-            &super::resource::Work::bounded(Rc::clone(&meter)),
+            &super::resource::Work::bounded(Rc::clone(meter)),
         )
         .map_err(|_| {
             meter.exhausted().map_or_else(
@@ -5492,13 +5468,13 @@ pub fn supplied_context(
     meanings: &[Type],
     filled: usize,
     invocation: &InvocationShape,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
             || Reason::Host("invalid supplied callable context".into());
@@ -5641,7 +5617,7 @@ pub fn closure_context(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     closure: &crate::value::Closure,
     expected: Option<&Type>,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
@@ -5652,7 +5628,7 @@ pub fn closure_context(
         ..Locator::default()
     };
     let invalid = || RunError::InvalidInputReference { at };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = closure_meanings(program, shapes, closure, expected, &work);
     result.map_err(|_: Reason| {
         meter
@@ -5665,13 +5641,13 @@ pub fn closure_context(
 pub fn invocation_callable(
     invocation: &InvocationShape,
     tables: &ir::Tables,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     invocation.callable(&work, tables).map_err(|_: Reason| {
         meter.exhausted().map_or_else(
             || RunError::InvalidReference {
@@ -5768,7 +5744,7 @@ pub fn visit_closure_parts<'a>(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     closure: &'a crate::value::Closure,
     meanings: &[Type],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
     mut visit: impl FnMut(
         &'a crate::value::Value,
         Forest,
@@ -5783,7 +5759,7 @@ pub fn visit_closure_parts<'a>(
         ..Locator::default()
     };
     let invalid = || RunError::InvalidInputReference { at };
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let project = |ty: &Type| {
         let result = (|| {
             let body = program
@@ -5838,9 +5814,9 @@ pub fn closure_callable(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     closure: &crate::value::Closure,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let meanings = closure_meanings(program, shapes, closure, None, &work)?;
         let body = &program.bodies[closure.body];
@@ -6821,13 +6797,8 @@ impl<'a> Prototype<'a> {
             false,
             &program.tables.borrow(),
         )?;
-        let meanings = closure_context(
-            program,
-            shapes,
-            child,
-            None,
-            Rc::clone(&self.meter),
-        )?;
+        let meanings =
+            closure_context(program, shapes, child, None, &self.meter)?;
         let actual = self.view(program, shapes, child, &meanings.0, scope)?;
         self.equation(&required.0[0], &actual.0[0])
     }
@@ -7098,7 +7069,7 @@ impl<'a> Prototype<'a> {
                 &projected.0[0],
                 tables,
                 prelude,
-                Rc::clone(&self.meter),
+                &self.meter,
                 |value, ty| {
                     if !matches!(ty.0.first(), Some(Type::Function { .. })) {
                         return Ok(());
@@ -7329,7 +7300,7 @@ impl<'a> Prototype<'a> {
                     &projected.0[0],
                     &tables,
                     prelude,
-                    Rc::clone(&self.meter),
+                    &self.meter,
                     |value, expected| {
                         if matches!(
                             expected.0.first(),
@@ -7367,10 +7338,8 @@ impl<'a> Prototype<'a> {
                                 )?;
                                 let mut copied = Forest(alloc::vec::Vec::new());
                                 for part in parts {
-                                    let mut copy = copy_type(
-                                        part,
-                                        Rc::clone(&self.meter),
-                                    )?;
+                                    let mut copy =
+                                        copy_type(part, &self.meter)?;
                                     copied.0.push(
                                         copy.0
                                             .pop()
@@ -7390,10 +7359,7 @@ impl<'a> Prototype<'a> {
                         self.meter.edges(1)?;
                         unknown.push((actual, *scope));
                         Ok(Some((
-                            copy_type(
-                                packed.source_type(),
-                                Rc::clone(&self.meter),
-                            )?,
+                            copy_type(packed.source_type(), &self.meter)?,
                             true,
                         )))
                     },
@@ -7572,7 +7538,7 @@ impl<'a> Prototype<'a> {
                         shapes,
                         child,
                         None,
-                        Rc::clone(&self.meter),
+                        &self.meter,
                     )?;
                     let actual =
                         self.view(program, shapes, child, &meanings.0, scope)?;
@@ -7725,14 +7691,14 @@ impl InvocationShape {
 impl InvocationShape {
     pub(super) fn row(
         location: (usize, usize),
-        row: &ir::DispatchRow,
-        bindings: &[(usize, Type)],
+        selected: (&ir::DispatchRow, &[(usize, Type)]),
         arity: usize,
         result: Option<&Type>,
         checked: bool,
         tables: &ir::Tables,
         work: &super::resource::Work,
     ) -> Result<Option<Self>, crate::value::Reason> {
+        let (row, bindings) = selected;
         if !checked {
             return Ok(None);
         }
@@ -8087,7 +8053,7 @@ mod closure_context_tests {
                 &machine.admission_shapes,
                 closure,
                 Some(expected),
-                Rc::clone(&meter),
+                &meter,
             )
             .unwrap();
             assert_eq!(
@@ -8146,7 +8112,7 @@ mod closure_context_tests {
                 &machine.admission_shapes,
                 closure,
                 Some(expected),
-                Rc::new(RunMeter::new(exact)),
+                &Rc::new(RunMeter::new(exact)),
             )
             .unwrap();
             for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
@@ -8158,7 +8124,7 @@ mod closure_context_tests {
                     RunBound::Members => unreachable!(),
                 }
                 assert!(
-                    matches!(closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                    matches!(closure_context(&program,&machine.admission_shapes,closure,Some(expected),&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
                 );
             }
             for case in 0..6 {
@@ -8191,7 +8157,7 @@ mod closure_context_tests {
                         &machine.admission_shapes,
                         &invalid,
                         Some(expected),
-                        Rc::new(RunMeter::new(RunLimits::default()))
+                        &Rc::new(RunMeter::new(RunLimits::default()))
                     ),
                     Err(RunError::InvalidInputReference { .. })
                 ));
@@ -8217,7 +8183,7 @@ pub fn program_references(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     roots: &[usize],
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
     references_using(program, shapes, roots, None, meter)
 }
@@ -8227,7 +8193,7 @@ pub fn program_generation_references(
     roots: &[usize],
     origins: ReferenceOrigins<'_>,
     target: &crate::admission::producer::Catalog,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
     references_using(
         program,
@@ -8242,9 +8208,9 @@ fn references_using(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     roots: &[usize],
     generations: Option<GenerationReferences<'_>>,
-    meter: Rc<RunMeter>,
+    meter: &Rc<RunMeter>,
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(&meter));
+    let work = super::resource::Work::bounded(Rc::clone(meter));
     let mut scan = References {
         program,
         shapes,
@@ -8978,13 +8944,9 @@ mod code_reference_tests {
             .collect::<Vec<_>>();
         let roots = [compiled.program.main];
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let sites = program_references(
-            &compiled.program,
-            &shapes,
-            &roots,
-            Rc::clone(&meter),
-        )
-        .unwrap();
+        let sites =
+            program_references(&compiled.program, &shapes, &roots, &meter)
+                .unwrap();
         assert!(sites.contains(&(compiled.program.main, 0)));
         assert!(
             sites.iter().any(|(body, _)| *body != compiled.program.main),
@@ -9006,7 +8968,7 @@ mod code_reference_tests {
                 &compiled.program,
                 &shapes,
                 &roots,
-                Rc::new(RunMeter::new(exact))
+                &Rc::new(RunMeter::new(exact))
             )
             .unwrap(),
             sites
@@ -9027,7 +8989,7 @@ mod code_reference_tests {
                     RunBound::Members => unreachable!(),
                 }
                 assert!(
-                    matches!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                    matches!(program_references(&compiled.program,&shapes,&roots,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
                 );
             }
         }
@@ -9068,7 +9030,7 @@ mod code_reference_tests {
                     &program,
                     &shapes,
                     &[main],
-                    Rc::new(RunMeter::new(RunLimits::default()))
+                    &Rc::new(RunMeter::new(RunLimits::default()))
                 ),
                 Err(RunError::InvalidReference { .. })
             ));
@@ -9079,7 +9041,7 @@ mod code_reference_tests {
                 &compiled.program,
                 &shapes,
                 &roots,
-                Rc::new(RunMeter::new(RunLimits::default()))
+                &Rc::new(RunMeter::new(RunLimits::default()))
             )
             .unwrap(),
             sites,
@@ -9148,7 +9110,7 @@ mod code_reference_tests {
             &program,
             &shapes,
             &[main],
-            Rc::new(RunMeter::new(RunLimits::default())),
+            &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
         assert!(visited.contains(&(body, 0)));
@@ -9250,7 +9212,7 @@ mod call_context_tests {
             &machine.admission_shapes,
             site,
             &frame.meanings,
-            Rc::new(RunMeter::new(RunLimits::default())),
+            &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
         assert_eq!(projected.parameters().len(), 1);
@@ -9292,7 +9254,7 @@ mod call_context_tests {
             &machine.admission_shapes,
             site,
             &aliases.0,
-            Rc::new(RunMeter::new(RunLimits::default())),
+            &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
         let once = |ty: &Type| {
@@ -9581,7 +9543,7 @@ mod generic_guard_context_tests {
                     &machine.admission_shapes,
                     guard,
                     TestReach::References,
-                    Rc::clone(&meter),
+                    &meter,
                     |body, meanings, _direct| {
                         assert!(projected.is_none());
                         projected = Some((body, meanings));
@@ -9614,7 +9576,7 @@ mod generic_guard_context_tests {
                     &machine.admission_shapes,
                     &dormant,
                     TestReach::Value,
-                    Rc::new(RunMeter::new(RunLimits::default())),
+                    &Rc::new(RunMeter::new(RunLimits::default())),
                     |_, _, _| {
                         dormant_count += 1;
                         Ok(())
@@ -9629,7 +9591,7 @@ mod generic_guard_context_tests {
                     .position(|known| *known == Some(body))
                     .unwrap();
                 invalid.tests[test] = None;
-                assert!(matches!(guard_test_contexts(&invalid,&machine.admission_shapes,&dormant,TestReach::Value,Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|Ok(())),Err(crate::admission::RunError::InvalidInputReference {..})),"dormant Function syntax still validates original Test body mapping");
+                assert!(matches!(guard_test_contexts(&invalid,&machine.admission_shapes,&dormant,TestReach::Value,&Rc::new(RunMeter::new(RunLimits::default())),|_,_,_|Ok(())),Err(crate::admission::RunError::InvalidInputReference {..})),"dormant Function syntax still validates original Test body mapping");
                 let raw = &program.bodies[body];
                 let shape = machine.admission_shapes[body].as_ref().unwrap();
                 assert_eq!(
@@ -9680,7 +9642,7 @@ mod generic_guard_context_tests {
                     &machine.admission_shapes,
                     (body, call),
                     &meanings.0,
-                    Rc::new(RunMeter::new(RunLimits::default())),
+                    &Rc::new(RunMeter::new(RunLimits::default())),
                 )
                 .unwrap();
                 assert!(
@@ -9704,7 +9666,7 @@ mod generic_guard_context_tests {
                     &machine.admission_shapes,
                     guard,
                     TestReach::References,
-                    Rc::new(RunMeter::new(exact)),
+                    &Rc::new(RunMeter::new(exact)),
                     |_, _, _| Ok(()),
                 )
                 .unwrap();
@@ -9718,7 +9680,7 @@ mod generic_guard_context_tests {
                         RunBound::Members => unreachable!(),
                     }
                     assert!(
-                        matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                        matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,&Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound)
                     );
                 }
             }
@@ -10267,7 +10229,7 @@ mod packed_inspection_tests {
             &symbolic,
             &tables,
             &prelude,
-            Rc::clone(&meter),
+            &meter,
             |_, _| Ok(())
         )
         .unwrap());
@@ -10282,7 +10244,7 @@ mod packed_inspection_tests {
                 symbolic.clone()
             };
             let mut seen = 0;
-            let actual=inspect_typed(&packed,&ty,&tables,&prelude,Rc::clone(&meter),|value,ty|{if matches!(value,Value::Function(_)) {seen+=1;assert!(matches!(&ty.0[0],Type::Function {result,..} if matches!(&**result,Type::Array {length,..} if matches!(&**length,Type::Number(n) if n.to_u64()==Some(5)))));}Ok(())},|_,_,packed|Ok(Some((copy_type(packed.source_type(),Rc::clone(&meter)).map_err(RunError::from)?,defer)))).unwrap();
+            let actual=inspect_typed(&packed,&ty,&tables,&prelude,&meter,|value,ty|{if matches!(value,Value::Function(_)) {seen+=1;assert!(matches!(&ty.0[0],Type::Function {result,..} if matches!(&**result,Type::Array {length,..} if matches!(&**length,Type::Number(n) if n.to_u64()==Some(5)))));}Ok(())},|_,_,packed|Ok(Some((copy_type(packed.source_type(),&meter).map_err(RunError::from)?,defer)))).unwrap();
             assert_eq!(actual, expected);
             assert_eq!(seen, usize::from(expected.0));
         }
@@ -10296,10 +10258,10 @@ mod packed_inspection_tests {
                 &symbolic,
                 &tables,
                 &prelude,
-                Rc::clone(&meter),
+                &meter,
                 |_, _| Ok(()),
                 |_, _, packed| Ok(Some((
-                    copy_type(packed.source_type(), Rc::clone(&meter))
+                    copy_type(packed.source_type(), &meter)
                         .map_err(RunError::from)?,
                     true
                 )))
@@ -10317,7 +10279,7 @@ mod packed_inspection_tests {
                 &symbolic,
                 &tables,
                 &prelude,
-                Rc::clone(&meter),
+                &meter,
                 |_, _| Ok(()),
                 |_, _, _| Err(invalid.clone())
             ),
@@ -10941,7 +10903,7 @@ mod receiver_opening_tests {
         };
         let mut receiver = copy_type(
             left.source_type(),
-            Rc::new(RunMeter::new(crate::admission::RunLimits::default())),
+            &Rc::new(RunMeter::new(crate::admission::RunLimits::default())),
         )
         .unwrap();
         let mut row =
@@ -10952,10 +10914,9 @@ mod receiver_opening_tests {
         work.nodes(1).unwrap();
         let mut staged = alloc::vec::Vec::new();
         let result = super::super::dispatch::unpack_borrowed(
-            (2, |index| &values[index]),
+            (2, &|index| &values[index]),
             0,
-            &row,
-            &[],
+            (&row, &[]),
             (true, false),
             &tables,
             &work,
@@ -11038,17 +10999,10 @@ mod pending_proof_tests {
         ));
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(
-            &machine,
-            &code,
-            &[],
-            None,
-            true,
-            Rc::clone(&setup),
-        )
-        .unwrap()
-        .finish(&[], Rc::clone(&setup))
-        .unwrap();
+        let ready = prepare_program(&machine, &code, &[], None, true, &setup)
+            .unwrap()
+            .finish(&[], &setup)
+            .unwrap();
         let (program, _owners, _lease) = ready.install(&mut machine);
         assert!(matches!(
             run_installed(&mut machine),
@@ -11091,11 +11045,11 @@ mod pending_proof_tests {
             Value::Int(7),
         ]));
         let fit = Rc::new(RunMeter::new(RunLimits::default()));
-        assert!(pending_result_fits(&machine, &value, Rc::clone(&fit)).unwrap());
+        assert!(pending_result_fits(&machine, &value, &fit).unwrap());
         assert!(!pending_result_fits(
             &machine,
             &Value::Unit,
-            Rc::new(RunMeter::new(RunLimits::default()))
+            &Rc::new(RunMeter::new(RunLimits::default()))
         )
         .unwrap());
         assert!(matches!(
@@ -11123,7 +11077,7 @@ mod pending_proof_tests {
                     witness
                 );
             } else {
-                assert!(pending_result_fits(&machine, &value, meter).unwrap());
+                assert!(pending_result_fits(&machine, &value, &meter).unwrap());
             }
             assert!(used.nodes > 0 && used.edges > 0 && used.work > 0);
             for (bound, count) in [
@@ -11155,7 +11109,7 @@ mod pending_proof_tests {
                         );
                     } else {
                         assert!(
-                            matches!(pending_result_fits(&machine, &value, Rc::clone(&meter)),
+                            matches!(pending_result_fits(&machine, &value, &meter),
                             Err(crate::admission::RunError::LimitExceeded {bound: actual, ..}) if actual == bound)
                         );
                     }
@@ -11175,7 +11129,7 @@ mod pending_proof_tests {
             pending_result_fits(
                 &machine,
                 &Value::Unit,
-                Rc::new(RunMeter::new(RunLimits::default()))
+                &Rc::new(RunMeter::new(RunLimits::default()))
             ),
             Err(crate::admission::RunError::InvalidReply)
         ));
@@ -11228,15 +11182,8 @@ mod prepared_program_tests {
         );
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(
-            &machine,
-            &code,
-            &[],
-            None,
-            true,
-            Rc::clone(&setup),
-        )
-        .unwrap();
+        let prepared =
+            prepare_program(&machine, &code, &[], None, true, &setup).unwrap();
         // Cache installation primitive only; selected source/profile proof is
         // independently exercised by the runtime binding controls.
         let selected = prepared
@@ -11252,7 +11199,7 @@ mod prepared_program_tests {
                     .then_some(index)
             })
             .collect::<Vec<_>>();
-        let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
+        let ready = prepared.finish(&selected, &setup).unwrap();
         let charges = setup.charges();
         let (program, _owners, _lease) = ready.install(&mut machine);
         assert!(machine.admission_meter.is_none());
@@ -11280,10 +11227,6 @@ mod prepared_program_tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "test scenario: one linear fixture and its assertions"
-    )]
     fn accepted_sort_keeps_nested_generic_key_and_written_row_shapes() {
         let mut declarations = crate::decl::Declarations::new();
         declarations
@@ -11357,15 +11300,8 @@ mod prepared_program_tests {
             if values.as_slice() == [Value::Int(1), Value::Int(2)]));
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(
-            &machine,
-            &code,
-            &[],
-            None,
-            true,
-            Rc::clone(&setup),
-        )
-        .unwrap();
+        let prepared =
+            prepare_program(&machine, &code, &[], None, true, &setup).unwrap();
         let selected = prepared
             .program()
             .tables
@@ -11379,7 +11315,7 @@ mod prepared_program_tests {
                     .then_some(index)
             })
             .collect::<Vec<_>>();
-        let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
+        let ready = prepared.finish(&selected, &setup).unwrap();
         let charges = setup.charges();
         let (program, _owners, _lease) = ready.install(&mut machine);
         assert!(machine.admission_meter.is_none());
@@ -11535,15 +11471,8 @@ mod prepared_program_tests {
         let expected = drive(&mut ordinary, false);
         let mut machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(
-            &machine,
-            &code,
-            &[],
-            None,
-            true,
-            Rc::clone(&setup),
-        )
-        .unwrap();
+        let prepared =
+            prepare_program(&machine, &code, &[], None, true, &setup).unwrap();
         let selected = prepared
             .program()
             .tables
@@ -11557,7 +11486,7 @@ mod prepared_program_tests {
                     .then_some(index)
             })
             .collect::<Vec<_>>();
-        let ready = prepared.finish(&selected, Rc::clone(&setup)).unwrap();
+        let ready = prepared.finish(&selected, &setup).unwrap();
         let charges = setup.charges();
         let (_program, _owners, _lease) = ready.install(&mut machine);
         assert!(machine.admission_meter.is_none());
@@ -11652,15 +11581,9 @@ mod prepared_program_tests {
         let code = report.into_executable().unwrap();
         let machine = Machine::new(None);
         let measure = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = prepare_program(
-            &machine,
-            &code,
-            &[],
-            None,
-            true,
-            Rc::clone(&measure),
-        )
-        .unwrap();
+        let prepared =
+            prepare_program(&machine, &code, &[], None, true, &measure)
+                .unwrap();
         let mut selected = Vec::new();
         // This fixture uses only canonical intrinsics; runtime selection is a
         // separate graph gate, not this cache/installation primitive control.
@@ -11688,7 +11611,7 @@ mod prepared_program_tests {
                 }
             }
         }
-        drop(prepared.finish(&selected, Rc::clone(&measure)).unwrap());
+        drop(prepared.finish(&selected, &measure).unwrap());
         let used = measure.charges();
         let exact = RunLimits {
             nodes: used.nodes,
@@ -11713,17 +11636,11 @@ mod prepared_program_tests {
                 finish_echoes(&mut ordinary, &code.0.program, outcome, false);
             let mut checked = Machine::new(budget);
             let proof = Rc::new(RunMeter::new(exact));
-            let ready = prepare_program(
-                &checked,
-                &code,
-                &[],
-                None,
-                true,
-                Rc::clone(&proof),
-            )
-            .unwrap()
-            .finish(&selected, Rc::clone(&proof))
-            .unwrap();
+            let ready =
+                prepare_program(&checked, &code, &[], None, true, &proof)
+                    .unwrap()
+                    .finish(&selected, &proof)
+                    .unwrap();
             assert_eq!(proof.charges(), used);
             let planned_main = ready.prepared.program().main;
             let planned_count = ready.prepared.program().bodies.len();
@@ -11848,7 +11765,7 @@ mod generation_reference_tests {
             &[code.0.program.main],
             ReferenceOrigins::Uniform(&code.0.catalog),
             target,
-            Rc::clone(&meter),
+            &meter,
         )
         .unwrap();
         assert!(references.contains(&(code.0.program.main, 0)));
@@ -11866,11 +11783,11 @@ mod generation_reference_tests {
             &[code.0.program.main],
             ReferenceOrigins::Bodies(&origins),
             target,
-            Rc::new(RunMeter::new(RunLimits::default())),
+            &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
         let refreshed = code
-            .in_latest(Rc::new(RunMeter::new(RunLimits::default())))
+            .in_latest(&Rc::new(RunMeter::new(RunLimits::default())))
             .unwrap();
         assert!(Rc::ptr_eq(&refreshed.0.catalog, target));
         assert!(Rc::ptr_eq(&refreshed.0.owner, &code.0.owner));
@@ -11896,7 +11813,7 @@ mod generation_reference_tests {
             &[code.0.program.main],
             ReferenceOrigins::Uniform(&code.0.catalog),
             target,
-            Rc::new(RunMeter::new(exact)),
+            &Rc::new(RunMeter::new(exact)),
         )
         .unwrap();
         for (bound, amount) in [
@@ -11920,7 +11837,7 @@ mod generation_reference_tests {
                 assert!(
                     matches!(program_generation_references(&code.0.program, &shapes,
                     &[code.0.program.main], ReferenceOrigins::Uniform(&code.0.catalog), target,
-                    Rc::new(RunMeter::new(limits))),
+                    &Rc::new(RunMeter::new(limits))),
                     Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound)
                 );
             }
@@ -11929,17 +11846,10 @@ mod generation_reference_tests {
         // surviving old body's actual Session result, then select in the target.
         let mut installed = crate::vm::Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(
-            &installed,
-            code,
-            &[],
-            None,
-            true,
-            Rc::clone(&setup),
-        )
-        .unwrap()
-        .finish(&[], Rc::clone(&setup))
-        .unwrap();
+        let ready = prepare_program(&installed, code, &[], None, true, &setup)
+            .unwrap()
+            .finish(&[], &setup)
+            .unwrap();
         let (old_program, owners, _lease) = ready.install(&mut installed);
         assert!(
             matches!(run_installed(&mut installed), Outcome::Done(Ok(crate::value::Value::Seq(values))) if values.is_empty())
@@ -11972,7 +11882,7 @@ mod generation_reference_tests {
                     (kept_body, 0),
                     element,
                     prepared.prelude(),
-                    Rc::clone(&proof),
+                    &proof,
                     Some(prepared)
                 )
                 .unwrap()
@@ -12004,7 +11914,7 @@ mod generation_reference_tests {
             &owners,
             Some(&code.0.catalog),
             false,
-            Rc::clone(&setup),
+            &setup,
         )
         .unwrap();
         assert!(Rc::ptr_eq(&prepared.owners()[kept_body], &code.0.catalog));
@@ -12014,22 +11924,16 @@ mod generation_reference_tests {
             &[kept_body],
             ReferenceOrigins::Bodies(prepared.owners()),
             target,
-            Rc::clone(&setup),
+            &setup,
         )
         .unwrap();
         {
             let mut control = crate::vm::Machine::new(None);
-            let ready = prepare_program(
-                &control,
-                code,
-                &[],
-                None,
-                true,
-                Rc::clone(&setup),
-            )
-            .unwrap()
-            .finish(&[], Rc::clone(&setup))
-            .unwrap();
+            let ready =
+                prepare_program(&control, code, &[], None, true, &setup)
+                    .unwrap()
+                    .finish(&[], &setup)
+                    .unwrap();
             let (_old, control_owners, _lease) = ready.install(&mut control);
             assert!(
                 matches!(run_installed(&mut control), Outcome::Done(Ok(crate::value::Value::Seq(values))) if values.is_empty())
@@ -12040,7 +11944,7 @@ mod generation_reference_tests {
                 &control_owners,
                 Some(&code.0.catalog),
                 false,
-                Rc::clone(&setup),
+                &setup,
             )
             .unwrap();
             let mut natives = Vec::new();
@@ -12068,10 +11972,8 @@ mod generation_reference_tests {
                     }
                 }
             }
-            let (_program, _owners, _lease) = plan
-                .finish(&natives, Rc::clone(&setup))
-                .unwrap()
-                .install(&mut control);
+            let (_program, _owners, _lease) =
+                plan.finish(&natives, &setup).unwrap().install(&mut control);
             assert!(matches!(run_installed(&mut control), Outcome::Done(Ok(crate::value::Value::Record(holder)))
                 if matches!(holder.fields.as_slice(), [crate::value::Value::Record(value)] if value.meaning == token && value.fields.is_empty())),
                 "the actual demanded written default is used by the composite default");
@@ -12103,7 +12005,7 @@ mod generation_reference_tests {
             &owners,
             Some(&code.0.catalog),
             false,
-            Rc::clone(&setup),
+            &setup,
         )
         .unwrap();
         program_generation_references(
@@ -12112,7 +12014,7 @@ mod generation_reference_tests {
             &[kept_body],
             ReferenceOrigins::Bodies(next.owners()),
             current,
-            Rc::clone(&setup),
+            &setup,
         )
         .unwrap();
         let fresh_selected = selected_from(&next);
@@ -12143,7 +12045,7 @@ mod generation_reference_tests {
             next.program().tables.borrow().meanings[token].label,
             "Replacement"
         );
-        assert!(matches!(fixed.executable().unwrap().in_latest(Rc::clone(&setup)), Err(RunError::StaleContext {..})),
+        assert!(matches!(fixed.executable().unwrap().in_latest(&setup), Err(RunError::StaleContext {..})),
             "withdrawn literal source cannot be rebased onto reused numeric indices");
         assert!(core::ptr::eq(
             installed.program().unwrap(),
@@ -12165,7 +12067,7 @@ mod generation_reference_tests {
         let replacement = checked(&mut other, "[other] = [[]]\nother");
         let current = &replacement.executable().unwrap().0.catalog;
         assert!(matches!(
-            old_code.in_latest(Rc::new(RunMeter::new(RunLimits::default()))),
+            old_code.in_latest(&Rc::new(RunMeter::new(RunLimits::default()))),
             Err(RunError::StaleContext { .. })
         ));
         assert!(current.tables.borrow().session_meanings.get(slot).is_some());
@@ -12186,7 +12088,7 @@ mod generation_reference_tests {
                 &[old_code.0.program.main],
                 ReferenceOrigins::Uniform(&old_code.0.catalog),
                 current,
-                Rc::new(RunMeter::new(RunLimits::default()))
+                &Rc::new(RunMeter::new(RunLimits::default()))
             ),
             Err(RunError::StaleContext { .. })
         ));
@@ -12224,17 +12126,10 @@ mod default_leaf_authority_tests {
         );
         let mut checked = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let ready = prepare_program(
-            &checked,
-            &code,
-            &[],
-            None,
-            true,
-            Rc::clone(&setup),
-        )
-        .unwrap()
-        .finish(&[], Rc::clone(&setup))
-        .unwrap();
+        let ready = prepare_program(&checked, &code, &[], None, true, &setup)
+            .unwrap()
+            .finish(&[], &setup)
+            .unwrap();
         let (installed, _owners, _lease) = ready.install(&mut checked);
         let outcome = run_installed(&mut checked);
         let Outcome::Request(Request::Call {
@@ -12254,7 +12149,7 @@ mod default_leaf_authority_tests {
         assert!(parameters.is_empty());
         assert_eq!(witnesses.len(), 1);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let actual = copy_type(result, Rc::clone(&meter)).unwrap();
+        let actual = copy_type(result, &meter).unwrap();
         let Type::Meaning {
             index: token,
             arguments,
@@ -12267,8 +12162,7 @@ mod default_leaf_authority_tests {
         let token = *token;
         let fresh = Machine::new(None);
         let prepared =
-            prepare_program(&fresh, &code, &[], None, true, Rc::clone(&meter))
-                .unwrap();
+            prepare_program(&fresh, &code, &[], None, true, &meter).unwrap();
         let program = prepared.program();
         assert!(matches!(crate::value::structural::default_leaf(&actual.0[0],
             &program.tables.borrow(), prepared.prelude()), Some(DefaultLeaf::Record {meaning, constructor: 0}) if meaning == token),
@@ -12289,7 +12183,7 @@ mod default_leaf_authority_tests {
                             *index == declaration
                         }
                         crate::mir::Callee::Native(index) => matches!(
-                            checked_native(program, *index, Rc::clone(&meter)),
+                            checked_native(program, *index, &meter),
                             Ok(super::super::natives::Native::Default(_))
                         ),
                         crate::mir::Callee::Derived {
@@ -12305,7 +12199,7 @@ mod default_leaf_authority_tests {
                 "actual source Host/Native/Derived default operation locator",
             );
         assert!(classify_default_leaf(program, prepared.shapes(), site, &actual.0[0],
-            prepared.prelude(), Rc::clone(&meter), Some(&prepared)).unwrap().is_none(),
+            prepared.prelude(), &meter, Some(&prepared)).unwrap().is_none(),
             "the actual nonnative Declared route cannot yield intrinsic leaf evidence");
         let plain = program
             .tables
@@ -12324,7 +12218,7 @@ mod default_leaf_authority_tests {
             site,
             &plain_type,
             prepared.prelude(),
-            Rc::clone(&meter),
+            &meter,
             Some(&prepared),
         )
         .unwrap()
@@ -12342,7 +12236,7 @@ mod default_leaf_authority_tests {
             site,
             &plain_type,
             prepared.prelude(),
-            Rc::clone(&meter),
+            &meter,
             Some(&prepared),
         );
         program.tables.borrow_mut().meanings[plain].resource = false;

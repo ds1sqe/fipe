@@ -923,8 +923,7 @@ pub(super) fn supplied_target(
         ir::Implementation::Definition { index, meanings } => {
             let shape = super::admission::InvocationShape::row(
                 location,
-                row,
-                bindings,
+                (row, bindings),
                 args.0.len(),
                 result,
                 ctx.has_checked_context(),

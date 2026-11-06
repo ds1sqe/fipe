@@ -298,7 +298,7 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
     // Later lines moved `running` into their newer snapshot; the ordinary
     // Machine runs that same latest program.
     let latest = running
-        .in_latest(Rc::new(crate::admission::RunMeter::new(
+        .in_latest(&Rc::new(crate::admission::RunMeter::new(
             RunLimits::default(),
         )))
         .unwrap();

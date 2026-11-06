@@ -61,9 +61,7 @@ fn fit(
     visit(
         value,
         ty,
-        tables,
-        prelude,
-        meter,
+        (tables, prelude, meter),
         mode,
         |_, _| Ok(()),
         |_, _, _| Ok(None),
@@ -98,25 +96,17 @@ pub(super) fn inspect<'a>(
     self::visit(
         value,
         ty,
-        tables,
-        prelude,
-        meter,
+        (tables, prelude, meter),
         Mode::Source,
         visit,
         packed,
     )
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the walk context plus the two visitor callbacks"
-)]
 fn visit<'a>(
     value: &'a Value,
     ty: &ir::Type,
-    tables: &ir::Tables,
-    prelude: &Prelude,
-    meter: &super::resource::Work,
+    context: (&ir::Tables, &Prelude, &super::resource::Work),
     mode: Mode,
     mut visit: impl FnMut(
         &'a Value,
@@ -132,6 +122,7 @@ fn visit<'a>(
     >,
 ) -> Result<(bool, bool), crate::value::Reason> {
     use crate::value::resource::Forest;
+    let (tables, prelude, meter) = context;
     let ordinary = meter.independent();
     let paid = if tables.has_resources && !matches!(mode, Mode::Ordinary) {
         meter

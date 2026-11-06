@@ -219,9 +219,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn prepare_code(
         &self,
         code: &Executable,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
-        let code = code.in_latest(Rc::clone(&meter))?;
+        let code = code.in_latest(meter)?;
         self.prepare_in_catalog(&code, meter)
     }
 
@@ -230,7 +230,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn prepare_installed(
         &self,
         installed: &Installed<'binding, H, R>,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
         // The same charge as `in_latest` on an unchanged catalog.
         meter.work(1)?;
@@ -241,7 +241,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn prepare_in_catalog(
         &self,
         code: &Executable,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
         meter.work(1)?;
         let kept = self.installed.as_ref().filter(|installed| {
@@ -258,7 +258,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 &code.0.program,
                 &installed.catalog,
                 &code.0.catalog,
-                &meter,
+                meter,
             )?;
         }
         crate::vm::admission::prepare_program(
@@ -307,7 +307,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     ) -> Result<(), RunError> {
         // C9: each execution-entry attempt pays a fresh, independent meter.
         let meter = Rc::new(RunMeter::new(limits));
-        let prepared = self.prepare_code(code, Rc::clone(&meter))?;
+        let prepared = self.prepare_code(code, &meter)?;
         let program = prepared.program();
         let roots = match &input {
             Some(value) => crate::vm::admission::input_spot(
@@ -319,7 +319,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                         spot,
                         tables,
                         prepared.prelude(),
-                        Rc::clone(&meter),
+                        &meter,
                     )
                 },
             )?,
@@ -329,7 +329,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         };
         let (hosts, natives, deferred) =
             self.prove(&self.profile, &prepared, roots, &meter)?;
-        let ready = prepared.finish(&natives, Rc::clone(&meter))?;
+        let ready = prepared.finish(&natives, &meter)?;
         self.spent(&meter);
         let (_program, bodies, code) = ready.install(&mut self.machine);
         let epoch = match &self.installed {
@@ -373,7 +373,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             program,
             prepared.shapes(),
             prepared.prelude(),
-            Rc::clone(meter),
+            meter,
         )?;
         let references = crate::vm::admission::program_generation_references(
             program,
@@ -381,13 +381,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             prepared.target_catalog(),
-            Rc::clone(meter),
+            meter,
         )?;
         let trace = roots.calls_prepared(
             prepared,
             &references,
             &self.machine,
-            Rc::clone(meter),
+            meter,
         )?;
         let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
         let deferred = bindings
@@ -603,12 +603,12 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         if !crate::vm::admission::pending_result_fits(
             &self.machine,
             value,
-            Rc::clone(meter),
+            meter,
         )? {
             return Err(RunError::InvalidReply);
         }
         let mut callable = false;
-        crate::vm::admission::visit_values(value, Rc::clone(meter), |part| {
+        crate::vm::admission::visit_values(value, meter, |part| {
             callable |= matches!(part, Value::Function(_));
             Ok(())
         })?;
@@ -625,13 +625,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let (_, result, _) = crate::vm::admission::pending_shape(&self.machine)
             .ok_or(RunError::InvalidContract { at })?;
         // New reply code is gated now, over the current run's own join.
-        let prepared = self.prepare_installed(installed, Rc::clone(meter))?;
+        let prepared = self.prepare_installed(installed, meter)?;
         let roots = super::graph::InputRoots::collect(
             value,
             result,
             &prepared.program().tables.borrow(),
             prepared.prelude(),
-            Rc::clone(meter),
+            meter,
         )
         .map_err(|error| match error {
             RunError::InputMismatch { .. } => RunError::InvalidReply,
@@ -697,7 +697,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             let table = crate::vm::admission::checked_native_table(
                 &prepared.program().tables.borrow(),
                 &selected,
-                Rc::clone(meter),
+                meter,
             )?;
             plan.natives = Some((selected, table));
         }
@@ -839,7 +839,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             return Ok(());
         };
         let meter = Rc::new(RunMeter::new(limits));
-        let prepared = self.prepare_installed(installed, Rc::clone(&meter))?;
+        let prepared = self.prepare_installed(installed, &meter)?;
         let mut roots = super::graph::InputRoots {
             callables: Vec::new(),
         };
@@ -853,7 +853,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                         spot,
                         tables,
                         prepared.prelude(),
-                        Rc::clone(&meter),
+                        &meter,
                     )
                 },
             )?;
@@ -865,7 +865,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 ty,
                 &prepared.program().tables.borrow(),
                 prepared.prelude(),
-                Rc::clone(&meter),
+                &meter,
             )?;
             roots.callables.extend(found.callables);
         }
@@ -1074,7 +1074,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 catalog.prove_intrinsic(
                     declaration,
                     prepared.intrinsics(),
-                    Rc::clone(meter),
+                    meter,
                     at,
                 )?;
                 meter.work(
@@ -1116,9 +1116,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 selector.ok_or_else(invalid)?
             } else {
                 let (_, source) = crate::vm::admission::call_contract(
-                    program,
-                    call.site,
-                    Rc::clone(meter),
+                    program, call.site, meter,
                 )?
                 .ok_or_else(invalid)?;
                 let mut authentic = false;
@@ -1408,7 +1406,7 @@ mod authority_tests {
         );
         let owner = CheckedMachine::new(profile, None);
         let setup = meter();
-        let prepared = owner.prepare_code(code, Rc::clone(&setup)).unwrap();
+        let prepared = owner.prepare_code(code, &setup).unwrap();
         let program = prepared.program();
         let declaration = program
             .tables
@@ -1442,19 +1440,14 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog,
-            Rc::clone(&setup),
+            &setup,
         )
         .unwrap();
         let roots = super::super::graph::InputRoots {
             callables: Vec::new(),
         };
         let trace = roots
-            .calls_prepared(
-                &prepared,
-                &references,
-                &owner.machine,
-                Rc::clone(&setup),
-            )
+            .calls_prepared(&prepared, &references, &owner.machine, &setup)
             .unwrap();
         let bindings = CheckedMachine::prove_calls(
             &owner.profile,
@@ -1472,7 +1465,7 @@ mod authority_tests {
         drop(deferred);
         drop(trace);
         assert!(
-            prepared.finish(&natives, meter()).is_ok(),
+            prepared.finish(&natives, &meter()).is_ok(),
             "unused mystery is not selected for native construction"
         );
         assert!(owner.machine.program().is_none());
@@ -1546,7 +1539,7 @@ mod authority_tests {
         let mut owner = CheckedMachine::new(Rc::clone(&available), None);
         let setup = meter();
         let prepared = owner
-            .prepare_code(report.executable().unwrap(), Rc::clone(&setup))
+            .prepare_code(report.executable().unwrap(), &setup)
             .unwrap();
         let program = prepared.program();
         let references = crate::vm::admission::program_generation_references(
@@ -1555,19 +1548,14 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &report.executable().unwrap().0.catalog,
-            Rc::clone(&setup),
+            &setup,
         )
         .unwrap();
         let roots = super::super::graph::InputRoots {
             callables: Vec::new(),
         };
         let trace = roots
-            .calls_prepared(
-                &prepared,
-                &references,
-                &owner.machine,
-                Rc::clone(&setup),
-            )
+            .calls_prepared(&prepared, &references, &owner.machine, &setup)
             .unwrap();
         let proof = meter();
         let bindings = CheckedMachine::prove_calls(
@@ -1655,7 +1643,7 @@ mod authority_tests {
         drop(trace);
         owner.profile = empty;
         let trace = roots
-            .calls_prepared(&prepared, &references, &owner.machine, meter())
+            .calls_prepared(&prepared, &references, &owner.machine, &meter())
             .unwrap();
         assert!(matches!(
             CheckedMachine::prove_calls(
@@ -1669,7 +1657,7 @@ mod authority_tests {
         drop(trace);
         owner.profile = incompatible;
         let trace = roots
-            .calls_prepared(&prepared, &references, &owner.machine, meter())
+            .calls_prepared(&prepared, &references, &owner.machine, &meter())
             .unwrap();
         assert!(matches!(
             CheckedMachine::prove_calls(
@@ -1686,7 +1674,7 @@ mod authority_tests {
         let array = checked(&mut producer, "host.echo [7, 8]");
         owner.profile = available;
         let prepared = owner
-            .prepare_code(array.executable().unwrap(), meter())
+            .prepare_code(array.executable().unwrap(), &meter())
             .unwrap();
         let program = prepared.program();
         let references = crate::vm::admission::program_generation_references(
@@ -1695,11 +1683,11 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &array.executable().unwrap().0.catalog,
-            meter(),
+            &meter(),
         )
         .unwrap();
         let trace = roots
-            .calls_prepared(&prepared, &references, &owner.machine, meter())
+            .calls_prepared(&prepared, &references, &owner.machine, &meter())
             .unwrap();
         assert!(matches!(CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &meter()), Err(RunError::UnsupportedTransport {..})),
             "generic source compatibility does not erase the actual array transport");
@@ -1764,7 +1752,7 @@ mod authority_tests {
             "original native empty default and Map invoke no mapper or Host"
         );
         let proof = meter();
-        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let prepared = owner.prepare_code(code, &proof).unwrap();
         let program = prepared.program();
         let references = crate::vm::admission::program_generation_references(
             program,
@@ -1772,18 +1760,13 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog,
-            Rc::clone(&proof),
+            &proof,
         )
         .unwrap();
         let trace = super::super::graph::InputRoots {
             callables: Vec::new(),
         }
-        .calls_prepared(
-            &prepared,
-            &references,
-            &owner.machine,
-            Rc::clone(&proof),
-        )
+        .calls_prepared(&prepared, &references, &owner.machine, &proof)
         .unwrap();
         let default = trace
             .calls
@@ -1796,13 +1779,9 @@ mod authority_tests {
                 else {
                     return None;
                 };
-                crate::vm::admission::native_default(
-                    program,
-                    index,
-                    Rc::clone(&proof),
-                )
-                .unwrap()
-                .then_some((call, index))
+                crate::vm::admission::native_default(program, index, &proof)
+                    .unwrap()
+                    .then_some((call, index))
             })
             .expect(
                 "the source emits an authenticated actual Native::Default Call",
@@ -1898,7 +1877,7 @@ mod authority_tests {
         );
         let mut owner = CheckedMachine::new(profile, None);
         let proof = meter();
-        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let prepared = owner.prepare_code(code, &proof).unwrap();
         let program = prepared.program();
         let references = crate::vm::admission::program_generation_references(
             program,
@@ -1906,18 +1885,13 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog,
-            Rc::clone(&proof),
+            &proof,
         )
         .unwrap();
         let trace = super::super::graph::InputRoots {
             callables: Vec::new(),
         }
-        .calls_prepared(
-            &prepared,
-            &references,
-            &owner.machine,
-            Rc::clone(&proof),
-        )
+        .calls_prepared(&prepared, &references, &owner.machine, &proof)
         .unwrap();
         let holder = program
             .tables
@@ -1932,7 +1906,7 @@ mod authority_tests {
         let (call_index, call, declaration) = trace.calls.iter().enumerate().find_map(|(index, call)| {
             let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..} =
                 program.bodies[call.site.0].blocks[call.site.1].terminator else {return None;};
-            crate::vm::admission::native_default(program, declaration, Rc::clone(&proof)).unwrap()
+            crate::vm::admission::native_default(program, declaration, &proof).unwrap()
                 .then_some((index, call, declaration))
         }).expect("the expanded record default emits its literal Native Default child");
         assert_eq!(trace.default_intrinsic(call_index, &proof).unwrap(), None,
@@ -1943,7 +1917,7 @@ mod authority_tests {
         assert!(crate::vm::admission::native_default(
             program,
             declaration,
-            Rc::clone(&proof)
+            &proof
         )
         .unwrap());
         let Bindings {
@@ -1966,7 +1940,7 @@ mod authority_tests {
         drop(trace);
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
-        let ready = prepared.finish(&natives, meter()).unwrap();
+        let ready = prepared.finish(&natives, &meter()).unwrap();
         let (_program, bodies, code) = ready.install(&mut owner.machine);
         owner.installed =
             Some(Installed::bare(code, bodies, Rc::clone(&owner.profile)));
@@ -2052,7 +2026,7 @@ mod authority_tests {
         );
         let owner = CheckedMachine::new(profile, None);
         let proof = meter();
-        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let prepared = owner.prepare_code(code, &proof).unwrap();
         let program = prepared.program();
         assert_eq!(
             program.bodies[root.0].node,
@@ -2064,18 +2038,13 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog,
-            Rc::clone(&proof),
+            &proof,
         )
         .unwrap();
         let trace = super::super::graph::InputRoots {
             callables: Vec::new(),
         }
-        .calls_prepared(
-            &prepared,
-            &references,
-            &owner.machine,
-            Rc::clone(&proof),
-        )
+        .calls_prepared(&prepared, &references, &owner.machine, &proof)
         .unwrap();
         let (index, call) = trace
             .calls
@@ -2092,7 +2061,7 @@ mod authority_tests {
             root,
             call.shape.result(),
             prepared.prelude(),
-            Rc::clone(&proof),
+            &proof,
             Some(&prepared),
         )
         .unwrap()
@@ -2107,7 +2076,7 @@ mod authority_tests {
             root,
             &plan.parts.0[0],
             prepared.prelude(),
-            Rc::clone(&proof),
+            &proof,
             Some(&prepared),
         )
         .unwrap()
@@ -2143,7 +2112,7 @@ mod authority_tests {
             root,
             &plan.parts.0[0],
             prepared.prelude(),
-            Rc::clone(&proof),
+            &proof,
             Some(&prepared),
         );
         let wrong = core::mem::replace(
@@ -2194,7 +2163,7 @@ mod authority_tests {
         drop(trace);
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
-        let ready = prepared.finish(&natives, meter()).unwrap();
+        let ready = prepared.finish(&natives, &meter()).unwrap();
         let mut installed = crate::vm::Machine::new(None);
         let (_program, _bodies, _code) = ready.install(&mut installed);
         assert!(
@@ -2356,7 +2325,7 @@ mod authority_tests {
         );
         let owner = CheckedMachine::new(profile, None);
         let proof = meter();
-        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let prepared = owner.prepare_code(code, &proof).unwrap();
         let program = prepared.program();
         let mapped_initializer = program.globals[definition].expect(
             "the exact accepted mapping retains the initializer definition",
@@ -2372,18 +2341,13 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog,
-            Rc::clone(&proof),
+            &proof,
         )
         .unwrap();
         let mut trace = super::super::graph::InputRoots {
             callables: Vec::new(),
         }
-        .calls_prepared(
-            &prepared,
-            &references,
-            &owner.machine,
-            Rc::clone(&proof),
-        )
+        .calls_prepared(&prepared, &references, &owner.machine, &proof)
         .unwrap();
         let (index, call) = trace
             .calls
@@ -2430,7 +2394,7 @@ mod authority_tests {
         drop(trace);
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
-        let ready = prepared.finish(&natives, meter()).unwrap();
+        let ready = prepared.finish(&natives, &meter()).unwrap();
         let mut installed = crate::vm::Machine::new(None);
         let (installed_program, _bodies, _code) = ready.install(&mut installed);
         let mut outcome = crate::vm::admission::run_installed(&mut installed);
@@ -2615,7 +2579,7 @@ mod authority_tests {
             );
             let owner = CheckedMachine::new(profile, None);
             let proof = meter();
-            let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+            let prepared = owner.prepare_code(code, &proof).unwrap();
             let program = prepared.program();
             let references =
                 crate::vm::admission::program_generation_references(
@@ -2626,18 +2590,13 @@ mod authority_tests {
                         prepared.owners(),
                     ),
                     &code.0.catalog,
-                    Rc::clone(&proof),
+                    &proof,
                 )
                 .unwrap();
             let trace = super::super::graph::InputRoots {
                 callables: Vec::new(),
             }
-            .calls_prepared(
-                &prepared,
-                &references,
-                &owner.machine,
-                Rc::clone(&proof),
-            )
+            .calls_prepared(&prepared, &references, &owner.machine, &proof)
             .unwrap();
             let (index, call) = trace
                 .calls
@@ -2686,7 +2645,7 @@ mod authority_tests {
             drop(trace);
             assert!(owner.machine.program().is_none());
             assert_eq!(owner.machine.charged(), 0);
-            let ready = prepared.finish(&natives, meter()).unwrap();
+            let ready = prepared.finish(&natives, &meter()).unwrap();
             let mut installed = crate::vm::Machine::new(None);
             let (_program, _bodies, _code) = ready.install(&mut installed);
             crate::vm::admission::begin_installed(&mut installed);
@@ -2720,12 +2679,12 @@ mod authority_tests {
         );
         let owner = CheckedMachine::new(profile, None);
         let proof = meter();
-        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let prepared = owner.prepare_code(code, &proof).unwrap();
         let program = prepared.program();
         let declaration = program.bodies.iter().flat_map(|body| &body.blocks).find_map(|block| {
             let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..} = block.terminator
                 else {return None;};
-            crate::vm::admission::native_default(program, index, Rc::clone(&proof)).unwrap().then_some(index)
+            crate::vm::admission::native_default(program, index, &proof).unwrap().then_some(index)
         }).expect("custom declaration still selects the original empty-sequence opcode");
         let references = crate::vm::admission::program_generation_references(
             program,
@@ -2733,18 +2692,13 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog,
-            Rc::clone(&proof),
+            &proof,
         )
         .unwrap();
         let result = super::super::graph::InputRoots {
             callables: Vec::new(),
         }
-        .calls_prepared(
-            &prepared,
-            &references,
-            &owner.machine,
-            Rc::clone(&proof),
-        );
+        .calls_prepared(&prepared, &references, &owner.machine, &proof);
         assert!(
             matches!(result, Err(RunError::IncompatibleIntrinsic {declaration: actual, ..}) if actual == declaration),
             "a recognized label cannot certify an empty Seq as Unit"
@@ -2822,7 +2776,7 @@ mod authority_tests {
             Outcome::Done(Ok(Value::Seq(values))) if values.as_slice() == [Value::Int(7)])
         );
         let proof = meter();
-        let prepared = owner.prepare_code(code, Rc::clone(&proof)).unwrap();
+        let prepared = owner.prepare_code(code, &proof).unwrap();
         let program = prepared.program();
         let references = crate::vm::admission::program_generation_references(
             program,
@@ -2830,19 +2784,14 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog,
-            Rc::clone(&proof),
+            &proof,
         )
         .unwrap();
         let roots = super::super::graph::InputRoots {
             callables: Vec::new(),
         };
         let trace = roots
-            .calls_prepared(
-                &prepared,
-                &references,
-                &owner.machine,
-                Rc::clone(&proof),
-            )
+            .calls_prepared(&prepared, &references, &owner.machine, &proof)
             .unwrap();
         let native = trace.calls.iter().position(|call| matches!(
             program.bodies[call.site.0].blocks[call.site.1].terminator,
@@ -2888,7 +2837,7 @@ mod authority_tests {
         } = bindings;
         drop(deferred);
         drop(trace);
-        let ready = prepared.finish(&natives, Rc::clone(&proof)).unwrap();
+        let ready = prepared.finish(&natives, &proof).unwrap();
         let proof_used = proof.charges();
         let (program, bodies, code) = ready.install(&mut owner.machine);
         owner.installed =
@@ -3008,7 +2957,7 @@ mod authority_tests {
             );
         }
         let setup = meter();
-        let prepared = owner.prepare_code(code, Rc::clone(&setup)).unwrap();
+        let prepared = owner.prepare_code(code, &setup).unwrap();
         let program = prepared.program();
         let references = crate::vm::admission::program_generation_references(
             program,
@@ -3016,19 +2965,14 @@ mod authority_tests {
             &[program.main],
             crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog,
-            Rc::clone(&setup),
+            &setup,
         )
         .unwrap();
         let roots = super::super::graph::InputRoots {
             callables: Vec::new(),
         };
         let trace = roots
-            .calls_prepared(
-                &prepared,
-                &references,
-                &owner.machine,
-                Rc::clone(&setup),
-            )
+            .calls_prepared(&prepared, &references, &owner.machine, &setup)
             .unwrap();
         let callback = program
             .tables
@@ -3108,13 +3052,13 @@ mod authority_tests {
             let report = checked(&mut producer, text);
             if expected == 2 {retained = Some(report.executable().unwrap().clone());}
             let setup = meter();
-            let prepared = owner.prepare_code(report.executable().unwrap(), Rc::clone(&setup)).unwrap();
+            let prepared = owner.prepare_code(report.executable().unwrap(), &setup).unwrap();
             let program = prepared.program();
             let references = crate::vm::admission::program_generation_references(program, prepared.shapes(),
                 &[program.main], crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-                &report.executable().unwrap().0.catalog, Rc::clone(&setup)).unwrap();
+                &report.executable().unwrap().0.catalog, &setup).unwrap();
             let roots = super::super::graph::InputRoots {callables: Vec::new()};
-            let trace = roots.calls_prepared(&prepared, &references, &owner.machine, Rc::clone(&setup)).unwrap();
+            let trace = roots.calls_prepared(&prepared, &references, &owner.machine, &setup).unwrap();
             let result = CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &setup);
             if expected == usize::MAX {
                 assert!(matches!(result, Err(RunError::UnsupportedTransport {..})));
@@ -3151,20 +3095,20 @@ mod authority_tests {
                 .unwrap(),
         );
         let prepared = owner
-            .prepare_code(retained.as_ref().unwrap(), meter())
+            .prepare_code(retained.as_ref().unwrap(), &meter())
             .unwrap();
         let references = crate::vm::admission::program_references(
             prepared.program(),
             prepared.shapes(),
             &[prepared.program().main],
-            meter(),
+            &meter(),
         )
         .unwrap();
         let roots = super::super::graph::InputRoots {
             callables: Vec::new(),
         };
         let trace = roots
-            .calls_prepared(&prepared, &references, &owner.machine, meter())
+            .calls_prepared(&prepared, &references, &owner.machine, &meter())
             .unwrap();
         assert!(matches!(CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &meter()), Err(RunError::MissingMember {..})),
             "retained code still needs its actual member binding before invocation");
@@ -3188,7 +3132,7 @@ mod authority_tests {
             .unwrap(),
         );
         let mut machine = CheckedMachine::new(profile, None);
-        let prepared = machine.prepare_code(code, meter()).unwrap();
+        let prepared = machine.prepare_code(code, &meter()).unwrap();
         let f = prepared
             .program()
             .tables
@@ -3198,7 +3142,7 @@ mod authority_tests {
             .position(|definition| definition.label == "f")
             .unwrap();
         let old_body = prepared.program().definitions[f].unwrap();
-        let ready = prepared.finish(&[], meter()).unwrap();
+        let ready = prepared.finish(&[], &meter()).unwrap();
         let (program, bodies, code) = ready.install(&mut machine.machine);
         machine.installed =
             Some(Installed::bare(code, bodies, Rc::clone(&machine.profile)));
@@ -3211,7 +3155,7 @@ mod authority_tests {
             "g: Integer -> Integer = value => value\n(f, g, ())",
         );
         let prepared = machine
-            .prepare_code(second.executable().unwrap(), meter())
+            .prepare_code(second.executable().unwrap(), &meter())
             .unwrap();
         assert_eq!(prepared.program().definitions[f], Some(old_body));
         assert!(Rc::ptr_eq(
@@ -3226,7 +3170,7 @@ mod authority_tests {
             .iter()
             .position(|definition| definition.label == "g")
             .unwrap();
-        let ready = prepared.finish(&[], meter()).unwrap();
+        let ready = prepared.finish(&[], &meter()).unwrap();
         let (_new_program, bodies, code) = ready.install(&mut machine.machine);
         machine.installed =
             Some(Installed::bare(code, bodies, Rc::clone(&machine.profile)));
@@ -3259,7 +3203,7 @@ mod authority_tests {
         let fuel = machine.machine.charged();
         assert!(
             matches!(
-                machine.prepare_code(replaced.executable().unwrap(), meter()),
+                machine.prepare_code(replaced.executable().unwrap(), &meter()),
                 Err(RunError::StaleContext { .. })
             ),
             "source withdrawal alone cannot authorize live indexed body reuse"
@@ -3273,7 +3217,7 @@ mod authority_tests {
         let foreign =
             checked(&mut other, "f: Integer -> Integer = value => 7\n(f, ())");
         let prepared = machine
-            .prepare_code(foreign.executable().unwrap(), meter())
+            .prepare_code(foreign.executable().unwrap(), &meter())
             .unwrap();
         assert!(prepared.owners().iter().all(|owner| Rc::ptr_eq(owner, &foreign.executable().unwrap().0.catalog)),
             "foreign producer preparation is fresh rather than an index correspondence");

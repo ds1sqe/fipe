@@ -41,8 +41,7 @@ impl Copier {
             return Ok(operation.clone());
         };
         self.meter.edges(bindings.len())?;
-        let mut types =
-            crate::vm::admission::copy_type(receiver, Rc::clone(&self.meter))?;
+        let mut types = crate::vm::admission::copy_type(receiver, &self.meter)?;
         for (_, ty) in bindings {
             types.0.push(self.ty(ty)?);
         }
@@ -60,7 +59,7 @@ impl Copier {
         })
     }
     pub(crate) fn ty(&self, ty: &ir::Type) -> Result<ir::Type, RunBound> {
-        Ok(crate::vm::admission::copy_type(ty, Rc::clone(&self.meter))?
+        Ok(crate::vm::admission::copy_type(ty, &self.meter)?
             .0
             .pop()
             .expect("one copied type"))
@@ -80,13 +79,12 @@ impl Copier {
         &self,
         predicate: &ir::Predicate,
     ) -> Result<ir::Predicate, RunBound> {
-        Ok(crate::vm::admission::copy_predicate(
-            predicate,
-            Rc::clone(&self.meter),
-        )?
-        .0
-        .pop()
-        .expect("one copied predicate"))
+        Ok(
+            crate::vm::admission::copy_predicate(predicate, &self.meter)?
+                .0
+                .pop()
+                .expect("one copied predicate"),
+        )
     }
     fn text(&self, text: &str) -> Result<String, RunBound> {
         self.meter
@@ -128,8 +126,7 @@ impl Copier {
         row: &ir::DispatchRow,
     ) -> Result<ir::DispatchRow, RunBound> {
         self.meter.nodes(1)?;
-        let mut types =
-            crate::vm::admission::copy_type(&row.ty, Rc::clone(&self.meter))?;
+        let mut types = crate::vm::admission::copy_type(&row.ty, &self.meter)?;
         types.0.push(self.ty(&row.receiver)?);
         if let Some(argument) = &row.argument {
             types.0.push(self.ty(argument)?);
@@ -345,14 +342,12 @@ impl Copier {
                 parameter,
                 target,
             } => {
-                let mut types = crate::vm::admission::copy_type(
-                    from,
-                    Rc::clone(&self.meter),
-                )?;
+                let mut types =
+                    crate::vm::admission::copy_type(from, &self.meter)?;
                 types.0.push(self.ty(to)?);
                 let mut predicates = crate::vm::admission::copy_predicate(
                     parameter,
-                    Rc::clone(&self.meter),
+                    &self.meter,
                 )?;
                 predicates.0.push(self.predicate(target)?);
                 let target = predicates.0.pop().expect("conversion target");
@@ -539,10 +534,8 @@ impl Copier {
                 to,
                 value,
             } => {
-                let mut types = crate::vm::admission::copy_type(
-                    from,
-                    Rc::clone(&self.meter),
-                )?;
+                let mut types =
+                    crate::vm::admission::copy_type(from, &self.meter)?;
                 types.0.push(self.ty(to)?);
                 let to = types.0.pop().expect("cast target");
                 let from = types.0.pop().expect("cast source");
@@ -841,8 +834,7 @@ impl Copier {
     }
     pub(crate) fn node(&self, node: &ir::Node) -> Result<ir::Node, RunBound> {
         self.meter.nodes(1)?;
-        let mut ty =
-            crate::vm::admission::copy_type(&node.ty, Rc::clone(&self.meter))?;
+        let mut ty = crate::vm::admission::copy_type(&node.ty, &self.meter)?;
         let kind = self.kind(&node.kind)?;
         Ok(ir::Node {
             namespace: node.namespace,
@@ -899,7 +891,7 @@ impl Copier {
         let origin = self.origin(&usage.origin)?;
         let mut lowered = crate::vm::admission::copy_type(
             &usage.lowered_callable,
-            Rc::clone(&self.meter),
+            &self.meter,
         )?;
         let mut meanings = Forest(self.types(&usage.lowered_meanings)?);
         let copied = self.source_use(
@@ -1065,10 +1057,8 @@ impl Copier {
         for usage in &original.host_uses {
             self.meter.nodes(1)?;
             let origin = self.origin(&usage.origin)?;
-            let mut lowered = crate::vm::admission::copy_type(
-                &usage.callable,
-                Rc::clone(&self.meter),
-            )?;
+            let mut lowered =
+                crate::vm::admission::copy_type(&usage.callable, &self.meter)?;
             lowered.0.extend(self.types(&usage.meanings)?);
             let source = self.contract_use(&usage.usage)?;
             let meanings = lowered.0.split_off(1);
@@ -1083,10 +1073,8 @@ impl Copier {
         }
         for row in &original.host_rows {
             self.meter.nodes(1)?;
-            let mut lowered = crate::vm::admission::copy_type(
-                &row.callable,
-                Rc::clone(&self.meter),
-            )?;
+            let mut lowered =
+                crate::vm::admission::copy_type(&row.callable, &self.meter)?;
             lowered.0.extend(self.types(&row.meanings)?);
             let usage = self.contract_use(&row.usage)?;
             let meanings = lowered.0.split_off(1);
@@ -1585,15 +1573,11 @@ pub struct Catalog {
     source: String,
 }
 impl Catalog {
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "the parameters are shared with callers in src/vm/admission.rs, which this change does not edit"
-    )]
     pub(crate) fn prove_intrinsic(
         &self,
         declaration: usize,
         target: &super::Interface,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
         at: super::Locator,
     ) -> Result<(), super::RunError> {
         use super::{RunBound, RunError};
@@ -1621,7 +1605,7 @@ impl Catalog {
                 nodes: usize::MAX,
                 work: u64::MAX,
             },
-            Rc::clone(&meter),
+            Rc::clone(meter),
         )
         .map_err(|error| {
             if let Some(bound) = meter.exhausted() {
@@ -1699,18 +1683,14 @@ impl Executable {
     pub fn preparation_charges(&self) -> super::Charges {
         self.0.charges
     }
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "the parameters are shared with callers in src/vm/admission.rs, which this change does not edit"
-    )]
     pub(crate) fn in_latest(
         &self,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<Self, super::RunError> {
         let latest = self
             .0
             .owner
-            .latest(&meter)?
+            .latest(meter)?
             .ok_or(super::RunError::MissingProducer)?;
         if Rc::ptr_eq(&latest, &self.0.catalog) {
             meter.edges(1)?;
@@ -1767,10 +1747,10 @@ impl Executable {
             &roots,
             crate::vm::admission::ReferenceOrigins::Uniform(&self.0.catalog),
             &latest,
-            Rc::clone(&meter),
+            meter,
         )?;
         let roots = Copier {
-            meter: Rc::clone(&meter),
+            meter: Rc::clone(meter),
         }
         .scalars(&self.0.roots)?;
         meter.nodes(1)?;
@@ -1782,7 +1762,7 @@ impl Executable {
             plan: Vec::new(),
         };
         let compiled =
-            crate::compile::admission::compile(&unit, Rc::clone(&meter))?;
+            crate::compile::admission::compile(&unit, Rc::clone(meter))?;
         Ok(Self(Rc::new(Code {
             program: compiled.program,
             shapes: compiled.shapes,
@@ -4459,7 +4439,7 @@ mod environment_provenance_tests {
             let before_execution = execution.charges();
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
             let mut visited = 0;
-            crate::vm::admission::visit_environment(&machine,program,Rc::clone(&meter),|key,value,ty| {
+            crate::vm::admission::visit_environment(&machine,program,&meter,|key,value,ty| {
                 assert_eq!(key,environment[visited].0);
                 assert_eq!(value,&environment[visited].1);
                 let tables=program.tables.borrow();
@@ -4484,7 +4464,7 @@ mod environment_provenance_tests {
             crate::vm::admission::visit_environment(
                 &machine,
                 program,
-                Rc::new(RunMeter::new(exact)),
+                &Rc::new(RunMeter::new(exact)),
                 |_, _, _| Ok(()),
             )
             .unwrap();
@@ -4515,7 +4495,7 @@ mod environment_provenance_tests {
                 ),
             ] {
                 assert!(
-                    matches!(crate::vm::admission::visit_environment(&machine,program,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                    matches!(crate::vm::admission::visit_environment(&machine,program,&Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
                 );
                 assert_eq!(frames(&machine), before_frames);
                 assert_eq!(machine.charged(), before_fuel);
@@ -4540,7 +4520,7 @@ mod environment_provenance_tests {
         crate::vm::admission::visit_environment(
             &machine,
             machine.program().unwrap(),
-            Rc::new(RunMeter::new(RunLimits::default())),
+            &Rc::new(RunMeter::new(RunLimits::default())),
             |_, _, _| panic!("Pop retired every entry"),
         )
         .unwrap();
@@ -5006,7 +4986,7 @@ mod erased_witness_tests {
                         assert_eq!(environment.len(), 1);
                         if guarded {
                             let mut visited = 0;
-                            crate::vm::admission::visit_environment(&machine,machine.program().unwrap(),Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
+                            crate::vm::admission::visit_environment(&machine,machine.program().unwrap(),&Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
                                 assert_eq!(value,&environment[0].1);
                                 let program=machine.program().unwrap();
                                 let tables=program.tables.borrow();

@@ -433,10 +433,8 @@ impl Requirements {
             let origin = copier.origin(origin)?;
             let mut lowered =
                 crate::value::resource::Forest(copier.types(meanings)?);
-            let mut callable = crate::vm::admission::copy_type(
-                callable,
-                Rc::clone(&copier.meter),
-            )?;
+            let mut callable =
+                crate::vm::admission::copy_type(callable, &copier.meter)?;
             // Move the source roots only after every fallible IR copy succeeds.
             let usage = copier.contract_use(usage)?;
             Use {

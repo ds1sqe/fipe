@@ -619,12 +619,10 @@ impl Lowering<'_> {
     }
     fn copied_type(&self, ty: &ir::Type) -> Lowered<ir::Type> {
         match &self.admission_meter {
-            Some(meter) => {
-                Ok(crate::vm::admission::copy_type(ty, Rc::clone(meter))?
-                    .0
-                    .pop()
-                    .expect("one copied type"))
-            }
+            Some(meter) => Ok(crate::vm::admission::copy_type(ty, meter)?
+                .0
+                .pop()
+                .expect("one copied type")),
             None => Ok(ty.clone()),
         }
     }
@@ -640,7 +638,7 @@ impl Lowering<'_> {
                 parameters,
                 arguments,
                 &ir::Tables::default(),
-                Rc::clone(meter),
+                meter,
             )?
             .0
             .pop()
@@ -655,9 +653,7 @@ impl Lowering<'_> {
     ) -> Lowered<ir::Type> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(dispatch::substitute(ty, bindings)),
-            |meter| {
-                crate::vm::admission::bound_type(ty, bindings, Rc::clone(meter))
-            },
+            |meter| crate::vm::admission::bound_type(ty, bindings, meter),
         )
     }
     fn field_type(
@@ -699,9 +695,7 @@ impl Lowering<'_> {
     ) -> Lowered<bool> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(a == b),
-            |meter| {
-                crate::vm::admission::predicates_equal(a, b, Rc::clone(meter))
-            },
+            |meter| crate::vm::admission::predicates_equal(a, b, meter),
         )
     }
 
@@ -710,13 +704,12 @@ impl Lowering<'_> {
         predicate: &ir::Predicate,
     ) -> Lowered<ir::Predicate> {
         match &self.admission_meter {
-            Some(meter) => Ok(crate::vm::admission::copy_predicate(
-                predicate,
-                Rc::clone(meter),
-            )?
-            .0
-            .pop()
-            .expect("one copied predicate")),
+            Some(meter) => {
+                Ok(crate::vm::admission::copy_predicate(predicate, meter)?
+                    .0
+                    .pop()
+                    .expect("one copied predicate"))
+            }
             None => Ok(predicate.clone()),
         }
     }
@@ -738,7 +731,7 @@ impl Lowering<'_> {
                     &[],
                     &[],
                     self.tables,
-                    Rc::clone(meter),
+                    meter,
                 )
             },
         )
@@ -749,7 +742,7 @@ impl Lowering<'_> {
     ) -> Lowered<crate::value::resource::Forest> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(crate::value::resource::Forest(alloc::vec![ty.clone()])),
-            |meter| crate::vm::admission::copy_type(ty, Rc::clone(meter)),
+            |meter| crate::vm::admission::copy_type(ty, meter),
         )
     }
 

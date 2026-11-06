@@ -37,12 +37,10 @@ impl Selected {
         };
         for (parameter, ty) in &self.bindings {
             let copied = match meter {
-                Some(meter) => {
-                    crate::vm::admission::copy_type(ty, Rc::clone(meter))?
-                        .0
-                        .pop()
-                        .expect("one copied binding")
-                }
+                Some(meter) => crate::vm::admission::copy_type(ty, meter)?
+                    .0
+                    .pop()
+                    .expect("one copied binding"),
                 None => ty.clone(),
             };
             result.bindings.push((*parameter, copied));
@@ -132,13 +130,12 @@ fn unify(
                 } else {
                     pay(meter, 1, 1, 1)?;
                     let copied = match meter {
-                        Some(meter) => crate::vm::admission::copy_type(
-                            actual,
-                            Rc::clone(meter),
-                        )?
-                        .0
-                        .pop()
-                        .expect("one row binding"),
+                        Some(meter) => {
+                            crate::vm::admission::copy_type(actual, meter)?
+                                .0
+                                .pop()
+                                .expect("one row binding")
+                        }
                         None => actual.clone(),
                     };
                     bindings.push((*parameter, copied));
@@ -393,20 +390,16 @@ fn map(ty: &Type, leaf: &dyn Fn(&Type) -> Option<Type>) -> Type {
 }
 
 impl Builder<'_, '_> {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the selected row, its operands and both parameter forests are separate borrows"
-    )]
     fn selected_receiver_adapter(
         &mut self,
         member: usize,
         selected: &Selected,
         callable: &mut crate::value::resource::Forest,
-        arguments: &mut Arguments,
+        operands: (&mut Arguments, &mut crate::value::resource::Forest),
         from: usize,
-        parameters: &mut crate::value::resource::Forest,
         node: usize,
     ) -> super::Lowered<Option<Callee>> {
+        let (arguments, parameters) = operands;
         Ok({
             let row = &self.tables().dispatch[member].rows[selected.row];
             let Some(body) =
@@ -496,20 +489,16 @@ impl Builder<'_, '_> {
         })
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the selected row, its operands and both parameter forests are separate borrows"
-    )]
     fn selected_target(
         &mut self,
         row: &ir::DispatchRow,
         bindings: &[(usize, Type)],
         witness: &Type,
-        arguments: &mut Arguments,
+        operands: (&mut Arguments, &mut crate::value::resource::Forest),
         dest: usize,
-        parameters: &mut crate::value::resource::Forest,
         node: usize,
     ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
+        let (arguments, parameters) = operands;
         Ok({
             Some(match &row.target {
                 ir::Implementation::Field(index) => {
@@ -717,9 +706,8 @@ impl Builder<'_, '_> {
                     member,
                     &selected,
                     &mut callable,
-                    arguments,
+                    (&mut *arguments, &mut parameters),
                     from,
-                    &mut parameters,
                     node,
                 )? {
                     if let Some(meter) = &meter {
@@ -756,9 +744,8 @@ impl Builder<'_, '_> {
                 row,
                 &selected.bindings,
                 &witness.0[0],
-                arguments,
+                (&mut *arguments, &mut parameters),
                 dest,
-                &mut parameters,
                 node,
             )?;
             if result.is_some() {
