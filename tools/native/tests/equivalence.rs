@@ -128,6 +128,7 @@ const DRIFT: &[(&str, &str)] = &[
         include_str!("fixtures/drift/higher-order.fipe"),
     ),
     ("dispatch", include_str!("fixtures/drift/dispatch.fipe")),
+    ("sums", include_str!("fixtures/drift/sums.fipe")),
     ("witnesses", include_str!("fixtures/drift/witnesses.fipe")),
     (
         "conversions",

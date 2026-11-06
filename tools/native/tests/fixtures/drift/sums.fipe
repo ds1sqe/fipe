@@ -1,0 +1,7 @@
+# Sums: a generic written add row, its witnesses bound by the element type.
+type Box<T: Read>: Add & Zero { r: Result<T, ParseError> }
+impl Box<T>: Add { add = o self => Box (read "7") }
+impl Box<T>: Zero { zero = Box (read "0") }
+xs: Vec<Box<Integer>> = [Box (Ok 1), Box (Ok 2)]
+ys: Vec<Box<F64>> = [Box (Ok 1.5), Box (Ok 2.5)]
+((xs | sum).r, (ys | sum).r)

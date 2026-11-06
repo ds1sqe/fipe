@@ -1,8 +1,8 @@
 //! Structural walks that may meet a written member, copied from
 //! `src/vm/walk.rs` (equality, order and display of a value by its tag)
 //! and `src/vm/defaults.rs` (the default of a type), with the lookup
-//! of a written row by a value's tag from `src/vm/pending.rs`. Each
-//! walks with the VM's explicit work stack; where the VM calls a
+//! of a written row by a type or a value's tag from `src/vm/pending.rs`.
+//! Each walks with the VM's explicit work stack; where the VM calls a
 //! written member and resumes with its answer, the walk calls machine
 //! code and continues with the value it returns.
 use super::{calls, dispatch, fail, Ctx, Faulted};
@@ -40,13 +40,15 @@ pub fn derived(
     }
 }
 
-/// Call a member's written row on a receiver by its tag, the other
-/// arguments before or after it as the row's receiver spot says; the
-/// prelude's own rows and a derived row give a `Message` reason.
+/// Call a member's written row on a receiver, selected by `ty` when it
+/// is concrete and else by the receiver's tag, the other arguments
+/// before or after it as the row's receiver spot says; the prelude's
+/// own rows and a derived row give a `Message` reason.
 pub fn member_call(
     ctx: &Ctx,
     member: Option<usize>,
     receiver: &Value,
+    ty: Option<&ir::Type>,
     others: Vec<Value>,
     result: Option<&ir::Type>,
     node: usize,
@@ -57,7 +59,8 @@ pub fn member_call(
             Reason::Message("no written member for the value".into()),
         )
     };
-    let selected = written_row(ctx, member, receiver).ok_or_else(missing)?;
+    let selected =
+        written_row(ctx, member, receiver, ty).ok_or_else(missing)?;
     let tables = ctx.tables();
     let member = member.expect("selected member");
     let row = &tables.dispatch[member].rows[selected.row];
@@ -114,14 +117,23 @@ pub fn member_call(
     .ok_or_else(missing)
 }
 
+/// A written row by `ty` when it is concrete, else by the receiver's
+/// tag, as the VM's `member_invoke`; the walks know no type (`None`).
 pub fn written_row(
     ctx: &Ctx,
     member: Option<usize>,
     receiver: &Value,
+    ty: Option<&ir::Type>,
 ) -> Option<dispatch::Selected> {
     let member = member?;
     let tables = ctx.tables();
-    let selected = dispatch::by_tag(&tables, &ctx.prelude, member, receiver)?;
+    let selected = dispatch::select_for(
+        &tables,
+        &ctx.prelude,
+        member,
+        ty,
+        Some(receiver),
+    )?;
     calls::supplied(ctx, &tables.dispatch[member].rows[selected.row].target)
         .then_some(selected)
 }
@@ -134,7 +146,7 @@ fn written(
     others: Vec<Value>,
     node: usize,
 ) -> Result<Value, Faulted> {
-    let call = member_call(ctx, member, receiver, others, None, node)?;
+    let call = member_call(ctx, member, receiver, None, others, None, node)?;
     calls::invoke(ctx, call, node)
 }
 
@@ -175,7 +187,7 @@ pub fn eq(
             (&a, &b),
             (Value::Record(_), Value::Record(_))
                 | (Value::Packed(_), Value::Packed(_))
-        ) && written_row(ctx, member, &a).is_some()
+        ) && written_row(ctx, member, &a, None).is_some()
         {
             let answer = written(ctx, member, &a, vec![b], node)?;
             if !ctx.prelude.is_true(&answer) {
@@ -243,7 +255,7 @@ pub fn cmp(
         };
         match (&a, &b) {
             (Value::Record(x), Value::Record(y)) => {
-                if written_row(ctx, member, &a).is_some() {
+                if written_row(ctx, member, &a, None).is_some() {
                     let answer = written(ctx, member, &a, vec![b], node)?;
                     let ordering = ordering_of(&answer);
                     if ordering != Ordering::Equal {
@@ -268,7 +280,7 @@ pub fn cmp(
                 children(x, y, x.len().cmp(&y.len()), &mut work);
             }
             (Value::Packed(x), Value::Packed(y)) => {
-                if written_row(ctx, member, &a).is_some() {
+                if written_row(ctx, member, &a, None).is_some() {
                     let answer = written(ctx, member, &a, vec![b], node)?;
                     let ordering = ordering_of(&answer);
                     if ordering != Ordering::Equal {
@@ -330,7 +342,7 @@ pub fn show(ctx: &Ctx, value: Value, node: usize) -> Result<Value, Faulted> {
             Piece::Value(value, is_argument) => (value, is_argument),
         };
         if matches!(value, Value::Record(_) | Value::Packed(_))
-            && written_row(ctx, member, &value).is_some()
+            && written_row(ctx, member, &value, None).is_some()
         {
             let answer = written(ctx, member, &value, vec![], node)?;
             let Value::Text(shown) = answer else {

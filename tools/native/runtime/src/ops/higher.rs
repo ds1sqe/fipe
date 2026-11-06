@@ -75,8 +75,9 @@ pub fn filter(
 }
 
 /// `sum`: the items added in order, at once for numbers, by the written
-/// `add` row for a record; the empty sum is the zero of the call's
-/// result meaning.
+/// `add` row for a record, selected by the call's result type so a
+/// generic row binds its witnesses; the empty sum is the zero of the
+/// call's result meaning.
 pub fn sum(
     ctx: &Ctx,
     over: &Value,
@@ -111,6 +112,7 @@ pub fn sum(
                 ctx,
                 member,
                 &acc,
+                result,
                 vec![item.clone()],
                 result,
                 node,

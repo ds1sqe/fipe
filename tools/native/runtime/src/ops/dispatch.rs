@@ -465,15 +465,6 @@ pub fn unpack(
     Ok(true)
 }
 
-pub fn by_tag(
-    tables: &ir::Tables,
-    prelude: &Prelude,
-    member: usize,
-    value: &Value,
-) -> Option<Selected> {
-    select_for(tables, prelude, member, None, Some(value))
-}
-
 /// Newly materialized type syntax is always owned by an iterative destructor.
 #[derive(Default)]
 pub struct Types(pub(super) Vec<Type>);
