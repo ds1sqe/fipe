@@ -266,6 +266,16 @@ pub struct CheckedFile {
     pub type_errors: Vec<Error>,
 }
 
+// `CheckedFile`'s public fields are moved out across the crate, so it cannot
+// have a `Drop`; the cache, the owner every checked file is cloned from,
+// drains them iteratively instead.
+impl Drop for FileCache {
+    fn drop(&mut self) {
+        let files = core::mem::take(self.files.get_mut());
+        crate::typed::drain_typed(files.into_values().map(|file| file.typed));
+    }
+}
+
 pub fn check_file(
     stem: &str,
     declarations: &Declarations,
@@ -448,5 +458,40 @@ mod documentation_tests {
         assert_eq!(with, evidence(&cache));
         typed.documentation.clear();
         assert_eq!(typed, without);
+    }
+}
+
+#[cfg(test)]
+mod teardown_tests {
+    extern crate std;
+    use super::*;
+
+    #[test]
+    fn deeply_nested_cached_file_drops_with_constant_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let (typed, innermost) = crate::typed::deep_typed_chain(20_000);
+                let module = crate::parse::parse(crate::lex::lex("1")).unwrap();
+                let resolved = Rc::new(
+                    resolve::resolve(&module, &Declarations::new(), &[])
+                        .unwrap(),
+                );
+                let cache = FileCache::default();
+                cache.files.borrow_mut().insert(
+                    String::from("deep"),
+                    CheckedFile {
+                        resolved,
+                        typed,
+                        resolve_errors: Vec::new(),
+                        type_errors: Vec::new(),
+                    },
+                );
+                drop(cache);
+                assert!(innermost.upgrade().is_none());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
