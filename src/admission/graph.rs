@@ -15,6 +15,10 @@ pub(super) struct Call {
     results: Vec<CallResult>,
     pub(super) complete: bool,
 }
+type Witnesses = Rc<[(usize, Rc<crate::value::Meaning>)]>;
+/// A context's body, meanings and argument sources, before insertion.
+type ContextEntry<'a> = (usize, Rc<Forest>, Vec<Option<ArgumentSource<'a>>>);
+
 #[derive(Clone, Copy, PartialEq)]
 enum CallResult {
     Body(usize),
@@ -44,6 +48,10 @@ pub(super) struct InputRoots<'a> {
     pub(super) callables: Vec<CallableRoot<'a>>,
 }
 impl<'a> InputRoots<'a> {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "admission::runtime passes an owned meter; taking `&Rc` changes that caller"
+    )]
     pub(super) fn collect(
         value: &'a Value,
         expected: &ir::Type,
@@ -51,8 +59,7 @@ impl<'a> InputRoots<'a> {
         prelude: &Prelude,
         meter: Rc<RunMeter>,
     ) -> Result<Self, RunError> {
-        let mut roots =
-            Self::typed(value, expected, tables, prelude, Rc::clone(&meter))?;
+        let mut roots = Self::typed(value, expected, tables, prelude, &meter)?;
         crate::vm::admission::visit_values(
             value,
             Rc::clone(&meter),
@@ -89,7 +96,7 @@ impl<'a> InputRoots<'a> {
         expected: &ir::Type,
         tables: &ir::Tables,
         prelude: &Prelude,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
         let mut roots = Self {
             callables: Vec::new(),
@@ -99,7 +106,7 @@ impl<'a> InputRoots<'a> {
             expected,
             tables,
             prelude,
-            Rc::clone(&meter),
+            Rc::clone(meter),
             |value, expected| {
                 if matches!(expected.0.first(), Some(ir::Type::Function { .. }))
                 {
@@ -123,6 +130,14 @@ impl<'a> InputRoots<'a> {
     }
     /// Validate actual captured and supplied values before any code requirement
     /// can be published. Each new typed callback joins this same bounded queue.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "admission::runtime passes an owned meter; taking `&Rc` changes that caller"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one bounded queue: each callable's checks feed the callbacks it appends"
+    )]
     pub(super) fn closure_parts(
         &mut self,
         program: &crate::mir::Program,
@@ -155,7 +170,7 @@ impl<'a> InputRoots<'a> {
             let shape = shapes
                 .get(closure.body)
                 .and_then(Option::as_ref)
-                .ok_or(RunError::InvalidInputReference {
+                .ok_or_else(|| RunError::InvalidInputReference {
                     at: Locator {
                         body: Some(closure.body),
                         ..Locator::default()
@@ -266,16 +281,21 @@ impl<'a> InputRoots<'a> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn calls(
         &self,
         program: &'a crate::mir::Program,
         shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         self.calls_using(program, shapes, references, machine, None, meter)
     }
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "admission::runtime passes an owned meter; taking `&Rc` changes that caller"
+    )]
     pub(super) fn calls_prepared(
         &self,
         prepared: &'a crate::vm::admission::PreparedProgram,
@@ -289,9 +309,13 @@ impl<'a> InputRoots<'a> {
             references,
             machine,
             Some(prepared),
-            meter,
+            &meter,
         )
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the graph fixpoint; every pass revisits contexts, calls and views together"
+    )]
     fn calls_using(
         &self,
         program: &'a crate::mir::Program,
@@ -299,7 +323,7 @@ impl<'a> InputRoots<'a> {
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         prepared: Option<&'a crate::vm::admission::PreparedProgram>,
-        meter: Rc<RunMeter>,
+        meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         meter.nodes(1)?;
         meter.edges(references.len())?;
@@ -320,28 +344,28 @@ impl<'a> InputRoots<'a> {
             machine: Some(machine),
             prepared,
             prelude: match prepared {
-                Some(prepared) => prepared.retained_prelude(&meter)?,
+                Some(prepared) => prepared.retained_prelude(meter)?,
                 None => crate::vm::admission::checked_prelude(
                     &program.tables.borrow(),
-                    &meter,
+                    meter,
                 )?,
             },
         };
         if let Some(prepared) = prepared {
-            prepared.visit_entries(machine, &meter, |body, meanings| {
+            prepared.visit_entries(machine, meter, |body, meanings| {
                 meter.nodes(1)?;
                 let context = trace.insert(
                     body,
                     Rc::new(meanings),
                     None,
                     Vec::new(),
-                    &meter,
+                    meter,
                 )?;
-                trace.enter(context, EnteredBy::Run, &meter)?;
+                trace.enter(context, EnteredBy::Run, meter)?;
                 Ok(())
             })?;
         }
-        trace.retain_roots(self, &meter)?;
+        trace.retain_roots(self, meter)?;
         let mut progress = true;
         while progress {
             let previous = (
@@ -350,8 +374,8 @@ impl<'a> InputRoots<'a> {
                 trace.views.len(),
                 trace.guard_entries.len(),
                 trace.outputs.len(),
-                trace.mapped_facts(&meter)?,
-                trace.default_facts(&meter)?,
+                trace.mapped_facts(meter)?,
+                trace.default_facts(meter)?,
             );
             progress = false;
             let mut cursor = 0;
@@ -369,7 +393,7 @@ impl<'a> InputRoots<'a> {
                             shapes,
                             guard,
                             crate::vm::admission::TestReach::References,
-                            Rc::clone(&meter),
+                            Rc::clone(meter),
                             |body, meanings, direct| {
                                 let mut arguments = Vec::new();
                                 if direct {
@@ -378,7 +402,7 @@ impl<'a> InputRoots<'a> {
                                         .get(guard.spot)
                                         .and_then(Option::as_ref)
                                     {
-                                        let source = source.copied(&meter)?;
+                                        let source = source.copied(meter)?;
                                         meter.nodes(1)?;
                                         meter.edges(1)?;
                                         arguments.push(Some(source));
@@ -390,7 +414,7 @@ impl<'a> InputRoots<'a> {
                                     Rc::new(meanings),
                                     None,
                                     arguments,
-                                    &meter,
+                                    meter,
                                 )?;
                                 Ok(())
                             },
@@ -406,7 +430,7 @@ impl<'a> InputRoots<'a> {
                         program,
                         shapes,
                         &[body],
-                        Rc::clone(&meter),
+                        Rc::clone(meter),
                     )?;
                     for site in discovered {
                         meter.work(
@@ -431,7 +455,7 @@ impl<'a> InputRoots<'a> {
                         .bodies
                         .get(body)
                         .and_then(|body| body.blocks.get(block))
-                        .ok_or(RunError::InvalidReference {
+                        .ok_or_else(|| RunError::InvalidReference {
                             at: Locator {
                                 body: Some(body),
                                 block: Some(block),
@@ -442,7 +466,7 @@ impl<'a> InputRoots<'a> {
                         prepared.visit_global_entries(
                             machine,
                             (body, block),
-                            &meter,
+                            meter,
                             |body, meanings| {
                                 meter.nodes(1)?;
                                 let target = trace.insert(
@@ -450,13 +474,13 @@ impl<'a> InputRoots<'a> {
                                     Rc::new(meanings),
                                     None,
                                     Vec::new(),
-                                    &meter,
+                                    meter,
                                 )?;
                                 if trace.contexts[cursor].entered_by.is_some() {
                                     progress |= trace.enter(
                                         target,
                                         EnteredBy::Global(cursor),
-                                        &meter,
+                                        meter,
                                     )?;
                                 }
                                 Ok(())
@@ -485,7 +509,7 @@ impl<'a> InputRoots<'a> {
                             shapes,
                             (body, block),
                             &meanings.0,
-                            Rc::clone(&meter),
+                            Rc::clone(meter),
                         )?;
                         trace.calls.push(Call {
                             site: (body, block),
@@ -510,18 +534,19 @@ impl<'a> InputRoots<'a> {
                                 None,
                                 &meanings.0,
                                 Some(&shape),
-                                Rc::clone(&meter),
+                                Rc::clone(meter),
                             )?;
                         let arguments = call_sources(
                             &mut trace,
                             program,
                             &references,
-                            cursor,
-                            (block, current.statements.len()),
-                            args,
-                            shape.parameters(),
-                            0,
-                            &meter,
+                            CallSite {
+                                context: cursor,
+                                site: (block, current.statements.len()),
+                                args,
+                                shape: &shape,
+                            },
+                            meter,
                         )?;
                         meter.nodes(1)?;
                         let target = trace.insert(
@@ -529,7 +554,7 @@ impl<'a> InputRoots<'a> {
                             Rc::new(meanings),
                             None,
                             arguments,
-                            &meter,
+                            meter,
                         )?;
                         meter.edges(1)?;
                         targets.push(target);
@@ -554,7 +579,7 @@ impl<'a> InputRoots<'a> {
                                         operand: *operand,
                                         fields: Vec::new(),
                                     },
-                                    &meter,
+                                    meter,
                                 )?
                             } else {
                                 let (sources, selected, ready) = trace
@@ -564,7 +589,7 @@ impl<'a> InputRoots<'a> {
                                         &shape,
                                         program,
                                         &references,
-                                        &meter,
+                                        meter,
                                     )?;
                                 fields = selected;
                                 (sources, ready)
@@ -574,21 +599,24 @@ impl<'a> InputRoots<'a> {
                             &mut trace,
                             program,
                             &references,
-                            cursor,
-                            (block, current.statements.len()),
-                            args,
-                            shape.parameters(),
-                            0,
-                            &meter,
+                            CallSite {
+                                context: cursor,
+                                site: (block, current.statements.len()),
+                                args,
+                                shape: &shape,
+                            },
+                            meter,
                         )?;
                         let (entered, results, ready) = trace.apply_sources(
                             program,
                             &references,
                             cursor,
-                            &shape,
-                            &supplied,
+                            Application {
+                                shape: &shape,
+                                supplied: &supplied,
+                            },
                             sources,
-                            &meter,
+                            meter,
                         )?;
                         targets = entered;
                         completed = results;
@@ -599,10 +627,12 @@ impl<'a> InputRoots<'a> {
                                     program,
                                     &references,
                                     cursor,
-                                    &shape,
-                                    &supplied,
+                                    Application {
+                                        shape: &shape,
+                                        supplied: &supplied,
+                                    },
                                     fields,
-                                    &meter,
+                                    meter,
                                 )?;
                             targets.extend(entered);
                             completed.extend(results);
@@ -628,7 +658,7 @@ impl<'a> InputRoots<'a> {
                             program,
                             &[label],
                             shape.parameters(),
-                            &meter,
+                            meter,
                         )?;
                     }
                     if matches!(
@@ -642,7 +672,7 @@ impl<'a> InputRoots<'a> {
                             program,
                             &references,
                             call,
-                            &meter,
+                            meter,
                         )?;
                         complete &= ready;
                         meter.edges(1)?;
@@ -673,9 +703,9 @@ impl<'a> InputRoots<'a> {
                                 &references,
                                 crate::vm::admission::copy_type(
                                     expected,
-                                    Rc::clone(&meter),
+                                    Rc::clone(meter),
                                 )?,
-                                CallableParts::Argument(OperandUse {
+                                &CallableParts::Argument(OperandUse {
                                     default: None,
                                     context: cursor,
                                     block,
@@ -683,14 +713,14 @@ impl<'a> InputRoots<'a> {
                                     operand: *operand,
                                     fields: Vec::new(),
                                 }),
-                                &meter,
+                                meter,
                             )?;
                         }
                         complete &= trace.native_walk_modeled(
                             program,
                             *declaration,
                             shape.parameters(),
-                            &meter,
+                            meter,
                         )?;
                         if let Some(evidence) =
                             crate::vm::admission::native_default_output(
@@ -698,7 +728,7 @@ impl<'a> InputRoots<'a> {
                                 (body, block),
                                 &shape,
                                 &trace.prelude,
-                                Rc::clone(&meter),
+                                Rc::clone(meter),
                             )?
                         {
                             meter.edges(1)?;
@@ -714,7 +744,7 @@ impl<'a> InputRoots<'a> {
                             crate::vm::admission::native_callback(
                                 program,
                                 *declaration,
-                                Rc::clone(&meter),
+                                Rc::clone(meter),
                             )?
                         {
                             let (entered, results, ready) = trace
@@ -722,12 +752,14 @@ impl<'a> InputRoots<'a> {
                                     program,
                                     &references,
                                     call,
-                                    cursor,
-                                    (block, current.statements.len()),
-                                    args,
-                                    &shape,
+                                    CallSite {
+                                        context: cursor,
+                                        site: (block, current.statements.len()),
+                                        args,
+                                        shape: &shape,
+                                    },
                                     callback,
-                                    &meter,
+                                    meter,
                                 )?;
                             complete &= ready;
                             targets = entered;
@@ -762,14 +794,14 @@ impl<'a> InputRoots<'a> {
                             progress = true;
                         }
                     }
-                    progress |= trace.enter_call_targets(call, &meter)?;
+                    progress |= trace.enter_call_targets(call, meter)?;
                 }
                 if prepared.is_some() {
                     let complete = trace.retain_returned_functions(
                         program,
                         &references,
                         cursor,
-                        &meter,
+                        meter,
                     )?;
                     if trace.contexts[cursor].returned_complete != complete {
                         trace.contexts[cursor].returned_complete = complete;
@@ -786,7 +818,7 @@ impl<'a> InputRoots<'a> {
                 }
                 cursor += 1;
             }
-            progress |= trace.enter_guard_targets(&meter)?;
+            progress |= trace.enter_guard_targets(meter)?;
             progress |= previous
                 != (
                     trace.contexts.len(),
@@ -794,8 +826,8 @@ impl<'a> InputRoots<'a> {
                     trace.views.len(),
                     trace.guard_entries.len(),
                     trace.outputs.len(),
-                    trace.mapped_facts(&meter)?,
-                    trace.default_facts(&meter)?,
+                    trace.mapped_facts(meter)?,
+                    trace.default_facts(meter)?,
                 );
         }
         Ok(trace)
@@ -816,7 +848,7 @@ enum AggregateKind {
     Pack,
 }
 impl AggregateKind {
-    fn of(value: &crate::mir::Rvalue) -> Option<Self> {
+    const fn of(value: &crate::mir::Rvalue) -> Option<Self> {
         use crate::mir::Rvalue;
         match value {
             Rvalue::Construct { .. } | Rvalue::Wrap { .. } => {
@@ -863,25 +895,25 @@ impl PartialEq for ValueSource<'_> {
         match (self, other) {
             (Self::View(a), Self::View(b))
             | (Self::NativeOutput(a), Self::NativeOutput(b))
-            | (Self::MappedOutput(a), Self::MappedOutput(b)) => a == b,
+            | (Self::MappedOutput(a), Self::MappedOutput(b))
+            | (Self::DefaultPart(a), Self::DefaultPart(b)) => a == b,
             (Self::DefaultLeaf(a), Self::DefaultLeaf(b)) => a == b,
-            (Self::DefaultPart(a), Self::DefaultPart(b)) => a == b,
             (
                 Self::Dispatch {
-                    context: a,
-                    block: b,
-                    member: c,
-                    row: d,
-                    body: e,
+                    context: a0,
+                    block: a1,
+                    member: a2,
+                    row: a3,
+                    body: a4,
                 },
                 Self::Dispatch {
-                    context: v,
-                    block: w,
-                    member: x,
-                    row: y,
-                    body: z,
+                    context: b0,
+                    block: b1,
+                    member: b2,
+                    row: b3,
+                    body: b4,
                 },
-            ) => (a, b, c, d, e) == (v, w, x, y, z),
+            ) => (a0, a1, a2, a3, a4) == (b0, b1, b2, b3, b4),
             (
                 Self::Value(Value::Function(a)),
                 Self::Value(Value::Function(b)),
@@ -889,30 +921,30 @@ impl PartialEq for ValueSource<'_> {
             (Self::Value(a), Self::Value(b)) => core::ptr::eq(*a, *b),
             (
                 Self::Closure {
-                    context: a,
-                    block: b,
-                    statement: c,
+                    context: a0,
+                    block: a1,
+                    statement: a2,
                 },
                 Self::Closure {
-                    context: x,
-                    block: y,
-                    statement: z,
+                    context: b0,
+                    block: b1,
+                    statement: b2,
                 },
-            ) => (a, b, c) == (x, y, z),
+            ) => (a0, a1, a2) == (b0, b1, b2),
             (
                 Self::Aggregate {
-                    kind: a,
-                    context: b,
-                    block: c,
-                    statement: d,
+                    kind: a0,
+                    context: a1,
+                    block: a2,
+                    statement: a3,
                 },
                 Self::Aggregate {
-                    kind: w,
-                    context: x,
-                    block: y,
-                    statement: z,
+                    kind: b0,
+                    context: b1,
+                    block: b2,
+                    statement: b3,
                 },
-            ) => (a, b, c, d) == (w, x, y, z),
+            ) => (a0, a1, a2, a3) == (b0, b1, b2, b3),
             _ => false,
         }
     }
@@ -936,8 +968,8 @@ enum ArgumentSource<'a> {
 
 impl ArgumentSource<'_> {
     fn same(
-        a: &Option<Self>,
-        b: &Option<Self>,
+        a: Option<&Self>,
+        b: Option<&Self>,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunBound> {
         let extent = match b {
@@ -984,7 +1016,7 @@ impl ArgumentSource<'_> {
         )?;
         Ok(match self {
             Self::Operand(value) => Self::Operand(value.clone()),
-            Self::Sources(values) => Self::Sources(values.to_vec()),
+            Self::Sources(values) => Self::Sources(values.clone()),
         })
     }
 }
@@ -1088,7 +1120,7 @@ struct AdmissionUse<'a> {
     value: OperandUse,
     part: usize,
 }
-impl<'a> AdmissionUse<'a> {
+impl AdmissionUse<'_> {
     fn copied(&self, meter: &Rc<RunMeter>) -> Result<Self, RunError> {
         SourceWork::reserve(self.value.fields.len(), meter)?;
         meter.nodes(1)?;
@@ -1103,6 +1135,12 @@ impl<'a> AdmissionUse<'a> {
             part: self.part,
         })
     }
+}
+/// The projection a queued source work reads and the result it feeds.
+#[derive(Clone, Copy)]
+struct Demand<'f> {
+    fields: &'f [usize],
+    goal: usize,
 }
 struct SourceResult<'a> {
     values: Vec<ValueSource<'a>>,
@@ -1123,28 +1161,27 @@ impl<'a> SourceWork<'a> {
         )?;
         Ok(())
     }
+    /// Queue a read of `operand` in `context` at `site` (block, before).
     fn read(
         pending: &mut Vec<Self>,
         context: usize,
-        block: usize,
-        before: usize,
+        site: (usize, usize),
         operand: crate::mir::Operand,
-        fields: &[usize],
-        goal: usize,
+        demand: Demand<'_>,
         default: Option<usize>,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
-        Self::reserve(fields.len(), meter)?;
+        Self::reserve(demand.fields.len(), meter)?;
         pending.push(Self::Read {
             value: OperandUse {
                 default,
                 context,
-                block,
-                before,
+                block: site.0,
+                before: site.1,
                 operand,
-                fields: fields.to_vec(),
+                fields: demand.fields.to_vec(),
             },
-            goal,
+            goal: demand.goal,
         });
         Ok(())
     }
@@ -1185,26 +1222,44 @@ fn primitive_type(ty: &ir::Type, prelude: &Prelude) -> bool {
             && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
 }
 
+/// A callee shape with the argument sources supplied to it.
+#[derive(Clone, Copy)]
+struct Application<'s, 'a> {
+    shape: &'s Rc<crate::vm::admission::InvocationShape>,
+    supplied: &'s [Option<ArgumentSource<'a>>],
+}
+
+/// One call terminator as its trace context reaches it.
+#[derive(Clone, Copy)]
+struct CallSite<'s> {
+    context: usize,
+    /// The call's block and the position of its terminator.
+    site: (usize, usize),
+    args: &'s [crate::mir::Operand],
+    shape: &'s Rc<crate::vm::admission::InvocationShape>,
+}
+
 fn call_sources<'a>(
     trace: &mut Trace<'a>,
     program: &'a crate::mir::Program,
     references: &[(usize, usize)],
-    context: usize,
-    site: (usize, usize),
-    args: &[crate::mir::Operand],
-    types: &[ir::Type],
-    filled: usize,
+    at: CallSite<'_>,
     meter: &Rc<RunMeter>,
 ) -> Result<Vec<Option<ArgumentSource<'a>>>, RunError> {
+    let CallSite {
+        context,
+        site,
+        args,
+        shape,
+    } = at;
+    let types = shape.parameters();
     if args.len() != types.len() {
         return Err(RunError::InvalidReference {
             at: Locator::default(),
         });
     }
     let prelude = Rc::clone(&trace.prelude);
-    let count = filled
-        .checked_add(args.len())
-        .ok_or_else(|| meter.refuse(super::RunBound::Edges))?;
+    let count = args.len();
     meter.nodes(1)?;
     meter.edges(count)?;
     meter.work(
@@ -1212,7 +1267,6 @@ fn call_sources<'a>(
             .map_err(|_| meter.refuse(super::RunBound::Work))?,
     )?;
     let mut result = Vec::new();
-    result.resize_with(filled, || None);
     for (operand, ty) in args.iter().zip(types) {
         if primitive_type(ty, &prelude) {
             result.push(None);
@@ -1262,34 +1316,40 @@ impl PartialEq for GuardRoot<'_> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (
-                Self::Dispatched { view: a, entry: b },
-                Self::Dispatched { view: x, entry: y },
-            ) => (a, b) == (x, y),
+                Self::Dispatched {
+                    view: a0,
+                    entry: a1,
+                },
+                Self::Dispatched {
+                    view: b0,
+                    entry: b1,
+                },
+            )
+            | (
+                Self::Entry {
+                    context: a0,
+                    entry: a1,
+                },
+                Self::Entry {
+                    context: b0,
+                    entry: b1,
+                },
+            ) => (a0, a1) == (b0, b1),
             (Self::Retained(a), Self::Retained(b)) => core::ptr::eq(*a, *b),
             (
-                Self::Entry {
-                    context: a,
-                    entry: b,
-                },
-                Self::Entry {
-                    context: x,
-                    entry: y,
-                },
-            ) => (a, b) == (x, y),
-            (
                 Self::Receiver {
-                    context: a,
-                    block: b,
-                    statement: c,
-                    entry: d,
+                    context: a0,
+                    block: a1,
+                    statement: a2,
+                    entry: a3,
                 },
                 Self::Receiver {
-                    context: w,
-                    block: x,
-                    statement: y,
-                    entry: z,
+                    context: b0,
+                    block: b1,
+                    statement: b2,
+                    entry: b3,
                 },
-            ) => (a, b, c, d) == (w, x, y, z),
+            ) => (a0, a1, a2, a3) == (b0, b1, b2, b3),
             _ => false,
         }
     }
@@ -1339,7 +1399,7 @@ struct CallableView<'a> {
     guards: Vec<GuardSource<'a>>,
     captures: Vec<(usize, ValueSource<'a>)>,
 }
-impl<'a> CallableView<'a> {
+impl CallableView<'_> {
     fn copied(&self, meter: &Rc<RunMeter>) -> Result<Self, RunBound> {
         meter.nodes(1)?;
         meter.edges(
@@ -1489,6 +1549,10 @@ pub(super) struct Context<'a> {
     arguments: Vec<Option<ArgumentSource<'a>>>,
 }
 impl<'a> Trace<'a> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one plan step; selection, cycle check, owner and children share slot state"
+    )]
     fn default_part(
         &mut self,
         program: &'a crate::mir::Program,
@@ -1674,6 +1738,47 @@ impl<'a> Trace<'a> {
         Ok(index)
     }
 
+    /// Build the flat default part tree of `call`'s output; returns its root.
+    fn build_default(
+        &mut self,
+        program: &'a crate::mir::Program,
+        call: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<usize, RunError> {
+        let owner = &self.calls[call];
+        let schema = crate::vm::admission::default_output_type(
+            program,
+            self.shapes,
+            owner.site,
+            &self.contexts[owner.context].meanings.0,
+            &owner.shape,
+            &self.prelude,
+            Rc::clone(meter),
+            self.prepared,
+        )?;
+        let root =
+            self.default_part(program, call, None, schema, None, meter)?;
+        let mut cursor = root + 1;
+        while cursor < self.defaults.len() {
+            // Placeholder children keep occurrence identity while the same
+            // flat builder processes arbitrary structural depth.
+            let parent = self.defaults[cursor].parent;
+            let schema = crate::vm::admission::copy_type(
+                &self.defaults[cursor].schema.0[0],
+                Rc::clone(meter),
+            )?;
+            self.default_part(
+                program,
+                call,
+                parent,
+                schema,
+                Some(cursor),
+                meter,
+            )?;
+            cursor += 1;
+        }
+        Ok(root)
+    }
     fn default_root(
         &mut self,
         program: &'a crate::mir::Program,
@@ -1693,39 +1798,7 @@ impl<'a> Trace<'a> {
         let root = if let Some(root) = root {
             root
         } else {
-            let owner = &self.calls[call];
-            let schema = crate::vm::admission::default_output_type(
-                program,
-                self.shapes,
-                owner.site,
-                &self.contexts[owner.context].meanings.0,
-                &owner.shape,
-                &self.prelude,
-                Rc::clone(meter),
-                self.prepared,
-            )?;
-            let root =
-                self.default_part(program, call, None, schema, None, meter)?;
-            let mut cursor = root + 1;
-            while cursor < self.defaults.len() {
-                // Placeholder children keep occurrence identity while the same
-                // flat builder processes arbitrary structural depth.
-                let parent = self.defaults[cursor].parent;
-                let schema = crate::vm::admission::copy_type(
-                    &self.defaults[cursor].schema.0[0],
-                    Rc::clone(meter),
-                )?;
-                self.default_part(
-                    program,
-                    call,
-                    parent,
-                    schema,
-                    Some(cursor),
-                    meter,
-                )?;
-                cursor += 1;
-            }
-            root
+            self.build_default(program, call, meter)?
         };
         meter.nodes(1)?;
         let mut targets = Vec::new();
@@ -1891,7 +1964,7 @@ impl<'a> Trace<'a> {
         }
         Ok(parts)
     }
-    pub(super) fn default_operations(&self) -> usize {
+    pub(super) const fn default_operations(&self) -> usize {
         self.defaults.len()
     }
 
@@ -1913,7 +1986,7 @@ impl<'a> Trace<'a> {
                 declaration,
                 part.invocation
                     .as_deref()
-                    .unwrap_or(self.calls[part.call].shape.as_ref()),
+                    .unwrap_or_else(|| self.calls[part.call].shape.as_ref()),
             )
         }))
     }
@@ -1959,11 +2032,11 @@ impl<'a> Trace<'a> {
                 break;
             }
         }
-        let source = ValueSource::DefaultPart(root.ok_or(
+        let source = ValueSource::DefaultPart(root.ok_or_else(|| {
             RunError::InvalidReference {
                 at: Locator::default(),
-            },
-        )?);
+            }
+        })?);
         let returned = self.source_work(
             program,
             references,
@@ -2030,11 +2103,11 @@ impl<'a> Trace<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         meter.work(1)?;
-        let owner = self.contexts.get_mut(context).ok_or(
+        let owner = self.contexts.get_mut(context).ok_or_else(|| {
             RunError::InvalidReference {
                 at: Locator::default(),
-            },
-        )?;
+            }
+        })?;
         if owner.entered_by.is_some() {
             return Ok(false);
         }
@@ -2049,9 +2122,12 @@ impl<'a> Trace<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         meter.work(1)?;
-        let owner = self.calls.get(call).ok_or(RunError::InvalidReference {
-            at: Locator::default(),
-        })?;
+        let owner =
+            self.calls
+                .get(call)
+                .ok_or_else(|| RunError::InvalidReference {
+                    at: Locator::default(),
+                })?;
         if self.contexts[owner.context].entered_by.is_none() {
             return Ok(false);
         }
@@ -2100,8 +2176,7 @@ impl<'a> Trace<'a> {
     fn emit_completed(
         &self,
         result: CallResult,
-        fields: &[usize],
-        goal: usize,
+        demand: Demand<'_>,
         pending: &mut Vec<SourceWork<'a>>,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
@@ -2113,33 +2188,39 @@ impl<'a> Trace<'a> {
                 SourceWork::emit(
                     pending,
                     ValueSource::View(index),
-                    fields,
-                    goal,
+                    demand.fields,
+                    demand.goal,
                     meter,
                 )?;
                 return Ok(true);
             }
             CallResult::NativeOutput(index) => {
-                let output = self.outputs.get(index).ok_or(
+                let output = self.outputs.get(index).ok_or_else(|| {
                     RunError::InvalidReference {
                         at: Locator::default(),
-                    },
-                )?;
+                    }
+                })?;
                 // The initial accumulator is the original value itself.
                 let source = if output.kind == NativeOutputKind::FoldInitial {
                     output.source
                 } else {
                     ValueSource::NativeOutput(index)
                 };
-                SourceWork::emit(pending, source, fields, goal, meter)?;
+                SourceWork::emit(
+                    pending,
+                    source,
+                    demand.fields,
+                    demand.goal,
+                    meter,
+                )?;
                 return Ok(true);
             }
             CallResult::MappedOutput(index) => {
                 SourceWork::emit(
                     pending,
                     ValueSource::MappedOutput(index),
-                    fields,
-                    goal,
+                    demand.fields,
+                    demand.goal,
                     meter,
                 )?;
                 return Ok(true);
@@ -2148,8 +2229,8 @@ impl<'a> Trace<'a> {
                 SourceWork::emit(
                     pending,
                     ValueSource::DefaultLeaf(source),
-                    fields,
-                    goal,
+                    demand.fields,
+                    demand.goal,
                     meter,
                 )?;
                 return Ok(true);
@@ -2158,8 +2239,8 @@ impl<'a> Trace<'a> {
                 SourceWork::emit(
                     pending,
                     ValueSource::DefaultPart(part),
-                    fields,
-                    goal,
+                    demand.fields,
+                    demand.goal,
                     meter,
                 )?;
                 return Ok(true);
@@ -2187,11 +2268,9 @@ impl<'a> Trace<'a> {
                 SourceWork::read(
                     pending,
                     target,
-                    block,
-                    block_value.statements.len(),
+                    (block, block_value.statements.len()),
                     crate::mir::Operand::Local(0),
-                    fields,
-                    goal,
+                    demand,
                     None,
                     meter,
                 )?;
@@ -2217,25 +2296,19 @@ impl<'a> Trace<'a> {
         Ok(count)
     }
 
-    fn create_mapped_output(
-        &mut self,
-        call: usize,
+    /// Check an original map input source against the native's input type
+    /// and `layout`; false when its readiness is not yet known.
+    fn mapped_input_ready(
+        &self,
         source: ValueSource<'a>,
         layout: MapLayout,
-        invocation: &crate::vm::admission::InvocationShape,
+        input: &ir::Type,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
-    ) -> Result<Option<usize>, RunError> {
-        let source = if matches!(source, ValueSource::DefaultPart(_)) {
-            self.native_base(source, meter)?
-        } else {
-            source
-        };
+    ) -> Result<bool, RunError> {
         let invalid = || RunError::InvalidInputReference {
             at: Locator::default(),
         };
-        let owner = self.calls.get(call).ok_or_else(invalid)?;
-        let input = owner.shape.parameters().get(1).ok_or_else(invalid)?;
         match source {
             ValueSource::Value(value) => {
                 let mut roots = InputRoots::collect(
@@ -2269,7 +2342,7 @@ impl<'a> Trace<'a> {
                     Rc::clone(meter),
                 )?;
                 if !ready {
-                    return Ok(None);
+                    return Ok(false);
                 }
             }
             ValueSource::DefaultLeaf(source) => {
@@ -2287,13 +2360,13 @@ impl<'a> Trace<'a> {
                     return Err(invalid());
                 }
                 if !producer_ready {
-                    return Ok(None);
+                    return Ok(false);
                 }
             }
             ValueSource::NativeOutput(index) => {
                 let prior = self.outputs.get(index).ok_or_else(invalid)?;
                 let Some(input_extent) = prior.kind.selection() else {
-                    return Ok(None);
+                    return Ok(false);
                 };
                 let producer =
                     self.calls.get(prior.call).ok_or_else(invalid)?;
@@ -2322,7 +2395,31 @@ impl<'a> Trace<'a> {
                     return Err(invalid());
                 }
             }
-            _ => return Ok(None),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    fn create_mapped_output(
+        &mut self,
+        call: usize,
+        source: ValueSource<'a>,
+        layout: MapLayout,
+        invocation: &crate::vm::admission::InvocationShape,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<usize>, RunError> {
+        let source = if matches!(source, ValueSource::DefaultPart(_)) {
+            self.native_base(source, meter)?
+        } else {
+            source
+        };
+        let invalid = || RunError::InvalidInputReference {
+            at: Locator::default(),
+        };
+        let owner = self.calls.get(call).ok_or_else(invalid)?;
+        let input = owner.shape.parameters().get(1).ok_or_else(invalid)?;
+        if !self.mapped_input_ready(source, layout, input, program, meter)? {
+            return Ok(None);
         }
         if matches!(layout, MapLayout::SequenceSelection(_)) {
             meter.work(1)?;
@@ -2393,11 +2490,11 @@ impl<'a> Trace<'a> {
         results: &[CallResult],
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
-        let output = self.mapped_outputs.get_mut(output).ok_or(
+        let output = self.mapped_outputs.get_mut(output).ok_or_else(|| {
             RunError::InvalidReference {
                 at: Locator::default(),
-            },
-        )?;
+            }
+        })?;
         let mut selected = None;
         for (position, prior) in output.elements.iter().enumerate() {
             meter.work(1)?;
@@ -2474,10 +2571,11 @@ impl<'a> Trace<'a> {
     ) -> Result<ValueSource<'a>, RunError> {
         meter.work(1)?;
         let source = if let ValueSource::NativeOutput(index) = source {
-            let output =
-                self.outputs.get(index).ok_or(RunError::InvalidReference {
+            let output = self.outputs.get(index).ok_or_else(|| {
+                RunError::InvalidReference {
                     at: Locator::default(),
-                })?;
+                }
+            })?;
             if output.kind.selection().is_some() {
                 return Ok(source);
             }
@@ -2491,10 +2589,11 @@ impl<'a> Trace<'a> {
             source
         };
         if let ValueSource::DefaultPart(index) = source {
-            let part =
-                self.defaults.get(index).ok_or(RunError::InvalidReference {
+            let part = self.defaults.get(index).ok_or_else(|| {
+                RunError::InvalidReference {
                     at: Locator::default(),
-                })?;
+                }
+            })?;
             let leaf = match part.kind {
                 crate::vm::admission::DefaultPartKind::Leaf(leaf) => Some(leaf),
                 crate::vm::admission::DefaultPartKind::Array(0) => {
@@ -2521,30 +2620,19 @@ impl<'a> Trace<'a> {
     }
 
     /// Filter and Sort outputs hold only whole original input elements.
-    fn insert_filtered_output(
-        &mut self,
-        call: usize,
+    /// Check an original filter or sort input source against the native's
+    /// input type and extent; false when its readiness is not yet known.
+    fn filtered_input_ready(
+        &self,
         source: ValueSource<'a>,
-        kind: NativeOutputKind,
-        predicate: &crate::vm::admission::InvocationShape,
+        input_extent: u64,
+        input: &ir::Type,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
-    ) -> Result<Option<usize>, RunError> {
-        let source = if matches!(source, ValueSource::DefaultPart(_)) {
-            self.native_base(source, meter)?
-        } else {
-            source
-        };
+    ) -> Result<bool, RunError> {
         let invalid = || RunError::InvalidInputReference {
             at: Locator::default(),
         };
-        let input_extent = kind.selection().ok_or_else(invalid)?;
-        let owner = self.calls.get(call).ok_or_else(invalid)?;
-        let input = owner
-            .shape
-            .parameters()
-            .get(collection_parameter(kind.selector()))
-            .ok_or_else(invalid)?;
         match source {
             ValueSource::Value(value @ Value::Seq(values)) => {
                 if u64::try_from(values.len())
@@ -2584,13 +2672,13 @@ impl<'a> Trace<'a> {
                     Rc::clone(meter),
                 )?;
                 if !ready {
-                    return Ok(None);
+                    return Ok(false);
                 }
             }
             ValueSource::NativeOutput(index) => {
                 let prior = self.outputs.get(index).ok_or_else(invalid)?;
                 if prior.kind.selection() != Some(input_extent) {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 let producer =
                     self.calls.get(prior.call).ok_or_else(invalid)?;
@@ -2618,7 +2706,7 @@ impl<'a> Trace<'a> {
                 }
             }
             ValueSource::DefaultLeaf(source) => {
-                let (producer_type, producer_ready) =
+                let (producer_type, _) =
                     self.default_leaf_schema(source, meter)?;
                 if source.evidence.leaf
                     != crate::vm::admission::DefaultLeaf::Sequence
@@ -2632,7 +2720,42 @@ impl<'a> Trace<'a> {
                     return Err(invalid());
                 }
             }
-            _ => return Ok(None),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    fn insert_filtered_output(
+        &mut self,
+        call: usize,
+        source: ValueSource<'a>,
+        kind: NativeOutputKind,
+        predicate: &crate::vm::admission::InvocationShape,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<usize>, RunError> {
+        let source = if matches!(source, ValueSource::DefaultPart(_)) {
+            self.native_base(source, meter)?
+        } else {
+            source
+        };
+        let invalid = || RunError::InvalidInputReference {
+            at: Locator::default(),
+        };
+        let input_extent = kind.selection().ok_or_else(invalid)?;
+        let owner = self.calls.get(call).ok_or_else(invalid)?;
+        let input = owner
+            .shape
+            .parameters()
+            .get(collection_parameter(kind.selector()))
+            .ok_or_else(invalid)?;
+        if !self.filtered_input_ready(
+            source,
+            input_extent,
+            input,
+            program,
+            meter,
+        )? {
+            return Ok(None);
         }
         if crate::vm::admission::filtered_output_element(
             input,
@@ -2669,6 +2792,85 @@ impl<'a> Trace<'a> {
         Ok(Some(index))
     }
 
+    /// Check that an original record passthrough source fits both the
+    /// native's input and its result.
+    fn check_record_output(
+        &self,
+        source: ValueSource<'a>,
+        input: &ir::Type,
+        result: &ir::Type,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let invalid = || RunError::InvalidInputReference {
+            at: Locator::default(),
+        };
+        match source {
+            ValueSource::Value(value) => {
+                // Relation checking never substitutes for actual value domains.
+                for expected in [input, result] {
+                    let mut roots = InputRoots::collect(
+                        value,
+                        expected,
+                        &program.tables.borrow(),
+                        &self.prelude,
+                        Rc::clone(meter),
+                    )?;
+                    roots.closure_parts(
+                        program,
+                        self.shapes,
+                        &self.prelude,
+                        Rc::clone(meter),
+                    )?;
+                }
+                crate::vm::admission::native_record_output_value(
+                    value,
+                    input,
+                    result,
+                    &program.tables.borrow(),
+                    Rc::clone(meter),
+                )?;
+            }
+            ValueSource::Aggregate {
+                kind: AggregateKind::Record,
+                context,
+                block,
+                statement,
+            } => {
+                let creator = self.contexts.get(context).ok_or_else(invalid)?;
+                let _fields =
+                    crate::vm::admission::native_record_output_fields(
+                        program,
+                        self.shapes,
+                        (creator.body, block, statement),
+                        &creator.meanings.0,
+                        input,
+                        result,
+                        Rc::clone(meter),
+                    )?;
+            }
+            ValueSource::DefaultLeaf(source) => {
+                let (producer_type, _) =
+                    self.default_leaf_schema(source, meter)?;
+                if !crate::vm::admission::types_equal(
+                    producer_type,
+                    input,
+                    meter,
+                )? {
+                    return Err(invalid());
+                }
+                crate::vm::admission::native_record_output_leaf(
+                    source.evidence.leaf,
+                    input,
+                    result,
+                    &program.tables.borrow(),
+                    Rc::clone(meter),
+                )?;
+            }
+            _ => return Err(invalid()),
+        }
+        Ok(())
+    }
     fn insert_native_output(
         &mut self,
         call: usize,
@@ -2720,70 +2922,13 @@ impl<'a> Trace<'a> {
         }
         let first = self.calls.get(origin).ok_or_else(invalid)?;
         let input = first.shape.parameters().get(1).ok_or_else(invalid)?;
-        match source {
-            ValueSource::Value(value) => {
-                // Relation checking never substitutes for actual value domains.
-                for expected in [input, current.shape.result()] {
-                    let mut roots = InputRoots::collect(
-                        value,
-                        expected,
-                        &program.tables.borrow(),
-                        &self.prelude,
-                        Rc::clone(meter),
-                    )?;
-                    roots.closure_parts(
-                        program,
-                        self.shapes,
-                        &self.prelude,
-                        Rc::clone(meter),
-                    )?;
-                }
-                crate::vm::admission::native_record_output_value(
-                    value,
-                    input,
-                    current.shape.result(),
-                    &program.tables.borrow(),
-                    Rc::clone(meter),
-                )?;
-            }
-            ValueSource::Aggregate {
-                kind: AggregateKind::Record,
-                context,
-                block,
-                statement,
-            } => {
-                let creator = self.contexts.get(context).ok_or_else(invalid)?;
-                let _fields =
-                    crate::vm::admission::native_record_output_fields(
-                        program,
-                        self.shapes,
-                        (creator.body, block, statement),
-                        &creator.meanings.0,
-                        input,
-                        current.shape.result(),
-                        Rc::clone(meter),
-                    )?;
-            }
-            ValueSource::DefaultLeaf(source) => {
-                let (producer_type, producer_ready) =
-                    self.default_leaf_schema(source, meter)?;
-                if !crate::vm::admission::types_equal(
-                    producer_type,
-                    input,
-                    meter,
-                )? {
-                    return Err(invalid());
-                }
-                crate::vm::admission::native_record_output_leaf(
-                    source.evidence.leaf,
-                    input,
-                    current.shape.result(),
-                    &program.tables.borrow(),
-                    Rc::clone(meter),
-                )?;
-            }
-            _ => return Err(invalid()),
-        }
+        self.check_record_output(
+            source,
+            input,
+            current.shape.result(),
+            program,
+            meter,
+        )?;
         meter.nodes(1)?;
         meter.edges(4)?;
         let index = self.outputs.len();
@@ -2806,13 +2951,14 @@ impl<'a> Trace<'a> {
             let Value::Function(closure) = root.value else {
                 unreachable!("collected callable")
             };
-            let meanings =
-                root.meanings.as_ref().ok_or(RunError::InvalidReference {
+            let meanings = root.meanings.as_ref().ok_or_else(|| {
+                RunError::InvalidReference {
                     at: Locator {
                         body: Some(closure.body),
                         ..Locator::default()
                     },
-                })?;
+                }
+            })?;
             let origin = (!closure.captures.is_empty()
                 || !closure.guards.is_empty())
             .then_some(ValueSource::Value(root.value));
@@ -2831,7 +2977,7 @@ impl<'a> Trace<'a> {
                 Rc::clone(meanings),
                 origin,
                 arguments,
-                &meter,
+                meter,
             )?;
         }
         Ok(())
@@ -2846,7 +2992,7 @@ impl<'a> Trace<'a> {
                 .get(index)
                 .map(|view| view.source)
                 .filter(|source| !matches!(source, ValueSource::View(_)))
-                .ok_or(RunError::InvalidReference {
+                .ok_or_else(|| RunError::InvalidReference {
                     at: Locator::default(),
                 }),
             _ => Ok(source),
@@ -2863,7 +3009,7 @@ impl<'a> Trace<'a> {
                 .get(index)
                 .and_then(|part| part.function.as_ref())
                 .map(|(body, _)| *body)
-                .ok_or(RunError::InvalidReference {
+                .ok_or_else(|| RunError::InvalidReference {
                     at: Locator::default(),
                 }),
             ValueSource::Value(Value::Function(closure)) => Ok(closure.body),
@@ -2873,11 +3019,11 @@ impl<'a> Trace<'a> {
                 block,
                 statement,
             } => {
-                let creator = self.contexts.get(context).ok_or(
+                let creator = self.contexts.get(context).ok_or_else(|| {
                     RunError::InvalidReference {
                         at: Locator::default(),
-                    },
-                )?;
+                    }
+                })?;
                 let Some(crate::mir::Statement::Assign(
                     _,
                     crate::mir::Rvalue::Closure { body, .. },
@@ -2903,8 +3049,7 @@ impl<'a> Trace<'a> {
         pending: &mut Vec<SourceWork<'a>>,
         source: ValueSource<'a>,
         index: usize,
-        fields: &[usize],
-        goal: usize,
+        demand: Demand<'_>,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
@@ -2916,7 +3061,13 @@ impl<'a> Trace<'a> {
             for (slot, value) in &view.captures {
                 meter.work(1)?;
                 if *slot == index {
-                    SourceWork::emit(pending, *value, fields, goal, meter)?;
+                    SourceWork::emit(
+                        pending,
+                        *value,
+                        demand.fields,
+                        demand.goal,
+                        meter,
+                    )?;
                     return Ok(true);
                 }
             }
@@ -2927,8 +3078,8 @@ impl<'a> Trace<'a> {
                 ValueSource::Value(
                     closure.captures.get(index).ok_or_else(invalid)?,
                 ),
-                fields,
-                goal,
+                demand.fields,
+                demand.goal,
                 meter,
             )?,
             ValueSource::Closure {
@@ -2951,11 +3102,9 @@ impl<'a> Trace<'a> {
                 SourceWork::read(
                     pending,
                     context,
-                    block,
-                    statement,
+                    (block, statement),
                     *captures.get(index).ok_or_else(invalid)?,
-                    fields,
-                    goal,
+                    demand,
                     None,
                     meter,
                 )?;
@@ -2995,7 +3144,6 @@ impl<'a> Trace<'a> {
         Ok(())
     }
     fn guard_predicate<'b>(
-        &self,
         root: GuardRoot<'a>,
         path: &[bool],
         tables: &'b ir::Tables,
@@ -3012,7 +3160,7 @@ impl<'a> Trace<'a> {
                 &tables
                     .entries
                     .get(entry)
-                    .ok_or(RunError::InvalidReference {
+                    .ok_or_else(|| RunError::InvalidReference {
                         at: Locator::default(),
                     })?
                     .predicate
@@ -3040,7 +3188,7 @@ impl<'a> Trace<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
         let tables = program.tables.borrow();
-        let predicate = self.guard_predicate(root, &[], &tables, meter)?;
+        let predicate = Self::guard_predicate(root, &[], &tables, meter)?;
         let witnesses = self.guard_witnesses(root, program, meter)?;
         crate::vm::admission::test_contexts(
             program,
@@ -3063,7 +3211,7 @@ impl<'a> Trace<'a> {
     ) -> Result<(), RunError> {
         self.guard_references(root, program, meter)?;
         let tables = program.tables.borrow();
-        let mut predicate = self.guard_predicate(root, path, &tables, meter)?;
+        let mut predicate = Self::guard_predicate(root, path, &tables, meter)?;
         let mut depth = 0usize;
         let mut spot = view.supplied;
         while let ir::Predicate::Function { parameter, result } = predicate {
@@ -3105,6 +3253,10 @@ impl<'a> Trace<'a> {
         }
         Ok(())
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over source kinds; each arm builds the same view"
+    )]
     fn view_state(
         &self,
         source: ValueSource<'a>,
@@ -3118,7 +3270,7 @@ impl<'a> Trace<'a> {
                 return Ok(Some(
                     self.views
                         .get(index)
-                        .ok_or(RunError::InvalidReference {
+                        .ok_or_else(|| RunError::InvalidReference {
                             at: Locator::default(),
                         })?
                         .copied(meter)?,
@@ -3172,11 +3324,11 @@ impl<'a> Trace<'a> {
                 }
             }
             ValueSource::DefaultPart(index) => {
-                let part = self.defaults.get(index).ok_or(
+                let part = self.defaults.get(index).ok_or_else(|| {
                     RunError::InvalidReference {
                         at: Locator::default(),
-                    },
-                )?;
+                    }
+                })?;
                 let Some((_, meanings)) = &part.function else {
                     return Ok(None);
                 };
@@ -3195,11 +3347,11 @@ impl<'a> Trace<'a> {
                 block,
                 statement,
             } => {
-                let creator = self.contexts.get(context).ok_or(
+                let creator = self.contexts.get(context).ok_or_else(|| {
                     RunError::InvalidReference {
                         at: Locator::default(),
-                    },
-                )?;
+                    }
+                })?;
                 let (_, meanings) = crate::vm::admission::emitted_body_context(
                     program,
                     shapes,
@@ -3250,18 +3402,21 @@ impl<'a> Trace<'a> {
         }
         Ok(Some(view))
     }
+    /// The callee view of one selected dispatch row; `source` is its
+    /// `ValueSource::Dispatch`.
     fn dispatch_view(
         &mut self,
-        context: usize,
-        block: usize,
-        member: usize,
-        row: usize,
-        body: usize,
+        source: ValueSource<'a>,
         meanings: Forest,
         receiver: Option<Vec<ValueSource<'a>>>,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<ValueSource<'a>, RunError> {
+        let ValueSource::Dispatch { body, .. } = source else {
+            return Err(RunError::InvalidReference {
+                at: Locator::default(),
+            });
+        };
         meter.nodes(1)?;
         let raw = Rc::new(meanings);
         let entry = program
@@ -3275,13 +3430,6 @@ impl<'a> Trace<'a> {
             &raw.0,
             Rc::clone(meter),
         )?;
-        let source = ValueSource::Dispatch {
-            context,
-            block,
-            member,
-            row,
-            body,
-        };
         let owner = self.insert_view(
             CallableView {
                 source,
@@ -3321,6 +3469,10 @@ impl<'a> Trace<'a> {
     }
     /// Callee views for each row the receiver's actual sources select, the
     /// receiver field sources of selected field rows, and completeness.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one worklist over receiver sources and the rows they select"
+    )]
     fn dispatch_sources(
         &mut self,
         context: usize,
@@ -3405,7 +3557,7 @@ impl<'a> Trace<'a> {
                         expected,
                         Rc::clone(meter),
                     )?,
-                    CallableParts::Argument(OperandUse {
+                    &CallableParts::Argument(OperandUse {
                         default: None,
                         context,
                         block,
@@ -3631,11 +3783,13 @@ impl<'a> Trace<'a> {
             // A primitive receiver, possibly opened from a pack, has no
             // value source; it replaces the unopened supplied operand.
             let source = self.dispatch_view(
-                context,
-                block,
-                member,
-                row,
-                target,
+                ValueSource::Dispatch {
+                    context,
+                    block,
+                    member,
+                    row,
+                    body: target,
+                },
                 types,
                 Some(source.into_iter().collect()),
                 program,
@@ -3660,7 +3814,16 @@ impl<'a> Trace<'a> {
                 )?
             {
                 let source = self.dispatch_view(
-                    context, block, member, row, target, types, None, program,
+                    ValueSource::Dispatch {
+                        context,
+                        block,
+                        member,
+                        row,
+                        body: target,
+                    },
+                    types,
+                    None,
+                    program,
                     meter,
                 )?;
                 meter.edges(1)?;
@@ -3678,7 +3841,7 @@ impl<'a> Trace<'a> {
     ) -> Result<CallableView<'a>, RunError> {
         let mut view = self
             .view_state(source, program, self.shapes, meter)?
-            .ok_or(RunError::InvalidInputReference {
+            .ok_or_else(|| RunError::InvalidInputReference {
                 at: Locator::default(),
             })?;
         match view.source {
@@ -3696,7 +3859,7 @@ impl<'a> Trace<'a> {
                     &expected.0[0],
                     &program.tables.borrow(),
                     &prelude,
-                    Rc::clone(meter),
+                    meter,
                 )
                 .map_err(|error| {
                     if matches!(error, RunError::InputMismatch { .. }) {
@@ -3751,11 +3914,11 @@ impl<'a> Trace<'a> {
                 block,
                 statement,
             } if view.supplied == 0 => {
-                let creator = self.contexts.get(context).ok_or(
+                let creator = self.contexts.get(context).ok_or_else(|| {
                     RunError::InvalidReference {
                         at: Locator::default(),
-                    },
-                )?;
+                    }
+                })?;
                 let (_, meanings) = crate::vm::admission::emitted_body_context(
                     program,
                     self.shapes,
@@ -3772,7 +3935,7 @@ impl<'a> Trace<'a> {
         }
         Ok(view)
     }
-    fn guard_entry(root: GuardRoot<'a>) -> usize {
+    const fn guard_entry(root: GuardRoot<'a>) -> usize {
         match root {
             GuardRoot::Retained(guard) => guard.entry,
             GuardRoot::Entry { entry, .. }
@@ -3785,23 +3948,24 @@ impl<'a> Trace<'a> {
         root: GuardRoot<'a>,
         program: &crate::mir::Program,
         meter: &Rc<RunMeter>,
-    ) -> Result<Rc<[(usize, Rc<crate::value::Meaning>)]>, RunError> {
+    ) -> Result<Witnesses, RunError> {
         match root {
             GuardRoot::Retained(guard) => {
                 meter.work(1)?;
                 Ok(Rc::clone(&guard.witnesses))
             }
             GuardRoot::Dispatched { view, entry } => {
-                let view =
-                    self.views.get(view).ok_or(RunError::InvalidReference {
+                let view = self.views.get(view).ok_or_else(|| {
+                    RunError::InvalidReference {
                         at: Locator::default(),
-                    })?;
+                    }
+                })?;
                 let body = self.view_body(view, program)?;
                 let tables = program.tables.borrow();
                 let predicate = &tables
                     .entries
                     .get(entry)
-                    .ok_or(RunError::InvalidReference {
+                    .ok_or_else(|| RunError::InvalidReference {
                         at: Locator::default(),
                     })?
                     .predicate;
@@ -3814,16 +3978,16 @@ impl<'a> Trace<'a> {
                 )
             }
             GuardRoot::Entry { context, entry } => {
-                let context = self.contexts.get(context).ok_or(
+                let context = self.contexts.get(context).ok_or_else(|| {
                     RunError::InvalidReference {
                         at: Locator::default(),
-                    },
-                )?;
+                    }
+                })?;
                 let tables = program.tables.borrow();
                 let predicate = &tables
                     .entries
                     .get(entry)
-                    .ok_or(RunError::InvalidReference {
+                    .ok_or_else(|| RunError::InvalidReference {
                         at: Locator::default(),
                     })?
                     .predicate;
@@ -3841,11 +4005,11 @@ impl<'a> Trace<'a> {
                 statement,
                 entry,
             } => {
-                let creator = self.contexts.get(context).ok_or(
+                let creator = self.contexts.get(context).ok_or_else(|| {
                     RunError::InvalidReference {
                         at: Locator::default(),
-                    },
-                )?;
+                    }
+                })?;
                 let (body, meanings) =
                     crate::vm::admission::emitted_body_context(
                         program,
@@ -3860,7 +4024,7 @@ impl<'a> Trace<'a> {
                 let predicate = &tables
                     .entries
                     .get(entry)
-                    .ok_or(RunError::InvalidReference {
+                    .ok_or_else(|| RunError::InvalidReference {
                         at: Locator::default(),
                     })?
                     .predicate;
@@ -3874,6 +4038,27 @@ impl<'a> Trace<'a> {
             }
         }
     }
+    /// The body, meanings and copied arguments that enter a guarded view.
+    fn view_entry(
+        &self,
+        view: &CallableView<'a>,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<ContextEntry<'a>, RunError> {
+        let body = self.view_body(view, program)?;
+        meter.nodes(1)?;
+        meter.edges(view.arguments.len())?;
+        let mut arguments = Vec::new();
+        for source in &view.arguments {
+            arguments.push(
+                source
+                    .as_ref()
+                    .map(|source| source.copied(meter))
+                    .transpose()?,
+            );
+        }
+        Ok((body, Rc::clone(&view.meanings), arguments))
+    }
     fn guard_argument(
         &mut self,
         job: &GuardSource<'a>,
@@ -3886,7 +4071,7 @@ impl<'a> Trace<'a> {
         let entry = Self::guard_entry(job.root);
         let tables = program.tables.borrow();
         let predicate =
-            self.guard_predicate(job.root, &job.path, &tables, meter)?;
+            Self::guard_predicate(job.root, &job.path, &tables, meter)?;
         let mut ready = true;
         if matches!(predicate, ir::Predicate::Function { .. }) {
             if let Some(value) = source.take() {
@@ -3911,26 +4096,10 @@ impl<'a> Trace<'a> {
                             self.append_guards(
                                 &mut inner, job.root, &job.path, program, meter,
                             )?;
-                            let prototype = if !complete {
-                                let body = self.view_body(&inner, program)?;
-                                meter.nodes(1)?;
-                                meter.edges(inner.arguments.len())?;
-                                let mut arguments = Vec::new();
-                                for source in &inner.arguments {
-                                    arguments.push(
-                                        source
-                                            .as_ref()
-                                            .map(|source| source.copied(meter))
-                                            .transpose()?,
-                                    );
-                                }
-                                Some((
-                                    body,
-                                    Rc::clone(&inner.meanings),
-                                    arguments,
-                                ))
-                            } else {
+                            let prototype = if complete {
                                 None
+                            } else {
+                                Some(self.view_entry(&inner, program, meter)?)
                             };
                             let index = self.insert_view(inner, meter)?;
                             if let Some((body, meanings, arguments)) = prototype
@@ -4080,7 +4249,7 @@ impl<'a> Trace<'a> {
         *view = self
             .views
             .get(*index)
-            .ok_or(RunError::InvalidReference {
+            .ok_or_else(|| RunError::InvalidReference {
                 at: Locator::default(),
             })?
             .copied(meter)?;
@@ -4089,8 +4258,12 @@ impl<'a> Trace<'a> {
     /// Open a resolved receiver as the VM's `admit_receiver_only` does. For a
     /// full comparison pair, keep only the paired operand sources that enter
     /// this row, each opened against its receiver; `Some(false)` when none do.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one VM `admit_receiver_only` mirror; its early exits follow the VM order"
+    )]
     fn open_resolved_receiver(
-        &mut self,
+        &self,
         view: &mut CallableView<'a>,
         count: usize,
         program: &'a crate::mir::Program,
@@ -4292,12 +4465,11 @@ impl<'a> Trace<'a> {
         if kind != AggregateKind::Record {
             return Ok(kind != AggregateKind::Pack);
         }
-        let parent =
-            self.contexts
-                .get(context)
-                .ok_or(RunError::InvalidReference {
-                    at: Locator::default(),
-                })?;
+        let parent = self.contexts.get(context).ok_or_else(|| {
+            RunError::InvalidReference {
+                at: Locator::default(),
+            }
+        })?;
         crate::vm::admission::constructed_receiver(
             program,
             self.shapes,
@@ -4308,27 +4480,21 @@ impl<'a> Trace<'a> {
             Rc::clone(meter),
         )
     }
+    /// Resolve the argument of each guard job that `selected(entry, spot)`
+    /// picks.
     fn guard_arguments(
         &mut self,
         view: &mut CallableView<'a>,
         context: usize,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
-        input: Option<usize>,
-        old: usize,
-        new: usize,
-        partial: bool,
+        selected: impl Fn(usize, usize) -> bool,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         let mut ready = true;
         for index in 0..view.guards.len() {
             let job = &view.guards[index];
-            let entry = Self::guard_entry(job.root);
-            let selected = if partial {
-                input == Some(entry) && old <= job.spot && job.spot < new
-            } else {
-                job.spot < new && (input != Some(entry) || job.spot >= old)
-            };
+            let selected = selected(Self::guard_entry(job.root), job.spot);
             meter.work(1)?;
             if !selected {
                 continue;
@@ -4379,7 +4545,7 @@ impl<'a> Trace<'a> {
                 continue;
             }
             for (a, b) in prior.arguments.iter().zip(&view.arguments) {
-                if !ArgumentSource::same(a, b, meter)? {
+                if !ArgumentSource::same(a.as_ref(), b.as_ref(), meter)? {
                     same = false;
                     break;
                 }
@@ -4432,7 +4598,7 @@ impl<'a> Trace<'a> {
             }
             let mut equal = true;
             for (a, b) in prior.arguments.iter().zip(&arguments) {
-                let same = ArgumentSource::same(a, b, meter)?;
+                let same = ArgumentSource::same(a.as_ref(), b.as_ref(), meter)?;
                 if !same {
                     equal = false;
                     break;
@@ -4471,11 +4637,11 @@ impl<'a> Trace<'a> {
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         context: usize,
-        shape: &Rc<crate::vm::admission::InvocationShape>,
-        supplied: &[Option<ArgumentSource<'a>>],
+        applied: Application<'_, 'a>,
         fields: Vec<ValueSource<'a>>,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, Vec<CallResult>, bool), RunError> {
+        let Application { shape, supplied } = applied;
         if shape.parameters().len() > 1 {
             meter.nodes(1)?;
             let rest = Rc::new(crate::vm::admission::remaining_invocation(
@@ -4488,8 +4654,10 @@ impl<'a> Trace<'a> {
                 program,
                 references,
                 context,
-                &rest,
-                supplied.get(1..).unwrap_or(&[]),
+                Application {
+                    shape: &rest,
+                    supplied: supplied.get(1..).unwrap_or(&[]),
+                },
                 fields,
                 meter,
             );
@@ -4506,16 +4674,23 @@ impl<'a> Trace<'a> {
         }
         Ok((Vec::new(), results, true))
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one worklist that applies each callee view to the supplied arguments"
+    )]
     fn apply_sources(
         &mut self,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         context: usize,
-        shape: &Rc<crate::vm::admission::InvocationShape>,
-        supplied_arguments: &[Option<ArgumentSource<'a>>],
+        applied: Application<'_, 'a>,
         sources: Vec<ValueSource<'a>>,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, Vec<CallResult>, bool), RunError> {
+        let Application {
+            shape,
+            supplied: supplied_arguments,
+        } = applied;
         let argument_count = shape.parameters().len();
         if supplied_arguments.len() > argument_count {
             return Err(RunError::InvalidReference {
@@ -4535,11 +4710,11 @@ impl<'a> Trace<'a> {
         while let Some((source, applied)) = pending.pop() {
             meter.work(1)?;
             let shape = if applied == 0 {
-                Rc::clone(&shape)
+                Rc::clone(shape)
             } else {
                 meter.nodes(1)?;
                 Rc::new(crate::vm::admission::remaining_invocation(
-                    &shape,
+                    shape,
                     applied,
                     &program.tables.borrow(),
                     Rc::clone(meter),
@@ -4559,16 +4734,17 @@ impl<'a> Trace<'a> {
             let source = ValueSource::View(canonical);
             let mut view = self
                 .view_state(source, program, self.shapes, meter)?
-                .ok_or(RunError::InvalidInputReference {
+                .ok_or_else(|| RunError::InvalidInputReference {
                     at: Locator::default(),
                 })?;
             let target = self.view_body(&view, program)?;
             let arity = program.bodies[target].arity;
-            let remaining = arity.checked_sub(view.supplied).ok_or(
-                RunError::InvalidInputReference {
-                    at: Locator::default(),
-                },
-            )?;
+            let remaining =
+                arity.checked_sub(view.supplied).ok_or_else(|| {
+                    RunError::InvalidInputReference {
+                        at: Locator::default(),
+                    }
+                })?;
             let count = remaining.min(argument_count - applied);
             let supplied = view
                 .supplied
@@ -4623,9 +4799,15 @@ impl<'a> Trace<'a> {
                     }
                 }
             }
+            let selected = |entry, spot| {
+                if partial {
+                    input == Some(entry) && old <= spot && spot < supplied
+                } else {
+                    spot < supplied && (input != Some(entry) || spot >= old)
+                }
+            };
             if !self.guard_arguments(
-                &mut view, context, program, references, input, old, supplied,
-                partial, meter,
+                &mut view, context, program, references, selected, meter,
             )? {
                 complete = false;
                 continue;
@@ -4679,7 +4861,7 @@ impl<'a> Trace<'a> {
                 let excess = applied < argument_count;
                 let mut owner = self
                     .view_state(source, program, self.shapes, meter)?
-                    .ok_or(RunError::InvalidReference {
+                    .ok_or_else(|| RunError::InvalidReference {
                         at: Locator::default(),
                     })?;
                 owner.meanings = Rc::clone(&meanings);
@@ -4704,7 +4886,7 @@ impl<'a> Trace<'a> {
                     for returned in returned {
                         let mut returned = self
                             .view_state(returned, program, self.shapes, meter)?
-                            .ok_or(RunError::InvalidInputReference {
+                            .ok_or_else(|| RunError::InvalidInputReference {
                                 at: Locator::default(),
                             })?;
                         for guard in &self.views[owner].guards {
@@ -4765,15 +4947,16 @@ impl<'a> Trace<'a> {
         Ok(index)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one native callback model; its outputs share the same input walk"
+    )]
     fn native_callback_application(
         &mut self,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         call: usize,
-        context: usize,
-        site: (usize, usize),
-        args: &[crate::mir::Operand],
-        shape: &Rc<crate::vm::admission::InvocationShape>,
+        at: CallSite<'_>,
         callback: crate::vm::admission::NativeCallback,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, Vec<CallResult>, bool), RunError> {
@@ -4781,6 +4964,12 @@ impl<'a> Trace<'a> {
             mir::{Rvalue, Statement},
             vm::admission::NativeCallback,
         };
+        let CallSite {
+            context,
+            site,
+            args,
+            shape,
+        } = at;
         let sequence = matches!(
             callback,
             NativeCallback::Map
@@ -4970,10 +5159,7 @@ impl<'a> Trace<'a> {
                         )?;
                     match value {
                         Rvalue::Array(_) | Rvalue::Repeat { .. }
-                            if sequence =>
-                        {
-                            ()
-                        }
+                            if sequence => {}
                         Rvalue::Construct { constructor: 0, .. }
                         | Rvalue::Wrap { constructor: 0, .. }
                             if payload =>
@@ -5478,8 +5664,10 @@ impl<'a> Trace<'a> {
                 program,
                 references,
                 context,
-                &invocation,
-                &supplied,
+                Application {
+                    shape: &invocation,
+                    supplied: &supplied,
+                },
                 functions.clone(),
                 meter,
             )?;
@@ -5531,15 +5719,14 @@ impl<'a> Trace<'a> {
     /// written row reachable below it is entered the same way with the keys'
     /// projected fields; a reachable row the graph cannot place leaves the
     /// Sort incomplete.
-    fn sort_comparisons(
+    /// The value sources of sort keys, and whether every key is modeled.
+    fn key_sources(
         &mut self,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
-        invocation: &crate::vm::admission::InvocationShape,
         keys: Vec<CallResult>,
         meter: &Rc<RunMeter>,
-    ) -> Result<(Vec<usize>, bool), RunError> {
-        use crate::vm::admission::WalkedComparison;
+    ) -> Result<(Vec<ValueSource<'a>>, bool), RunError> {
         let mut complete = true;
         let mut sources = Vec::new();
         for key in keys {
@@ -5559,6 +5746,19 @@ impl<'a> Trace<'a> {
                 _ => complete = false,
             }
         }
+        Ok((sources, complete))
+    }
+    fn sort_comparisons(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        invocation: &crate::vm::admission::InvocationShape,
+        keys: Vec<CallResult>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<usize>, bool), RunError> {
+        use crate::vm::admission::WalkedComparison;
+        let (sources, mut complete) =
+            self.key_sources(program, references, keys, meter)?;
         let mut targets = Vec::new();
         let mut structural = false;
         for receiver in sources.clone() {
@@ -5578,15 +5778,18 @@ impl<'a> Trace<'a> {
                 WalkedComparison::Structural => structural = true,
                 WalkedComparison::Unmodeled => complete = false,
                 WalkedComparison::Definition(body, meanings, spot) => {
-                    complete &= self.enter_comparison(
+                    if let Some(target) = self.enter_comparison(
                         receiver,
                         &sources,
                         body,
                         Rc::new(meanings),
                         spot,
-                        &mut targets,
                         meter,
-                    )?;
+                    )? {
+                        targets.push(target);
+                    } else {
+                        complete = false;
+                    }
                 }
             }
         }
@@ -5633,22 +5836,25 @@ impl<'a> Trace<'a> {
             }
             for receiver in fields.clone() {
                 meter.work(1)?;
-                complete &= self.enter_comparison(
+                if let Some(target) = self.enter_comparison(
                     receiver,
                     &fields,
                     row.body,
                     Rc::clone(&meanings),
                     row.spot,
-                    &mut targets,
                     meter,
-                )?;
+                )? {
+                    targets.push(target);
+                } else {
+                    complete = false;
+                }
             }
         }
         Ok((targets, complete))
     }
 
     /// Enter a written `cmp` row's body for one receiver, paired with every
-    /// operand of the same position. False when the pair is unmodeled.
+    /// operand of the same position. `None` when the pair is unmodeled.
     fn enter_comparison(
         &mut self,
         receiver: ValueSource<'a>,
@@ -5656,15 +5862,14 @@ impl<'a> Trace<'a> {
         body: usize,
         meanings: Rc<Forest>,
         spot: usize,
-        targets: &mut Vec<usize>,
         meter: &Rc<RunMeter>,
-    ) -> Result<bool, RunError> {
+    ) -> Result<Option<usize>, RunError> {
         // The keys share the concrete key type, so every operand fits the
         // receiver's row as its paired operand unless it arrives packed.
         if operands.iter().any(|source| {
             matches!(source, ValueSource::Value(Value::Packed(_)))
         }) {
-            return Ok(false);
+            return Ok(None);
         }
         meter.nodes(1)?;
         meter.edges(operands.len() + 1)?;
@@ -5675,8 +5880,7 @@ impl<'a> Trace<'a> {
         arguments[spot] = Some(ArgumentSource::Sources(alloc::vec![receiver]));
         let target = self.insert(body, meanings, None, arguments, meter)?;
         meter.edges(1)?;
-        targets.push(target);
-        Ok(true)
+        Ok(Some(target))
     }
 
     fn retain_returned_functions(
@@ -5686,12 +5890,11 @@ impl<'a> Trace<'a> {
         context: usize,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
-        let owner =
-            self.contexts
-                .get(context)
-                .ok_or(RunError::InvalidReference {
-                    at: Locator::default(),
-                })?;
+        let owner = self.contexts.get(context).ok_or_else(|| {
+            RunError::InvalidReference {
+                at: Locator::default(),
+            }
+        })?;
         let ty = crate::vm::admission::local_context(
             program,
             self.shapes,
@@ -5704,17 +5907,21 @@ impl<'a> Trace<'a> {
             program,
             references,
             ty,
-            CallableParts::Return(context),
+            &CallableParts::Return(context),
             meter,
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one worklist over callable parts of a type and their sources"
+    )]
     fn retain_callable_parts(
         &mut self,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         ty: Forest,
-        root: CallableParts,
+        root: &CallableParts,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         meter.nodes(2)?;
@@ -5767,14 +5974,14 @@ impl<'a> Trace<'a> {
                             references,
                             SourceWork::Emit {
                                 source,
-                                fields: fields.to_vec(),
+                                fields: fields.clone(),
                                 goal: 0,
                             },
                             meter,
                         )?;
                         (result.values, result.complete)
                     } else {
-                        match &root {
+                        match root {
                             CallableParts::Return(context) => self
                                 .return_fields(
                                     program, references, *context, &fields,
@@ -5825,11 +6032,12 @@ impl<'a> Trace<'a> {
                             )?,
                         ));
                         if let ValueSource::DefaultPart(index) = source {
-                            let part = self.defaults.get(index).ok_or(
-                                RunError::InvalidReference {
-                                    at: Locator::default(),
-                                },
-                            )?;
+                            let part =
+                                self.defaults.get(index).ok_or_else(|| {
+                                    RunError::InvalidReference {
+                                        at: Locator::default(),
+                                    }
+                                })?;
                             if !crate::vm::admission::types_equal(
                                 &part.schema.0[0],
                                 expected,
@@ -5878,16 +6086,18 @@ impl<'a> Trace<'a> {
                             continue;
                         }
                         if let ValueSource::MappedOutput(index) = source {
-                            let output = self.mapped_outputs.get(index).ok_or(
-                                RunError::InvalidReference {
+                            let output = self
+                                .mapped_outputs
+                                .get(index)
+                                .ok_or_else(|| RunError::InvalidReference {
                                     at: Locator::default(),
-                                },
-                            )?;
-                            let owner = self.calls.get(output.call).ok_or(
-                                RunError::InvalidReference {
+                                })?;
+                            let owner = self
+                                .calls
+                                .get(output.call)
+                                .ok_or_else(|| RunError::InvalidReference {
                                     at: Locator::default(),
-                                },
-                            )?;
+                                })?;
                             if !crate::vm::admission::types_equal(
                                 owner.shape.result(),
                                 expected,
@@ -5917,11 +6127,15 @@ impl<'a> Trace<'a> {
                             };
                             let fields =
                                 crate::vm::admission::mapped_output_fields(
-                                    owner.shape.parameters().get(1).ok_or(
-                                        RunError::InvalidReference {
-                                            at: Locator::default(),
-                                        },
-                                    )?,
+                                    owner
+                                        .shape
+                                        .parameters()
+                                        .get(1)
+                                        .ok_or_else(|| {
+                                            RunError::InvalidReference {
+                                                at: Locator::default(),
+                                            }
+                                        })?,
                                     expected,
                                     &invocation,
                                     record,
@@ -5959,16 +6173,18 @@ impl<'a> Trace<'a> {
                             source
                         {
                             meter.work(1)?;
-                            let output = *self.outputs.get(index).ok_or(
-                                RunError::InvalidReference {
+                            let output =
+                                *self.outputs.get(index).ok_or_else(|| {
+                                    RunError::InvalidReference {
+                                        at: Locator::default(),
+                                    }
+                                })?;
+                            let owner = self
+                                .calls
+                                .get(output.call)
+                                .ok_or_else(|| RunError::InvalidReference {
                                     at: Locator::default(),
-                                },
-                            )?;
-                            let owner = self.calls.get(output.call).ok_or(
-                                RunError::InvalidReference {
-                                    at: Locator::default(),
-                                },
-                            )?;
+                                })?;
                             if !crate::vm::admission::types_equal(
                                 owner.shape.result(),
                                 expected,
@@ -5987,15 +6203,16 @@ impl<'a> Trace<'a> {
                             if let Some(input_extent) = output.kind.selection()
                             {
                                 let selector = output.kind.selector();
-                                let owner = self.calls.get(output.call).ok_or(
-                                    RunError::InvalidReference {
-                                        at: Locator::default(),
-                                    },
-                                )?;
+                                let owner =
+                                    self.calls.get(output.call).ok_or_else(
+                                        || RunError::InvalidReference {
+                                            at: Locator::default(),
+                                        },
+                                    )?;
                                 let invocation = crate::vm::admission::native_callback_shape(program, &owner.shape,
                                     selector, Rc::clone(meter))?;
                                 let fields = crate::vm::admission::filtered_output_element(
-                                    owner.shape.parameters().get(collection_parameter(selector)).ok_or(RunError::InvalidReference {at: Locator::default()})?,
+                                    owner.shape.parameters().get(collection_parameter(selector)).ok_or_else(|| RunError::InvalidReference {at: Locator::default()})?,
                                     expected, &invocation, selector, input_extent, &self.prelude, &program.tables.borrow(), Rc::clone(meter))?;
                                 let Some(fields) = fields else {
                                     complete = false;
@@ -6022,16 +6239,18 @@ impl<'a> Trace<'a> {
                         {
                             let (producer_type, producer_ready) =
                                 self.default_leaf_schema(source, meter)?;
-                            let first = self.calls.get(native.origin).ok_or(
-                                RunError::InvalidReference {
+                            let first = self
+                                .calls
+                                .get(native.origin)
+                                .ok_or_else(|| RunError::InvalidReference {
                                     at: Locator::default(),
-                                },
-                            )?;
-                            let input = first.shape.parameters().get(1).ok_or(
-                                RunError::InvalidReference {
-                                    at: Locator::default(),
-                                },
-                            )?;
+                                })?;
+                            let input =
+                                first.shape.parameters().get(1).ok_or_else(
+                                    || RunError::InvalidReference {
+                                        at: Locator::default(),
+                                    },
+                                )?;
                             if !crate::vm::admission::types_equal(
                                 producer_type,
                                 input,
@@ -6089,11 +6308,12 @@ impl<'a> Trace<'a> {
                             statement,
                         } = source
                         {
-                            let parent = self.contexts.get(creator).ok_or(
-                                RunError::InvalidReference {
+                            let parent = self
+                                .contexts
+                                .get(creator)
+                                .ok_or_else(|| RunError::InvalidReference {
                                     at: Locator::default(),
-                                },
-                            )?;
+                                })?;
                             let value = program
                                 .bodies
                                 .get(parent.body)
@@ -6115,8 +6335,10 @@ impl<'a> Trace<'a> {
                                         .and_then(|call| {
                                             call.shape.parameters().get(1)
                                         })
-                                        .ok_or(RunError::InvalidReference {
-                                            at: Locator::default(),
+                                        .ok_or_else(|| {
+                                            RunError::InvalidReference {
+                                                at: Locator::default(),
+                                            }
                                         })?;
                                     let (fields, operands) = crate::vm::admission::native_record_output_fields(
                                     program, self.shapes, (parent.body, block, statement),
@@ -6282,7 +6504,7 @@ impl<'a> Trace<'a> {
         let body = self
             .contexts
             .get(context)
-            .ok_or(RunError::InvalidReference {
+            .ok_or_else(|| RunError::InvalidReference {
                 at: Locator::default(),
             })?
             .body;
@@ -6299,7 +6521,7 @@ impl<'a> Trace<'a> {
                 .bodies
                 .get(body)
                 .and_then(|body| body.blocks.get(block))
-                .ok_or(RunError::InvalidReference {
+                .ok_or_else(|| RunError::InvalidReference {
                     at: Locator::default(),
                 })?;
             if !matches!(current.terminator, crate::mir::Terminator::Return) {
@@ -6409,6 +6631,10 @@ impl<'a> Trace<'a> {
 
     // Follow established execution edges before carrying a global source
     // through a call; unresolved writes cannot preserve its earlier value.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one worklist over execution edges and the writes they reach"
+    )]
     fn call_preserves_global(
         &self,
         program: &crate::mir::Program,
@@ -6418,9 +6644,6 @@ impl<'a> Trace<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         use crate::mir::{Callee, Rvalue, Statement, Terminator};
-        let invalid = || RunError::InvalidReference {
-            at: Locator::default(),
-        };
         fn push(
             queue: &mut Vec<usize>,
             context: usize,
@@ -6431,6 +6654,9 @@ impl<'a> Trace<'a> {
             queue.push(context);
             Ok(())
         }
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
         meter.nodes(2)?;
         let mut queue = Vec::new();
         let mut seen = Vec::new();
@@ -6683,6 +6909,9 @@ impl<'a> Trace<'a> {
         parameters: &[ir::Type],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
+        // ponytail: a fixed visit cap stands in for a finite-shape proof of
+        // non-uniform recursive types; past it the native stays incomplete.
+        const VISITS: usize = 64;
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
         };
@@ -6714,9 +6943,6 @@ impl<'a> Trace<'a> {
                 }
             }
         }
-        // ponytail: a fixed visit cap stands in for a finite-shape proof of
-        // non-uniform recursive types; past it the native stays incomplete.
-        const VISITS: usize = 64;
         let mut seen: Vec<ir::Type> = Vec::new();
         let mut pending = Vec::new();
         for ty in parameters {
@@ -6826,7 +7052,7 @@ impl<'a> Trace<'a> {
                         None => return Ok(false),
                     },
                     ir::Type::Array { element, .. } => {
-                        projected(element, &[], &[])?
+                        projected(element, &[], &[])?;
                     }
                     ir::Type::Meaning { index, arguments }
                         if Some(*index) == self.prelude.vec
@@ -6862,6 +7088,10 @@ impl<'a> Trace<'a> {
             && current.iter().all(|ty| primitive_type(ty, &self.prelude)))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the source interpreter: one worklist whose arms share pending and results"
+    )]
     fn source_work(
         &mut self,
         program: &'a crate::mir::Program,
@@ -7126,11 +7356,12 @@ impl<'a> Trace<'a> {
                             SourceWork::read(
                                 &mut pending,
                                 value.value.context,
-                                value.value.block,
-                                value.value.before,
+                                (value.value.block, value.value.before),
                                 value.value.operand,
-                                &value.value.fields,
-                                goal,
+                                Demand {
+                                    fields: &value.value.fields,
+                                    goal,
+                                },
                                 None,
                                 meter,
                             )?;
@@ -7188,11 +7419,12 @@ impl<'a> Trace<'a> {
                     SourceWork::read(
                         &mut pending,
                         value.value.context,
-                        value.value.block,
-                        value.value.before,
+                        (value.value.block, value.value.before),
                         value.value.operand,
-                        &[],
-                        argument,
+                        Demand {
+                            fields: &[],
+                            goal: argument,
+                        },
                         None,
                         meter,
                     )?;
@@ -7476,8 +7708,10 @@ impl<'a> Trace<'a> {
                                 results[child].complete &= self
                                     .emit_completed(
                                         *result,
-                                        &[],
-                                        child,
+                                        Demand {
+                                            fields: &[],
+                                            goal: child,
+                                        },
                                         &mut pending,
                                         program,
                                         references,
@@ -7586,7 +7820,7 @@ impl<'a> Trace<'a> {
                                             &view.meanings.0,
                                             &self.prelude,
                                             Rc::clone(meter),
-                                        )?
+                                        )?;
                                 }
                             }
                         }
@@ -7884,8 +8118,10 @@ impl<'a> Trace<'a> {
                                     results[goal].complete &= self
                                         .emit_completed(
                                             *result,
-                                            &fields,
-                                            goal,
+                                            Demand {
+                                                fields: &fields,
+                                                goal,
+                                            },
                                             &mut pending,
                                             program,
                                             references,
@@ -7926,8 +8162,10 @@ impl<'a> Trace<'a> {
                                 results[ready].complete &= self
                                     .emit_completed(
                                         *result,
-                                        &[],
-                                        ready,
+                                        Demand {
+                                            fields: &[],
+                                            goal: ready,
+                                        },
                                         &mut pending,
                                         program,
                                         references,
@@ -8018,11 +8256,12 @@ impl<'a> Trace<'a> {
                             SourceWork::read(
                                 &mut pending,
                                 context,
-                                block,
-                                statement + 1,
+                                (block, statement + 1),
                                 Operand::Local(*local),
-                                &fields,
-                                goal,
+                                Demand {
+                                    fields: &fields,
+                                    goal,
+                                },
                                 None,
                                 meter,
                             )?;
@@ -8228,8 +8467,10 @@ impl<'a> Trace<'a> {
                             &mut pending,
                             ValueSource::View(parent),
                             capture,
-                            &[],
-                            sources,
+                            Demand {
+                                fields: &[],
+                                goal: sources,
+                            },
                             program,
                             meter,
                         )? {
@@ -8255,11 +8496,12 @@ impl<'a> Trace<'a> {
                             SourceWork::read(
                                 &mut pending,
                                 item.value.context,
-                                item.value.block,
-                                item.value.before,
+                                (item.value.block, item.value.before),
                                 item.value.operand,
-                                &item.value.fields,
-                                goal,
+                                Demand {
+                                    fields: &item.value.fields,
+                                    goal,
+                                },
                                 None,
                                 meter,
                             )?;
@@ -8413,8 +8655,10 @@ impl<'a> Trace<'a> {
                             &mut pending,
                             origin,
                             index,
-                            &item.fields,
-                            goal,
+                            Demand {
+                                fields: &item.fields,
+                                goal,
+                            },
                             program,
                             meter,
                         )? {
@@ -8455,11 +8699,12 @@ impl<'a> Trace<'a> {
                         SourceWork::read(
                             &mut pending,
                             item.context,
-                            item.block,
-                            before,
+                            (item.block, before),
                             value,
-                            &item.fields,
-                            goal,
+                            Demand {
+                                fields: &item.fields,
+                                goal,
+                            },
                             item.default,
                             meter,
                         )?;
@@ -8473,11 +8718,12 @@ impl<'a> Trace<'a> {
                         SourceWork::read(
                             &mut pending,
                             item.context,
-                            item.block,
-                            before,
+                            (item.block, before),
                             item.operand,
-                            &item.fields,
-                            goal,
+                            Demand {
+                                fields: &item.fields,
+                                goal,
+                            },
                             None,
                             meter,
                         )?;
@@ -8567,11 +8813,12 @@ impl<'a> Trace<'a> {
                             SourceWork::read(
                                 &mut pending,
                                 item.context,
-                                predecessor,
-                                prior.statements.len(),
+                                (predecessor, prior.statements.len()),
                                 item.operand,
-                                &item.fields,
-                                goal,
+                                Demand {
+                                    fields: &item.fields,
+                                    goal,
+                                },
                                 default,
                                 meter,
                             )?;
@@ -8583,12 +8830,19 @@ impl<'a> Trace<'a> {
                     }
                     let value = self
                         .machine
-                        .map(|machine| match self.prepared {
-                            Some(prepared) => prepared
-                                .known_global(machine, program, index, meter),
-                            None => crate::vm::admission::known_global(
-                                machine, program, index, meter,
-                            ),
+                        .map(|machine| {
+                            self.prepared.map_or_else(
+                                || {
+                                    crate::vm::admission::known_global(
+                                        machine, program, index, meter,
+                                    )
+                                },
+                                |prepared| {
+                                    prepared.known_global(
+                                        machine, program, index, meter,
+                                    )
+                                },
+                            )
                         })
                         .transpose()?
                         .flatten();
@@ -8675,11 +8929,12 @@ impl<'a> Trace<'a> {
                                 SourceWork::read(
                                     &mut pending,
                                     target,
-                                    returned,
-                                    returned_block.statements.len(),
+                                    (returned, returned_block.statements.len()),
                                     Operand::Local(0),
-                                    &item.fields,
-                                    goal,
+                                    Demand {
+                                        fields: &item.fields,
+                                        goal,
+                                    },
                                     None,
                                     meter,
                                 )?;
@@ -8707,11 +8962,12 @@ impl<'a> Trace<'a> {
                                     Rvalue::Use(operand) => SourceWork::read(
                                         &mut pending,
                                         item.context,
-                                        item.block,
-                                        index,
+                                        (item.block, index),
                                         *operand,
-                                        &item.fields,
-                                        goal,
+                                        Demand {
+                                            fields: &item.fields,
+                                            goal,
+                                        },
                                         None,
                                         meter,
                                     )?,
@@ -8721,11 +8977,12 @@ impl<'a> Trace<'a> {
                                         SourceWork::read(
                                             &mut pending,
                                             item.context,
-                                            item.block,
-                                            index,
+                                            (item.block, index),
                                             *operand,
-                                            &item.fields,
-                                            goal,
+                                            Demand {
+                                                fields: &item.fields,
+                                                goal,
+                                            },
                                             None,
                                             meter,
                                         )?;
@@ -8749,7 +9006,7 @@ impl<'a> Trace<'a> {
                                             &[],
                                             goal,
                                             meter,
-                                        )?
+                                        )?;
                                     }
                                     Rvalue::Tuple(parts)
                                     | Rvalue::Array(parts)
@@ -8763,11 +9020,12 @@ impl<'a> Trace<'a> {
                                                 SourceWork::read(
                                                     &mut pending,
                                                     item.context,
-                                                    item.block,
-                                                    index,
+                                                    (item.block, index),
                                                     *operand,
-                                                    &item.fields,
-                                                    goal,
+                                                    Demand {
+                                                        fields: &item.fields,
+                                                        goal,
+                                                    },
                                                     None,
                                                     meter,
                                                 )?;
@@ -8792,11 +9050,12 @@ impl<'a> Trace<'a> {
                                                 SourceWork::read(
                                                     &mut pending,
                                                     item.context,
-                                                    item.block,
-                                                    index,
+                                                    (item.block, index),
                                                     *value,
-                                                    &item.fields,
-                                                    goal,
+                                                    Demand {
+                                                        fields: &item.fields,
+                                                        goal,
+                                                    },
                                                     None,
                                                     meter,
                                                 )?;
@@ -8812,11 +9071,12 @@ impl<'a> Trace<'a> {
                                             SourceWork::read(
                                                 &mut pending,
                                                 item.context,
-                                                item.block,
-                                                index,
+                                                (item.block, index),
                                                 *value,
-                                                &item.fields,
-                                                goal,
+                                                Demand {
+                                                    fields: &item.fields,
+                                                    goal,
+                                                },
                                                 None,
                                                 meter,
                                             )?;
@@ -8829,11 +9089,12 @@ impl<'a> Trace<'a> {
                                             SourceWork::read(
                                                 &mut pending,
                                                 item.context,
-                                                item.block,
-                                                index,
+                                                (item.block, index),
                                                 *value,
-                                                &item.fields,
-                                                goal,
+                                                Demand {
+                                                    fields: &item.fields,
+                                                    goal,
+                                                },
                                                 None,
                                                 meter,
                                             )?;
@@ -8854,7 +9115,7 @@ impl<'a> Trace<'a> {
                                             &[],
                                             goal,
                                             meter,
-                                        )?
+                                        )?;
                                     }
                                     Rvalue::Admit { values, spot } => {
                                         if let Some(part) = item.fields.pop() {
@@ -8896,11 +9157,12 @@ impl<'a> Trace<'a> {
                                             SourceWork::read(
                                                 &mut pending,
                                                 item.context,
-                                                item.block,
-                                                index,
+                                                (item.block, index),
                                                 values[0],
-                                                &[],
-                                                callee,
+                                                Demand {
+                                                    fields: &[],
+                                                    goal: callee,
+                                                },
                                                 None,
                                                 meter,
                                             )?;
@@ -8954,11 +9216,12 @@ impl<'a> Trace<'a> {
                                     SourceWork::read(
                                         &mut pending,
                                         item.context,
-                                        item.block,
-                                        index,
+                                        (item.block, index),
                                         item.operand,
-                                        &[],
-                                        sources,
+                                        Demand {
+                                            fields: &[],
+                                            goal: sources,
+                                        },
                                         None,
                                         meter,
                                     )?;
@@ -9135,8 +9398,10 @@ impl<'a> Trace<'a> {
                                         results[goal].complete &= self
                                             .emit_completed(
                                                 *result,
-                                                &item.fields,
-                                                goal,
+                                                Demand {
+                                                    fields: &item.fields,
+                                                    goal,
+                                                },
                                                 &mut pending,
                                                 program,
                                                 references,
@@ -9151,11 +9416,12 @@ impl<'a> Trace<'a> {
                                 SourceWork::read(
                                     &mut pending,
                                     item.context,
-                                    predecessor,
-                                    prior.statements.len(),
+                                    (predecessor, prior.statements.len()),
                                     item.operand,
-                                    &item.fields,
-                                    goal,
+                                    Demand {
+                                        fields: &item.fields,
+                                        goal,
+                                    },
                                     None,
                                     meter,
                                 )?;
@@ -9171,14 +9437,15 @@ impl<'a> Trace<'a> {
                                     SourceWork::read(
                                         &mut pending,
                                         source.context,
-                                        source.block,
-                                        source.before,
+                                        (source.block, source.before),
                                         source.operand,
-                                        &item.fields,
-                                        goal,
+                                        Demand {
+                                            fields: &item.fields,
+                                            goal,
+                                        },
                                         None,
                                         meter,
-                                    )?
+                                    )?;
                                 }
                                 Some(ArgumentSource::Sources(sources))
                                     if !sources.is_empty() =>
@@ -9217,9 +9484,7 @@ impl<'a> Trace<'a> {
 fn borrowed_values<'a>(
     program: &'a crate::mir::Program,
     body_index: usize,
-    site: (usize, usize),
-    operand: crate::mir::Operand,
-    fields: &[usize],
+    query: OperandUse,
     origin: Option<&'a Value>,
     references: &[(usize, usize)],
     meter: &Rc<RunMeter>,
@@ -9259,19 +9524,8 @@ fn borrowed_values<'a>(
             meter,
         )?,
     };
-    let (sources, _complete) = trace.sources(
-        program,
-        references,
-        OperandUse {
-            default: None,
-            context: 0,
-            block: site.0,
-            before: site.1,
-            operand,
-            fields: fields.to_vec(),
-        },
-        meter,
-    )?;
+    let (sources, _complete) =
+        trace.sources(program, references, query, meter)?;
     Ok(sources
         .into_iter()
         .filter_map(|source| {
@@ -9285,6 +9539,10 @@ fn borrowed_values<'a>(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "scenario tests and fixture tables read as one script"
+)]
 mod tests {
     use super::*;
     use crate::{
@@ -9296,6 +9554,9 @@ mod tests {
         vm::Machine,
     };
     use alloc::{boxed::Box, vec};
+
+    type Shapes = Vec<Option<Rc<crate::compile::admission::BodyShape>>>;
+    type GraphLabels = Result<Vec<alloc::string::String>, RunError>;
 
     #[test]
     fn actual_call_edges_activate_existing_contexts_without_reentering_retained_code(
@@ -9550,13 +9811,12 @@ mod tests {
                 && context.entered_by == Some(EnteredBy::Call(native))),
             active
         );
+        assert!(!call.results.is_empty());
         if then {
-            assert!(!call.results.is_empty());
             assert!(call.results.iter().all(|result|
                 matches!(result, CallResult::NativeOutput(_)) != active),
                 "active Then completes callback returns; inactive Then preserves the input source");
         } else {
-            assert!(!call.results.is_empty());
             assert!(call.results.iter().all(|result| matches!(result, CallResult::NativeOutput(index)
                 if matches!(trace.outputs[*index].kind, NativeOutputKind::FilterSequence {..}))),
                 "Filter output retains original input elements independently of predicate Bool returns");
@@ -10586,7 +10846,7 @@ mod tests {
     }
     /// The distinct callable bodies a source set can denote.
     fn source_bodies<'a>(
-        trace: &mut Trace<'a>,
+        trace: &Trace<'a>,
         program: &'a crate::mir::Program,
         values: Vec<ValueSource<'a>>,
         meter: &Rc<RunMeter>,
@@ -11024,7 +11284,7 @@ mod tests {
                 .unwrap()
         };
         let mapper = definition(if chain { "mapper2" } else { "mapper" });
-        let mapped = definition("mapped");
+        let mapped_definition = definition("mapped");
         let mut control = Machine::new(None);
         let outcome = control.run(&code.0.program);
         let Outcome::Request(crate::embed::Request::Call {
@@ -11078,7 +11338,7 @@ mod tests {
         };
         let Value::Seq(stored) = control
             .globals()
-            .find(|(index, _)| *index == mapped)
+            .find(|(index, _)| *index == mapped_definition)
             .unwrap()
             .1
         else {
@@ -11171,7 +11431,7 @@ mod tests {
                     program,
                     &references,
                     native,
-                    mapped,
+                    mapped_definition,
                     &meter
                 )
                 .unwrap(),
@@ -11179,18 +11439,24 @@ mod tests {
         );
         trace.calls[native].complete = false;
         assert!(!trace
-            .call_preserves_global(program, &references, native, mapped, &meter)
+            .call_preserves_global(
+                program,
+                &references,
+                native,
+                mapped_definition,
+                &meter
+            )
             .unwrap());
         trace.calls[native].complete = true;
         {
             let mut writer = program.clone();
             writer.bodies[mapper_body].blocks[0].statements.push(
                 crate::mir::Statement::Store {
-                    definition: mapped,
+                    definition: mapped_definition,
                     value: crate::mir::Operand::Local(1),
                 },
             );
-            assert!(!trace.call_preserves_global(&writer, &references, native, mapped, &meter).unwrap(),
+            assert!(!trace.call_preserves_global(&writer, &references, native, mapped_definition, &meter).unwrap(),
                 "mechanical Store in the actual active Map target blocks preservation");
         }
         assert!(trace.contexts.iter().any(|context| context.body == callback.body && context.entered_by.is_some()),
@@ -11515,10 +11781,12 @@ mod tests {
             work: used.work,
         };
         let fuel = control.charged();
-        let physical = control.program().unwrap() as *const crate::mir::Program;
+        let physical = core::ptr::from_ref::<crate::mir::Program>(
+            control.program().unwrap(),
+        );
         let globals = control
             .globals()
-            .map(|(index, value)| (index, value as *const Value))
+            .map(|(index, value)| (index, core::ptr::from_ref::<Value>(value)))
             .collect::<Vec<_>>();
         for (bound, zero) in [
             (None, false),
@@ -11566,7 +11834,10 @@ mod tests {
             assert_eq!(
                 control
                     .globals()
-                    .map(|(index, value)| (index, value as *const Value))
+                    .map(|(index, value)| (
+                        index,
+                        core::ptr::from_ref::<Value>(value)
+                    ))
                     .collect::<Vec<_>>(),
                 globals
             );
@@ -11763,7 +12034,7 @@ mod tests {
     fn retained_expanded_record_default_keeps_its_literal_child_source() {
         let (machine, values, shapes) = stored_callback_fixture(
             "type Holder: Default { value: Vec<Integer> }\nwrapper: () -> Holder = _ => Holder.default\n(wrapper, ())",
-            crate::decl::Declarations::new());
+            &crate::decl::Declarations::new());
         let Value::Function(function) = &values[0] else {
             panic!("actual retained wrapper");
         };
@@ -11804,7 +12075,7 @@ mod tests {
         .unwrap();
         let fuel = machine.charged();
         let trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let (index, call) = trace
             .calls
@@ -12512,13 +12783,13 @@ mod tests {
         let mapper = definition("mapper");
         let mut control = Machine::new(None);
         let outcome = control.run(&code.0.program);
-        let Outcome::Done(Ok(Value::Record(mapped))) = outcome else {
+        let Outcome::Done(Ok(Value::Record(mapped_record))) = outcome else {
             panic!(
                 "original Nothing input must skip mapper and Host: {outcome:?}"
             );
         };
-        assert_eq!(mapped.constructor, 1);
-        assert!(mapped.fields.is_empty());
+        assert_eq!(mapped_record.constructor, 1);
+        assert!(mapped_record.fields.is_empty());
         let Value::Record(input) = control
             .globals()
             .find(|(index, _)| *index == input)
@@ -12528,7 +12799,7 @@ mod tests {
             panic!("actual Input");
         };
         assert!(
-            matches!(input.fields.as_slice(), [Value::Record(value)] if Rc::ptr_eq(value, &mapped))
+            matches!(input.fields.as_slice(), [Value::Record(value)] if Rc::ptr_eq(value, &mapped_record))
         );
         let machine = Machine::new(None);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
@@ -12629,7 +12900,7 @@ mod tests {
         )
         .unwrap();
         assert!(trace.retain_callable_parts(program, &references, expected,
-            CallableParts::Return(main), &meter).unwrap(),
+            &CallableParts::Return(main), &meter).unwrap(),
             "post-native-unwrapping leaf retention validates the changed phantom result schema");
         assert!(trace
             .preflight_source(
@@ -12705,14 +12976,14 @@ mod tests {
         } else {
             "input | map mapper"
         };
-        let mapped = if chain {
+        let mapped_source = if chain {
             alloc::format!("intermediate: Result<String, () -> Integer> = {operation}\nmapper2: String -> Result<Integer, () -> Integer> = value => Ok 99\nmapped: Result<Integer, () -> Integer> = Result.then mapper2 intermediate")
         } else {
             alloc::format!(
                 "mapped: Result<String, () -> Integer> = {operation}"
             )
         };
-        let text = alloc::format!("use host\nerror: () -> Integer = _ => host.echo 7\n{mapper}\ninput: Result<Integer, () -> Integer> = Err error\n{mapped}\n(mapped, (mapped | {{ Err callback => callback (), Ok _ => 0 }}))");
+        let text = alloc::format!("use host\nerror: () -> Integer = _ => host.echo 7\n{mapper}\ninput: Result<Integer, () -> Integer> = Err error\n{mapped_source}\n(mapped, (mapped | {{ Err callback => callback (), Ok _ => 0 }}))");
         let Outcome::Done(report) = source.line(&text) else {
             panic!("original source publication");
         };
@@ -12736,7 +13007,7 @@ mod tests {
         let error = definition("error");
         let mapper = definition("mapper");
         let input = definition("input");
-        let mapped = definition("mapped");
+        let mapped_body = definition("mapped");
         let mut control = Machine::new(None);
         let Outcome::Request(crate::embed::Request::Call {
             declaration,
@@ -12769,7 +13040,7 @@ mod tests {
             Value::Record(original),
             Value::Record(result),
             Value::Record(returned),
-        ) = (globals(input), globals(mapped), &values[0])
+        ) = (globals(input), globals(mapped_body), &values[0])
         else {
             panic!("actual Result records");
         };
@@ -12916,7 +13187,7 @@ mod tests {
                 program,
                 &references,
                 crossing,
-                mapped,
+                mapped_body,
                 &meter
             )
             .unwrap());
@@ -12928,24 +13199,24 @@ mod tests {
                     program,
                     &references,
                     crossing,
-                    mapped,
+                    mapped_body,
                     &meter
                 )
                 .unwrap(),
             "unresolved selected effects stay pending"
         );
         trace.calls[crossing].complete = complete;
-        assert!(trace.call_preserves_global(program, &references, crossing, mapped, &meter).unwrap(),
+        assert!(trace.call_preserves_global(program, &references, crossing, mapped_body, &meter).unwrap(),
             "a fresh proof observes newly available completion without a stale cache");
         {
             let mut writer = program.clone();
             writer.bodies[program.definitions[error].unwrap()].blocks[0]
                 .statements
                 .push(crate::mir::Statement::Store {
-                    definition: mapped,
+                    definition: mapped_body,
                     value: crate::mir::Operand::Local(1),
                 });
-            assert!(!trace.call_preserves_global(&writer, &references, crossing, mapped, &meter).unwrap(),
+            assert!(!trace.call_preserves_global(&writer, &references, crossing, mapped_body, &meter).unwrap(),
                 "a mechanical reached-body Store blocks preservation of the earlier source");
         }
         let borrowed = globals(input);
@@ -12983,7 +13254,7 @@ mod tests {
             unreachable!()
         };
         assert!(field.values.iter().any(|source| matches!(source, ValueSource::Value(value)
-            if core::ptr::eq(*value, &record.fields[0]))),
+            if core::ptr::eq(*value, &raw const record.fields[0]))),
             "borrowed output projection reaches the original callback authority");
         let input_type =
             trace.calls[native_index].shape.parameters().get(1).unwrap();
@@ -13450,7 +13721,7 @@ mod tests {
             .unwrap();
             let mut control = Machine::new(None);
             let original = control.run(&code.0.program);
-            assert!(matches!(original, Outcome::Done(Ok(Value::Function(_))) | Outcome::Done(Ok(Value::Tuple(_)))),
+            assert!(matches!(original, Outcome::Done(Ok(Value::Function(_) | Value::Tuple(_)))),
                 "original generic factory result applied={applied}: {original:?}");
             let machine = Machine::new(None);
             let setup = Rc::new(RunMeter::new(RunLimits::default()));
@@ -14236,7 +14507,10 @@ mod tests {
                 assert!(matches!(result, Err(RunError::LimitExceeded { .. })));
             }
             assert_eq!(machine.charged(), fuel);
-            assert!(core::ptr::eq(machine.program().unwrap(), &*installed));
+            assert!(core::ptr::eq(
+                machine.program().unwrap(),
+                &raw const *installed
+            ));
             assert!(core::ptr::eq(
                 machine
                     .globals()
@@ -14251,16 +14525,12 @@ mod tests {
 
     fn stored_callback_fixture(
         source: &str,
-        declarations: crate::decl::Declarations,
-    ) -> (
-        Machine,
-        Rc<Vec<Value>>,
-        Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
-    ) {
+        declarations: &crate::decl::Declarations,
+    ) -> (Machine, Rc<Vec<Value>>, Shapes) {
         let module = crate::parse::parse(crate::lex::lex(source)).unwrap();
         let unit = crate::check::check(
             &module,
-            &declarations,
+            declarations,
             &[],
             crate::check::Options::default(),
         )
@@ -14296,12 +14566,7 @@ mod tests {
     fn stored_checked_callback_fixture(
         source: &str,
         declarations: crate::decl::Declarations,
-    ) -> (
-        Executable,
-        Machine,
-        Rc<Vec<Value>>,
-        Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
-    ) {
+    ) -> (Executable, Machine, Rc<Vec<Value>>, Shapes) {
         let executable = Executable::check_source(
             source,
             declarations,
@@ -14366,7 +14631,7 @@ mod tests {
         let fuel = machine.charged();
         let globals = machine
             .globals()
-            .map(|(index, value)| (index, value as *const Value))
+            .map(|(index, value)| (index, core::ptr::from_ref::<Value>(value)))
             .collect::<Vec<_>>();
         let Value::Function(root) = roots.callables[0].value else {
             unreachable!()
@@ -14405,7 +14670,7 @@ mod tests {
                 shapes,
                 references,
                 machine,
-                Rc::new(RunMeter::new(limits)),
+                &Rc::new(RunMeter::new(limits)),
             );
             if let Some(bound) = bound {
                 assert!(
@@ -14418,7 +14683,10 @@ mod tests {
             assert_eq!(
                 machine
                     .globals()
-                    .map(|(index, value)| (index, value as *const Value))
+                    .map(|(index, value)| (
+                        index,
+                        core::ptr::from_ref::<Value>(value)
+                    ))
                     .collect::<Vec<_>>(),
                 globals
             );
@@ -14518,7 +14786,7 @@ mod tests {
                 RunBound::Nodes => limits.nodes -= 1,
                 RunBound::Edges => limits.edges -= 1,
                 RunBound::Work => limits.work -= 1,
-                _ => unreachable!(),
+                RunBound::Members => unreachable!(),
             }
             assert!(
                 matches!(InputRoots::collect(&input,&expected,&tables,&prelude,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
@@ -14860,7 +15128,7 @@ mod tests {
         let fuel = machine.charged();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let calls = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         assert_eq!(calls.calls.len(), 2);
         let mut actual = Vec::new();
@@ -14908,7 +15176,7 @@ mod tests {
                     &shapes,
                     &references,
                     &machine,
-                    Rc::new(RunMeter::new(exact))
+                    &Rc::new(RunMeter::new(exact))
                 )
                 .unwrap()
                 .calls
@@ -14921,10 +15189,10 @@ mod tests {
                 RunBound::Nodes => limits.nodes -= 1,
                 RunBound::Edges => limits.edges -= 1,
                 RunBound::Work => limits.work -= 1,
-                _ => unreachable!(),
+                RunBound::Members => unreachable!(),
             }
             assert!(
-                matches!(roots.calls(program,&shapes,&references,&machine,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                matches!(roots.calls(program,&shapes,&references,&machine,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
             );
         }
         assert_eq!(machine.charged(), fuel);
@@ -15180,7 +15448,7 @@ mod tests {
                             &shapes,
                             &references,
                             &machine,
-                            Rc::new(RunMeter::new(RunLimits::default())),
+                            &Rc::new(RunMeter::new(RunLimits::default())),
                         )
                         .unwrap();
                     assert_eq!(calls.calls.len(), 2);
@@ -15350,13 +15618,7 @@ mod tests {
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
             let fuel = machine.charged();
             let trace = roots
-                .calls(
-                    program,
-                    &shapes,
-                    &references,
-                    &machine,
-                    Rc::clone(&meter),
-                )
+                .calls(program, &shapes, &references, &machine, &meter)
                 .unwrap();
             if recursive {
                 // The generic scalar comparison and subtraction also enter
@@ -15422,7 +15684,7 @@ mod tests {
                         &shapes,
                         &references,
                         &machine,
-                        Rc::new(RunMeter::new(exact))
+                        &Rc::new(RunMeter::new(exact))
                     )
                     .unwrap()
                     .contexts
@@ -15435,10 +15697,10 @@ mod tests {
                     RunBound::Nodes => limits.nodes -= 1,
                     RunBound::Edges => limits.edges -= 1,
                     RunBound::Work => limits.work -= 1,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
-                    matches!(roots.calls(program,&shapes,&references,&machine,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                    matches!(roots.calls(program,&shapes,&references,&machine,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
                 );
             }
             assert_eq!(machine.charged(), fuel);
@@ -15477,7 +15739,7 @@ mod tests {
             roots.closure_parts(program,&shapes,&prelude,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
             let references=crate::vm::admission::program_references(program,&shapes,&[function.body],Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
             let fuel=machine.charged();
-            let trace=roots.calls(program,&shapes,&references,&machine,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let trace=roots.calls(program,&shapes,&references,&machine,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
             let static_calls=trace.calls.iter().filter(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(_),..})).collect::<Vec<_>>();
             assert!(!static_calls.is_empty(),"fixture must reach original static producer");
             if adapter {
@@ -15540,7 +15802,7 @@ mod tests {
             arguments: Vec::new(),
         };
         let original = wrapper.meanings.clone();
-        let strong = Rc::strong_count(wrapper);
+        let strong_refs = Rc::strong_count(wrapper);
         let fuel = machine.charged();
         for expected_first in [integer, string] {
             let expected = ir::Type::Function {
@@ -15592,13 +15854,7 @@ mod tests {
             roots.callables.truncate(1);
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
             let trace = roots
-                .calls(
-                    program,
-                    &shapes,
-                    &references,
-                    &machine,
-                    Rc::clone(&meter),
-                )
+                .calls(program, &shapes, &references, &machine, &meter)
                 .unwrap();
             assert!(
                 trace.calls.iter().any(|call| call.site.0 == wrapper.body
@@ -15632,7 +15888,7 @@ mod tests {
             let pair = |ty: &ir::Type| {
                 assert!(
                     matches!(ty,ir::Type::Tuple(parts) if matches!(parts.as_slice(),[ir::Type::Meaning {index:first,..},ir::Type::Meaning {index:second,..}] if *first==expected_first&&*second==integer))
-                )
+                );
             };
             assert_eq!(host.shape.parameters().len(), 1);
             pair(&host.shape.parameters()[0]);
@@ -15652,7 +15908,7 @@ mod tests {
                     &shapes,
                     &references,
                     &machine,
-                    Rc::new(RunMeter::new(exact)),
+                    &Rc::new(RunMeter::new(exact)),
                 )
                 .unwrap();
             for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
@@ -15661,14 +15917,14 @@ mod tests {
                     RunBound::Nodes => limits.nodes -= 1,
                     RunBound::Edges => limits.edges -= 1,
                     RunBound::Work => limits.work -= 1,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
-                    matches!(roots.calls(program,&shapes,&references,&machine,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                    matches!(roots.calls(program,&shapes,&references,&machine,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
                 );
             }
             assert_eq!(wrapper.meanings, original);
-            assert_eq!(Rc::strong_count(wrapper), strong);
+            assert_eq!(Rc::strong_count(wrapper), strong_refs);
             assert_eq!(machine.charged(), fuel);
         }
     }
@@ -15711,7 +15967,7 @@ mod tests {
         let (site,operand)=projection;
         let fuel=machine.charged();let strong=Rc::strong_count(wrapper);
         let meter=Rc::new(RunMeter::new(RunLimits::default()));
-        let values=borrowed_values(program,wrapper.body,site,operand,&[0],Some(value),&references,&meter).unwrap();
+        let values=borrowed_values(program, wrapper.body, OperandUse { default: None, context: 0, block: site.0, before: site.1, operand, fields: vec![0] }, Some(value), &references, &meter).unwrap();
         let boxed=wrapper.captures.iter().find_map(|value|if let Value::Record(record)=value {Some(record)}else{None});
         if boxed.is_some_and(|record|record.fields.is_empty()) {assert!(values.is_empty(),"Nothing contributes no field source and is not an invalid reference");}
         else {
@@ -15719,16 +15975,16 @@ mod tests {
             assert!(values.iter().all(|value|matches!(value,Value::Function(actual) if callbacks.iter().any(|callback|Rc::ptr_eq(actual,callback)))));
         }
             let used=meter.charges();let exact=RunLimits {nodes:used.nodes,edges:used.edges,members:used.members,work:used.work};
-            borrowed_values(program,wrapper.body,site,operand,&[0],Some(value),&references,&Rc::new(RunMeter::new(exact))).unwrap();
+            borrowed_values(program, wrapper.body, OperandUse { default: None, context: 0, block: site.0, before: site.1, operand, fields: vec![0] }, Some(value), &references, &Rc::new(RunMeter::new(exact))).unwrap();
             for bound in [RunBound::Nodes,RunBound::Edges,RunBound::Work] {
-                let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,_=>unreachable!()}
-                assert!(matches!(borrowed_values(program,wrapper.body,site,operand,&[0],Some(value),&references,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
+                let mut limits=exact;match bound {RunBound::Nodes=>limits.nodes-=1,RunBound::Edges=>limits.edges-=1,RunBound::Work=>limits.work-=1,RunBound::Members=>unreachable!()}
+                assert!(matches!(borrowed_values(program, wrapper.body, OperandUse { default: None, context: 0, block: site.0, before: site.1, operand, fields: vec![0] }, Some(value), &references, &Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound));
             }
         // The original Return-local query crosses a real Call.dest. Its full
         // result edge remains a separate requirement, not a borrowed alias.
         for (block,current) in body.blocks.iter().enumerate() {
             if matches!(current.terminator,crate::mir::Terminator::Return) {
-                assert!(borrowed_values(program,wrapper.body,(block,current.statements.len()),crate::mir::Operand::Local(0),&[],Some(value),&references,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap().is_empty());
+                assert!(borrowed_values(program, wrapper.body, OperandUse { default: None, context: 0, block, before: current.statements.len(), operand: crate::mir::Operand::Local(0), fields: Vec::new() }, Some(value), &references, &Rc::new(RunMeter::new(RunLimits::default()))).unwrap().is_empty());
             }
         }
         if roots_count==1 {
@@ -15755,7 +16011,7 @@ mod tests {
                     _=>unreachable!(),
                 }
                 let before=graph.bodies[wrapper.body].blocks[1].statements.len();
-                let sources=borrowed_values(&graph,wrapper.body,(1,before),Operand::Local(1),&[],Some(&filled),&reachable,&Rc::new(RunMeter::new(RunLimits::default())));
+                let sources=borrowed_values(&graph, wrapper.body, OperandUse { default: None, context: 0, block: 1, before, operand: Operand::Local(1), fields: Vec::new() }, Some(&filled), &reachable, &Rc::new(RunMeter::new(RunLimits::default())));
                 if boundary==1 {assert!(matches!(sources,Err(RunError::InvalidReference {..})),"invalid Enter never resurrects a stale filled source");continue;}
                 let sources=sources.unwrap();
                 if boundary==0 {assert!(matches!(sources.as_slice(),[Value::Int(7)]),"last Assign replaces the initial filled source");}
@@ -15857,13 +16113,13 @@ mod tests {
         .unwrap();
         roots.callables.truncate(1);
         let fuel = machine.charged();
-        let mut trace = roots
+        let trace = roots
             .calls(
                 program,
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let host=trace.calls.iter().find(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(_),..})).expect("created/admitted/returned Value path reaches actual callback Host");
@@ -15900,7 +16156,7 @@ mod tests {
             "choose (f => host.echo 7) guarded (x => host.echo 7)";
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{prefix}({application}, 7, \"s\")"),
-            declarations.clone(),
+            &declarations,
         );
         if guarded_supported {
             let module = crate::parse::parse(crate::lex::lex(&alloc::format!(
@@ -16052,7 +16308,9 @@ mod tests {
                     }
                     crate::vm::Stop::Before(_)
                     | crate::vm::Stop::After(_, _) => {}
-                    _ => panic!("only original declared op is requested"),
+                    crate::vm::Stop::Request(_) => {
+                        panic!("only original declared op is requested")
+                    }
                 }
             }
             assert!(done&&before.is_some()&&transformed,"original selected receiver guard must move from private callee to argument before op");
@@ -16120,7 +16378,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let context = trace
@@ -16328,7 +16586,7 @@ mod tests {
         let source="use methods\nget = m => m.op\nf = get (methods.M 7)\ng = f 2\nh = g 3\napply = argument => { next = h argument\nTrue | next }\nwrapper = _ => apply 7\n";
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations.clone(),
+            &declarations,
         );
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!(
             "{source}wrapper ()"
@@ -16415,18 +16673,18 @@ mod tests {
                             let Value::Tuple(parts) = value else {
                                 continue;
                             };
-                            let [Value::Function(changed), Value::Int(7)] =
+                            let [Value::Function(changed_view), Value::Int(7)] =
                                 parts.as_slice()
                             else {
                                 continue;
                             };
-                            if changed.body != original.body
-                                || Rc::ptr_eq(changed, original)
+                            if changed_view.body != original.body
+                                || Rc::ptr_eq(changed_view, original)
                             {
                                 continue;
                             }
                             let old = path(joined, original);
-                            let new = path(joined, changed);
+                            let new = path(joined, changed_view);
                             if old.len() != new.len() {
                                 continue;
                             }
@@ -16449,7 +16707,7 @@ mod tests {
                                 }
                             }
                             let leaf = old.last().unwrap();
-                            let changed = new.last().unwrap();
+                            let changed_view = new.last().unwrap();
                             let selected = leaf
                                 .guards
                                 .iter()
@@ -16459,10 +16717,10 @@ mod tests {
                                 })
                                 .count();
                             assert_eq!(
-                                changed.guards.len() + selected,
+                                changed_view.guards.len() + selected,
                                 leaf.guards.len()
                             );
-                            assert!(changed
+                            assert!(changed_view
                                 .guards
                                 .iter()
                                 .all(|guard| guard.entry != *entry
@@ -16491,7 +16749,7 @@ mod tests {
                     break;
                 }
                 crate::vm::Stop::Before(_) | crate::vm::Stop::After(_, _) => {}
-                _ => panic!("original op only"),
+                crate::vm::Stop::Request(_) => panic!("original op only"),
             }
         }
         assert!(done && rebuilt && before.is_some());
@@ -16562,7 +16820,7 @@ mod tests {
         let fuel = machine.charged();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let charged = meter.charges();
         let context = trace
@@ -16643,22 +16901,22 @@ mod tests {
             .iter()
             .filter(|guard| guard.entry != entry || guard.spot != position)
             .collect::<Vec<_>>();
-        let changed = &trace.views[index];
-        assert_eq!(changed.guards.len(), remaining.len());
-        for (guard, original) in changed.guards.iter().zip(remaining) {
+        let changed_view = &trace.views[index];
+        assert_eq!(changed_view.guards.len(), remaining.len());
+        for (guard, original) in changed_view.guards.iter().zip(remaining) {
             assert!(
                 matches!(guard.root,GuardRoot::Retained(value) if core::ptr::eq(value,original))
             );
             assert!(guard.path.is_empty());
             assert_eq!(guard.spot, original.spot);
         }
-        assert_eq!(changed.supplied, leaf.filled.len());
+        assert_eq!(changed_view.supplied, leaf.filled.len());
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut overlay = trace
             .view_state(rebuilt, program, &shapes, &meter)
             .unwrap()
             .unwrap();
-        let slot = program.bodies[original[0].body]
+        let slot_index = program.bodies[original[0].body]
             .binding
             .as_ref()
             .unwrap()
@@ -16666,20 +16924,22 @@ mod tests {
         let child = overlay
             .captures
             .iter()
-            .find(|(index, _)| *index == slot)
+            .find(|(index, _)| *index == slot_index)
             .unwrap()
             .1;
         let other = (0..original[0].captures.len())
-            .find(|index| *index != slot)
+            .find(|index| *index != slot_index)
             .expect("actual unrelated stored binding argument");
         let alias = ValueSource::Value(&original[0].captures[other]);
         Trace::replace_capture(&mut overlay, other, alias, &meter).unwrap();
-        Trace::replace_capture(&mut overlay, slot, child, &meter).unwrap();
-        Trace::replace_capture(&mut overlay, slot, child, &meter).unwrap();
+        Trace::replace_capture(&mut overlay, slot_index, child, &meter)
+            .unwrap();
+        Trace::replace_capture(&mut overlay, slot_index, child, &meter)
+            .unwrap();
         assert_eq!(overlay.captures.len(), 2);
         assert!(overlay.captures[0].0 < overlay.captures[1].0);
         assert!(overlay.captures.contains(&(other, alias)));
-        assert!(overlay.captures.contains(&(slot, child)));
+        assert!(overlay.captures.contains(&(slot_index, child)));
         let overlay = trace.insert_view(overlay, &meter).unwrap();
         meter.nodes(1).unwrap();
         let mut pending = Vec::new();
@@ -16687,9 +16947,11 @@ mod tests {
             .read_capture(
                 &mut pending,
                 ValueSource::View(overlay),
-                slot,
-                &[],
-                0,
+                slot_index,
+                Demand {
+                    fields: &[],
+                    goal: 0
+                },
                 program,
                 &meter
             )
@@ -16774,7 +17036,7 @@ mod tests {
         ));
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}actual: Integer -> Integer = n => echo n\n(wrapper, actual, 7, \"s\")"),
-            declarations,
+            &declarations,
         );
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
@@ -16827,7 +17089,7 @@ mod tests {
         let fuel = machine.charged();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let context = trace
             .contexts
@@ -16926,7 +17188,7 @@ mod tests {
                     &shapes,
                     &missing_references,
                     &machine,
-                    Rc::new(RunMeter::new(RunLimits::default())),
+                    &Rc::new(RunMeter::new(RunLimits::default())),
                 )
                 .unwrap();
             let context = missing_trace
@@ -16971,7 +17233,7 @@ mod tests {
                 parameter,
                 &program.tables.borrow(),
                 &prelude,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
             admitted
@@ -17395,7 +17657,9 @@ mod tests {
                     break;
                 }
                 crate::vm::Stop::Before(_) | crate::vm::Stop::After(_, _) => (),
-                _ => panic!("original declared requests only"),
+                crate::vm::Stop::Request(_) => {
+                    panic!("original declared requests only")
+                }
             }
         }
         assert!(done && published.is_some() && captured.is_some() && rebuilt);
@@ -17437,7 +17701,7 @@ mod tests {
         roots.callables.truncate(1);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let (body, capture) = program.bodies[wrapper.body]
             .blocks
@@ -17503,7 +17767,7 @@ mod tests {
         );
         assert_eq!(guarded.guards.len(), 2);
         assert!(matches!(guarded.guards[0].root, GuardRoot::Retained(value)
-            if core::ptr::eq(value, &middle.guards[0])));
+            if core::ptr::eq(value, &raw const middle.guards[0])));
         assert!(guarded.guards[0].path.is_empty());
         assert_eq!(guarded.guards[0].spot, 0);
         assert!(matches!(guarded.guards[1].root, GuardRoot::Retained(value)
@@ -17577,7 +17841,7 @@ mod tests {
         assert_eq!(original_guards.len(), 1);
         assert_eq!(original_guards[0].spot, 1);
         assert!(matches!(original_guards[0].root, GuardRoot::Retained(value)
-            if core::ptr::eq(value, &second.guards[0])));
+            if core::ptr::eq(value, &raw const second.guards[0])));
         let (after, complete) = trace
             .sources(
                 program,
@@ -17672,6 +17936,7 @@ mod tests {
 
     fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
         extern crate std;
+        use core::fmt::Write as _;
         std::eprintln!("SOURCE_CHAIN setup depth={depth}");
         let mut declarations = crate::decl::Declarations::new();
         declarations
@@ -17682,17 +17947,17 @@ mod tests {
             "use methods\nget = receiver => receiver.op\nwrapper = _ => {\nm0 = methods.M (_ => 0)\n",
         );
         for index in 0..=depth {
-            source.push_str(&alloc::format!(
+            write!(
+                source,
                 "f{index} = get m{index}\ng{index} = f{index} (n => echo n)\n",
-            ));
+            )
+            .unwrap();
             if index < depth {
-                source.push_str(&alloc::format!(
-                    "m{} = methods.M g{index}\n",
-                    index + 1,
-                ));
+                writeln!(source, "m{} = methods.M g{index}", index + 1)
+                    .unwrap();
             }
         }
-        source.push_str(&alloc::format!("True | g{depth}\n}}\n"));
+        write!(source, "True | g{depth}\n}}\n").unwrap();
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!(
             "{source}wrapper ()"
         )))
@@ -17754,7 +18019,7 @@ mod tests {
         std::eprintln!("SOURCE_CHAIN original execution depth={depth}");
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations,
+            &declarations,
         );
         let program = machine.program().unwrap();
         let Value::Function(wrapper) = &values[0] else {
@@ -17851,7 +18116,7 @@ mod tests {
         );
         let meter = Rc::new(RunMeter::new(limits));
         let trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let context = trace
             .contexts
@@ -17949,7 +18214,7 @@ mod tests {
         };
         let globals = machine
             .globals()
-            .map(|(index, value)| (index, value as *const Value))
+            .map(|(index, value)| (index, core::ptr::from_ref::<Value>(value)))
             .collect::<Vec<_>>();
         let strong = Rc::strong_count(wrapper);
         let proof = Rc::new(RunMeter::new(limits));
@@ -18010,7 +18275,10 @@ mod tests {
             assert_eq!(
                 machine
                     .globals()
-                    .map(|(index, value)| (index, value as *const Value))
+                    .map(|(index, value)| (
+                        index,
+                        core::ptr::from_ref::<Value>(value)
+                    ))
                     .collect::<Vec<_>>(),
                 globals
             );
@@ -18084,7 +18352,7 @@ mod tests {
         }
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations,
+            &declarations,
         );
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
@@ -18130,9 +18398,9 @@ mod tests {
         let fuel = machine.charged();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
-        let full = trace
+        let full_call = trace
             .calls
             .iter()
             .find(|call| {
@@ -18147,16 +18415,16 @@ mod tests {
                     )
             })
             .unwrap();
-        assert!(full.complete);
-        assert_eq!(full.targets.len(), 2);
-        assert_eq!(full.results.len(), 2);
-        assert!(full
+        assert!(full_call.complete);
+        assert_eq!(full_call.targets.len(), 2);
+        assert_eq!(full_call.results.len(), 2);
+        assert!(full_call
             .results
             .iter()
             .all(|result| matches!(result, CallResult::Body(_))));
         let tables = program.tables.borrow();
         let mut rows = Vec::new();
-        for target in &full.targets {
+        for target in &full_call.targets {
             let context = &trace.contexts[*target];
             let adapter = program
                 .receiver_adapters
@@ -18268,7 +18536,7 @@ mod tests {
         ));
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations,
+            &declarations,
         );
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
@@ -18377,7 +18645,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let producer = trace
@@ -18450,7 +18718,7 @@ mod tests {
         };
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations.clone(),
+            &declarations,
         );
         let Value::Function(wrapper) = &values[0] else {
             unreachable!()
@@ -18507,7 +18775,9 @@ mod tests {
                     break;
                 }
                 crate::vm::Stop::Before(_) | crate::vm::Stop::After(_, _) => {}
-                _ => panic!("only op replies without invoking callback"),
+                crate::vm::Stop::Request(_) => {
+                    panic!("only op replies without invoking callback")
+                }
             }
         }
         assert!(done&&guarded!=known_receiver&&!tested&&requests==1,"original unused callback: done={done} guarded={guarded} tested={tested} requests={requests}");
@@ -18563,7 +18833,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         if known_receiver {
@@ -18608,12 +18878,12 @@ mod tests {
                 .unwrap();
             assert!(!returned.is_empty());
             assert_eq!(complete,ready,"known get result must preserve unresolved receiver-source readiness");
-            let full=trace.calls.iter().find(|call|call.site.0==wrapper.body&&call.targets.iter().any(|target|program.receiver_contexts.get(trace.contexts[*target].body).and_then(Option::as_ref).is_some_and(|context|context.input_contract.is_some()))).expect("known emitted callback is preflighted before full receiver entry");
-            assert!(full
+            let full_call=trace.calls.iter().find(|call|call.site.0==wrapper.body&&call.targets.iter().any(|target|program.receiver_contexts.get(trace.contexts[*target].body).and_then(Option::as_ref).is_some_and(|context|context.input_contract.is_some()))).expect("known emitted callback is preflighted before full receiver entry");
+            assert!(full_call
                 .results
                 .iter()
                 .any(|result| matches!(result, CallResult::Body(_))));
-            assert!(full.targets.iter().any(|target|trace.contexts[*target].arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::View(index) if !trace.views[*index].guards.is_empty()))))),"entered receiver retains the actual transformed callback source");
+            assert!(full_call.targets.iter().any(|target|trace.contexts[*target].arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::View(index) if !trace.views[*index].guards.is_empty()))))),"entered receiver retains the actual transformed callback source");
         }
         let tables = program.tables.borrow();
         let mut selected = None;
@@ -18624,14 +18894,13 @@ mod tests {
             ) {
                 continue;
             }
-            let predicate = trace
-                .guard_predicate(
-                    guard.root,
-                    &guard.path,
-                    &tables,
-                    &Rc::new(RunMeter::new(RunLimits::default())),
-                )
-                .unwrap();
+            let predicate = Trace::guard_predicate(
+                guard.root,
+                &guard.path,
+                &tables,
+                &Rc::new(RunMeter::new(RunLimits::default())),
+            )
+            .unwrap();
             let witnesses = trace
                 .guard_witnesses(
                     guard.root,
@@ -18684,7 +18953,7 @@ mod tests {
             &shapes,
             &references,
             &machine,
-            Rc::new(RunMeter::new(RunLimits::default())),
+            &Rc::new(RunMeter::new(RunLimits::default())),
         );
         let outcome = result.as_ref().map(|trace| {
             (trace.contexts.len(), trace.calls.len(), trace.views.len())
@@ -18705,7 +18974,7 @@ mod tests {
         let source="initial: Integer -> Integer = n => echo n\nprovide_other = _ => { callback: Integer -> Integer = n => other n\ncallback }\nchoose = flag => if flag { initial } else { provide_other () }\nrelay = callback => callback\ninvoke = callback => callback 7\nwrapper = flag => invoke (relay (flag | choose))\n";
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations.clone(),
+            &declarations,
         );
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!(
             "{source}wrapper"
@@ -18805,7 +19074,7 @@ mod tests {
         roots.callables.truncate(1);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let charged = meter.charges();
         let early=trace.calls.iter().position(|call|call.site.0==wrapper.body&&matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(body),..} if body==invoke)).unwrap();
@@ -18846,7 +19115,7 @@ mod tests {
     #[test]
     fn projected_primitive_parameters_do_not_certify_missing_opaque_or_callable_sources(
     ) {
-        let (machine,values,shapes)=stored_callback_fixture("probe: Integer -> a -> Vec<a> -> (Integer -> Integer) -> Integer = scalar opaque container callback => scalar\n(probe, 7, \"s\")",crate::decl::Declarations::new());
+        let (machine,values,shapes)=stored_callback_fixture("probe: Integer -> a -> Vec<a> -> (Integer -> Integer) -> Integer = scalar opaque container callback => scalar\n(probe, 7, \"s\")",&crate::decl::Declarations::new());
         let Value::Function(probe) = &values[0] else {
             unreachable!()
         };
@@ -18955,7 +19224,7 @@ mod tests {
                 "pub echo: Integer -> Integer\npub other: Integer -> Integer",
             )
             .unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("forward = callback n => if n == 0 { callback n } else { forward callback (n - 1) }\na: Integer -> Integer = x => echo x\nb: Integer -> Integer = x => other x\n(forward a, forward b, 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("forward = callback n => if n == 0 { callback n } else { forward callback (n - 1) }\na: Integer -> Integer = x => echo x\nb: Integer -> Integer = x => other x\n(forward a, forward b, 7, \"s\")",&declarations);
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
@@ -19022,7 +19291,7 @@ mod tests {
             work: 200_000,
         }));
         let trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         assert_eq!(
             trace
@@ -19070,7 +19339,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(exact)),
+                &Rc::new(RunMeter::new(exact)),
             )
             .unwrap();
         for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
@@ -19079,10 +19348,10 @@ mod tests {
                 RunBound::Nodes => limits.nodes -= 1,
                 RunBound::Edges => limits.edges -= 1,
                 RunBound::Work => limits.work -= 1,
-                _ => unreachable!(),
+                RunBound::Members => unreachable!(),
             }
             assert!(
-                matches!(roots.calls(program,&shapes,&references,&machine,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                matches!(roots.calls(program,&shapes,&references,&machine,&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
             );
         }
         assert_eq!(machine.charged(), fuel);
@@ -19096,7 +19365,7 @@ mod tests {
                 "pub echo: Integer -> Integer\npub other: Integer -> Integer",
             )
             .unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("forward = container flag => { value = if flag { container } else { Just (x => other x) }\napply_value = v => v | { Just f => f 7, Nothing => 0 }\napply_value value }\n(forward (Just (x => echo x)), 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("forward = container flag => { value = if flag { container } else { Just (x => other x) }\napply_value = v => v | { Just f => f 7, Nothing => 0 }\napply_value value }\n(forward (Just (x => echo x)), 7, \"s\")",&declarations);
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
@@ -19149,7 +19418,7 @@ mod tests {
         let fuel = machine.charged();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         assert!(trace.contexts.iter().any(|context|context.arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Aggregate { kind: AggregateKind::Record,..}))&&sources.iter().any(|source|matches!(source,ValueSource::Value(Value::Record(_))))))),"canonical container sources retain both the original borrowed value and created branch");
         let labels = trace
@@ -19194,7 +19463,7 @@ mod tests {
         declarations
             .commands("pub echo: Integer -> Integer")
             .unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("choose = left right argument flag => { selected = if flag { left } else { right }\nselected argument }\n(choose (f => f 7) (f => f 8) (x => echo x), 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("choose = left right argument flag => { selected = if flag { left } else { right }\nselected argument }\n(choose (f => f 7) (f => f 8) (x => echo x), 7, \"s\")",&declarations);
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
@@ -19257,7 +19526,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let context = trace
@@ -19346,7 +19615,7 @@ mod tests {
                 RunBound::Nodes => limits.nodes -= 1,
                 RunBound::Edges => limits.edges -= 1,
                 RunBound::Work => limits.work -= 1,
-                _ => unreachable!(),
+                RunBound::Members => unreachable!(),
             }
             assert!(
                 matches!(trace.sources(program,&references,query(),&Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
@@ -19359,7 +19628,7 @@ mod tests {
     fn retained_guard_predicates_reach_their_original_test_body() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host","pub type Positive: Integer where self > 0\npub type M { pub n: Integer }\nimpl M { op: ((Positive -> Integer) -> Integer) -> (self: Self) -> Integer }").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("use host\nget_op = m => m.op\nguarded = get_op (host.M 7)\n(guarded, 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("use host\nget_op = m => m.op\nguarded = get_op (host.M 7)\n(guarded, 7, \"s\")",&declarations);
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
@@ -19470,7 +19739,7 @@ mod tests {
                     RunBound::Nodes => limits.nodes -= 1,
                     RunBound::Edges => limits.edges -= 1,
                     RunBound::Work => limits.work -= 1,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
                     matches!(crate::vm::admission::guard_test_contexts(program,&shapes,guard,crate::vm::admission::TestReach::References,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
@@ -19478,13 +19747,13 @@ mod tests {
             }
         }
         let fuel = machine.charged();
-        let mut trace = roots
+        let trace = roots
             .calls(
                 program,
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let predicate=trace.calls.iter().find(|call|program.tests.iter().flatten().any(|body|*body==call.site.0)&&matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Native(index),..} if program.tables.borrow().declarations[index].label=="cmp")).expect("retained actual guard reaches its original pure Test body and native comparison");
@@ -19523,7 +19792,7 @@ mod tests {
         };
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations.clone(),
+            &declarations,
         );
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!(
             "{source}wrapper ()"
@@ -19581,7 +19850,9 @@ mod tests {
                     break;
                 }
                 crate::vm::Stop::Before(_) | crate::vm::Stop::After(_, _) => {}
-                _ => panic!("only original positive requests are allowed"),
+                crate::vm::Stop::Request(_) => {
+                    panic!("only original positive requests are allowed")
+                }
             }
         }
         assert!(done, "finite original stepped qualifier");
@@ -19650,7 +19921,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let test = trace.contexts.iter().position(|context|
@@ -19756,11 +20027,10 @@ mod tests {
                         if job.root != guard.root {
                             continue;
                         }
-                        let predicate = trace
-                            .guard_predicate(
-                                job.root, &job.path, &tables, &proof,
-                            )
-                            .unwrap();
+                        let predicate = Trace::guard_predicate(
+                            job.root, &job.path, &tables, &proof,
+                        )
+                        .unwrap();
                         crate::vm::admission::test_contexts(
                             program,
                             &shapes,
@@ -19828,7 +20098,7 @@ mod tests {
         let source = "hold: a -> (() -> Integer) -> Integer = value callback => { _ = host.kind value\ncallback () }\napply_one: (a -> (() -> Integer) -> Integer) -> a -> (() -> Integer) -> Integer = fn value => fn value\nwrapper = _ => { left = apply_one hold 7\nright = apply_one hold \"s\"\n(left (_ => 7)) + (right (_ => 7)) }\n";
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations.clone(),
+            &declarations,
         );
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!(
             "{source}wrapper ()"
@@ -19904,7 +20174,9 @@ mod tests {
                     break;
                 }
                 crate::vm::Stop::Before(_) | crate::vm::Stop::After(_, _) => (),
-                _ => panic!("original consumed witness execution"),
+                crate::vm::Stop::Request(_) => {
+                    panic!("original consumed witness execution")
+                }
             }
         }
         assert!(done && partials == [true, true]);
@@ -19957,7 +20229,7 @@ mod tests {
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let fuel = machine.charged();
         let trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let mut projected = [false; 2];
         for call in &trace.calls {
@@ -20034,13 +20306,13 @@ mod tests {
                         if arguments.is_empty()
                             && *index == prelude.integer.unwrap() =>
                     {
-                        projected[0] = true
+                        projected[0] = true;
                     }
                     ir::Type::Meaning { index, arguments }
                         if arguments.is_empty()
                             && *index == prelude.string.unwrap() =>
                     {
-                        projected[1] = true
+                        projected[1] = true;
                     }
                     other => panic!("lost consumed witness: {other:?}"),
                 }
@@ -20097,7 +20369,7 @@ mod tests {
         } else {
             source.into()
         };
-        let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}wrapper: Vec<Integer> -> Integer = xs => go xs\n(wrapper, 7, \"s\")"),declarations.clone());
+        let (machine,values,shapes)=stored_callback_fixture(&alloc::format!("{source}wrapper: Vec<Integer> -> Integer = xs => go xs\n(wrapper, 7, \"s\")"),&declarations);
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!(
             "{source}go (host.items ())"
         )))
@@ -20156,11 +20428,9 @@ mod tests {
                                     [Value::Int(7)]
                                 ));
                             }
-                            assert!(partial
-                                .guards
-                                .iter()
-                                .any(|guard| guard.spot
-                                    == if beyond { 0 } else { 1 }));
+                            assert!(partial.guards.iter().any(|guard| guard
+                                .spot
+                                == usize::from(!beyond)));
                             arguments[0].clone()
                         }
                         "after" => {
@@ -20181,7 +20451,7 @@ mod tests {
                     assert!(matches!(result, Ok(Value::Int(7))));
                     break;
                 }
-                _ => panic!("only declared source requests"),
+                Outcome::Request(_) => panic!("only declared source requests"),
             }
         }
         assert_eq!(order, ["items", "relay", "after"]);
@@ -20295,7 +20565,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let call = trace
@@ -20324,19 +20594,16 @@ mod tests {
             "retained code reach must not manufacture an entered body's return"
         );
         let context = call.context;
-        assert_eq!(
-            trace.views[partial_view].supplied,
-            if beyond { 0 } else { 1 }
-        );
+        assert_eq!(trace.views[partial_view].supplied, usize::from(!beyond));
         assert_eq!(
             trace.views[partial_view].arguments.len(),
-            if beyond { 0 } else { 1 }
+            usize::from(!beyond)
         );
         assert!(
             trace.views[partial_view]
                 .guards
                 .iter()
-                .any(|guard| guard.spot == if beyond { 0 } else { 1 }),
+                .any(|guard| guard.spot == usize::from(!beyond)),
             "returned or partial callable retains its deferred argument guard"
         );
         let crate::mir::Terminator::Call {
@@ -20444,7 +20711,7 @@ mod tests {
         let declarations = crate::decl::Declarations::new();
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
-            declarations.clone(),
+            &declarations,
         );
         let module = crate::parse::parse(crate::lex::lex(&alloc::format!(
             "{source}wrapper 7"
@@ -20578,7 +20845,9 @@ mod tests {
                     }
                     crate::vm::Stop::Before(_)
                     | crate::vm::Stop::After(_, _) => {}
-                    _ => panic!("original pure offset source"),
+                    crate::vm::Stop::Request(_) => {
+                        panic!("original pure offset source")
+                    }
                 }
             }
             assert!(done&&outer&&returned,"original runtime independently filled layout: done={done} outer={outer} returned={returned} observed(body,arity,filled,guards)={observed:?}");
@@ -20766,7 +21035,7 @@ mod tests {
         let fuel = machine.charged();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let charged = meter.charges();
         let candidates = trace
@@ -20864,12 +21133,11 @@ mod tests {
                 .iter()
                 .find_map(|target| {
                     let context = &trace.contexts[*target];
-                    if context.body != first {
-                        if let Some(ValueSource::View(view)) = context.origin {
-                            Some(&trace.views[view])
-                        } else {
-                            None
-                        }
+                    if context.body == first {
+                        None
+                    } else if let Some(ValueSource::View(view)) = context.origin
+                    {
+                        Some(&trace.views[view])
                     } else {
                         None
                     }
@@ -20904,7 +21172,7 @@ mod tests {
         declarations
             .commands("pub positive: Integer -> Bool")
             .unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nkeep: CheckedBox -> Integer -> Integer = box n => n\napply = consumer argument => consumer argument\ngo = argument => apply keep argument\n(go (Box (x => positive x)), 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("type Box { callback: Integer -> Bool }\ntype CheckedBox: Box where self.callback 7\nkeep: CheckedBox -> Integer -> Integer = box n => n\napply = consumer argument => consumer argument\ngo = argument => apply keep argument\n(go (Box (x => positive x)), 7, \"s\")",&declarations);
         let Value::Function(guarded) = &values[0] else {
             panic!("ordinary retained partial")
         };
@@ -20920,7 +21188,7 @@ mod tests {
                 match predicate {
                     ir::Predicate::Test { .. } => direct = true,
                     ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
-                        pending.extend(parts)
+                        pending.extend(parts);
                     }
                     ir::Predicate::Not(inner) => pending.push(inner),
                     _ => (),
@@ -20978,13 +21246,13 @@ mod tests {
         .unwrap();
         roots.callables.truncate(1);
         let fuel = machine.charged();
-        let mut trace = roots
+        let trace = roots
             .calls(
                 program,
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let called=trace.calls.iter().find(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")).expect("original pure Test reaches the callback in its actual filled carrier");
@@ -21001,7 +21269,7 @@ mod tests {
     fn borrowed_full_calls_keep_filled_and_new_callback_sources_distinct() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub left_host: Integer -> Integer\npub right_host: Integer -> Integer").unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("make = _ => { combine = left right n => { value = left n\nright value }\npartial = combine (x => left_host x)\nn => partial (x => right_host x) n }\n(make (), 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("make = _ => { combine = left right n => { value = left n\nright value }\npartial = combine (x => left_host x)\nn => partial (x => right_host x) n }\n(make (), 7, \"s\")",&declarations);
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
@@ -21076,7 +21344,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
         let Value::Function(outer) = &values[0] else {
@@ -21150,7 +21418,7 @@ mod tests {
             };
             let (machine, values, shapes) = stored_callback_fixture(
                 &source,
-                crate::decl::Declarations::new(),
+                &crate::decl::Declarations::new(),
             );
             let (Value::Function(parent), Value::Function(_)) =
                 (&values[0], &values[1])
@@ -21200,7 +21468,7 @@ mod tests {
 
     #[test]
     fn opaque_callback_parts_share_the_original_parent_binder() {
-        let (machine,values,shapes)=stored_callback_fixture("integer_id: Integer -> Integer = x => x\nstring_id: String -> String = x => x\nmake: (a -> a) -> (a -> a) -> a -> (a * a) = left right => { first_callback = left\nsecond_callback = right\nn => (first_callback n, second_callback n) }\n(make integer_id integer_id, string_id, 7, \"s\")",crate::decl::Declarations::new());
+        let (machine,values,shapes)=stored_callback_fixture("integer_id: Integer -> Integer = x => x\nstring_id: String -> String = x => x\nmake: (a -> a) -> (a -> a) -> a -> (a * a) = left right => { first_callback = left\nsecond_callback = right\nn => (first_callback n, second_callback n) }\n(make integer_id integer_id, string_id, 7, \"s\")",&crate::decl::Declarations::new());
         let Value::Function(parent) = &values[0] else {
             panic!("original two-callback capture")
         };
@@ -21277,7 +21545,7 @@ mod tests {
     #[test]
     fn opaque_polymorphic_children_keep_fixed_results_and_valid_use_specialization(
     ) {
-        let (machine,values,shapes)=stored_callback_fixture("generic = x => x\nwrong = x => 7\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make generic, wrong, 7, \"s\")",crate::decl::Declarations::new());
+        let (machine,values,shapes)=stored_callback_fixture("generic = x => x\nwrong = x => 7\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make generic, wrong, 7, \"s\")",&crate::decl::Declarations::new());
         let Value::Function(parent) = &values[0] else {
             panic!("original captured polymorphic identity")
         };
@@ -21376,7 +21644,7 @@ mod tests {
         declarations
             .commands("pub wrap: a -> Vec<a>\npub unwrap: Vec<a> -> a")
             .unwrap();
-        let (machine,values,shapes)=stored_callback_fixture("make: (a -> Vec<a>) -> a -> Vec<a> = callback => { saved = callback\nn => saved n }\n(make (x => wrap x), (xs => unwrap xs), 7, \"s\")",declarations);
+        let (machine,values,shapes)=stored_callback_fixture("make: (a -> Vec<a>) -> a -> Vec<a> = callback => { saved = callback\nn => saved n }\n(make (x => wrap x), (xs => unwrap xs), 7, \"s\")",&declarations);
         let Value::Function(parent) = &values[0] else {
             panic!("original generic carrier")
         };
@@ -21449,7 +21717,7 @@ mod tests {
 
     #[test]
     fn retained_numeric_callback_preserves_original_sum_specialization() {
-        let (machine,values,shapes)=stored_callback_fixture("fixed: () -> [Integer; 2] = _ => [1, 2]\nmake: (() -> [Integer; n + 1]) -> () -> [Integer; n + 1] = callback => { saved = callback\n_ => saved () }\ncallback = make fixed\nchecked = callback ()\n(callback, checked, 7, \"s\")",crate::decl::Declarations::new());
+        let (machine,values,shapes)=stored_callback_fixture("fixed: () -> [Integer; 2] = _ => [1, 2]\nmake: (() -> [Integer; n + 1]) -> () -> [Integer; n + 1] = callback => { saved = callback\n_ => saved () }\ncallback = make fixed\nchecked = callback ()\n(callback, checked, 7, \"s\")",&crate::decl::Declarations::new());
         assert!(
             matches!(&values[1],Value::Seq(values) if matches!(values.as_slice(),[Value::Int(1),Value::Int(2)])),
             "original VM executes the genuine numeric specialization"
@@ -21502,7 +21770,7 @@ mod tests {
 
     #[test]
     fn retained_partial_callback_keeps_its_actual_filled_result_constraint() {
-        let (machine,values,shapes)=stored_callback_fixture("positive = left right => right > left\nhold_value = left right => left\npartial_of = callback => callback 7\nwrong = partial_of hold_value\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make (partial_of positive), wrong, 7, \"s\")",crate::decl::Declarations::new());
+        let (machine,values,shapes)=stored_callback_fixture("positive = left right => right > left\nhold_value = left right => left\npartial_of = callback => callback 7\nwrong = partial_of hold_value\nmake: (a -> Bool) -> a -> Bool = callback => { saved = callback\nn => saved n }\n(make (partial_of positive), wrong, 7, \"s\")",&crate::decl::Declarations::new());
         let (Value::Function(parent), Value::Function(child)) =
             (&values[0], &values[1])
         else {
@@ -21593,7 +21861,7 @@ mod tests {
         let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub echo: a -> a").unwrap();
         let (machine, values, shapes) =
-            stored_callback_fixture(ALIAS_SCOPE_SOURCE, declarations);
+            stored_callback_fixture(ALIAS_SCOPE_SOURCE, &declarations);
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
@@ -21699,7 +21967,7 @@ mod tests {
             let source=alloc::format!("positive: Integer -> Bool = x => x > 0\nwrong: Integer -> Integer = x => x + 1\nhold_value = left right => left\npartial_of = callback => callback {wrong}\nbad = partial_of hold_value\nmake: (a -> {result}) -> a -> {result} = callback => {{ saved = callback\nx => saved x }}\n(make (x => {good}), bad, 7, \"s\")");
             let (machine, values, shapes) = stored_callback_fixture(
                 &source,
-                crate::decl::Declarations::new(),
+                &crate::decl::Declarations::new(),
             );
             let (Value::Function(parent), Value::Function(child)) =
                 (&values[0], &values[1])
@@ -21754,7 +22022,7 @@ mod tests {
     fn original_generalized_returned_value_records_actual_use_and_identity() {
         let source="origin = x => x\nalias = origin\nmake = x => { alias_value = alias\ny => (x, alias_value y) }\nshared = make 7\none = shared 8\ntwo = shared \"s\"\n(shared, shared, one, two, 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         assert!(
             matches!(&values[2],Value::Tuple(parts) if matches!(parts.as_slice(),[Value::Int(7),Value::Int(8)]))
         );
@@ -21883,7 +22151,7 @@ mod tests {
         let result = "((() -> [Integer; n + m]) * (() -> [Integer; n]))";
         let source=alloc::format!("five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\ntwo: () -> [Integer; 2] = _ => [1, 2]\nhold_value = left right => left\npartial_of = callback => callback (five, two)\nheld = partial_of hold_value\nmake: (a -> {result}) -> a -> {result} = callback => {{ saved = callback\nx => saved x }}\nretained = make held\n(retained, five (), two (), 7, \"s\")");
         let (machine, values, shapes) =
-            stored_callback_fixture(&source, crate::decl::Declarations::new());
+            stored_callback_fixture(&source, &crate::decl::Declarations::new());
         assert!(
             matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)]))
         );
@@ -22027,7 +22295,7 @@ mod tests {
         declarations.commands("pub echo: a -> a").unwrap();
         let source="pair = left right => (echo left, echo right)\nsame: a -> a -> (a * a) = pair\nvector_same: Vec<a> -> Vec<a> -> (Vec<a> * Vec<a>) = pair\n(same, vector_same, 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, declarations);
+            stored_callback_fixture(source, &declarations);
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
@@ -22096,28 +22364,24 @@ mod tests {
         let ambiguous =
             "same: [a; n + m] -> [a; n + m] = xs => xs\nsame [1, 2, 3, 4, 5]";
         let module = crate::parse::parse(crate::lex::lex(ambiguous)).unwrap();
-        let errors = match crate::check::check(
+        let Err(errors) = crate::check::check(
             &module,
             &crate::decl::Declarations::new(),
             &[],
             crate::check::Options::default(),
-        ) {
-            Err(errors) => errors,
-            Ok(_) => panic!(
-                "the original checker accepted an unresolved numeric use"
-            ),
+        ) else {
+            panic!("the original checker accepted an unresolved numeric use")
         };
         assert!(errors.iter().any(|error|matches!(error,crate::check::Error::Type(crate::infer::Error {reason:crate::infer::Reason::Ambiguous {class},..}) if class=="length")),"{errors:?}");
         let impossible = "need: [Integer; n + 1] -> () = _ => ()\nneed []";
         let module = crate::parse::parse(crate::lex::lex(impossible)).unwrap();
-        let errors = match crate::check::check(
+        let Err(errors) = crate::check::check(
             &module,
             &crate::decl::Declarations::new(),
             &[],
             crate::check::Options::default(),
-        ) {
-            Err(errors) => errors,
-            Ok(_) => panic!("a nonnegative length plus1 cannot be0"),
+        ) else {
+            panic!("a nonnegative length plus1 cannot be0")
         };
         assert!(errors
             .iter()
@@ -22132,7 +22396,7 @@ mod tests {
             )),
             "inconsistent is not unresolved"
         );
-        let (_,values,_)=stored_callback_fixture("same: [a; n + m] -> [a; n] -> [a; n + m] = xs _ => xs\n(same [1, 2, 3, 4, 5] [1, 2], 7, \"s\")",crate::decl::Declarations::new());
+        let (_,values,_)=stored_callback_fixture("same: [a; n + m] -> [a; n] -> [a; n + m] = xs _ => xs\n(same [1, 2, 3, 4, 5] [1, 2], 7, \"s\")",&crate::decl::Declarations::new());
         assert!(
             matches!(&values[0],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])),
             "later sibling n=2 discharges the valid n+m=5 use"
@@ -22144,7 +22408,7 @@ mod tests {
         extern crate std;
         let source = CREATOR_NUMERIC_SOURCE;
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         assert!(
             matches!(&values[1],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)])),
             "original creator use resolves n=2,m=3 and executes"
@@ -22412,7 +22676,7 @@ mod tests {
     fn original_parent_array_lengths_share_one_numeric_constraint() {
         let source="make: [Integer; n] -> [Integer; n] -> () -> ([Integer; n] * [Integer; n]) = left right => { saved_left = left\nsaved_right = right\n_ => (saved_left, saved_right) }\nretained = make [1, 2] [3, 4]\nactual = retained ()\n(retained, actual, [5, 6, 7], 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         let Value::Function(parent) = &values[0] else {
             panic!("original shared-length parent")
         };
@@ -22474,7 +22738,7 @@ mod tests {
     fn original_parent_arrays_and_callback_join_one_retained_sum_proof() {
         let source="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nfour: () -> [Integer; 4] = _ => [1, 2, 3, 4]\nmake: [Integer; n] -> [Integer; m] -> (() -> [Integer; n + m]) -> () -> ([Integer; n] * [Integer; m] * [Integer; n + m]) = left right callback => { saved_left = left\nsaved_right = right\nsaved_callback = callback\n_ => (saved_left, saved_right, saved_callback ()) }\nretained = make [1, 2] [3, 4, 5] five\nactual = retained ()\n(retained, actual, four, 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         let Value::Function(parent) = &values[0] else {
             panic!("original retained parent")
         };
@@ -22548,7 +22812,7 @@ mod tests {
         let choice = alloc::format!("((() -> [{element}; n + m]) | ())");
         let source=alloc::format!("five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [{element}; n] -> [{element}; m] -> {choice} -> () -> {choice} = left right callback => {{ saved = callback\n_ => saved }}\nleft_values: [Integer; 2] = [1, 2]\nright_values: [Integer; 3] = [3, 4, 5]\nretained = make left_values right_values five\nactual = retained ()\nknown = five ()\n(retained, actual, known, 7, \"s\")");
         let (machine, values, shapes) =
-            stored_callback_fixture(&source, crate::decl::Declarations::new());
+            stored_callback_fixture(&source, &crate::decl::Declarations::new());
         assert!(
             matches!(&values[2],Value::Seq(parts) if matches!(parts.as_slice(),[Value::Int(1),Value::Int(2),Value::Int(3),Value::Int(4),Value::Int(5)]))
         );
@@ -22615,15 +22879,19 @@ mod tests {
                 RunBound::Nodes => used.nodes as u64,
                 RunBound::Edges => used.edges as u64,
                 RunBound::Work => used.work,
-                _ => unreachable!(),
+                RunBound::Members => unreachable!(),
             };
             for quota in [0, amount - 1, amount] {
                 let mut limits = RunLimits::default();
                 match bound {
-                    RunBound::Nodes => limits.nodes = quota as usize,
-                    RunBound::Edges => limits.edges = quota as usize,
+                    RunBound::Nodes => {
+                        limits.nodes = usize::try_from(quota).unwrap();
+                    }
+                    RunBound::Edges => {
+                        limits.edges = usize::try_from(quota).unwrap();
+                    }
                     RunBound::Work => limits.work = quota,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 let meter = Rc::new(RunMeter::new(limits));
                 let result = collect().closure_parts(
@@ -22685,7 +22953,7 @@ mod tests {
     fn original_packed_alternative_respects_its_retained_sibling_values() {
         let source="flip: Integer -> Bool = value => value > 0\nmake: a -> b -> ((a -> b) | (b -> a)) -> () -> (a * b * ((a -> b) | (b -> a))) = left right callback => { saved_left = left\nsaved_right = right\nsaved_callback = callback\n_ => (saved_left, saved_right, saved_callback) }\nleft_value: Bool = True\nright_value: Integer = 7\nretained = make left_value right_value flip\nactual = retained ()\n(retained, actual, 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         let Value::Function(parent) = &values[0] else {
             panic!("original two-choice creator")
         };
@@ -22769,7 +23037,7 @@ mod tests {
     fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         let source="five: () -> [Integer; 5] = _ => [1, 2, 3, 4, 5]\nmake: [Integer; n] -> [Integer; m] -> ((() -> [Integer; n + m]) | ()) -> () -> ((() -> [Integer; n + m]) | ()) = left right callback => { saved = callback\n_ => saved }\nleft: [Integer; 2] = [1, 2]\nright: [Integer; 3] = [3, 4, 5]\nretained = make left right five\n(retained, five, [1, 2], [3, 4, 5], 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         let Value::Function(parent) = &values[0] else {
             panic!("original numeric packed creator")
         };
@@ -22916,7 +23184,7 @@ mod tests {
         let outer = Value::Packed(Rc::new(
             crate::value::Packed::from_data(
                 inner_type.clone(),
-                ir::Type::Packed(vec![inner_type.clone(), ir::Type::Unit]),
+                ir::Type::Packed(vec![inner_type, ir::Type::Unit]),
                 packed,
             )
             .unwrap(),
@@ -22963,7 +23231,7 @@ mod tests {
             let source=alloc::format!("first_identity = value => value\nsecond_identity = value => value\nmake: a -> () -> (a | ()) = value => {{ saved: (a | ()) = value\n_ => saved }}\nretain: (() -> (a | ())) -> (() -> (a | ())) -> () -> ((a | ()) * (a | ())) = first second => {{ saved_first = first\nsaved_second = second\n_ => (saved_first (), saved_second ()) }}\nretained = retain (make {first}) (make {second})\nactual = retained ()\n(retained, actual, 7, \"s\")");
             let (machine, values, shapes) = stored_callback_fixture(
                 &source,
-                crate::decl::Declarations::new(),
+                &crate::decl::Declarations::new(),
             );
             let Value::Function(parent) = &values[0] else {
                 panic!("original independent creator parent")
@@ -23059,7 +23327,7 @@ mod tests {
     fn original_distinct_packed_creators_preserve_their_shared_caller_image() {
         let source="identity = value => value\nmake: a -> () -> (a | ()) = value => { saved: (a | ()) = value\n_ => saved }\nretain: (() -> (a | ())) -> (() -> (a | ())) -> () -> ((a | ()) * (a | ())) = first second => { saved_first = first\nsaved_second = second\n_ => (saved_first (), saved_second ()) }\ntogether = value => retain (make value) (make value)\nretained = together identity\nactual = retained ()\n(retained, actual, 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         let Value::Function(parent) = &values[0] else {
             panic!("original shared caller parent")
         };
@@ -23125,7 +23393,7 @@ mod tests {
     fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
         let source="twice: [(); n + n] -> [(); n + n] = value => value\nmake: a -> () -> (a | ()) = value => { saved: (a | ()) = value\n_ => saved }\nretain: (() -> (a | ())) -> (() -> (a | ())) -> () -> ((a | ()) * (a | ())) = first second => { saved_first = first\nsaved_second = second\n_ => (saved_first (), saved_second ()) }\ntogether = value => retain (make value) (make value)\nretained = together twice\nactual = retained ()\n(retained, actual, 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         let Value::Function(parent) = &values[0] else {
             panic!("original shared caller parent")
         };
@@ -23242,7 +23510,7 @@ mod tests {
     fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
         let source="identity = x => x\nmake: a -> () -> ((a | ()) * (a | ())) = value => { first: (a | ()) = value\nsecond: (a | ()) = value\n_ => (first, second) }\nobserve = retained => (retained, retained ())\nobserved = observe (make identity)\nother = make identity\n(observed, other, 7, \"s\")";
         let (machine, values, shapes) =
-            stored_callback_fixture(source, crate::decl::Declarations::new());
+            stored_callback_fixture(source, &crate::decl::Declarations::new());
         let Value::Tuple(observed) = &values[0] else {
             panic!("one original observed instance")
         };
@@ -23422,15 +23690,19 @@ mod tests {
                     RunBound::Nodes => used.nodes as u64,
                     RunBound::Edges => used.edges as u64,
                     RunBound::Work => used.work,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 };
                 for quota in [0, amount - 1, amount] {
                     let mut limits = RunLimits::default();
                     match bound {
-                        RunBound::Nodes => limits.nodes = quota as usize,
-                        RunBound::Edges => limits.edges = quota as usize,
+                        RunBound::Nodes => {
+                            limits.nodes = usize::try_from(quota).unwrap();
+                        }
+                        RunBound::Edges => {
+                            limits.edges = usize::try_from(quota).unwrap();
+                        }
                         RunBound::Work => limits.work = quota,
-                        _ => unreachable!(),
+                        RunBound::Members => unreachable!(),
                     }
                     let (result, _, exhausted) = run(limits);
                     if quota == amount {
@@ -23457,8 +23729,8 @@ mod tests {
     ) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub echo: a -> a").unwrap();
-        let (machine, values, shapes) =
-            stored_callback_fixture(ALIAS_SCOPE_SOURCE, declarations);
+        let (machine, values, _) =
+            stored_callback_fixture(ALIAS_SCOPE_SOURCE, &declarations);
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let definition = tables
@@ -23735,7 +24007,7 @@ mod tests {
 
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{defs}(wrapper, 7, \"s\")"),
-            declarations(),
+            &declarations(),
         );
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
@@ -23783,7 +24055,7 @@ mod tests {
         let fuel = machine.charged();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut trace = roots
-            .calls(program, &shapes, &references, &machine, Rc::clone(&meter))
+            .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
         let charged = meter.charges();
         let activation = Rc::new(RunMeter::new(RunLimits::default()));
@@ -24061,10 +24333,7 @@ mod tests {
             ("same = a b => a == b\nwrapper: Integer -> Bool = k => same k 3\n", 3, (Scalar::Int, Scalar::Bool), None),
             ("sh = x => x.show\nwrapper: Integer -> Integer = n => { s = sh n\n7 }\n", 5, (Scalar::Int, Scalar::Int), Some(7)),
         ] {
-            receiver_trace(None, defs, input, places, 0, |value, prelude| match expected {
-                Some(n) => *value == Value::Int(n),
-                None => *value == prelude.bool(true),
-            }, |traced| {
+            receiver_trace(None, defs, input, places, 0, |value, prelude| expected.map_or_else(|| *value == prelude.bool(true), |n| *value == Value::Int(n)), |traced| {
                 let rows = traced.entered_rows();
                 assert!(rows == ["eq:Integer"] || rows == ["show:Integer"], "{rows:?}");
             });
@@ -24157,11 +24426,7 @@ mod tests {
         input: i64,
         places: (Scalar, Scalar),
         reply: &Value,
-    ) -> (
-        usize,
-        Outcome<Result<Value, crate::vm::Fault>>,
-        Result<Vec<alloc::string::String>, RunError>,
-    ) {
+    ) -> (usize, Outcome<Result<Value, crate::vm::Fault>>, GraphLabels) {
         let declarations = || {
             let mut declarations = crate::decl::Declarations::new();
             if let Some(module) = module {
@@ -24198,7 +24463,7 @@ mod tests {
         }
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{defs}(wrapper, 7, \"s\")"),
-            declarations(),
+            &declarations(),
         );
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
@@ -24250,7 +24515,7 @@ mod tests {
                 &shapes,
                 &references,
                 &machine,
-                Rc::new(RunMeter::new(RunLimits::default())),
+                &Rc::new(RunMeter::new(RunLimits::default())),
             )?;
             let activation = Rc::new(RunMeter::new(RunLimits::default()));
             let root = trace
@@ -24463,9 +24728,9 @@ mod tests {
                     tables.declarations[declaration].label
                 );
                 if prelude {
-                    seen.0 = true
+                    seen.0 = true;
                 } else {
-                    seen.1 = true
+                    seen.1 = true;
                 }
             }
         }
