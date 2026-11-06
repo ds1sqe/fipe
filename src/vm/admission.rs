@@ -4287,6 +4287,39 @@ pub fn callable_expectation(
     ))
 }
 
+/// The VM's application of main's result to the run's input: one
+/// parameter, the result after it. A scratch expectation, never an
+/// installed witness.
+pub fn input_application<'t>(
+    mut ty: &'t Type,
+    tables: &'t ir::Tables,
+    meter: &Rc<RunMeter>,
+) -> Result<InvocationShape, crate::admission::RunError> {
+    // A session meaning stands for its fixed type, as `borrowed_input_spot`
+    // reads it.
+    while let Type::Session(index) = ty {
+        meter.work(1)?;
+        ty = match tables.session_meanings.get(*index) {
+            Some(Some(fixed)) => fixed,
+            _ => break,
+        };
+    }
+    let Type::Function { parameter, result } = ty else {
+        return Err(crate::admission::RunError::InvalidReference {
+            at: crate::admission::Locator::default(),
+        });
+    };
+    meter.nodes(1)?;
+    meter.edges(2)?;
+    let mut types = copy_type(parameter, meter)?;
+    types.0.append(&mut copy_type(result, meter)?.0);
+    Ok(InvocationShape {
+        types,
+        arity: 1,
+        instantiation: None,
+    })
+}
+
 pub fn primitive_local(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],

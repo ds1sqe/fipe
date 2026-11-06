@@ -1,0 +1,296 @@
+//! A run whose trace is incomplete is refused before any effect.
+//!
+//! Each refused program walks into code the admission graph does not model
+//! (a written row under a derived or native walk, or a host row), so the
+//! graph cannot prove every call the run reaches. Each control is the same
+//! family without that walk: it is admitted and ends as the ordinary Machine.
+
+use fipe::admission::{
+    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
+    Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
+    Transport,
+};
+use fipe::{
+    check,
+    decl::Declarations,
+    embed::{Outcome, Reply},
+    value::Value,
+    vm::{Fault, Machine},
+};
+use std::rc::Rc;
+
+const ECHO: &str = "pub echo: Integer -> Integer\npub good: Integer -> Integer";
+const HOST_ORD: &str = "pub type H: Ord { pub n: Integer }\nimpl H: Ord { cmp: Self -> (self: Self) -> Ordering }\npub good: Integer -> Integer";
+const K_EQ: &str = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (methods.echo self.n) == other.n }\n";
+const K_ORD: &str = "type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if (methods.echo self.n) < other.n { Less } else { Greater } }\n";
+const K_LT: &str = "type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if self.n < other.n { Less } else { Greater } }\n";
+
+/// Handler invocations, by member name.
+#[derive(Default)]
+struct Host {
+    calls: Vec<&'static str>,
+}
+
+fn header(module: &str) -> Declarations {
+    let mut declarations = Declarations::new();
+    declarations.module("methods", module).unwrap();
+    declarations
+}
+
+fn profile(module: &str) -> Rc<Profile<'static, Host, Reply>> {
+    let interface =
+        Interface::check(&header(module), &[], Limits::default()).unwrap();
+    let good = interface
+        .members()
+        .iter()
+        .position(|source| source.member.name == "good")
+        .unwrap();
+    let entry = Entry::new(
+        good,
+        Transport::Value,
+        |host: &mut Host, call: Invocation<'_>| {
+            host.calls.push("good");
+            Reply::Value(Ok(call.arguments()[0].clone()))
+        },
+    );
+    Rc::new(
+        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+    )
+}
+
+fn compile(module: &str, text: &str) -> Executable {
+    let mut session = CheckedSession::new(
+        header(module),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let Outcome::Done(report) = session.line(text) else {
+        panic!("no file modules are used")
+    };
+    let report = report.unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+    report.into_executable().expect("the line checks")
+}
+
+/// The ordinary Machine, replying 1 to every request (`good 1` is 1).
+fn ordinary(module: &str, text: &str) -> Result<Value, Fault> {
+    let ast = fipe::parse::parse(fipe::lex::lex(text)).unwrap();
+    let unit =
+        check::check(&ast, &header(module), &[], check::Options::default())
+            .unwrap();
+    let program = fipe::compile::compile(&unit);
+    let mut machine = Machine::new(Some(10_000_000));
+    let mut outcome = machine.run(&program);
+    while let Outcome::Request(_) = outcome {
+        outcome = machine.reply(&program, Reply::Value(Ok(Value::Int(1))));
+    }
+    let Outcome::Done(result) = outcome else {
+        unreachable!()
+    };
+    result
+}
+
+/// `begin` and `run` both refuse as incomplete; no handler ran.
+fn assert_refused(module: &str, text: &str) {
+    let text = format!("use methods\n{text}");
+    let code = compile(module, &text);
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(profile(module), Some(10_000_000));
+    let begun = machine.begin(&code, limits);
+    assert!(
+        matches!(begun, Err(RunError::Incomplete { at }) if at.body.is_some()),
+        "{text}: {begun:?}"
+    );
+    let ran = machine.run(&code, limits);
+    assert!(
+        matches!(ran, Err(RunError::Incomplete { .. })),
+        "{text}: {ran:?}"
+    );
+    // Nothing was installed: no step, so no handler, can follow the refusal.
+    assert!(matches!(
+        machine.next_stop(limits),
+        Err(RunError::InvalidCall)
+    ));
+}
+
+/// Admitted, driven to its end, and equal to the ordinary Machine.
+fn assert_admitted(module: &str, text: &str, calls: usize) {
+    let text = format!("use methods\n{text}");
+    let code = compile(module, &text);
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(profile(module), Some(10_000_000));
+    let mut host = Host::default();
+    let mut outcome = machine.run(&code, limits).expect(&text);
+    while let Outcome::Request(_) = outcome {
+        let (call, reply) =
+            machine.dispatch(&mut host, limits).unwrap().into_parts();
+        outcome = machine.reply(&call, reply, limits).unwrap();
+    }
+    assert_eq!(host.calls.len(), calls, "{text}");
+    assert_eq!(outcome, Outcome::Done(ordinary(module, &text)), "{text}");
+}
+
+// The F1 shapes: an unregistered `echo` sits behind an unmodeled walk, after
+// an effect (`good`) the run would have taken first.
+
+#[test]
+fn derived_walks_into_written_rows_refuse() {
+    assert_refused(ECHO, &format!("{K_EQ}type W: Eq {{ inner: K }}\ng = methods.good 1\n(W (K 5)) == (W (K 1))"));
+    assert_refused(ECHO, &format!("{K_ORD}type W: Ord {{ inner: K }}\ng = methods.good 1\n(W (K 5)) < (W (K 1))"));
+    assert_refused(ECHO, "type K: Show { n: Integer }\nimpl K: Show { show = self => { x = methods.echo 1\n\"k\" } }\ntype W: Show { inner: K }\ng = methods.good 1\ns = show (W (K 5))\n1");
+}
+
+#[test]
+fn derived_walks_without_written_rows_are_admitted() {
+    assert_admitted(
+        ECHO,
+        "type W: Eq { n: Integer }\ng = methods.good 1\n(W 5) == (W 1)",
+        1,
+    );
+    assert_admitted(
+        ECHO,
+        "type W: Ord { n: Integer }\ng = methods.good 1\n(W 5) < (W 1)",
+        1,
+    );
+    assert_admitted(
+        ECHO,
+        "type P: Show { n: Integer }\ng = methods.good 1\nshow (P 5)",
+        1,
+    );
+}
+
+#[test]
+fn native_walks_into_written_rows_refuse() {
+    assert_refused(ECHO, "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((methods.echo self.n) + other.n) }\nimpl V: Zero { zero = V 0 }\ng = methods.good 1\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n");
+    assert_refused(
+        ECHO,
+        &format!(
+            "{K_EQ}g = methods.good 1\nxs: Vec<K> = [K 5, K 1]\nxs | count"
+        ),
+    );
+}
+
+#[test]
+fn native_walks_over_scalars_are_admitted() {
+    assert_admitted(
+        ECHO,
+        "g = methods.good 1\nxs: Vec<Integer> = [5, 1]\nxs | sum",
+        1,
+    );
+    assert_admitted(
+        ECHO,
+        "g = methods.good 1\nxs: Vec<Integer> = [5, 1]\nxs | count",
+        1,
+    );
+}
+
+#[test]
+fn sorts_meeting_unmodeled_rows_refuse() {
+    let sorted = |extra: &str, key: &str| {
+        format!("{extra}g = methods.good 1\nkey = {key}\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum")
+    };
+    assert_refused(
+        ECHO,
+        &sorted(
+            &format!("{K_ORD}type W: Ord {{ items: Vec<K> }}\n"),
+            "x => { items: Vec<K> = [K x]\nW items }",
+        ),
+    );
+    assert_refused(
+        ECHO,
+        &sorted(
+            &format!("{K_ORD}type W: Ord {{ A(k: K), B(k: K) }}\n"),
+            "x => A (K x)",
+        ),
+    );
+    // A host-declared `cmp` row, never registered: the VM would ask the host.
+    assert_refused(HOST_ORD, &sorted("", "x => methods.H x"));
+}
+
+#[test]
+fn sort_through_a_modeled_written_row_is_admitted() {
+    assert_admitted(ECHO, &format!("{K_LT}type W: Ord {{ inner: K }}\ng = methods.good 1\nkey = x => W (K x)\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"), 1);
+}
+
+// The F2 shapes: no Host member at all, but an intrinsic reached only
+// through an unmodeled walk would be missing from the installed natives.
+
+#[test]
+fn intrinsics_behind_unmodeled_walks_refuse_rather_than_fault() {
+    for text in [
+        "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (show self.n) == (show other.n) }\ntype W: Eq { inner: K }\n(W (K 5)) == (W (K 5))",
+        "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (len [self.n, 2]) == 2 }\ntype W: Eq { inner: K }\n(W (K 5)) == (W (K 5))",
+        "type K: Show { n: Integer }\nimpl K: Show { show = self => (show (self.n * 3)) }\ntype W: Show { inner: K }\nshow (W (K 5))",
+        &format!("{K_LT}type W: Ord {{ items: Vec<K> }}\nkey = x => {{ items: Vec<K> = [K x]\nW items }}\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"),
+        "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((show self.n) | len) }\nimpl V: Zero { zero = V 0 }\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n",
+    ] {
+        assert_refused(ECHO, text);
+    }
+}
+
+#[test]
+fn intrinsics_on_modeled_paths_are_installed() {
+    assert_admitted(ECHO, "(show (5 * 3)) == (show 15)", 0);
+    assert_admitted(ECHO, "len [5, 2]", 0);
+}
+
+// The function main's last line makes is applied to the input by the VM:
+// admission traces that application, so a walk inside it is refused too.
+
+fn session() -> CheckedSession {
+    CheckedSession::new(
+        header(ECHO),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap()
+}
+
+fn line(session: &mut CheckedSession, text: &str) -> Executable {
+    let Outcome::Done(report) = session.line(text) else {
+        panic!("no file modules are used")
+    };
+    report.unwrap().into_executable().expect("the line checks")
+}
+
+#[test]
+fn input_application_is_traced() {
+    let mut session = session();
+    let increment =
+        line(&mut session, "inc: Integer -> Integer = x => x + 1\ninc");
+    let walks = line(
+        &mut session,
+        &format!("use methods\n{K_EQ}type W: Eq {{ inner: K }}\ng = methods.good 1\napply: (Integer -> Integer) -> Bool = f => (W (K (f 1))) == (W (K 1))\napply"),
+    );
+    let calls = line(
+        &mut session,
+        "use methods\napply: (Integer -> Integer) -> Integer = f => methods.good (f 1)\napply",
+    );
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+    let Outcome::Done(Ok(callback)) = machine.run(&increment, limits).unwrap()
+    else {
+        panic!("a genuine callback")
+    };
+    let refused = machine.begin_with_input(&walks, callback.clone(), limits);
+    assert!(
+        matches!(refused, Err(RunError::Incomplete { .. })),
+        "{refused:?}"
+    );
+    let mut host = Host::default();
+    let mut outcome = machine.run_with_input(&calls, callback, limits).unwrap();
+    while let Outcome::Request(_) = outcome {
+        let (call, reply) =
+            machine.dispatch(&mut host, limits).unwrap().into_parts();
+        outcome = machine.reply(&call, reply, limits).unwrap();
+    }
+    assert_eq!(host.calls, ["good"]);
+    assert_eq!(outcome, Outcome::Done(Ok(Value::Int(2))));
+}

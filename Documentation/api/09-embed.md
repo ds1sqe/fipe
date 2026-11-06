@@ -498,7 +498,8 @@ let Outcome::Done(report) = session.line("use io\n(io.read ()) + (io.read ())") 
 };
 let code = report.unwrap().into_executable().expect("the line checks");
 
-// `run` refuses before any effect unless every reachable call is served.
+// `run` refuses before any effect unless every reachable call is traced
+// and served.
 let mut machine = CheckedMachine::new(profile, None);
 let mut host = Counter { reads: 0 };
 let limits = RunLimits::default();
@@ -513,7 +514,9 @@ assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(3)))));
 
 A handler may return any `R`; the driver turns it into a `Reply`. An admission
 refusal of a run, a dispatch or a reply returns a `RunError` before any effect
-and leaves the machine, including any owed call, unchanged.
+and leaves the machine, including any owed call, unchanged. A run that reaches a
+walk the admission graph does not model yet is refused as `Incomplete`; runtime
+admission lists those walks.
 
 ## Session
 

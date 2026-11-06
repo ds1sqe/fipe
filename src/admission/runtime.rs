@@ -65,6 +65,11 @@ pub enum RunError {
         required: usize,
         at: Locator,
     },
+    /// The graph cannot model a walk the run may take, so it cannot prove
+    /// every call the run reaches; `at` is the first such traced call.
+    Incomplete {
+        at: Locator,
+    },
     InvalidProfile {
         selector: usize,
     },
@@ -327,8 +332,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 callables: Vec::new(),
             },
         };
-        let (hosts, natives, deferred) =
-            self.prove(&self.profile, &prepared, roots, &meter)?;
+        let (hosts, natives, deferred) = self.prove(
+            &self.profile,
+            &prepared,
+            roots,
+            input.as_ref(),
+            &meter,
+        )?;
         let ready = prepared.finish(&natives, &meter)?;
         self.spent(&meter);
         let (_program, bodies, code) = ready.install(&mut self.machine);
@@ -366,6 +376,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         profile: &Profile<'binding, H, R>,
         prepared: &crate::vm::admission::PreparedProgram,
         mut roots: super::graph::InputRoots<'_>,
+        input: Option<&Value>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
         let program = prepared.program();
@@ -383,13 +394,19 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             prepared.target_catalog(),
             meter,
         )?;
-        let trace = roots.calls_prepared(
+        let trace = roots.calls_applied(
             prepared,
             &references,
             &self.machine,
+            input,
             meter,
         )?;
         let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
+        // A definite refusal above wins; otherwise an unmodeled walk refuses
+        // here, before any caller can install or run the plan.
+        if let Some(at) = trace.first_incomplete(program, meter)? {
+            return Err(RunError::Incomplete { at });
+        }
         let deferred = bindings
             .deferred
             .iter()
@@ -639,8 +656,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         })?;
         // New reply code runs after the owed call retires, so it binds to
         // the run's current profile, not to the owed call's original one.
-        let (hosts, natives, deferred) =
-            self.prove(&installed.profile, &prepared, roots, meter)?;
+        let (hosts, natives, deferred) = self.prove(
+            &installed.profile,
+            &prepared,
+            roots,
+            installed.input.as_ref(),
+            meter,
+        )?;
         let mut plan = ReplyPlan {
             hosts: Vec::new(),
             deferred: Vec::new(),
@@ -824,8 +846,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     ///
     /// # Errors
     /// The graph refusals of `begin` (`MissingMember`,
-    /// `IncompatibleInterface`, `UnsupportedTransport`, `LimitExceeded`,
-    /// ...). A refusal leaves the Machine, the owed call, the profile, the
+    /// `IncompatibleInterface`, `UnsupportedTransport`, `Incomplete`,
+    /// `LimitExceeded`, ...). A refusal leaves the Machine, the owed call, the profile, the
     /// epoch and the run's bindings unchanged.
     pub fn replace_profile(
         &mut self,
@@ -871,8 +893,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         }
         // Natives are intrinsic, not profile members: the installed table
         // stays. Only Host bindings and their transports move.
-        let (hosts, _, deferred) =
-            self.prove(&profile, &prepared, roots, &meter)?;
+        let (hosts, _, deferred) = self.prove(
+            &profile,
+            &prepared,
+            roots,
+            installed.input.as_ref(),
+            &meter,
+        )?;
         self.spent(&meter);
         let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
         installed.hosts = hosts;

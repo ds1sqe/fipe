@@ -270,13 +270,28 @@ impl<'a> InputRoots<'a> {
         machine: &'a crate::vm::Machine,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
-        self.calls_using(program, shapes, references, machine, None, meter)
+        self.calls_using(
+            program, shapes, references, machine, None, None, meter,
+        )
     }
+    #[cfg(test)]
     pub(super) fn calls_prepared(
         &self,
         prepared: &'a crate::vm::admission::PreparedProgram,
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Trace<'a>, RunError> {
+        self.calls_applied(prepared, references, machine, None, meter)
+    }
+    /// The run's graph; with `input`, main's result is applied to it, as
+    /// the VM does once main returns.
+    pub(super) fn calls_applied(
+        &self,
+        prepared: &'a crate::vm::admission::PreparedProgram,
+        references: &[(usize, usize)],
+        machine: &'a crate::vm::Machine,
+        input: Option<&'a Value>,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         self.calls_using(
@@ -285,6 +300,7 @@ impl<'a> InputRoots<'a> {
             references,
             machine,
             Some(prepared),
+            input,
             meter,
         )
     }
@@ -299,6 +315,7 @@ impl<'a> InputRoots<'a> {
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         prepared: Option<&'a crate::vm::admission::PreparedProgram>,
+        input: Option<&'a Value>,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         meter.nodes(1)?;
@@ -326,6 +343,9 @@ impl<'a> InputRoots<'a> {
                     meter,
                 )?,
             },
+            input,
+            input_complete: true,
+            roots: Vec::new(),
         };
         if let Some(prepared) = prepared {
             prepared.visit_entries(machine, meter, |body, meanings| {
@@ -780,6 +800,16 @@ impl<'a> InputRoots<'a> {
                     )?;
                     if trace.contexts[cursor].returned_complete != complete {
                         trace.contexts[cursor].returned_complete = complete;
+                        progress = true;
+                    }
+                    let complete = trace.apply_input(
+                        program,
+                        &references,
+                        cursor,
+                        meter,
+                    )?;
+                    if trace.input_complete != complete {
+                        trace.input_complete = complete;
                         progress = true;
                     }
                 }
@@ -1506,6 +1536,13 @@ pub(super) struct Trace<'a> {
     machine: Option<&'a crate::vm::Machine>,
     prepared: Option<&'a crate::vm::admission::PreparedProgram>,
     prelude: Rc<Prelude>,
+    /// The input main's last line is applied to, and whether that
+    /// application's targets are all known.
+    input: Option<&'a Value>,
+    input_complete: bool,
+    /// Contexts of the input's and replies' callables: code the run may
+    /// enter from outside the traced calls.
+    roots: Vec<usize>,
 }
 /// A witness of possible entry in this run. Retaining code creates no witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1938,6 +1975,130 @@ impl<'a> Trace<'a> {
         }
         Ok(parts)
     }
+    /// The first traced site whose walk the graph does not model: a call
+    /// left incomplete, or, for an input run, main's result applied to the
+    /// input with an unknown target. Only calls of live contexts count.
+    pub(super) fn first_incomplete(
+        &self,
+        program: &crate::mir::Program,
+        meter: &RunMeter,
+    ) -> Result<Option<Locator>, RunError> {
+        let tables = program.tables.borrow();
+        let locate = |body: usize, block: Option<usize>| {
+            let node = block.and_then(|block| {
+                program.bodies.get(body)?.blocks.get(block)?.nodes.last()
+            });
+            Locator {
+                body: Some(body),
+                block,
+                node: node.copied(),
+                span: node
+                    .and_then(|node| tables.nodes.get(*node))
+                    .map(|node| node.span)
+                    .unwrap_or_default(),
+                ..Locator::default()
+            }
+        };
+        // Live code: what the run enters, and what a root's code reaches
+        // through traced calls. Other contexts retain code for its bindings
+        // only; whatever runs of it is entered through some traced call.
+        meter.nodes(1)?;
+        meter.edges(self.contexts.len())?;
+        let mut live: Vec<bool> = self
+            .contexts
+            .iter()
+            .map(|context| context.entered_by.is_some())
+            .collect();
+        for &root in &self.roots {
+            meter.work(1)?;
+            live[root] = true;
+        }
+        let mut progress = true;
+        while progress {
+            progress = false;
+            for call in &self.calls {
+                meter.work(1)?;
+                if !live[call.context] {
+                    continue;
+                }
+                for &target in &call.targets {
+                    meter.work(1)?;
+                    progress |= !core::mem::replace(&mut live[target], true);
+                }
+            }
+        }
+        for call in &self.calls {
+            meter.work(1)?;
+            if live[call.context] && !call.complete {
+                return Ok(Some(locate(call.site.0, Some(call.site.1))));
+            }
+        }
+        if !self.input_complete {
+            return Ok(Some(locate(program.main, None)));
+        }
+        Ok(None)
+    }
+
+    /// For the run's main context, apply its result to the input: the
+    /// VM's own call once main returns. Its targets are entered by the run;
+    /// whether every one is known is the result.
+    fn apply_input(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let Some(input) = self.input else {
+            return Ok(true);
+        };
+        let owner = &self.contexts[context];
+        if owner.body != program.main
+            || owner.entered_by != Some(EnteredBy::Run)
+        {
+            return Ok(self.input_complete);
+        }
+        let ty = crate::vm::admission::local_context(
+            program,
+            self.shapes,
+            owner.body,
+            0,
+            &owner.meanings.0,
+            meter,
+        )?;
+        let shape = Rc::new(crate::vm::admission::input_application(
+            ty.0.first().ok_or_else(|| RunError::InvalidReference {
+                at: Locator::default(),
+            })?,
+            &program.tables.borrow(),
+            meter,
+        )?);
+        let (sources, ready) =
+            self.return_fields(program, references, context, &[], meter)?;
+        meter.nodes(1)?;
+        meter.edges(1)?;
+        let supplied = [Some(ArgumentSource::Sources(alloc::vec![
+            ValueSource::Value(input)
+        ]))];
+        let (targets, _, applied) = self.apply_sources(
+            program,
+            references,
+            context,
+            Application {
+                shape: &shape,
+                supplied: &supplied,
+            },
+            sources,
+            meter,
+        )?;
+        // Main's result is always applied: no known target is not complete.
+        let known = !targets.is_empty();
+        for target in targets {
+            self.enter(target, EnteredBy::Run, meter)?;
+        }
+        Ok(ready && applied && known)
+    }
+
     pub(super) const fn default_operations(&self) -> usize {
         self.defaults.len()
     }
@@ -2944,13 +3105,15 @@ impl<'a> Trace<'a> {
                     ValueSource::Value(value)
                 ])));
             }
-            self.insert(
+            let context = self.insert(
                 closure.body,
                 Rc::clone(meanings),
                 origin,
                 arguments,
                 meter,
             )?;
+            meter.edges(1)?;
+            self.roots.push(context);
         }
         Ok(())
     }
@@ -6954,6 +7117,36 @@ impl<'a> Trace<'a> {
         fields: &[usize],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
+        Ok(self
+            .projected(program, ty, fields, meter)?
+            .is_some_and(|types| {
+                !types.is_empty()
+                    && types.iter().all(|ty| primitive_type(ty, &self.prelude))
+            }))
+    }
+
+    /// Whether a Host reply part of type `ty` holds only callables, which
+    /// the reply gate traces and binds, and primitive scalars: tuples of
+    /// those. Other data stays unknown, as its readers may need its values.
+    fn reply_gated(&self, ty: &ir::Type) -> bool {
+        match ty {
+            ir::Type::Function { .. } => true,
+            ir::Type::Tuple(parts) => {
+                parts.iter().all(|part| self.reply_gated(part))
+            }
+            ty => primitive_type(ty, &self.prelude),
+        }
+    }
+
+    /// Every type `fields` (innermost last) can project out of `ty`, or
+    /// `None` where a projection is not a field of it.
+    fn projected(
+        &self,
+        program: &crate::mir::Program,
+        ty: &ir::Type,
+        fields: &[usize],
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<Vec<ir::Type>>, RunError> {
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
         };
@@ -6977,7 +7170,7 @@ impl<'a> Trace<'a> {
                 match ty {
                     ir::Type::Tuple(parts) => match parts.get(*field) {
                         Some(part) => projected(part, &[], &[])?,
-                        None => return Ok(false),
+                        None => return Ok(None),
                     },
                     ir::Type::Array { element, .. } => {
                         projected(element, &[], &[])?;
@@ -7007,13 +7200,12 @@ impl<'a> Trace<'a> {
                             }
                         }
                     }
-                    _ => return Ok(false),
+                    _ => return Ok(None),
                 }
             }
             current = next;
         }
-        Ok(!current.is_empty()
-            && current.iter().all(|ty| primitive_type(ty, &self.prelude)))
+        Ok(Some(current))
     }
 
     #[expect(
@@ -8295,10 +8487,9 @@ impl<'a> Trace<'a> {
                     part,
                     spot,
                 } => {
-                    if !results[callee].done
-                        || !results[callee].complete
-                        || results[callee].values.is_empty()
-                    {
+                    // A complete callee without values is a callable a Host
+                    // reply carries, gated when it arrives: nothing to admit.
+                    if !results[callee].done || !results[callee].complete {
                         results[goal].complete = false;
                     }
                     for index in 0..results[callee].values.len() {
@@ -9318,6 +9509,34 @@ impl<'a> Trace<'a> {
                                     }
                                     targets |=
                                         call.complete && scalar == Some(true);
+                                    // A callable a Host reply carries is
+                                    // traced and bound by the reply gate
+                                    // before it is delivered: no code here.
+                                    // Only an all-primitive reply part has
+                                    // no other source.
+                                    if matches!(
+                                        prior.terminator,
+                                        Terminator::Call {
+                                            callee: crate::mir::Callee::Host(_),
+                                            ..
+                                        }
+                                    ) && call.complete
+                                        && self
+                                            .projected(
+                                                program,
+                                                call.shape.result(),
+                                                &item.fields,
+                                                meter,
+                                            )?
+                                            .is_some_and(|types| {
+                                                !types.is_empty()
+                                                    && types.iter().all(|ty| {
+                                                        self.reply_gated(ty)
+                                                    })
+                                            })
+                                    {
+                                        targets = true;
+                                    }
                                     for result in &call.results {
                                         targets = true;
                                         meter.work(1)?;
@@ -9449,6 +9668,9 @@ fn borrowed_values<'a>(
             &program.tables.borrow(),
             meter,
         )?,
+        input: None,
+        input_complete: true,
+        roots: Vec::new(),
     };
     let (sources, _complete) =
         trace.sources(program, references, query, meter)?;
@@ -18081,6 +18303,9 @@ mod tests {
                 machine: trace.machine,
                 prepared: trace.prepared,
                 prelude: Rc::clone(&trace.prelude),
+                input: trace.input,
+                input_complete: trace.input_complete,
+                roots: trace.roots.clone(),
             }
         };
         let globals = machine
@@ -19026,6 +19251,9 @@ mod tests {
                 &meter,
             )
             .unwrap(),
+            input: None,
+            input_complete: true,
+            roots: Vec::new(),
         };
         for empty in [false, true] {
             trace.contexts[0].arguments.clear();
@@ -24595,49 +24823,70 @@ mod tests {
 
     #[test]
     fn checked_run_of_sort_fold_and_native_call_results_matches_the_machine() {
-        let text = "type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if self.n < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\ninc: Integer -> Integer = x => x + 1\nstep: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nkey: Integer -> W = x => W (K x)\nxs: Vec<Integer> = [3, 1, 2]\nf: Integer -> Integer = xs | fold (x => x + 10) step\nsorted: Vec<Integer> = xs | sort --by key\n(sorted | { [a, b, c] => a * 100 + b * 10 + c, _ => 0 }) + (f (inc 1)) + ((inc 2) + 1)";
-        let mut source = crate::admission::producer::CheckedSession::new(
-            crate::decl::Declarations::new(),
-            crate::check::Options::default(),
-            Limits::default(),
-            ProducerLimits::default(),
-        )
-        .unwrap();
-        let Outcome::Done(report) = source.line(text) else {
-            panic!("original source publication")
-        };
-        let report = report.unwrap();
-        assert!(
-            report.diagnostics().is_empty(),
-            "{:?}",
-            report.diagnostics()
-        );
-        let code = report.executable().unwrap();
-        let fuel = Some(1_000_000);
-        let mut control = Machine::new(fuel);
-        let expected = control.run(&code.0.program);
-        assert_eq!(expected, Outcome::Done(Ok(Value::Int(123 + 12 + 4))));
-        let interface = crate::admission::Interface::check(
-            &crate::decl::Declarations::new(),
-            &[],
-            Limits::default(),
-        )
-        .unwrap();
-        let profile = Rc::new(
-            crate::admission::profile::Profile::<(), crate::embed::Reply>::new(
-                interface,
-                Vec::new(),
-                crate::admission::ProfileLimits::default(),
+        let defs = "type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if self.n < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\ninc: Integer -> Integer = x => x + 1\nstep: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nkey: Integer -> W = x => W (K x)\nxs: Vec<Integer> = [3, 1, 2]\nf: Integer -> Integer = xs | fold (x => x + 10) step\nsorted: Vec<Integer> = xs | sort --by key\n";
+        let fold = "step: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nxs: Vec<Integer> = [3, 1, 2]\nf: Integer -> Integer = xs | fold (x => x + 10) step\n";
+        let run = |defs: &str, last: &str| {
+            let mut source = crate::admission::producer::CheckedSession::new(
+                crate::decl::Declarations::new(),
+                crate::check::Options::default(),
+                Limits::default(),
+                ProducerLimits::default(),
             )
-            .unwrap(),
-        );
-        let mut owner =
-            super::super::runtime::CheckedMachine::new(profile, fuel);
-        let outcome = owner
-            .run(code, RunLimits::default())
-            .expect("the checked graph certifies the run");
+            .unwrap();
+            let Outcome::Done(report) =
+                source.line(&alloc::format!("{defs}{last}"))
+            else {
+                panic!("original source publication")
+            };
+            let report = report.unwrap();
+            assert!(
+                report.diagnostics().is_empty(),
+                "{:?}",
+                report.diagnostics()
+            );
+            let code = report.executable().unwrap();
+            let fuel = Some(1_000_000);
+            let expected = Machine::new(fuel).run(&code.0.program);
+            let interface = crate::admission::Interface::check(
+                &crate::decl::Declarations::new(),
+                &[],
+                Limits::default(),
+            )
+            .unwrap();
+            let profile = Rc::new(
+                crate::admission::profile::Profile::<(), crate::embed::Reply>::new(
+                    interface,
+                    Vec::new(),
+                    crate::admission::ProfileLimits::default(),
+                )
+                .unwrap(),
+            );
+            let mut owner =
+                super::super::runtime::CheckedMachine::new(profile, fuel);
+            (expected, owner.run(code, RunLimits::default()))
+        };
         // Fuel parity is checked inside the runtime module; its machine is
         // private to it.
-        assert_eq!(outcome, expected);
+        for (defs, last, value) in [
+            (defs, "(sorted | { [a, b, c] => a * 100 + b * 10 + c, _ => 0 }) + ((inc 2) + 1)", 123 + 4),
+            (fold, "f 2", 12),
+        ] {
+            let (expected, outcome) = run(defs, last);
+            assert_eq!(expected, Outcome::Done(Ok(Value::Int(value))));
+            assert_eq!(outcome, Ok(expected), "{last}");
+        }
+        // Not modelled yet: a read of the global callable `f` after the
+        // line's `sort --by key` initializer, a native call the graph cannot
+        // prove preserves `f` (its keys meet a written `cmp` row). The trace
+        // is incomplete, so the run is refused at that read.
+        let last = "(sorted | { [a, b, c] => a * 100 + b * 10 + c, _ => 0 }) + (f (inc 1)) + ((inc 2) + 1)";
+        let (expected, outcome) = run(defs, last);
+        assert_eq!(expected, Outcome::Done(Ok(Value::Int(123 + 12 + 4))));
+        let site = defs.len() + last.find("f (inc 1)").unwrap();
+        assert!(
+            matches!(outcome, Err(super::super::RunError::Incomplete { at })
+                if at.span.start == site),
+            "{outcome:?}"
+        );
     }
 }

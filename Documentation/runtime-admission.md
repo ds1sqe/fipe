@@ -78,9 +78,32 @@ run while part of its graph is unchecked. The gate checks, in this order:
    compared with the profile's header, and its transport is checked. Every
    reached intrinsic is checked against the session's intrinsic catalog.
    Otherwise `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport`,
-   `MissingIntrinsic` or `IncompatibleIntrinsic`.
+   `MissingIntrinsic` or `IncompatibleIntrinsic`. Then the trace itself must be
+   complete: every call the run can enter has known targets, including, for an
+   input entry, main's result applied to the input. A callable that arrives in
+   the input or in a Host reply is traced as a root of its own, at entry or at
+   the reply, so a call of it needs no target here. Otherwise
+   `Incomplete { at }`, located at the first such call the graph does not model.
 5. **Commit.** Natives are selected and the plan is installed. Only now does the
    run begin and is the input's VM fuel charged.
+
+The graph does not yet model every walk the VM can take. A run that reaches
+one of these is refused as `Incomplete`, even when the ordinary `Machine` would
+run it:
+
+- a derived `==`, `<` or `show` walk, or `len`, that meets a written or
+  host-declared row below its root;
+- a native walk such as `sum` or `count` over elements with a written row;
+- a `sort` whose keys meet a written row under sequence or array elements, a
+  multi-constructor field or a recursive position, or a host-declared row;
+- a written or host row selected by its witness alone, such as `Literal`;
+- a scalar read through a switch on a native's non-primitive result, and the
+  elements of such a result, such as `xs | enumerate | map f`;
+- a read of a global callable after a call the graph cannot prove leaves the
+  global unchanged, such as a `map` or a `sort --by` over written-row keys
+  initializing another global of the same line.
+
+So a call the graph did not trace is never reached by an admitted run.
 
 Earlier steps win: a wrong arity together with a missing member reports
 `InputArity`, and a top-level type mismatch reports `InputMismatch` even when the
@@ -98,6 +121,7 @@ Sources: [`CheckedMachine::enter`](../src/admission/runtime.rs),
 [`Executable::in_latest`](../src/admission/producer.rs),
 [`input_spot`](../src/vm/admission.rs),
 [`CheckedMachine::prove`](../src/admission/runtime.rs),
+[`Trace::first_incomplete`](../src/admission/graph.rs),
 [`begin_installed_with_input`](../src/vm/admission.rs).
 
 ## Lifecycle
@@ -194,7 +218,8 @@ the entry admitted for its declaration and keeps the emitted `Request`, that
 binding and a fresh `CallId` while the call is owed. Until it is replied to,
 `next_stop` reports the same `Request` again without stepping. Without a run
 that can stop (none begun, or already ended) it refuses with `InvalidCall`. A request with no admitted binding is
-`InvalidContract`; admission makes that unreachable for admitted code.
+`InvalidContract`. An admitted run cannot reach one: admission traced and bound
+every call, or refused the run as `Incomplete`.
 
 ### dispatch
 
@@ -224,8 +249,8 @@ Both take the call's `CallId` and run the same preflight first:
 3. A value must fit the owed result's frozen shape and domain; otherwise
    `InvalidReply`. A resource issued for another session is refused here.
 4. When the value carries a function, its graph is traced and proved against
-   the run's current profile, as at admission. A new binding becomes part of the
-   run.
+   the run's current profile, as at admission, including the `Incomplete`
+   refusal. A new binding becomes part of the run.
 
 The preflight reads the machine through shared borrows, so every refusal leaves
 the waiting call, the owed call, the profile and fuel intact, and the same call
@@ -239,7 +264,8 @@ refusal from a later `next_stop` leaves it delivered.
 Without a paused run, the new profile is simply taken; the next `begin` proves
 against it. A paused run (a call owed or a stop queued) is first re-proved,
 purely, against the new profile: the graph admission traced from its entries,
-its input and every accepted callback-carrying reply. On acceptance, later
+its input and every accepted callback-carrying reply, with the same
+`Incomplete` refusal. On acceptance, later
 requests and reply code bind to the new profile under the next profile epoch. A
 call already owed, dispatched or not, keeps its `CallId` and its original
 handler until it retires: an issued operation is never retargeted. A refusal
@@ -338,6 +364,7 @@ Sources: [`RunLimits`](../src/admission/limits.rs),
 | `InputArity { spots }`, `InputMismatch`, `InvalidInputReference` | The supplied input is refused. |
 | `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport` | A reached Host member is absent, its contract differs, or its transport cannot carry the call. |
 | `MissingIntrinsic`, `IncompatibleIntrinsic` | A reached intrinsic is absent from, or differs from, the session's catalog. |
+| `Incomplete { at }` | The run reaches a walk the graph does not model, so not every reached call is proved. |
 | `InvalidProfile { selector }`, `DuplicateEntry { selector }` | `Profile::new` refused an entry. |
 | `InvalidCall`, `AlreadyDispatched`, `InvalidReply` | A step, dispatch or reply does not match the current call. |
 | `InvalidWithdrawal`, `RunPaused` | The withdrawal ticket is never valid here, or is valid only after the run ends. |
