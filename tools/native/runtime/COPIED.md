@@ -15,37 +15,37 @@ source is still hashed, and the drift fixtures of the backend
 
 | Copy | Source | Hash | What |
 | --- | --- | --- | --- |
-| `src/ops/budget.rs` | `src/vm/budget.rs` | `c95c5ea0b38df810` | paying nodes and units; every native's size term |
-| `src/ops/natives.rs` | `src/vm/natives.rs` | `4d5858a93419c229` | the natives' table by prelude label and declared type; the members a walk consults |
-| `src/ops/immediate.rs` | `src/vm/immediate.rs` | `5f5001ea1f36e6e3` | what each native does |
-| `src/ops/immediate.rs` | `src/vm/step.rs` | `02ca45d9cbf41787` | a leaf value |
-| `src/ops/slots.rs` | `src/vm/assign.rs` | `9256891091af7936` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
-| `src/ops/slots.rs` | `src/vm/step.rs` | `02ca45d9cbf41787` | a field read, a switch's key, an unset global's body run first |
-| `src/ops/slots.rs` | `src/vm/globals.rs` | `9d804dba464e8e36` | the globals a step reads, before it runs |
-| `src/ops/calls.rs` | `src/vm/calls.rs` | `c4ec8e276183780b` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/vm/resource.rs` | `7f91a20e6626da26` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
-| `src/ops/calls.rs` | `src/vm/step.rs` | `02ca45d9cbf41787` | a call terminator: its witnesses and result type substituted |
-| `src/ops/calls.rs` | `src/vm/pending.rs` | `af5bd18fb7e68618` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
-| `src/ops/calls.rs` | `src/vm/drive.rs` | `01a45314db002f16` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `edfa7f137e99c0ee` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `edfa7f137e99c0ee` | a Fault at a node; a frame's witnesses substituted in a type |
-| `src/ops/mod.rs` | `src/vm/step.rs` | `02ca45d9cbf41787` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
-| `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `e6b4d274193e09ee` | a row by a witness or a value's tag; a packed receiver unpacked |
-| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `7b60d1d81c17a66c` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
-| `src/ops/walk.rs` | `src/vm/walk.rs` | `12a03cb906e88b79` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
-| `src/ops/walk.rs` | `src/vm/defaults.rs` | `68d67a63d3aa60f6` | the default of a type, a written `default` where met |
-| `src/ops/walk.rs` | `src/vm/pending.rs` | `af5bd18fb7e68618` | a written row by a value's tag, and its call |
-| `src/ops/higher.rs` | `src/vm/pending.rs` | `af5bd18fb7e68618` | *rewritten*: `map`, `fold`, `filter`, `sum` |
-| `src/ops/higher.rs` | `src/vm/order.rs` | `23d2ba79df9f369f` | *rewritten*: `sort` (the VM's merge order), `count` |
-| `src/ops/predicates.rs` | `src/vm/predicates.rs` | `a25d6f881c760ed9` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/vm/resource.rs` | `7f91a20e6626da26` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
-| `src/ops/predicates.rs` | `src/value/resource.rs` | `15ccd591dcf21aee` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
-| `src/ops/entries.rs` | `src/vm/entries.rs` | `0e13913df15849b8` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
-| `src/ops/entries.rs` | `src/vm/step.rs` | `02ca45d9cbf41787` | the `Enter` statement |
+| `src/ops/budget.rs` | `src/vm/budget.rs` | `2ab621570348ac15` | paying nodes and units; every native's size term |
+| `src/ops/natives.rs` | `src/vm/natives.rs` | `3528739382408bf2` | the natives' table by prelude label and declared type; the members a walk consults |
+| `src/ops/immediate.rs` | `src/vm/immediate.rs` | `8a6b26e4111bfdcb` | what each native does |
+| `src/ops/immediate.rs` | `src/vm/step.rs` | `abc4b78d4c186f6c` | a leaf value |
+| `src/ops/slots.rs` | `src/vm/assign.rs` | `776e8ad5685779af` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
+| `src/ops/slots.rs` | `src/vm/step.rs` | `abc4b78d4c186f6c` | a field read, a switch's key, an unset global's body run first |
+| `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
+| `src/ops/calls.rs` | `src/vm/calls.rs` | `a56b8fc6690e5ac4` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
+| `src/ops/calls.rs` | `src/vm/resource.rs` | `34edae0fd0be6185` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/vm/step.rs` | `abc4b78d4c186f6c` | a call terminator: its witnesses and result type substituted |
+| `src/ops/calls.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
+| `src/ops/calls.rs` | `src/vm/drive.rs` | `640c989d15d3fcc0` | what an invocation runs |
+| `src/ops/calls.rs` | `src/vm.rs` | `2d3f2090f4557156` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `2d3f2090f4557156` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/mod.rs` | `src/vm/step.rs` | `abc4b78d4c186f6c` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
+| `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `87002432eb99a9b3` | a row by a witness or a value's tag; a packed receiver unpacked |
+| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `86e8f88726150eb2` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
+| `src/ops/walk.rs` | `src/vm/walk.rs` | `032f13b2ddf401bf` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
+| `src/ops/walk.rs` | `src/vm/defaults.rs` | `7fc65f45c5eed2bc` | the default of a type, a written `default` where met |
+| `src/ops/walk.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | a written row by a type or a value's tag, and its call |
+| `src/ops/higher.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
+| `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
+| `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
+| `src/ops/predicates.rs` | `src/vm/resource.rs` | `34edae0fd0be6185` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/value/resource.rs` | `aacb2b62ba3853b8` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
+| `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
+| `src/ops/entries.rs` | `src/vm/step.rs` | `abc4b78d4c186f6c` | the `Enter` statement |
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `aadbd4b5a7d742a4` | the casts' rows |
-| `src/ops/fits.rs` | `src/vm/fits.rs` | `718e23b91f020ceb` | the shape a reply must have, whole |
-| `src/ops/fits.rs` | `src/value/resource.rs` | `15ccd591dcf21aee` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
-| `src/abi.rs` | `src/vm/frames.rs` | `b47f09afaba72665` | a frame's locals as it opens |
+| `src/ops/fits.rs` | `src/vm/fits.rs` | `a600a4c0f2043176` | the shape a reply must have, whole |
+| `src/ops/fits.rs` | `src/value/resource.rs` | `aacb2b62ba3853b8` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
+| `src/abi.rs` | `src/vm/frames.rs` | `eb505b6d2cdb13f3` | a frame's locals as it opens |
 
 ## VM lifecycle/context review (2026-10-23)
 
@@ -173,3 +173,26 @@ Checked lowering supplies actual Prelude identity; display labels cannot
 authorize native execution. The table mapping and operation implementations
 are otherwise unchanged. Shared `value::Prelude` supplies the same identity
 to runtime values; native startup already rebuilds checked tables from sources.
+
+## Admission-era VM review (2026-11-06)
+
+Every row was reviewed against the admission changes to its source,
+from the blessed bytes to 68ad414. Nearly all of them only add
+checked-path work: proof quotas (`Work::nodes`, `edges`, `proof`,
+`allocation`), invocation shapes, checked meanings and frame
+reservations. Each is a no-op or `None` without an admission meter or
+checked shapes, which native execution never has. The rest are
+behaviour-preserving refactors: iterative drains of owned values,
+`select_by_head_with_work`, a worklist `unify` and `unbound`,
+`unpack_borrowed`, a visitor that stops at the first unset global,
+`adapter_prefix` and `peel_protocol_result`, and `Callback` call
+sites. Ordinary fuel charges are unchanged.
+
+One ordinary change was mirrored: the VM's `sum` now selects the
+written `add` row by its result type before the accumulator's tag, so
+a generic row binds its witnesses. `walk.rs` takes that selection type
+and `higher.rs` passes it; the `sums` drift fixture covers it. The
+`compile/dispatch.rs` lowering changes (a materialized capture
+receiver, contract recording) change only the shared MIR, which both
+backends consume; the copied selection and substitution functions
+behave as before.
