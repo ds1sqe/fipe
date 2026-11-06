@@ -475,6 +475,12 @@ impl<'a> InputRoots<'a> {
                                     Vec::new(),
                                     meter,
                                 )?;
+                                meter.work(
+                                    u64::try_from(trace.global_entries.len())
+                                        .map_err(|_| {
+                                        meter.refuse(super::RunBound::Work)
+                                    })?,
+                                )?;
                                 if !trace
                                     .global_entries
                                     .contains(&(cursor, target))
