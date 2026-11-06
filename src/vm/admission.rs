@@ -9,7 +9,7 @@ use alloc::rc::Rc;
 
 /// The original domain matcher transfers owned, projected expectations. This
 /// collects evidence only: the caller must discard it if any later part fails.
-pub(crate) fn visit_typed<'a>(
+pub fn visit_typed<'a>(
     value: &'a crate::value::Value,
     ty: &Type,
     tables: &ir::Tables,
@@ -21,7 +21,7 @@ pub(crate) fn visit_typed<'a>(
         .map(|(valid, _)| valid)
 }
 
-pub(crate) fn inspect_typed<'a>(
+pub fn inspect_typed<'a>(
     value: &'a crate::value::Value,
     ty: &Type,
     tables: &ir::Tables,
@@ -66,8 +66,8 @@ pub(crate) fn inspect_typed<'a>(
         return Err(error);
     }
     result.map_err(|_| {
-        meter.exhausted().map_or(
-            crate::admission::RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || crate::admission::RunError::InvalidInputReference {
                 at: crate::admission::Locator::default(),
             },
             crate::admission::RunError::from,
@@ -75,7 +75,7 @@ pub(crate) fn inspect_typed<'a>(
     })
 }
 
-pub(crate) fn visit_values<'a>(
+pub fn visit_values<'a>(
     value: &'a crate::value::Value,
     meter: Rc<RunMeter>,
     mut visit: impl FnMut(
@@ -173,7 +173,7 @@ fn type_references_using(
 }
 
 /// Open retained prototypes do not supply an actual universal instantiation.
-pub(crate) fn concrete_type(
+pub fn concrete_type(
     root: &Type,
     meter: Rc<RunMeter>,
 ) -> Result<bool, RunBound> {
@@ -199,7 +199,7 @@ pub(crate) fn concrete_type(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TestReach {
+pub enum TestReach {
     References,
     Value,
 }
@@ -286,7 +286,7 @@ fn visit_predicate_tests_using(
 
 /// Retain the original test-code contexts of a captured guard. This is source
 /// reach, not certification of the guard's entry/spot/witness authority.
-pub(crate) fn guard_test_contexts(
+pub fn guard_test_contexts(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     guard: &crate::value::Guard,
@@ -306,12 +306,12 @@ pub(crate) fn guard_test_contexts(
     )
 }
 
-pub(crate) fn test_contexts(
+pub fn test_contexts(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     entry: usize,
     predicate: &ir::Predicate,
-    witnesses: &Rc<[(usize, Rc<crate::value::Meaning>)]>,
+    witnesses: &super::resource::Witnesses,
     reach: TestReach,
     meter: Rc<RunMeter>,
     mut visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
@@ -377,8 +377,8 @@ pub(crate) fn test_contexts(
         )
     })();
     result.map_err(|_: Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidInputReference {
                 at: Locator::default(),
             },
             |bound| RunError::LimitExceeded {
@@ -389,20 +389,19 @@ pub(crate) fn test_contexts(
     })
 }
 
-pub(crate) fn entry_witnesses(
+pub fn entry_witnesses(
     program: &crate::mir::Program,
     body_index: usize,
     meanings: &[Type],
     predicate: &ir::Predicate,
     meter: Rc<RunMeter>,
-) -> Result<Rc<[(usize, Rc<crate::value::Meaning>)]>, crate::admission::RunError>
-{
+) -> Result<super::resource::Witnesses, crate::admission::RunError> {
     let work = super::resource::Work::bounded(Rc::clone(&meter));
-    let body = program.bodies.get(body_index).ok_or(
+    let body = program.bodies.get(body_index).ok_or_else(|| {
         crate::admission::RunError::InvalidReference {
             at: crate::admission::Locator::default(),
-        },
-    )?;
+        }
+    })?;
     super::resource::capture_predicate(
         predicate,
         true,
@@ -412,8 +411,8 @@ pub(crate) fn entry_witnesses(
         &work,
     )
     .map_err(|_| {
-        meter.exhausted().map_or(
-            crate::admission::RunError::InvalidReference {
+        meter.exhausted().map_or_else(
+            || crate::admission::RunError::InvalidReference {
                 at: crate::admission::Locator::default(),
             },
             Into::into,
@@ -423,7 +422,7 @@ pub(crate) fn entry_witnesses(
 
 /// Check transparent value references in the selected physical table context.
 /// Body references and closure-owned place types are checked by the callable queue.
-pub(crate) fn value_references(
+pub fn value_references(
     value: &crate::value::Value,
     tables: &ir::Tables,
     meter: Rc<RunMeter>,
@@ -435,8 +434,8 @@ pub(crate) fn value_references(
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let result = value_reference(value, tables, &work);
     result.map_err(|_: Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidInputReference {
                 at: Locator::default(),
             },
             RunError::from,
@@ -464,7 +463,7 @@ fn value_reference(
             }
         }
         Value::Meaning(meaning) => {
-            type_references(meaning.as_type(), tables, work)?
+            type_references(meaning.as_type(), tables, work)?;
         }
         Value::Resource(reference) => {
             drop(super::resource::current(
@@ -496,7 +495,8 @@ fn value_reference(
 
 /// Stream the original With value's type, instantiated in its still-live owner.
 /// This is provenance projection, not graph, membership or transport admission.
-pub(crate) fn visit_environment<'a>(
+#[cfg(test)]
+pub fn visit_environment<'a>(
     machine: &'a super::Machine,
     program: &crate::mir::Program,
     meter: Rc<RunMeter>,
@@ -511,7 +511,7 @@ pub(crate) fn visit_environment<'a>(
     for entry in &machine.environment {
         meter.nodes(1)?;
         let (frame_index, body_index, node_index) =
-            entry.origin.ok_or(RunError::InvalidReference {
+            entry.origin.ok_or_else(|| RunError::InvalidReference {
                 at: Locator::default(),
             })?;
         let at = Locator {
@@ -561,7 +561,7 @@ pub(crate) fn visit_environment<'a>(
     Ok(())
 }
 
-pub(crate) fn types_equal(
+pub fn types_equal(
     a: &Type,
     b: &Type,
     meter: &Rc<RunMeter>,
@@ -576,10 +576,7 @@ pub(crate) fn types_equal(
 
 /// Preserve raw session slots while copying syntax; semantic substitution belongs
 /// to the event's immutable catalog, not to a producer snapshot copy.
-pub(crate) fn copy_type(
-    ty: &Type,
-    meter: Rc<RunMeter>,
-) -> Result<Forest, RunBound> {
+pub fn copy_type(ty: &Type, meter: Rc<RunMeter>) -> Result<Forest, RunBound> {
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     super::resource::materialize(
         ty,
@@ -592,7 +589,7 @@ pub(crate) fn copy_type(
     .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
-pub(crate) fn project_type(
+pub fn project_type(
     ty: &Type,
     parameters: &[usize],
     arguments: &[Type],
@@ -606,7 +603,7 @@ pub(crate) fn project_type(
     .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
-pub(crate) fn bound_type(
+pub fn bound_type(
     ty: &Type,
     bindings: &[(usize, Type)],
     meter: Rc<RunMeter>,
@@ -620,11 +617,12 @@ pub(crate) fn bound_type(
     .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
-pub(crate) fn predicates_equal(
+pub fn predicates_equal(
     a: &ir::Predicate,
     b: &ir::Predicate,
     meter: Rc<RunMeter>,
 ) -> Result<bool, RunBound> {
+    use ir::Predicate as P;
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let result = (|| {
         work.edges(1)?;
@@ -632,7 +630,6 @@ pub(crate) fn predicates_equal(
         while let Some((a, b)) = pending.pop() {
             work.nodes(1)?;
             work.proof(1)?;
-            use ir::Predicate as P;
             match (a, b) {
                 (
                     P::Nonzero { when_integer: a },
@@ -692,7 +689,7 @@ pub(crate) fn predicates_equal(
     result.map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
-pub(crate) fn copy_predicate(
+pub fn copy_predicate(
     predicate: &ir::Predicate,
     meter: Rc<RunMeter>,
 ) -> Result<crate::value::resource::Predicates, RunBound> {
@@ -701,8 +698,12 @@ pub(crate) fn copy_predicate(
         .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the re-exported item is pub(crate), so `pub use` is E0365"
+)]
 pub(crate) use super::natives::CheckedNativeError;
-pub(crate) fn checked_natives(
+pub fn checked_natives(
     tables: &ir::Tables,
     selected: &[usize],
     meter: Rc<RunMeter>,
@@ -715,7 +716,7 @@ pub(crate) fn checked_natives(
     .map(Rc::new)
 }
 /// The checked natives for `selected`, with admission refusals.
-pub(crate) fn checked_native_table(
+pub fn checked_native_table(
     tables: &ir::Tables,
     selected: &[usize],
     meter: Rc<RunMeter>,
@@ -737,17 +738,17 @@ pub(crate) fn checked_native_table(
                     at: Locator::default(),
                 }
             }
-            CheckedNativeError::Work(_) => meter.exhausted().map_or(
-                RunError::InvalidContract {
+            CheckedNativeError::Work(_) => meter.exhausted().map_or_else(
+                || RunError::InvalidContract {
                     at: Locator::default(),
                 },
-                |bound| bound.into(),
+                core::convert::Into::into,
             ),
         }
     })
 }
 /// Replace the installed program's natives with a checked superset table.
-pub(crate) fn install_native_table(
+pub fn install_native_table(
     machine: &mut super::Machine,
     natives: Rc<super::Natives>,
 ) {
@@ -758,7 +759,7 @@ pub(crate) fn install_native_table(
 /// Rebind the installed program to a checked withdrawal's post-journal
 /// tables, then forget the withdrawn line as `Machine::withdraw` does after
 /// the ordinary Session rolled its shared tables back.
-pub(crate) fn withdraw_installed(
+pub fn withdraw_installed(
     machine: &mut super::Machine,
     tables: Rc<core::cell::RefCell<ir::Tables>>,
     withdrawn: &crate::session::Withdrawn,
@@ -768,7 +769,7 @@ pub(crate) fn withdraw_installed(
     }
     machine.withdraw(withdrawn);
 }
-pub(crate) fn install_natives(
+pub fn install_natives(
     machine: &mut super::Machine,
     program: &crate::mir::Program,
     natives: Rc<super::Natives>,
@@ -777,7 +778,7 @@ pub(crate) fn install_natives(
         Some((program.tables.borrow().declarations.len(), natives));
 }
 
-pub(crate) fn checked_prelude(
+pub fn checked_prelude(
     tables: &ir::Tables,
     meter: &RunMeter,
 ) -> Result<Rc<crate::value::Prelude>, RunBound> {
@@ -789,7 +790,7 @@ pub(crate) fn checked_prelude(
     meter.nodes(1)?;
     Ok(Rc::new(crate::value::Prelude::new(tables)))
 }
-pub(crate) fn prelude_indices(
+pub const fn prelude_indices(
     prelude: &crate::value::Prelude,
 ) -> [Option<usize>; 16] {
     let crate::value::Prelude {
@@ -829,7 +830,7 @@ pub(crate) fn prelude_indices(
         *limit_error,
     ]
 }
-pub(crate) fn install_prelude(
+pub fn install_prelude(
     machine: &mut super::Machine,
     program: &crate::mir::Program,
     prelude: Rc<crate::value::Prelude>,
@@ -1080,7 +1081,7 @@ mod environment_tests {
         let program = machine.joined();
         let body = match &machine.frames[0] {
             Frame::Body(frame) => frame.body,
-            _ => panic!("original owner"),
+            Frame::Native(_) => panic!("original owner"),
         };
         let node = program.bodies[body]
             .blocks
@@ -1197,7 +1198,7 @@ impl Drop for KeptProgram {
 
 /// Scratch code and its authentic owners. This is private preparation, not an
 /// execution permit: the runtime owner still proves lineage and graph/profile gates.
-pub(crate) struct PreparedProgram {
+pub struct PreparedProgram {
     kept: Option<KeptProgram>,
     joined: super::merge::Prepared,
     shapes: alloc::vec::Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
@@ -1205,7 +1206,7 @@ pub(crate) struct PreparedProgram {
     code: crate::admission::producer::Executable,
     prelude: Rc<crate::value::Prelude>,
 }
-pub(crate) struct ReadyProgram {
+pub struct ReadyProgram {
     prepared: PreparedProgram,
     natives: Rc<super::Natives>,
 }
@@ -1473,7 +1474,11 @@ impl ReadyProgram {
         (program, owners, code)
     }
 }
-pub(crate) fn prepare_program(
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered admission pass: each check guards the state the next step installs"
+)]
+pub fn prepare_program(
     machine: &super::Machine,
     code: &crate::admission::producer::Executable,
     kept_owners: &[Rc<crate::admission::producer::Catalog>],
@@ -1534,19 +1539,18 @@ pub(crate) fn prepare_program(
     )?;
     let mut shapes = alloc::vec::Vec::new();
     let mut owners = alloc::vec::Vec::new();
-    for index in 0..program.bodies.len() {
-        if index < kept {
-            shapes.push(Some(Rc::clone(
-                machine.admission_shapes[index]
-                    .as_ref()
-                    .ok_or_else(invalid)?,
-            )));
-            owners.push(Rc::clone(&kept_owners[index]));
-        } else {
-            shapes.push(None);
-            owners.push(Rc::clone(&code.0.catalog));
-        }
+    let reused = kept.min(program.bodies.len());
+    for (shape, owner) in machine
+        .admission_shapes
+        .iter()
+        .zip(kept_owners)
+        .take(reused)
+    {
+        shapes.push(Some(Rc::clone(shape.as_ref().ok_or_else(invalid)?)));
+        owners.push(Rc::clone(owner));
     }
+    shapes.resize(program.bodies.len(), None);
+    owners.resize(program.bodies.len(), Rc::clone(&code.0.catalog));
     meter.work(
         u64::try_from(joined.mapping.len())
             .map_err(|_| meter.refuse(RunBound::Work))?,
@@ -1611,7 +1615,8 @@ pub(crate) fn prepare_program(
 }
 
 /// Continue only the program already installed by the accepted scratch owner.
-pub(crate) fn run_installed(
+#[cfg(test)]
+pub fn run_installed(
     machine: &mut super::Machine,
 ) -> crate::embed::Outcome<Result<crate::value::Value, super::Fault>> {
     let program = machine.joined();
@@ -1619,13 +1624,13 @@ pub(crate) fn run_installed(
 }
 
 #[cfg(test)]
-pub(crate) fn begin_installed(machine: &mut super::Machine) {
+pub const fn begin_installed(machine: &mut super::Machine) {
     machine.stepping = true;
 }
 
 /// Begin the installed run as legacy `begin_with_input` would. Its input fuel
 /// is charged only here, after every admission gate accepted.
-pub(crate) fn begin_installed_with_input(
+pub fn begin_installed_with_input(
     machine: &mut super::Machine,
     input: Option<crate::value::Value>,
 ) {
@@ -1648,7 +1653,7 @@ pub(crate) fn begin_installed_with_input(
 
 /// The scratch main's input spot, with the legacy `borrowed_input_spot` arity
 /// rule, before any supplied value is inspected.
-pub(crate) fn input_spot<T>(
+pub fn input_spot<T>(
     program: &crate::mir::Program,
     meter: &RunMeter,
     visit: impl FnOnce(&Type, &ir::Tables) -> Result<T, crate::admission::RunError>,
@@ -1662,13 +1667,13 @@ pub(crate) fn input_spot<T>(
     visit(spot, &tables)
 }
 
-pub(crate) fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) {
+pub fn install_meter(machine: &mut super::Machine, meter: Rc<RunMeter>) {
     machine.admission_meter = Some(meter);
 }
 
 /// Compile evaluation owns a fresh machine; install policy after the original
 /// join clears its caches and before original preparation can choose natives.
-pub(crate) fn evaluate_prepared<E>(
+pub fn evaluate_prepared<E>(
     machine: &mut super::Machine,
     program: &crate::mir::Program,
     prepare: impl FnOnce(
@@ -1685,7 +1690,7 @@ pub(crate) fn evaluate_prepared<E>(
 /// One actual invocation owns its parameter, result and hidden witness syntax.
 /// Parameters precede the result; remaining roots are the selected witnesses.
 #[derive(Debug)]
-pub(crate) struct InvocationShape {
+pub struct InvocationShape {
     types: Forest,
     arity: usize,
     instantiation: Option<ir::Instantiation>,
@@ -1757,7 +1762,7 @@ impl InvocationShape {
 impl super::Machine {
     /// Read the compiler's actual formal places at the paused call terminator.
     pub(super) fn invocation_shape(
-        &mut self,
+        &self,
         program: &crate::mir::Program,
     ) -> Result<Option<InvocationShape>, crate::value::Reason> {
         if self.admission_shapes.is_empty() {
@@ -1796,16 +1801,16 @@ impl super::Machine {
     }
 }
 
+/// The selected operation: its index, its witness types and its contract row.
+type CallUse<'a> = (usize, &'a [(usize, Type)], Option<(usize, usize)>);
+
 /// Preserve the original operation priority for both witness projection and
 /// source-contract selection at the same physical invocation site.
 fn selected_call_use<'a>(
     requirements: &'a crate::admission::Requirements,
     site: (usize, usize),
     work: &super::resource::Work,
-) -> Result<
-    Option<(usize, &'a [(usize, Type)], Option<(usize, usize)>)>,
-    crate::value::Reason,
-> {
+) -> Result<Option<CallUse<'a>>, crate::value::Reason> {
     let operations = requirements.body_operations(site.0).unwrap_or(&[]);
     for priority in 0..3 {
         for operation in operations {
@@ -1845,7 +1850,7 @@ fn selected_call_use<'a>(
     Ok(None)
 }
 
-pub(crate) fn call_contract(
+pub fn call_contract(
     program: &crate::mir::Program,
     site: (usize, usize),
     meter: Rc<RunMeter>,
@@ -1925,7 +1930,6 @@ fn invocation_context(
         })
         .transpose()?;
     let parameters = &parameters.parameters;
-    let tables = program.tables.borrow();
     let mut types = Forest::default();
     work.nodes(1)?;
     work.edges(work.sum(work.sum(parameters.0.len(), 1)?, witnesses.len())?)?;
@@ -1947,77 +1951,89 @@ fn invocation_context(
         instantiation,
     };
     if witnesses.is_empty() {
-        if let Some(requirements) = &program.host_contracts {
-            let selected = selected_call_use(requirements, site, work)?;
-            if let Some((selected, bindings, adapter)) = selected {
-                let usage =
-                    requirements.uses().get(selected).ok_or_else(|| {
-                        crate::value::Reason::Host(
-                            "invalid invocation source use".into(),
-                        )
-                    })?;
-                let pattern = if let Some((dispatch, row)) = adapter {
-                    let row = tables
-                        .dispatch
-                        .get(dispatch)
-                        .and_then(|member| member.rows.get(row))
-                        .ok_or_else(invalid)?;
-                    if let crate::ir::Implementation::Declared(declaration) =
-                        row.target
-                    {
-                        if !matches!(&body.blocks[site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(actual)|crate::mir::Callee::Native(actual),..} if *actual==declaration)
-                        {
-                            return Err(invalid());
-                        }
-                        Some(project(&row.ty)?)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                let actual = pattern
-                    .as_ref()
-                    .map(|_| shape.callable(work, &tables))
-                    .transpose()?;
-                let mut inferred = alloc::vec::Vec::new();
-                if let (Some(pattern), Some(actual)) = (&pattern, &actual) {
-                    if !super::resource::matches(
-                        &pattern.0[0],
-                        &actual.0[0],
-                        &mut inferred,
-                        work,
-                    )? {
-                        return Err(invalid());
-                    }
-                }
-                work.edges(usage.lowered_meanings.len())?;
-                for ty in &usage.lowered_meanings {
-                    let bound = Forest(alloc::vec![
-                        super::resource::substitute_bindings(
-                            ty, bindings, &tables, &work
-                        )?
-                    ]);
-                    let mut copied = project(&bound.0[0])?;
-                    if !inferred.is_empty() {
-                        copied = super::resource::materialize_borrowed(
-                            &copied.0[0],
-                            &inferred,
-                            &tables,
-                            work,
-                        )?;
-                    }
-                    shape.types.0.append(&mut copied.0);
-                }
-            }
-        }
+        lowered_witnesses(program, site, &mut shape, work, project)?;
     }
     Ok(shape)
 }
 
+/// Append the selected source use's lowered witnesses to `shape`, when the
+/// call site lowered none of its own.
+fn lowered_witnesses(
+    program: &crate::mir::Program,
+    site: (usize, usize),
+    shape: &mut InvocationShape,
+    work: &super::resource::Work,
+    project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
+) -> Result<(), crate::value::Reason> {
+    let invalid = || crate::value::Reason::Host("invalid call context".into());
+    let Some(requirements) = &program.host_contracts else {
+        return Ok(());
+    };
+    let body = program.bodies.get(site.0).ok_or_else(invalid)?;
+    let tables = program.tables.borrow();
+    let selected = selected_call_use(requirements, site, work)?;
+    if let Some((selected, bindings, adapter)) = selected {
+        let usage = requirements.uses().get(selected).ok_or_else(|| {
+            crate::value::Reason::Host("invalid invocation source use".into())
+        })?;
+        let pattern = if let Some((dispatch, row)) = adapter {
+            let row = tables
+                .dispatch
+                .get(dispatch)
+                .and_then(|member| member.rows.get(row))
+                .ok_or_else(invalid)?;
+            if let crate::ir::Implementation::Declared(declaration) = row.target
+            {
+                if !matches!(&body.blocks[site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(actual)|crate::mir::Callee::Native(actual),..} if *actual==declaration)
+                {
+                    return Err(invalid());
+                }
+                Some(project(&row.ty)?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let actual = pattern
+            .as_ref()
+            .map(|_| shape.callable(work, &tables))
+            .transpose()?;
+        let mut inferred = alloc::vec::Vec::new();
+        if let (Some(pattern), Some(actual)) = (&pattern, &actual) {
+            if !super::resource::matches(
+                &pattern.0[0],
+                &actual.0[0],
+                &mut inferred,
+                work,
+            )? {
+                return Err(invalid());
+            }
+        }
+        work.edges(usage.lowered_meanings.len())?;
+        for ty in &usage.lowered_meanings {
+            let bound =
+                Forest(alloc::vec![super::resource::substitute_bindings(
+                    ty, bindings, &tables, work
+                )?]);
+            let mut copied = project(&bound.0[0])?;
+            if !inferred.is_empty() {
+                copied = super::resource::materialize_borrowed(
+                    &copied.0[0],
+                    &inferred,
+                    &tables,
+                    work,
+                )?;
+            }
+            shape.types.0.append(&mut copied.0);
+        }
+    }
+    Ok(())
+}
+
 /// Project the original call terminator with the same machinery as the VM's
 /// pending request; the supplied witnesses describe an entered body context.
-pub(crate) fn call_context(
+pub fn call_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
@@ -2055,6 +2071,10 @@ pub(crate) fn call_context(
     })
 }
 
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the re-exported item is pub(crate), so `pub use` is E0365"
+)]
 pub(crate) use super::natives::Callback as NativeCallback;
 
 fn checked_native(
@@ -2087,7 +2107,7 @@ fn checked_native(
     })
 }
 
-pub(crate) fn native_callback(
+pub fn native_callback(
     program: &crate::mir::Program,
     declaration: usize,
     meter: Rc<RunMeter>,
@@ -2098,7 +2118,7 @@ pub(crate) fn native_callback(
 
 /// `len` reads a sequence or text extent directly; any other value enters
 /// its `len` member.
-pub(crate) fn native_len(
+pub fn native_len(
     program: &crate::mir::Program,
     declaration: usize,
     meter: Rc<RunMeter>,
@@ -2107,7 +2127,7 @@ pub(crate) fn native_len(
         .map(|native| native == super::natives::Native::Len)
 }
 
-pub(crate) fn native_default(
+pub fn native_default(
     program: &crate::mir::Program,
     declaration: usize,
     meter: Rc<RunMeter>,
@@ -2116,7 +2136,7 @@ pub(crate) fn native_default(
         .map(|native| matches!(native, super::natives::Native::Default(_)))
 }
 
-pub(crate) fn native_callback_shape(
+pub fn native_callback_shape(
     program: &crate::mir::Program,
     shape: &InvocationShape,
     callback: NativeCallback,
@@ -2143,10 +2163,14 @@ pub(crate) fn native_callback_shape(
     })
 }
 
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the re-exported item is pub(crate), so `pub use` is E0365"
+)]
 pub(crate) use crate::value::structural::DefaultLeaf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DefaultLeafEvidence {
+pub struct DefaultLeafEvidence {
     pub(crate) leaf: DefaultLeaf,
     pub(crate) selected: Option<(usize, usize)>,
     pub(crate) intrinsic: Option<usize>,
@@ -2218,15 +2242,15 @@ fn selected_row_references(
             }
         }
         ir::Implementation::Derived { ty, .. } => {
-            scan.ty(site.0, ty, &tables)?
+            scan.ty(site.0, ty, &tables)?;
         }
         ir::Implementation::Field(_) => (),
     }
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum DefaultPartKind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultPartKind {
     Leaf(DefaultLeaf),
     Tuple,
     Array(usize),
@@ -2235,14 +2259,18 @@ pub(crate) enum DefaultPartKind {
     Pending,
 }
 
-pub(crate) struct DefaultPartPlan {
+pub struct DefaultPartPlan {
     pub(crate) kind: DefaultPartKind,
     pub(crate) selected: Option<(usize, crate::compile::dispatch::Selected)>,
     pub(crate) intrinsic: Option<usize>,
     pub(crate) parts: Forest,
 }
 
-pub(crate) fn default_part_plan(
+#[expect(
+    clippy::too_many_lines,
+    reason = "one selection: the written-row route and the structural fallback share the selected row and intrinsic, and each early return reports both"
+)]
+pub fn default_part_plan(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
@@ -2479,6 +2507,7 @@ pub(crate) fn default_part_plan(
     Ok(plan)
 }
 
+#[cfg(test)]
 fn classify_default_leaf(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -2507,7 +2536,7 @@ fn classify_default_leaf(
     })
 }
 
-pub(crate) fn default_output_type(
+pub fn default_output_type(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
@@ -2572,7 +2601,8 @@ pub(crate) fn default_output_type(
     Ok(actual)
 }
 
-pub(crate) fn default_leaf_output(
+#[cfg(test)]
+pub fn default_leaf_output(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
@@ -2603,7 +2633,7 @@ pub(crate) fn default_leaf_output(
     )
 }
 
-pub(crate) enum DefaultTarget {
+pub enum DefaultTarget {
     Definition {
         body: usize,
         meanings: Forest,
@@ -2625,7 +2655,7 @@ pub(crate) enum DefaultTarget {
     },
 }
 
-pub(crate) fn default_target(
+pub fn default_target(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     selected: &(usize, crate::compile::dispatch::Selected),
@@ -2637,6 +2667,10 @@ pub(crate) fn default_target(
 
 /// The target a selected written row runs with `arity` supplied arguments,
 /// as `supplied_target` invokes it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match over the selected row's implementation kinds"
+)]
 fn row_target(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -2770,8 +2804,8 @@ fn row_target(
         }
     })();
     target.map_err(|_: crate::value::Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidInputReference {
                 at: Locator::default(),
             },
             Into::into,
@@ -2779,7 +2813,7 @@ fn row_target(
     })
 }
 
-pub(crate) fn native_default_output(
+pub fn native_default_output(
     program: &crate::mir::Program,
     site: (usize, usize),
     shape: &InvocationShape,
@@ -2826,7 +2860,7 @@ pub(crate) fn native_default_output(
     }))
 }
 
-pub(crate) fn pending_shape(
+pub fn pending_shape(
     machine: &super::Machine,
 ) -> Option<(&[Type], &Type, &[Type])> {
     let shape = machine.waiting.as_ref()?.shape.as_ref()?;
@@ -2834,27 +2868,25 @@ pub(crate) fn pending_shape(
 }
 
 /// Whether a Host reply is owed.
-pub(crate) fn waiting(machine: &super::Machine) -> bool {
+pub const fn waiting(machine: &super::Machine) -> bool {
     machine.waiting.is_some()
 }
 
 /// Whether legacy `next_stop` can proceed: a queued stop, or a stepped run
 /// with no owed reply.
-pub(crate) fn stop_ready(machine: &super::Machine) -> bool {
+pub fn stop_ready(machine: &super::Machine) -> bool {
     !machine.stops.is_empty() || (machine.stepping && machine.waiting.is_none())
 }
 
 /// The owed call's original source site.
-pub(crate) fn pending_site(
-    machine: &super::Machine,
-) -> Option<crate::token::Span> {
+pub fn pending_site(machine: &super::Machine) -> Option<crate::token::Span> {
     machine.waiting.as_ref().map(|owed| owed.site.span)
 }
 
 /// Whether a deferred generic scalar transport fits the actual owed call: the
 /// argument at `parameter` (or the result, for `None`) has a scalar
 /// instantiated type and, for an argument, a scalar actual value.
-pub(crate) fn pending_scalar(
+pub fn pending_scalar(
     machine: &super::Machine,
     arguments: &[crate::value::Value],
     parameter: Option<usize>,
@@ -2901,7 +2933,7 @@ pub(crate) fn pending_scalar(
 
 /// Proof-only projection from the original owed expectation. Unlike the public
 /// execution projection, refusal neither charges fuel nor marks waiting refused.
-pub(crate) fn pending_projection(
+pub fn pending_projection(
     machine: &super::Machine,
     path: &[crate::value::resource::ResourceStep],
     meter: Rc<RunMeter>,
@@ -2921,7 +2953,7 @@ pub(crate) fn pending_projection(
 
 /// Borrow the sole frozen result domain before any reply consumes waiting.
 /// A false domain match remains distinct from invalid physical references.
-pub(crate) fn pending_result_fits(
+pub fn pending_result_fits(
     machine: &super::Machine,
     value: &crate::value::Value,
     meter: Rc<RunMeter>,
@@ -2948,7 +2980,7 @@ pub(crate) fn pending_result_fits(
     })
 }
 
-pub(crate) fn install_shapes(
+pub fn install_shapes(
     machine: &mut super::Machine,
     program: &crate::mir::Program,
     mapping: &[Option<usize>],
@@ -3310,8 +3342,7 @@ impl super::Machine {
         let tables = program.tables.borrow();
         let actual = invocation.callable(&work, &tables)?;
         specialize_meanings(
-            body,
-            shape,
+            (body, shape),
             meanings,
             &actual.0[0],
             filled,
@@ -3403,7 +3434,7 @@ fn extend_parameters(
 }
 
 /// Original stage and lazy-global entry starts with no captures, arguments or
-/// hidden prefix. Only the checked symbolic suffix is added, as at enter_next.
+/// hidden prefix. Only the checked symbolic suffix is added, as at `enter_next`.
 fn initial_body_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -3439,7 +3470,11 @@ fn initial_body_context(
     Ok(meanings)
 }
 
-pub(crate) fn emitted_body_context(
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered projection of the emitted body's meanings, parameters, instantiation and invocation"
+)]
+pub fn emitted_body_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
@@ -3568,8 +3603,10 @@ pub(crate) fn emitted_body_context(
         }
         if let Some(explicit) = explicit
             .as_ref()
-            .or(invocation
-                .and_then(|invocation| invocation.instantiation.as_ref()))
+            .or_else(|| {
+                invocation
+                    .and_then(|invocation| invocation.instantiation.as_ref())
+            })
             .filter(|explicit| shape.owner == Some(explicit.target))
         {
             apply_instantiation(
@@ -3584,8 +3621,7 @@ pub(crate) fn emitted_body_context(
         if let Some(invocation) = invocation {
             let actual = invocation.callable(&work, &tables)?;
             specialize_meanings(
-                body,
-                shape,
+                (body, shape),
                 &mut projected,
                 &actual.0[0],
                 0,
@@ -3606,7 +3642,7 @@ pub(crate) fn emitted_body_context(
 }
 
 /// The row a Dispatch call selects for one receiver, as the VM's `row` runs it.
-pub(crate) enum DispatchedRow {
+pub enum DispatchedRow {
     /// The receiver-first adapter body, its member and row, and its witnesses.
     Adapter(usize, usize, usize, Forest),
     /// A field row reads this field of the receiver (`field_call`).
@@ -3619,7 +3655,11 @@ pub(crate) enum DispatchedRow {
 /// genuine row/site, never an invented MIR closure-creation position.
 /// `receiver_type` replaces the operand's projected type when the receiver was
 /// opened from a pack built at the call; it is the pack's actual source type.
-pub(crate) fn dispatched_adapter_context(
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered validation of the adapter call site, its receiver and the selected row"
+)]
+pub fn dispatched_adapter_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize),
@@ -3882,7 +3922,7 @@ pub(crate) fn dispatched_adapter_context(
 }
 
 /// How a sort's comparison walk orders two keys of `key` type at its root.
-pub(crate) enum WalkedComparison {
+pub enum WalkedComparison {
     /// No written row: the walk orders the keys structurally.
     Structural,
     /// A written row the graph does not model, such as a declared one.
@@ -3894,7 +3934,7 @@ pub(crate) enum WalkedComparison {
 /// Select the `cmp` row `Walk::cmp` enters for a receiver key, by its actual
 /// value when there is one, else by the key type, and its target as
 /// `member_invoke` calls it with the receiver and one other key.
-pub(crate) fn walked_comparison(
+pub fn walked_comparison(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     key: &Type,
@@ -3948,8 +3988,8 @@ pub(crate) fn walked_comparison(
         Ok(Some((member, selected, written, spot)))
     })()
     .map_err(|_: Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidReference {
                 at: Locator::default(),
             },
             |bound| RunError::LimitExceeded {
@@ -3967,7 +4007,7 @@ pub(crate) fn walked_comparison(
         None => return Ok(WalkedComparison::Structural),
     }
     let ordering = Type::Meaning {
-        index: prelude.ordering.ok_or(RunError::InvalidReference {
+        index: prelude.ordering.ok_or_else(|| RunError::InvalidReference {
             at: Locator::default(),
         })?,
         arguments: alloc::vec::Vec::new(),
@@ -3994,12 +4034,21 @@ pub(crate) fn walked_comparison(
 /// A written `cmp` row the comparison walk reaches below a structural key
 /// root: the field path to it, innermost first as `SourceWork` reads it, and
 /// the row's function body, witnesses and receiver spot.
-pub(crate) struct NestedComparison {
+pub struct NestedComparison {
     pub(crate) fields: alloc::vec::Vec<usize>,
     pub(crate) body: usize,
     pub(crate) meanings: Forest,
     pub(crate) spot: usize,
 }
+
+/// A key position: its type, forward field path (when every step to it is
+/// a known field), the meaning types above it, and whether it is the root.
+type KeyPosition = (
+    Type,
+    Option<alloc::vec::Vec<usize>>,
+    alloc::vec::Vec<Type>,
+    bool,
+);
 
 /// The written `cmp` rows `Walk::cmp` can reach by recursing structurally
 /// into a key of `key` type whose root has no written row: record fields,
@@ -4007,7 +4056,11 @@ pub(crate) struct NestedComparison {
 /// and `child` project them. `None` when a reachable position may select a
 /// row the graph cannot enter at a known field: a declared row, a packed or
 /// open type, or a written row under a sequence or multi-constructor record.
-pub(crate) fn nested_comparisons(
+#[expect(
+    clippy::too_many_lines,
+    reason = "one explicit-stack walk over the key's positions"
+)]
+pub fn nested_comparisons(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     key: &Type,
@@ -4031,9 +4084,7 @@ pub(crate) fn nested_comparisons(
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     let mut found = Vec::new();
     let mut unplaced: Vec<Type> = Vec::new();
-    // Each position: its type, forward field path (when every step to it is
-    // a known field), and the meaning types above it.
-    let mut pending: Vec<(Type, Option<Vec<usize>>, Vec<Type>, bool)> =
+    let mut pending: Vec<KeyPosition> =
         alloc::vec![(key.clone(), Some(Vec::new()), Vec::new(), true)];
     while let Some((ty, path, above, root)) = pending.pop() {
         work.allocation(
@@ -4087,7 +4138,7 @@ pub(crate) fn nested_comparisons(
             }
             // The element count is not a type-level field path here.
             Type::Array { element, .. } => {
-                children.push(((**element).clone(), None))
+                children.push(((**element).clone(), None));
             }
             Type::Meaning { index, arguments }
                 if Some(*index) == prelude.vec
@@ -4163,7 +4214,7 @@ pub(crate) fn nested_comparisons(
     Ok(Some(found))
 }
 
-pub(crate) fn protocol_body_context(
+pub fn protocol_body_context(
     program: &crate::mir::Program,
     body: usize,
     meanings: &[Type],
@@ -4213,7 +4264,7 @@ pub(crate) fn protocol_body_context(
     })
 }
 
-pub(crate) fn local_context(
+pub fn local_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     body: usize,
@@ -4246,7 +4297,7 @@ pub(crate) fn local_context(
 
 /// A scratch expectation for a retained function value, with no supplied spots.
 /// It is never installed as an invocation witness or execution authority.
-pub(crate) fn callable_expectation(
+pub fn callable_expectation(
     ty: &Type,
     meter: Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
@@ -4258,7 +4309,7 @@ pub(crate) fn callable_expectation(
     ))
 }
 
-pub(crate) fn primitive_local(
+pub fn primitive_local(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     body_index: usize,
@@ -4306,7 +4357,7 @@ pub(crate) fn primitive_local(
     })
 }
 
-pub(crate) fn preflight_value(
+pub fn preflight_value(
     program: &crate::mir::Program,
     value: &crate::value::Value,
     meter: Rc<RunMeter>,
@@ -4314,8 +4365,8 @@ pub(crate) fn preflight_value(
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     super::dispatch::preflight(value, &program.tables.borrow(), &work).map_err(
         |_| {
-            meter.exhausted().map_or(
-                crate::admission::RunError::InvalidInputReference {
+            meter.exhausted().map_or_else(
+                || crate::admission::RunError::InvalidInputReference {
                     at: crate::admission::Locator::default(),
                 },
                 Into::into,
@@ -4342,10 +4393,10 @@ fn record_parts(
     }
 }
 
-pub(crate) fn switch_value_key(value: &crate::value::Value) -> Option<usize> {
+pub fn switch_value_key(value: &crate::value::Value) -> Option<usize> {
     super::step::switch_key(value)
 }
-pub(crate) fn switch_aggregate_key(
+pub fn switch_aggregate_key(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize, usize),
@@ -4399,7 +4450,7 @@ pub(crate) fn switch_aggregate_key(
     Ok(None)
 }
 
-pub(crate) fn repeat_length(
+pub fn repeat_length(
     length: &crate::mir::Length,
     meanings: &[Type],
     meter: &RunMeter,
@@ -4417,7 +4468,7 @@ pub(crate) fn repeat_length(
                 let length = number
                     .to_u64()
                     .filter(|length| usize::try_from(*length).is_ok())
-                    .ok_or(RunError::InvalidInputReference {
+                    .ok_or_else(|| RunError::InvalidInputReference {
                         at: Locator::default(),
                     })?;
                 Ok(Some(length))
@@ -4432,7 +4483,7 @@ pub(crate) fn repeat_length(
     }
 }
 
-pub(crate) fn aggregate_operands<'a>(
+pub fn aggregate_operands<'a>(
     value: &'a crate::mir::Rvalue,
     meanings: &[Type],
     meter: &RunMeter,
@@ -4461,7 +4512,11 @@ pub(crate) fn aggregate_operands<'a>(
     })
 }
 
-pub(crate) fn aggregate_schema<'a>(
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered validation of the aggregate's source site and schema"
+)]
+pub fn aggregate_schema<'a>(
     program: &'a crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize, usize),
@@ -4620,7 +4675,7 @@ pub(crate) fn aggregate_schema<'a>(
         })
 }
 
-pub(crate) fn packed_source_link(
+pub fn packed_source_link(
     program: &crate::mir::Program,
     source: &Type,
     inner: &crate::value::Packed,
@@ -4634,8 +4689,8 @@ pub(crate) fn packed_source_link(
         super::resource::source_link(source, &bindings, inner, &work)
     })();
     result.map_err(|_: crate::value::Reason| {
-        meter.exhausted().map_or(
-            crate::admission::RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || crate::admission::RunError::InvalidInputReference {
                 at: crate::admission::Locator::default(),
             },
             Into::into,
@@ -4678,7 +4733,7 @@ fn record_field_types(
     Ok(result)
 }
 
-pub(crate) fn constructed_fields(
+pub fn constructed_fields(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize, usize),
@@ -4825,7 +4880,7 @@ fn sequence_element<'a>(
 }
 
 /// Project only the runtime fields created by the selected Map operation.
-pub(crate) fn mapped_output_fields(
+pub fn mapped_output_fields(
     input: &Type,
     result: &Type,
     invocation: &InvocationShape,
@@ -4926,8 +4981,8 @@ pub(crate) fn mapped_output_fields(
         Ok(Some(output_fields))
     })();
     result.map_err(|_: crate::value::Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidInputReference {
                 at: Locator::default(),
             },
             Into::into,
@@ -4935,7 +4990,7 @@ pub(crate) fn mapped_output_fields(
     })
 }
 
-pub(crate) fn filtered_output_element(
+pub fn filtered_output_element(
     input: &Type,
     result: &Type,
     predicate: &InvocationShape,
@@ -5002,8 +5057,8 @@ pub(crate) fn filtered_output_element(
         Ok(Some(output))
     })();
     checked.map_err(|_: crate::value::Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidInputReference {
                 at: Locator::default(),
             },
             Into::into,
@@ -5011,7 +5066,7 @@ pub(crate) fn filtered_output_element(
     })
 }
 
-pub(crate) fn native_record_output_leaf(
+pub fn native_record_output_leaf(
     leaf: DefaultLeaf,
     input: &Type,
     result: &Type,
@@ -5059,8 +5114,8 @@ pub(crate) fn native_record_output_leaf(
         Ok(())
     })();
     checked.map_err(|_: crate::value::Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidInputReference {
                 at: Locator::default(),
             },
             Into::into,
@@ -5068,7 +5123,7 @@ pub(crate) fn native_record_output_leaf(
     })
 }
 
-pub(crate) fn native_record_output_value(
+pub fn native_record_output_value(
     value: &crate::value::Value,
     input: &Type,
     result: &Type,
@@ -5110,8 +5165,8 @@ pub(crate) fn native_record_output_value(
         Ok(())
     })();
     projected.map_err(|_: crate::value::Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidInputReference {
                 at: Locator::default(),
             },
             Into::into,
@@ -5121,7 +5176,7 @@ pub(crate) fn native_record_output_value(
 
 /// Native field-preserving output projection. General constructor matching
 /// remains strict against the original input; only unused result arguments vary.
-pub(crate) fn native_record_output_fields<'a>(
+pub fn native_record_output_fields<'a>(
     program: &'a crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize, usize),
@@ -5179,7 +5234,7 @@ pub(crate) fn native_record_output_fields<'a>(
     })
 }
 
-pub(crate) fn constructed_receiver(
+pub fn constructed_receiver(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     site: (usize, usize, usize),
@@ -5264,7 +5319,7 @@ pub(crate) fn constructed_receiver(
     })
 }
 
-pub(crate) fn receiver_openings<'a>(
+pub fn receiver_openings<'a>(
     program: &crate::mir::Program,
     body: usize,
     meanings: &[Type],
@@ -5327,7 +5382,7 @@ pub(crate) fn receiver_openings<'a>(
 
 /// Open the paired operand of a comparison row whose receiver was constructed
 /// at the call, as `unpack_borrowed` does; `None` means the row is not entered.
-pub(crate) fn constructed_pair<'a>(
+pub fn constructed_pair<'a>(
     program: &crate::mir::Program,
     body: usize,
     meanings: &[Type],
@@ -5365,7 +5420,7 @@ pub(crate) fn constructed_pair<'a>(
 
 /// Borrow a value only from this unchanged physical program's current state.
 /// A prospective join must establish its own mapping before using this seam.
-pub(crate) fn known_global<'a>(
+pub fn known_global<'a>(
     machine: &'a super::Machine,
     program: &crate::mir::Program,
     index: usize,
@@ -5386,7 +5441,7 @@ pub(crate) fn known_global<'a>(
 
 /// Whether this statement, or with `None` the terminator, reads `definition`.
 /// The step runs an unset global's initializer before any such read and stores it.
-pub(crate) fn reads_global(
+pub fn reads_global(
     statement: Option<&crate::mir::Statement>,
     terminator: &crate::mir::Terminator,
     definition: usize,
@@ -5408,7 +5463,7 @@ pub(crate) fn reads_global(
     Ok(found.is_some())
 }
 
-pub(crate) fn remaining_invocation(
+pub fn remaining_invocation(
     shape: &InvocationShape,
     applied: usize,
     tables: &ir::Tables,
@@ -5421,8 +5476,8 @@ pub(crate) fn remaining_invocation(
             &super::resource::Work::bounded(Rc::clone(&meter)),
         )
         .map_err(|_| {
-            meter.exhausted().map_or(
-                crate::admission::RunError::InvalidInputReference {
+            meter.exhausted().map_or_else(
+                || crate::admission::RunError::InvalidInputReference {
                     at: crate::admission::Locator::default(),
                 },
                 Into::into,
@@ -5430,7 +5485,7 @@ pub(crate) fn remaining_invocation(
         })
 }
 
-pub(crate) fn supplied_context(
+pub fn supplied_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     body_index: usize,
@@ -5494,8 +5549,7 @@ pub(crate) fn supplied_context(
         // specialization; further supply preserves it like checked_meanings.
         let actual = invocation.callable(&work, &tables)?;
         specialize_meanings(
-            body,
-            shape,
+            (body, shape),
             &mut copied,
             &actual.0[0],
             filled,
@@ -5506,8 +5560,8 @@ pub(crate) fn supplied_context(
         Ok(copied)
     })();
     result.map_err(|_: Reason| {
-        meter.exhausted().map_or(
-            crate::admission::RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidInputReference {
                 at: Locator {
                     body: Some(body_index),
                     ..Locator::default()
@@ -5519,8 +5573,7 @@ pub(crate) fn supplied_context(
 }
 
 fn specialize_meanings(
-    body: &crate::mir::Body,
-    shape: &crate::compile::admission::BodyShape,
+    (body, shape): (&crate::mir::Body, &crate::compile::admission::BodyShape),
     meanings: &mut Forest,
     actual: &Type,
     filled: usize,
@@ -5583,7 +5636,7 @@ fn specialize_meanings(
 
 /// Scratch witnesses for one actual closure. Missing checked suffixes stay open
 /// until actual callable evidence binds them; no caller frame supplies captures.
-pub(crate) fn closure_context(
+pub fn closure_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     closure: &crate::value::Closure,
@@ -5609,7 +5662,7 @@ pub(crate) fn closure_context(
 }
 
 /// Materialize the actual callable expectation for borrowed Value-edge matching.
-pub(crate) fn invocation_callable(
+pub fn invocation_callable(
     invocation: &InvocationShape,
     tables: &ir::Tables,
     meter: Rc<RunMeter>,
@@ -5620,8 +5673,8 @@ pub(crate) fn invocation_callable(
     };
     let work = super::resource::Work::bounded(Rc::clone(&meter));
     invocation.callable(&work, tables).map_err(|_: Reason| {
-        meter.exhausted().map_or(
-            RunError::InvalidReference {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidReference {
                 at: Locator::default(),
             },
             |bound| RunError::LimitExceeded {
@@ -5697,8 +5750,7 @@ fn closure_meanings(
     }
     if let Some(expected) = expected {
         specialize_meanings(
-            body,
-            shape,
+            (body, shape),
             &mut meanings,
             expected,
             closure.filled.len(),
@@ -5711,7 +5763,7 @@ fn closure_meanings(
 }
 
 /// Stream actual closure-owned values with their original projected place types.
-pub(crate) fn visit_closure_parts<'a>(
+pub fn visit_closure_parts<'a>(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     closure: &'a crate::value::Closure,
@@ -5781,7 +5833,8 @@ pub(crate) fn visit_closure_parts<'a>(
 }
 
 /// Original remaining callable syntax, without inventing an invocation context.
-pub(crate) fn closure_callable(
+#[cfg(test)]
+pub fn closure_callable(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     closure: &crate::value::Closure,
@@ -5812,8 +5865,8 @@ pub(crate) fn closure_callable(
         )
     })();
     result.map_err(|_: crate::value::Reason| {
-        meter.exhausted().map_or(
-            crate::admission::RunError::InvalidInputReference {
+        meter.exhausted().map_or_else(
+            || crate::admission::RunError::InvalidInputReference {
                 at: crate::admission::Locator {
                     body: Some(closure.body),
                     ..crate::admission::Locator::default()
@@ -5840,7 +5893,7 @@ enum ProofStep {
     Compatible,
     Contradiction,
 }
-pub(crate) struct Prototype<'a> {
+pub struct Prototype<'a> {
     subst: crate::types::Subst,
     variables: alloc::vec::Vec<(usize, bool, usize, bool, crate::types::Var)>,
     next_scope: usize,
@@ -5979,7 +6032,7 @@ impl<'a> Prototype<'a> {
         }
         Ok(false)
     }
-    fn invalid(&self) -> crate::admission::RunError {
+    fn invalid() -> crate::admission::RunError {
         crate::admission::RunError::InvalidInputReference {
             at: crate::admission::Locator::default(),
         }
@@ -6026,7 +6079,7 @@ impl<'a> Prototype<'a> {
             self.meter.work(1)?;
             if (known, namespace, parameter) == (scope, formal, id) {
                 if kind != number {
-                    return Err(self.invalid());
+                    return Err(Self::invalid());
                 }
                 return Ok(var);
             }
@@ -6072,6 +6125,10 @@ impl<'a> Prototype<'a> {
             arguments: core::mem::take(&mut arguments.0),
         })
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one explicit-stack conversion; each arm is one type former"
+    )]
     fn convert(
         &mut self,
         root: &Type,
@@ -6104,7 +6161,7 @@ impl<'a> Prototype<'a> {
                                 PrototypeNamespace::Solved => {
                                     let var = crate::types::Var(
                                         u32::try_from(*id)
-                                            .map_err(|_| self.invalid())?,
+                                            .map_err(|_| Self::invalid())?,
                                     );
                                     let mut known = false;
                                     for &(_, _, _, kind, prior) in
@@ -6113,14 +6170,14 @@ impl<'a> Prototype<'a> {
                                         self.meter.work(1)?;
                                         if prior == var {
                                             if kind != number {
-                                                return Err(self.invalid());
+                                                return Err(Self::invalid());
                                             }
                                             known = true;
                                             break;
                                         }
                                     }
                                     if !known {
-                                        return Err(self.invalid());
+                                        return Err(Self::invalid());
                                     }
                                     var
                                 }
@@ -6133,7 +6190,7 @@ impl<'a> Prototype<'a> {
                                 self.meter.work(1)?;
                                 if prior == *id {
                                     if kind != number {
-                                        return Err(self.invalid());
+                                        return Err(Self::invalid());
                                     }
                                     known = true;
                                     break;
@@ -6146,7 +6203,7 @@ impl<'a> Prototype<'a> {
                             let fixed = tables
                                 .session_meanings
                                 .get(*id)
-                                .ok_or_else(|| self.invalid())?;
+                                .ok_or_else(Self::invalid)?;
                             if let Some(fixed) = fixed {
                                 pending.push(Job::Read(fixed, number));
                             } else {
@@ -6188,12 +6245,12 @@ impl<'a> Prototype<'a> {
                             let meaning = tables
                                 .meanings
                                 .get(*index)
-                                .ok_or_else(|| self.invalid())?;
+                                .ok_or_else(Self::invalid)?;
                             if meaning.parameter_kinds.len()
                                 != meaning.parameters.len()
                                 || meaning.parameters.len() != arguments.len()
                             {
-                                return Err(self.invalid());
+                                return Err(Self::invalid());
                             }
                             let n = arguments.len();
                             let extent =
@@ -6233,7 +6290,7 @@ impl<'a> Prototype<'a> {
                                 pending.push(Job::Read(part, number));
                             }
                         }
-                        _ => return Err(self.invalid()),
+                        _ => return Err(Self::invalid()),
                     }
                 }
                 Job::Build(ty, number, n) => {
@@ -6302,6 +6359,10 @@ impl<'a> Prototype<'a> {
     ) -> Result<crate::types::SourceTypes, crate::admission::RunError> {
         self.convert(root, PrototypeNamespace::Image(scope), false, tables)
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one proof step: collect the sources, class them, then freeze them in order"
+    )]
     fn freeze_sources(
         &mut self,
         schemas: &[(
@@ -6345,7 +6406,7 @@ impl<'a> Prototype<'a> {
                             }
                         }
                         let (origin, number) =
-                            origin.ok_or_else(|| self.invalid())?;
+                            origin.ok_or_else(Self::invalid)?;
                         self.meter.edges(1)?;
                         sources.push((origin, *var, number));
                     }
@@ -6373,7 +6434,7 @@ impl<'a> Prototype<'a> {
                         pending.extend(parts.iter().rev());
                     }
                     S::Unit | S::Number(_) | S::Rigid(_) => {}
-                    _ => return Err(self.invalid()),
+                    _ => return Err(Self::invalid()),
                 }
             }
         }
@@ -6518,6 +6579,10 @@ impl<'a> Prototype<'a> {
             )
             .map_err(|_| self.limit())
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered projection of a retained closure's images"
+    )]
     fn retained_images(
         &mut self,
         closure: &crate::value::Closure,
@@ -6550,7 +6615,7 @@ impl<'a> Prototype<'a> {
                 tables
                     .definitions
                     .get(index)
-                    .ok_or_else(|| self.invalid())?
+                    .ok_or_else(Self::invalid)?
                     .parameters
                     .as_slice(),
                 &[][..],
@@ -6559,7 +6624,7 @@ impl<'a> Prototype<'a> {
                 tables
                     .slots
                     .get(slot)
-                    .ok_or_else(|| self.invalid())?
+                    .ok_or_else(Self::invalid)?
                     .parameters
                     .as_slice(),
                 &[][..],
@@ -6567,7 +6632,7 @@ impl<'a> Prototype<'a> {
             None => match &tables
                 .nodes
                 .get(shape.source_node)
-                .ok_or_else(|| self.invalid())?
+                .ok_or_else(Self::invalid)?
                 .kind
             {
                 ir::Kind::Function {
@@ -6600,7 +6665,7 @@ impl<'a> Prototype<'a> {
                     let parameters = &tables
                         .slots
                         .get(*slot)
-                        .ok_or_else(|| self.invalid())?
+                        .ok_or_else(Self::invalid)?
                         .parameters;
                     self.meter.work(
                         u64::try_from(parameters.len())
@@ -6626,7 +6691,7 @@ impl<'a> Prototype<'a> {
             .map_err(|_| {
                 self.meter
                     .exhausted()
-                    .map_or_else(|| self.invalid(), Into::into)
+                    .map_or_else(Self::invalid, Into::into)
             })?;
             self.charge(1, 1, 1)?;
             let mut pending = alloc::vec![&image.0[0]];
@@ -6660,18 +6725,16 @@ impl<'a> Prototype<'a> {
         meanings: &[Type],
         scope: usize,
     ) -> Result<crate::types::SourceTypes, crate::admission::RunError> {
-        let body = program
-            .bodies
-            .get(closure.body)
-            .ok_or_else(|| self.invalid())?;
+        let body =
+            program.bodies.get(closure.body).ok_or_else(Self::invalid)?;
         let shape = shapes
             .get(closure.body)
             .and_then(Option::as_ref)
-            .ok_or_else(|| self.invalid())?;
+            .ok_or_else(Self::invalid)?;
         let tables = program.tables.borrow();
         self.retained_images(closure, body, shape, meanings, scope, &tables)?;
         if shape.captures.0.len() != closure.captures.len() {
-            return Err(self.invalid());
+            return Err(Self::invalid());
         }
         for (value, ty) in closure.captures.iter().zip(&shape.captures.0) {
             self.meter.edges(1)?;
@@ -6684,11 +6747,11 @@ impl<'a> Prototype<'a> {
             self.obligations.push((value, ty, scope));
         }
         let mut callable =
-            shape.callable.0.first().ok_or_else(|| self.invalid())?;
+            shape.callable.0.first().ok_or_else(Self::invalid)?;
         for value in &closure.filled {
             self.meter.work(1)?;
             let Type::Function { parameter, result } = callable else {
-                return Err(self.invalid());
+                return Err(Self::invalid());
             };
             self.meter.edges(1)?;
             let ty = self.convert(
@@ -6727,7 +6790,7 @@ impl<'a> Prototype<'a> {
             .map_err(|_| {
                 self.meter
                     .exhausted()
-                    .map_or_else(|| self.invalid(), Into::into)
+                    .map_or_else(Self::invalid, Into::into)
             })?;
             let image = self.convert(
                 &image.0[0],
@@ -6736,11 +6799,12 @@ impl<'a> Prototype<'a> {
                 &tables,
             )?;
             if !self.equation(&crate::types::Type::Var(var), &image.0[0])? {
-                return Err(self.invalid());
+                return Err(Self::invalid());
             }
         }
         Ok(result)
     }
+    #[cfg(test)]
     pub(crate) fn compare(
         &mut self,
         required: &Type,
@@ -6767,6 +6831,10 @@ impl<'a> Prototype<'a> {
         let actual = self.view(program, shapes, child, &meanings.0, scope)?;
         self.equation(&required.0[0], &actual.0[0])
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one explicit-stack projection; each arm is one type former"
+    )]
     fn projected(
         &self,
         root: &crate::types::Type,
@@ -6789,7 +6857,7 @@ impl<'a> Prototype<'a> {
                         // Unsolved scratch variables keep the original open-domain
                         // meaning; they are never published as invocation witnesses.
                         S::Var(var) => {
-                            built.0.push(Type::Parameter(var.0 as usize))
+                            built.0.push(Type::Parameter(var.0 as usize));
                         }
                         S::Rigid(name) => {
                             self.meter.work(
@@ -6805,7 +6873,7 @@ impl<'a> Prototype<'a> {
                                 let id: u32 = name
                                     .strip_prefix("image")
                                     .and_then(|id| id.parse().ok())
-                                    .ok_or_else(|| self.invalid())?;
+                                    .ok_or_else(Self::invalid)?;
                                 let mut known = false;
                                 for &(_, _, _, _, var) in &self.variables {
                                     self.meter.work(1)?;
@@ -6815,7 +6883,7 @@ impl<'a> Prototype<'a> {
                                     }
                                 }
                                 if !known {
-                                    return Err(self.invalid());
+                                    return Err(Self::invalid());
                                 }
                                 built.0.push(Type::Parameter(id as usize));
                             }
@@ -6860,7 +6928,7 @@ impl<'a> Prototype<'a> {
                                 pending.push(Job::Read(part));
                             }
                         }
-                        _ => return Err(self.invalid()),
+                        _ => return Err(Self::invalid()),
                     }
                 }
                 Job::Build(ty, n) => {
@@ -6927,7 +6995,7 @@ impl<'a> Prototype<'a> {
                                     index: *index,
                                     arguments: core::mem::take(&mut parts.0),
                                 },
-                                _ => return Err(self.invalid()),
+                                _ => return Err(Self::invalid()),
                             }
                         }
                         _ => unreachable!("scheduled source constructor"),
@@ -6945,10 +7013,8 @@ impl<'a> Prototype<'a> {
         closure: &crate::value::Closure,
         meanings: &[Type],
     ) -> Result<(), crate::admission::RunError> {
-        let body = program
-            .bodies
-            .get(closure.body)
-            .ok_or_else(|| self.invalid())?;
+        let body =
+            program.bodies.get(closure.body).ok_or_else(Self::invalid)?;
         self.retained_images(
             closure,
             body,
@@ -7062,14 +7128,14 @@ impl<'a> Prototype<'a> {
                             )));
                         }
                     }
-                    Err(self.invalid())
+                    Err(Self::invalid())
                 },
             )?;
             if !matches.0 || matches.1 {
                 return Ok(false);
             }
             if unknown {
-                return Err(self.invalid());
+                return Err(Self::invalid());
             }
         }
         Ok(true)
@@ -7130,7 +7196,7 @@ impl<'a> Prototype<'a> {
         )?;
         let rigids = vocabulary
             .iter()
-            .map(|name| name.as_str())
+            .map(alloc::string::String::as_str)
             .collect::<alloc::vec::Vec<_>>();
         let meter = Rc::clone(&self.meter);
         let mut charge = |nodes, edges, work| {
@@ -7184,6 +7250,10 @@ impl<'a> Prototype<'a> {
             )
         })
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one bounded fixpoint pass over the branch's obligations"
+    )]
     fn validate_branch(
         &mut self,
         program: &crate::mir::Program,
@@ -7930,6 +8000,10 @@ mod closure_context_tests {
     use alloc::{boxed::Box, vec, vec::Vec};
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn original_prefix_only_closures_project_from_actual_callable_without_caller(
     ) {
         let module=crate::parse::parse(crate::lex::lex("make = x => { y => (x,y) }\nidentity = x => x\n(make 7, identity, identity \"s\")")).unwrap();
@@ -8006,7 +8080,7 @@ mod closure_context_tests {
                 "genuine legacy prefix-only layout"
             );
             assert!(!shape.parameters.is_empty());
-            let strong = Rc::strong_count(closure);
+            let owners = Rc::strong_count(closure);
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
             let meanings = closure_context(
                 &program,
@@ -8054,7 +8128,7 @@ mod closure_context_tests {
                     matches!(&capture.0[0],Type::Meaning {index,..} if *index==integer)
                 );
             }
-            assert_eq!(Rc::strong_count(closure), strong);
+            assert_eq!(Rc::strong_count(closure), owners);
             assert_eq!(
                 closure.meanings.len(),
                 body.hidden.len(),
@@ -8081,7 +8155,7 @@ mod closure_context_tests {
                     RunBound::Nodes => limits.nodes -= 1,
                     RunBound::Edges => limits.edges -= 1,
                     RunBound::Work => limits.work -= 1,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
                     matches!(closure_context(&program,&machine.admission_shapes,closure,Some(expected),Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
@@ -8093,11 +8167,11 @@ mod closure_context_tests {
                     0 => invalid.body = usize::MAX,
                     1 => invalid.filled = vec![Value::Unit; body.arity + 1],
                     2 => {
-                        invalid.captures = vec![Value::Unit; body.captures + 1]
+                        invalid.captures = vec![Value::Unit; body.captures + 1];
                     }
                     3 => {
                         invalid.meanings =
-                            vec![Type::Unit; meanings.0.len() + 1]
+                            vec![Type::Unit; meanings.0.len() + 1];
                     }
                     4 => invalid.guards.push(crate::value::Guard {
                         spot: 0,
@@ -8107,7 +8181,7 @@ mod closure_context_tests {
                     }),
                     5 => {
                         invalid.meanings =
-                            vec![Type::Session(usize::MAX); meanings.0.len()]
+                            vec![Type::Session(usize::MAX); meanings.0.len()];
                     }
                     _ => unreachable!(),
                 }
@@ -8129,7 +8203,7 @@ mod closure_context_tests {
 /// Trusted-code reference inventory, before input shape or installed membership.
 /// The returned sites belong only to this borrowed prospective physical program.
 #[derive(Clone, Copy)]
-pub(crate) enum ReferenceOrigins<'a> {
+pub enum ReferenceOrigins<'a> {
     Uniform(&'a crate::admission::producer::Catalog),
     Bodies(&'a [Rc<crate::admission::producer::Catalog>]),
 }
@@ -8139,7 +8213,7 @@ struct GenerationReferences<'a> {
     target: &'a crate::admission::producer::Catalog,
 }
 
-pub(crate) fn program_references(
+pub fn program_references(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     roots: &[usize],
@@ -8147,7 +8221,7 @@ pub(crate) fn program_references(
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
     references_using(program, shapes, roots, None, meter)
 }
-pub(crate) fn program_generation_references(
+pub fn program_generation_references(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     roots: &[usize],
@@ -8356,10 +8430,10 @@ impl References<'_> {
         self.check(body, Space::Node, record.node)?;
         match record.target {
             ir::InstantiationTarget::Definition(index) => {
-                self.check(body, Space::Definition, index)?
+                self.check(body, Space::Definition, index)?;
             }
             ir::InstantiationTarget::Slot(index) => {
-                self.check(body, Space::Slot, index)?
+                self.check(body, Space::Slot, index)?;
             }
         }
         if let Some((dispatch, row)) = record.row {
@@ -8386,10 +8460,10 @@ impl References<'_> {
         }
         match value {
             crate::value::Value::Record(record) => {
-                self.check(body, Space::Meaning, record.meaning)?
+                self.check(body, Space::Meaning, record.meaning)?;
             }
             crate::value::Value::Meaning(meaning) => {
-                self.ty(body, meaning.as_type(), tables)?
+                self.ty(body, meaning.as_type(), tables)?;
             }
             crate::value::Value::Packed(packed) => {
                 self.ty(body, packed.source_type(), tables)?;
@@ -8525,10 +8599,10 @@ impl References<'_> {
         if let Some(owner) = shape.owner {
             match owner {
                 ir::InstantiationTarget::Definition(definition) => {
-                    self.check(index, Space::Definition, definition)?
+                    self.check(index, Space::Definition, definition)?;
                 }
                 ir::InstantiationTarget::Slot(slot) => {
-                    self.check(index, Space::Slot, slot)?
+                    self.check(index, Space::Slot, slot)?;
                 }
             }
         }
@@ -8673,7 +8747,7 @@ impl References<'_> {
                 self.ty(current, to, &tables)?;
             }
             Rvalue::Convert { predicate, .. } => {
-                self.predicate(current, predicate, &tables)?
+                self.predicate(current, predicate, &tables)?;
             }
             Rvalue::Pack { tag, .. } => self.ty(current, tag, &tables)?,
             Rvalue::Native { op, .. } => {
@@ -8695,6 +8769,10 @@ impl References<'_> {
         }
         Ok(())
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn run(&mut self) -> Result<(), crate::value::Reason> {
         use crate::mir::{Callee, Statement, Terminator, Witness};
         while let Some((body_index, block_index)) = self.pending.pop() {
@@ -8840,7 +8918,7 @@ impl References<'_> {
                             }
                         }
                         Callee::Derived { ty, .. } => {
-                            self.ty(body_index, ty, &tables)?
+                            self.ty(body_index, ty, &tables)?;
                         }
                         Callee::Dispatch { member, witness } => {
                             self.check(body_index, Space::Dispatch, *member)?;
@@ -8849,7 +8927,7 @@ impl References<'_> {
                             }
                             match witness {
                                 Witness::Meaning(ty) => {
-                                    self.ty(body_index, ty, &tables)?
+                                    self.ty(body_index, ty, &tables)?;
                                 }
                                 Witness::Value(_) => (),
                             }
@@ -8875,6 +8953,10 @@ mod code_reference_tests {
     use alloc::{vec, vec::Vec};
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn genuine_reachable_cfg_references_are_bounded_and_never_execute() {
         let module=crate::parse::parse(crate::lex::lex("type Pair<T> { left: T, right: T }\nidentity = x => x\nmake = x => { y => (x,y) }\nf: Integer -> Integer = { 0 => 7, x => x + 1 }\nr = Pair 1 2\na = [r.left, f 0]\n((make 7) \"s\", identity a)")).unwrap();
         let unit = crate::check::check(
@@ -8942,7 +9024,7 @@ mod code_reference_tests {
                     RunBound::Work => {
                         limits.work = if zero { 0 } else { limits.work - 1 }
                     }
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
                     matches!(program_references(&compiled.program,&shapes,&roots,Rc::new(RunMeter::new(limits))),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
@@ -8957,7 +9039,7 @@ mod code_reference_tests {
             match case {
                 0 => {
                     program.bodies[main].blocks[0].terminator =
-                        Terminator::Goto(usize::MAX)
+                        Terminator::Goto(usize::MAX);
                 }
                 1 => {
                     program.bodies[main].blocks[0].statements.insert(
@@ -9089,6 +9171,10 @@ mod call_context_tests {
     use alloc::vec::Vec;
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn genuine_nested_call_projects_parameters_result_and_witnesses_once() {
         let mut declarations = crate::decl::Declarations::new();
         declarations.commands("pub echo: a -> a").unwrap();
@@ -9156,7 +9242,7 @@ mod call_context_tests {
         let pair = |ty: &Type| {
             assert!(
                 matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Meaning {index:a,arguments:x},Type::Meaning {index:b,arguments:y}] if *a==integer && *b==string && x.is_empty() && y.is_empty()))
-            )
+            );
         };
         let fuel = machine.charged();
         let projected = call_context(
@@ -9212,7 +9298,7 @@ mod call_context_tests {
         let once = |ty: &Type| {
             assert!(
                 matches!(ty,Type::Tuple(parts) if matches!(parts.as_slice(),[Type::Parameter(first),Type::Meaning {index,..}] if *first==b && *index==integer))
-            )
+            );
         };
         once(&alias.parameters()[0]);
         once(alias.result());
@@ -9252,6 +9338,10 @@ mod instantiation_scope_tests {
     use alloc::{vec, vec::Vec};
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel(
     ) {
         let executable=crate::admission::producer::Executable::check_source("type W<A,B> { unit: () }\nimpl W<a,b> { probe: () -> Integer = _ => { x: W<a,b> = W ()\ny: W<c,c> = W ()\n0 }, call: Self -> Integer = self => Self.probe () }\nx: W<Integer,String> = W ()\nx.call",crate::decl::Declarations::new(),Vec::new(),crate::check::Options::default(),crate::admission::Limits::default(),crate::admission::ProducerLimits::default()).unwrap();
@@ -9368,7 +9458,7 @@ mod instantiation_scope_tests {
                 RunBound::Nodes => limits.nodes -= 1,
                 RunBound::Edges => limits.edges -= 1,
                 RunBound::Work => limits.work -= 1,
-                _ => unreachable!(),
+                RunBound::Members => unreachable!(),
             }
             let meter = Rc::new(RunMeter::new(limits));
             let mut meanings = initial();
@@ -9397,6 +9487,10 @@ mod generic_guard_context_tests {
     use alloc::{vec, vec::Vec};
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn genuine_generic_retained_tests_separate_creator_witnesses_and_local_suffixes(
     ) {
         for name in ["Integer", "String"] {
@@ -9621,7 +9715,7 @@ mod generic_guard_context_tests {
                         RunBound::Nodes => limits.nodes -= 1,
                         RunBound::Edges => limits.edges -= 1,
                         RunBound::Work => limits.work -= 1,
-                        _ => unreachable!(),
+                        RunBound::Members => unreachable!(),
                     }
                     assert!(
                         matches!(guard_test_contexts(&program,&machine.admission_shapes,guard,TestReach::References,Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(crate::admission::RunError::LimitExceeded {bound:actual,..}) if actual==bound)
@@ -9787,7 +9881,7 @@ mod prototype_conversion_tests {
                     RunBound::Work => {
                         limits.work = if zero { 0 } else { used.work - 1 }
                     }
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
                     matches!(solve(limits).0,Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
@@ -9796,6 +9890,10 @@ mod prototype_conversion_tests {
         }
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn image_namespaces_kinds_and_numeric_sessions_are_distinct() {
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut proof = Prototype::new(Rc::clone(&meter)).unwrap();
@@ -10100,7 +10198,7 @@ mod numeric_projection_tests {
                     RunBound::Work => {
                         limits.work = if zero { 0 } else { used.work - 1 }
                     }
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 let (result, _, failed) = run(limits);
                 assert!(result.is_err());
@@ -10286,8 +10384,16 @@ mod proof_replay_tests {
         );
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn numeric_source_alignment_handles_sums_roles_and_quota_replay() {
         use alloc::boxed::Box;
+        #[expect(
+            clippy::too_many_lines,
+            reason = "test scenario: one linear fixture and its assertions"
+        )]
         fn run(
             case: usize,
             reverse: bool,
@@ -10421,15 +10527,19 @@ mod proof_replay_tests {
                         RunBound::Nodes => used.nodes as u64,
                         RunBound::Edges => used.edges as u64,
                         RunBound::Work => used.work,
-                        _ => unreachable!(),
+                        RunBound::Members => unreachable!(),
                     };
                     for quota in [0, amount - 1, amount] {
                         let mut limits = RunLimits::default();
                         match bound {
-                            RunBound::Nodes => limits.nodes = quota as usize,
-                            RunBound::Edges => limits.edges = quota as usize,
+                            RunBound::Nodes => {
+                                limits.nodes = usize::try_from(quota).unwrap();
+                            }
+                            RunBound::Edges => {
+                                limits.edges = usize::try_from(quota).unwrap();
+                            }
                             RunBound::Work => limits.work = quota,
-                            _ => unreachable!(),
+                            RunBound::Members => unreachable!(),
                         }
                         let (result, _, exhausted) = run(case, reverse, limits);
                         if quota == amount {
@@ -10614,13 +10724,12 @@ mod proof_replay_tests {
                         assert!(proof.equation(&S::Var(var), &S::Unit)?);
                         proof.next_scope = 2;
                         match prefix {
-                            [] => Ok(ProofStep::Choice(2)),
                             [0] => {
                                 first_pending += 1;
                                 Ok(ProofStep::NumericPending)
                             }
                             [1] if allowance < 4 => Ok(ProofStep::Discovering),
-                            [1] => Ok(ProofStep::Choice(2)),
+                            [] | [1] => Ok(ProofStep::Choice(2)),
                             [1, 0] => Ok(ProofStep::Contradiction),
                             [1, 1] => {
                                 saw_later = true;
@@ -10650,15 +10759,19 @@ mod proof_replay_tests {
                 RunBound::Nodes => used.nodes as u64,
                 RunBound::Edges => used.edges as u64,
                 RunBound::Work => used.work,
-                _ => unreachable!(),
+                RunBound::Members => unreachable!(),
             };
             for quota in [0, amount - 1, amount] {
                 let mut limits = RunLimits::default();
                 match bound {
-                    RunBound::Nodes => limits.nodes = quota as usize,
-                    RunBound::Edges => limits.edges = quota as usize,
+                    RunBound::Nodes => {
+                        limits.nodes = usize::try_from(quota).unwrap();
+                    }
+                    RunBound::Edges => {
+                        limits.edges = usize::try_from(quota).unwrap();
+                    }
                     RunBound::Work => limits.work = quota,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 let (result, _, exhausted) = run(limits);
                 if quota == amount {
@@ -10674,6 +10787,10 @@ mod proof_replay_tests {
         }
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn every_replay_outcome_restores_the_same_baseline_and_drops_deep_trials() {
         extern crate std;
         std::thread::Builder::new()
@@ -10718,7 +10835,7 @@ mod proof_replay_tests {
                             &tables,
                         )?;
                         proof.meter.edges(2)?;
-                        proof.retained.push((&closure, 7));
+                        proof.retained.push((&raw const closure, 7));
                         proof.images.push((7, 100, 7));
                         proof.retain(&value, &Type::Unit, &tables)?;
                         proof.next_scope = 8;
@@ -10893,6 +11010,10 @@ mod pending_proof_tests {
     };
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn pure_owed_projection_and_fit_preserve_waiting_until_original_reply() {
         let mut declarations = crate::decl::Declarations::new();
         declarations
@@ -10941,11 +11062,10 @@ mod pending_proof_tests {
                 .expect("checked call retains its original shape");
             (
                 machine.charged(),
-                owed as *const super::super::Owed as usize,
-                &owed.expected as *const super::super::resource::Frozen
-                    as usize,
+                core::ptr::from_ref::<super::super::Owed>(owed) as usize,
+                &raw const owed.expected as usize,
                 (
-                    shape as *const InvocationShape as usize,
+                    core::ptr::from_ref::<InvocationShape>(shape) as usize,
                     shape.types.0.as_ptr() as usize,
                 ),
                 owed.refused,
@@ -11014,8 +11134,12 @@ mod pending_proof_tests {
                 for limit in [0, count - 1] {
                     let mut limits = RunLimits::default();
                     match bound {
-                        RunBound::Nodes => limits.nodes = limit as usize,
-                        RunBound::Edges => limits.edges = limit as usize,
+                        RunBound::Nodes => {
+                            limits.nodes = usize::try_from(limit).unwrap();
+                        }
+                        RunBound::Edges => {
+                            limits.edges = usize::try_from(limit).unwrap();
+                        }
                         RunBound::Work => limits.work = limit,
                         RunBound::Members => unreachable!(),
                     }
@@ -11156,6 +11280,10 @@ mod prepared_program_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn accepted_sort_keeps_nested_generic_key_and_written_row_shapes() {
         let mut declarations = crate::decl::Declarations::new();
         declarations
@@ -11216,7 +11344,7 @@ mod prepared_program_tests {
                         assert_ne!(calls, 0);
                         break (result, machine.charged(), calls);
                     }
-                    _ => panic!(
+                    Outcome::Request(_) => panic!(
                         "only the declared original comparison is requested"
                     ),
                 }
@@ -11262,6 +11390,10 @@ mod prepared_program_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn accepted_excess_application_specializes_the_returned_callable_own_parameter(
     ) {
         let mut declarations = crate::decl::Declarations::new();
@@ -11307,7 +11439,7 @@ mod prepared_program_tests {
                         super::super::Frame::Body(frame)
                             if frame.body == factory =>
                         {
-                            factory_seen = true
+                            factory_seen = true;
                         }
                         super::super::Frame::Body(frame)
                             if frame.body == generic =>
@@ -11356,7 +11488,7 @@ mod prepared_program_tests {
                                 }
                             }
                         }
-                        _ => (),
+                        super::super::Frame::Body(_) => (),
                     }
                 }
                 match stop {
@@ -11391,7 +11523,9 @@ mod prepared_program_tests {
                     }
                     super::super::Stop::Before(_)
                     | super::super::Stop::After(_, _) => (),
-                    _ => panic!("only original kind is requested"),
+                    super::super::Stop::Request(_) => {
+                        panic!("only original kind is requested")
+                    }
                 }
             }
             panic!("finite original excess execution");
@@ -11477,12 +11611,16 @@ mod prepared_program_tests {
                     charged.push(machine.charged());
                     return (result, charged);
                 }
-                _ => panic!("only actual echo requests"),
+                Outcome::Request(_) => panic!("only actual echo requests"),
             }
         }
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn exact_program_proof_budget_preserves_repeated_execution_fuel_and_owed_shapes(
     ) {
         let mut declarations = crate::decl::Declarations::new();
@@ -11641,6 +11779,10 @@ mod generation_reference_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses()
     {
         let mut source = new_source();
@@ -11766,10 +11908,14 @@ mod generation_reference_tests {
             for remaining in [0, amount - 1] {
                 let mut limits = exact;
                 match bound {
-                    RunBound::Nodes => limits.nodes = remaining as usize,
-                    RunBound::Edges => limits.edges = remaining as usize,
+                    RunBound::Nodes => {
+                        limits.nodes = usize::try_from(remaining).unwrap();
+                    }
+                    RunBound::Edges => {
+                        limits.edges = usize::try_from(remaining).unwrap();
+                    }
                     RunBound::Work => limits.work = remaining,
-                    _ => unreachable!(),
+                    RunBound::Members => unreachable!(),
                 }
                 assert!(
                     matches!(program_generation_references(&code.0.program, &shapes,
@@ -12059,6 +12205,10 @@ mod default_leaf_authority_tests {
     use alloc::vec::Vec;
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario: one linear fixture and its assertions"
+    )]
     fn actual_external_default_override_and_resource_schema_cannot_issue_intrinsic_leaf(
     ) {
         let mut declarations = crate::decl::Declarations::new();
@@ -12085,7 +12235,7 @@ mod default_leaf_authority_tests {
         .unwrap()
         .finish(&[], Rc::clone(&setup))
         .unwrap();
-        let (_installed, _owners, _lease) = ready.install(&mut checked);
+        let (installed, _owners, _lease) = ready.install(&mut checked);
         let outcome = run_installed(&mut checked);
         let Outcome::Request(Request::Call {
             declaration,
@@ -12204,7 +12354,7 @@ mod default_leaf_authority_tests {
         }));
         for (machine, program) in [
             (&mut ordinary, &code.0.program),
-            (&mut checked, _installed.as_ref()),
+            (&mut checked, installed.as_ref()),
         ] {
             let Outcome::Done(Ok(Value::Tuple(values))) =
                 machine.reply(program, Reply::Value(Ok(reply.clone())))
