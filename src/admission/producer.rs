@@ -1096,7 +1096,7 @@ impl Copier {
                     origin: self.origin(&checked.origin)?,
                     value: checked.value,
                     resolved: Rc::clone(&checked.resolved),
-                    typed: Rc::clone(&checked.typed),
+                    typed: Rc::clone(&checked.typed).into(),
                 });
         }
         for (node, constant) in &original.prepared {

@@ -364,7 +364,7 @@ fn check_mode(
                         origin: home.clone(),
                         value: body.value,
                         resolved: Rc::clone(&source_resolved),
-                        typed: Rc::clone(&typed),
+                        typed: Rc::clone(&typed).into(),
                     });
                 }
             }
@@ -385,7 +385,7 @@ fn check_mode(
                             origin: home.clone(),
                             value,
                             resolved: Rc::clone(&file.resolved),
-                            typed: Rc::clone(&file.typed),
+                            typed: Rc::clone(&file.typed).into(),
                         });
                     }
                 }
@@ -1907,7 +1907,7 @@ impl<'a> Projector<'a> {
                                 origin: origin.clone(),
                                 value,
                                 resolved: Rc::clone(&file.resolved),
-                                typed: Rc::clone(&file.typed),
+                                typed: Rc::clone(&file.typed).into(),
                             });
                         }
                     }
@@ -2457,7 +2457,7 @@ impl<'a> Projector<'a> {
                                     origin: origin.clone(),
                                     value,
                                     resolved: Rc::clone(&checked.resolved),
-                                    typed: Rc::clone(&checked.typed),
+                                    typed: Rc::clone(&checked.typed).into(),
                                 });
                             }
                         }
@@ -2478,7 +2478,8 @@ impl<'a> Projector<'a> {
                                             resolved: Rc::clone(
                                                 &checked.resolved,
                                             ),
-                                            typed: Rc::clone(&checked.typed),
+                                            typed: Rc::clone(&checked.typed)
+                                                .into(),
                                         },
                                     );
                                 }

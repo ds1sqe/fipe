@@ -1024,7 +1024,7 @@ mod retained_default_tests {
             origin: Origin::This,
             value: crate::ast::ExprId(0),
             resolved: Rc::clone(&resolved),
-            typed: Rc::clone(&shared),
+            typed: Rc::clone(&shared).into(),
         };
         let second = DeclaredExpression {
             value: crate::ast::ExprId(1),

@@ -558,7 +558,7 @@ pub(super) fn replace_recorded(
         return finished.clone();
     }
     let mut instance = instance.clone();
-    let typed = alloc::rc::Rc::make_mut(&mut instance.typed);
+    let typed = instance.typed.make_mut();
     replace_typed(typed, replacements);
     instance
 }
@@ -719,7 +719,7 @@ pub(super) fn apply_recorded_preserving(
         return instance.clone();
     }
     let mut instance = instance.clone();
-    let typed = alloc::rc::Rc::make_mut(&mut instance.typed);
+    let typed = instance.typed.make_mut();
     apply_recorded_facts(typed, subst);
     for value in typed.derived_defaults.values_mut() {
         apply_default_preserving(value, subst, pending);
@@ -955,7 +955,7 @@ mod pending_access_tests {
             origin: Origin::This,
             value,
             resolved: Rc::clone(&resolved),
-            typed: Rc::clone(&provisional),
+            typed: Rc::clone(&provisional).into(),
         };
         let access = Access {
             head: Type::Unit,
@@ -990,7 +990,7 @@ mod pending_access_tests {
             origin: Origin::This,
             value,
             resolved,
-            typed: Rc::new(outer),
+            typed: Rc::new(outer).into(),
         };
         let outer = super::apply_recorded_preserving(
             &outer,
@@ -1011,7 +1011,8 @@ mod pending_access_tests {
         finished.typed = Rc::new(Typed {
             main: Some(Type::Tuple(vec![Type::Unit])),
             ..Typed::default()
-        });
+        })
+        .into();
         let outer =
             super::replace_recorded(&outer, &[(provisional, finished.clone())]);
         let DefaultValue::Expression(replaced) = &outer.typed.accesses[&(0, 1)]

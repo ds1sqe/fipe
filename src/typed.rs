@@ -197,8 +197,14 @@ impl Teardown {
             Selected::Value { .. } | Selected::Declared { .. } => (),
         }
     }
-    fn expression(&mut self, expression: DeclaredExpression) {
-        self.0.push(OwnedMetadata::Typed(expression.typed));
+    fn expression(&mut self, mut expression: DeclaredExpression) {
+        self.link(&mut expression.typed);
+    }
+    /// Empties the link first, so its own `Drop` does not start a nested drain.
+    fn link(&mut self, link: &mut TypedLink) {
+        if let Some(typed) = link.0.take() {
+            self.0.push(OwnedMetadata::Typed(typed));
+        }
     }
     fn shape(&mut self, shape: &mut Shape) {
         SourceTypes::drain(&mut shape.ty);
@@ -351,8 +357,8 @@ impl Teardown {
         {
             self.expression(expression);
         }
-        for constructor in typed.constructors.drain(..) {
-            self.0.push(OwnedMetadata::Typed(constructor.typed));
+        for mut constructor in typed.constructors.drain(..) {
+            self.link(&mut constructor.typed);
         }
         for selected in typed.selected.values_mut() {
             Self::selected(selected);
@@ -709,7 +715,59 @@ pub struct DeclaredExpression {
     pub origin: crate::resolve::Origin,
     pub value: ExprId,
     pub resolved: alloc::rc::Rc<crate::resolve::Resolved>,
-    pub typed: alloc::rc::Rc<Typed>,
+    pub typed: TypedLink,
+}
+
+/// A checked tree held by another one: a supplied expression or constructor.
+///
+/// Each default or host-constant instance mints a new [`Typed`], so these
+/// links chain across declarations as far as the source's defaults reach.
+/// The last owner releases the tree through the shared teardown worklist,
+/// so dropping any owner of the chain uses constant stack. `Typed` itself
+/// keeps no `Drop`, so its public fields can still be moved out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TypedLink(Option<alloc::rc::Rc<Typed>>);
+
+impl From<alloc::rc::Rc<Typed>> for TypedLink {
+    fn from(typed: alloc::rc::Rc<Typed>) -> Self {
+        Self(Some(typed))
+    }
+}
+
+impl core::ops::Deref for TypedLink {
+    type Target = alloc::rc::Rc<Typed>;
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("only teardown empties a link")
+    }
+}
+
+impl TypedLink {
+    /// The tree to edit, cloned first if another owner shares it.
+    ///
+    /// # Panics
+    ///
+    /// Never: only teardown empties a link, and it drops the link at once.
+    pub fn make_mut(&mut self) -> &mut Typed {
+        alloc::rc::Rc::make_mut(
+            self.0.as_mut().expect("only teardown empties a link"),
+        )
+    }
+}
+
+impl core::fmt::Debug for TypedLink {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl Drop for TypedLink {
+    fn drop(&mut self) {
+        if let Some(typed) = self.0.take() {
+            if alloc::rc::Rc::strong_count(&typed) == 1 {
+                drain_typed([typed]);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -718,7 +776,7 @@ pub(crate) struct DeclaredConstructor {
     pub home: crate::resolve::Origin,
     pub roots: Vec<ExprId>,
     pub resolved: alloc::rc::Rc<crate::resolve::Resolved>,
-    pub typed: alloc::rc::Rc<Typed>,
+    pub typed: TypedLink,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1575,7 +1633,7 @@ pub(crate) fn deep_typed_chain(
             origin: crate::resolve::Origin::This,
             value: ExprId(0),
             resolved: Rc::clone(&resolved),
-            typed: child,
+            typed: child.into(),
         });
         child = Rc::new(typed);
     }
@@ -1616,11 +1674,11 @@ mod teardown_tests {
                     )
                     .unwrap(),
                 );
-                let expression = |typed| DeclaredExpression {
+                let expression = |typed: Rc<Typed>| DeclaredExpression {
                     origin: crate::resolve::Origin::This,
                     value: ExprId(0),
                     resolved: Rc::clone(&resolved),
-                    typed,
+                    typed: typed.into(),
                 };
                 let mut child = Rc::new(Typed::default());
                 let weak_child = Rc::downgrade(&child);
@@ -1720,6 +1778,79 @@ mod teardown_tests {
                         && weak_child.upgrade().is_none()
                         && weak_source.upgrade().is_none()
                 );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    /// Each default or host-constant instance mints a new `Typed`, so the
+    /// declared chain grows with the source, not with expression depth.
+    #[test]
+    fn bare_typed_drops_a_long_declared_chain_with_constant_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let module =
+                    Rc::new(crate::parse::parse(crate::lex::lex("1")).unwrap());
+                let resolved = Rc::new(
+                    crate::resolve::resolve(
+                        &module,
+                        &crate::decl::Declarations::new(),
+                        &[],
+                    )
+                    .unwrap(),
+                );
+                let mut child = Rc::new(Typed::default());
+                let innermost = Rc::downgrade(&child);
+                for i in 0..20_000 {
+                    let origin = || crate::resolve::Origin::This;
+                    let mut typed = Typed::default();
+                    // Every holder of a checked supplied expression is a link.
+                    if i % 5 == 4 {
+                        typed.constructors.push(DeclaredConstructor {
+                            dependencies: Vec::new(),
+                            home: origin(),
+                            roots: Vec::new(),
+                            resolved: Rc::clone(&resolved),
+                            typed: child.into(),
+                        });
+                        child = Rc::new(typed);
+                        continue;
+                    }
+                    let expression = DeclaredExpression {
+                        origin: origin(),
+                        value: ExprId(0),
+                        resolved: Rc::clone(&resolved),
+                        typed: child.into(),
+                    };
+                    match i % 5 {
+                        0 => typed.declared.push(expression),
+                        1 => {
+                            typed
+                                .default_instances
+                                .insert((i, 0, 0), expression);
+                        }
+                        2 => typed.tests.push(Test {
+                            origin: origin(),
+                            owner: Type::Unit,
+                            self_site: crate::token::Span::default(),
+                            value: ExprId(0),
+                            expression: Some(expression),
+                        }),
+                        _ => {
+                            typed.derived_defaults.insert(
+                                (i, 0),
+                                DefaultValue::Expression(Box::new(expression)),
+                            );
+                        }
+                    }
+                    child = Rc::new(typed);
+                }
+                let Ok(typed) = Rc::try_unwrap(child) else {
+                    unreachable!("the chain head has one owner")
+                };
+                drop(typed);
+                assert!(innermost.upgrade().is_none());
             })
             .unwrap()
             .join()

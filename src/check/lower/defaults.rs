@@ -187,7 +187,7 @@ impl Index {
             home: home_origin(&source.home, origin),
             parameters_home: source.parameters_home.clone(),
             resolved: recorded.resolved.clone(),
-            typed: recorded.typed.clone(),
+            typed: Rc::clone(&recorded.typed),
             roots: alloc::vec![recorded.value],
         };
         let (inputs, contribution) = self.replay_plan(&instance);

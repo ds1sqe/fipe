@@ -485,7 +485,7 @@ mod lexical_tests {
             origin: Origin::This,
             value: ExprId(0),
             resolved: Rc::new(resolved.clone()),
-            typed: Rc::new(crate::typed::Typed::default()),
+            typed: Rc::new(crate::typed::Typed::default()).into(),
         };
         infer.journal_list(|state| &mut state.pending_defaults);
         infer
@@ -562,7 +562,7 @@ mod lexical_guard_tests {
             origin: Origin::This,
             value: crate::ast::ExprId(0),
             resolved: Rc::new(resolved.clone()),
-            typed: Rc::new(crate::typed::Typed::default()),
+            typed: Rc::new(crate::typed::Typed::default()).into(),
         };
         infer
             .state

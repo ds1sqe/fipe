@@ -500,7 +500,7 @@ impl Requirements {
                 },
                 value: checked.value,
                 resolved: Rc::clone(&checked.resolved),
-                typed: Rc::clone(&checked.typed),
+                typed: Rc::clone(&checked.typed).into(),
             });
         }
         let mut indexes = BTreeMap::new();
@@ -667,7 +667,7 @@ impl Requirements {
                 origin: copier.origin(&checked.origin)?,
                 value: checked.value,
                 resolved: Rc::clone(&checked.resolved),
-                typed: Rc::clone(&checked.typed),
+                typed: Rc::clone(&checked.typed).into(),
             });
         }
         Ok(result)
@@ -880,7 +880,7 @@ impl Requirements {
                     origin: copier.origin(&checked.origin)?,
                     value: checked.value,
                     resolved: Rc::clone(&checked.resolved),
-                    typed: Rc::clone(&checked.typed),
+                    typed: Rc::clone(&checked.typed).into(),
                 });
             }
         } else {

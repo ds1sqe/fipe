@@ -2136,7 +2136,7 @@ impl<'a> Infer<'a> {
             dependencies: Vec::new(),
             roots,
             resolved,
-            typed: Rc::new(typed),
+            typed: Rc::new(typed).into(),
         };
         // Publish only finalized reached locals; every entry shares the same source transaction.
         for (at, local) in frozen {
@@ -2391,7 +2391,7 @@ impl<'a> Infer<'a> {
             origin: home.clone(),
             value,
             resolved: Rc::clone(&resolved),
-            typed: Rc::new(crate::typed::Typed::default()),
+            typed: Rc::new(crate::typed::Typed::default()).into(),
         };
         let use_start = self.state.uses.len();
         self.journal_list(|state| &mut state.pending_defaults);
@@ -2450,7 +2450,7 @@ impl<'a> Infer<'a> {
                         origin: home.clone(),
                         value,
                         resolved: Rc::clone(&resolved),
-                        typed: Rc::new(typed),
+                        typed: Rc::new(typed).into(),
                     },
                     failure,
                     uses,
@@ -2498,10 +2498,10 @@ impl<'a> Infer<'a> {
             }
             // Keep provisional Rc identities until the exact child replacements below.
             let mut instance = plan.instance.clone();
-            instance.typed = Rc::new(core::mem::take(&mut refreshed));
+            instance.typed = Rc::new(core::mem::take(&mut refreshed)).into();
             instance =
                 super::record::replace_recorded(&instance, &replacements);
-            let typed = Rc::make_mut(&mut instance.typed);
+            let typed = instance.typed.make_mut();
             typed.schemes.extend(
                 self.items.iter().zip(&self.state.status).filter_map(
                     |(item, status)| {
@@ -2633,7 +2633,7 @@ impl<'a> Infer<'a> {
         for plan in phase1.iter().rev() {
             let mut instance =
                 super::record::replace_recorded(&plan.instance, &finished);
-            let typed = Rc::make_mut(&mut instance.typed);
+            let typed = instance.typed.make_mut();
             typed.hidden =
                 self.record_hidden_seed(&typed.schemes, typed, &seed);
             finished.push((Rc::clone(&plan.instance.typed), instance));
@@ -2728,7 +2728,7 @@ impl<'a> Infer<'a> {
                     origin: home.clone(),
                     value,
                     resolved,
-                    typed: Rc::new(typed),
+                    typed: Rc::new(typed).into(),
                 },
             );
         }
