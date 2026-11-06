@@ -117,6 +117,9 @@ fn assert_refused(module: &str, text: &str) {
         machine.next_stop(limits),
         Err(RunError::InvalidCall)
     ));
+    let mut host = Host::default();
+    assert!(machine.dispatch(&mut host, limits).is_err());
+    assert!(host.calls.is_empty(), "{text}");
 }
 
 /// Admitted, driven to its end, and equal to the ordinary Machine.
@@ -218,6 +221,31 @@ fn sort_through_a_modeled_written_row_is_admitted() {
     assert_admitted(ECHO, &format!("{K_LT}type W: Ord {{ inner: K }}\ng = methods.good 1\nkey = x => W (K x)\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"), 1);
 }
 
+// The free `read` enters the written `read` row of its target `T`.
+
+const P_READ: &str = "type P: Read { n: Integer }\nimpl P: Read { read = s => Ok (P (methods.echo 1)) }\n";
+
+#[test]
+fn free_reads_into_written_rows_refuse() {
+    for text in [
+        format!("{P_READ}g = methods.good 1\nr: Result<P, ParseError> = read \"x\"\nr | {{ Ok p => p.n, Err e => 0 }}"),
+        format!("{P_READ}r: Result<P, ParseError> = read \"x\"\nr | {{ Ok p => p.n, Err e => 0 }}"),
+        format!("{P_READ}rd: String -> Integer = s => {{ r: Result<P, ParseError> = read s\nr | {{ Ok p => p.n, Err e => 0 }} }}\ng = methods.good 1\nrd \"x\""),
+        format!("{P_READ}rd: Read a => String -> Maybe<a> = s => (read s) | {{ Ok v => Just v, Err e => Nothing }}\ng = methods.good 1\nm: Maybe<P> = rd \"x\"\nm | {{ Just p => p.n, Nothing => 0 }}"),
+        format!("{P_READ}type W {{ p: P }}\ng = methods.good 1\nr: Result<P, ParseError> = read \"x\"\nr | {{ Ok q => (W q).p.n, Err e => 0 }}"),
+    ] {
+        assert_refused(ECHO, &text);
+    }
+}
+
+#[test]
+fn free_reads_the_prelude_reads_are_admitted() {
+    let integer = "g = methods.good 1\nr: Result<Integer, ParseError> = read \"4\"\nr | { Ok p => p, Err e => 0 }";
+    assert_admitted(ECHO, integer, 1);
+    // A written `read` row of another meaning is not entered.
+    assert_admitted(ECHO, &format!("{P_READ}{integer}"), 1);
+}
+
 // The F2 shapes: no Host member at all, but an intrinsic reached only
 // through an unmodeled walk would be missing from the installed natives.
 
@@ -229,6 +257,8 @@ fn intrinsics_behind_unmodeled_walks_refuse_rather_than_fault() {
         "type K: Show { n: Integer }\nimpl K: Show { show = self => (show (self.n * 3)) }\ntype W: Show { inner: K }\nshow (W (K 5))",
         &format!("{K_LT}type W: Ord {{ items: Vec<K> }}\nkey = x => {{ items: Vec<K> = [K x]\nW items }}\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"),
         "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((show self.n) | len) }\nimpl V: Zero { zero = V 0 }\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n",
+        "type Q: Read { n: Integer }\nimpl Q: Read { read = s => Ok (Q (len s)) }\nr: Result<Q, ParseError> = read \"xyz\"\nr | { Ok p => p.n, Err e => 0 }",
+        "type Q: Read { n: Integer }\nimpl Q: Read { read = s => Ok (Q (len (show 12345))) }\nr: Result<Q, ParseError> = read \"xyz\"\nr | { Ok p => p.n, Err e => 0 }",
     ] {
         assert_refused(ECHO, text);
     }

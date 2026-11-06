@@ -724,7 +724,7 @@ impl<'a> InputRoots<'a> {
                         complete &= trace.native_walk_modeled(
                             program,
                             *declaration,
-                            shape.parameters(),
+                            &shape,
                             meter,
                         )?;
                         if let Some(evidence) =
@@ -6985,62 +6985,65 @@ impl<'a> Trace<'a> {
         }
     }
 
-    /// Whether a native that may hand its operands to a member (the walks of
-    /// `eq`, `cmp` and `show`, `len` off a sequence or text, `sum`'s `add`
-    /// and `zero`, `count`'s `eq`) can reach no written row the graph does
-    /// not enter: no position of an operand type selects a written row of
-    /// those members. Any other native touches no member.
+    /// Whether a native can reach no written row the graph does not enter.
+    /// Its member use comes from `native_members`, which classifies every
+    /// prelude native: one that walks its operands must meet no written row
+    /// of those members at any position of an operand type; `read` must
+    /// meet none on its target; one the graph does not model is incomplete.
     fn native_walk_modeled(
         &self,
         program: &crate::mir::Program,
         declaration: usize,
-        parameters: &[ir::Type],
+        shape: &crate::vm::admission::InvocationShape,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
-        let invalid = || RunError::InvalidReference {
-            at: Locator::default(),
-        };
-        let labels: &[&str] = {
-            let tables = program.tables.borrow();
-            let native =
-                tables.declarations.get(declaration).ok_or_else(invalid)?;
-            if Some(native.namespace) != tables.prelude_namespace {
-                return Ok(true);
+        use crate::vm::admission::NativeMembers;
+        let parameters = shape.parameters();
+        match crate::vm::admission::native_members(
+            program,
+            declaration,
+            shape,
+            meter,
+        )? {
+            // The sort callback models its key comparisons (`sort_comparisons`).
+            NativeMembers::None | NativeMembers::Sort => Ok(true),
+            NativeMembers::Unmodeled => Ok(false),
+            NativeMembers::Walk(labels) => {
+                self.walk_modeled(program, labels, parameters, meter)
             }
-            match native.label.as_str() {
-                "eq" | "count" => &["eq"],
-                "cmp" => &["cmp"],
-                "show" => &["show"],
-                // A sequence or text extent is read without a member.
-                "len" if parameters.first().is_some_and(|ty| matches!(ty, ir::Type::Array { .. })
-                    || matches!(ty, ir::Type::Meaning { index, .. }
-                        if [self.prelude.vec, self.prelude.string].contains(&Some(*index)))) => return Ok(true),
-                "len" => &["len"],
-                "sum" => &["add", "zero"],
-                _ => return Ok(true),
+            // A sequence or text extent is read without a member.
+            NativeMembers::Len
+                if parameters.first().is_some_and(|ty| {
+                    matches!(ty, ir::Type::Array { .. })
+                        || matches!(ty, ir::Type::Meaning { index, .. }
+                            if [self.prelude.vec, self.prelude.string].contains(&Some(*index)))
+                }) =>
+            {
+                Ok(true)
             }
-        };
-        self.walk_modeled(program, labels, parameters, meter)
+            NativeMembers::Len => {
+                self.walk_modeled(program, &["len"], parameters, meter)
+            }
+            // `written_read` selects by the target's head alone.
+            NativeMembers::Read(target) => {
+                let ir::Type::Meaning { index, .. } = target else {
+                    return Ok(false);
+                };
+                Ok(Self::written_receivers(program, &["read"], meter)?
+                    .is_some_and(|written| !written.contains(&index)))
+            }
+        }
     }
 
-    /// Whether a structural walk over values of the `parameters` types can
-    /// select no written row of the `labels` members at any position.
-    fn walk_modeled(
-        &self,
+    /// The meanings with a written or host row of the `labels` members;
+    /// `None` when such a row's receiver is not a meaning, as it may match
+    /// any type. Prelude-native and derived rows are not written.
+    fn written_receivers(
         program: &crate::mir::Program,
         labels: &[&str],
-        parameters: &[ir::Type],
         meter: &Rc<RunMeter>,
-    ) -> Result<bool, RunError> {
-        // ponytail: a fixed visit cap stands in for a finite-shape proof of
-        // non-uniform recursive types; past it the native stays incomplete.
-        const VISITS: usize = 64;
-        let invalid = || RunError::InvalidReference {
-            at: Locator::default(),
-        };
+    ) -> Result<Option<Vec<usize>>, RunError> {
         let tables = program.tables.borrow();
-        // The meanings with a written row of those members; a written row on
-        // any other receiver may match every position.
         let mut written = Vec::new();
         for member in &tables.dispatch {
             meter.work(1)?;
@@ -7062,10 +7065,33 @@ impl<'a> Trace<'a> {
                         meter.edges(1)?;
                         written.push(index);
                     }
-                    _ => return Ok(false),
+                    _ => return Ok(None),
                 }
             }
         }
+        Ok(Some(written))
+    }
+
+    /// Whether a structural walk over values of the `parameters` types can
+    /// select no written row of the `labels` members at any position.
+    fn walk_modeled(
+        &self,
+        program: &crate::mir::Program,
+        labels: &[&str],
+        parameters: &[ir::Type],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        // ponytail: a fixed visit cap stands in for a finite-shape proof of
+        // non-uniform recursive types; past it the native stays incomplete.
+        const VISITS: usize = 64;
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let Some(written) = Self::written_receivers(program, labels, meter)?
+        else {
+            return Ok(false);
+        };
+        let tables = program.tables.borrow();
         let mut seen: Vec<ir::Type> = Vec::new();
         let mut pending = Vec::new();
         for ty in parameters {

@@ -97,11 +97,23 @@ run it:
 - a `sort` whose keys meet a written row under sequence or array elements, a
   multi-constructor field or a recursive position, or a host-declared row;
 - a written or host row selected by its witness alone, such as `Literal`;
+- a free `read` whose target, the `T` of its `Result<T, ParseError>`, has a
+  written or host `read` row, or is not yet a known meaning. The prelude's own
+  readers (`Integer`, `F64`, `String`, ...) are admitted. The prelude `default`
+  native builds an empty sequence and enters no row;
 - a scalar read through a switch on a native's non-primitive result, and the
   elements of such a result, such as `xs | enumerate | map f`;
 - a read of a global callable after a call the graph cannot prove leaves the
   global unchanged, such as a `map` or a `sort --by` over written-row keys
-  initializing another global of the same line.
+  initializing another global of the same line;
+- higher-order use of a parameter inside an input or reply callback, as its
+  arguments have no source;
+- Host reply data other than callables and tuples of callables and primitive
+  scalars, when code needs its values.
+
+Each prelude native is classified by the members it can enter: none, mapped
+members whose walks are checked as above, or unmodeled. A native that is not
+classified is refused.
 
 So a call the graph did not trace is never reached by an admitted run.
 
@@ -122,6 +134,7 @@ Sources: [`CheckedMachine::enter`](../src/admission/runtime.rs),
 [`input_spot`](../src/vm/admission.rs),
 [`CheckedMachine::prove`](../src/admission/runtime.rs),
 [`Trace::first_incomplete`](../src/admission/graph.rs),
+[`native_members`](../src/vm/admission.rs),
 [`begin_installed_with_input`](../src/vm/admission.rs).
 
 ## Lifecycle

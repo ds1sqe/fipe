@@ -515,8 +515,9 @@ assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(3)))));
 A handler may return any `R`; the driver turns it into a `Reply`. An admission
 refusal of a run, a dispatch or a reply returns a `RunError` before any effect
 and leaves the machine, including any owed call, unchanged. A run that reaches a
-walk the admission graph does not model yet is refused as `Incomplete`; runtime
-admission lists those walks.
+walk the admission graph does not model yet, such as a free `read` into a type
+with a written `read` row, is refused as `Incomplete`; runtime admission lists
+those walks.
 
 ## Session
 

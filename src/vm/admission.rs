@@ -2129,6 +2129,134 @@ pub fn native_default(
         .map(|native| matches!(native, super::natives::Native::Default(_)))
 }
 
+/// The dispatch members a prelude native can hand values to, as the VM's
+/// natives call them (`natives::Members` and its readers). The match is
+/// exhaustive, so a new native must be classified before it is admitted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeMembers {
+    /// Consults no member.
+    None,
+    /// Walks its parameters' values, entering written rows of these members.
+    Walk(&'static [&'static str]),
+    /// `len`: a sequence or text extent directly, any other value its `len`
+    /// row.
+    Len,
+    /// `sort`: orders its keys through `cmp`; the sort callback models it.
+    Sort,
+    /// `read`: enters the written `read` row of this type, if it has one.
+    Read(Type),
+    /// A member use the graph does not model.
+    Unmodeled,
+}
+
+/// Classify a prelude native's member use (see [`NativeMembers`]). `read`
+/// reads `T` of the call's `Result<T, ParseError>` as `Native::Read` does:
+/// by the prelude for a number, text or collection, else by `T`'s row.
+pub fn native_members(
+    program: &crate::mir::Program,
+    declaration: usize,
+    shape: &InvocationShape,
+    meter: &Rc<RunMeter>,
+) -> Result<NativeMembers, crate::admission::RunError> {
+    use super::natives::{Native as N, Of};
+    Ok(match checked_native(program, declaration, meter)? {
+        // walk.rs eq_step; order.rs Count (eq per item).
+        N::Eq | N::Count => NativeMembers::Walk(&["eq"]),
+        // walk.rs cmp_step.
+        N::Cmp => NativeMembers::Walk(&["cmp"]),
+        // walk.rs show_step.
+        N::Show => NativeMembers::Walk(&["show"]),
+        // pending.rs Sum: `add` per pair, `zero` of the result when empty.
+        N::Sum => NativeMembers::Walk(&["add", "zero"]),
+        // immediate.rs Len: `member_call(len)` off a non-extent.
+        N::Len => NativeMembers::Len,
+        // order.rs Sort: `Walk::cmp` over the keys.
+        N::Sort => NativeMembers::Sort,
+        // immediate.rs Read: `written_read` when `T` is a program meaning.
+        N::Read(_) => {
+            let Type::Meaning { arguments, .. } = shape.result() else {
+                return Ok(NativeMembers::Unmodeled);
+            };
+            match arguments.first() {
+                None => NativeMembers::None,
+                Some(target @ Type::Meaning { .. }) => {
+                    match super::natives::of_type(
+                        target,
+                        &program.tables.borrow(),
+                    ) {
+                        Of::Other => NativeMembers::Read(
+                            copy_type(target, meter)?.0.pop().ok_or_else(
+                                || crate::admission::RunError::InvalidReference {
+                                    at: crate::admission::Locator::default(),
+                                },
+                            )?,
+                        ),
+                        _ => NativeMembers::None,
+                    }
+                }
+                // A parameter or session slot is a meaning only at run time.
+                Some(_) => NativeMembers::Unmodeled,
+            }
+        }
+        // immediate.rs: these arms never reach `member_call`, a `Walk` or
+        // `written_read`. `Default` is the empty sequence, not `Walk::default`.
+        N::Add
+        | N::Sub
+        | N::Mul
+        | N::Div
+        | N::Rem
+        | N::Not
+        | N::Concat
+        | N::Literal(_)
+        | N::Zero(_)
+        | N::Default(_)
+        | N::Round
+        | N::Trunc
+        | N::Floor
+        | N::Ceil
+        | N::Sqrt
+        | N::Sin
+        | N::Cos
+        | N::Atan2
+        | N::Hypot
+        | N::Map
+        | N::Pure(_)
+        | N::Then
+        | N::Empty
+        | N::Or
+        | N::Fold
+        | N::Filter
+        | N::First
+        | N::Head
+        | N::Take
+        | N::Fault
+        | N::Log
+        | N::Sequence
+        | N::To
+        | N::Try
+        | N::Bytes
+        | N::Utf8
+        | N::Lines
+        | N::Words
+        | N::Split
+        | N::Join
+        | N::Lower
+        | N::Upper
+        | N::Flatten
+        | N::Collect
+        | N::Drop
+        | N::Last
+        | N::Nth
+        | N::Reverse
+        | N::Enumerate
+        | N::Zip
+        | N::Contains
+        | N::StartsWith
+        | N::EndsWith
+        | N::Replace => NativeMembers::None,
+    })
+}
+
 pub fn native_callback_shape(
     program: &crate::mir::Program,
     shape: &InvocationShape,
