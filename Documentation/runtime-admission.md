@@ -11,10 +11,9 @@ compiled program and discovers a missing handler only when its request arrives,
 after earlier effects. The guarded path moves that discovery before the first
 effect.
 
-**Availability.** The guarded types are not yet exported from the crate. The
-public route today is the legacy `Machine` path. This page describes the guarded
-design and its API as implemented inside `fipe::admission`; the names below are
-the ones that module uses.
+**Availability.** Every type on this page is exported flat from
+`fipe::admission`, for example `fipe::admission::CheckedMachine`. The legacy
+`Machine` path stays available beside it.
 
 ## Pieces
 

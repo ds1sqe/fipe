@@ -444,10 +444,10 @@ first effect, that the Host implements the members the run can reach:
 - A reply of the wrong shape Faults the run (`Host`); a reply with none owed or
   of the wrong kind panics; the driver matches replies to calls itself.
 
-The guarded path in `fipe::admission` does those checks first. It is not yet
-exported from the crate; [runtime admission](../runtime-admission.md) owns its
-guarantees, lifecycle, limits and errors. Its run entry, with a handler table
-built from the Host's own checked header:
+The guarded path in `fipe::admission` does those checks first. Its types are
+exported flat from that module; [runtime admission](../runtime-admission.md)
+owns its guarantees, lifecycle, limits and errors. Its run entry, with a handler
+table built from the Host's own checked header:
 
 ~~~text
 Entry::new(selector, Transport, handler: Fn(&mut H, Invocation) -> R) -> Entry<'p, H, R>

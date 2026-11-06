@@ -109,7 +109,7 @@ succeeds. [The embedding API](api/09-embed.md#requests-and-replies) owns the pre
 request, reply and input contracts.
 
 This walkthrough drives the `Machine` directly, so a missing handler surfaces
-only when its request arrives. The guarded path, not yet exported, proves every
+only when its request arrives. The guarded path in `fipe::admission` proves every
 reachable call against your handler table before the first effect; see
 [runtime admission](runtime-admission.md).
 
