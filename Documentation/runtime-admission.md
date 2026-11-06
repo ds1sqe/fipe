@@ -73,10 +73,14 @@ run while part of its graph is unchecked. The gate checks, in this order:
    inside it must have well-formed parts. Otherwise `InputMismatch` or
    `InvalidInputReference`.
 4. **Graph.** The complete call graph is traced from the run's entries and the
-   callbacks in its input, including dispatch rows and native callbacks. Every
-   reached Host call is matched to a profile entry, its source contract is
+   callbacks in its input, including dispatch rows and native callbacks. Code
+   that runs at a site other than a call is entered as well: the `where` test
+   bodies of an argument's entry, of a gate pattern and of a checked
+   conversion, and the input guards of an admitted argument. Every Host call in
+   the traced code is matched to a profile entry, its source contract is
    compared with the profile's header, and its transport is checked. Every
-   reached intrinsic is checked against the session's intrinsic catalog.
+   intrinsic call in the traced code is checked against the session's intrinsic
+   catalog, and only those intrinsics are installed.
    Otherwise `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport`,
    `MissingIntrinsic` or `IncompatibleIntrinsic`. Then the trace itself must be
    complete: every call the run can enter has known targets, including, for an
@@ -99,7 +103,9 @@ run it:
 - a written or host row selected by its witness alone, such as `Literal`;
 - a free `read` whose target, the `T` of its `Result<T, ParseError>`, has a
   written or host `read` row, or is not yet a known meaning. The prelude's own
-  readers (`Integer`, `F64`, `String`, ...) are admitted. The prelude `default`
+  readers (`Integer`, `F64`, `String`, ...) are admitted. A refinement such as
+  `Natural` or `type Pos: Integer where 0 < self` is read by its base's reader,
+  and its test then runs as an entry, traced as above. The prelude `default`
   native builds an empty sequence and enters no row;
 - a scalar read through a switch on a native's non-primitive result, and the
   elements of such a result, such as `xs | enumerate | map f`;
@@ -115,7 +121,21 @@ Each prelude native is classified by the members it can enter: none, mapped
 members whose walks are checked as above, or unmodeled. A native that is not
 classified is refused.
 
-So a call the graph did not trace is never reached by an admitted run.
+Each statement, value and terminator form of the lowered code is classified the
+same way, by the code it runs: none, a call the trace follows, test bodies or
+guards the trace enters, or unmodeled. A reached unmodeled form, such as a
+native computed as a value, is refused as `Incomplete` at its site. So every
+form of a traced body that runs program code either leads into traced code or
+refuses the run. The refusals listed above remain
+imprecise: the walks are refused, not modelled.
+
+The work to model those walks rather than refuse them is tracked as the
+`core04-walk-precision` gate. It covers: derived and native walks that meet
+written or host rows (`==`, `<`, `show`, `len`, `sum`, `count`, `sort` keys,
+witness-selected rows), a free `read` into a type with a written `read` row or
+an open target, `read` used as a value, a native's non-primitive result read
+through a switch, global reads after a call that may rewrite the global, and
+higher-order parameters of input and reply callbacks.
 
 Earlier steps win: a wrong arity together with a missing member reports
 `InputArity`, and a top-level type mismatch reports `InputMismatch` even when the
@@ -135,6 +155,8 @@ Sources: [`CheckedMachine::enter`](../src/admission/runtime.rs),
 [`CheckedMachine::prove`](../src/admission/runtime.rs),
 [`Trace::first_incomplete`](../src/admission/graph.rs),
 [`native_members`](../src/vm/admission.rs),
+[`statement_code`](../src/vm/admission.rs),
+[`Trace::site_code`](../src/admission/graph.rs),
 [`begin_installed_with_input`](../src/vm/admission.rs).
 
 ## Lifecycle

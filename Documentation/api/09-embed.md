@@ -517,7 +517,8 @@ refusal of a run, a dispatch or a reply returns a `RunError` before any effect
 and leaves the machine, including any owed call, unchanged. A run that reaches a
 walk the admission graph does not model yet, such as a free `read` into a type
 with a written `read` row, is refused as `Incomplete`; runtime admission lists
-those walks.
+those walks. A refinement's `where` test that runs at an argument, a gate
+pattern or a `read` is traced like any other code.
 
 ## Session
 
