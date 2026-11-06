@@ -70,8 +70,8 @@ use crate::{
 use alloc::{rc::Rc, vec::Vec};
 
 /// Original VM state and the authentic owners of its installed body map.
-/// This remains private until every checked event route is connected.
-pub(crate) struct CheckedMachine<'binding, H, R> {
+/// Every run entry is admitted against one immutable [`Profile`] first.
+pub struct CheckedMachine<'binding, H, R> {
     machine: crate::vm::Machine,
     profile: Rc<Profile<'binding, H, R>>,
     installed: Option<Installed<'binding, H, R>>,
@@ -144,7 +144,9 @@ struct OwedCall<'binding, H, R> {
     dispatched: bool,
 }
 impl<'binding, H, R> CheckedMachine<'binding, H, R> {
-    pub(crate) fn new(
+    /// An idle machine over `profile`; `fuel` is the ordinary VM budget.
+    #[must_use]
+    pub fn new(
         profile: Rc<Profile<'binding, H, R>>,
         fuel: Option<u64>,
     ) -> Self {
