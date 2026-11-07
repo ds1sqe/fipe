@@ -1091,6 +1091,16 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     };
                     (declaration, prepared.target_catalog())
                 }
+                // A `Self.x` row the VM selects by its witness meaning runs
+                // its native; install it like a direct native call.
+                crate::mir::Callee::Dispatch { .. } if selected.is_none() => {
+                    let Some(declaration) =
+                        trace.meaning_intrinsic(program, call_index, meter)?
+                    else {
+                        continue;
+                    };
+                    (declaration, prepared.target_catalog())
+                }
                 _ => continue,
             };
             let original =

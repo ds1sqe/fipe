@@ -466,3 +466,100 @@ fn generic_value_default_refusal_keeps_the_owed_call() {
         Outcome::Done(Ok(Value::Int(5)))
     );
 }
+
+// An inferred generic body lowers a literal to `from_integer` (or
+// `from_float`) on the operand's meaning: a row the VM selects by that
+// witness alone. Its native is installed with the run, so each shape runs,
+// with or without an earlier `good`, and ends as the ordinary Machine.
+
+const GENERIC: [&str; 9] = [
+    "f = x => x + 1\nf 2",
+    "f = x => x * 2\nf 3",
+    "f = x => x < 4\nf 3",
+    "f = x => x - 1\nf 3",
+    "f = x => x + 1\nf 2.5",
+    "f = x => x + 1.5\nf 2.5",
+    "f = x => show (x + 1)\nf 1",
+    "add1 = x => x + 1\nxs: Vec<Integer> = [1, 2]\nxs | map add1 | sum",
+    "f = x => x + 1\ng = y => f y\ng 2",
+];
+
+#[test]
+fn witness_selected_intrinsics_are_installed() {
+    for text in GENERIC {
+        assert_admitted(ECHO, text, 0);
+        assert_admitted(ECHO, &format!("g0 = methods.good 1\n{text}"), 1);
+    }
+    // The argument is a Host reply.
+    assert_admitted(ECHO, "f = x => x + 1\na = methods.good 1\nf a", 1);
+}
+
+/// A written `literal` row selected by its witness meaning runs a body the
+/// graph does not trace from that site: refused, and `good` never runs.
+#[test]
+fn witness_selected_written_rows_refuse() {
+    assert_refused(
+        ECHO,
+        "type V: Add & Literal { n: Integer }\nimpl V: Add { add = self other => V (self.n + other.n) }\nimpl V: Literal { literal = f => V 5 }\nf = x => x + 1\ng = methods.good 1\n(f (V 2)).n",
+    );
+}
+
+/// The ordinary Session and Machine over `lines`, replying 1 to requests.
+fn ordinary_lines(lines: &[&str]) -> Vec<Outcome<Result<Value, Fault>>> {
+    let mut session = fipe::session::Session::new(header(ECHO));
+    let mut machine = Machine::new(Some(10_000_000));
+    lines
+        .iter()
+        .map(|text| {
+            let Outcome::Done(report) = session.line(text) else {
+                panic!("no file modules are used")
+            };
+            assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let mut outcome = machine.run(&program);
+            while let Outcome::Request(_) = outcome {
+                outcome =
+                    machine.reply(&program, Reply::Value(Ok(Value::Int(1))));
+            }
+            outcome
+        })
+        .collect()
+}
+
+#[test]
+fn generic_definitions_from_earlier_lines_install_their_intrinsics() {
+    for lines in [
+        &["f = x => x + 1", "use methods\na = methods.good 1\nf a"][..],
+        &["f = x => x * 2", "use methods\na = methods.good 1\nf a"],
+        &["f = x => x < 4", "use methods\na = methods.good 1\nf a"],
+        &["f = x => x + 1", "1", "f 2.5"],
+        &[
+            "f = x => x + 1",
+            "g = y => f y",
+            "use methods\na = methods.good 1\ng a",
+        ],
+    ] {
+        let mut session = session();
+        let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+        let limits = RunLimits::default();
+        let mut host = Host::default();
+        let checked = lines
+            .iter()
+            .map(|text| {
+                let code = line(&mut session, text);
+                let mut outcome = machine.run(&code, limits).expect(text);
+                while let Outcome::Request(_) = outcome {
+                    let (call, reply) = machine
+                        .dispatch(&mut host, limits)
+                        .unwrap()
+                        .into_parts();
+                    outcome = machine.reply(&call, reply, limits).unwrap();
+                }
+                outcome
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(checked, ordinary_lines(lines), "{lines:?}");
+        let goods = lines.iter().filter(|text| text.contains("good")).count();
+        assert_eq!(host.calls.len(), goods, "{lines:?}");
+    }
+}

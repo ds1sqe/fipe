@@ -2169,6 +2169,68 @@ impl<'a> Trace<'a> {
         }))
     }
 
+    /// The prelude declaration a `Self.x` dispatch at this traced call runs:
+    /// the VM selects its row by the context's witness meaning alone
+    /// (`x + 1` lowers `1` to `from_integer` on the operand's meaning).
+    /// `None` for any other call; an unresolved row left the call incomplete.
+    pub(super) fn meaning_intrinsic(
+        &self,
+        program: &crate::mir::Program,
+        index: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<usize>, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let call = self.calls.get(index).ok_or_else(invalid)?;
+        let block = program
+            .bodies
+            .get(call.site.0)
+            .and_then(|body| body.blocks.get(call.site.1))
+            .ok_or_else(invalid)?;
+        if !matches!(
+            block.terminator,
+            crate::mir::Terminator::Call {
+                callee: crate::mir::Callee::Dispatch {
+                    witness: crate::mir::Witness::Meaning(_),
+                    ..
+                },
+                ..
+            }
+        ) {
+            return Ok(None);
+        }
+        let meanings = &self
+            .contexts
+            .get(call.context)
+            .ok_or_else(invalid)?
+            .meanings;
+        let selected = crate::vm::admission::dispatched_adapter_context(
+            program,
+            self.shapes,
+            (call.site, &meanings.0),
+            &call.shape,
+            (None, None),
+            &self.prelude,
+            meter,
+        )?;
+        let Some(crate::vm::admission::DispatchedRow::Declared(declaration)) =
+            selected
+        else {
+            return Ok(None);
+        };
+        let tables = program.tables.borrow();
+        let namespace = tables
+            .declarations
+            .get(declaration)
+            .ok_or_else(invalid)?
+            .namespace;
+        Ok(
+            (Some(namespace) == tables.prelude_namespace)
+                .then_some(declaration),
+        )
+    }
+
     fn default_leaf_schema(
         &self,
         source: DefaultSource,
