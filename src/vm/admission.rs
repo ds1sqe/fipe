@@ -789,6 +789,34 @@ pub fn checked_native_table(
         }
     })
 }
+/// Whether a Prelude declaration names a checked native. An unknown label
+/// or an invalid result meaning is `false`: such a declaration stays
+/// uninstalled rather than refusing a run that never selects it.
+pub fn has_checked_native(
+    tables: &ir::Tables,
+    declaration: usize,
+    meter: &Rc<RunMeter>,
+) -> Result<bool, crate::admission::RunError> {
+    match super::Natives::checked_one(
+        tables,
+        declaration,
+        &super::resource::Work::bounded(Rc::clone(meter)),
+    ) {
+        Ok(_) => Ok(true),
+        Err(
+            CheckedNativeError::InvalidReference(_)
+            | CheckedNativeError::Unknown(_),
+        ) => Ok(false),
+        Err(CheckedNativeError::Work(())) => {
+            Err(meter.exhausted().map_or_else(
+                || crate::admission::RunError::InvalidContract {
+                    at: crate::admission::Locator::default(),
+                },
+                Into::into,
+            ))
+        }
+    }
+}
 /// Replace the installed program's natives with a checked superset table.
 pub fn install_native_table(
     machine: &mut super::Machine,

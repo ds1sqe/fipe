@@ -1264,7 +1264,59 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 result.hosts.push((declaration, selector));
             }
         }
+        Self::valid_natives(prepared, &tables, &mut result.natives, meter)?;
         Ok(result)
+    }
+
+    /// Add every other valid Prelude native to the traced ones. A walk by
+    /// tag (a packed payload's `show`, `eq` or `cmp`) selects a primitive
+    /// row at run time by whether its native is installed, so the install
+    /// cannot depend on which calls the trace saw. A declaration that fails
+    /// correspondence or names no native stays uninstalled; a traced use of
+    /// one was already refused above.
+    fn valid_natives(
+        prepared: &crate::vm::admission::PreparedProgram,
+        tables: &crate::ir::Tables,
+        natives: &mut Vec<usize>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        meter.nodes(tables.declarations.len())?;
+        let mut installed = alloc::vec![false; tables.declarations.len()];
+        for &declaration in natives.iter() {
+            meter.work(1)?;
+            if let Some(seen) = installed.get_mut(declaration) {
+                *seen = true;
+            }
+        }
+        for (declaration, original) in tables.declarations.iter().enumerate() {
+            meter.work(1)?;
+            if installed[declaration]
+                || Some(original.namespace) != tables.prelude_namespace
+            {
+                continue;
+            }
+            let proved = prepared.target_catalog().prove_intrinsic(
+                declaration,
+                prepared.intrinsics(),
+                meter,
+                Locator::default(),
+            );
+            if let Err(error) = proved {
+                if meter.exhausted().is_some() {
+                    return Err(error);
+                }
+                continue;
+            }
+            if crate::vm::admission::has_checked_native(
+                tables,
+                declaration,
+                meter,
+            )? {
+                meter.edges(1)?;
+                natives.push(declaration);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1603,7 +1655,15 @@ mod authority_tests {
         )
         .unwrap();
         assert_eq!(bindings.hosts.len(), 1);
-        assert!(bindings.natives.is_empty());
+        // Every valid Prelude native is installed; no Host declaration is.
+        {
+            let tables = program.tables.borrow();
+            assert!(!bindings.natives.is_empty());
+            assert!(bindings.natives.iter().all(|&native| {
+                Some(tables.declarations[native].namespace)
+                    == tables.prelude_namespace
+            }));
+        }
         let (declaration, selector) = bindings.hosts[0];
         assert_eq!(
             available.interface().members()[selector].member.name,
@@ -3264,5 +3324,94 @@ mod authority_tests {
         );
         assert_eq!(machine.machine.charged(), fuel);
         drop(program);
+    }
+
+    /// The full install of every valid Prelude native is charged to the
+    /// run meter: it succeeds at its exact charges and refuses one less.
+    #[test]
+    fn every_valid_prelude_native_is_installed_within_the_run_meter() {
+        let mut producer = source();
+        let report = checked(&mut producer, "1");
+        let code = report.executable().unwrap();
+        let profile = Rc::new(
+            Profile::new(
+                (*code.0.catalog.interface).clone(),
+                Vec::<super::super::profile::Entry<'_, (), ()>>::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let owner = CheckedMachine::new(profile, None);
+        let prepared = owner.prepare_code(code, &meter()).unwrap();
+        let install = |limits: RunLimits| {
+            let meter = Rc::new(RunMeter::new(limits));
+            let tables = prepared.program().tables.borrow();
+            let mut natives = Vec::new();
+            CheckedMachine::<(), ()>::valid_natives(
+                &prepared,
+                &tables,
+                &mut natives,
+                &meter,
+            )?;
+            drop(tables);
+            let table = crate::vm::admission::checked_native_table(
+                &prepared.program().tables.borrow(),
+                &natives,
+                &meter,
+            )?;
+            Ok::<_, RunError>((natives, table, meter.charges()))
+        };
+        let (natives, table, used) = install(RunLimits::default()).unwrap();
+        {
+            // No call is traced, yet every Prelude declaration is installed.
+            let tables = prepared.program().tables.borrow();
+            let prelude = tables
+                .declarations
+                .iter()
+                .enumerate()
+                .filter(|(_, declaration)| {
+                    Some(declaration.namespace) == tables.prelude_namespace
+                })
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            assert!(!prelude.is_empty());
+            assert_eq!(natives, prelude);
+            assert!(table.covers(&tables));
+        }
+        let exact = RunLimits {
+            nodes: used.nodes,
+            edges: used.edges,
+            members: used.members,
+            work: used.work,
+        };
+        assert!(install(exact).is_ok());
+        for limits in [
+            RunLimits {
+                nodes: used.nodes - 1,
+                ..exact
+            },
+            RunLimits {
+                edges: used.edges - 1,
+                ..exact
+            },
+            RunLimits {
+                work: used.work - 1,
+                ..exact
+            },
+        ] {
+            assert!(
+                matches!(install(limits), Err(RunError::LimitExceeded { .. })),
+                "{limits:?}"
+            );
+        }
+        if used.members > 0 {
+            assert!(matches!(
+                install(RunLimits {
+                    members: used.members - 1,
+                    ..exact
+                }),
+                Err(RunError::LimitExceeded { .. })
+            ));
+        }
     }
 }

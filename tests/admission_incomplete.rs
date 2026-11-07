@@ -563,3 +563,125 @@ fn generic_definitions_from_earlier_lines_install_their_intrinsics() {
         assert_eq!(host.calls.len(), goods, "{lines:?}");
     }
 }
+
+/// The CheckedSession and CheckedMachine over `lines`, each line driven to
+/// its end; `Err` for a refusal before the run's first effect.
+fn checked_lines(
+    lines: &[&str],
+) -> Vec<Result<Outcome<Result<Value, Fault>>, RunError>> {
+    let mut session = session();
+    let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+    let limits = RunLimits::default();
+    lines
+        .iter()
+        .map(|text| {
+            let code = line(&mut session, text);
+            let mut host = Host::default();
+            let mut outcome = match machine.run(&code, limits) {
+                Ok(outcome) => outcome,
+                Err(error) => return Err(error),
+            };
+            while let Outcome::Request(_) = outcome {
+                let (call, reply) =
+                    machine.dispatch(&mut host, limits).unwrap().into_parts();
+                outcome = machine.reply(&call, reply, limits).unwrap();
+            }
+            Ok(outcome)
+        })
+        .collect()
+}
+
+/// Every line is admitted and ends as the ordinary Session's.
+fn assert_lines_equal(lines: &[&str]) {
+    let checked = checked_lines(lines);
+    let ordinary = ordinary_lines(lines)
+        .into_iter()
+        .map(Ok)
+        .collect::<Vec<_>>();
+    assert_eq!(checked, ordinary, "{lines:?}");
+}
+
+/// A packed payload's primitive row is chosen by the VM's walk at run time,
+/// by whether its native is installed: every valid Prelude native is, so
+/// these end as the Machine, also after an earlier effect.
+#[test]
+fn packed_primitive_payloads_run_their_prelude_natives() {
+    let show = "a: Show = \"s\"\nshow a";
+    assert_lines_equal(&[show]);
+    assert_lines_equal(&[&format!("use methods\ne0 = methods.good 1\n{show}")]);
+    assert_lines_equal(&["use methods\nmethods.good 1", show]);
+    for text in [
+        "xs: Vec<Show> = [1, 2.5, \"a\"]\nxs | map show",
+        "s = x => show x\na: Show = 3\ns a",
+        "xs: Vec<Eq> = [1, 2]\nxs == xs",
+    ] {
+        assert_lines_equal(&[&format!(
+            "use methods\ne0 = methods.good 1\n{text}"
+        )]);
+    }
+}
+
+/// Every valid Prelude native is installed, but a declaration that does not
+/// correspond to its intrinsic is not: a traced use refuses typed before any
+/// effect, and a run that never selects it is unaffected.
+#[test]
+fn mismatched_prelude_declarations_stay_uninstalled_and_refuse_when_used() {
+    let canonical = fipe::decl::prelude_source();
+    let mismatched = canonical.replacen(
+        "pub sqrt: F64 -> F64",
+        "pub sqrt: F64 -> String",
+        1,
+    );
+    assert_ne!(mismatched, canonical);
+    let header = || {
+        let mut declarations = header(ECHO);
+        declarations.prelude =
+            fipe::decl::Namespace::parse("prelude", &mismatched).unwrap();
+        declarations
+    };
+    let run = |text: &str| {
+        let mut session = CheckedSession::new(
+            header(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(report) = session.line(text) else {
+            panic!("no file modules are used")
+        };
+        let report = report.unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        let code = report.into_executable().unwrap();
+        let limits = RunLimits::default();
+        let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+        let mut host = Host::default();
+        let ran = machine.run(&code, limits);
+        let ran = ran.map(|mut outcome| {
+            while let Outcome::Request(_) = outcome {
+                let (call, reply) =
+                    machine.dispatch(&mut host, limits).unwrap().into_parts();
+                outcome = machine.reply(&call, reply, limits).unwrap();
+            }
+            outcome
+        });
+        (ran, host.calls)
+    };
+    let (ran, calls) = run("use methods\ng = methods.good 1\nsqrt 4.0");
+    assert!(
+        matches!(ran, Err(RunError::IncompatibleIntrinsic { .. })),
+        "{ran:?}"
+    );
+    assert!(calls.is_empty());
+    let (ran, calls) =
+        run("use methods\ng = methods.good 1\na: Show = 5\nshow a");
+    assert_eq!(
+        ran,
+        Ok(Outcome::Done(Ok(Value::Text(Rc::new("5".to_string())))))
+    );
+    assert_eq!(calls, ["good"]);
+}

@@ -79,8 +79,8 @@ run while part of its graph is unchecked. The gate checks, in this order:
    conversion, and the input guards of an admitted argument. Every Host call in
    the traced code is matched to a profile entry, its source contract is
    compared with the profile's header, and its transport is checked. Every
-   intrinsic call in the traced code is checked against the session's intrinsic
-   catalog, and only those intrinsics are installed.
+   intrinsic call in the traced code, and every intrinsic a witness selects, is
+   checked against the session's intrinsic catalog.
    Otherwise `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport`,
    `MissingIntrinsic` or `IncompatibleIntrinsic`. Then the trace itself must be
    complete: every call the run can enter has known targets, including, for an
@@ -90,6 +90,18 @@ run while part of its graph is unchecked. The gate checks, in this order:
    `Incomplete { at }`, located at the first such call the graph does not model.
 5. **Commit.** Natives are selected and the plan is installed. Only now does the
    run begin and is the input's VM fuel charged.
+
+Every valid prelude intrinsic is installed, not only the traced ones: one that
+corresponds to the session's catalog and names a known native. A walk by tag,
+such as `show` or `==` over a packed `Vec<Show>`, picks a primitive row at run
+time by whether its native is installed, so the install cannot follow the
+trace. Prelude natives are pure, so the extras reach no Host. The install is
+charged to the run's `RunLimits`. A prelude declaration that does not
+correspond, or names no native, stays uninstalled. A traced use of it refuses
+the run (step 4). Such a declaration reached only through an untraced walk
+faults at run time with `unavailable checked intrinsic`. This needs custom
+`Declarations` whose prelude differs from the bundled one; ordinary source over
+the bundled prelude cannot reach it.
 
 The graph does not yet model every walk the VM can take. A run that reaches
 one of these is refused as `Incomplete`, even when the ordinary `Machine` would
