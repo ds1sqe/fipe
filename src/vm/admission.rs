@@ -6165,6 +6165,15 @@ fn closure_meanings(
             })
         })
         .map_err(|_| bad())?;
+        // An actual closure runs with its own meanings, and the VM projects
+        // each adapter call's context from its receiver; an unresolved
+        // receiver would fault there, after earlier effects.
+        if matches!(
+            meanings.0.get(context.receiver_meaning),
+            Some(Type::Parameter(_) | Type::Session(_))
+        ) {
+            return Err(bad());
+        }
     }
     if let Some(result) =
         context.and_then(|context| context.protocol_result.as_ref())
@@ -13157,7 +13166,13 @@ mod hidden_role_tests {
                 ..Locator::default()
             },
         });
-        assert_eq!(context(Type::Number(1.into()), callable), refused);
+        // An unresolved receiver: the VM's call-context projection could not
+        // resolve it either, so it is refused here, before any effect.
+        for receiver in
+            [Type::Number(1.into()), Type::Parameter(9), Type::Session(0)]
+        {
+            assert_eq!(context(receiver, callable.clone()), refused);
+        }
         assert_eq!(context(Type::Unit, arrow(Type::Unit, Type::Unit)), refused);
     }
 

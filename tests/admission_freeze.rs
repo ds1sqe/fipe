@@ -231,3 +231,118 @@ fn declaration_only_first_line_is_prepared_without_panic() {
         Ok(Outcome::Done(Ok(Value::Int(3))))
     );
 }
+
+const FORGED: &str = "pub type M { pub n: Integer }\nimpl M { op: Integer -> (self: Self) -> Integer }\npub good: Integer -> Integer";
+
+/// An input closure at the receiver adapter of `m.op x`, with the receiver
+/// witness `receiver`, applied after a `good` call. The Host calls and the
+/// result, or the refusal.
+fn forged_adapter(
+    receiver: fipe::ir::Type,
+) -> Result<
+    (
+        Vec<&'static str>,
+        fipe::embed::Outcome<Result<fipe::value::Value, fipe::vm::Fault>>,
+    ),
+    RunError,
+> {
+    use fipe::admission::{
+        CheckedMachine, CheckedSession, ProducerLimits, RunLimits,
+    };
+    use fipe::{
+        check,
+        embed::Outcome,
+        ir::Type,
+        value::{Closure, Value},
+    };
+    use std::cell::RefCell;
+    let header = || {
+        let mut declarations = Declarations::new();
+        declarations.module("methods", FORGED).unwrap();
+        declarations
+    };
+    let text = "use methods\nf = m x => m.op x\napply: (methods.M -> Integer -> Integer) -> Integer = g => { a = methods.good 1\nmethods.good (g (methods.M 7) a) }\napply";
+    let mut session = CheckedSession::new(
+        header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let Outcome::Done(report) = session.line(text) else {
+        panic!("no file modules are used")
+    };
+    let code = report.unwrap().into_executable().unwrap();
+    let interface =
+        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let entries = ["good", "op"]
+        .into_iter()
+        .map(|name| {
+            let calls = Rc::clone(&calls);
+            Entry::new(
+                selector(&interface, name),
+                Transport::Value,
+                move |&mut (), call: Invocation<'_>| {
+                    calls.borrow_mut().push(name);
+                    Reply::Value(Ok(call.arguments()[0].clone()))
+                },
+            )
+        })
+        .collect();
+    let profile =
+        Profile::new(interface, entries, ProfileLimits::default()).unwrap();
+    // Integer and M are meanings 0 and 1; body 2 is the `m.op` adapter.
+    let integer = Type::Meaning {
+        index: 0,
+        arguments: Vec::new(),
+    };
+    let m = Type::Meaning {
+        index: 1,
+        arguments: Vec::new(),
+    };
+    let arrow = |parameter: Type, result: Type| Type::Function {
+        parameter: Box::new(parameter),
+        result: Box::new(result),
+    };
+    let input = Value::Function(Rc::new(Closure {
+        body: 2,
+        captures: Vec::new(),
+        meanings: vec![receiver, arrow(integer.clone(), arrow(m, integer))],
+        filled: Vec::new(),
+        guards: Vec::new(),
+    }));
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
+    let mut outcome = machine.run_with_input(&code, input, limits)?;
+    while let Outcome::Request(_) = outcome {
+        let (call, reply) =
+            machine.dispatch(&mut (), limits).unwrap().into_parts();
+        outcome = machine.reply(&call, reply, limits).unwrap();
+    }
+    let calls = calls.borrow().clone();
+    Ok((calls, outcome))
+}
+
+/// The run projects each adapter call's context from the closure's receiver
+/// witness, so an unresolved receiver is refused before the `good` call.
+#[test]
+fn adapter_input_with_an_unresolved_receiver_is_refused_before_effect() {
+    use fipe::{embed::Outcome, ir::Type, value::Value};
+    assert_eq!(
+        forged_adapter(Type::Meaning {
+            index: 1,
+            arguments: Vec::new()
+        }),
+        Ok((vec!["good", "op", "good"], Outcome::Done(Ok(Value::Int(1)))))
+    );
+    for receiver in [Type::Parameter(9), Type::Session(0)] {
+        assert!(
+            matches!(
+                forged_adapter(receiver.clone()),
+                Err(RunError::InvalidInputReference { .. })
+            ),
+            "{receiver:?}"
+        );
+    }
+}
