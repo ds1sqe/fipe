@@ -15,7 +15,7 @@ use fipe::{
     decl::Declarations,
     embed::{Outcome, Reply},
     value::Value,
-    vm::{Fault, Machine},
+    vm::{Fault, Machine, Stop},
 };
 use std::rc::Rc;
 
@@ -394,4 +394,75 @@ fn refinement_tests_over_intrinsics_are_admitted() {
     ] {
         assert_admitted(ECHO, &text, calls);
     }
+}
+
+// The generic `value.default`: `v.default` on a receiver of generic type
+// `a: Default`. Admission does not trace the row choice at a generic
+// receiver, so every instantiation is refused as incomplete. There is no
+// ordinary control: the ordinary Machine panics on this shape ("a value row
+// has a receiver", vm/calls.rs), already at the base.
+
+const MK: &str = "mk: Default a => a -> a = v => v.default\n";
+const T_WRITTEN: &str =
+    "type T: Default { n: Integer }\nimpl T: Default { default = T 7 }\n";
+
+#[test]
+fn generic_value_default_receiver_refuses() {
+    for text in [
+        // A written default row.
+        format!("{T_WRITTEN}{MK}g = methods.good 1\n(mk (T 1)).n"),
+        // Native default rows: the prelude's `Vec` and `Bool`.
+        format!("{MK}g = methods.good 1\nxs: Vec<Integer> = [1, 2]\nlen (mk xs)"),
+        format!("{MK}g = methods.good 1\nmk True"),
+        // A default made from field defaults.
+        format!("type D: Default {{ n: Integer = 3 }}\n{MK}g = methods.good 1\n(mk (D 1)).n"),
+        // Nested: a derived default over a written row, and a generic caller.
+        format!("{T_WRITTEN}type H: Default {{ inner: T }}\n{MK}g = methods.good 1\n(mk (H (T 1))).inner.n"),
+        format!("{T_WRITTEN}{MK}outer: Default a => a -> a = v => mk v\ng = methods.good 1\n(outer (T 1)).n"),
+    ] {
+        assert_refused(ECHO, &text);
+    }
+}
+
+#[test]
+fn concrete_value_default_receiver_is_admitted() {
+    assert_admitted(
+        ECHO,
+        &format!("{T_WRITTEN}g = methods.good 1\nv: T = T 1\nv.default.n"),
+        1,
+    );
+}
+
+#[test]
+fn generic_value_default_refusal_keeps_the_owed_call() {
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+    let owed = compile(ECHO, "use methods\nmethods.good 5");
+    let Outcome::Request(request) = machine.run(&owed, limits).unwrap() else {
+        panic!("the run asks for good")
+    };
+    let generic = compile(
+        ECHO,
+        &format!(
+            "use methods\n{T_WRITTEN}{MK}g = methods.good 1\n(mk (T 1)).n"
+        ),
+    );
+    let refused = machine.begin(&generic, limits);
+    assert!(
+        matches!(refused, Err(RunError::Incomplete { .. })),
+        "{refused:?}"
+    );
+    // The refused begin left the owed call and its request untouched.
+    assert!(matches!(
+        machine.next_stop(limits),
+        Ok(Stop::Request(again)) if again == request
+    ));
+    let mut host = Host::default();
+    let (call, reply) =
+        machine.dispatch(&mut host, limits).unwrap().into_parts();
+    assert_eq!(host.calls, ["good"]);
+    assert_eq!(
+        machine.reply(&call, reply, limits).unwrap(),
+        Outcome::Done(Ok(Value::Int(5)))
+    );
 }
