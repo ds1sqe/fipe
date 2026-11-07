@@ -1,4 +1,5 @@
-//! `Profile::new` refuses an entry table it cannot prove, and keeps nothing.
+//! `Profile::new` refuses an entry table it cannot prove, and keeps nothing;
+//! a receiver-protocol adapter is admitted and ends as the ordinary Machine.
 
 use fipe::admission::{
     Entry, Interface, Invocation, Limits, Profile, ProfileLimits, RunError,
@@ -102,4 +103,83 @@ fn profile_new_refuses_a_duplicate_entry() {
         build(&[good, outside, good]),
         (Err(RunError::InvalidProfile { selector: outside }), 0, 1)
     );
+}
+
+/// A receiver-first adapter with a protocol result: `m.op x` dispatches
+/// through the adapter of a host row whose receiver is not its first spot.
+const PROTOCOL: &str =
+    "pub type M { pub n: Integer }\nimpl M { op: Integer -> (self: Self) -> Integer }";
+
+#[test]
+fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
+    use fipe::admission::{
+        CheckedMachine, CheckedSession, ProducerLimits, RunLimits,
+    };
+    use fipe::{
+        check,
+        embed::{Outcome, Request},
+        value::Value,
+        vm::Machine,
+    };
+    let header = || {
+        let mut declarations = Declarations::new();
+        declarations.module("methods", PROTOCOL).unwrap();
+        declarations
+    };
+    let text = "use methods\napply = m x => m.op x\napply (methods.M 7) 3";
+    let mut session = CheckedSession::new(
+        header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let Outcome::Done(report) = session.line(text) else {
+        panic!("no file modules are used")
+    };
+    let report = report.unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+    let code = report.into_executable().unwrap();
+    let interface =
+        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let op = selector(&interface, "op");
+    // Both machines reply with the call's first argument.
+    let calls = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&calls);
+    let entry = Entry::new(
+        op,
+        Transport::Value,
+        move |&mut (), call: Invocation<'_>| {
+            counted.set(counted.get() + 1);
+            Reply::Value(Ok(call.arguments()[0].clone()))
+        },
+    );
+    let profile =
+        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap();
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
+    let mut outcome = machine.run(&code, limits).unwrap();
+    while let Outcome::Request(_) = outcome {
+        let (call, reply) =
+            machine.dispatch(&mut (), limits).unwrap().into_parts();
+        outcome = machine.reply(&call, reply, limits).unwrap();
+    }
+    assert_eq!(calls.get(), 1);
+
+    let ast = fipe::parse::parse(fipe::lex::lex(text)).unwrap();
+    let unit =
+        check::check(&ast, &header(), &[], check::Options::default()).unwrap();
+    let program = fipe::compile::compile(&unit);
+    let mut ordinary = Machine::new(Some(10_000_000));
+    let mut expected = ordinary.run(&program);
+    while let Outcome::Request(Request::Call { arguments, .. }) = expected {
+        expected =
+            ordinary.reply(&program, Reply::Value(Ok(arguments[0].clone())));
+    }
+    assert_eq!(expected, Outcome::Done(Ok(Value::Int(3))));
+    assert_eq!(outcome, expected);
 }

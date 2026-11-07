@@ -4509,11 +4509,17 @@ pub fn protocol_body_context(
             )?;
             copied.0.append(&mut ty.0);
         }
-        if let Some(result) = program
-            .receiver_contexts
-            .get(body)
-            .and_then(Option::as_ref)
-            .and_then(|context| context.protocol_result.as_ref())
+        let context =
+            program.receiver_contexts.get(body).and_then(Option::as_ref);
+        if let Some(context) = context {
+            context_witnesses(None, context, &copied.0, &|units| {
+                work.proof(units)
+                    .map_err(|_| RunError::from(RunBound::Work))
+            })
+            .map_err(|_| Reason::Host("invalid adapter witness".into()))?;
+        }
+        if let Some(result) =
+            context.and_then(|context| context.protocol_result.as_ref())
         {
             let mut ty =
                 super::calls::peel_protocol_result(&mut copied, result, &work)?;
@@ -4747,37 +4753,151 @@ pub fn switch_aggregate_key(
     Ok(None)
 }
 
+/// Which VM read a hidden witness feeds (contract C4); a position has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HiddenUse {
+    /// `assign::repeat`: a `Number` that fits `u64` and `usize`.
+    Length,
+    /// `calls::admit_receiver_only` opens spot 0 against it, and
+    /// `calls::adapter_prefix` writes it first: a value type at position 0.
+    Receiver,
+    /// `calls::peel_protocol_result` strips `arity` arrows from it, and
+    /// `calls::adapter_meanings` writes it last: a callable at the last position.
+    Callable { arity: usize },
+}
+
+/// The one hidden-witness role check, for all three uses.
+///
+/// `roles` is the compiler record of the body: when given, `position` must be
+/// in it and carry exactly `used` at the place the VM writes that witness.
+/// `actual` is the witnesses when known: the one at `position` must then be
+/// the kind that VM read expects. Unresolved witnesses stay unknown.
+/// `Ok(Some(n))` is only a known length.
+pub fn hidden_witness(
+    roles: Option<&[crate::compile::admission::HiddenRole]>,
+    position: usize,
+    used: HiddenUse,
+    actual: Option<&[Type]>,
+    pay: &dyn Fn(u64) -> Result<(), crate::admission::RunError>,
+) -> Result<Option<u64>, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        compile::admission::HiddenRole,
+    };
+    let invalid = || RunError::InvalidInputReference {
+        at: Locator::default(),
+    };
+    pay(1)?;
+    if let Some(roles) = roles {
+        let (expected, place) = match used {
+            HiddenUse::Length => (
+                HiddenRole {
+                    length: true,
+                    ..HiddenRole::default()
+                },
+                true,
+            ),
+            HiddenUse::Receiver => (
+                HiddenRole {
+                    receiver: true,
+                    ..HiddenRole::default()
+                },
+                position == 0,
+            ),
+            HiddenUse::Callable { .. } => (
+                HiddenRole {
+                    callable: true,
+                    ..HiddenRole::default()
+                },
+                position != 0 && position + 1 == roles.len(),
+            ),
+        };
+        if !place || roles.get(position) != Some(&expected) {
+            return Err(invalid());
+        }
+    }
+    let Some(actual) = actual else {
+        return Ok(None);
+    };
+    let ty = actual.get(position).ok_or_else(invalid)?;
+    match (used, ty) {
+        (_, Type::Parameter(_) | Type::Session(_))
+            if !matches!(used, HiddenUse::Callable { .. }) =>
+        {
+            Ok(None)
+        }
+        (HiddenUse::Length, Type::Sum(_)) => Ok(None),
+        (HiddenUse::Length, Type::Number(number)) => {
+            pay(u64::try_from(number.bit_length().div_ceil(64))
+                .map_err(|_| invalid())?)?;
+            number
+                .to_u64()
+                .filter(|length| usize::try_from(*length).is_ok())
+                .map(Some)
+                .ok_or_else(invalid)
+        }
+        (HiddenUse::Receiver, Type::Number(_) | Type::Sum(_))
+        | (HiddenUse::Length, _) => Err(invalid()),
+        (HiddenUse::Receiver, _) => Ok(None),
+        (HiddenUse::Callable { arity }, mut ty) => {
+            // The VM peels exactly this spine; an unknown head is not callable.
+            for _ in 0..arity {
+                pay(1)?;
+                let Type::Function { result, .. } = ty else {
+                    return Err(invalid());
+                };
+                ty = result;
+            }
+            Ok(None)
+        }
+    }
+}
+
 pub fn repeat_length(
     length: &crate::mir::Length,
     meanings: &[Type],
     meter: &RunMeter,
 ) -> Result<Option<u64>, crate::admission::RunError> {
-    use crate::admission::{Locator, RunError};
     meter.work(1)?;
     match length {
         crate::mir::Length::Fixed(length) => Ok(Some(*length)),
-        crate::mir::Length::Hidden(index) => match meanings.get(*index) {
-            Some(Type::Number(number)) => {
-                meter.work(
-                    u64::try_from(number.bit_length().div_ceil(64))
-                        .map_err(|_| meter.refuse(RunBound::Work))?,
-                )?;
-                let length = number
-                    .to_u64()
-                    .filter(|length| usize::try_from(*length).is_ok())
-                    .ok_or_else(|| RunError::InvalidInputReference {
-                        at: Locator::default(),
-                    })?;
-                Ok(Some(length))
-            }
-            Some(Type::Parameter(_) | Type::Session(_) | Type::Sum(_)) => {
-                Ok(None)
-            }
-            _ => Err(RunError::InvalidInputReference {
-                at: Locator::default(),
-            }),
-        },
+        crate::mir::Length::Hidden(index) => hidden_witness(
+            None,
+            *index,
+            HiddenUse::Length,
+            Some(meanings),
+            &|units| meter.work(units).map_err(Into::into),
+        ),
     }
+}
+
+/// The receiver and callable witnesses of one actual adapter context, before
+/// the protocol result is peeled from them.
+fn context_witnesses(
+    roles: Option<&[crate::compile::admission::HiddenRole]>,
+    context: &crate::mir::ReceiverContext,
+    meanings: &[Type],
+    pay: &dyn Fn(u64) -> Result<(), crate::admission::RunError>,
+) -> Result<(), crate::admission::RunError> {
+    hidden_witness(
+        roles,
+        context.receiver_meaning,
+        HiddenUse::Receiver,
+        Some(meanings),
+        pay,
+    )?;
+    if let Some(result) = &context.protocol_result {
+        hidden_witness(
+            roles,
+            result.meaning,
+            HiddenUse::Callable {
+                arity: result.arity,
+            },
+            Some(meanings),
+            pay,
+        )?;
+    }
+    Ok(())
 }
 
 pub fn aggregate_operands<'a>(
@@ -6032,11 +6152,22 @@ fn closure_meanings(
             meanings.0.push(Type::Parameter(*parameter));
         }
     }
-    if let Some(result) = program
+    let context = program
         .receiver_contexts
         .get(closure.body)
-        .and_then(Option::as_ref)
-        .and_then(|context| context.protocol_result.as_ref())
+        .and_then(Option::as_ref);
+    if let Some(context) = context {
+        context_witnesses(Some(&shape.roles), context, &meanings.0, &|units| {
+            work.proof(units).map_err(|_| {
+                crate::admission::RunError::from(
+                    crate::admission::RunBound::Work,
+                )
+            })
+        })
+        .map_err(|_| bad())?;
+    }
+    if let Some(result) =
+        context.and_then(|context| context.protocol_result.as_ref())
     {
         let mut projected =
             super::calls::peel_protocol_result(&mut meanings, result, work)?;
@@ -8761,6 +8892,61 @@ impl References<'_> {
     fn invalid() -> crate::value::Reason {
         crate::value::Reason::Host("invalid code reference".into())
     }
+    /// A receiver context's roles, and no receiver or callable role without it.
+    fn context_roles(
+        &self,
+        index: usize,
+        roles: &[crate::compile::admission::HiddenRole],
+    ) -> Result<(), crate::value::Reason> {
+        let context = self
+            .program
+            .receiver_contexts
+            .get(index)
+            .and_then(Option::as_ref);
+        if let Some(context) = context {
+            self.role(roles, context.receiver_meaning, HiddenUse::Receiver)?;
+            if let Some(result) = &context.protocol_result {
+                if result.arity != self.program.bodies[index].arity {
+                    return Err(Self::invalid());
+                }
+                let arity = result.arity;
+                self.role(
+                    roles,
+                    result.meaning,
+                    HiddenUse::Callable { arity },
+                )?;
+            }
+        }
+        self.work.proof(
+            u64::try_from(roles.len()).map_err(|_| self.work.overflow())?,
+        )?;
+        let receivers = roles.iter().filter(|role| role.receiver).count();
+        let callables = roles.iter().filter(|role| role.callable).count();
+        let protocol = context.is_some_and(|c| c.protocol_result.is_some());
+        if receivers != usize::from(context.is_some())
+            || callables != usize::from(protocol)
+        {
+            return Err(Self::invalid());
+        }
+        Ok(())
+    }
+    fn role(
+        &self,
+        roles: &[crate::compile::admission::HiddenRole],
+        position: usize,
+        used: HiddenUse,
+    ) -> Result<(), crate::value::Reason> {
+        let work = self.work;
+        hidden_witness(Some(roles), position, used, None, &|units| {
+            work.proof(units).map_err(|_| {
+                crate::admission::RunError::from(
+                    crate::admission::RunBound::Work,
+                )
+            })
+        })
+        .map(drop)
+        .map_err(|_| Self::invalid())
+    }
     fn queue(
         &mut self,
         body: usize,
@@ -8902,18 +9088,14 @@ impl References<'_> {
             if let Some(entry) = context.input_contract {
                 self.check(index, Space::Entry, entry)?;
             }
-            if context.receiver_meaning >= body.hidden.len()
-                || context
-                    .protocol_result
-                    .as_ref()
-                    .is_some_and(|result| result.meaning >= body.hidden.len())
-                || context
-                    .input_contract
-                    .is_some_and(|entry| tables.entries.get(entry).is_none())
+            if context
+                .input_contract
+                .is_some_and(|entry| tables.entries.get(entry).is_none())
             {
                 return Err(Self::invalid());
             }
         }
+        self.context_roles(index, &shape.roles)?;
         for local in &body.locals {
             self.work.nodes(1)?;
             if let Some(slot) = local.slot {
@@ -9015,17 +9197,9 @@ impl References<'_> {
                 length: Length::Hidden(position),
                 ..
             } => {
-                if *position >= program.bodies[current].hidden.len() {
-                    return Err(Self::invalid());
-                }
-                if !self.shapes[current]
-                    .as_ref()
-                    .ok_or_else(Self::invalid)?
-                    .roles[*position]
-                    .length
-                {
-                    return Err(Self::invalid());
-                }
+                let shape =
+                    self.shapes[current].as_ref().ok_or_else(Self::invalid)?;
+                self.role(&shape.roles, *position, HiddenUse::Length)?;
             }
             Rvalue::Cast { from, to, .. } => {
                 self.ty(current, from, &tables)?;
@@ -12666,5 +12840,368 @@ mod hidden_length_tests {
         let wide =
             crate::token::Magnitude::parse("18446744073709551616", 10).unwrap();
         assert_eq!(length(&Length::Hidden(0), &[Type::Number(wide)]), INVALID);
+    }
+}
+
+/// The receiver and protocol-result callable roles (C4) beside the length
+/// role: the one check refuses a wrong role record, a wrong position, an
+/// out-of-range index and a wrong witness kind. As with lengths, an
+/// `Executable` cannot be forged, so the private boundary is tested here.
+#[cfg(test)]
+mod hidden_role_tests {
+    use super::*;
+    use crate::{
+        admission::{Locator, RunError, RunLimits},
+        compile::admission::HiddenRole,
+    };
+    use alloc::{boxed::Box, vec, vec::Vec};
+
+    const RECEIVER: HiddenRole = HiddenRole {
+        length: false,
+        receiver: true,
+        callable: false,
+    };
+    const CALLABLE: HiddenRole = HiddenRole {
+        length: false,
+        receiver: false,
+        callable: true,
+    };
+    const LENGTH: HiddenRole = HiddenRole {
+        length: true,
+        receiver: false,
+        callable: false,
+    };
+    const PLAIN: HiddenRole = HiddenRole {
+        length: false,
+        receiver: false,
+        callable: false,
+    };
+    const INVALID: Result<Option<u64>, RunError> =
+        Err(RunError::InvalidInputReference {
+            at: Locator {
+                body: None,
+                block: None,
+                node: None,
+                source: None,
+                member: None,
+                span: crate::token::Span { start: 0, end: 0 },
+            },
+        });
+
+    fn check(
+        roles: Option<&[HiddenRole]>,
+        position: usize,
+        used: HiddenUse,
+        actual: Option<&[Type]>,
+    ) -> Result<Option<u64>, RunError> {
+        let meter = RunMeter::new(RunLimits::default());
+        hidden_witness(roles, position, used, actual, &|units| {
+            meter.work(units).map_err(Into::into)
+        })
+    }
+
+    fn arrow(parameter: Type, result: Type) -> Type {
+        Type::Function {
+            parameter: Box::new(parameter),
+            result: Box::new(result),
+        }
+    }
+
+    fn meaning() -> Type {
+        Type::Meaning {
+            index: 0,
+            arguments: vec![],
+        }
+    }
+
+    /// The adapter layout the compiler emits: receiver, an operation
+    /// witness, then the caller callable.
+    const ROLES: [HiddenRole; 3] = [RECEIVER, PLAIN, CALLABLE];
+    const CALLABLE_2: HiddenUse = HiddenUse::Callable { arity: 2 };
+
+    #[test]
+    fn receiver_and_callable_roles_are_read() {
+        let actual = [
+            meaning(),
+            Type::Unit,
+            arrow(Type::Unit, arrow(meaning(), Type::Unit)),
+        ];
+        assert_eq!(
+            check(Some(&ROLES), 0, HiddenUse::Receiver, Some(&actual)),
+            Ok(None)
+        );
+        assert_eq!(check(Some(&ROLES), 2, CALLABLE_2, Some(&actual)), Ok(None));
+        // An unresolved receiver is unknown; the callable's tail may be.
+        let open = [
+            Type::Parameter(4),
+            Type::Unit,
+            arrow(Type::Unit, arrow(Type::Unit, Type::Parameter(1))),
+        ];
+        assert_eq!(check(None, 0, HiddenUse::Receiver, Some(&open)), Ok(None));
+        assert_eq!(check(None, 2, CALLABLE_2, Some(&open)), Ok(None));
+        // The length role keeps its own reading through the same check.
+        let lengths = [LENGTH];
+        let three = [Type::Number(3.into())];
+        assert_eq!(
+            check(Some(&lengths), 0, HiddenUse::Length, Some(&three)),
+            Ok(Some(3))
+        );
+    }
+
+    #[test]
+    fn wrong_kind_receiver_witness_is_refused() {
+        for receiver in [
+            Type::Number(3.into()),
+            Type::Sum(vec![Type::Number(1.into()), Type::Parameter(0)]),
+        ] {
+            let actual = [receiver, Type::Unit, Type::Unit];
+            assert_eq!(
+                check(Some(&ROLES), 0, HiddenUse::Receiver, Some(&actual)),
+                INVALID
+            );
+        }
+    }
+
+    #[test]
+    fn out_of_range_receiver_witness_is_refused() {
+        // Past the actual witnesses, and past the body's recorded roles.
+        assert_eq!(
+            check(Some(&ROLES), 0, HiddenUse::Receiver, Some(&[])),
+            INVALID
+        );
+        assert_eq!(check(Some(&[]), 0, HiddenUse::Receiver, None), INVALID);
+        assert_eq!(
+            check(None, 1, HiddenUse::Receiver, Some(&[meaning()])),
+            INVALID
+        );
+    }
+
+    #[test]
+    fn misplaced_receiver_role_is_refused() {
+        // Not at position 0, where `adapter_prefix` writes it; or the record
+        // there is another role, or two roles at once.
+        assert_eq!(
+            check(Some(&[PLAIN, RECEIVER]), 1, HiddenUse::Receiver, None),
+            INVALID
+        );
+        for role in [
+            PLAIN,
+            LENGTH,
+            CALLABLE,
+            HiddenRole {
+                receiver: true,
+                callable: true,
+                length: false,
+            },
+        ] {
+            assert_eq!(
+                check(Some(&[role, CALLABLE]), 0, HiddenUse::Receiver, None),
+                INVALID
+            );
+        }
+    }
+
+    #[test]
+    fn wrong_kind_callable_witness_is_refused() {
+        for callable in [
+            Type::Unit,
+            meaning(),
+            Type::Number(2.into()),
+            // An unknown head is not a callable the VM can peel.
+            Type::Parameter(0),
+            Type::Session(0),
+            // One arrow short of the protocol arity.
+            arrow(Type::Unit, Type::Unit),
+            arrow(Type::Unit, Type::Parameter(0)),
+        ] {
+            let actual = [meaning(), Type::Unit, callable];
+            assert_eq!(
+                check(Some(&ROLES), 2, CALLABLE_2, Some(&actual)),
+                INVALID
+            );
+        }
+    }
+
+    #[test]
+    fn out_of_range_callable_witness_is_refused() {
+        let callable = arrow(Type::Unit, arrow(Type::Unit, Type::Unit));
+        assert_eq!(
+            check(Some(&ROLES), 2, CALLABLE_2, Some(&[meaning(), callable])),
+            INVALID
+        );
+        assert_eq!(check(Some(&ROLES), 3, CALLABLE_2, None), INVALID);
+        assert_eq!(check(None, 5, CALLABLE_2, Some(&[])), INVALID);
+    }
+
+    #[test]
+    fn misplaced_callable_role_is_refused() {
+        // Not last, where `adapter_meanings` writes it; at 0, the receiver's
+        // place; or the record there is another role.
+        assert_eq!(
+            check(Some(&[RECEIVER, CALLABLE, PLAIN]), 1, CALLABLE_2, None),
+            INVALID
+        );
+        assert_eq!(check(Some(&[CALLABLE]), 0, CALLABLE_2, None), INVALID);
+        for role in [PLAIN, LENGTH, RECEIVER] {
+            assert_eq!(
+                check(Some(&[RECEIVER, role]), 1, CALLABLE_2, None),
+                INVALID
+            );
+        }
+    }
+
+    /// One compiled receiver-first adapter with a protocol result.
+    fn adapter() -> (crate::compile::admission::Compiled, usize) {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations
+            .module(
+                "host",
+                "pub type M { pub n: Integer }\nimpl M { op: Integer -> (self: Self) -> Integer }",
+            )
+            .unwrap();
+        let module = crate::parse::parse(crate::lex::lex(
+            "use host\napply = m x => m.op x\napply (host.M 7) 3",
+        ))
+        .unwrap();
+        let unit = crate::check::check(
+            &module,
+            &declarations,
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let compiled = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let body = compiled
+            .program
+            .receiver_adapters
+            .iter()
+            .map(|adapter| adapter.body)
+            .find(|body| {
+                compiled.program.receiver_contexts[*body]
+                    .as_ref()
+                    .is_some_and(|context| context.protocol_result.is_some())
+            })
+            .expect("a receiver-first adapter with a protocol result");
+        (compiled, body)
+    }
+
+    fn scan(
+        compiled: &crate::compile::admission::Compiled,
+        body: usize,
+    ) -> Result<(), RunError> {
+        let shapes = compiled
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect::<Vec<_>>();
+        program_references(
+            &compiled.program,
+            &shapes,
+            &[body],
+            &Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .map(drop)
+    }
+
+    #[test]
+    fn compiled_adapter_roles_pass_the_code_scan() {
+        let (compiled, body) = adapter();
+        let context = compiled.program.receiver_contexts[body].clone().unwrap();
+        let result = context.protocol_result.as_ref().unwrap();
+        let roles = &compiled.shapes[body].roles;
+        assert_eq!(context.receiver_meaning, 0);
+        assert_eq!(result.meaning + 1, roles.len());
+        assert_eq!(result.arity, compiled.program.bodies[body].arity);
+        assert_eq!((roles[0], roles[result.meaning]), (RECEIVER, CALLABLE));
+        assert_eq!(scan(&compiled, body), Ok(()));
+    }
+
+    #[test]
+    fn actual_adapter_closures_check_their_witness_kinds() {
+        let (compiled, body) = adapter();
+        let shapes = compiled
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect::<Vec<_>>();
+        let hidden = compiled.program.bodies[body].hidden.len();
+        let callable = arrow(Type::Unit, arrow(Type::Unit, Type::Unit));
+        let context = |receiver: Type, callable: Type| {
+            let mut meanings = vec![Type::Unit; hidden];
+            meanings[0] = receiver;
+            meanings[hidden - 1] = callable;
+            let closure = crate::value::Closure {
+                body,
+                captures: Vec::new(),
+                meanings,
+                filled: Vec::new(),
+                guards: Vec::new(),
+            };
+            closure_context(
+                &compiled.program,
+                &shapes,
+                &closure,
+                None,
+                &Rc::new(RunMeter::new(RunLimits::default())),
+            )
+            .map(drop)
+        };
+        assert_eq!(context(Type::Unit, callable.clone()), Ok(()));
+        let refused = Err(RunError::InvalidInputReference {
+            at: Locator {
+                body: Some(body),
+                ..Locator::default()
+            },
+        });
+        assert_eq!(context(Type::Number(1.into()), callable), refused);
+        assert_eq!(context(Type::Unit, arrow(Type::Unit, Type::Unit)), refused);
+    }
+
+    #[test]
+    fn code_scan_refuses_receiver_contexts_that_disagree_with_roles() {
+        let invalid = |result: Result<(), RunError>| {
+            assert!(
+                matches!(result, Err(RunError::InvalidReference { .. })),
+                "{result:?}"
+            );
+        };
+        let (base, body) = adapter();
+        let last = base.shapes[body].roles.len() - 1;
+        let edits: [&dyn Fn(&mut crate::mir::ReceiverContext); 5] = [
+            // Receiver at the callable, or out of range.
+            &|context| context.receiver_meaning = last,
+            &|context| context.receiver_meaning = last + 1,
+            // Callable at the receiver, out of range, or a wrong arity.
+            &|context| context.protocol_result.as_mut().unwrap().meaning = 0,
+            &|context| {
+                context.protocol_result.as_mut().unwrap().meaning = last + 1;
+            },
+            &|context| context.protocol_result.as_mut().unwrap().arity += 1,
+        ];
+        for edit in edits {
+            let (mut compiled, _) = adapter();
+            edit(compiled.program.receiver_contexts[body].as_mut().unwrap());
+            invalid(scan(&compiled, body));
+        }
+        // A callable role the context no longer names.
+        let (mut compiled, _) = adapter();
+        compiled.program.receiver_contexts[body]
+            .as_mut()
+            .unwrap()
+            .protocol_result = None;
+        invalid(scan(&compiled, body));
+        // A role record that no longer matches its context.
+        for (position, role) in
+            [(0, PLAIN), (0, CALLABLE), (last, PLAIN), (last, LENGTH)]
+        {
+            let (mut compiled, _) = adapter();
+            Rc::get_mut(&mut compiled.shapes[body]).unwrap().roles[position] =
+                role;
+            invalid(scan(&compiled, body));
+        }
     }
 }
