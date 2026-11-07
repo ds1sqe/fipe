@@ -103,6 +103,11 @@ faults at run time with `unavailable checked intrinsic`. This needs custom
 `Declarations` whose prelude differs from the bundled one; ordinary source over
 the bundled prelude cannot reach it.
 
+An input or reply callable at a receiver adapter must carry a resolved receiver
+witness and a resolved peeled callable result, the two witnesses the run
+projects at each adapter call. Otherwise `InvalidInputReference`, before any
+effect.
+
 The graph does not yet model every walk the VM can take. A run that reaches
 one of these is refused as `Incomplete`, even when the ordinary `Machine` would
 run it:

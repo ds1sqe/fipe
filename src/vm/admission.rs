@@ -6193,23 +6193,31 @@ fn closure_meanings(
             })
         })
         .map_err(|_| bad())?;
-        // An actual closure runs with its own meanings, and the VM projects
-        // each adapter call's context from its receiver; an unresolved
-        // receiver would fault there, after earlier effects.
-        if matches!(
-            meanings.0.get(context.receiver_meaning),
-            Some(Type::Parameter(_) | Type::Session(_))
-        ) {
-            return Err(bad());
-        }
     }
     if let Some(result) =
         context.and_then(|context| context.protocol_result.as_ref())
     {
         let mut projected =
             super::calls::peel_protocol_result(&mut meanings, result, work)?;
-        meanings.0[result.meaning] =
-            projected.0.pop().expect("protocol result");
+        meanings.0[result.meaning] = projected.0.pop().ok_or_else(bad)?;
+    }
+    if let Some(context) = context {
+        // An actual closure runs with its own meanings, and the VM projects
+        // each adapter call's context from these hidden witnesses: the
+        // receiver and the peeled callable result. An unresolved one would
+        // fault there, after earlier effects.
+        let projected = core::iter::once(context.receiver_meaning).chain(
+            context
+                .protocol_result
+                .as_ref()
+                .map(|result| result.meaning),
+        );
+        for position in projected {
+            let witness = meanings.0.get(position).ok_or_else(bad)?;
+            if !super::resource::concrete(witness, work)? {
+                return Err(bad());
+            }
+        }
     }
     if let Some(expected) = expected {
         specialize_meanings(

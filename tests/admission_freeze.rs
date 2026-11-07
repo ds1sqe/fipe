@@ -292,11 +292,11 @@ fn use_only_line_runs_to_unit() {
 
 const FORGED: &str = "pub type M { pub n: Integer }\nimpl M { op: Integer -> (self: Self) -> Integer }\npub good: Integer -> Integer";
 
-/// An input closure at the receiver adapter of `m.op x`, with the receiver
-/// witness `receiver`, applied after a `good` call. The Host calls and the
-/// result, or the refusal.
+/// An input closure at the receiver adapter of `m.op x`, with the hidden
+/// witnesses `meanings` (receiver, then callable), applied after a `good`
+/// call. The Host calls and the result, or the refusal.
 fn forged_adapter(
-    receiver: fipe::ir::Type,
+    meanings: Vec<fipe::ir::Type>,
 ) -> Result<
     (
         Vec<&'static str>,
@@ -350,23 +350,11 @@ fn forged_adapter(
         .collect();
     let profile =
         Profile::new(interface, entries, ProfileLimits::default()).unwrap();
-    // Integer and M are meanings 0 and 1; body 2 is the `m.op` adapter.
-    let integer = Type::Meaning {
-        index: 0,
-        arguments: Vec::new(),
-    };
-    let m = Type::Meaning {
-        index: 1,
-        arguments: Vec::new(),
-    };
-    let arrow = |parameter: Type, result: Type| Type::Function {
-        parameter: Box::new(parameter),
-        result: Box::new(result),
-    };
+    // Body 2 is the `m.op` adapter.
     let input = Value::Function(Rc::new(Closure {
         body: 2,
         captures: Vec::new(),
-        meanings: vec![receiver, arrow(integer.clone(), arrow(m, integer))],
+        meanings,
         filled: Vec::new(),
         guards: Vec::new(),
     }));
@@ -382,25 +370,74 @@ fn forged_adapter(
     Ok((calls, outcome))
 }
 
-/// The run projects each adapter call's context from the closure's receiver
-/// witness, so an unresolved receiver is refused before the `good` call.
+/// The run projects each adapter call's context from the closure's hidden
+/// witnesses: the receiver and the callable's peeled result. Either one
+/// unresolved, anywhere in it, is refused before the `good` call.
 #[test]
 fn adapter_input_with_an_unresolved_receiver_is_refused_before_effect() {
     use fipe::{embed::Outcome, ir::Type, value::Value};
-    assert_eq!(
-        forged_adapter(Type::Meaning {
-            index: 1,
-            arguments: Vec::new()
-        }),
-        Ok((vec!["good", "op", "good"], Outcome::Done(Ok(Value::Int(1)))))
-    );
-    for receiver in [Type::Parameter(9), Type::Session(0)] {
+    // Integer and M are meanings 0 and 1.
+    let integer = Type::Meaning {
+        index: 0,
+        arguments: Vec::new(),
+    };
+    let m = Type::Meaning {
+        index: 1,
+        arguments: Vec::new(),
+    };
+    let p = Type::Parameter(9);
+    let session = Type::Session(0);
+    let arrow = |parameter: Type, result: Type| Type::Function {
+        parameter: Box::new(parameter),
+        result: Box::new(result),
+    };
+    let callable = |first: &Type, receiver: &Type, result: &Type| {
+        arrow(first.clone(), arrow(receiver.clone(), result.clone()))
+    };
+    let good = callable(&integer, &m, &integer);
+    let admitted = [
+        vec![m.clone(), good.clone()],
+        // The peeled formals are not projected.
+        vec![m.clone(), callable(&p, &m, &integer)],
+        vec![m.clone(), callable(&integer, &p, &integer)],
+    ];
+    for meanings in admitted {
+        assert_eq!(
+            forged_adapter(meanings.clone()),
+            Ok((vec!["good", "op", "good"], Outcome::Done(Ok(Value::Int(1))))),
+            "{meanings:?}"
+        );
+    }
+    let refused = [
+        vec![m.clone(), callable(&integer, &m, &p)],
+        vec![m.clone(), callable(&integer, &m, &session)],
+        vec![m.clone(), p.clone()],
+        vec![m.clone(), session.clone()],
+        vec![
+            Type::Meaning {
+                index: 1,
+                arguments: vec![p.clone()],
+            },
+            good.clone(),
+        ],
+        vec![Type::Tuple(vec![p.clone()]), good.clone()],
+        vec![arrow(p.clone(), p.clone()), good.clone()],
+        vec![integer.clone(), good.clone()],
+        vec![Type::Unit, good.clone()],
+        vec![Type::Parameter(0), good.clone()],
+        vec![p.clone(), good.clone()],
+        vec![session, good.clone()],
+        vec![m.clone(), good, p],
+        vec![m],
+        vec![],
+    ];
+    for meanings in refused {
         assert!(
             matches!(
-                forged_adapter(receiver.clone()),
+                forged_adapter(meanings.clone()),
                 Err(RunError::InvalidInputReference { .. })
             ),
-            "{receiver:?}"
+            "{meanings:?}"
         );
     }
 }
