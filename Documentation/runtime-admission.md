@@ -98,10 +98,16 @@ time by whether its native is installed, so the install cannot follow the
 trace. Prelude natives are pure, so the extras reach no Host. The install is
 charged to the run's `RunLimits`. A prelude declaration that does not
 correspond, or names no native, stays uninstalled. A traced use of it refuses
-the run (step 4). Such a declaration reached only through an untraced walk
-faults at run time with `unavailable checked intrinsic`. This needs custom
-`Declarations` whose prelude differs from the bundled one; ordinary source over
-the bundled prelude cannot reach it.
+the run (step 4). So does a run with a traced call that walks by tag a member
+it is a row of (`eq`, `cmp`, `show`, `default`, `add`, `zero`, `len`, `read`):
+a derived walk, a native that walks (`show`, `==`, `sort`, `sum`, ...) or a
+dispatch of that member. The walk would route a value's tag to the uninstalled
+row, so the run is refused `MissingIntrinsic` or `IncompatibleIntrinsic`,
+located at that call, before any effect. The check is per member, not per
+walked type: with such a row in the program, every traced walk of its member
+is refused. An invalid declaration no traced call can reach stays harmless.
+This needs custom `Declarations` whose prelude differs from the bundled one;
+with the bundled prelude every declaration is installed.
 
 An input or reply callable at a receiver adapter must carry a resolved receiver
 witness and a resolved peeled callable result, the two witnesses the run

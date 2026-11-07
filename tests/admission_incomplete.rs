@@ -701,3 +701,167 @@ fn mismatched_prelude_declarations_stay_uninstalled_and_refuse_when_used() {
     );
     assert_eq!(calls, ["good"]);
 }
+
+/// The bundled Prelude plus a `Tag` whose written `show` (and, with `eq`,
+/// `eq`) row is a Prelude declaration that corresponds to no intrinsic.
+fn tag_prelude(eq: bool) -> Declarations {
+    let extra = if eq {
+        "\npub type Tag: Show & Eq { pub n: Integer }\nimpl Tag: Show { show: (self: Self) -> String }\nimpl Tag: Eq { eq: Self -> (self: Self) -> Bool }\n"
+    } else {
+        "\npub type Tag: Show { pub n: Integer }\nimpl Tag: Show { show: (self: Self) -> String }\n"
+    };
+    let mut declarations = header(ECHO);
+    declarations.prelude = fipe::decl::Namespace::parse(
+        "prelude",
+        &format!("{}{extra}", fipe::decl::prelude_source()),
+    )
+    .unwrap();
+    declarations
+}
+
+/// Each line on the CheckedMachine, with the handler calls of its run.
+type CheckedLine = (Result<Outcome<Result<Value, Fault>>, RunError>, usize);
+
+fn tag_checked_lines(eq: bool, lines: &[&str]) -> Vec<CheckedLine> {
+    let mut session = CheckedSession::new(
+        tag_prelude(eq),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+    let limits = RunLimits::default();
+    lines
+        .iter()
+        .map(|text| {
+            let code = line(&mut session, text);
+            let mut host = Host::default();
+            let ran = machine.run(&code, limits).map(|mut outcome| {
+                while let Outcome::Request(_) = outcome {
+                    let (call, reply) = machine
+                        .dispatch(&mut host, limits)
+                        .unwrap()
+                        .into_parts();
+                    outcome = machine.reply(&call, reply, limits).unwrap();
+                }
+                outcome
+            });
+            (ran, host.calls.len())
+        })
+        .collect()
+}
+
+fn tag_ordinary_lines(
+    eq: bool,
+    lines: &[&str],
+) -> Vec<Outcome<Result<Value, Fault>>> {
+    let mut session = fipe::session::Session::new(tag_prelude(eq));
+    let mut machine = Machine::new(Some(10_000_000));
+    lines
+        .iter()
+        .map(|text| {
+            let Outcome::Done(report) = session.line(text) else {
+                panic!("no file modules are used")
+            };
+            assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let mut outcome = machine.run(&program);
+            while let Outcome::Request(_) = outcome {
+                outcome =
+                    machine.reply(&program, Reply::Value(Ok(Value::Int(1))));
+            }
+            outcome
+        })
+        .collect()
+}
+
+/// A walk by tag routes an uninstalled Prelude row of its member to a
+/// fault, so a run whose trace walks that member is refused typed at
+/// admission, before any effect, also after an earlier line's effect.
+#[test]
+fn a_walk_that_can_reach_an_uninstalled_prelude_row_is_refused() {
+    let shapes = [
+        (false, "show (Tag 1)"),
+        (false, "show [Tag 1]"),
+        (false, "a: Show = Tag 1\nshow a"),
+        (false, "xs: Vec<Show> = [Tag 1, 2]\nxs | map show"),
+        (false, "xs: Vec<Show> = [Tag 1]\nshow xs"),
+        (true, "show (Tag 1)"),
+        (true, "show [Tag 1]"),
+        (true, "a: Show = Tag 1\nshow a"),
+        (true, "xs: Vec<Show> = [Tag 1, 2]\nxs | map show"),
+        (true, "xs: Vec<Show> = [Tag 1]\nshow xs"),
+        (true, "xs: Vec<Eq> = [Tag 1]\nxs == xs"),
+    ];
+    let refused = |line: &CheckedLine| {
+        matches!(
+            line,
+            (
+                Err(
+                    RunError::MissingIntrinsic { at, .. }
+                        | RunError::IncompatibleIntrinsic { at, .. }
+                ),
+                0
+            ) if at.body.is_some()
+        )
+    };
+    for (eq, text) in shapes {
+        for lines in [
+            vec![text.to_string()],
+            vec![format!("use methods\ne0 = methods.good 7\n{text}")],
+            vec!["use methods\nmethods.good 7".to_string(), text.to_string()],
+        ] {
+            let lines = lines.iter().map(String::as_str).collect::<Vec<_>>();
+            let checked = tag_checked_lines(eq, &lines);
+            let (last, earlier) = checked.split_last().unwrap();
+            assert!(refused(last), "{lines:?}: {checked:?}");
+            for (ran, calls) in earlier {
+                assert!(matches!(ran, Ok(Outcome::Done(Ok(_)))), "{ran:?}");
+                assert_eq!(*calls, 1);
+            }
+        }
+    }
+}
+
+/// With the same Prelude, a run that walks no member with an uninstalled
+/// row, or whose program has no such row, ends as the Machine; the dot call
+/// refuses as a traced use.
+#[test]
+fn an_uninstalled_prelude_row_leaves_other_runs_alone() {
+    for (eq, lines) in [
+        (true, &["1 + 2"][..]),
+        (true, &["use methods\nmethods.good 1"]),
+        (true, &["use methods\nmethods.good 1", "sqrt 4.0"]),
+        (true, &["(Tag 1).n"]),
+        (true, &["[3, 1, 2] | sort"]),
+        (false, &["5 == 5"]),
+        // Its rows are in a program only when `Tag` is: these walk `show`
+        // and `eq` over values that cannot hold one.
+        (false, &["show 5"]),
+        (
+            true,
+            &["use methods\ne0 = methods.good 1\na: Show = 1\nshow a"],
+        ),
+        (true, &["xs: Vec<Eq> = [1, 2]\nxs == xs"]),
+        (
+            false,
+            &["use methods\ne0 = methods.good 1\nt = Tag 1\n[3, 1, 2] | sort"],
+        ),
+    ] {
+        let checked = tag_checked_lines(eq, lines)
+            .into_iter()
+            .map(|(ran, _)| ran)
+            .collect::<Vec<_>>();
+        let ordinary = tag_ordinary_lines(eq, lines)
+            .into_iter()
+            .map(Ok)
+            .collect::<Vec<_>>();
+        assert_eq!(checked, ordinary, "{lines:?}");
+    }
+    let checked = tag_checked_lines(false, &["(Tag 1).show"]);
+    assert!(
+        matches!(checked[..], [(Err(RunError::MissingIntrinsic { .. }), 0)]),
+        "{checked:?}"
+    );
+}

@@ -1264,7 +1264,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 result.hosts.push((declaration, selector));
             }
         }
-        Self::valid_natives(prepared, &tables, &mut result.natives, meter)?;
+        Self::valid_natives(
+            prepared,
+            trace,
+            &tables,
+            &mut result.natives,
+            meter,
+        )?;
         Ok(result)
     }
 
@@ -1273,9 +1279,12 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// row at run time by whether its native is installed, so the install
     /// cannot depend on which calls the trace saw. A declaration that fails
     /// correspondence or names no native stays uninstalled; a traced use of
-    /// one was already refused above.
+    /// one was already refused above. When it is a row of a member some
+    /// traced call walks by tag, that walk would route to it and fault, so
+    /// the run is refused here, at that call, with its typed error.
     fn valid_natives(
         prepared: &crate::vm::admission::PreparedProgram,
+        trace: &super::graph::Trace<'_>,
         tables: &crate::ir::Tables,
         natives: &mut Vec<usize>,
         meter: &Rc<RunMeter>,
@@ -1288,6 +1297,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 *seen = true;
             }
         }
+        let mut skipped = Vec::new();
         for (declaration, original) in tables.declarations.iter().enumerate() {
             meter.work(1)?;
             if installed[declaration]
@@ -1305,18 +1315,107 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 if meter.exhausted().is_some() {
                     return Err(error);
                 }
+                meter.edges(1)?;
+                skipped.push(declaration);
                 continue;
             }
-            if crate::vm::admission::has_checked_native(
+            let valid = crate::vm::admission::has_checked_native(
                 tables,
                 declaration,
                 meter,
-            )? {
-                meter.edges(1)?;
+            )?;
+            meter.edges(1)?;
+            if valid {
                 natives.push(declaration);
+            } else {
+                skipped.push(declaration);
+            }
+        }
+        if skipped.is_empty() {
+            return Ok(());
+        }
+        for (declaration, at) in
+            Self::routed_rows(prepared.program(), trace, tables, meter)?
+        {
+            meter.work(
+                u64::try_from(skipped.len())
+                    .map_err(|_| meter.refuse(super::RunBound::Work))?,
+            )?;
+            if skipped.contains(&declaration) {
+                prepared.target_catalog().prove_intrinsic(
+                    declaration,
+                    prepared.intrinsics(),
+                    meter,
+                    at,
+                )?;
+                return Err(RunError::MissingIntrinsic { declaration, at });
             }
         }
         Ok(())
+    }
+
+    /// The declared rows of the members the traced calls walk by tag, each
+    /// with the first such call: per member, not per walked type.
+    fn routed_rows(
+        program: &crate::mir::Program,
+        trace: &super::graph::Trace<'_>,
+        tables: &crate::ir::Tables,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Vec<(usize, Locator)>, RunError> {
+        let members = crate::vm::admission::routed_members(tables, meter)?;
+        let mut reached = [None; 8];
+        for call in &trace.calls {
+            meter.work(1)?;
+            let at = Locator {
+                body: Some(call.site.0),
+                block: Some(call.site.1),
+                ..Locator::default()
+            };
+            let Some(crate::mir::Terminator::Call { callee, .. }) = program
+                .bodies
+                .get(call.site.0)
+                .and_then(|body| body.blocks.get(call.site.1))
+                .map(|block| &block.terminator)
+            else {
+                return Err(RunError::InvalidContract { at });
+            };
+            let labels = crate::vm::admission::walked_labels(
+                program,
+                callee,
+                &call.shape,
+                meter,
+            )?;
+            for (slot, member) in reached.iter_mut().zip(members) {
+                meter.work(1)?;
+                let Some(member) = member else { continue };
+                let dispatch = tables
+                    .dispatch
+                    .get(member)
+                    .ok_or(RunError::InvalidContract { at })?;
+                if slot.is_none()
+                    && (matches!(callee, crate::mir::Callee::Dispatch { member: own, .. } if *own == member)
+                        || labels.contains(&dispatch.label.as_str()))
+                {
+                    *slot = Some(at);
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        for (at, member) in reached.into_iter().zip(members) {
+            let (Some(at), Some(member)) = (at, member) else {
+                continue;
+            };
+            for row in &tables.dispatch[member].rows {
+                meter.work(1)?;
+                if let crate::ir::Implementation::Declared(declaration) =
+                    row.target
+                {
+                    meter.edges(1)?;
+                    rows.push((declaration, at));
+                }
+            }
+        }
+        Ok(rows)
     }
 }
 
@@ -3343,12 +3442,28 @@ mod authority_tests {
         );
         let owner = CheckedMachine::new(profile, None);
         let prepared = owner.prepare_code(code, &meter()).unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            &meter(),
+        )
+        .unwrap();
+        let trace = super::super::graph::InputRoots {
+            callables: Vec::new(),
+        }
+        .calls_prepared(&prepared, &references, &owner.machine, &meter())
+        .unwrap();
         let install = |limits: RunLimits| {
             let meter = Rc::new(RunMeter::new(limits));
             let tables = prepared.program().tables.borrow();
             let mut natives = Vec::new();
             CheckedMachine::<(), ()>::valid_natives(
                 &prepared,
+                &trace,
                 &tables,
                 &mut natives,
                 &meter,

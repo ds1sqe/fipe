@@ -817,6 +817,60 @@ pub fn has_checked_native(
         }
     }
 }
+/// The dispatch members whose rows the VM's walks and `supplied` lookups
+/// select by a value's tag (`natives::Members`). Such a walk routes an
+/// uninstalled Prelude row of one of them to a run-time fault. The whole
+/// struct is destructured, so a new walk member must be named here.
+pub fn routed_members(
+    tables: &ir::Tables,
+    meter: &Rc<RunMeter>,
+) -> Result<[Option<usize>; 8], crate::admission::RunError> {
+    let super::natives::Members {
+        eq,
+        cmp,
+        show,
+        default,
+        add,
+        zero,
+        len,
+        read,
+    } = checked_native_table(tables, &[], meter)?.members;
+    Ok([eq, cmp, show, default, add, zero, len, read])
+}
+
+/// The labels of the [`routed_members`] a call to `callee` can walk by
+/// tag: a derived walk's own member, a native's [`native_members`], and
+/// `sort`'s `cmp`. A dispatch call routes its own member, by index.
+pub fn walked_labels(
+    program: &crate::mir::Program,
+    callee: &crate::mir::Callee,
+    shape: &InvocationShape,
+    meter: &Rc<RunMeter>,
+) -> Result<&'static [&'static str], crate::admission::RunError> {
+    use crate::mir::Callee;
+    Ok(match callee {
+        Callee::Derived { kind, .. } => match kind {
+            ir::Derived::Eq => &["eq"],
+            ir::Derived::Cmp => &["cmp"],
+            ir::Derived::Show => &["show"],
+            ir::Derived::Default => &["default"],
+        },
+        Callee::Native(declaration) => {
+            match native_members(program, *declaration, shape, meter)? {
+                NativeMembers::Walk(labels) => labels,
+                NativeMembers::Len => &["len"],
+                NativeMembers::Sort => &["cmp"],
+                NativeMembers::Read(_) => &["read"],
+                // An unmodeled native leaves the graph incomplete.
+                NativeMembers::None | NativeMembers::Unmodeled => &[],
+            }
+        }
+        Callee::Body(_)
+        | Callee::Host(_)
+        | Callee::Dispatch { .. }
+        | Callee::Value(_) => &[],
+    })
+}
 /// Replace the installed program's natives with a checked superset table.
 pub fn install_native_table(
     machine: &mut super::Machine,
