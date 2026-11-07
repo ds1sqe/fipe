@@ -183,3 +183,51 @@ fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
     assert_eq!(expected, Outcome::Done(Ok(Value::Int(3))));
     assert_eq!(outcome, expected);
 }
+
+/// A first line of declarations only has an empty main whose node does not
+/// exist yet. Preparing it used to panic in the shape capture; it now checks,
+/// and its run is refused without effect. Later lines run as before.
+#[test]
+fn declaration_only_first_line_is_prepared_without_panic() {
+    use fipe::admission::{
+        CheckedMachine, CheckedSession, Executable, ProducerLimits, RunLimits,
+    };
+    use fipe::{check, embed::Outcome, value::Value};
+    let mut session = CheckedSession::new(
+        Declarations::new(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut line = |text: &str| -> Executable {
+        let Outcome::Done(report) = session.line(text) else {
+            panic!("no file modules are used")
+        };
+        let report = report.unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        report.into_executable().unwrap()
+    };
+    let declarations = line("type A { n: Integer }");
+    let profile = Profile::<(), Reply>::new(
+        Interface::check(&Declarations::new(), &[], Limits::default()).unwrap(),
+        Vec::new(),
+        ProfileLimits::default(),
+    )
+    .unwrap();
+    let mut machine = CheckedMachine::new(Rc::new(profile), Some(1_000_000));
+    let limits = RunLimits::default();
+    assert!(matches!(
+        machine.run(&declarations, limits),
+        Err(RunError::StaleContext { .. })
+    ));
+    let read = line("(A 3).n");
+    assert_eq!(
+        machine.run(&read, limits),
+        Ok(Outcome::Done(Ok(Value::Int(3))))
+    );
+}

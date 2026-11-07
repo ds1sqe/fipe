@@ -81,7 +81,12 @@ fn source_owner(
             }
         }
     };
-    match &tables.nodes[node].kind {
+    // An empty main (a line of declarations only) names node 0, which an
+    // empty first line does not have; it has no source owner.
+    let Some(source) = tables.nodes.get(node) else {
+        return Ok(None);
+    };
+    match &source.kind {
         ir::Kind::Definition { index, .. } => {
             return Ok(Some(ir::InstantiationTarget::Definition(*index)))
         }
@@ -169,8 +174,10 @@ impl BodyShape {
             Some(ir::InstantiationTarget::Slot(slot)) => {
                 tables.slots[slot].parameters.as_slice()
             }
-            None => match &tables.nodes[builder.node].kind {
-                ir::Kind::Function { parameters, .. } => parameters.as_slice(),
+            None => match tables.nodes.get(builder.node).map(|n| &n.kind) {
+                Some(ir::Kind::Function { parameters, .. }) => {
+                    parameters.as_slice()
+                }
                 _ => &[],
             },
         };
