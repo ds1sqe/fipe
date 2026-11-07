@@ -621,6 +621,22 @@ fn packed_primitive_payloads_run_their_prelude_natives() {
     }
 }
 
+/// Unit-parameter lambdas prepare and run as in the ordinary Session.
+#[test]
+fn unit_parameter_lambdas_prepare_and_run() {
+    for lines in [
+        &["t = () => 5"][..],
+        &["t = () => 5\nt ()"],
+        &["t: () -> Integer = () => 5\nt ()"],
+        &["mk = () => (x => x + 1)\n(mk ()) 2"],
+        &["f = () => 1\n[1] | map (x => f ())"],
+        &["t = () => 5", "t ()"],
+        &["use methods\nt = () => methods.good 1\nt ()"],
+    ] {
+        assert_lines_equal(lines);
+    }
+}
+
 /// Every valid Prelude native is installed, but a declaration that does not
 /// correspond to its intrinsic is not: a traced use refuses typed before any
 /// effect, and a run that never selects it is unaffected.

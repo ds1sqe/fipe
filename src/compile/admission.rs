@@ -384,7 +384,7 @@ impl super::builder::Builder<'_, '_> {
     /// Retain the source-typed formal places before MIR operands erase them.
     pub(super) fn record_actual_call(
         &mut self,
-        _callee: &mir::Callee,
+        callee: &mir::Callee,
         args: &[mir::Operand],
         source: Option<usize>,
     ) -> super::Lowered<()> {
@@ -402,8 +402,34 @@ impl super::builder::Builder<'_, '_> {
         {
             return Ok(());
         }
-        let prototype = source.map(|node| &self.tables().nodes[node].ty);
-        let parameters = self.copy_call_parameters(args, prototype, &meter)?;
+        // A derived walk has no source callable; each spot it takes is a
+        // value of its walked type. A constant spot (a unit pattern's `()`)
+        // takes that type, a local spot its own.
+        let parameters = if let mir::Callee::Derived { ty, .. } = callee {
+            meter.nodes(1)?;
+            meter.edges(args.len())?;
+            let mut parameters = Forest::default();
+            for operand in args {
+                let mut copied = match operand {
+                    mir::Operand::Local(_) | mir::Operand::Capture(_) => self
+                        .copy_call_parameters(
+                        core::slice::from_ref(operand),
+                        None,
+                        &meter,
+                    )?,
+                    mir::Operand::Global(_)
+                    | mir::Operand::Const(_)
+                    | mir::Operand::Hidden(_) => {
+                        crate::vm::admission::copy_type(ty, &meter)?
+                    }
+                };
+                parameters.0.append(&mut copied.0);
+            }
+            parameters
+        } else {
+            let prototype = source.map(|node| &self.tables().nodes[node].ty);
+            self.copy_call_parameters(args, prototype, &meter)?
+        };
         self.record_call_parameters(parameters, source, &meter)
     }
 
@@ -428,6 +454,8 @@ impl super::builder::Builder<'_, '_> {
                                 }
                             }
                         }
+                        // Only a derived walk (typed by its callee) and calls whose
+                        // operands are locals have no source callable.
                         mir::Operand::Global(_) | mir::Operand::Const(_) | mir::Operand::Hidden(_) => unreachable!("an untyped synthetic operand needs its original callable"),
                     }, |ty| {
                     let ir::Type::Function { parameter, result } = ty else {
