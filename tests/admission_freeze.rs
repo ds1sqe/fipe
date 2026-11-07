@@ -184,51 +184,109 @@ fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
     assert_eq!(outcome, expected);
 }
 
-/// A first line of declarations only has an empty main whose node does not
-/// exist yet. Preparing it used to panic in the shape capture; it now checks,
-/// and its run is refused without effect. Later lines run as before.
+/// The ordinary Session and Machine over `lines`, each run to its end.
+fn ordinary_lines(
+    lines: &[&str],
+) -> Vec<fipe::embed::Outcome<Result<fipe::value::Value, fipe::vm::Fault>>> {
+    use fipe::{embed::Outcome, session::Session, vm::Machine};
+    let mut session = Session::new(Declarations::new());
+    let mut machine = Machine::new(Some(1_000_000));
+    lines
+        .iter()
+        .map(|text| {
+            let Outcome::Done(report) = session.line(text) else {
+                panic!("no file modules are used")
+            };
+            assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            machine.run(&program)
+        })
+        .collect()
+}
+
+/// A line of declarations only has an empty main; before any line has made
+/// a node, the compiler lowers it at the placeholder node 0. Its run ends in
+/// `Unit` as on the ordinary Machine, also twice in a row, and later lines
+/// run as before.
 #[test]
-fn declaration_only_first_line_is_prepared_without_panic() {
+fn declaration_only_lines_run_to_unit() {
     use fipe::admission::{
         CheckedMachine, CheckedSession, Executable, ProducerLimits, RunLimits,
     };
+    use fipe::{check, embed::Outcome};
+    for lines in [
+        &["type A { n: Integer }", "(A 3).n"][..],
+        &["type A { n: Integer }", "type C { m: Integer }", "(C 3).m"],
+        &["type B: Eq { n: Integer }", "(B 1) == (B 1)"],
+        &["1", "type A { n: Integer }", "(A 3).n"],
+    ] {
+        let mut session = CheckedSession::new(
+            Declarations::new(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut line = |text: &str| -> Executable {
+            let Outcome::Done(report) = session.line(text) else {
+                panic!("no file modules are used")
+            };
+            let report = report.unwrap();
+            assert!(
+                report.diagnostics().is_empty(),
+                "{:?}",
+                report.diagnostics()
+            );
+            report.into_executable().unwrap()
+        };
+        let profile = Profile::<(), Reply>::new(
+            Interface::check(&Declarations::new(), &[], Limits::default())
+                .unwrap(),
+            Vec::new(),
+            ProfileLimits::default(),
+        )
+        .unwrap();
+        let mut machine =
+            CheckedMachine::new(Rc::new(profile), Some(1_000_000));
+        let limits = RunLimits::default();
+        let checked = lines
+            .iter()
+            .map(|text| machine.run(&line(text), limits).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(checked, ordinary_lines(lines), "{lines:?}");
+    }
+}
+
+/// A `use` line alone is declaration-only too.
+#[test]
+fn use_only_line_runs_to_unit() {
+    use fipe::admission::{
+        CheckedMachine, CheckedSession, ProducerLimits, RunLimits,
+    };
     use fipe::{check, embed::Outcome, value::Value};
+    let mut declarations = Declarations::new();
+    declarations.module("methods", HOST).unwrap();
     let mut session = CheckedSession::new(
-        Declarations::new(),
+        declarations,
         check::Options::default(),
         Limits::default(),
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut line = |text: &str| -> Executable {
-        let Outcome::Done(report) = session.line(text) else {
-            panic!("no file modules are used")
-        };
-        let report = report.unwrap();
-        assert!(
-            report.diagnostics().is_empty(),
-            "{:?}",
-            report.diagnostics()
-        );
-        report.into_executable().unwrap()
+    let Outcome::Done(report) = session.line("use methods") else {
+        panic!("no file modules are used")
     };
-    let declarations = line("type A { n: Integer }");
+    let code = report.unwrap().into_executable().unwrap();
     let profile = Profile::<(), Reply>::new(
-        Interface::check(&Declarations::new(), &[], Limits::default()).unwrap(),
+        interface(),
         Vec::new(),
         ProfileLimits::default(),
     )
     .unwrap();
     let mut machine = CheckedMachine::new(Rc::new(profile), Some(1_000_000));
-    let limits = RunLimits::default();
-    assert!(matches!(
-        machine.run(&declarations, limits),
-        Err(RunError::StaleContext { .. })
-    ));
-    let read = line("(A 3).n");
     assert_eq!(
-        machine.run(&read, limits),
-        Ok(Outcome::Done(Ok(Value::Int(3))))
+        machine.run(&code, RunLimits::default()),
+        Ok(Outcome::Done(Ok(Value::Unit)))
     );
 }
 

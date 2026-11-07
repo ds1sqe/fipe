@@ -8717,6 +8717,12 @@ struct References<'a> {
     stale: core::cell::Cell<bool>,
 }
 impl References<'_> {
+    /// A program of declaration-only lines has no node yet: the compiler
+    /// lowers its main, which only yields `Unit`, at the placeholder node 0.
+    /// The main's statements and terminator are still scanned.
+    const fn empty_main(&self, body: usize, tables: &ir::Tables) -> bool {
+        body == self.program.main && tables.nodes.is_empty()
+    }
     fn check(
         &self,
         body: usize,
@@ -9072,9 +9078,11 @@ impl References<'_> {
             return Err(Self::invalid());
         }
         let tables = self.program.tables.borrow();
-        self.check(index, Space::Node, body.node)?;
-        if tables.nodes.get(body.node).is_none() {
-            return Err(Self::invalid());
+        if !self.empty_main(index, &tables) {
+            self.check(index, Space::Node, body.node)?;
+            if tables.nodes.get(body.node).is_none() {
+                return Err(Self::invalid());
+            }
         }
         if let Some(owner) = shape.owner {
             match owner {
@@ -9279,12 +9287,18 @@ impl References<'_> {
             for (index, node) in block.nodes.iter().enumerate() {
                 self.work.nodes(1)?;
                 let tables = program.tables.borrow();
-                self.check(body_index, Space::Node, *node)?;
-                let original =
-                    tables.nodes.get(*node).ok_or_else(Self::invalid)?;
-                self.check(body_index, Space::Namespace, original.namespace)?;
-                self.at.node = Some(*node);
-                self.at.span = original.span;
+                if !self.empty_main(body_index, &tables) {
+                    self.check(body_index, Space::Node, *node)?;
+                    let original =
+                        tables.nodes.get(*node).ok_or_else(Self::invalid)?;
+                    self.check(
+                        body_index,
+                        Space::Namespace,
+                        original.namespace,
+                    )?;
+                    self.at.node = Some(*node);
+                    self.at.span = original.span;
+                }
                 let Some(statement) = block.statements.get(index) else {
                     break;
                 };
