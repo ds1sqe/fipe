@@ -520,6 +520,22 @@ with a written `read` row, is refused as `Incomplete`; runtime admission lists
 those walks. A refinement's `where` test that runs at an argument, a gate
 pattern or a `read` is traced like any other code.
 
+### A minimal application Host
+
+[`examples/minimal_host`](../../examples/minimal_host/main.rs) is a standalone
+application Host on this path, with no Standard adapter. Its shared core,
+[`host.rs`](../../examples/minimal_host/host.rs), needs only `core` and `alloc`.
+It registers its interface and portable sources from memory, grants one
+read-only document store, takes the input and output streams from the
+application, and leaves scheduling to the application. A run that can reach
+the declared but ungranted `write` is refused before module initialization or
+any handler. [`tests/embedding_fixture.rs`](../../tests/embedding_fixture.rs)
+compares it with the trusted `Machine` driver: the same transform gives the
+same result, Host steps and cleanup, and each operation rechecks the grant
+and the handle's lifetime. Run it with `cargo run --example minimal_host`.
+It has no debug controller and needs no `std.debug` module. It is a fixture,
+not a real application consumer.
+
 ## Session
 
 ~~~text
