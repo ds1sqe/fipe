@@ -141,6 +141,7 @@ case "$mode" in
         done
         cargo_ci run -p fipe --example embed --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --example custom_host --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --example minimal_host --locked --offline ${profile_arg:+"$profile_arg"}
         ;;
     features)
         fetch
