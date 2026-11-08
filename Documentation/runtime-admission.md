@@ -20,10 +20,32 @@ effect.
 | Type | Role |
 | --- | --- |
 | `CheckedSession` | Checks source lines like `Session` and publishes each accepted line as an `Executable`. |
-| `Executable` | Checked compiler output bound to the session that produced it. There is no conversion from a public `Unit` or `Program`. |
+| `Executable` | Checked compiler output bound to the session that produced it. There is no conversion from a public `Unit` or `Program`. `Executable::check_script` produces one from a whole script, as `check::check_at` checks it. |
 | `Interface` | The Host header, checked independently of the script's session. |
 | `Entry`, `Profile` | The handler table: one entry per implemented member, with its transport and handler closure. |
 | `CheckedMachine` | Owns a VM `Machine` and runs `Executable`s against one `Profile`. |
+| `RunView` | A read-only view of a `CheckedMachine`'s installed tables and bodies. |
+
+### Scripts
+
+`CheckedSession` checks each source as one session line: its namespace is
+`line N`, it has no owning file, so `self.child` does not resolve, and
+documentation follows line rules. A script that `check::check_at` would check
+uses the one-shot producer instead:
+
+~~~text
+Executable::check_script(source: &str, home: &str, files_text: Vec<(String, String)>,
+                         Declarations, check::Options, Limits, ProducerLimits)
+    -> Result<CheckedReport, PrepareError>
+~~~
+
+It parses `source` and every supplied file (stem, text) as files and checks
+them with `check_at` semantics inside the producer's private boundary: the
+entry is the `main` namespace, `home` is its stem, so `self.child` selects the
+file `home.child`, and every diagnostic is returned, as `check_at` returns
+them. The report's executable is present exactly when there are none; it has no
+accepted line. The caller supplies every file the script uses; the producer
+reads nothing. `Executable::check_source` keeps session-line semantics.
 
 A `Profile` is immutable. The same entry table is used to prove membership at
 admission and to dispatch the call later, so a run cannot be admitted against one
@@ -195,6 +217,12 @@ CheckedMachine::run(&mut self, &Executable, RunLimits)
     -> Result<Outcome<Result<Value, Fault>>, RunError>
 CheckedMachine::run_with_input(&mut self, &Executable, Value, RunLimits)
     -> Result<Outcome<Result<Value, Fault>>, RunError>
+CheckedMachine::begin_with_input_from(&mut self, &Executable, RunLimits,
+                                      impl FnOnce(InputDescriptor) -> Result<Value, E>)
+    -> Result<(), AcquireError<E>>
+CheckedMachine::run_with_input_from(&mut self, &Executable, RunLimits,
+                                    impl FnOnce(InputDescriptor) -> Result<Value, E>)
+    -> Result<Outcome<Result<Value, Fault>>, AcquireError<E>>
 CheckedMachine::next_stop(&mut self, RunLimits) -> Result<Stop, RunError>
 CheckedMachine::dispatch(&mut self, &mut H, RunLimits) -> Result<Dispatched<R>, RunError>
 CheckedMachine::answer(&mut self, &CallId, Reply, RunLimits) -> Result<(), RunError>
@@ -202,6 +230,7 @@ CheckedMachine::reply(&mut self, &CallId, Reply, RunLimits)
     -> Result<Outcome<Result<Value, Fault>>, RunError>
 CheckedMachine::replace_profile(&mut self, Rc<Profile<'p, H, R>>, RunLimits) -> Result<(), RunError>
 CheckedMachine::withdraw(&mut self, &CheckedWithdrawal) -> Result<(), RunError>
+CheckedMachine::abandon(&mut self) -> bool
 ~~~
 
 This stepped run is refused while the profile lacks `read`, then admitted and
@@ -269,6 +298,39 @@ assert_eq!(host.reads, 1);
 `run` and `run_with_input` are `begin` or `begin_with_input` followed by stepping
 to the first `Request` or `Done`, so they have no admission path of their own.
 
+A line refused at execution admission stays published in its `CheckedSession`:
+admission refuses the run, not the source. A caller that will not run the line
+again withdraws it with `CheckedSession::withdraw`.
+
+### Delayed input
+
+A caller that reads input from a stream should read only once the run can take
+it. `run_with_input_from` and `begin_with_input_from` take a reader instead of a
+value and keep this order:
+
+1. The pure gate: the code authenticates, the last line takes exactly one input
+   (`InputArity`), and the graph is proved. For a `String` or `Vec<U8>` spot
+   the graph includes main's result applied to an empty input of that kind,
+   which carries no code. No handler and no reader runs.
+2. The reader is called exactly once with the spot's `InputDescriptor`: `Text`,
+   `Bytes` or `Other`. Core performs no I/O.
+3. The complete gate of `run_with_input` proves the actual value against the
+   current source and profile, then commits the run.
+
+A last line that takes no input runs as `run` (or `begin`); the reader is never
+called. A source revision published or withdrawn by the reader is seen in step
+3. A refusal is `AcquireError::Refused(RunError)` and a reader failure is
+`AcquireError::Reader(E)`; either leaves the machine, any owed call, module
+inits and the Host untouched. Input the reader consumed is not rolled back.
+
+A caller that holds its input in memory asks `Executable::input_descriptor` for
+the same descriptor without a machine, then calls `begin_with_input`. It
+describes; it admits nothing.
+
+~~~text
+Executable::input_descriptor(&self, RunLimits) -> Result<Option<InputDescriptor>, RunError>
+~~~
+
 ### next_stop
 
 `next_stop` steps from the current state. On a Host request it binds the call to
@@ -289,7 +351,9 @@ handler panic, cannot run it twice. The result is `Dispatched<R>`: the handler's
 own `R`, unchecked, and the call's `CallId`.
 
 The handler receives an `Invocation` with the declaration, its selector, the
-original source site, the actual arguments and `with` environment, the
+original source site and its namespace (`namespace()`, an index into the
+tables' namespaces: `main`, a file module's stem or a session line), the run's
+tables borrowed for the call only (`tables()`), the actual arguments and `with` environment, the
 instantiated parameter, result and witness types, and the pending resource
 projections `pending_resource_type()` and `pending_resource_type_at(path)`.
 Those projections read the frozen expectation and charge the dispatch meter,
@@ -333,6 +397,35 @@ The re-proof covers everything the run could reach, not only what lies after
 the current position. A replacement that drops a member the run used only
 earlier is therefore refused while the run is paused.
 
+### abandon
+
+`abandon` ends the run in progress without invoking the Host or undoing any
+effect. The owed call, dispatched or not, is dropped: its `CallId` is stale, and
+a late `reply`, `answer` or `dispatch` is `InvalidCall`. The machine is no
+longer paused, so `withdraw` is accepted. Nothing else changes: globals, module
+inits, lines, charges, the profile and the installed code stay. It returns true
+when a run was abandoned. False, as for `Machine::abandon`, leaves an already
+queued terminal stop intact; consume it with `next_stop`.
+
+### Observation
+
+~~~text
+CheckedMachine::lines(&self) -> &[(usize, Value)]
+CheckedMachine::frames(&self) -> &[vm::Frame]
+CheckedMachine::globals(&self) -> impl Iterator<Item = (usize, &Value)>
+CheckedMachine::charged(&self) -> u64
+CheckedMachine::budget(&self) -> Option<u64>
+CheckedMachine::set_budget(&mut self, Option<u64>)
+CheckedMachine::view(&self) -> Option<RunView<'_>>
+RunView::{tables, bodies, receiver_contexts, main}
+~~~
+
+These read the machine as the `Machine` methods of the same names do;
+`set_budget` sets the VM fuel of the runs to come. `RunView` borrows the
+installed code: `tables()` is a shared `&ir::Tables`, never the code's shared
+table cell, and the view cannot be held across a mutation of the machine. There
+is no `&mir::Program`.
+
 ### withdraw
 
 `withdraw` applies a `CheckedWithdrawal` from `CheckedSession::withdraw`, as
@@ -366,6 +459,11 @@ Sources: [`CheckedMachine::next_stop`](../src/admission/runtime.rs),
 [`CheckedMachine::run`](../src/admission/runtime.rs),
 [`CheckedMachine::replace_profile`](../src/admission/runtime.rs),
 [`CheckedMachine::withdraw`](../src/admission/runtime.rs),
+[`CheckedMachine::run_with_input_from`](../src/admission/runtime.rs),
+[`CheckedMachine::abandon`](../src/admission/runtime.rs),
+[`RunView`](../src/admission/runtime.rs),
+[`InputDescriptor`](../src/admission/input.rs),
+[`Executable::check_script`](../src/admission/producer.rs),
 [`CheckedMachine::prepare_installed`](../src/admission/runtime.rs),
 [`CheckedSession::withdraw`](../src/admission/producer.rs).
 
@@ -392,7 +490,9 @@ Sources: [`CallId`](../src/admission/profile.rs),
 Admission work is counted in logical units on a meter, separately from VM fuel.
 Each attempt gets a fresh meter: every `CheckedSession` line, reply or
 withdrawal, every `Profile::new`, and every `CheckedMachine` call that takes
-`RunLimits`. `CheckedMachine::withdraw` takes none: it validates its ticket in
+`RunLimits`. `run_with_input_from` and `begin_with_input_from` pay a meter for
+the gate before the read and a fresh one for the gate after it.
+`CheckedMachine::withdraw` takes none: it validates its ticket in
 constant work and then does the ordinary `Machine::withdraw` work.
 
 | `RunLimits` field | Default | Counts |
@@ -454,6 +554,9 @@ span. A locator copies no source text or values.
 A line with diagnostics is not an error: its `CheckedReport` lists them and has
 no `Executable`.
 
+`AcquireError<E>` is the refusal of a delayed-input entry: `Refused(RunError)`
+from either gate, or `Reader(E)` from the reader.
+
 Sources: [`RunError`](../src/admission/runtime.rs),
 [`Locator`](../src/admission/runtime.rs),
 [`PrepareError`](../src/admission/runtime.rs),
@@ -472,10 +575,7 @@ Sources: [`RunError`](../src/admission/runtime.rs),
   Fault at that call.
 - **Rollback.** Effects of accepted dispatches and replies are not undone by a
   later refusal or Fault.
-- **Delayed input.** There is no combined entry that reads input lazily after
-  the gate. A caller that reads input from a stream acquires the whole value
-  first, then calls `run_with_input`.
-- **Cancellation.** `CheckedMachine` has no `abandon`; a paused run must be
-  driven to its end before `withdraw`.
+- **Consumed input.** A delayed-input entry refused after its read, or whose
+  reader fails, does not restore the input the reader consumed.
 - **Other routes.** Standard, the REPL, the debug adapter, FFI providers and the
   native and LLVM backends do not use this path yet.

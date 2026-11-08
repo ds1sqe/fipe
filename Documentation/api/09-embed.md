@@ -514,6 +514,12 @@ while let Outcome::Request(_) = outcome {
 assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(3)))));
 ```
 
+A script read from files is checked with `Executable::check_script` (the
+semantics of `check::check_at`), and stream input is read only after the gate
+with `run_with_input_from`; an `Invocation` hands its handler the call-site
+namespace and the run's tables; `abandon` cancels a paused run. Runtime
+admission documents each.
+
 A handler may return any `R`; the driver turns it into a `Reply`. An admission
 refusal of a run, a dispatch or a reply returns a `RunError` before any effect
 and leaves the machine, including any owed call, unchanged. A run that reaches a
