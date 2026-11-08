@@ -150,7 +150,7 @@ impl<'a> Infer<'a> {
                         }
                     }
                 }
-                _ => {}
+                Entry::Item(_) => {}
             }
         }
         let Some(scope) = self.scope(origin) else {
@@ -194,7 +194,7 @@ impl<'a> Infer<'a> {
                     .iter()
                     .position(|(_, other)| other == ty)
                     .expect("binder present");
-                (name.clone(), Var(index as u32))
+                (name.clone(), Var(super::count(index)))
             })
             .collect();
         (names, vars.names.len())
@@ -271,7 +271,7 @@ impl<'a> Infer<'a> {
             })
             .collect();
         let contract = self.finish_source_contract(
-            member, scheme, names, places, self_spot, None,
+            member, scheme, &names, places, self_spot, None,
         );
         self.source_contracts.insert(key, Rc::clone(&contract));
         Some(contract)
@@ -291,9 +291,17 @@ impl<'a> Infer<'a> {
         {
             return None;
         }
-        self.query_original_written(origin, name, site, value, scheme, owner)
+        Some(
+            self.query_original_written(
+                origin, name, site, value, scheme, owner,
+            ),
+        )
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one contract query whose steps share the detached query state"
+    )]
     pub(super) fn query_original_written(
         &mut self,
         origin: &Origin,
@@ -302,10 +310,10 @@ impl<'a> Infer<'a> {
         value: ast::ExprId,
         scheme: &Scheme,
         owner: Option<Type>,
-    ) -> Option<Rc<SourceContract>> {
+    ) -> Rc<SourceContract> {
         let key = (origin.clone(), site);
         if let Some(known) = self.source_contracts.get(&key) {
-            return Some(Rc::clone(known));
+            return Rc::clone(known);
         }
         let module = self.contract_module(origin);
         let declaration = module.entries.iter().find_map(|entry| match entry {
@@ -335,7 +343,7 @@ impl<'a> Infer<'a> {
                 }
                 _ => None,
             }),
-            _ => None,
+            Entry::Item(_) => None,
         });
         let cache = self.file_cache.documentation_fork();
         let (scheme, names, places, self_spot, owner, claim, errors) = {
@@ -467,10 +475,10 @@ impl<'a> Infer<'a> {
             value,
         });
         let contract = self.finish_source_contract(
-            member, scheme, names, places, self_spot, body,
+            member, scheme, &names, places, self_spot, body,
         );
         self.source_contracts.insert(key, Rc::clone(&contract));
-        Some(contract)
+        contract
     }
 
     /// Supplied annotations must be read with their symbolic owner, not the caller's.
@@ -547,13 +555,12 @@ impl<'a> Infer<'a> {
         };
         // The query owns fresh variables beyond the caller's substitution. Copy its
         // complete symbolic types; normalization never applies the caller's solver.
-        let mut scheme = Scheme::mono(
-            slots.iter().rev().fold(result.clone(), |result, slot| {
+        let mut scheme =
+            Scheme::mono(slots.iter().rev().fold(result, |result, slot| {
                 Type::function(slot.ty.clone(), result)
-            }),
-        );
+            }));
         scheme.obligations.clone_from(&vars.obligations);
-        let names: Vec<_> =
+        let binders: Vec<_> =
             vars.names.iter().map(|(_, ty)| ty.clone()).collect();
         let module = self.contract_module(origin);
         let places = slots
@@ -579,7 +586,7 @@ impl<'a> Infer<'a> {
             provider: true,
         };
         let contract = self.finish_source_contract(
-            member_key, scheme, names, places, self_spot, None,
+            member_key, scheme, &binders, places, self_spot, None,
         );
         self.source_contracts.insert(key, Rc::clone(&contract));
         Some(contract)
@@ -589,7 +596,7 @@ impl<'a> Infer<'a> {
         &mut self,
         mut member: Member,
         mut scheme: Scheme,
-        names: Vec<Type>,
+        binders: &[Type],
         mut places: Vec<Place>,
         self_spot: Option<usize>,
         body: Option<SourceExpression>,
@@ -608,7 +615,7 @@ impl<'a> Infer<'a> {
             });
         }
         let named = self.source_named(seeds);
-        let normalize = normalizer(&names, &member.origin);
+        let normalize = normalizer(binders, &member.origin);
         scheme.ty = normalize(&scheme.ty);
         scheme.obligations = scheme
             .obligations
@@ -619,8 +626,9 @@ impl<'a> Infer<'a> {
             *ty = normalize(ty);
             *site = Span::default();
         }
-        scheme.variables =
-            (0..names.len()).map(|index| Var(index as u32)).collect();
+        scheme.variables = (0..binders.len())
+            .map(|index| Var(super::count(index)))
+            .collect();
         member.owner = member.owner.as_ref().map(&normalize);
         member.claim = member.claim.as_ref().map(&normalize);
         for place in &mut places {
@@ -636,6 +644,10 @@ impl<'a> Infer<'a> {
             named,
         })
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one detached query over the named seeds and their members"
+    )]
     pub(super) fn source_named(&mut self, seeds: Vec<Type>) -> Vec<Named> {
         let cache = self.file_cache.documentation_fork();
         let (mut named, modules, errors) = {
@@ -676,7 +688,7 @@ impl<'a> Infer<'a> {
                                             value: *value,
                                         })
                                     }
-                                    _ => None,
+                                    ast::Limit::Member { .. } => None,
                                 })
                                 .collect(),
                         ),
@@ -807,7 +819,7 @@ fn normalizer<'a>(
         .iter()
         .enumerate()
         .filter_map(|(index, ty)| match ty {
-            Type::Var(var) => Some((*var, Type::Var(Var(index as u32)))),
+            Type::Var(var) => Some((*var, Type::Var(Var(super::count(index))))),
             _ => None,
         })
         .collect();
@@ -815,7 +827,7 @@ fn normalizer<'a>(
         .iter()
         .enumerate()
         .filter_map(|(index, ty)| match ty {
-            Type::Rigid(name) => Some((name.clone(), Var(index as u32))),
+            Type::Rigid(name) => Some((name.clone(), Var(super::count(index)))),
             _ => None,
         })
         .collect();
@@ -834,7 +846,7 @@ fn normalized_obligation(
     let mut obligation = obligation.map(normalize);
     match &mut obligation {
         Obligation::Claim { dot, .. } | Obligation::Member { dot, .. } => {
-            *dot = Span::default()
+            *dot = Span::default();
         }
     }
     obligation
@@ -844,9 +856,9 @@ fn normalize_named(named: &mut Named) {
         return;
     };
     let origin = name.origin.clone();
-    let mut names = arguments.clone();
+    let mut order = arguments.clone();
     let mut variables = Vec::new();
-    for ty in &names {
+    for ty in &order {
         ty.variables(&mut variables);
     }
     for member in &named.members {
@@ -857,11 +869,11 @@ fn normalize_named(named: &mut Named) {
     }
     for variable in variables {
         let ty = Type::Var(variable);
-        if !names.contains(&ty) {
-            names.push(ty);
+        if !order.contains(&ty) {
+            order.push(ty);
         }
     }
-    let normalize = normalizer(&names, &origin);
+    let normalize = normalizer(&order, &origin);
     for (_, bound, default) in &mut named.parameters {
         *bound = bound.iter().map(&normalize).collect();
         *default = default.as_ref().map(&normalize);

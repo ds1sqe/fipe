@@ -85,7 +85,7 @@ enum Work {
 }
 /// A flat structural projection, with its own traversal order rather than AST IDs.
 #[derive(Clone, Debug)]
-pub(crate) struct Projection {
+pub struct Projection {
     identity: Identity,
     available: bool,
     atoms: Vec<Atom>,
@@ -139,11 +139,11 @@ enum Atom {
     Conversion(crate::ir::ConversionMode),
 }
 
-fn invalid(module: usize, site: Span) -> Error {
+const fn invalid(module: usize, site: Span) -> Error {
     Error::InvalidContract { module, site }
 }
 
-pub(crate) fn check(
+pub fn check(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
     limits: Limits,
@@ -642,7 +642,7 @@ fn preflight_context(
     Ok(declared_contexts)
 }
 
-pub(crate) fn compatible(
+pub fn compatible(
     target: &Interface,
     required: &Interface,
     selected: &[usize],
@@ -659,9 +659,8 @@ pub(crate) fn compatible(
         meter.members(required.members)?;
         for origin in &required.modules {
             meter.work(origin_cost(origin))?;
-            if !modules.contains(origin) {
+            if modules.insert(origin) {
                 meter.modules(1)?;
-                modules.insert(origin);
             }
         }
         matching_projection(target, required, index, &mut meter)?;
@@ -833,6 +832,10 @@ fn equivalent(
     Ok(true)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one structural walk over every arena of a module"
+)]
 fn validate(
     module: &ast::Module,
     index: usize,
@@ -910,12 +913,12 @@ fn validate(
                         | ast::ArgumentKind::Flag {
                             value: Some(id), ..
                         } => expr(id)?,
-                        _ => {}
+                        ast::ArgumentKind::Flag { .. } => {}
                     }
                 }
             }
             ExprKind::Field { value, .. } | ExprKind::Not { value, .. } => {
-                expr(*value)?
+                expr(*value)?;
             }
             ExprKind::Binary { left, right, .. }
             | ExprKind::Pipe { left, right, .. } => {
@@ -1327,7 +1330,7 @@ impl<'a> Projector<'a> {
                     }
                     _ => None,
                 },
-                _ => None,
+                Entry::Line(_) => None,
             })
             .unwrap_or(false);
         self.boolean(public)?;
@@ -1587,7 +1590,7 @@ impl<'a> Projector<'a> {
                                             .map(|(i, p)| {
                                                 (
                                                     super::last(&p.name),
-                                                    Var(i as u32),
+                                                    Var(super::count(i)),
                                                 )
                                             })
                                             .collect(),
@@ -1602,6 +1605,10 @@ impl<'a> Projector<'a> {
         }
         Ok((Vec::new(), 0))
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "saves and restores projector state around one code walk"
+    )]
     fn code(&mut self, source: &SourceExpression) -> Result<(), Error> {
         self.modules.insert(source.origin.clone());
         if !self
@@ -1692,7 +1699,9 @@ impl<'a> Projector<'a> {
                 if !head_default {
                     let (_, count) = self.code_binders(source)?;
                     self.variables.extend(
-                        (0..count).map(|i| (Var(i as u32), Var(i as u32))),
+                        (0..count).map(|i| {
+                            (Var(super::count(i)), Var(super::count(i)))
+                        }),
                     );
                 }
                 for (_, site) in &spots {
@@ -1715,6 +1724,10 @@ impl<'a> Projector<'a> {
             .remove(&(source.origin.clone(), source.value.0));
         Ok(())
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one detached context query, built and read in order"
+    )]
     fn probe(
         &mut self,
         source: &SourceExpression,
@@ -1859,7 +1872,9 @@ impl<'a> Projector<'a> {
                 ty: super::meaning(&limited).clone(),
                 default: false,
                 value: None,
-                site: spots.first().map_or(Span::default(), |(_, site)| *site),
+                site: spots
+                    .first()
+                    .map_or_else(Span::default, |(_, site)| *site),
             });
         }
         let slot = super::Slot {
@@ -1871,7 +1886,7 @@ impl<'a> Projector<'a> {
             site: source
                 .module
                 .expr(source.value)
-                .map_or(Span::default(), |e| e.span),
+                .map_or_else(Span::default, |e| e.span),
         };
         let (_, valid) = query.declared_context(
             &source.origin,
@@ -2070,7 +2085,7 @@ impl<'a> Projector<'a> {
                     self.bindings.clear();
                 }
                 Work::Derived { ty, kind, home } => {
-                    self.walk_derived(&ty, kind, &home)?
+                    self.walk_derived(&ty, kind, &home)?;
                 }
                 Work::Builtin {
                     source,
@@ -2404,6 +2419,10 @@ impl<'a> Projector<'a> {
         }
         Ok(())
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one detached contract query, built and read in order"
+    )]
     fn foreign_contract(
         &mut self,
         origin: &Origin,
@@ -2485,7 +2504,7 @@ impl<'a> Projector<'a> {
                                 }
                             }
                         }
-                        _ => {}
+                        Entry::Item(_) => {}
                     }
                 }
                 self.checked
@@ -2512,23 +2531,21 @@ impl<'a> Projector<'a> {
                         .map(|(_, local)| local.scheme.clone())
                 })
                 .ok_or_else(|| invalid(0, site))?;
-            return query
-                .query_original_written(
-                    origin,
-                    &name,
-                    site,
-                    value,
-                    &scheme.rehome(origin),
-                    checked
-                        .typed
-                        .frozen
-                        .iter()
-                        .find(|(key, _)| *key == (site.start, site.end))
-                        .and_then(|(_, local)| {
-                            local.owner.as_ref().map(|ty| ty.rehome(origin))
-                        }),
-                )
-                .ok_or_else(|| invalid(0, site));
+            return Ok(query.query_original_written(
+                origin,
+                &name,
+                site,
+                value,
+                &scheme.rehome(origin),
+                checked
+                    .typed
+                    .frozen
+                    .iter()
+                    .find(|(key, _)| *key == (site.start, site.end))
+                    .and_then(|(_, local)| {
+                        local.owner.as_ref().map(|ty| ty.rehome(origin))
+                    }),
+            ));
         }
         let found = module
             .entries
@@ -2579,14 +2596,15 @@ impl<'a> Projector<'a> {
         } else {
             explicit
         };
-        let names = vars.names.iter().map(|(_, ty)| ty.clone()).collect();
+        let names: Vec<_> =
+            vars.names.iter().map(|(_, ty)| ty.clone()).collect();
         let mut scheme = crate::types::Scheme::mono(
             slots.iter().rev().fold(result, |result, slot| {
                 Type::function(slot.ty.clone(), result)
             }),
         );
         scheme.obligations = vars.obligations;
-        let owned = self.arena(origin)?;
+        let source_module = self.arena(origin)?;
         let places = slots
             .iter()
             .map(|slot| crate::admission::Place {
@@ -2594,7 +2612,7 @@ impl<'a> Projector<'a> {
                 ty: slot.ty.clone(),
                 default: slot.value.map(|value| SourceExpression {
                     origin: origin.clone(),
-                    module: Rc::clone(&owned),
+                    module: Rc::clone(&source_module),
                     value,
                 }),
             })
@@ -2609,7 +2627,7 @@ impl<'a> Projector<'a> {
                 provider: true,
             },
             scheme,
-            names,
+            &names,
             places,
             self_spot,
             None,
@@ -2684,8 +2702,9 @@ impl<'a> Projector<'a> {
                 {
                     *index
                 } else {
-                    let index =
-                        Var((self.variables.len() + self.rigids.len()) as u32);
+                    let index = Var(super::count(
+                        self.variables.len() + self.rigids.len(),
+                    ));
                     self.rigids.push((name.clone(), index));
                     index
                 };
@@ -2711,18 +2730,6 @@ impl<'a> Projector<'a> {
         Ok(())
     }
     fn checked_type(&mut self, ty: &Type, home: &Origin) -> Result<(), Error> {
-        let applied = self.applied(ty, home)?;
-        let ty = &applied;
-        self.meter.work(type_cost(ty))?;
-        let mut variables = Vec::new();
-        ty.variables(&mut variables);
-        for variable in variables {
-            if !self.variables.iter().any(|(v, _)| *v == variable) {
-                let index =
-                    Var((self.variables.len() + self.rigids.len()) as u32);
-                self.variables.push((variable, index));
-            }
-        }
         fn rigids(ty: &Type, names: &mut Vec<String>) {
             match ty {
                 Type::Rigid(name) => {
@@ -2755,12 +2762,24 @@ impl<'a> Projector<'a> {
                 _ => {}
             }
         }
+        let applied = self.applied(ty, home)?;
+        let ty = &applied;
+        self.meter.work(type_cost(ty))?;
+        let mut variables = Vec::new();
+        ty.variables(&mut variables);
+        for variable in variables {
+            if !self.variables.iter().any(|(v, _)| *v == variable) {
+                let index =
+                    Var(super::count(self.variables.len() + self.rigids.len()));
+                self.variables.push((variable, index));
+            }
+        }
         let mut names = Vec::new();
         rigids(ty, &mut names);
         for name in names {
             if !self.rigids.iter().any(|(n, _)| *n == name) {
                 let index =
-                    Var((self.variables.len() + self.rigids.len()) as u32);
+                    Var(super::count(self.variables.len() + self.rigids.len()));
                 self.rigids.push((name, index));
             }
         }
@@ -2778,6 +2797,7 @@ impl<'a> Projector<'a> {
         self.atom(Atom::Type(ty.clone()))?;
         self.code_types(&ty, home)
     }
+    #[allow(clippy::too_many_lines, reason = "one arm per selection kind")]
     fn selected(
         &mut self,
         _module: &ast::Module,
@@ -2975,6 +2995,10 @@ impl<'a> Projector<'a> {
         }
         Ok(())
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one projection per typed decision table, in a fixed order"
+    )]
     fn decisions(
         &mut self,
         module: &ast::Module,
@@ -3132,6 +3156,7 @@ impl<'a> Projector<'a> {
         }
         Ok(())
     }
+    #[allow(clippy::too_many_lines, reason = "one arm per expression kind")]
     fn expr(
         &mut self,
         module: &ast::Module,
@@ -3369,6 +3394,7 @@ impl<'a> Projector<'a> {
         }
         Ok(())
     }
+    #[allow(clippy::too_many_lines, reason = "one arm per pattern kind")]
     fn pattern(
         &mut self,
         module: &ast::Module,
@@ -3636,7 +3662,7 @@ fn written_at(module: &ast::Module, site: Span) -> Option<(String, ExprId)> {
             } if name.span == site => Some((super::last(name), *value)),
             _ => None,
         }),
-        _ => None,
+        Entry::Item(_) => None,
     })
 }
 fn binding_named(module: &ast::Module, name: &str) -> Option<(Span, ExprId)> {
@@ -3653,6 +3679,10 @@ fn binding_named(module: &ast::Module, name: &str) -> Option<(Span, ExprId)> {
         (super::last(n) == name).then_some((p.span, value))
     })
 }
+#[allow(
+    clippy::too_many_lines,
+    reason = "one search over the declaration scopes of a code site"
+)]
 fn code_scope(
     module: &ast::Module,
     value: ExprId,
@@ -3771,7 +3801,7 @@ fn code_scope(
                         }
                     }
                 }
-                _ => {}
+                ItemKind::Use { .. } => {}
             }
         }
     }
@@ -3779,7 +3809,7 @@ fn code_scope(
 }
 
 fn is_written_body(module: &ast::Module, value: ExprId) -> bool {
-    module.entries.iter().any(|entry|match entry{Entry::Line(id)=>matches!(module.expr(*id).map(|e|&e.kind),Some(ExprKind::Bind{value:body,..}) if *body==value),Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().any(|m|matches!(m,ast::ImplMember::Named{value:Some(body),..} if *body==value)),_=>false})
+    module.entries.iter().any(|entry|match entry{Entry::Line(id)=>matches!(module.expr(*id).map(|e|&e.kind),Some(ExprKind::Bind{value:body,..}) if *body==value),Entry::Item(ast::Item{kind:ItemKind::Impl{members,..},..})=>members.iter().any(|m|matches!(m,ast::ImplMember::Named{value:Some(body),..} if *body==value)),Entry::Item(_)=>false})
 }
 
 #[cfg(test)]
@@ -3813,7 +3843,7 @@ mod interface_projection_tests {
     }
 }
 
-fn origin_cost(origin: &Origin) -> u64 {
+const fn origin_cost(origin: &Origin) -> u64 {
     1 + match origin {
         Origin::Host(name) | Origin::File(name) => name.len() as u64,
         _ => 0,
@@ -3846,10 +3876,10 @@ fn literal_cost(literal: &ast::Literal) -> u64 {
                     crate::token::Written::Text { value, .. } => {
                         value.len() as u64
                     }
-                    _ => 1,
+                    crate::token::Written::Int { .. } => 1,
                 }
         }
-        _ => 1,
+        ast::Literal::Unit => 1,
     }
 }
 fn atom_cost(atom: &Atom) -> u64 {
@@ -3967,6 +3997,10 @@ fn charge_arm(arm: &ast::Arm, meter: &mut Meter) -> Result<(), Error> {
     Ok(())
 }
 // Charge each arena/list slot before visiting it, plus copied bytes; duplicates count.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one charge per arena slot, in a fixed order"
+)]
 fn charge_module(module: &ast::Module, meter: &mut Meter) -> Result<(), Error> {
     meter.nodes(module.comments.len())?;
     charge_doc(module.doc.as_ref(), meter)?;
@@ -3996,7 +4030,7 @@ fn charge_module(module: &ast::Module, meter: &mut Meter) -> Result<(), Error> {
             }
             ExprKind::Field { field, .. } => charge_name(field, meter)?,
             ExprKind::Word(text) | ExprKind::Path(text) => {
-                meter.work(text.len() as u64)?
+                meter.work(text.len() as u64)?;
             }
             ExprKind::Call { arguments, .. } => {
                 meter.work(arguments.len() as u64)?;
@@ -4026,7 +4060,7 @@ fn charge_module(module: &ast::Module, meter: &mut Meter) -> Result<(), Error> {
             | PatternKind::Constructor { name, .. }
             | PatternKind::Default { name, .. } => charge_name(name, meter)?,
             PatternKind::Literal(literal) => {
-                meter.work(literal_cost(literal))?
+                meter.work(literal_cost(literal))?;
             }
             PatternKind::Record { name, fields, .. } => {
                 charge_name(name, meter)?;
@@ -4053,17 +4087,17 @@ fn charge_module(module: &ast::Module, meter: &mut Meter) -> Result<(), Error> {
             }
             TypeKind::Labeled { name, .. } => charge_name(name, meter)?,
             TypeKind::Number(number) => {
-                meter.work(number.bit_length() as u64)?
+                meter.work(number.bit_length() as u64)?;
             }
             TypeKind::Qualified { constraints, .. } => {
                 meter.work(constraints.len() as u64)?;
                 for constraint in constraints {
                     match &constraint.kind {
                         ast::ConstraintKind::Named { variable, .. } => {
-                            charge_name(variable, meter)?
+                            charge_name(variable, meter)?;
                         }
                         ast::ConstraintKind::Member { member, .. } => {
-                            charge_name(member, meter)?
+                            charge_name(member, meter)?;
                         }
                     }
                 }
@@ -4106,7 +4140,7 @@ fn charge_module(module: &ast::Module, meter: &mut Meter) -> Result<(), Error> {
                     for member in members.iter().flatten() {
                         match member {
                             ast::Member::Field(field) => {
-                                charge_field(field, meter)?
+                                charge_field(field, meter)?;
                             }
                             ast::Member::Constructor {
                                 name,

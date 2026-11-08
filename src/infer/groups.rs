@@ -27,6 +27,10 @@ impl Infer<'_> {
     /// A value of this module's impls: an instance of the member's
     /// scheme, typing its group first when it can be; a copy inside the
     /// group or before it can be typed.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one instance per item status, sharing the group state"
+    )]
     pub(super) fn item_callee(&mut self, index: usize, span: Span) -> Callee {
         let item = &self.items[index];
         let (ty, heads, group) =
@@ -114,7 +118,7 @@ impl Infer<'_> {
                             } if name.span == site => *value,
                             _ => None,
                         }),
-                        _ => None,
+                        crate::ast::Entry::Item(_) => None,
                     });
                 let name = match &self.items[index].key {
                     super::Key::Binding(name)
