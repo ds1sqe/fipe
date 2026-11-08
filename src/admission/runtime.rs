@@ -2815,13 +2815,13 @@ mod authority_tests {
                 Some(crate::ir::Type::Meaning {index, arguments}) if *index == expected && arguments.is_empty())));
         }
         assert!(!Rc::ptr_eq(&entered[0].meanings, &entered[1].meanings));
-        assert!(entered.iter().all(|context| !context.returned_complete),
-            "authentic body entry does not certify a not-yet-returned Host value");
+        assert!(entered.iter().all(|context| context.returned_complete),
+            "a concrete data-only Host reply instance is modelled from its declared type");
         let (known, returned_ready, preflight_ready) = trace
             .default_pre_reply_sources(index, program, &references, &proof)
             .unwrap();
-        assert!(known > 0 && !returned_ready && !preflight_ready,
-            "retain known root layout while the actual Host-returned child sources remain pending");
+        assert!(known > 0 && returned_ready && preflight_ready,
+            "data-only Host-returned child sources need no pending value before the reply");
         let bindings = CheckedMachine::prove_calls(
             &owner.profile,
             &prepared,
@@ -3319,7 +3319,7 @@ mod authority_tests {
         native_map_unavailable_input(false);
     }
     #[test]
-    fn native_map_future_inputs_stay_pending_until_actual_arrival() {
+    fn native_map_future_data_inputs_enter_the_callback_once() {
         native_map_unavailable_input(true);
     }
     #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
@@ -3430,16 +3430,23 @@ mod authority_tests {
             .contexts
             .iter()
             .any(|context| context.body == callback));
-        assert!(trace.contexts.iter().filter(|context| context.body == callback)
-                .all(|context| context.entered_by.is_none()),
-                "empty and future collections retain callback code without inventing an element");
+        assert_eq!(
+            trace
+                .contexts
+                .iter()
+                .filter(|context| context.body == callback
+                    && context.entered_by.is_some())
+                .count(),
+            usize::from(future),
+            "an empty collection invents no element; a future data-only Host collection enters the callback once with a data element"
+        );
         let native = trace.calls.iter().position(|call| matches!(
                 program.bodies[call.site.0].blocks[call.site.1].terminator,
                 crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..}
                     if program.tables.borrow().declarations[index].label == "map")).unwrap();
-        assert_eq!(
-            trace.calls[native].complete, !future,
-            "a future Host collection stays pending until actual arrival"
+        assert!(
+            trace.calls[native].complete,
+            "a data-only Host collection is modelled before its arrival"
         );
         assert!(!CheckedMachine::prove_calls(
             &owner.profile,

@@ -152,15 +152,37 @@ run it:
   `Natural` or `type Pos: Integer where 0 < self` is read by its base's reader,
   and its test then runs as an entry, traced as above. The prelude `default`
   native builds an empty sequence and enters no row;
-- a scalar read through a switch on a native's non-primitive result, and the
-  elements of such a result, such as `xs | enumerate | map f`;
+- a read through a switch on a native's result that is not data-only (see
+  below), and the elements of such a result, such as
+  `fs | enumerate | map ((i, f) => f 1)` over callables;
 - a read of a global callable after a call the graph cannot prove leaves the
   global unchanged, such as a `map` or a `sort --by` over written-row keys
   initializing another global of the same line;
 - higher-order use of a parameter inside an input or reply callback, as its
   arguments have no source;
-- Host reply data other than callables and tuples of callables and primitive
-  scalars, when code needs its values.
+- Host reply data that is not data-only (see below), such as a callable
+  inside a vector or record, a resource, an opaque Host type or a packed
+  value, when code needs its values.
+
+Host reply data whose declared result type is data-only is modelled from
+that type. A type is data-only when every part of it is a primitive scalar,
+a number, a tuple, an array, a `Vec` or `Deque`, or a non-resource meaning
+with constructors, each part data-only in turn; an open type parameter is
+not, a concrete instance of a generic member is judged at its instance.
+Such a value holds no code: the reply gate refuses a reply that does not fit
+its result type, and data selects no row except by its static type. So a
+field read, `first`, a comparison or `show` of reply data needs no value
+source, and the same holds for data-only results of natives (`lines`,
+`concat`, ...) whose arguments are prelude values at their top (a native
+folds a written meaning through its `Items` implementation, which stays
+unmodelled), data-only casts and conversions, data-only parameters with no
+source, and data-only globals a call may rewrite (the slot must still be
+set as the call found it).
+A native that walks such data without knowing its elements (`map`,
+`filter`, `sort`, `fold`, `then`) still enters its callback once with a
+data-only element, so the code it would run on each element is traced. A
+`map` or `then` whose callback returns something other than data-only over
+such data stays refused, as its returns are not placed.
 
 Each prelude native is classified by the members it can enter: none, mapped
 members whose walks are checked as above, or unmodeled. A native that is not
@@ -199,6 +221,7 @@ Sources: [`CheckedMachine::enter`](../src/admission/runtime.rs),
 [`input_spot`](../src/vm/admission.rs),
 [`CheckedMachine::prove`](../src/admission/runtime.rs),
 [`Trace::first_incomplete`](../src/admission/graph.rs),
+[`Trace::data_only`](../src/admission/graph.rs),
 [`native_members`](../src/vm/admission.rs),
 [`statement_code`](../src/vm/admission.rs),
 [`Trace::site_code`](../src/admission/graph.rs),

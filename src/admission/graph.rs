@@ -27,6 +27,8 @@ enum CallResult {
     MappedOutput(usize),
     DefaultLeaf(DefaultSource),
     DefaultPart(usize),
+    /// Data-only values the graph does not enumerate ([`ValueSource::Data`]).
+    Data,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -918,10 +920,15 @@ enum ValueSource<'a> {
         block: usize,
         statement: usize,
     },
+    /// Data-only values ([`Trace::data_only`]) the graph does not
+    /// enumerate, such as a Host reply's: they hold no callable, and a
+    /// native that walks them enters its callback with this argument.
+    Data,
 }
 impl PartialEq for ValueSource<'_> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Data, Self::Data) => true,
             (Self::View(a), Self::View(b))
             | (Self::NativeOutput(a), Self::NativeOutput(b))
             | (Self::MappedOutput(a), Self::MappedOutput(b))
@@ -2615,17 +2622,9 @@ impl<'a> Trace<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         meter.work(1)?;
-        let target = match result {
-            CallResult::View(index) => {
-                SourceWork::emit(
-                    pending,
-                    ValueSource::View(index),
-                    demand.fields,
-                    demand.goal,
-                    meter,
-                )?;
-                return Ok(true);
-            }
+        let source = match result {
+            CallResult::Body(_) => None,
+            CallResult::View(index) => Some(ValueSource::View(index)),
             CallResult::NativeOutput(index) => {
                 let output = self.outputs.get(index).ok_or_else(|| {
                     RunError::InvalidReference {
@@ -2633,51 +2632,33 @@ impl<'a> Trace<'a> {
                     }
                 })?;
                 // The initial accumulator is the original value itself.
-                let source = if output.kind == NativeOutputKind::FoldInitial {
+                Some(if output.kind == NativeOutputKind::FoldInitial {
                     output.source
                 } else {
                     ValueSource::NativeOutput(index)
-                };
-                SourceWork::emit(
-                    pending,
-                    source,
-                    demand.fields,
-                    demand.goal,
-                    meter,
-                )?;
-                return Ok(true);
+                })
             }
             CallResult::MappedOutput(index) => {
-                SourceWork::emit(
-                    pending,
-                    ValueSource::MappedOutput(index),
-                    demand.fields,
-                    demand.goal,
-                    meter,
-                )?;
-                return Ok(true);
+                Some(ValueSource::MappedOutput(index))
             }
             CallResult::DefaultLeaf(source) => {
-                SourceWork::emit(
-                    pending,
-                    ValueSource::DefaultLeaf(source),
-                    demand.fields,
-                    demand.goal,
-                    meter,
-                )?;
-                return Ok(true);
+                Some(ValueSource::DefaultLeaf(source))
             }
             CallResult::DefaultPart(part) => {
-                SourceWork::emit(
-                    pending,
-                    ValueSource::DefaultPart(part),
-                    demand.fields,
-                    demand.goal,
-                    meter,
-                )?;
-                return Ok(true);
+                Some(ValueSource::DefaultPart(part))
             }
-            CallResult::Body(target) => target,
+            CallResult::Data => Some(ValueSource::Data),
+        };
+        let CallResult::Body(target) = result else {
+            let source = source.expect("every other result is a source");
+            SourceWork::emit(
+                pending,
+                source,
+                demand.fields,
+                demand.goal,
+                meter,
+            )?;
+            return Ok(true);
         };
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
@@ -4029,15 +4010,20 @@ impl<'a> Trace<'a> {
             meter.work(1)?;
             let value = match source {
                 Some(ValueSource::Value(value)) => Some(value),
+                // A data-only receiver is never a pack: its static type
+                // selects the row.
                 None
-                | Some(ValueSource::Aggregate {
-                    kind:
-                        AggregateKind::Record
-                        | AggregateKind::Tuple
-                        | AggregateKind::Array
-                        | AggregateKind::Repeat,
-                    ..
-                }) => None,
+                | Some(
+                    ValueSource::Data
+                    | ValueSource::Aggregate {
+                        kind:
+                            AggregateKind::Record
+                            | AggregateKind::Tuple
+                            | AggregateKind::Array
+                            | AggregateKind::Repeat,
+                        ..
+                    },
+                ) => None,
                 Some(ValueSource::Aggregate {
                     kind: AggregateKind::Pack,
                     context: creator,
@@ -5437,6 +5423,7 @@ impl<'a> Trace<'a> {
         let mut mapped = Vec::new();
         meter.nodes(1)?;
         let mut filtered = Vec::new();
+        let mut data = false;
         for source in collections {
             let original = source;
             let source = self.native_base(source, meter)?;
@@ -5978,12 +5965,48 @@ impl<'a> Trace<'a> {
                     }
                 }
                 ValueSource::DefaultPart(_) => ready = false,
+                ValueSource::Data => data = true,
                 _ => (),
             }
         }
         meter.nodes(2)?;
         let mut targets = Vec::new();
         let mut completed = Vec::new();
+        // Data-only elements the graph does not enumerate: the callback is
+        // entered once with a `Data` element, which holds no callable.
+        // Filter and Sort return original (data-only) elements. A Map or
+        // Then result made of its returns is data-only too, or unknown, as
+        // those returns are not placed in an output.
+        let elements =
+            invocation.parameters().get(element).ok_or_else(invalid)?;
+        // A collection of a written meaning is folded through its `Items`
+        // implementation.
+        if data
+            && (!self.data_only(program, elements, meter)?
+                || !Self::prelude_arguments(
+                    program,
+                    shape.parameters(),
+                    meter,
+                )?)
+        {
+            ready = false;
+        } else if data {
+            if selects
+                || (payload
+                    && self.data_only(program, shape.result(), meter)?)
+            {
+                meter.edges(1)?;
+                completed.push(CallResult::Data);
+            } else if payload {
+                ready = false;
+            }
+            meter.nodes(1)?;
+            meter.edges(2)?;
+            inputs.push((
+                None,
+                Some(ArgumentSource::Sources(alloc::vec![ValueSource::Data])),
+            ));
+        }
         // Fold threads one accumulator: its initial value, then each actual
         // callback return. Both are read back through this call's own
         // result, which also holds the initial value for an empty input.
@@ -6009,10 +6032,10 @@ impl<'a> Trace<'a> {
             };
             // A primitive scalar accumulator carries no callable
             // provenance, so its place needs no source.
-            let scalar = primitive_type(
-                invocation.parameters().first().ok_or_else(invalid)?,
-                &self.prelude,
-            );
+            let accumulator =
+                invocation.parameters().first().ok_or_else(invalid)?;
+            let scalar = primitive_type(accumulator, &self.prelude)
+                || self.data_only(program, accumulator, meter)?;
             meter.nodes(1)?;
             Some((!scalar).then(|| {
                 ArgumentSource::Operand(OperandUse {
@@ -6035,7 +6058,8 @@ impl<'a> Trace<'a> {
         }
         // The merge compares keys only when some input holds two elements;
         // an unknown extent has already left the call incomplete.
-        let compares = filtered.is_empty()
+        let compares = data
+            || filtered.is_empty()
             || filtered.iter().any(|output| {
                 self.outputs
                     .get(*output)
@@ -6414,6 +6438,13 @@ impl<'a> Trace<'a> {
                     complete &= ready;
                     for source in sources {
                         meter.work(1)?;
+                        // `Data` holds no callable; at a part that is not
+                        // data-only the graph cannot follow it.
+                        if source == ValueSource::Data {
+                            complete &=
+                                self.data_only(program, expected, meter)?;
+                            continue;
+                        }
                         let mut known = false;
                         for (prior, ty) in &visited {
                             meter.work(1)?;
@@ -7448,17 +7479,234 @@ impl<'a> Trace<'a> {
             }))
     }
 
-    /// Whether a Host reply part of type `ty` holds only callables, which
-    /// the reply gate traces and binds, and primitive scalars: tuples of
-    /// those. Other data stays unknown, as its readers may need its values.
-    fn reply_gated(&self, ty: &ir::Type) -> bool {
-        match ty {
-            ir::Type::Function { .. } => true,
-            ir::Type::Tuple(parts) => {
-                parts.iter().all(|part| self.reply_gated(part))
+    /// Whether no argument type is a meaning outside the prelude at its
+    /// top: a native reads prelude values directly, but folds a written
+    /// meaning through its `Items` implementation.
+    fn prelude_arguments(
+        program: &crate::mir::Program,
+        types: &[ir::Type],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let tables = program.tables.borrow();
+        for ty in types {
+            meter.work(1)?;
+            if let ir::Type::Meaning { index, .. } = ty {
+                let meaning = tables.meanings.get(*index).ok_or_else(|| {
+                    RunError::InvalidReference {
+                        at: Locator::default(),
+                    }
+                })?;
+                if Some(meaning.namespace) != tables.prelude_namespace {
+                    return Ok(false);
+                }
             }
-            ty => primitive_type(ty, &self.prelude),
         }
+        Ok(true)
+    }
+
+    /// Whether the monomorphic global `definition`, projected through
+    /// `fields`, is [`Self::data_only`].
+    fn data_global(
+        &self,
+        program: &crate::mir::Program,
+        definition: usize,
+        fields: &[usize],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let ty = {
+            let tables = program.tables.borrow();
+            let Some(definition) = tables.definitions.get(definition) else {
+                return Err(RunError::InvalidReference {
+                    at: Locator::default(),
+                });
+            };
+            if !definition.parameters.is_empty()
+                || !definition.hidden.is_empty()
+            {
+                return Ok(false);
+            }
+            crate::vm::admission::copy_type(&definition.ty, meter)?
+        };
+        self.projected_data_only(program, &ty.0[0], fields, meter)
+    }
+
+    /// Whether parameter `local` of `body` in the `meanings` context,
+    /// projected through `fields`, is [`Self::data_only`] and not a
+    /// primitive scalar (which needs no source at all).
+    fn data_local(
+        &self,
+        program: &crate::mir::Program,
+        place: (usize, usize),
+        meanings: &[ir::Type],
+        fields: &[usize],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let Some(ty) = crate::vm::admission::parameter_type(
+            program,
+            self.shapes,
+            place.0,
+            place.1,
+            meanings,
+            meter,
+        )?
+        else {
+            return Ok(false);
+        };
+        Ok(!(fields.is_empty() && primitive_type(&ty, &self.prelude))
+            && self.projected_data_only(program, &ty, fields, meter)?)
+    }
+
+    /// Whether every value of type `ty` projected through `fields` is
+    /// [`Self::data_only`], on each constructor that has the field.
+    fn projected_data_only(
+        &self,
+        program: &crate::mir::Program,
+        ty: &ir::Type,
+        fields: &[usize],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let Some(types) = self.projected(program, ty, fields, meter)? else {
+            return Ok(false);
+        };
+        if types.is_empty() {
+            return Ok(false);
+        }
+        for ty in &types {
+            if !self.data_only(program, ty, meter)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether a Host reply part of type `ty` needs no value source: a
+    /// callable, which the reply gate traces and binds, data-only
+    /// ([`Self::data_only`]), or a tuple of those. A callable inside other
+    /// data stays unknown.
+    fn reply_gated(
+        &self,
+        program: &crate::mir::Program,
+        ty: &ir::Type,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        meter.work(1)?;
+        match ty {
+            ir::Type::Function { .. } => Ok(true),
+            ir::Type::Tuple(parts) => {
+                for part in parts {
+                    if !self.reply_gated(program, part, meter)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            ty => self.data_only(program, ty, meter),
+        }
+    }
+
+    /// Whether every type `fields` can project out of a Host reply of type
+    /// `ty` is [`Self::reply_gated`].
+    fn reply_part_gated(
+        &self,
+        program: &crate::mir::Program,
+        ty: &ir::Type,
+        fields: &[usize],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let Some(types) = self.projected(program, ty, fields, meter)? else {
+            return Ok(false);
+        };
+        if types.is_empty() {
+            return Ok(false);
+        }
+        for ty in &types {
+            if !self.reply_gated(program, ty, meter)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether every value of the concrete type `ty` is plain data: built
+    /// only from scalars, tuples, arrays, `Vec`/`Deque` and non-resource
+    /// meanings with constructors, so no part of it is a callable, a
+    /// packed witness, a resource or an opaque Host-owned value. Such a
+    /// value selects no code, so a reader of it needs no value source:
+    /// the reply gate refuses any value that does not fit its result type.
+    /// A parameter (an open generic) is not data-only.
+    fn data_only(
+        &self,
+        program: &crate::mir::Program,
+        ty: &ir::Type,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        // ponytail: the same visit cap as `walk_modeled` stands in for a
+        // finite-shape proof of non-uniform recursive types.
+        const VISITS: usize = 64;
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let tables = program.tables.borrow();
+        let mut seen: Vec<ir::Type> = Vec::new();
+        let mut pending =
+            core::mem::take(&mut crate::vm::admission::copy_type(ty, meter)?.0);
+        while let Some(ty) = pending.pop() {
+            meter.work(
+                u64::try_from(seen.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            if primitive_type(&ty, &self.prelude)
+                || matches!(ty, ir::Type::Number(_))
+                || seen.contains(&ty)
+            {
+                continue;
+            }
+            if seen.len() == VISITS {
+                return Ok(false);
+            }
+            meter.nodes(1)?;
+            seen.push(ty.clone());
+            let mut push = |ty: &ir::Type,
+                            parameters: &[usize],
+                            arguments: &[ir::Type]| {
+                let mut ty = crate::vm::admission::project_type(
+                    ty, parameters, arguments, &tables, meter,
+                )?;
+                pending.append(&mut ty.0);
+                Ok::<_, RunError>(())
+            };
+            match &ty {
+                ir::Type::Tuple(parts) => {
+                    for part in parts {
+                        push(part, &[], &[])?;
+                    }
+                }
+                ir::Type::Array { element, .. } => push(element, &[], &[])?,
+                ir::Type::Meaning { index, arguments } => {
+                    let meaning =
+                        tables.meanings.get(*index).ok_or_else(invalid)?;
+                    if meaning.resource {
+                        return Ok(false);
+                    }
+                    if Some(*index) == self.prelude.vec
+                        || Some(*index) == self.prelude.deque
+                    {
+                        for argument in arguments {
+                            push(argument, &[], &[])?;
+                        }
+                    } else if meaning.constructors.is_empty() {
+                        return Ok(false);
+                    }
+                    for constructor in &meaning.constructors {
+                        for field in &constructor.fields {
+                            push(&field.ty, &meaning.parameters, arguments)?;
+                        }
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
     }
 
     /// Every type `fields` (innermost last) can project out of `ty`, or
@@ -7660,13 +7908,13 @@ impl<'a> Trace<'a> {
                                 });
                             }
                             source => {
-                                let values = match source {
+                                let mut values = match source {
                                     Some(ArgumentSource::Sources(values)) => {
                                         values
                                     }
                                     _ => Vec::new(),
                                 };
-                                let complete = !values.is_empty()
+                                let mut complete = !values.is_empty()
                                     || crate::vm::admission::primitive_local(
                                         program,
                                         self.shapes,
@@ -7676,6 +7924,19 @@ impl<'a> Trace<'a> {
                                         &self.prelude,
                                         meter,
                                     )?;
+                                if !complete
+                                    && self.data_local(
+                                        program,
+                                        (body, index + 1),
+                                        &view.meanings.0,
+                                        &[],
+                                        meter,
+                                    )?
+                                {
+                                    meter.edges(1)?;
+                                    values.push(ValueSource::Data);
+                                    complete = true;
+                                }
                                 results.push(SourceResult {
                                     values,
                                     complete,
@@ -7899,6 +8160,18 @@ impl<'a> Trace<'a> {
                     for source in &results[sources].values {
                         meter.work(1)?;
                         let physical = self.native_base(*source, meter)?;
+                        // Data-only values may take any case; every part
+                        // of them is data-only.
+                        if physical == ValueSource::Data {
+                            SourceWork::emit(
+                                &mut pending,
+                                ValueSource::Data,
+                                &[],
+                                goal,
+                                meter,
+                            )?;
+                            continue;
+                        }
                         let key = match physical {
                             ValueSource::Value(value) => {
                                 crate::vm::admission::switch_value_key(value)
@@ -8170,6 +8443,11 @@ impl<'a> Trace<'a> {
                         )?;
                         continue;
                     }
+                    // Data-only values hold no code to preflight; the reply
+                    // gate checks a reply's value against its result type.
+                    if source == ValueSource::Data {
+                        continue;
+                    }
                     meter.nodes(1)?;
                     let mut queries = Vec::new();
                     if let ValueSource::Aggregate {
@@ -8234,7 +8512,8 @@ impl<'a> Trace<'a> {
                             match argument {
                                 Some(ArgumentSource::Sources(sources)) => {
                                     if sources.is_empty() {
-                                        results[owner].complete &= crate::vm::admission::primitive_local(program,self.shapes,body,index+1,&view.meanings.0,&self.prelude,meter)?;
+                                        results[owner].complete &= crate::vm::admission::primitive_local(program,self.shapes,body,index+1,&view.meanings.0,&self.prelude,meter)?
+                                            || self.data_local(program, (body, index + 1), &view.meanings.0, &[], meter)?;
                                     }
                                     for source in sources {
                                         SourceWork::reserve(0, meter)?;
@@ -8260,6 +8539,12 @@ impl<'a> Trace<'a> {
                                             index + 1,
                                             &view.meanings.0,
                                             &self.prelude,
+                                            meter,
+                                        )? || self.data_local(
+                                            program,
+                                            (body, index + 1),
+                                            &view.meanings.0,
+                                            &[],
                                             meter,
                                         )?;
                                 }
@@ -8463,6 +8748,10 @@ impl<'a> Trace<'a> {
                             }
                             continue;
                         }
+                    }
+                    // Every part of a data-only value is data-only.
+                    if source == ValueSource::Data {
+                        fields.clear();
                     }
                     let input = match source {
                         ValueSource::MappedOutput(index) => Some(
@@ -9227,16 +9516,50 @@ impl<'a> Trace<'a> {
                                         break;
                                     }
                                 }
-                                if !safe {
+                                // Any value a data-only global holds is
+                                // data-only: `Data`, and the read goes on
+                                // to the slot as the call found it, which
+                                // still must be set.
+                                if !safe
+                                    && !self.data_global(
+                                        program,
+                                        index,
+                                        &item.fields,
+                                        meter,
+                                    )?
+                                {
                                     results[goal].complete = false;
                                     continue;
+                                }
+                                if !safe {
+                                    SourceWork::emit(
+                                        &mut pending,
+                                        ValueSource::Data,
+                                        &[],
+                                        goal,
+                                        meter,
+                                    )?;
                                 }
                             } else if matches!(
                                 prior.terminator,
                                 Terminator::Test { .. }
                             ) {
-                                results[goal].complete = false;
-                                continue;
+                                if !self.data_global(
+                                    program,
+                                    index,
+                                    &item.fields,
+                                    meter,
+                                )? {
+                                    results[goal].complete = false;
+                                    continue;
+                                }
+                                SourceWork::emit(
+                                    &mut pending,
+                                    ValueSource::Data,
+                                    &[],
+                                    goal,
+                                    meter,
+                                )?;
                             }
                             let default = if item.default.is_some()
                                 && crate::vm::admission::reads_global(
@@ -9610,6 +9933,36 @@ impl<'a> Trace<'a> {
                                             results[goal].complete = false;
                                         }
                                     }
+                                    // A cast, conversion or length making a
+                                    // data-only value: `Data`.
+                                    Rvalue::Cast { .. }
+                                    | Rvalue::Convert { .. }
+                                    | Rvalue::Length(_) => {
+                                        let ty = crate::vm::admission::local_context(
+                                            program,
+                                            self.shapes,
+                                            context.body,
+                                            local,
+                                            &context.meanings.0,
+                                            meter,
+                                        )?;
+                                        if self.projected_data_only(
+                                            program,
+                                            ty.0.first().ok_or_else(invalid)?,
+                                            &item.fields,
+                                            meter,
+                                        )? {
+                                            SourceWork::emit(
+                                                &mut pending,
+                                                ValueSource::Data,
+                                                &[],
+                                                goal,
+                                                meter,
+                                            )?;
+                                        } else {
+                                            results[goal].complete = false;
+                                        }
+                                    }
                                     _ => results[goal].complete = false,
                                 }
                                 break;
@@ -9782,6 +10135,7 @@ impl<'a> Trace<'a> {
                             {
                                 let mut targets = false;
                                 let mut scalar = None;
+                                let mut data = None;
                                 for call in &self.calls {
                                     meter.work(1)?;
                                     if call.context != item.context
@@ -9832,6 +10186,77 @@ impl<'a> Trace<'a> {
                                     }
                                     targets |=
                                         call.complete && scalar == Some(true);
+                                    // A complete call with no modeled result
+                                    // (a Host reply, a native's output)
+                                    // answering data-only values: they hold
+                                    // no callable, and a native walking them
+                                    // enters its callback with `Data`.
+                                    if call.complete
+                                        && call.results.is_empty()
+                                        && scalar == Some(false)
+                                    {
+                                        if data.is_none() {
+                                            let mut found = self
+                                                .projected_data_only(
+                                                    program,
+                                                    call.shape.result(),
+                                                    &item.fields,
+                                                    meter,
+                                                )?;
+                                            if !found {
+                                                let local_type = crate::vm::admission::local_context(
+                                                    program,
+                                                    self.shapes,
+                                                    context.body,
+                                                    local,
+                                                    &context.meanings.0,
+                                                    meter,
+                                                )?;
+                                                found = self
+                                                    .projected_data_only(
+                                                        program,
+                                                        local_type
+                                                            .0
+                                                            .first()
+                                                            .ok_or_else(
+                                                                invalid,
+                                                            )?,
+                                                        &item.fields,
+                                                        meter,
+                                                    )?;
+                                            }
+                                            // A native may fold an argument
+                                            // of a written meaning through
+                                            // its `Items` implementation,
+                                            // which the graph does not model.
+                                            if found
+                                                && !matches!(
+                                                    prior.terminator,
+                                                    Terminator::Call {
+                                                        callee: crate::mir::Callee::Host(_),
+                                                        ..
+                                                    }
+                                                )
+                                            {
+                                                found = Self::prelude_arguments(
+                                                    program,
+                                                    call.shape.parameters(),
+                                                    meter,
+                                                )?;
+                                            }
+                                            data = Some(found);
+                                        }
+                                        if data == Some(true) {
+                                            targets = true;
+                                            SourceWork::emit(
+                                                &mut pending,
+                                                ValueSource::Data,
+                                                &[],
+                                                goal,
+                                                meter,
+                                            )?;
+                                        }
+                                    }
                                     // A callable a Host reply carries is
                                     // traced and bound by the reply gate
                                     // before it is delivered: no code here.
@@ -9844,19 +10269,12 @@ impl<'a> Trace<'a> {
                                             ..
                                         }
                                     ) && call.complete
-                                        && self
-                                            .projected(
-                                                program,
-                                                call.shape.result(),
-                                                &item.fields,
-                                                meter,
-                                            )?
-                                            .is_some_and(|types| {
-                                                !types.is_empty()
-                                                    && types.iter().all(|ty| {
-                                                        self.reply_gated(ty)
-                                                    })
-                                            })
+                                        && self.reply_part_gated(
+                                            program,
+                                            call.shape.result(),
+                                            &item.fields,
+                                            meter,
+                                        )?
                                     {
                                         targets = true;
                                     }
@@ -9930,7 +10348,11 @@ impl<'a> Trace<'a> {
                                     }
                                 }
                                 _ => {
-                                    if !item.fields.is_empty()||!crate::vm::admission::primitive_local(program,self.shapes,context.body,local,&context.meanings.0,&self.prelude,meter)? {results[goal].complete=false;}
+                                    // A data-only parameter with no source
+                                    // holds no callable: `Data`.
+                                    if self.data_local(program, (context.body, local), &context.meanings.0, &item.fields, meter)? {
+                                        SourceWork::emit(&mut pending, ValueSource::Data, &[], goal, meter)?;
+                                    } else if !item.fields.is_empty()||!crate::vm::admission::primitive_local(program,self.shapes,context.body,local,&context.meanings.0,&self.prelude,meter)? {results[goal].complete=false;}
                                 }
                             }
                         }
@@ -25131,11 +25553,11 @@ mod tests {
             (None, sorted("x => Cons (K x) Nil", "type L: Ord { Nil, Cons(k: K, rest: L) }\n"), "sort"),
             // A `Self.x` written row selected by its witness alone.
             (None, "type U: Add & Literal { n: Integer }\nimpl U: Add { add = self other => U (self.n + other.n) }\nimpl U: Literal { literal = f => U 1 }\nlit: Add a, Literal a => a -> a = x => x + 1\nwrapper: Integer -> Integer = k => (lit (U k)).n\n".into(), "dispatch"),
-            // A scalar projected under a switch on a non-primitive result:
-            // the switch needs the scrutinee's constructor sources.
-            (None, "wrapper: Integer -> Integer = k => { xs: Vec<Integer> = [k, 2]\nxs | first | { Just x => x + 1, Nothing => 0 } }\n".into(), "add"),
-            // Elements of a native's non-primitive result.
-            (None, "wrapper: Integer -> Integer = k => { xs: Vec<Integer> = [k, 2]\nxs | enumerate | map ((i, x) => x + 1) | sum }\n".into(), "map"),
+            // A callable projected under a switch on a native's result that
+            // is not data-only: the switch needs the scrutinee's sources.
+            (None, "wrapper: Integer -> Integer = k => { xs: Vec<Integer -> Integer> = [(x => x + k), (x => x)]\nxs | first | { Just f => f 1, Nothing => 0 } }\n".into(), "value"),
+            // Elements of a native's result that is not data-only.
+            (None, "wrapper: Integer -> Integer = k => { xs: Vec<Integer -> Integer> = [(x => x + k), (x => x)]\nxs | enumerate | map ((i, f) => f 1) | sum }\n".into(), "map"),
         ] {
             let (asked, outcome, traced) = receiver_graph(module, &defs, 5, (Scalar::Int, Scalar::Int), &Value::Int(1));
             assert_eq!(asked, 0);

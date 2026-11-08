@@ -4703,6 +4703,28 @@ pub fn primitive_local(
     prelude: &crate::value::Prelude,
     meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
+    Ok(
+        parameter_type(program, shapes, body_index, local, meanings, meter)?
+            .is_some_and(|ty| {
+                matches!(ty, Type::Unit)
+                    || matches!(&ty, Type::Meaning { index, arguments }
+                        if arguments.is_empty()
+                            && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string]
+                                .contains(&Some(*index)))
+            }),
+    )
+}
+
+/// The type of parameter `local` of a body in its projected context;
+/// `None` for a local that is not a parameter or a body with no shape.
+pub fn parameter_type(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    body_index: usize,
+    local: usize,
+    meanings: &[Type],
+    meter: &Rc<RunMeter>,
+) -> Result<Option<Type>, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
         value::Reason,
@@ -4717,14 +4739,14 @@ pub fn primitive_local(
             || Reason::Host("invalid projected parameter place".into());
         let body = program.bodies.get(body_index).ok_or_else(invalid)?;
         if local == 0 || local > body.arity {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(shape) = shapes.get(body_index).and_then(Option::as_ref)
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let ty = &body.locals.get(local).ok_or_else(invalid)?.ty;
-        let projected = project_context(
+        let mut projected = project_context(
             ty,
             body,
             shape,
@@ -4732,8 +4754,7 @@ pub fn primitive_local(
             &program.tables.borrow(),
             &work,
         )?;
-        Ok(matches!(projected.0[0], Type::Unit)
-            || matches!(&projected.0[0],Type::Meaning {index,arguments} if arguments.is_empty()&&[prelude.bool,prelude.integer,prelude.f32,prelude.f64,prelude.string].contains(&Some(*index))))
+        Ok(Some(core::mem::replace(&mut projected.0[0], Type::Unit)))
     })();
     result.map_err(|_: Reason| {
         meter

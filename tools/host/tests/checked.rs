@@ -184,13 +184,14 @@ fn input_refusals_equal_the_legacy_ones_and_make_no_effect() {
 }
 
 /// A run the gate cannot prove is refused before its effects and its
-/// input: no file, no output, nothing read.
+/// input: no file, no output, nothing read. `show` over a meaning with a
+/// written `Show` is a walk the graph does not model.
 #[test]
 fn an_unproved_run_is_refused_before_any_effect_or_read() {
     let temp = Temp::new();
     let path = temp.file(
         "script.fipe",
-        "use cli\nput ./touched \"x\"\nn = first cli.args || \"\"\ncount: String -> Integer = s => len s\ncount\n",
+        "type P: Show { x: I64 }\nimpl P: Show { show = self => show self.x }\nput ./touched \"x\"\nn = len (show (P 1))\ncount: String -> Integer = s => len s\ncount\n",
     );
     let script = load_checked(&path).unwrap();
     let out = Shared::default();
