@@ -80,16 +80,10 @@ pub struct SourceContract {
     pub named: Vec<Named>,
 }
 
-impl Drop for SourceContract {
-    fn drop(&mut self) {
-        crate::typed::drain_contract(self);
-    }
-}
-
 /// An actual selected use; its types belong to the caller, not source binders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContractUse {
-    pub source: Rc<SourceContract>,
+    pub source: ContractLink,
     pub callable: Type,
     pub meanings: Vec<Type>,
     pub receiver: Option<Type>,
@@ -97,10 +91,96 @@ pub struct ContractUse {
 impl ContractUse {
     pub(crate) fn applied(&self, subst: &Subst) -> Self {
         Self {
-            source: Rc::clone(&self.source),
+            source: self.source.clone(),
             callable: subst.apply(&self.callable),
             meanings: self.meanings.iter().map(|ty| subst.apply(ty)).collect(),
             receiver: self.receiver.as_ref().map(|ty| subst.apply(ty)),
+        }
+    }
+}
+
+/// The checked source contracts a catalog or capture owns last; private to
+/// those owners, it drains them iteratively.
+#[derive(Clone, Default)]
+pub(crate) struct Contracts(pub(crate) Vec<Rc<SourceContract>>);
+
+impl core::ops::Deref for Contracts {
+    type Target = Vec<Rc<SourceContract>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for Contracts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl core::fmt::Debug for Contracts {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl Drop for Contracts {
+    fn drop(&mut self) {
+        typed::drain_contracts(core::mem::take(&mut self.0));
+    }
+}
+
+/// A source contract held by a use.
+///
+/// A contract's defaults may hold uses of other contracts, so these links
+/// chain across declarations. The last owner releases the contract
+/// through the shared teardown worklist, so dropping any owner of the
+/// chain uses constant stack. `SourceContract` itself keeps no `Drop`, so
+/// its public fields can still be moved out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContractLink(Option<Rc<SourceContract>>);
+
+impl From<Rc<SourceContract>> for ContractLink {
+    fn from(source: Rc<SourceContract>) -> Self {
+        Self(Some(source))
+    }
+}
+
+impl core::ops::Deref for ContractLink {
+    type Target = SourceContract;
+    fn deref(&self) -> &Self::Target {
+        self.rc()
+    }
+}
+
+impl ContractLink {
+    /// The shared contract.
+    ///
+    /// # Panics
+    ///
+    /// Never: only teardown empties a link, and it drops the link at once.
+    #[must_use]
+    pub const fn rc(&self) -> &Rc<SourceContract> {
+        self.0.as_ref().expect("only teardown empties a link")
+    }
+
+    /// Empties the link for teardown, so its own `Drop` does nothing.
+    pub(crate) const fn take(&mut self) -> Option<Rc<SourceContract>> {
+        self.0.take()
+    }
+}
+
+impl core::fmt::Debug for ContractLink {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl Drop for ContractLink {
+    fn drop(&mut self) {
+        if let Some(source) = self.0.take() {
+            if Rc::strong_count(&source) == 1 {
+                typed::drain_contracts([source]);
+            }
         }
     }
 }
@@ -329,7 +409,7 @@ pub struct Row {
 /// No membership, transport, authority or safe-execution claim follows from it.
 #[derive(Clone, Debug)]
 pub struct Requirements {
-    sources: Vec<Rc<SourceContract>>,
+    sources: Contracts,
     uses: Vec<Use>,
     bodies: Vec<Vec<usize>>,
     operations: Vec<Vec<BodyOperation>>,
@@ -365,7 +445,7 @@ impl Drop for Requirements {
 impl Requirements {
     fn new() -> Self {
         Self {
-            sources: Vec::new(),
+            sources: Contracts::default(),
             uses: Vec::new(),
             bodies: Vec::new(),
             operations: Vec::new(),
@@ -423,9 +503,9 @@ impl Requirements {
         let source = self
             .sources
             .iter()
-            .position(|source| Rc::ptr_eq(source, &usage.source))
+            .position(|source| Rc::ptr_eq(source, usage.source.rc()))
             .unwrap_or_else(|| {
-                self.sources.push(Rc::clone(&usage.source));
+                self.sources.push(Rc::clone(usage.source.rc()));
                 self.sources.len() - 1
             });
         let result = self.uses.len();
@@ -1177,7 +1257,8 @@ mod tests {
             assert!(Rc::ptr_eq(&left.resolved, &right.resolved));
             assert!(Rc::ptr_eq(&left.typed, &right.typed));
         }
-        for (left, right) in copied.sources.iter().zip(&original.sources) {
+        for (left, right) in copied.sources.iter().zip(original.sources.iter())
+        {
             assert!(Rc::ptr_eq(left, right));
         }
         let bodies = (0..original.bodies.len())

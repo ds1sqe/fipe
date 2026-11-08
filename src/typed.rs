@@ -114,9 +114,10 @@ pub struct Typed {
 
 // Last-owner cleanup shares one worklist across source contracts and checked defaults.
 // Raw type subtrees are destroyed immediately, never accumulated in that list.
-// `Typed` itself has no `Drop`, so callers may move its public fields out; the
-// crate's final owners (`SourceContract`, `Requirements`, the lowering `Store`
-// and `CheckedFile`) drain through here.
+// `Typed` and `SourceContract` have no `Drop`, so callers may move their public
+// fields out; the links (`TypedLink`, `ContractLink`) and the crate's final
+// owners (`Requirements`, `Interface`, the lowering `Store` and `FileCache`)
+// drain through here.
 enum OwnedMetadata {
     Typed(alloc::rc::Rc<Typed>),
     Contract(alloc::rc::Rc<crate::admission::SourceContract>),
@@ -142,9 +143,16 @@ pub(crate) fn drain_typed(
     work.0.extend(typed.into_iter().map(OwnedMetadata::Typed));
     work.finish();
 }
-pub(crate) fn drain_contract(contract: &mut crate::admission::SourceContract) {
+/// Releases shared source contracts; any contract they last own is drained
+/// iteratively.
+pub(crate) fn drain_contracts(
+    contracts: impl IntoIterator<
+        Item = alloc::rc::Rc<crate::admission::SourceContract>,
+    >,
+) {
     let mut work = Teardown::default();
-    work.contract(contract);
+    work.0
+        .extend(contracts.into_iter().map(OwnedMetadata::Contract));
     work.finish();
 }
 impl Teardown {
@@ -178,7 +186,9 @@ impl Teardown {
         if let Some(mut receiver) = usage.receiver.take() {
             SourceTypes::drain(&mut receiver);
         }
-        self.0.push(OwnedMetadata::Contract(usage.source));
+        if let Some(source) = usage.source.take() {
+            self.0.push(OwnedMetadata::Contract(source));
+        }
     }
     fn selected(selected: &mut Selected) {
         match selected {
@@ -1764,7 +1774,7 @@ mod teardown_tests {
                         crate::token::Span::default(),
                     ),
                     crate::admission::ContractUse {
-                        source,
+                        source: source.into(),
                         callable: deep(),
                         meanings: vec![deep()],
                         receiver: Some(deep()),
@@ -1850,6 +1860,89 @@ mod teardown_tests {
                     unreachable!("the chain head has one owner")
                 };
                 drop(typed);
+                assert!(innermost.upgrade().is_none());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    fn contract(
+        default: Option<DefaultValue>,
+    ) -> crate::admission::SourceContract {
+        let module =
+            Rc::new(crate::parse::parse(crate::lex::lex("1")).unwrap());
+        crate::admission::SourceContract {
+            member: crate::admission::Member {
+                origin: crate::resolve::Origin::This,
+                owner: None,
+                name: "link".into(),
+                declaration: crate::token::Span::default(),
+                claim: None,
+                provider: false,
+            },
+            scheme: Scheme::mono(Type::Unit),
+            places: Vec::new(),
+            self_spot: None,
+            body: None,
+            named: vec![crate::admission::Named {
+                module,
+                shape: Shape {
+                    resource: false,
+                    parameter_kinds: Vec::new(),
+                    ty: Type::Unit,
+                    bases: Vec::new(),
+                    constructors: vec![ConstructorShape {
+                        name: "link".into(),
+                        fields: vec![FieldShape {
+                            name: "value".into(),
+                            ty: Type::Unit,
+                            default,
+                            public: false,
+                        }],
+                    }],
+                },
+                parameters: Vec::new(),
+                members: Vec::new(),
+                predicates: Vec::new(),
+            }],
+        }
+    }
+    #[test]
+    fn public_fields_move_out_of_source_contract() {
+        // Compiles only while `SourceContract` has no `Drop` (E0509 otherwise).
+        let crate::admission::SourceContract { member, named, .. } =
+            contract(None);
+        assert!(member.owner.is_none() && named.len() == 1);
+    }
+    /// A contract's prepared field default holds a use of another
+    /// contract, so source contracts chain across declarations.
+    #[test]
+    fn bare_source_contract_drops_a_long_use_chain_with_constant_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut child = Rc::new(contract(None));
+                let innermost = Rc::downgrade(&child);
+                for _ in 0..20_000 {
+                    child = Rc::new(contract(Some(DefaultValue::Prepared {
+                        contract: Some(crate::admission::ContractUse {
+                            source: child.into(),
+                            callable: Type::Unit,
+                            meanings: Vec::new(),
+                            receiver: None,
+                        }),
+                        selected: Box::new(Selected::Value {
+                            origin: crate::resolve::Origin::This,
+                            site: crate::token::Span::default(),
+                        }),
+                        meanings: Vec::new(),
+                        ty: Type::Unit,
+                    })));
+                }
+                let Ok(source) = Rc::try_unwrap(child) else {
+                    unreachable!("the chain head has one owner")
+                };
+                drop(source);
                 assert!(innermost.upgrade().is_none());
             })
             .unwrap()

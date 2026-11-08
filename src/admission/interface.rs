@@ -45,7 +45,7 @@ pub enum Error {
 /// portable identities, provider membership, transport support or permission.
 #[derive(Clone, Debug)]
 pub struct Interface {
-    pub(crate) members: Vec<Rc<SourceContract>>,
+    pub(crate) members: super::Contracts,
     pub(crate) projections: Vec<crate::infer::interface::Projection>,
     pub(crate) checked: Vec<crate::typed::DeclaredExpression>,
 }

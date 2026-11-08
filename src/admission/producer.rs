@@ -848,7 +848,7 @@ impl Copier {
         usage: &super::ContractUse,
     ) -> Result<super::ContractUse, RunBound> {
         self.source_use(
-            &usage.source,
+            usage.source.rc(),
             &usage.callable,
             &usage.meanings,
             usage.receiver.as_ref(),
@@ -875,7 +875,7 @@ impl Copier {
         let mut meanings = roots.0.split_off(1);
         let callable = roots.0.pop().expect("callable type");
         Ok(super::ContractUse {
-            source: Rc::clone(source),
+            source: Rc::clone(source).into(),
             callable,
             meanings: core::mem::take(&mut meanings),
             receiver,

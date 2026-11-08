@@ -18,7 +18,7 @@ use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};
 impl Callee {
     pub(super) fn host_use(&self) -> Option<ContractUse> {
         Some(ContractUse {
-            source: Rc::clone(self.source_contract.as_ref()?),
+            source: Rc::clone(self.source_contract.as_ref()?).into(),
             callable: self.whole(),
             meanings: self.meanings.clone(),
             receiver: self

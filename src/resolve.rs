@@ -97,9 +97,9 @@ pub struct Resolved {
     pub documentation_links: Vec<DocumentationLink>,
     /// Exact name segments and their source binding, independent of runtime identity.
     pub references: Vec<Reference>,
-    expressions: Vec<Option<Target>>,
-    patterns: Vec<Option<Target>>,
-    types: Vec<Option<Target>>,
+    expressions: Targets,
+    patterns: Targets,
+    types: Targets,
     pub exports: Vec<Export>,
     /// Each name of the module's `use` items whose module resolved, in
     /// source order.
@@ -108,33 +108,32 @@ pub struct Resolved {
     /// definition of a name shadows an earlier one.
     pub(crate) definitions: Vec<Definition>,
 }
-impl Drop for Resolved {
+/// The resolved node arenas: the private owner of node targets.
+///
+/// `Resolved` keeps no `Drop`, so its public fields can still be moved
+/// out; this storage drains its member chains iteratively instead.
+#[derive(Clone, PartialEq, Eq)]
+struct Targets(Vec<Option<Target>>);
+impl core::ops::Deref for Targets {
+    type Target = Vec<Option<Target>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl core::ops::DerefMut for Targets {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl core::fmt::Debug for Targets {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(&self.0, f)
+    }
+}
+impl Drop for Targets {
     fn drop(&mut self) {
-        for targets in
-            [&mut self.expressions, &mut self.patterns, &mut self.types]
-        {
-            for target in targets.drain(..).flatten() {
-                drain_target(target);
-            }
-        }
-        for link in &mut self.documentation_links {
-            if let Some(target) = link.target.take() {
-                drain_target(target);
-            }
-        }
-        for reference in self.references.drain(..) {
-            drain_target(reference.target);
-        }
-        for definition in self.definitions.drain(..) {
-            drain_target(definition.target);
-        }
-        for export in self.exports.drain(..) {
-            drain_target(export.target);
-        }
-        for import in &mut self.imports {
-            for target in import.targets.drain(..) {
-                drain_target(target);
-            }
+        for target in self.0.drain(..).flatten() {
+            drain_target(target);
         }
     }
 }
@@ -936,18 +935,20 @@ fn resolve_declared_catalog_mode(
 /// Overlay one actual default's earlier-spot scope onto the same source AST.
 pub(crate) fn declared_overlay(base: &Resolved, extra: &Resolved) -> Resolved {
     let mut result = base.clone();
-    for (target, added) in result.expressions.iter_mut().zip(&extra.expressions)
+    for (target, added) in
+        result.expressions.iter_mut().zip(extra.expressions.iter())
     {
         if added.is_some() {
             target.clone_from(added);
         }
     }
-    for (target, added) in result.patterns.iter_mut().zip(&extra.patterns) {
+    for (target, added) in result.patterns.iter_mut().zip(extra.patterns.iter())
+    {
         if added.is_some() {
             target.clone_from(added);
         }
     }
-    for (target, added) in result.types.iter_mut().zip(&extra.types) {
+    for (target, added) in result.types.iter_mut().zip(extra.types.iter()) {
         if added.is_some() {
             target.clone_from(added);
         }
@@ -1112,9 +1113,9 @@ impl<'a> Resolver<'a> {
                 context_owner: None,
                 documentation_links: Vec::new(),
                 references: Vec::new(),
-                expressions: vec![None; module.expressions.len()],
-                patterns: vec![None; module.patterns.len()],
-                types: vec![None; module.types.len()],
+                expressions: Targets(vec![None; module.expressions.len()]),
+                patterns: Targets(vec![None; module.patterns.len()]),
+                types: Targets(vec![None; module.types.len()]),
                 exports: Vec::new(),
                 imports: Vec::new(),
                 definitions: Vec::new(),
@@ -3838,6 +3839,21 @@ mod teardown_tests {
     extern crate std;
     use super::*;
     #[test]
+    fn public_fields_move_out_of_resolved() {
+        // Compiles only while `Resolved` has no `Drop` (E0509 otherwise).
+        let module = crate::parse::parse(crate::lex::lex("1")).unwrap();
+        let resolved = resolve(&module, &Declarations::new(), &[]).unwrap();
+        let Resolved {
+            documentation_links,
+            references,
+            exports,
+            imports,
+            ..
+        } = resolved;
+        assert!(documentation_links.is_empty() && imports.is_empty());
+        drop((references, exports));
+    }
+    #[test]
     fn deeply_nested_original_target_storage_drops_with_constant_stack() {
         std::thread::Builder::new()
             .stack_size(64 * 1024)
@@ -3860,9 +3876,9 @@ mod teardown_tests {
                     context_owner: None,
                     documentation_links: Vec::new(),
                     references: Vec::new(),
-                    expressions: vec![Some(target)],
-                    patterns: Vec::new(),
-                    types: Vec::new(),
+                    expressions: Targets(vec![Some(target)]),
+                    patterns: Targets(Vec::new()),
+                    types: Targets(Vec::new()),
                     exports: Vec::new(),
                     imports: Vec::new(),
                     definitions: Vec::new(),

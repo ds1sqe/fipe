@@ -414,7 +414,7 @@ fn check_mode(
         });
     }
     Ok(Interface {
-        members: sources,
+        members: crate::admission::Contracts(sources),
         projections,
         checked,
     })
