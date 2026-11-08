@@ -28,6 +28,8 @@ pub struct Invocation<'call> {
     pub(crate) declaration: usize,
     pub(crate) selector: usize,
     pub(crate) site: Span,
+    pub(crate) namespace: usize,
+    pub(crate) tables: &'call ir::Tables,
     pub(crate) arguments: &'call [Value],
     pub(crate) environment: &'call [(usize, Value)],
     pub(crate) parameters: &'call [ir::Type],
@@ -47,6 +49,18 @@ impl Invocation<'_> {
     #[must_use]
     pub const fn site(&self) -> Span {
         self.site
+    }
+    /// The namespace of the call site, by index into the tables'
+    /// namespaces: `main`, a file module's stem, or a session line.
+    #[must_use]
+    pub const fn namespace(&self) -> usize {
+        self.namespace
+    }
+    /// The run's tables, borrowed for this call only: Prelude meanings,
+    /// declarations, keys and records a reply is built from.
+    #[must_use]
+    pub const fn tables(&self) -> &ir::Tables {
+        self.tables
     }
     #[must_use]
     pub const fn arguments(&self) -> &[Value] {

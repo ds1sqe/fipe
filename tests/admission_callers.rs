@@ -1,8 +1,21 @@
-//! The one-shot script producer through public paths: the semantics of
-//! `check::check_at`, where a session line differs.
+//! Caller-phase Core APIs through public paths: the one-shot script
+//! producer (`check_at` semantics), and the call-site tables and namespace
+//! a handler reads from its `Invocation`.
 
-use fipe::admission::{Executable, Limits, PrepareError, ProducerLimits};
-use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+use fipe::admission::{
+    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
+    Limits, PrepareError, ProducerLimits, Profile, ProfileLimits, RunLimits,
+    Transport,
+};
+use fipe::{
+    check,
+    decl::Declarations,
+    embed::{Outcome, Reply},
+    lex::lex,
+    parse::parse,
+    value::Value,
+};
+use std::rc::Rc;
 
 /// The std host's declarations, as `fipe_host::declarations` loads them.
 fn std_declarations() -> Declarations {
@@ -121,4 +134,102 @@ fn script_producer_returns_every_diagnostic_check_at_does() {
         report.diagnostics()
     );
     assert!(report.executable().is_none());
+}
+
+fn io() -> Declarations {
+    let mut declarations = Declarations::new();
+    declarations
+        .module("io", "pub read: () -> Integer")
+        .unwrap();
+    declarations
+}
+
+/// Every call's namespace label and the Prelude `Integer` meaning's
+/// presence, read from the call's own tables.
+#[derive(Default)]
+struct Sites {
+    namespaces: Vec<String>,
+    reads: i64,
+}
+
+fn sites() -> Rc<Profile<'static, Sites, Reply>> {
+    let interface = Interface::check(&io(), &[], Limits::default()).unwrap();
+    let selector = interface
+        .members()
+        .iter()
+        .position(|source| source.member.name == "read")
+        .unwrap();
+    let entry = Entry::new(
+        selector,
+        Transport::Scalar,
+        |host: &mut Sites, call: Invocation<'_>| {
+            let tables = call.tables();
+            host.namespaces
+                .push(tables.namespaces[call.namespace()].clone());
+            assert_eq!(tables.declarations[call.declaration()].label, "read");
+            assert!(tables
+                .meanings
+                .iter()
+                .any(|meaning| meaning.label == "Integer"));
+            host.reads += 1;
+            Reply::Value(Ok(Value::Int(host.reads)))
+        },
+    );
+    Rc::new(
+        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+    )
+}
+
+fn drive(
+    machine: &mut CheckedMachine<'static, Sites, Reply>,
+    host: &mut Sites,
+    mut outcome: Outcome<Result<Value, fipe::vm::Fault>>,
+) -> Outcome<Result<Value, fipe::vm::Fault>> {
+    let limits = RunLimits::default();
+    while let Outcome::Request(_) = outcome {
+        let (call, reply) =
+            machine.dispatch(host, limits).unwrap().into_parts();
+        outcome = machine.reply(&call, reply, limits).unwrap();
+    }
+    outcome
+}
+
+#[test]
+fn invocation_names_its_call_site_namespace_and_borrows_the_tables() {
+    let entry = "use io\nuse self.util\n(io.read ()) + (util.again 0)";
+    let util = "use io\npub again: Integer -> Integer = n => (io.read ()) + n";
+    let report = script(entry, "app", &[("app.util", util)], &io());
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+    let code = report.into_executable().unwrap();
+    let mut machine = CheckedMachine::new(sites(), None);
+    let mut host = Sites::default();
+    let outcome = machine.run(&code, RunLimits::default()).unwrap();
+    let done = drive(&mut machine, &mut host, outcome);
+    assert_eq!(done, Outcome::Done(Ok(Value::Int(3))));
+    let mut namespaces = host.namespaces.clone();
+    namespaces.sort();
+    assert_eq!(namespaces, ["app.util", "main"], "script namespaces");
+
+    // A session line names its own namespace instead.
+    let mut session = CheckedSession::new(
+        io(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let Outcome::Done(line) = session.line("use io\nio.read ()") else {
+        panic!("no files")
+    };
+    let code = line.unwrap().into_executable().unwrap();
+    let mut machine = CheckedMachine::new(sites(), None);
+    let mut host = Sites::default();
+    let outcome = machine.run(&code, RunLimits::default()).unwrap();
+    let done = drive(&mut machine, &mut host, outcome);
+    assert_eq!(done, Outcome::Done(Ok(Value::Int(1))));
+    assert_eq!(host.namespaces, ["line 1"]);
 }

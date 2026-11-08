@@ -119,3 +119,80 @@ fn guarded_run_through_public_paths() {
         Some(RunError::InvalidCall)
     );
 }
+
+/// A two-file `home` script whose last line takes stdin: the reader runs
+/// once, after the gate, and the real counting host serves the run.
+#[test]
+fn home_script_with_stdin_through_run_with_input_from() {
+    use fipe::admission::{AcquireError, InputDescriptor};
+    use std::io::Read;
+
+    let report = Executable::check_script(
+        "use io\nuse self.util\ngo: String -> Integer = s => util.twice (io.read ())\ngo",
+        "app",
+        vec![(
+            "app.util".into(),
+            "pub twice: Integer -> Integer = n => n + n".into(),
+        )],
+        &header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+    let code = report.into_executable().unwrap();
+    let limits = RunLimits::default();
+    let mut host = Counter { reads: 0 };
+    let mut machine = CheckedMachine::new(profile(&["read"]), None);
+    let mut stdin = std::io::Cursor::new(b"standard input".to_vec());
+    let mut reads = 0;
+    let outcome = machine
+        .run_with_input_from(&code, limits, |descriptor| {
+            reads += 1;
+            if descriptor != InputDescriptor::Text {
+                return Err(String::from("the spot takes no text"));
+            }
+            let mut text = String::new();
+            stdin
+                .read_to_string(&mut text)
+                .map_err(|error| error.to_string())?;
+            Ok(Value::text(&text))
+        })
+        .unwrap();
+    assert_eq!((reads, stdin.position()), (1, 14), "read once, all of it");
+    let Outcome::Request(_) = outcome else {
+        panic!("the run asks for io.read")
+    };
+    let (call, reply) =
+        machine.dispatch(&mut host, limits).unwrap().into_parts();
+    let outcome = machine.reply(&call, reply, limits).unwrap();
+    assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(2)))));
+    assert_eq!(host.reads, 1);
+
+    // Nothing implements `write`: refused before the reader runs.
+    let report = Executable::check_script(
+        "use io\ngo: String -> () = s => io.write 1\ngo",
+        "app",
+        Vec::new(),
+        &header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let code = report.into_executable().unwrap();
+    let refused =
+        machine.run_with_input_from(&code, limits, |_| -> Result<Value, ()> {
+            panic!("the gate refuses before any read")
+        });
+    assert!(matches!(
+        refused,
+        Err(AcquireError::Refused(RunError::MissingMember { .. }))
+    ));
+    assert_eq!(host.reads, 1);
+}

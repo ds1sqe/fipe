@@ -229,6 +229,8 @@ pub(super) fn dispatch(
             declaration: *declaration,
             selector,
             site: crate::token::Span::default(),
+            namespace: 0,
+            tables: &program.tables.borrow(),
             arguments,
             environment,
             parameters,

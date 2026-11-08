@@ -97,6 +97,7 @@ impl From<RunBound> for RunError {
 }
 
 use super::{
+    input::{AcquireError, InputDescriptor},
     producer::{Catalog, CheckedWithdrawal, Executable},
     profile::{CallId, Dispatched, Invocation, Profile},
     RunMeter,
@@ -107,6 +108,59 @@ use crate::{
     vm::Stop,
 };
 use alloc::{rc::Rc, vec::Vec};
+
+/// A read-only view of a [`CheckedMachine`]'s installed code: its tables
+/// and bodies, borrowed from the machine for the view's lifetime.
+///
+/// The view hands out shared references only, never the code's shared
+/// table cell, so it cannot alias the tables mutably, and it cannot outlive
+/// a borrow of the machine. A view is read, then dropped:
+///
+/// ```
+/// # fn read(machine: &mut fipe::admission::CheckedMachine<'_, (), ()>) {
+/// if let Some(view) = machine.view() {
+///     let _ = (view.tables().namespaces.len(), view.bodies().len());
+/// }
+/// machine.set_budget(None);
+/// # }
+/// ```
+///
+/// Holding it across a mutation of the machine does not compile:
+///
+/// ```compile_fail
+/// # fn hold(machine: &mut fipe::admission::CheckedMachine<'_, (), ()>) {
+/// let view = machine.view();
+/// machine.set_budget(None);
+/// drop(view);
+/// # }
+/// ```
+pub struct RunView<'machine> {
+    program: &'machine crate::mir::Program,
+    tables: core::cell::Ref<'machine, crate::ir::Tables>,
+}
+impl RunView<'_> {
+    /// The installed tables: declarations, nodes, slots, namespaces.
+    #[must_use]
+    pub fn tables(&self) -> &crate::ir::Tables {
+        &self.tables
+    }
+    /// Every installed body, indexed as frames and function values index
+    /// them.
+    #[must_use]
+    pub fn bodies(&self) -> &[crate::mir::Body] {
+        &self.program.bodies
+    }
+    /// The immutable invocation gate of each body, by body index.
+    #[must_use]
+    pub fn receiver_contexts(&self) -> &[Option<crate::mir::ReceiverContext>] {
+        &self.program.receiver_contexts
+    }
+    /// The body of the last run's main lines.
+    #[must_use]
+    pub const fn main(&self) -> usize {
+        self.program.main
+    }
+}
 
 /// Original VM state and the authentic owners of its installed body map.
 /// Every run entry is admitted against one immutable [`Profile`] first.
@@ -277,6 +331,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     }
 
     /// Begin a stepped run of `code` after the complete admission gate.
+    ///
+    /// A line refused here stays published in its [`CheckedSession`]:
+    /// admission refuses execution, not the source. A caller that will not
+    /// run the line again withdraws it with [`CheckedSession::withdraw`].
+    ///
+    /// [`CheckedSession`]: super::CheckedSession
+    /// [`CheckedSession::withdraw`]: super::CheckedSession::withdraw
     ///
     /// # Errors
     /// A typed refusal, before any effect; the old Machine stays untouched.
@@ -558,6 +619,25 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let entry = profile
             .entry(owed.selector, &meter)?
             .ok_or(RunError::InvalidContract { at })?;
+        let program = self
+            .machine
+            .program()
+            .ok_or(RunError::InvalidContract { at })?;
+        let tables = program.tables.borrow();
+        // The frames keep the exact current call node until it is replied.
+        let node = match self.machine.frames().last() {
+            Some(crate::vm::Frame::Native(frame)) => Some(frame.node),
+            Some(crate::vm::Frame::Body(frame)) => program
+                .bodies
+                .get(frame.body)
+                .and_then(|body| body.blocks.get(frame.block))
+                .and_then(|block| block.nodes.last().copied()),
+            None => None,
+        };
+        let namespace = node
+            .and_then(|node| tables.nodes.get(node))
+            .map(|node| node.namespace)
+            .ok_or(RunError::InvalidContract { at })?;
         // Marked before invoking: no path can run this handler twice.
         owed.dispatched = true;
         let owed = &*owed;
@@ -581,6 +661,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 declaration: owed.declaration,
                 selector: owed.selector,
                 site,
+                namespace,
+                tables: &tables,
                 arguments,
                 environment,
                 parameters,
@@ -589,6 +671,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 project: &mut project,
             },
         );
+        drop(tables);
         let call = owed.call.clone();
         self.spent(&meter);
         Ok(Dispatched { call, result })
@@ -802,6 +885,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// Run `code` after the complete admission gate of [`Self::begin`] to
     /// its first Host request or its end.
     ///
+    /// As for `begin`, a line refused here stays published in its
+    /// [`CheckedSession`]; the caller withdraws it with
+    /// [`CheckedSession::withdraw`].
+    ///
+    /// [`CheckedSession`]: super::CheckedSession
+    /// [`CheckedSession::withdraw`]: super::CheckedSession::withdraw
+    ///
     /// # Errors
     /// The refusals of `begin`, before any effect, with the old Machine
     /// untouched; afterwards, the refusals of `next_stop`.
@@ -831,6 +921,162 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
         self.begin_with_input(code, input, limits)?;
         self.advance(limits)
+    }
+
+    /// Run `code` applied to host input that `read` supplies only once
+    /// the run can take it (C8): first the pure gate of code, input arity
+    /// and the graph (for a text or bytes spot, applied to an empty input
+    /// of that kind, which carries no code); then `read` is
+    /// called exactly once with the spot's [`InputDescriptor`]; then the
+    /// complete gate of [`Self::run_with_input`] proves the actual value
+    /// against the current source and profile and commits the run.
+    ///
+    /// A run whose last line takes no input is [`Self::run`], and `read`
+    /// is never called. A source revision published or withdrawn while
+    /// `read` runs is seen by the final gate.
+    ///
+    /// # Errors
+    /// `Refused` with the refusals of `run_with_input` (`InputArity` for
+    /// more than one spot), before `read` is called or after it; `Reader`
+    /// with `read`'s own error. Every refusal and reader error leaves the
+    /// Machine, its waiting call, module inits and the Host untouched; the
+    /// input `read` consumed is not rolled back.
+    pub fn run_with_input_from<E>(
+        &mut self,
+        code: &Executable,
+        limits: super::RunLimits,
+        read: impl FnOnce(InputDescriptor) -> Result<Value, E>,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, AcquireError<E>> {
+        let Some(descriptor) = self.input_gate(code, limits)? else {
+            return Ok(self.run(code, limits)?);
+        };
+        let input = read(descriptor).map_err(AcquireError::Reader)?;
+        Ok(self.run_with_input(code, input, limits)?)
+    }
+
+    /// Begin a stepped run of `code` applied to host input that `read`
+    /// supplies, in the order of [`Self::run_with_input_from`].
+    ///
+    /// # Errors
+    /// As [`Self::run_with_input_from`], with the refusals of
+    /// [`Self::begin_with_input`] after the read.
+    pub fn begin_with_input_from<E>(
+        &mut self,
+        code: &Executable,
+        limits: super::RunLimits,
+        read: impl FnOnce(InputDescriptor) -> Result<Value, E>,
+    ) -> Result<(), AcquireError<E>> {
+        let Some(descriptor) = self.input_gate(code, limits)? else {
+            return Ok(self.begin(code, limits)?);
+        };
+        let input = read(descriptor).map_err(AcquireError::Reader)?;
+        Ok(self.begin_with_input(code, input, limits)?)
+    }
+
+    /// The pure gate before any input is read: code, then arity, then the
+    /// graph. For a text or bytes spot the graph includes main's result
+    /// applied to an empty input of that kind; otherwise it covers what the
+    /// run reaches before that application. `None` when the last line
+    /// takes no input.
+    fn input_gate(
+        &self,
+        code: &Executable,
+        limits: super::RunLimits,
+    ) -> Result<Option<InputDescriptor>, RunError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        let prepared = self.prepare_code(code, &meter)?;
+        let descriptor = crate::vm::admission::input_spot(
+            prepared.program(),
+            &meter,
+            |spot, tables| {
+                super::input::describe(spot, tables, prepared.prelude(), &meter)
+            },
+        );
+        let descriptor = match descriptor {
+            Err(RunError::InputArity { spots: 0 }) => return Ok(None),
+            other => other?,
+        };
+        // Text and bytes carry no code; an empty one stands for any, so the
+        // graph the input is applied to is proved before it is read.
+        let placeholder = match descriptor {
+            InputDescriptor::Text => Some(Value::text("")),
+            InputDescriptor::Bytes => Some(Value::bytes(&[])),
+            InputDescriptor::Other => None,
+        };
+        let roots = super::graph::InputRoots {
+            callables: Vec::new(),
+        };
+        self.prove(
+            &self.profile,
+            &prepared,
+            roots,
+            placeholder.as_ref(),
+            &meter,
+        )?;
+        self.spent(&meter);
+        Ok(Some(descriptor))
+    }
+
+    /// End the run in progress without invoking the Host or undoing any
+    /// effect. The owed call, dispatched or not, is dropped: its `CallId`
+    /// is stale from now on, and a late reply to it is `InvalidCall`. The
+    /// machine is no longer paused, so a checked withdrawal is accepted.
+    /// Nothing else changes: globals, module inits, lines, charges, the
+    /// profile and the installed code stay.
+    ///
+    /// Returns true when a run was abandoned. False, as for the ordinary
+    /// Machine, leaves an already queued terminal stop intact; consume it
+    /// with `next_stop`.
+    pub fn abandon(&mut self) -> bool {
+        self.owed = None;
+        self.machine.abandon()
+    }
+
+    /// The value each line of the runs so far ended with, by line node.
+    #[must_use]
+    pub fn lines(&self) -> &[(usize, Value)] {
+        self.machine.lines()
+    }
+
+    /// The frames of the run in progress, the innermost last; empty
+    /// between runs.
+    #[must_use]
+    pub fn frames(&self) -> &[crate::vm::Frame] {
+        self.machine.frames()
+    }
+
+    /// The values the runs so far stored for value definitions, by index
+    /// into the tables' definitions.
+    pub fn globals(&self) -> impl Iterator<Item = (usize, &Value)> {
+        self.machine.globals()
+    }
+
+    /// The charge units of the run in progress, or of the last run.
+    #[must_use]
+    pub const fn charged(&self) -> u64 {
+        self.machine.charged()
+    }
+
+    /// The ordinary VM budget of each run; `None` is unbounded.
+    #[must_use]
+    pub const fn budget(&self) -> Option<u64> {
+        self.machine.budget()
+    }
+
+    /// The ordinary VM budget of the runs to come; `None` is unbounded.
+    pub const fn set_budget(&mut self, budget: Option<u64>) {
+        self.machine.set_budget(budget);
+    }
+
+    /// A read-only view of the code installed so far, or `None` before the
+    /// first run. See [`RunView`].
+    #[must_use]
+    pub fn view(&self) -> Option<RunView<'_>> {
+        let program = self.machine.program()?;
+        Some(RunView {
+            tables: program.tables.borrow(),
+            program,
+        })
     }
 
     /// Replace the profile later runs, requests and reply code bind to.
@@ -1515,6 +1761,8 @@ fn validate_join_keys(
 
 #[cfg(test)]
 mod bounds_tests;
+#[cfg(test)]
+mod caller_tests;
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]

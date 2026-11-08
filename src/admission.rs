@@ -1,11 +1,13 @@
 //! Immutable source Host-contract capture. This is metadata, not admission proof.
 
 mod graph;
+mod input;
 mod interface;
 mod limits;
 pub(crate) mod producer;
 mod profile;
 mod runtime;
+pub use input::{AcquireError, InputDescriptor};
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits};
 pub(crate) use limits::RunMeter;
@@ -15,7 +17,7 @@ pub use producer::{
     Executable,
 };
 pub use profile::{CallId, Dispatched, Entry, Invocation, Profile, Transport};
-pub use runtime::{CheckedMachine, Locator, PrepareError, RunError};
+pub use runtime::{CheckedMachine, Locator, PrepareError, RunError, RunView};
 
 use crate::{
     ast, ir,
