@@ -462,7 +462,7 @@ impl Requirements {
     pub fn uses(&self) -> &[Use] {
         &self.uses
     }
-    /// Selected and potential use indices for a body; inspect body_operations
+    /// Selected and potential use indices for a body; inspect `body_operations`
     /// before interpreting these as executable requirements.
     #[must_use]
     pub fn body_uses(&self, body: usize) -> Option<&[usize]> {

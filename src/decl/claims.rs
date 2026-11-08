@@ -19,7 +19,7 @@ pub(super) fn check(
         .unwrap_or_else(|never| match never {});
 }
 
-pub(crate) fn check_with_work<E>(
+pub fn check_with_work<E>(
     module: &Module,
     others: &[(&str, &Module)],
     errors: &mut Vec<Error>,
@@ -85,6 +85,10 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         });
         Ok(())
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one ordered pass over a module's claim entries"
+    )]
     fn check(
         &mut self,
         module: &Module,
@@ -434,8 +438,7 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
                 break;
             }
         }
-        let mut result = false;
-        if let Some((m, base, limits)) = declaration {
+        let result = if let Some((m, base, limits)) = declaration {
             let mut valid = match base {
                 Some(base) => self.asked(m, *base, others, visiting, names)?,
                 None => true,
@@ -453,8 +456,10 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
                     valid = false;
                 }
             }
-            result = valid;
-        }
+            valid
+        } else {
+            false
+        };
         visiting.pop();
         Ok(result)
     }
@@ -524,6 +529,10 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
             _ => Ok(false),
         }
     }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one ordered pass over a module's entries, charging work as it goes"
+    )]
     fn check_missing(
         &mut self,
         module: &Module,
@@ -544,16 +553,14 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
                 continue;
             };
             let declaration = self.declared_owner(name, parameters)?;
-            let parts = match &module.types[base.0].kind {
-                TypeKind::Both(parts) => {
+            let parts =
+                if let TypeKind::Both(parts) = &module.types[base.0].kind {
                     self.charge(parts.len() as u64)?;
                     parts.clone()
-                }
-                _ => {
+                } else {
                     self.charge(1)?;
                     alloc::vec![*base]
-                }
-            };
+                };
             self.charge(parts.len() as u64)?;
             for part in parts {
                 let mut names = Vec::new();

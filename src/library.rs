@@ -105,6 +105,10 @@ pub enum Error {
 /// Returns a typed refusal for invalid/duplicate identities, missing or cyclic
 /// dependencies, limits, source/Host collisions, dependency mismatches, syntax
 /// errors or ordinary checking diagnostics. Inputs remain unchanged on failure.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered preparation pipeline whose steps share refusal state"
+)]
 pub fn prepare(
     sources: &[Source<'_>],
     roots: &[&str],

@@ -52,6 +52,10 @@ pub struct Interface {
 impl Interface {
     /// Check original source signatures without invoking any Fipe or Host code.
     /// Supplied files provide ordinary in-memory name/type context.
+    ///
+    /// # Errors
+    ///
+    /// Returns an `Error` when a signature is invalid or exceeds `limits`.
     pub fn check(
         declarations: &Declarations,
         files: &[(String, ast::Module)],
@@ -66,6 +70,11 @@ impl Interface {
     /// Compare exactly the selected required catalog entries and their contract
     /// dependencies. Written implementation bodies matter only when referenced
     /// by contract code. This does not inspect a program or authorize execution.
+    ///
+    /// # Errors
+    ///
+    /// Returns an `Error` when a selected entry is missing or incompatible, or
+    /// when the comparison exceeds `limits`.
     pub fn compatible(
         &self,
         required: &Self,
@@ -81,7 +90,7 @@ impl Interface {
     }
 }
 
-pub(crate) struct Meter {
+pub struct Meter {
     limits: Limits,
     modules: usize,
     members: usize,
@@ -90,7 +99,7 @@ pub(crate) struct Meter {
     run: Option<Rc<super::RunMeter>>,
 }
 impl Meter {
-    pub(crate) fn new(limits: Limits) -> Self {
+    pub(crate) const fn new(limits: Limits) -> Self {
         Self {
             limits,
             modules: 0,

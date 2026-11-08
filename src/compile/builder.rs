@@ -309,8 +309,8 @@ impl<'l, 'a> Builder<'l, 'a> {
                         (
                             ir::Implementation::Declared(a),
                             ir::Implementation::Declared(b),
-                        ) => a == b,
-                        (
+                        )
+                        | (
                             ir::Implementation::Definition { index: a, .. },
                             ir::Implementation::Definition { index: b, .. },
                         ) => a == b,
@@ -425,7 +425,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                         }
                     }
                 }
-                _ => (),
+                mir::Callee::Value(_) => (),
             }
         };
         Ok(())

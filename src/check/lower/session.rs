@@ -264,10 +264,7 @@ impl Store {
         }
     }
 
-    pub fn capture_host_target(
-        &mut self,
-        target: crate::admission::IndexedTarget,
-    ) {
+    pub fn capture_host_target(&self, target: crate::admission::IndexedTarget) {
         if target.origin == Origin::Prelude
             || self.tables().host_targets.contains(&target)
         {

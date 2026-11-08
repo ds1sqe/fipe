@@ -18,7 +18,7 @@ pub fn check(module: &Module) -> Vec<Error> {
         .unwrap_or_else(|never| match never {})
 }
 
-pub(crate) fn check_with_work<E>(
+pub fn check_with_work<E>(
     module: &Module,
     work: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<Vec<Error>, E> {
@@ -212,12 +212,10 @@ fn is_bool<E>(
                         work(segment.len() as u64)?;
                     }
                     if declared.segments == name.segments {
-                        return match base {
-                            Some(base) => {
-                                is_bool(module, *base, depth + 1, work)
-                            }
-                            None => Ok(false),
-                        };
+                        return base.as_ref().map_or_else(
+                            || Ok(false),
+                            |base| is_bool(module, *base, depth + 1, work),
+                        );
                     }
                 }
             }

@@ -444,16 +444,16 @@ impl Index {
                 // A top-level binding is read as its definition, as a bare
                 // name is; a Local here would become a capture of a slot
                 // no closure supplies.
-                match self.store.tables().slots[slot].definition {
-                    Some(index) => ir::Kind::Definition {
-                        index,
-                        meanings: Vec::new(),
-                    },
-                    None => ir::Kind::Local {
+                self.store.tables().slots[slot].definition.map_or_else(
+                    || ir::Kind::Local {
                         slot,
                         meanings: Vec::new(),
                     },
-                }
+                    |index| ir::Kind::Definition {
+                        index,
+                        meanings: Vec::new(),
+                    },
+                )
             }
             crate::resolve::Target::Value { origin, name } => {
                 let origin = super::home_origin(&source.home, origin);

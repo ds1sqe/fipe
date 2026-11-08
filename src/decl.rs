@@ -420,6 +420,12 @@ impl Namespace {
 
     // The fallible interface boundary checks tables before trusted checker use.
     pub(crate) fn metadata_matches_source(&self) -> bool {
+        fn matches(expected: &mut [Declared], actual: &[Declared]) -> bool {
+            let mut actual: Vec<_> = actual.iter().collect();
+            expected.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+            actual.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+            expected.iter().eq(actual)
+        }
         let mut types = Vec::new();
         let mut values = Vec::new();
         for index in 0..self.module.entries.len() {
@@ -428,12 +434,6 @@ impl Namespace {
             {
                 return false;
             }
-        }
-        fn matches(expected: &mut [Declared], actual: &[Declared]) -> bool {
-            let mut actual: Vec<_> = actual.iter().collect();
-            expected.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-            actual.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-            expected.iter().eq(actual)
         }
         matches(&mut types, &self.types) && matches(&mut values, &self.values)
     }
