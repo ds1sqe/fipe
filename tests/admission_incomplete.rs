@@ -865,3 +865,20 @@ fn an_uninstalled_prelude_row_leaves_other_runs_alone() {
         "{checked:?}"
     );
 }
+
+/// A generic field read (`e.size` in a global function) selects a field row,
+/// whose prototype is the field value: the checked Machine calls it with the
+/// receiver, as the ordinary Machine does.
+#[test]
+fn generic_field_reads_run_on_the_checked_machine() {
+    assert_admitted(
+        ECHO,
+        "type E { name: String, size: Integer }\nolder = n e => e.size > n * 10\nxs = [E \"a\" 30, E \"b\" 1]\nxs | filter (older 2) | map .name",
+        0,
+    );
+    assert_admitted(
+        ECHO,
+        "type E { size: Integer }\nsize = e => e.size\ng = methods.good 1\nsize (E 4)",
+        1,
+    );
+}

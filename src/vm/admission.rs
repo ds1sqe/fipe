@@ -8266,6 +8266,13 @@ impl InvocationShape {
                 "mismatched selected row locator".into(),
             ));
         }
+        let prototype;
+        let row = if matches!(row.target, ir::Implementation::Field(_)) {
+            prototype = field_prototype(row, &work)?;
+            &prototype
+        } else {
+            row
+        };
         let mut selected = &row.ty;
         for _ in 0..arity {
             work.proof(1)?;
@@ -8334,6 +8341,39 @@ impl InvocationShape {
         }
         Ok(Some(shape))
     }
+}
+
+/// A field row's `ty` is the projected field value; its call also supplies
+/// the receiver, at `receiver_spot`. The row with that callable prototype.
+fn field_prototype(
+    row: &ir::DispatchRow,
+    work: &super::resource::Work,
+) -> Result<ir::DispatchRow, crate::value::Reason> {
+    let spot = row.receiver_spot.unwrap_or(0);
+    let mut peeled = alloc::vec::Vec::new();
+    let mut rest = &row.ty;
+    for _ in 0..spot {
+        work.proof(1)?;
+        let Type::Function { parameter, result } = rest else {
+            return Err(crate::value::Reason::Host(
+                "invalid field receiver spot".into(),
+            ));
+        };
+        peeled.push(parameter);
+        rest = result;
+    }
+    work.allocation(1, work.sum(spot, 1)?, spot)?;
+    let mut ty = Type::Function {
+        parameter: alloc::boxed::Box::new(row.receiver.clone()),
+        result: alloc::boxed::Box::new(rest.clone()),
+    };
+    for parameter in peeled.into_iter().rev() {
+        ty = Type::Function {
+            parameter: parameter.clone(),
+            result: alloc::boxed::Box::new(ty),
+        };
+    }
+    Ok(ir::DispatchRow { ty, ..row.clone() })
 }
 
 impl InvocationShape {
