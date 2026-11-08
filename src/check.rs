@@ -516,10 +516,65 @@ pub fn check_at(
         options,
         (usize::MAX, 0, home),
     );
-    finish(module, declarations, files, options, &cache, checked, None)
-        .map(|context| context.unit)
+    finish(
+        module,
+        declarations,
+        files,
+        options,
+        &cache,
+        checked,
+        None,
+        None,
+    )
+    .map(|context| context.unit)
 }
 
+/// [`check_at`] inside the guarded producer's private checking boundary:
+/// the compile phase evaluates under `context`, and the unit's lowering
+/// pays its meter. Also returns the checked source's warnings.
+pub(crate) fn check_at_checked(
+    module: &Module,
+    declarations: &Declarations,
+    files: &[(String, Module)],
+    options: Options,
+    home: Option<&str>,
+    context: &crate::admission::producer::CompileContext,
+) -> (
+    Result<crate::ir::Unit, Vec<Error>>,
+    Vec<crate::typed::Warning>,
+) {
+    let cache = infer::files::FileCache::default();
+    let checked = stages(
+        module,
+        declarations,
+        files,
+        None,
+        &cache,
+        options,
+        (usize::MAX, 0, home),
+    );
+    let warnings = checked
+        .typed
+        .as_ref()
+        .map_or_else(Vec::new, |typed| typed.warnings.clone());
+    let unit = finish(
+        module,
+        declarations,
+        files,
+        options,
+        &cache,
+        checked,
+        None,
+        Some(context),
+    )
+    .map(|context| context.unit);
+    (unit, warnings)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the file, its graph and policy, then which producer finishes it"
+)]
 fn finish(
     module: &Module,
     declarations: &Declarations,
@@ -528,6 +583,7 @@ fn finish(
     cache: &infer::files::FileCache,
     mut checked: Checked,
     fragment_start: Option<usize>,
+    context: Option<&crate::admission::producer::CompileContext>,
 ) -> Result<ContextUnit, Vec<Error>> {
     let loaded: Vec<_> = cache.files.borrow().keys().cloned().collect();
     for stem in loaded {
@@ -558,23 +614,47 @@ fn finish(
     let resolved = checked.resolved.expect("successful resolution");
     let mut index = lower::Index::default();
     index.fragment_start = fragment_start;
-    let mut unit = index.emit(
-        module,
-        resolved.clone(),
-        typed.clone(),
-        declarations,
-        files,
-        cache,
-    );
+    let mut unit = match context {
+        None => index.emit(
+            module,
+            resolved.clone(),
+            typed.clone(),
+            declarations,
+            files,
+            cache,
+        ),
+        Some(context) => checked_emit(
+            &mut index,
+            (module, &resolved, &typed),
+            declarations,
+            files,
+            cache,
+            context,
+        )?,
+    };
     let origins = index.origins();
     let demands = demands(module, &typed);
-    let phase = evaluate::run(
-        &mut unit,
-        0,
-        options.compile_budget,
-        &demands,
-        &origins,
-    )?;
+    let phase = match context {
+        None => evaluate::run(
+            &mut unit,
+            0,
+            options.compile_budget,
+            &demands,
+            &origins,
+        ),
+        Some(context) => evaluate::run_checked(
+            &mut unit,
+            0,
+            options.compile_budget,
+            &demands,
+            &origins,
+            evaluate::Checked {
+                context,
+                declarations,
+                files,
+            },
+        ),
+    }?;
     settle(&mut typed, module, &phase, &origins);
     let mut errors = unsettled(
         &typed,
@@ -590,4 +670,46 @@ fn finish(
     } else {
         Err(errors)
     }
+}
+
+/// Lower a checked file as the guarded producer's session lines are
+/// lowered: shape roles and instantiation evidence pay `context`'s meter.
+/// A limit refusal is retained in `context`; its diagnostics are empty.
+fn checked_emit(
+    index: &mut lower::Index,
+    (module, resolved, typed): (
+        &Module,
+        &resolve::Resolved,
+        &crate::typed::Typed,
+    ),
+    declarations: &Declarations,
+    files: &[(String, Module)],
+    cache: &infer::files::FileCache,
+    context: &crate::admission::producer::CompileContext,
+) -> Result<crate::ir::Unit, Vec<Error>> {
+    let refuse = |bound| {
+        context.failed(crate::admission::PrepareError::LimitExceeded { bound });
+        Vec::new()
+    };
+    for shape in &typed.shapes {
+        context.meter().work(1).map_err(refuse)?;
+        context
+            .meter()
+            .edges(shape.parameter_kinds.len())
+            .map_err(refuse)?;
+    }
+    let prepared = index
+        .prepare(
+            (module, resolve::Origin::This),
+            resolved.clone(),
+            typed.clone(),
+            declarations,
+            files,
+            cache,
+        )
+        .expect("checked source runtime dependencies");
+    lower::Index::precharge_shape_roles(&prepared, context.meter())
+        .map_err(refuse)?;
+    index.capture_instantiations(Some(context.shared_meter()));
+    Ok(index.emit_prepared(prepared))
 }

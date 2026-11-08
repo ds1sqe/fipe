@@ -1647,6 +1647,63 @@ pub struct Producer {
     canonical: crate::decl::Declarations,
 }
 impl Producer {
+    /// A fresh producer over valid `declarations`, with nothing published.
+    fn new(
+        declarations: &crate::decl::Declarations,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<Rc<Self>, super::PrepareError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        crate::infer::interface::preflight_declarations(
+            declarations,
+            interface_limits,
+            Rc::clone(&meter),
+        )
+        .map_err(|error| prepare_error(error, &meter))?;
+        let canonical = crate::decl::Declarations::new();
+        let intrinsics = crate::infer::interface::check_context_bounded(
+            &canonical,
+            &[],
+            interface_limits,
+            Rc::clone(&meter),
+        )
+        .map_err(|error| prepare_error(error, &meter))?;
+        Ok(Rc::new(Self {
+            published: RefCell::new(Published {
+                latest: None,
+                next_revision: 1,
+                next_generation: 1,
+            }),
+            intrinsics: Rc::new(intrinsics),
+            canonical,
+        }))
+    }
+
+    /// Publish a prepared catalog as the latest; its compiled code, if
+    /// any, becomes an executable owned by this producer.
+    fn publish(
+        self: &Rc<Self>,
+        (catalog, compiled, roots, next_generation): Prepared,
+        meter: &RunMeter,
+    ) -> Option<Executable> {
+        let executable = compiled.map(|mut compiled| {
+            compiled.program.tables = Rc::clone(&catalog.tables);
+            Executable(Rc::new(Code {
+                program: compiled.program,
+                shapes: compiled.shapes,
+                roots,
+                catalog: Rc::clone(&catalog),
+                owner: Rc::clone(self),
+                charges: meter.charges(),
+            }))
+        });
+        let mut published = self.published.borrow_mut();
+        published.next_revision = catalog.revision + 1;
+        published.next_generation = next_generation;
+        published.latest = Some(catalog);
+        executable
+    }
+
     pub(crate) fn latest(
         &self,
         meter: &RunMeter,
@@ -1824,6 +1881,115 @@ impl Executable {
     }
 }
 
+impl Executable {
+    /// Check `source` as a script, with the semantics of
+    /// [`check::check_at`]: the entry is the `main` namespace
+    /// (`Origin::This`), `home` is its file stem so `self.child` resolves
+    /// beside it, and every module it uses comes from `files_text` (stem,
+    /// text), as `check_at` takes them. Unlike [`Self::check_source`],
+    /// which checks `source` as one session line, documentation follows
+    /// whole-file rules and every diagnostic is returned.
+    ///
+    /// The report carries the warnings and all diagnostics; its
+    /// executable is present exactly when there are none. It has no
+    /// accepted line: a script is not a session.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidDeclarations` when the host declarations do not form a
+    /// valid interface; `LimitExceeded` when checking, lowering or
+    /// compiling exceeds `limits`; `InvalidSource` when the checked
+    /// source names an incompatible intrinsic.
+    pub fn check_script(
+        source: &str,
+        home: &str,
+        files_text: Vec<(String, String)>,
+        declarations: &crate::decl::Declarations,
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<CheckedReport, super::PrepareError> {
+        let owner = Producer::new(declarations, interface_limits, limits)?;
+        let meter = Rc::new(RunMeter::new(limits));
+        // The charges of a session line and of its file replies.
+        let charged = (|| {
+            let n = u64::try_from(source.len()).map_err(|_| RunBound::Work)?;
+            meter.work(n.checked_mul(4).ok_or(RunBound::Work)?)?;
+            for (_, text) in &files_text {
+                meter.work(
+                    u64::try_from(text.len()).map_err(|_| RunBound::Work)?,
+                )?;
+            }
+            Ok(())
+        })();
+        charged
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let report = |diagnostics, warnings, executable| CheckedReport {
+            source: String::from(source),
+            offset: 0,
+            warnings,
+            diagnostics,
+            executable,
+            accepted: None,
+        };
+        let mut diagnostics = Vec::new();
+        let module = crate::parse::parse(crate::lex::lex(source))
+            .map_err(|errors| {
+                diagnostics
+                    .extend(errors.into_iter().map(check::Error::Syntax));
+            })
+            .ok();
+        let mut files = Vec::new();
+        for (stem, text) in files_text {
+            match crate::parse::parse(crate::lex::lex(&text)) {
+                Ok(module) => files.push((stem, module)),
+                Err(errors) => {
+                    diagnostics.extend(errors.into_iter().map(|error| {
+                        check::Error::File {
+                            stem: stem.clone(),
+                            error,
+                        }
+                    }));
+                }
+            }
+        }
+        let Some(module) = module.filter(|_| diagnostics.is_empty()) else {
+            return Ok(report(diagnostics, Vec::new(), None));
+        };
+        let context = CompileContext::new(
+            Rc::clone(&owner),
+            Rc::clone(&meter),
+            interface_limits,
+        );
+        let (unit, warnings) = check::check_at_checked(
+            &module,
+            declarations,
+            &files,
+            options,
+            Some(home),
+            &context,
+        );
+        if let Some(error) = context.error.borrow_mut().take() {
+            return Err(error);
+        }
+        let unit = match unit {
+            Ok(unit) => unit,
+            Err(diagnostics) => return Ok(report(diagnostics, warnings, None)),
+        };
+        let prepared = prepare(
+            &owner,
+            declarations,
+            &files,
+            Some(&unit.tables()),
+            source,
+            Some(&unit),
+            &context,
+        )?;
+        let executable = owner.publish(prepared, &meter);
+        Ok(report(Vec::new(), warnings, executable))
+    }
+}
+
 #[derive(Clone)]
 pub struct CheckedAccepted {
     owner: Rc<Producer>,
@@ -1979,35 +2145,13 @@ impl CheckedSession {
         interface_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<Self, super::PrepareError> {
-        let meter = Rc::new(RunMeter::new(limits));
-        crate::infer::interface::preflight_declarations(
-            &declarations,
-            interface_limits,
-            Rc::clone(&meter),
-        )
-        .map_err(|error| prepare_error(error, &meter))?;
-        let canonical = crate::decl::Declarations::new();
-        let intrinsics = crate::infer::interface::check_context_bounded(
-            &canonical,
-            &[],
-            interface_limits,
-            Rc::clone(&meter),
-        )
-        .map_err(|error| prepare_error(error, &meter))?;
+        let owner = Producer::new(&declarations, interface_limits, limits)?;
         let mut source = Session::new(declarations);
         source.strict(options.strict);
         source.compile_budget(options.compile_budget);
         Ok(Self {
             source,
-            owner: Rc::new(Producer {
-                published: RefCell::new(Published {
-                    latest: None,
-                    next_revision: 1,
-                    next_generation: 1,
-                }),
-                intrinsics: Rc::new(intrinsics),
-                canonical,
-            }),
+            owner,
             interface_limits,
             limits,
             pending_source: None,
@@ -2123,8 +2267,16 @@ impl CheckedSession {
                 accepted: None,
             }));
         }
-        let prepared = self.prepare(report.unit.as_ref(), context);
-        let (catalog, compiled, roots, next_generation) = match prepared {
+        let prepared = prepare(
+            &self.owner,
+            self.source.admission_declarations(),
+            self.source.admission_files(),
+            self.source.admission_tables().as_deref(),
+            self.source.source(),
+            report.unit.as_ref(),
+            context,
+        );
+        let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
                 // Use the actual accepted journal; its attempt serial stays monotonic.
@@ -2134,24 +2286,8 @@ impl CheckedSession {
                 return Outcome::Done(Err(error));
             }
         };
-        let revision = catalog.revision;
-        let executable = compiled.map(|mut compiled| {
-            compiled.program.tables = Rc::clone(&catalog.tables);
-            Executable(Rc::new(Code {
-                program: compiled.program,
-                shapes: compiled.shapes,
-                roots,
-                catalog: Rc::clone(&catalog),
-                owner: Rc::clone(&self.owner),
-                charges: meter.charges(),
-            }))
-        });
-        {
-            let mut published = self.owner.published.borrow_mut();
-            published.next_revision = revision + 1;
-            published.next_generation = next_generation;
-            published.latest = Some(catalog);
-        }
+        let revision = prepared.0.revision;
+        let executable = self.owner.publish(prepared, &meter);
         self.previous_last = None;
         self.last = Some(LastPublished { revision, original });
         Outcome::Done(Ok(CheckedReport {
@@ -2166,102 +2302,6 @@ impl CheckedSession {
                 original,
             }),
         }))
-    }
-    fn prepare(
-        &self,
-        unit: Option<&ir::Unit>,
-        context: &CompileContext,
-    ) -> Result<Prepared, super::PrepareError> {
-        let meter = Rc::clone(&context.meter);
-        let interface = context.original(
-            self.source.admission_declarations(),
-            self.source.admission_files(),
-        )?;
-        let roots = unit
-            .map(|unit| {
-                Copier {
-                    meter: Rc::clone(&meter),
-                }
-                .scalars(&unit.main)
-            })
-            .transpose()
-            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?
-            .unwrap_or_default();
-        let mut compiled = unit
-            .map(|unit| {
-                crate::compile::admission::compile(unit, Rc::clone(&meter))
-            })
-            .transpose()
-            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        let prepared = (|| {
-            let copied = self
-                .source
-                .admission_tables()
-                .map_or_else(
-                    || {
-                        Copier {
-                            meter: Rc::clone(&meter),
-                        }
-                        .tables(&ir::Tables::default())
-                    },
-                    |tables| {
-                        Copier {
-                            meter: Rc::clone(&meter),
-                        }
-                        .tables(&tables)
-                    },
-                )
-                .map_err(|bound| super::PrepareError::LimitExceeded {
-                    bound,
-                })?;
-            let mut copied = TableCopy(copied);
-            let state = self.owner.published.borrow();
-            let revision = state.next_revision;
-            revision
-                .checked_add(1)
-                .ok_or(super::PrepareError::RevisionExhausted)?;
-            let mut next = state.next_generation;
-            let generations = Generations::extend(
-                &copied.0,
-                state.latest.as_ref().map(|catalog| &catalog.generations),
-                &mut next,
-                &meter,
-            )
-            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-            meter
-                .work(
-                    u64::try_from(self.source.source().len())
-                        .unwrap_or(u64::MAX),
-                )
-                .map_err(|bound| super::PrepareError::LimitExceeded {
-                    bound,
-                })?;
-            let prelude_selectors = capture_prelude_selectors(
-                self.source.admission_declarations(),
-                &interface,
-                &meter,
-            )?;
-            let catalog = Rc::new(Catalog {
-                prelude_selectors,
-                tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))),
-                interface,
-                generations,
-                revision,
-                source: String::from(self.source.source()),
-            });
-            Ok((catalog, next))
-        })();
-        match prepared {
-            Ok((catalog, next)) => Ok((catalog, compiled, roots, next)),
-            Err(error) => {
-                if let Some(compiled) = &mut compiled {
-                    crate::compile::admission::drain_program(
-                        &mut compiled.program,
-                    );
-                }
-                Err(error)
-            }
-        }
     }
     /// Withdraw the last accepted line.
     ///
@@ -2347,6 +2387,90 @@ impl CheckedSession {
         }))
     }
 }
+/// Copy the checked tables into a new catalog under `owner`'s next
+/// revision and compile `unit`'s roots against them. Publishes nothing.
+fn prepare(
+    owner: &Producer,
+    declarations: &crate::decl::Declarations,
+    files: &[(String, crate::ast::Module)],
+    tables: Option<&ir::Tables>,
+    source: &str,
+    unit: Option<&ir::Unit>,
+    context: &CompileContext,
+) -> Result<Prepared, super::PrepareError> {
+    let meter = Rc::clone(&context.meter);
+    let interface = context.original(declarations, files)?;
+    let roots = unit
+        .map(|unit| {
+            Copier {
+                meter: Rc::clone(&meter),
+            }
+            .scalars(&unit.main)
+        })
+        .transpose()
+        .map_err(|bound| super::PrepareError::LimitExceeded { bound })?
+        .unwrap_or_default();
+    let mut compiled = unit
+        .map(|unit| crate::compile::admission::compile(unit, Rc::clone(&meter)))
+        .transpose()
+        .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+    let prepared = (|| {
+        let copied = tables
+            .map_or_else(
+                || {
+                    Copier {
+                        meter: Rc::clone(&meter),
+                    }
+                    .tables(&ir::Tables::default())
+                },
+                |tables| {
+                    Copier {
+                        meter: Rc::clone(&meter),
+                    }
+                    .tables(tables)
+                },
+            )
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let mut copied = TableCopy(copied);
+        let state = owner.published.borrow();
+        let revision = state.next_revision;
+        revision
+            .checked_add(1)
+            .ok_or(super::PrepareError::RevisionExhausted)?;
+        let mut next = state.next_generation;
+        let generations = Generations::extend(
+            &copied.0,
+            state.latest.as_ref().map(|catalog| &catalog.generations),
+            &mut next,
+            &meter,
+        )
+        .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        meter
+            .work(u64::try_from(source.len()).unwrap_or(u64::MAX))
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+        let prelude_selectors =
+            capture_prelude_selectors(declarations, &interface, &meter)?;
+        let catalog = Rc::new(Catalog {
+            prelude_selectors,
+            tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))),
+            interface,
+            generations,
+            revision,
+            source: String::from(source),
+        });
+        Ok((catalog, next))
+    })();
+    match prepared {
+        Ok((catalog, next)) => Ok((catalog, compiled, roots, next)),
+        Err(error) => {
+            if let Some(compiled) = &mut compiled {
+                crate::compile::admission::drain_program(&mut compiled.program);
+            }
+            Err(error)
+        }
+    }
+}
+
 const fn diagnostic_span(
     diagnostic: &session::Diagnostic,
 ) -> crate::token::Span {

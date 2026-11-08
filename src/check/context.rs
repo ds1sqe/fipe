@@ -119,6 +119,7 @@ pub fn check_context(
         &cache,
         checked,
         fragment_start,
+        None,
     )
     .map_err(ContextError::Diagnostics)
 }
