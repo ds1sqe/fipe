@@ -310,7 +310,6 @@ fn forged_adapter(
     use fipe::{
         check,
         embed::Outcome,
-        ir::Type,
         value::{Closure, Value},
     };
     use std::cell::RefCell;
