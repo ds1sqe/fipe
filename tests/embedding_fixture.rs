@@ -12,8 +12,12 @@ extern crate alloc;
 #[path = "../examples/minimal_host/host.rs"]
 mod host;
 
+use alloc::rc::Rc;
 use fipe::{
-    admission::{RunError, RunLimits},
+    admission::{
+        CheckedMachine, Entry, Interface, Invocation, Limits, Profile,
+        ProfileLimits, RunError, RunLimits, Transport,
+    },
     compile,
     embed::{Outcome, Reply, Request},
     session::Session,
@@ -266,5 +270,69 @@ fn each_operation_rechecks_the_handle_lifetime_on_both_hosts() {
     let reuse = checked(&mut app, "use store\nstore.read kept");
     let result = app.run(&reuse, None).unwrap();
     assert_eq!(host_fault(&result), "closed document");
+    assert_eq!(app.store.live(), 0);
+}
+
+/// A profile whose `read` handler answers with a reply its call cannot
+/// take, so a run fails at the `reply` step after `open` succeeded.
+fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
+    let interface =
+        Interface::check(&host::declarations(), &[], Limits::default())
+            .unwrap();
+    let selector = |name: &str| {
+        interface
+            .members()
+            .iter()
+            .position(|member| member.member.name == name)
+            .unwrap()
+    };
+    let entries = vec![
+        Entry::new(
+            selector("open"),
+            Transport::Value,
+            |store: &mut Store, mut call: Invocation<'_>| {
+                let name = match call.arguments().first() {
+                    Some(Value::Text(name)) => name.to_string(),
+                    other => panic!("a name, not {other:?}"),
+                };
+                let witness = call.pending_resource_type().unwrap();
+                Reply::Value(store.open(witness, &name))
+            },
+        ),
+        Entry::new(
+            selector("read"),
+            Transport::Value,
+            |_: &mut Store, _: Invocation<'_>| Reply::File(None),
+        ),
+        Entry::new(
+            selector("close"),
+            Transport::Value,
+            |store: &mut Store, call: Invocation<'_>| {
+                Reply::Value(store.close(&call.arguments()[0]))
+            },
+        ),
+        Entry::new(
+            selector("emit"),
+            Transport::Scalar,
+            |store: &mut Store, call: Invocation<'_>| {
+                let line = match call.arguments().first() {
+                    Some(Value::Text(line)) => line.to_string(),
+                    other => panic!("a line, not {other:?}"),
+                };
+                Reply::Value(Ok(store.emit(&line)))
+            },
+        ),
+    ];
+    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+}
+
+#[test]
+fn a_run_refused_at_a_later_step_still_closes_its_handles() {
+    let mut app = minimal();
+    app.machine = CheckedMachine::new(broken_read_profile(), Some(1_000_000));
+    let code = checked(&mut app, SHOUT);
+    let refused = app.run(&code, Some(Value::text("motd")));
+    assert_eq!(refused, Err(RunError::InvalidReply));
+    assert_eq!(app.store.events, [Event::Open(1), Event::Close(1)]);
     assert_eq!(app.store.live(), 0);
 }

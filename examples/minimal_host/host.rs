@@ -395,15 +395,18 @@ impl MinimalHost {
         }
     }
 
-    /// Run a checked line, applied to `input` when given, driven by the application:
-    /// each request is dispatched once and replied to. Open handles are
-    /// closed at the end, whether the run finished or Faulted.
+    /// Run a checked line, applied to `input` when given, driven by the
+    /// application: each request is dispatched once and replied to. Open
+    /// handles are closed at the end of every admitted run, whether it
+    /// finished, Faulted or was refused at a later step.
     ///
     /// A refused line is withdrawn when it is the session's latest, so its
     /// modules are not initialized by a later run.
     ///
     /// # Errors
-    /// The admission refusal, before any handler runs or anything is opened.
+    /// The admission refusal, before any handler runs or anything is opened;
+    /// or a later `dispatch` or `reply` refusal, after the run's open handles
+    /// are closed.
     pub fn run(
         &mut self,
         line: &Line,
@@ -416,16 +419,27 @@ impl MinimalHost {
             }
             None => self.machine.run(&line.code, limits),
         };
-        let mut outcome = match admitted {
+        let outcome = match admitted {
             Ok(outcome) => outcome,
             Err(refusal) => {
                 self.withdraw(line);
                 return Err(refusal);
             }
         };
-        let result = loop {
+        let result = self.drive(outcome, limits);
+        self.store.close_all();
+        result
+    }
+
+    /// Dispatch and reply to each request of an admitted run until it ends.
+    fn drive(
+        &mut self,
+        mut outcome: Outcome<Result<Value, Fault>>,
+        limits: RunLimits,
+    ) -> Result<Result<Value, Fault>, RunError> {
+        loop {
             match outcome {
-                Outcome::Done(result) => break result,
+                Outcome::Done(result) => return Ok(result),
                 Outcome::Request(_) => {
                     let (call, reply) = self
                         .machine
@@ -434,9 +448,7 @@ impl MinimalHost {
                     outcome = self.machine.reply(&call, reply, limits)?;
                 }
             }
-        };
-        self.store.close_all();
-        Ok(result)
+        }
     }
 
     /// Forget a refused line when it is still the session's latest; an
