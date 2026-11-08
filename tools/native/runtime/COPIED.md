@@ -31,7 +31,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/mod.rs` | `src/vm.rs` | `2d3f2090f4557156` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `abc4b78d4c186f6c` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `87002432eb99a9b3` | a row by a witness or a value's tag; a packed receiver unpacked |
-| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `86e8f88726150eb2` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
+| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `453d109933425cbc` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `032f13b2ddf401bf` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `7fc65f45c5eed2bc` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | a written row by a type or a value's tag, and its call |
