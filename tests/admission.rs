@@ -178,9 +178,12 @@ fn successful_dynamic_rows_keep_their_source_contract() {
             fipe::admission::Operation::DynamicRow { .. }
         ))));
     for adapter in &program.receiver_adapters {
-        if let Some(row) = requirements.rows().iter().find(|row| {
-            row.dispatch == adapter.member && row.row == adapter.row
-        }) {
+        let dispatch = adapter.member;
+        if let Some(row) = requirements
+            .rows()
+            .iter()
+            .find(|row| row.dispatch == dispatch && row.row == adapter.row)
+        {
             assert!(requirements
                 .body_uses(adapter.body)
                 .unwrap()
@@ -479,6 +482,7 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn withdrawal_prunes_row_contexts_before_slots_are_reused() {
     use fipe::admission::Operation;
     let declarations = host("pub echo: a -> a\npub type resource Rd<T>\npub first: Rd<()>\nimpl Rd<a>: Show { show: (self: Self) -> String }\npub type resource Other<T>\npub second: Other<()>\nimpl Other<a>: Show { show: (self: Self) -> String }");

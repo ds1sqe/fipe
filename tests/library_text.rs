@@ -91,7 +91,7 @@ fn established_boundaries_and_generic_facade() {
         r#"use std.text.split as partition
 use std.text.join as glue
 (glue --sep ":" (partition --at "," "a,b")) == "a:b""#,
-        r#"(utf8 [255]) | { Err _ => True, _ => False }"#,
+        r"(utf8 [255]) | { Err _ => True, _ => False }",
     ] {
         assert_true(entry);
     }
@@ -117,7 +117,7 @@ fn trim_unicode_policy_and_runtime_input() {
     .map(|n| char::from_u32(n).unwrap())
     .collect();
     assert_eq!(whitespace.len(), 25);
-    let expected: Vec<char> = (0..=0x10ffff)
+    let expected: Vec<char> = (0..=0x0010_ffff)
         .filter_map(char::from_u32)
         .filter(|c| c.is_whitespace())
         .collect();

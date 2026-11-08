@@ -292,18 +292,19 @@ fn use_only_line_runs_to_unit() {
 
 const FORGED: &str = "pub type M { pub n: Integer }\nimpl M { op: Integer -> (self: Self) -> Integer }\npub good: Integer -> Integer";
 
-/// An input closure at the receiver adapter of `m.op x`, with the hidden
-/// witnesses `meanings` (receiver, then callable), applied after a `good`
-/// call. The Host calls and the result, or the refusal.
-fn forged_adapter(
-    meanings: Vec<fipe::ir::Type>,
-) -> Result<
+/// The Host calls and the result of one forged run, or its refusal.
+type ForgedRun = Result<
     (
         Vec<&'static str>,
         fipe::embed::Outcome<Result<fipe::value::Value, fipe::vm::Fault>>,
     ),
     RunError,
-> {
+>;
+
+/// An input closure at the receiver adapter of `m.op x`, with the hidden
+/// witnesses `meanings` (receiver, then callable), applied after a `good`
+/// call. The Host calls and the result, or the refusal.
+fn forged_adapter(meanings: Vec<fipe::ir::Type>) -> ForgedRun {
     use fipe::admission::{
         CheckedMachine, CheckedSession, ProducerLimits, RunLimits,
     };

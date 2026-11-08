@@ -564,7 +564,7 @@ fn generic_definitions_from_earlier_lines_install_their_intrinsics() {
     }
 }
 
-/// The CheckedSession and CheckedMachine over `lines`, each line driven to
+/// The `CheckedSession` and `CheckedMachine` over `lines`, each line driven to
 /// its end; `Err` for a refusal before the run's first effect.
 fn checked_lines(
     lines: &[&str],
@@ -719,7 +719,7 @@ fn tag_prelude(eq: bool) -> Declarations {
     declarations
 }
 
-/// Each line on the CheckedMachine, with the handler calls of its run.
+/// Each line on the `CheckedMachine`, with the handler calls of its run.
 type CheckedLine = (Result<Outcome<Result<Value, Fault>>, RunError>, usize);
 
 fn tag_checked_lines(eq: bool, lines: &[&str]) -> Vec<CheckedLine> {

@@ -25,7 +25,7 @@ fn minimum_work(declarations: &Declarations) -> u64 {
         ) {
             Ok(_) => high = middle,
             Err(Error::LimitExceeded { bound: Bound::Work }) => {
-                low = middle + 1
+                low = middle + 1;
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -54,8 +54,7 @@ fn refuses(a: &str, b: &str, name: &str) {
     let b = interface(b);
     assert!(matches!(
         b.compatible(&a, &[index(&a, name)], Limits::default()),
-        Err(Error::IncompatibleInterface { .. })
-            | Err(Error::MissingMember { .. })
+        Err(Error::IncompatibleInterface { .. } | Error::MissingMember { .. })
     ));
 }
 #[test]
@@ -354,7 +353,7 @@ fn inclusive_logical_node_and_work_limits() {
             let middle = low + (high - low) / 2;
             let limits = if nodes {
                 Limits {
-                    nodes: middle as usize,
+                    nodes: usize::try_from(middle).unwrap(),
                     ..Limits::default()
                 }
             } else {
@@ -369,14 +368,14 @@ fn inclusive_logical_node_and_work_limits() {
                     if bound
                         == if nodes { Bound::Nodes } else { Bound::Work } =>
                 {
-                    low = middle + 1
+                    low = middle + 1;
                 }
                 Err(error) => panic!("unexpected bound refusal {error:?}"),
             }
         }
         let exact = if nodes {
             Limits {
-                nodes: low as usize,
+                nodes: usize::try_from(low).unwrap(),
                 ..Limits::default()
             }
         } else {
@@ -389,7 +388,7 @@ fn inclusive_logical_node_and_work_limits() {
         assert!(low > 0);
         let short = if nodes {
             Limits {
-                nodes: (low - 1) as usize,
+                nodes: usize::try_from(low - 1).unwrap(),
                 ..Limits::default()
             }
         } else {
@@ -670,6 +669,7 @@ fn parsed_generic_arguments_retain_original_binder_positions() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn public_namespace_metadata_must_match_its_source() {
     use fipe::decl::Kind;
     let original = host("pub x = 1\npub f: (n: Integer = x) -> Integer\npub g: String -> String\npub v: Integer\npub type R {pub x: Integer}");
@@ -788,7 +788,7 @@ fn public_namespace_metadata_must_match_its_source() {
     d.commands("pub f: Integer -> Integer").unwrap();
     d.commands.as_mut().unwrap().values[0].public = false;
     rejected(&d);
-    let mut d = original.clone();
+    let mut d = original;
     d.modules[0].values.reverse();
     d.modules[0].types.reverse();
     Interface::check(&d, &[], Limits::default()).unwrap();
@@ -1039,7 +1039,7 @@ fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
             let ItemKind::Type { members: Some(members), .. } = &mut item.kind else { return None };
             match &mut members[1] {
                 Member::Field(field) => Some(field),
-                _ => None,
+                Member::Constructor { .. } => None,
             }
         }).unwrap();
         let site = field.name.span;
@@ -1299,7 +1299,7 @@ fn public_names_require_components_before_shared_validation() {
                         {
                             members.iter_mut().find_map(|m| match m {
                                 ImplMember::Named { name, .. } => Some(name),
-                                _ => None,
+                                ImplMember::Constructor { .. } => None,
                             })
                         }
                         ItemKind::Type { limits, .. }
@@ -1307,7 +1307,7 @@ fn public_names_require_components_before_shared_validation() {
                         {
                             limits.iter_mut().find_map(|l| match l {
                                 Limit::Member { name, .. } => Some(name),
-                                _ => None,
+                                Limit::Test(_) => None,
                             })
                         }
                         ItemKind::Type { parameters, .. }
@@ -1396,7 +1396,7 @@ fn name_preflight_preserves_module_indices_and_work_precedence() {
                     ItemKind::Declare { name, .. } => Some(name),
                     _ => None,
                 },
-                _ => None,
+                Entry::Line(_) => None,
             })
             .unwrap();
         let site = name.span;

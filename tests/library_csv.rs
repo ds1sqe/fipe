@@ -8,6 +8,7 @@ use fipe::{
     vm::Machine,
 };
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 struct Harness {
     session: Session,
@@ -36,7 +37,9 @@ impl Harness {
                     );
                     break;
                 }
-                other => panic!("checking must not call a Host: {other:?}"),
+                other @ Outcome::Request(_) => {
+                    panic!("checking must not call a Host: {other:?}")
+                }
             }
         }
         Self {
@@ -45,18 +48,18 @@ impl Harness {
         }
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
-        self.run_input(Value::text(input), "String", body)
+        self.run_input(&Value::text(input), "String", body)
     }
     fn checks(&mut self, cases: &[(&str, &str)]) {
         let mut body = String::from("inputs = input\nchecks: Vec<Bool> = [\n");
         for (index, (_, check)) in cases.iter().enumerate() {
-            body.push_str(&format!("{{ input = nth {index} inputs | {{ Just text => text, _ => fault \"missing fixture input\" }}\n{check}\n}},\n"));
+            writeln!(body, "{{ input = nth {index} inputs | {{ Just text => text, _ => fault \"missing fixture input\" }}\n{check}\n}},").unwrap();
         }
         body.push_str("]\nchecks | fold True (passed check => if check { passed } else { False })");
         let inputs = Value::seq(
             cases.iter().map(|(input, _)| Value::text(input)).collect(),
         );
-        let (value, _) = self.run_input(inputs, "Vec<String>", &body);
+        let (value, _) = self.run_input(&inputs, "Vec<String>", &body);
         assert!(
             matches!(value, Value::Record(record) if record.constructor == 0),
             "batched codec oracle mismatch: {cases:?}"
@@ -64,7 +67,7 @@ impl Harness {
     }
     fn run_input(
         &mut self,
-        input: Value,
+        input: &Value,
         input_type: &str,
         body: &str,
     ) -> (Value, u64) {
@@ -139,7 +142,7 @@ impl Harness {
             let mut machine = Machine::new(Some(100_000_000));
             match machine.run_with_input(program, Value::text(input)).unwrap() {
                 Outcome::Done(Ok(Value::Text(text))) => {
-                    assert_eq!(text.as_str(), *expected, "input {input:?}")
+                    assert_eq!(text.as_str(), *expected, "input {input:?}");
                 }
                 other => panic!(
                     "input {input:?}: expected pure text result, got {other:?}"
@@ -171,7 +174,7 @@ fn csv_complete_records_and_numeric_cells() {
     ]);
 }
 
-const COUNTER: &str = r##"
+const COUNTER: &str = r#"
 type Counter: Eq { label: String, count: Integer }
 options = csv.Options 44 csv.FirstRow csv.LF
 p = csv.ParseLimits 4096 128 512 4096 1000000
@@ -207,7 +210,7 @@ convert: csv.Table -> Result<Vec<Counter>, csv.ConversionError> = table => {
 }
 emit: Vec<Counter> -> Result<csv.Table, csv.ConversionError> = counters =>
     Ok (csv.Table (Just (csv.Row ["label", "count"])) (counters | map (c => csv.Row [c.label, show c.count])))
-"##;
+"#;
 
 #[test]
 fn typed_counter_reordered_header_and_checked_cells() {

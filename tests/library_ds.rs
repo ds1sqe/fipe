@@ -111,26 +111,26 @@ fn equality_refusals_preserve_aliases() {
         "self.n == other.n || self.n == 2 || other.n == 2",
     ] {
         let body = if eq == "False" {
-            r#"(dict.insert e (Key 1) 1) | { Err limits.InvalidKey => (dict.entries e) == (Ok (vector [])), _ => False }"#
+            r"(dict.insert e (Key 1) 1) | { Err limits.InvalidKey => (dict.entries e) == (Ok (vector [])), _ => False }"
         } else if eq.contains("<=") {
-            r#"a = unwrap (dict.insert e (Key 1) 1)
-(dict.insert a (Key 3) 3) | { Err limits.InvalidKey => (dict.values a) == (Ok (vector [1])), _ => False }"#
+            r"a = unwrap (dict.insert e (Key 1) 1)
+(dict.insert a (Key 3) 3) | { Err limits.InvalidKey => (dict.values a) == (Ok (vector [1])), _ => False }"
         } else {
-            r#"a = unwrap (dict.insert e (Key 1) 1)
+            r"a = unwrap (dict.insert e (Key 1) 1)
 b = unwrap (dict.insert a (Key 3) 3)
-(dict.get b (Key 2), dict.contains b (Key 2)) == (Err limits.InvalidKey, Err limits.InvalidKey)"#
+(dict.get b (Key 2), dict.contains b (Key 2)) == (Err limits.InvalidKey, Err limits.InvalidKey)"
         };
         check(&format!("type Key: Eq {{ n: Integer }}\nimpl Key: Eq {{ eq = other self => {eq} }}\ne: dict.Dict<Key, Integer> = dict.empty (limits.Limits 5 1000)\n{body}"));
     }
     check(
-        r#"
+        r"
 type Key: Eq { n: Integer }
 impl Key: Eq { eq = other self => self.n == other.n || self.n == 2 || other.n == 2 }
 e: set.Set<Key> = set.empty (limits.Limits 5 1000)
 a = unwrap (set.insert e (Key 1))
 b = unwrap (set.insert a (Key 3))
 (set.contains b (Key 2), set.contains b (Key 1), set.contains a (Key 3)) == (Err limits.InvalidKey, Ok True, Ok False)
-"#,
+",
     );
 }
 
@@ -179,16 +179,16 @@ unwrap (heap.pop c) | { Just (x, tail) => unwrap (heap.pop tail) | { Just (y, ta
 #[test]
 fn inclusive_budget_and_capacity_boundaries() {
     check(
-        r#"
+        r"
 e: dict.Dict<Integer, Integer> = dict.empty (limits.Limits 0 0)
 (dict.entries e, dict.keys e, dict.values e, dict.get e 1) == (Ok (vector []), Ok (vector []), Ok (vector []), Err limits.WorkLimit)
-"#,
+",
     );
     check(
-        r#"
+        r"
 e: dict.Dict<Integer, Integer> = dict.empty (limits.Limits 0 1)
 (dict.insert e 1 1) | { Err limits.EntryLimit => (dict.get e 1) == (Ok Nothing), _ => False }
-"#,
+",
     );
     for work in [2, 3] {
         let expected = if work == 3 {
@@ -223,11 +223,11 @@ e: dict.Dict<Integer, Integer> = dict.empty (limits.Limits 0 1)
         check(&format!("e: heap.Heap<Integer> = heap.empty (limits.Limits 1 {work})\n(heap.push e 1) | {{ {expected} => (heap.peek e) == (Ok Nothing), _ => False }}"));
     }
     check(
-        r#"
+        r"
 e: queue.Queue<Integer> = queue.empty (limits.Limits 0 0)
 h: heap.Heap<Integer> = heap.empty (limits.Limits 0 0)
 (queue.pop e, heap.pop h) | { (Ok Nothing, Ok Nothing) => (queue.peek e, heap.peek h) == (Ok Nothing, Ok Nothing), _ => False }
-"#,
+",
     );
 }
 
@@ -261,13 +261,13 @@ fn private_constructor_storage_and_profile_identity() {
         assert_eq!(combined.dependencies, child.dependencies);
     }
     check(
-        r#"
+        r"
 use std.ds.dict.Dict as Direct
 use std.ds as facade
 use std.ds.dict.empty as create
 pass: Direct<Integer, String> -> facade.dict.Dict<Integer, String> = x => x
 (dict.entries (pass (create (limits.Limits 0 0)))) == (Ok (vector []))
-"#,
+",
     );
 }
 
@@ -350,7 +350,7 @@ fn injected_nonreflexive_float_and_comparator_fault() {
 #[test]
 fn set_operations_order_representatives_and_left_bounds() {
     let source = format!(
-        r#"
+        r"
 use std.ds.[set, limits]
 {HELPERS}
 e: set.Set<Integer> = set.empty (limits.Limits 6 10000)
@@ -360,7 +360,7 @@ duplicate = unwrap (set.insert a 2)
 removed = unwrap (set.remove a 2)
 reinserted = unwrap (set.insert removed 2)
 (unwrap (set.union a b), unwrap (set.intersection a b), unwrap (set.difference a b), duplicate, unwrap (set.remove a 99), reinserted)
-"#
+"
     );
     let module = fixture(&source).unwrap();
     let unit = check::check(
@@ -392,30 +392,30 @@ reinserted = unwrap (set.insert removed 2)
         );
     }
     check(
-        r#"
+        r"
 small: set.Set<Integer> = set.empty (limits.Limits 1 100)
 big: set.Set<Integer> = set.empty (limits.Limits 5 10000)
 a = unwrap (set.insert small 1)
 b = unwrap (set.insert big 2)
 (set.union a b) | { Err limits.EntryLimit => (set.contains a 2, set.contains b 2) == (Ok False, Ok True), _ => False }
-"#,
+",
     );
     check(
-        r#"
+        r"
 e: set.Set<Integer> = set.empty (limits.Limits 1 3)
 a = unwrap (set.insert e 1)
 right: set.Set<Integer> = set.empty (limits.Limits 0 0)
 (set.union a right) | { Ok result => (set.insert result 2) | { Err limits.WorkLimit => True, _ => False }, _ => False }
-"#,
+",
     );
     // Union must use a single fresh left budget across all right elements.
     check(
-        r#"
+        r"
 e: set.Set<Integer> = set.empty (limits.Limits 3 9)
 r: set.Set<Integer> = set.empty (limits.Limits 3 1000)
 b = unwrap (set.insert (unwrap (set.insert r 1)) 2)
 (set.union e b) | { Err limits.WorkLimit => (set.contains e 1, set.contains b 2) == (Ok False, Ok True), _ => False }
-"#,
+",
     );
 }
 
@@ -431,7 +431,7 @@ fn deliberately_effectful_comparison_keeps_producer_request() {
         &declarations,
         Limits {
             modules: 7,
-            source_bytes: 131072,
+            source_bytes: 131_072,
         },
     )
     .unwrap();
@@ -505,32 +505,32 @@ fn exact_operation_work_and_retained_capacity() {
         check(&format!("e: {module}.{ty}<Integer> = {module}.empty (limits.Limits 1 1000)\na = unwrap ({module}.push e 1)\n({module}.push a 2) | {{ Err limits.EntryLimit => ({module}.peek a) == (Ok (Just 1)), _ => False }}"));
     }
     check(
-        r#"
+        r"
 e: dict.Dict<Integer,Integer> = dict.empty (limits.Limits 1 100)
 a = unwrap (dict.insert e 1 1)
 (dict.insert a 2 2) | { Err limits.EntryLimit => (dict.entries a) == (Ok (vector [(1,1)])), _ => False }
-"#,
+",
     );
     check(
-        r#"
+        r"
 e: set.Set<Integer> = set.empty (limits.Limits 1 100)
 a = unwrap (set.insert e 1)
 b = unwrap (set.insert a 1)
 (set.insert b 2) | { Err limits.EntryLimit => (set.contains a 1) == (Ok True), _ => False }
-"#,
+",
     );
 }
 
 #[test]
 fn common_limit_and_error_reexports_keep_nominal_identity() {
     check(
-        r#"
+        r"
 use ds_limits as canonical
 same: canonical.Limits -> limits.Limits = x => x
 same_error: canonical.Error -> limits.Error = x => x
 e: dict.Dict<Integer,Integer> = dict.empty (same (canonical.Limits 0 1))
 (dict.insert e 1 1) | { Err error => (same_error error) == limits.EntryLimit, _ => False }
-"#,
+",
     );
 }
 
@@ -640,22 +640,22 @@ unwrap (set.union b r)
 #[test]
 fn invalid_set_merge_and_heap_self_order_preserve_originals() {
     check(
-        r#"
+        r"
 type Key: Eq { n: Integer }
 impl Key: Eq { eq = other self => self.n == other.n || self.n == 2 || other.n == 2 }
 e: set.Set<Key> = set.empty (limits.Limits 3 1000)
 a = unwrap (set.insert (unwrap (set.insert e (Key 1))) (Key 3))
 b = unwrap (set.insert e (Key 2))
 (set.union a b) | { Err limits.InvalidKey => (set.contains a (Key 1), set.contains b (Key 2)) == (Ok True, Ok True), _ => False }
-"#,
+",
     );
     check(
-        r#"
+        r"
 type Key: Eq & Ord { n: Integer }
 impl Key: Eq { eq = other self => False }
 impl Key: Ord { cmp = other self => Equal }
 e: heap.Heap<Key> = heap.empty (limits.Limits 1 100)
 (heap.push e (Key 1)) | { Err limits.InvalidKey => heap.peek e | { Ok Nothing => True, _ => False }, _ => False }
-"#,
+",
     );
 }

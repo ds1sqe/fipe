@@ -14,7 +14,7 @@ const LIMITS: Limits = Limits {
     source_bytes: 65_536,
 };
 
-fn source<'a>(
+const fn source<'a>(
     name: &'a str,
     text: &'a str,
     dependencies: &'a [&'a str],

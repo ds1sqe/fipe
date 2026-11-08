@@ -34,7 +34,9 @@ impl Harness {
                     );
                     break;
                 }
-                other => panic!("checking must not call a Host: {other:?}"),
+                other @ Outcome::Request(_) => {
+                    panic!("checking must not call a Host: {other:?}")
+                }
             }
         }
         Self { session }

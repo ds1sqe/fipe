@@ -131,7 +131,7 @@ fn assert_input_true(body: &str, input: &str) {
 fn parsing_uses_scalar_limits_and_typed_refusals() {
     for text in ["a".repeat(4096), "é".repeat(4096), "😀".repeat(4096)] {
         assert_input_true(
-            r#"s => path.parse s | { Ok p => (len (path.text p)) == 4096, Err _ => False }"#,
+            r"s => path.parse s | { Ok p => (len (path.text p)) == 4096, Err _ => False }",
             &text,
         );
     }
@@ -182,7 +182,7 @@ fn raw_literal_and_runtime_constructors_enforce_both_predicates() {
         }
     }
     assert_input_true(
-        r#"s => (path.text (path.Path s)) == s"#,
+        r"s => (path.text (path.Path s)) == s",
         &"😀".repeat(4096),
     );
 }

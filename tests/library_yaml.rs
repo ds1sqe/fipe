@@ -8,6 +8,7 @@ use fipe::{
     vm::Machine,
 };
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 struct Harness {
     session: Session,
@@ -36,7 +37,9 @@ impl Harness {
                     );
                     break;
                 }
-                other => panic!("checking must not call a Host: {other:?}"),
+                other @ Outcome::Request(_) => {
+                    panic!("checking must not call a Host: {other:?}")
+                }
             }
         }
         Self {
@@ -45,18 +48,18 @@ impl Harness {
         }
     }
     fn run(&mut self, input: &str, body: &str) -> (Value, u64) {
-        self.run_input(Value::text(input), "String", body)
+        self.run_input(&Value::text(input), "String", body)
     }
     fn checks(&mut self, cases: &[(&str, &str)]) {
         let mut body = String::from("inputs = input\nchecks: Vec<Bool> = [\n");
         for (index, (_, check)) in cases.iter().enumerate() {
-            body.push_str(&format!("{{ input = nth {index} inputs | {{ Just text => text, _ => fault \"missing fixture input\" }}\n{check}\n}},\n"));
+            writeln!(body, "{{ input = nth {index} inputs | {{ Just text => text, _ => fault \"missing fixture input\" }}\n{check}\n}},").unwrap();
         }
         body.push_str("]\nchecks | fold True (passed check => if check { passed } else { False })");
         let inputs = Value::seq(
             cases.iter().map(|(input, _)| Value::text(input)).collect(),
         );
-        let (value, _) = self.run_input(inputs, "Vec<String>", &body);
+        let (value, _) = self.run_input(&inputs, "Vec<String>", &body);
         assert!(
             matches!(value, Value::Record(record) if record.constructor == 0),
             "batched codec oracle mismatch: {cases:?}"
@@ -64,7 +67,7 @@ impl Harness {
     }
     fn run_input(
         &mut self,
-        input: Value,
+        input: &Value,
         input_type: &str,
         body: &str,
     ) -> (Value, u64) {
@@ -139,7 +142,7 @@ impl Harness {
             let mut machine = Machine::new(Some(100_000_000));
             match machine.run_with_input(program, Value::text(input)).unwrap() {
                 Outcome::Done(Ok(Value::Text(text))) => {
-                    assert_eq!(text.as_str(), *expected, "input {input:?}")
+                    assert_eq!(text.as_str(), *expected, "input {input:?}");
                 }
                 other => panic!(
                     "input {input:?}: expected pure text result, got {other:?}"
@@ -156,6 +159,10 @@ impl Harness {
 }
 
 #[test]
+#[allow(
+    clippy::literal_string_with_formatting_args,
+    reason = "YAML flow inputs such as `{a}` are data, not format strings"
+)]
 fn yaml_block_flow_and_core_numbers() {
     let mut h = Harness::new();
     h.encoded("label: a,b\ncount: 2\n", "\"label\": \"a,b\"\n\"count\": 2");
@@ -185,7 +192,7 @@ fn yaml_block_flow_and_core_numbers() {
     ]);
 }
 
-const COUNTER: &str = r##"
+const COUNTER: &str = r#"
 type Counter: Eq { label: String, count: Integer }
 p = yaml.ParseLimits 4096 32 1024 4096 1000000
 ie = yaml.IntegerLimits 128 1000000
@@ -208,7 +215,7 @@ convert: yaml.Document -> Result<Counter, yaml.ConversionError> = doc => {
     }
 }
 emit: Counter -> Result<yaml.Document, yaml.ConversionError> = c => Ok (yaml.Mapping [("label", yaml.Text c.label), ("count", yaml.Number (show c.count))])
-"##;
+"#;
 
 #[test]
 fn typed_counter_uses_real_callbacks_and_error_paths() {
@@ -414,6 +421,10 @@ fn nonfinite_resolution_matches_only_selected_core_spellings() {
 }
 
 #[test]
+#[allow(
+    clippy::literal_string_with_formatting_args,
+    reason = "YAML flow inputs such as `{a}` are data, not format strings"
+)]
 fn yaml_flow_keys_scalars_and_located_unsupported_features() {
     let mut h = Harness::new();
     h.encoded("\"<<\": 2", "\"<<\": 2");

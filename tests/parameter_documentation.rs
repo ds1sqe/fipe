@@ -61,6 +61,7 @@ fn fixture(style: usize) -> String {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn all_four_rich_presentations_have_one_owner_and_truthful_maps() {
     for style in 0..4 {
         let source = fixture(style).replace('\n', "\r\n");
