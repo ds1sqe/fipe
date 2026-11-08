@@ -346,6 +346,13 @@ live prefix stays usable and later lines may reuse the freed indexes.
 - `RunPaused`: a run is paused. The paused code may still reach the line. The
   same ticket becomes valid once the run ends.
 
+An admission refusal of `begin` or `run` does not withdraw the refused line
+from its `CheckedSession`. The line stays published, so the next admitted run
+selects a catalog that includes it and runs its module initialization. A
+caller that wants to drop the line withdraws it with `CheckedSession::withdraw`
+only, while it is still the session's last accepted line. The machine never
+joined the line, so there is nothing to apply to the machine.
+
 A source revision published while a run is paused does not change that run:
 replies and profile replacement keep using the catalog the run was admitted
 with.
