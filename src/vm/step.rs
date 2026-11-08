@@ -346,10 +346,9 @@ impl Machine {
                     frame.locals.first_mut().expect("_0"),
                     Value::Unit,
                 );
-                drop(crate::value::resource::Values(core::mem::take(
-                    &mut frame.locals,
-                )));
-                self.deliver(program, value, frame.back)
+                let back = frame.back;
+                frame.release();
+                self.deliver(program, value, back)
             }
             Terminator::Unreachable => {
                 Err(Self::fault(program, node, Reason::Unreachable))
@@ -501,6 +500,7 @@ impl Machine {
             unreachable!("a call's caller is a body")
         };
         entered.back = replaced.back;
+        replaced.release();
         self.frames.push(Frame::Body(entered));
     }
 }

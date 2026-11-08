@@ -249,10 +249,12 @@ ordering or construction for resources; supplied Host members remain the route
 for meaningful operations.
 
 This prerelease adds a `Value` variant, so exhaustive Rust matches need updating.
-`BodyFrame` and `value::Closure` now drop materialized type witnesses iteratively.
-Because they implement `Drop`, moving fields directly out of an owned frame or
-closure no longer compiles; use `core::mem::take(&mut owner.field)` when transferring
-an owned field. Native frames also drop their private result witness iteratively.
+`value::Closure` now drops materialized type witnesses iteratively. Because it
+implements `Drop`, moving fields directly out of an owned closure no longer
+compiles; use `core::mem::take(&mut owner.field)` when transferring an owned
+field. `BodyFrame` keeps no `Drop`, so its public fields move out as before; the
+machine releases its frames' values and witnesses iteratively. Native frames
+also drop their private result witness iteratively.
 
 `value::Guard` also implements `Drop` to dispose of its predicate tree iteratively.
 Its public fields and value/wire representation are unchanged, but moving its

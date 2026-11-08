@@ -184,7 +184,7 @@ pub struct Machine {
     charged: u64,
     admission_meter: Option<Rc<crate::admission::RunMeter>>,
     admission_shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
-    frames: Vec<Frame>,
+    frames: frames::Frames,
     /// The natives, chosen once per tables; rebuilt when the tables grew.
     natives: Option<(usize, Rc<Natives>)>,
     /// The prelude's meanings, found once per tables.
@@ -349,7 +349,7 @@ impl Machine {
             charged: 0,
             admission_meter: None,
             admission_shapes: Vec::new(),
-            frames: Vec::new(),
+            frames: frames::Frames::new(),
             natives: None,
             prelude: None,
             stage: None,

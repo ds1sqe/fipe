@@ -65,3 +65,18 @@ mod withdraw;
 
 #[path = "vm/resources.rs"]
 mod resources;
+
+/// `BodyFrame` keeps no `Drop`, so a caller may move its public fields out.
+#[test]
+fn public_fields_move_out_of_body_frame() {
+    fn parts(
+        frame: fipe::vm::BodyFrame,
+    ) -> (Vec<Value>, Vec<Value>, Vec<ir::Type>) {
+        (frame.locals, frame.captures, frame.meanings)
+    }
+    let parts: fn(fipe::vm::BodyFrame) -> _ = parts;
+    assert_eq!(
+        core::mem::size_of_val(&parts),
+        core::mem::size_of::<usize>()
+    );
+}

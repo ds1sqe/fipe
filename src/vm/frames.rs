@@ -13,8 +13,9 @@ pub enum Frame {
 
 /// A body in progress.
 ///
-/// Witnesses are dropped iteratively. To transfer an owned field out of this
-/// `Drop` type, use `core::mem::take(&mut frame.field)`.
+/// It has no `Drop`, so its public fields can be moved out; the machine's
+/// frames own every frame and release its values and witnesses
+/// iteratively.
 #[derive(Debug)]
 pub struct BodyFrame {
     pub body: usize,
@@ -33,17 +34,51 @@ pub struct BodyFrame {
     pub(super) announced: Option<(usize, usize)>,
 }
 
-impl Drop for BodyFrame {
+/// The machine's frames, the innermost last. The final owner of every
+/// frame: a body frame it clears or drops releases its locals, captures
+/// and witnesses without recursive drops.
+#[derive(Debug)]
+pub(super) struct Frames(Vec<Frame>);
+
+impl core::ops::Deref for Frames {
+    type Target = Vec<Frame>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for Frames {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a Frames {
+    type Item = &'a Frame;
+    type IntoIter = core::slice::Iter<'a, Frame>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl Frames {
+    pub(super) const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Shadows `Vec::clear`, so each body frame is released.
+    pub(super) fn clear(&mut self) {
+        for frame in self.0.drain(..) {
+            if let Frame::Body(frame) = frame {
+                frame.release();
+            }
+        }
+    }
+}
+
+impl Drop for Frames {
     fn drop(&mut self) {
-        drop(crate::value::resource::Forest(core::mem::take(
-            &mut self.meanings,
-        )));
-        drop(crate::value::resource::Values(core::mem::take(
-            &mut self.locals,
-        )));
-        drop(crate::value::resource::Values(core::mem::take(
-            &mut self.captures,
-        )));
+        self.clear();
     }
 }
 
@@ -69,6 +104,13 @@ impl NativeFrame {
 }
 
 impl BodyFrame {
+    /// Drop the frame, its values and witnesses without recursive drops.
+    pub(super) fn release(self) {
+        drop(crate::value::resource::Forest(self.meanings));
+        drop(crate::value::resource::Values(self.locals));
+        drop(crate::value::resource::Values(self.captures));
+    }
+
     pub(super) fn set_local(&mut self, index: usize, value: Value) {
         crate::value::resource::Values::drain(core::mem::replace(
             &mut self.locals[index],
@@ -127,5 +169,50 @@ impl BodyFrame {
             back,
             announced: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod teardown_tests {
+    extern crate std;
+    use super::*;
+    use alloc::{boxed::Box, rc::Rc};
+
+    fn deep_frame() -> BodyFrame {
+        let mut value = Value::Unit;
+        let mut ty = ir::Type::Unit;
+        for _ in 0..20_000 {
+            value = Value::Tuple(Rc::new(alloc::vec![value]));
+            ty = ir::Type::Not(Box::new(ty));
+        }
+        BodyFrame {
+            body: 0,
+            block: 0,
+            statement: 0,
+            locals: alloc::vec![value.clone()],
+            captures: alloc::vec![value],
+            meanings: alloc::vec![ty],
+            back: Return::Continue,
+            announced: None,
+        }
+    }
+
+    #[test]
+    fn frames_release_deep_body_frames_with_constant_stack() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(|| {
+                deep_frame().release();
+                let mut frames = Frames::new();
+                frames.push(Frame::Body(deep_frame()));
+                frames.clear();
+                assert!(frames.is_empty());
+                frames.push(Frame::Body(deep_frame()));
+                frames.push(Frame::Body(deep_frame()));
+                drop(frames);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
