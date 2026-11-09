@@ -133,6 +133,31 @@ calling it, flush request output afterward, and stop on a flush error. The raw
 answer method does not manage that driver checkpoint. CLI REPL rendering and its
 fatal adapter path are separately tracked; this is not a whole-REPL output claim.
 
+## Guarded runtime
+
+Beside the legacy path, the host serves the guarded runtime
+([runtime admission](../../Documentation/runtime-admission.md)). No runner
+uses it yet; `Host::run`, `Host::answer` and the CLI keep the legacy path.
+
+- `Host::profile(interface())` is the handler table: one entry for each
+  std member, dispatching to the same body `Host::answer` runs. `grep`,
+  `text.trim` and `text.wrap` carry only scalars and use the `Scalar`
+  transport; every other member carries entries, resources, sinks,
+  sequences, `Maybe` or `Result` and uses `Value`.
+- `load_checked` reads the same graph as `load` and checks it with
+  `Executable::check_script` (`check_at` semantics), returning every
+  diagnostic located as `load` locates it.
+- `Host::run_checked` refuses a known failed stream first, then proves the
+  whole run before reading the input once (only for a `String` or
+  `Vec<U8>` spot), and only then resets the sink. A refusal writes
+  `fault in main at <last line>: host: <reason>` and exits 2 with no
+  effect; an admitted run keeps the sink policy, exit codes and
+  output-failure precedence of `Host::run`.
+
+Today admission refuses most ordinary scripts `Incomplete`: Host reply data
+read by code (`first cli.args`, `e.size`) and native results derived from
+the input (`len (lines text)`); see the `core04-walk-precision` gate.
+
 ## Development
 
 ```sh

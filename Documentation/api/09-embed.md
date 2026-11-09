@@ -22,7 +22,10 @@ with `cargo run --example embed` and `cargo run --example custom_host`.
 
 For the standard filesystem/environment host, depend on
 `fipe-host = "=0.2.0-dev.2"`; its [contract](../../tools/host/README.md) and
-`load`, `Policy`, `Host::run` API cover real scripts. Applications defining their
+`load`, `Policy`, `Host::run` API cover real scripts. For the guarded runtime it
+adds `Host::profile`, the std handler table, with `load_checked` and
+`Host::run_checked`, which prove a run before its first effect or input read
+(see its README §Guarded runtime). Applications defining their
 own capabilities can depend on `fipe` alone. Pin matching prerelease versions
 across the packages you use.
 
