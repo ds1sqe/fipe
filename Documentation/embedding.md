@@ -41,12 +41,12 @@ import that name.
 | Source asset | Destination in your project |
 | --- | --- |
 | [Custom Host manifest](../tests/fixtures/custom-host/Cargo.toml.in) | `Cargo.toml` |
-| [Actual no_std Host](https://github.com/ds1sqe/fipe/blob/fe7f3d6a27b4bb18482becc645ab41e99729ec86/tests/fixtures/custom-host/src/lib.rs) | `src/lib.rs` |
-| [Four contract tests](https://github.com/ds1sqe/fipe/blob/fe7f3d6a27b4bb18482becc645ab41e99729ec86/tests/fixtures/custom-host/tests/contract.rs) | `tests/contract.rs` |
+| [Actual no_std Host](../tests/fixtures/custom-host/src/lib.rs) | `src/lib.rs` |
+| [Five contract tests](../tests/fixtures/custom-host/tests/contract.rs) | `tests/contract.rs` |
 | [Pure program](https://github.com/ds1sqe/fipe/blob/fe7f3d6a27b4bb18482becc645ab41e99729ec86/examples/embed.rs) | `src/main.rs` |
 
-The manifest follows the current checkout version; the other links pin the example
-source. These links do not imply that the fixture is included in a published crate.
+The manifest, Host and tests follow the current checkout; the other links pin the
+example source. These links do not imply that the fixture is included in a published crate.
 
 The manifest is a template only to keep the checked-in fixture from becoming a
 nested Cargo package. Once copied as `Cargo.toml`, it defines a normal independent
@@ -108,24 +108,24 @@ Host permission and liveness checks remain necessary even when language type fit
 succeeds. [The embedding API](api/09-embed.md#requests-and-replies) owns the precise
 request, reply and input contracts.
 
-This walkthrough drives the `Machine` directly, so a missing handler surfaces
-only when its request arrives. The guarded path in `fipe::admission` proves every
-reachable call against your handler table before the first effect; see
-[runtime admission](runtime-admission.md).
+This example drives the `Machine` directly, so a missing handler surfaces only
+when its request arrives. The guarded path in `fipe::admission`, which the Kernel
+below uses, proves every reachable call against your handler table before the
+first effect; see [runtime admission](runtime-admission.md).
 
 ## Exercise an application-owned Kernel
 
 The `src/lib.rs` copied earlier is the complete small Host implementation. It is
 `#![no_std]` with `alloc`, not a no_std wrapper around a std callback. The separate
 integration tests supply their test executor and allocator; the Host itself owns
-its Session/Machine loop, in-memory sources, typed output, permissions and private
+its checked session and machine loop, in-memory sources, typed output, permissions and private
 payload slots. Run them from your external project:
 
 ```sh
 cargo +1.98.1 test --test contract --locked
 ```
 
-All four tests assert runtime outcomes, rather than just compiling API signatures:
+All five tests assert runtime outcomes, rather than just compiling API signatures:
 
 1. **Namespace, source and output.** `text.open` and `client.open` each declare
    `read`. Requests reach the correct full namespace. A genuine acquired Buffer
@@ -147,6 +147,10 @@ All four tests assert runtime outcomes, rather than just compiling API signature
    Kernel after language disposal; this is not a fresh-Tables VM invocation.
    Explicit owner disposal releases the payload once, and a later policy check
    rejects the closed entry before payload access.
+5. **Refusal before effect.** A Host whose handler table lacks `client.open.fail`
+   runs a cell that acquires a Buffer and then calls `fail`. Admission refuses the
+   whole cell before the acquisition: no Kernel call, entry or event besides the
+   line's withdrawal.
 
 The Kernel issues a `Value::Resource` only after a real acquisition Call provides
 its pending checked type witness. Its entry key and payload stay Host-owned; a
@@ -159,18 +163,21 @@ and [resource projection](api/09-embed.md#new-resources-inside-composite-replies
 full generic and composite-result contracts.
 
 A source request is not necessarily a filesystem operation. Answer
-`Session::line`'s `Request::File` with the text for that stem, then continue the
-Session until it yields a checked report. Compile only a successful report. Passing
-the same file text directly as a session line does not give it a file module's
-identity. Dispatch each Machine Call through the current joined tables and your
-own policy, then continue until Done. The example's checked-source `expect` calls
+`CheckedSession::line`'s `Request::File` with the text for that stem, then continue
+the session until it yields a checked report. Run only a report with an
+`Executable`. Passing the same file text directly as a session line does not give
+it a file module's identity. The Host's `Profile` has one entry per member it
+implements, built with its `Interface` from the same declarations; `begin` admits
+the cell against it before any effect. Each owed call is then dispatched to its
+own entry, which applies your policy, and answered through its `CallId` until
+Done. The example's checked-source `expect` calls
 are fixture assertions, not a production policy for arbitrary invalid user input.
 
-The driver chooses when to collect `Machine::lines`, how to present values and
+The driver chooses when to collect `CheckedMachine::lines`, how to present values and
 Faults, and whether to perform a requested effect. Core is not an implicit printer.
 On success the Host retains entries; on Fault or abandonment it revokes only the
-run's new entries, preserving earlier successful ones. The four-case fixture tests
-Fault cleanup; the broader [embedding lifecycle contract](api/09-embed.md#abandon-unfinished-execution)
+run's new entries, preserving earlier successful ones. The fixture tests Fault
+cleanup; the broader [embedding lifecycle contract](api/09-embed.md#abandon-unfinished-execution)
 also defines abandonment. Explicit close/disposal logically revokes aliases even
 if physical release fails. This small fixture does not implement a general lease,
 cleanup-retry, async or cooperative-cell manager.
@@ -207,7 +214,7 @@ whether to submit for diagnostics, not that the text is valid.
 
 ## Qualification and limits
 
-The pinned custom Host source has passed its four runtime tests, the same-library
+The custom Host source has passed its five runtime tests, the same-library
 bare-target check and a two-package graph check without Standard. Those checks
 used a source override. The registry-only walkthrough has not yet been verified,
 and the fixture source is newer than the prepared candidate archives.

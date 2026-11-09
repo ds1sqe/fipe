@@ -1,22 +1,23 @@
 use fipe::{
+    admission::RunError,
     token::Span,
     value::{Reason, Value},
     vm::Fault,
 };
-use fipe_custom_host_proof::{Counts, Event, Host};
+use fipe_custom_host_proof::{Counts, Event, Failure, Host, MEMBERS};
 use std::rc::Rc;
 
 fn host_fault(
-    result: Result<Value, Fault>,
+    result: Result<Value, Failure>,
     expected: &str,
     source: &str,
     call: &str,
 ) {
-    let Err(Fault {
+    let Err(Failure::Fault(Fault {
         reason: Reason::Host(message),
         span,
         ..
-    }) = result
+    })) = result
     else {
         panic!("expected Host failure: {result:?}");
     };
@@ -153,7 +154,8 @@ fn fault_cleans_only_new_entries() {
             Event::Withdraw,
         ]
     );
-    assert!(host.withdrawn("fresh"));
+    // The failed line is withdrawn: a later line cannot name its binding.
+    assert!(matches!(host.run("fresh"), Err(Failure::Source(_))));
     assert_eq!(host.run("text.open.read t").unwrap(), Value::text("row"));
     assert_eq!(host.counts().released, 1);
 }
@@ -210,4 +212,36 @@ fn aliases_and_explicit_disposal() {
     drop(alias);
     host.dispose();
     assert_eq!(host.counts().released, 1);
+}
+
+#[test]
+fn unimplemented_member_is_refused_before_any_effect() {
+    // The Kernel's table lacks `client.open.fail`; the run reaches it after
+    // an acquisition, so admission must refuse before that earlier effect.
+    let implemented: Vec<_> = MEMBERS
+        .into_iter()
+        .filter(|member| *member != ("client.open", "fail"))
+        .collect();
+    let mut host = Host::implementing(&implemented);
+    let cell = "fresh = text.open.acquire ()\nclient.open.fail ()";
+    let Err(Failure::Refused(RunError::MissingMember { .. })) = host.run(cell)
+    else {
+        panic!("refused before effect");
+    };
+    assert_eq!(
+        host.counts(),
+        Counts {
+            created: 0,
+            live: 0,
+            reads: 0,
+            released: 0
+        }
+    );
+    assert_eq!(host.events(), [Event::Withdraw]);
+    assert!(host.output().is_empty());
+    // The refused line is withdrawn and the implemented members still run.
+    assert!(matches!(host.run("fresh"), Err(Failure::Source(_))));
+    host.run("t = text.open.acquire ()").unwrap();
+    assert_eq!(host.run("text.open.read t").unwrap(), Value::text("row"));
+    assert_eq!(host.counts().created, 1);
 }

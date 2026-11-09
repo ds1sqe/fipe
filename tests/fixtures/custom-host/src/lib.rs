@@ -10,21 +10,32 @@ use alloc::{
 };
 use core::cell::Cell;
 use fipe::{
-    compile,
+    admission::{
+        CheckedMachine, CheckedReport, CheckedSession, Entry as Handler,
+        Interface, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+        RunLimits, Transport,
+    },
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
-    mir::Program,
-    session::{Report, Session},
+    session::Diagnostic,
     value::{
         resource::{ResourceDomain, ResourceType},
         Value,
     },
-    vm::{Fault, Machine},
+    vm::{Fault, Stop},
 };
 
 const TEXT: &str = "pub type resource Buffer\npub acquire: () -> Buffer\npub read: Buffer -> String";
 const CLIENT: &str =
     "pub read: text.open.Buffer -> Integer\npub fail: () -> Integer";
+/// Every member the Kernel implements, as (namespace, label).
+pub const MEMBERS: [(&str, &str); 4] = [
+    ("text.open", "acquire"),
+    ("text.open", "read"),
+    ("client.open", "read"),
+    ("client.open", "fail"),
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -208,53 +219,128 @@ impl Kernel {
     }
 }
 
+/// Why a cell did not compute a value.
+#[derive(Debug)]
+pub enum Failure {
+    /// The source did not check; nothing ran.
+    Source(Vec<Diagnostic>),
+    /// Admission refused the cell before any Kernel effect.
+    Refused(RunError),
+    /// The run faulted after earlier effects.
+    Fault(Fault),
+}
+
+type Machine = CheckedMachine<'static, Kernel, Result<Value, String>>;
+
+fn declarations() -> Declarations {
+    let mut declarations = Declarations::new();
+    declarations
+        .module("text.open", TEXT)
+        .expect("text contract");
+    declarations
+        .module("client.open", CLIENT)
+        .expect("client contract");
+    declarations
+}
+
+/// The Kernel's handler table. The interface and every entry come from the
+/// same declarations here, so a selector always names this interface's member.
+fn profile(
+    members: &[(&'static str, &'static str)],
+) -> Rc<Profile<'static, Kernel, Result<Value, String>>> {
+    let interface = Interface::check(&declarations(), &[], Limits::default())
+        .expect("checked header");
+    let entries = members
+        .iter()
+        .map(|&(namespace, label)| {
+            let selector = interface
+                .members()
+                .iter()
+                .position(|source| {
+                    source.member.name == label
+                        && source.member.origin
+                            == fipe::resolve::Origin::Host(namespace.into())
+                })
+                .expect("declared member");
+            Handler::new(
+                selector,
+                Transport::Value,
+                move |kernel: &mut Kernel, mut call| {
+                    // Only an acquisition owes a resource; its witness comes from the call.
+                    let witness = (label == "acquire").then(|| {
+                        call.pending_resource_type()
+                            .expect("pending resource result")
+                    });
+                    kernel.answer(namespace, label, call.arguments(), witness)
+                },
+            )
+        })
+        .collect();
+    Rc::new(
+        Profile::new(interface, entries, ProfileLimits::default())
+            .expect("valid profile"),
+    )
+}
+
+fn session() -> CheckedSession {
+    CheckedSession::new(
+        declarations(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .expect("checked session")
+}
+
 /// Test application boundary. The test executable supplies only its allocator.
 pub struct Host {
-    session: Session,
+    session: CheckedSession,
     machine: Machine,
+    members: Vec<(&'static str, &'static str)>,
     files: BTreeMap<String, String>,
     kernel: Kernel,
     output: Vec<Value>,
 }
 impl Default for Host {
     fn default() -> Self {
-        let mut declarations = Declarations::new();
-        declarations
-            .module("text.open", TEXT)
-            .expect("text contract");
-        declarations
-            .module("client.open", CLIENT)
-            .expect("client contract");
+        Self::implementing(&MEMBERS)
+    }
+}
+impl Host {
+    /// A Host whose handler table implements only `members`.
+    #[must_use]
+    pub fn implementing(members: &[(&'static str, &'static str)]) -> Self {
         Self {
-            session: Session::new(declarations),
-            machine: Machine::new(Some(100_000)),
+            session: session(),
+            machine: Machine::new(profile(members), Some(100_000)),
+            members: members.to_vec(),
             files: BTreeMap::new(),
             kernel: Kernel::new(),
             output: Vec::new(),
         }
     }
-}
-impl Host {
     pub fn source(&mut self, stem: &str, text: &str) {
         self.files.insert(stem.to_string(), text.to_string());
     }
-    fn checked(&mut self, text: &str) -> Report {
+    fn checked(&mut self, text: &str) -> Result<CheckedReport, Failure> {
         let mut outcome = self.session.line(text);
         loop {
             match outcome {
                 Outcome::Done(report) => {
-                    assert!(
-                        report.diagnostics.is_empty(),
-                        "check: {:?}",
-                        report.diagnostics
-                    );
-                    return report;
+                    let report = report.expect("bounded fixture source");
+                    if report.executable().is_none() {
+                        return Err(Failure::Source(
+                            report.diagnostics().to_vec(),
+                        ));
+                    }
+                    return Ok(report);
                 }
                 Outcome::Request(Request::File { stem }) => {
                     self.kernel.events.push(Event::File(stem.clone()));
                     outcome = self
                         .session
-                        .reply(Reply::File(self.files.get(&stem).cloned()));
+                        .reply(Reply::File(self.files.get(&stem).cloned()))
+                        .expect("owed file request");
                 }
                 Outcome::Request(other) => {
                     panic!("unexpected compile request: {other:?}")
@@ -262,63 +348,49 @@ impl Host {
             }
         }
     }
-    fn answer(&mut self, declaration: usize, arguments: &[Value]) -> Reply {
-        let tables = self
-            .machine
-            .program()
-            .expect("joined program")
-            .tables
-            .clone();
-        let (namespace, label) = {
-            let tables = tables.borrow();
-            let row = &tables.declarations[declaration];
-            (tables.namespaces[row.namespace].clone(), row.label.clone())
-        };
-        let witness =
-            (namespace == "text.open" && label == "acquire").then(|| {
-                self.machine
-                    .pending_resource_type()
-                    .expect("pending resource result")
-            });
-        Reply::Value(self.kernel.answer(&namespace, &label, arguments, witness))
-    }
-    fn pump(
-        &mut self,
-        program: &Program,
-        mut outcome: Outcome<Result<Value, Fault>>,
-    ) -> Result<Value, Fault> {
+    /// Step the admitted run, dispatching each owed call to its own entry.
+    fn pump(&mut self) -> Result<Value, Fault> {
+        let limits = RunLimits::default();
         loop {
-            match outcome {
-                Outcome::Done(result) => return result,
-                Outcome::Request(Request::Call {
-                    declaration,
-                    arguments,
-                    ..
-                }) => {
-                    let reply = self.answer(declaration, &arguments);
-                    outcome = self.machine.reply(program, reply);
+            match self.machine.next_stop(limits).expect("admitted run") {
+                Stop::Request(_) => {
+                    let (call, result) = self
+                        .machine
+                        .dispatch(&mut self.kernel, limits)
+                        .expect("owed call")
+                        .into_parts();
+                    self.machine
+                        .answer(&call, Reply::Value(result), limits)
+                        .expect("Kernel reply fits its declaration");
                 }
-                Outcome::Request(other) => {
-                    panic!("unexpected runtime request: {other:?}")
-                }
+                Stop::Done(result) => return result,
+                Stop::Before(_) | Stop::After(..) => {}
             }
         }
     }
-    /// Check and execute one source cell through the application Kernel.
+    /// Check, admit and execute one source cell through the application Kernel.
     ///
     /// # Errors
-    /// Returns the actual source-located VM Fault after NEW-only cleanup.
+    /// `Source` for diagnostics; `Refused` when admission refuses the cell
+    /// before any Kernel effect; `Fault` for the actual source-located VM Fault
+    /// after NEW-only cleanup. A refused or faulted line is withdrawn.
     ///
     /// # Panics
-    /// On invalid fixture source, an unsupported request or a broken fixture invariant.
-    pub fn run(&mut self, text: &str) -> Result<Value, Fault> {
-        let report = self.checked(text);
-        let program =
-            compile::compile(report.unit.as_ref().expect("checked unit"));
+    /// On an unsupported request or a broken fixture invariant.
+    pub fn run(&mut self, text: &str) -> Result<Value, Failure> {
+        let report = self.checked(text)?;
+        let code = report.executable().expect("checked executable");
         self.output.clear();
+        if let Err(refusal) = self.machine.begin(code, RunLimits::default()) {
+            // The machine never joined the line; only the session drops it.
+            self.session
+                .withdraw(report.accepted().expect("accepted before run"))
+                .expect("latest refused line");
+            self.kernel.events.push(Event::Withdraw);
+            return Err(Failure::Refused(refusal));
+        }
         self.kernel.start();
-        let outcome = self.machine.run(&program);
-        let result = self.pump(&program, outcome);
+        let result = self.pump();
         self.output.extend(
             self.machine.lines().iter().map(|(_, value)| value.clone()),
         );
@@ -326,12 +398,15 @@ impl Host {
         if result.is_err() {
             let withdrawn = self
                 .session
-                .withdraw(report.accepted.expect("accepted before run"))
-                .expect("latest failed line");
-            self.machine.withdraw(&withdrawn);
+                .withdraw(report.accepted().expect("accepted before run"))
+                .expect("latest failed line")
+                .expect("a withdrawal ticket");
+            self.machine
+                .withdraw(&withdrawn)
+                .expect("ended run applies its withdrawal");
             self.kernel.events.push(Event::Withdraw);
         }
-        result
+        result.map_err(Failure::Fault)
     }
     #[must_use]
     pub fn output(&self) -> &[Value] {
@@ -350,12 +425,8 @@ impl Host {
     }
     pub fn discard_language(&mut self) {
         self.output.clear();
-        self.machine = Machine::new(Some(100_000));
-        self.session = Session::new(Declarations::new());
-    }
-    #[must_use]
-    pub fn withdrawn(&self, name: &str) -> bool {
-        self.session.withdrawn(name)
+        self.machine = Machine::new(profile(&self.members), Some(100_000));
+        self.session = session();
     }
     pub fn dispose(&mut self) {
         self.kernel.dispose();
