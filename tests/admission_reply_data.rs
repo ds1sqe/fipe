@@ -104,7 +104,7 @@ fn profile() -> Rc<Profile<'static, Host, Reply>> {
                 .position(|source| source.member.name == name)
                 .unwrap();
             Entry::new(
-                selector,
+                interface.provider(selector).unwrap(),
                 Transport::Value,
                 move |host: &mut Host, call: Invocation<'_>| {
                     host.calls.push(name);

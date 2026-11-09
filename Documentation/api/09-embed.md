@@ -455,7 +455,8 @@ owns its guarantees, lifecycle, limits and errors. Its run entry, with a handler
 table built from the Host's own checked header:
 
 ~~~text
-Entry::new(selector, Transport, handler: Fn(&mut H, Invocation) -> R) -> Entry<'p, H, R>
+Interface::provider(&self, selector: usize) -> Option<ProviderMember>
+Entry::new(ProviderMember, Transport, handler: Fn(&mut H, Invocation) -> R) -> Entry<'p, H, R>
 Profile::new(Interface, Vec<Entry<'p, H, R>>, ProfileLimits) -> Result<Profile<'p, H, R>, RunError>
 CheckedSession::new(Declarations, check::Options, Limits, ProducerLimits)
     -> Result<CheckedSession, PrepareError>
@@ -467,6 +468,12 @@ CheckedMachine::dispatch(&mut self, &mut H, RunLimits) -> Result<Dispatched<R>, 
 CheckedMachine::reply(&mut self, &CallId, Reply, RunLimits)
     -> Result<Outcome<Result<Value, Fault>>, RunError>
 ~~~
+
+An entry is built for one `ProviderMember` of an `Interface`, which records
+that member's full declared contract, refinements included. `Profile::new`
+refuses (`InvalidProfile`) an entry whose member and contract are not the
+member at its selector in the profile's interface, so an entry never serves
+another member.
 
 ```rust
 use std::rc::Rc;
@@ -487,7 +494,8 @@ let header = || {
 // The handler table: `read` is implemented by a closure over the Host.
 let interface = Interface::check(&header(), &[], Limits::default()).unwrap();
 let read = interface.members().iter()
-    .position(|source| source.member.name == "read").unwrap();
+    .position(|source| source.member.name == "read")
+    .and_then(|selector| interface.provider(selector)).unwrap();
 let entries = vec![Entry::new(read, Transport::Scalar, |host: &mut Counter, _call| {
     host.reads += 1;
     Reply::Value(Ok(Value::Int(host.reads)))

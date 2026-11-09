@@ -163,12 +163,19 @@ pub(super) fn profile(
                 other => panic!("no handler implements {other}"),
             };
             // A capturing closure entry: it records what dispatch handed it.
-            Entry::new(selector, transport, move |host: &mut Host, call| {
-                let seen =
-                    (call.selector(), call.site(), call.arguments().to_vec());
-                host.seen.push(seen);
-                handler(host, call)
-            })
+            Entry::new(
+                interface.provider(selector).unwrap(),
+                transport,
+                move |host: &mut Host, call| {
+                    let seen = (
+                        call.selector(),
+                        call.site(),
+                        call.arguments().to_vec(),
+                    );
+                    host.seen.push(seen);
+                    handler(host, call)
+                },
+            )
         })
         .collect();
     Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())

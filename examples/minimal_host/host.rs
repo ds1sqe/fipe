@@ -293,7 +293,8 @@ pub fn profile() -> Rc<Profile<'static, Store, Reply>> {
             .members()
             .iter()
             .position(|member| member.member.name == name)
-            .expect("declared member")
+            .and_then(|selector| interface.provider(selector))
+            .expect("declared provider member")
     };
     let entries = alloc::vec![
         Entry::new(

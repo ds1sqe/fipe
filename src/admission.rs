@@ -9,7 +9,7 @@ mod profile;
 mod runtime;
 pub use input::{AcquireError, InputDescriptor};
 pub(crate) use interface::Meter;
-pub use interface::{Bound, Error, Interface, Limits};
+pub use interface::{Bound, Error, Interface, Limits, ProviderMember};
 pub(crate) use limits::RunMeter;
 pub use limits::{Charges, ProducerLimits, ProfileLimits, RunBound, RunLimits};
 pub use producer::{

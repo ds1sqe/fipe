@@ -160,7 +160,7 @@ fn sites() -> Rc<Profile<'static, Sites, Reply>> {
         .position(|source| source.member.name == "read")
         .unwrap();
     let entry = Entry::new(
-        selector,
+        interface.provider(selector).unwrap(),
         Transport::Scalar,
         |host: &mut Sites, call: Invocation<'_>| {
             let tables = call.tables();

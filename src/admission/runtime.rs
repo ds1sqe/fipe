@@ -1932,7 +1932,7 @@ mod authority_tests {
             let mut entries = Vec::new();
             if installed {
                 entries.push(Entry::new(
-                    selector.unwrap(),
+                    interface.provider(selector.unwrap()).unwrap(),
                     transport,
                     |count: &mut usize, _| {
                         *count += 1;
@@ -2162,7 +2162,7 @@ mod authority_tests {
             Profile::new(
                 interface.clone(),
                 Vec::from([Entry::new(
-                    selector,
+                    interface.provider(selector).unwrap(),
                     Transport::Scalar,
                     |(): &mut (), _| (),
                 )]),
@@ -2759,7 +2759,7 @@ mod authority_tests {
             Profile::new(
                 (*code.0.catalog.interface).clone(),
                 alloc::vec![super::super::profile::Entry::new(
-                    selector,
+                    code.0.catalog.interface.provider(selector).unwrap(),
                     super::super::profile::Transport::Value,
                     |(): &mut (), _| ()
                 )],
@@ -3013,7 +3013,7 @@ mod authority_tests {
                 Profile::new(
                     (*code.0.catalog.interface).clone(),
                     alloc::vec![Entry::new(
-                        selector,
+                        code.0.catalog.interface.provider(selector).unwrap(),
                         Transport::Value,
                         |(): &mut (), _| ()
                     )],
@@ -3172,7 +3172,7 @@ mod authority_tests {
             Profile::new(
                 interface.clone(),
                 Vec::from([Entry::new(
-                    selector,
+                    interface.provider(selector).unwrap(),
                     Transport::Scalar,
                     |(): &mut (), _| (),
                 )]),
@@ -3347,7 +3347,11 @@ mod authority_tests {
                     == crate::resolve::Origin::Host("host".into())
             })
             .map(|(selector, _)| {
-                Entry::new(selector, Transport::Value, |(): &mut (), _| ())
+                Entry::new(
+                    interface.provider(selector).unwrap(),
+                    Transport::Value,
+                    |(): &mut (), _| (),
+                )
             })
             .collect();
         let owner = CheckedMachine::new(
@@ -3481,7 +3485,7 @@ mod authority_tests {
             Profile::new(
                 interface.clone(),
                 Vec::<Entry<'_, (), ()>>::from([Entry::new(
-                    selector,
+                    interface.provider(selector).unwrap(),
                     Transport::Scalar,
                     |(), _| (),
                 )]),

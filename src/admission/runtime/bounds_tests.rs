@@ -416,6 +416,7 @@ fn dag_profile(dag: &str, tree: Value) -> Rc<Profile<'static, Host, Reply>> {
                 source.member.name == name
                     && source.member.origin != crate::resolve::Origin::Prelude
             })
+            .and_then(|selector| interface.provider(selector))
             .unwrap()
     };
     let entries = vec![

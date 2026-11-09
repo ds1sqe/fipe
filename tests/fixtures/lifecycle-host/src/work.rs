@@ -1323,8 +1323,8 @@ fn declarations() -> Declarations {
     declarations
 }
 /// One entry per member except `withheld`. The interface and the entries
-/// come from the same declarations here, so a selector always names a member
-/// of this profile's own interface.
+/// come from the same declarations here; `Profile::new` refuses an entry
+/// built for another interface's member.
 fn profile(withheld: &[&str]) -> Rc<WorkProfile> {
     let interface =
         Interface::check(&declarations(), &[], InterfaceLimits::default())
@@ -1345,7 +1345,7 @@ fn profile(withheld: &[&str]) -> Rc<WorkProfile> {
             let (namespace, label): (Rc<str>, Rc<str>) =
                 (namespace.as_str().into(), label.into());
             Some(Handler::new(
-                selector,
+                interface.provider(selector)?,
                 Transport::Value,
                 move |(), mut call| Call {
                     namespace: namespace.clone(),

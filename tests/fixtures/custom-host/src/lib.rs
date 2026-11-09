@@ -244,7 +244,8 @@ fn declarations() -> Declarations {
 }
 
 /// The Kernel's handler table. The interface and every entry come from the
-/// same declarations here, so a selector always names this interface's member.
+/// same declarations here; `Profile::new` refuses an entry built for another
+/// interface's member.
 fn profile(
     members: &[(&'static str, &'static str)],
 ) -> Rc<Profile<'static, Kernel, Result<Value, String>>> {
@@ -261,7 +262,8 @@ fn profile(
                         && source.member.origin
                             == fipe::resolve::Origin::Host(namespace.into())
                 })
-                .expect("declared member");
+                .and_then(|selector| interface.provider(selector))
+                .expect("declared provider member");
             Handler::new(
                 selector,
                 Transport::Value,

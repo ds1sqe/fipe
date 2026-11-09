@@ -2,8 +2,8 @@
 //! a receiver-protocol adapter is admitted and ends as the ordinary Machine.
 
 use fipe::admission::{
-    Entry, Interface, Invocation, Limits, Profile, ProfileLimits, RunError,
-    Transport,
+    Entry, Interface, Invocation, Limits, Profile, ProfileLimits,
+    ProviderMember, RunError, Transport,
 };
 use fipe::{decl::Declarations, embed::Reply};
 use std::{cell::Cell, rc::Rc};
@@ -13,8 +13,12 @@ const HOST: &str =
     "pub good: Integer -> Integer\npub twice: Integer -> Integer = x => x + x";
 
 fn interface() -> Interface {
+    checked("methods", HOST)
+}
+
+fn checked(module: &str, source: &str) -> Interface {
     let mut declarations = Declarations::new();
-    declarations.module("methods", HOST).unwrap();
+    declarations.module(module, source).unwrap();
     Interface::check(&declarations, &[], Limits::default()).unwrap()
 }
 
@@ -26,17 +30,24 @@ fn selector(interface: &Interface, name: &str) -> usize {
         .unwrap()
 }
 
-/// `Profile::new` over entries at `selectors`, each handler counting into
-/// one shared cell. Returns the result, the calls and the cell's owners
-/// after the call (1 means no entry was kept).
-fn build(selectors: &[usize]) -> (Result<(), RunError>, usize, usize) {
+fn provider(interface: &Interface, name: &str) -> ProviderMember {
+    interface.provider(selector(interface, name)).unwrap()
+}
+
+/// `Profile::new` over `interface` with an entry for each of `members`,
+/// each handler counting into one shared cell. Returns the result, the
+/// calls and the cell's owners after the call (1 means no entry was kept).
+fn build_over(
+    interface: Interface,
+    members: &[ProviderMember],
+) -> (Result<(), RunError>, usize, usize) {
     let calls = Rc::new(Cell::new(0));
-    let entries = selectors
+    let entries = members
         .iter()
-        .map(|&selector| {
+        .map(|member| {
             let calls = Rc::clone(&calls);
             Entry::new(
-                selector,
+                member.clone(),
                 Transport::Value,
                 move |&mut (), _: Invocation<'_>| {
                     calls.set(calls.get() + 1);
@@ -45,64 +56,132 @@ fn build(selectors: &[usize]) -> (Result<(), RunError>, usize, usize) {
             )
         })
         .collect();
-    let result = Profile::<(), Reply>::new(
-        interface(),
-        entries,
-        ProfileLimits::default(),
-    )
-    .map(drop);
+    let result =
+        Profile::<(), Reply>::new(interface, entries, ProfileLimits::default())
+            .map(drop);
     (result, calls.get(), Rc::strong_count(&calls))
+}
+
+fn build(members: &[ProviderMember]) -> (Result<(), RunError>, usize, usize) {
+    build_over(interface(), members)
 }
 
 #[test]
 fn profile_new_accepts_distinct_providers() {
     let interface = interface();
-    let good = selector(&interface, "good");
+    let good = provider(&interface, "good");
     assert_eq!(build(&[good]), (Ok(()), 0, 1));
 }
 
 #[test]
-fn profile_new_refuses_a_selector_outside_the_interface() {
+fn interface_provider_refuses_a_selector_outside_the_interface() {
     let interface = interface();
-    let good = selector(&interface, "good");
-    let outside = interface.members().len();
-    for selectors in [&[outside][..], &[good, outside][..]] {
-        assert_eq!(
-            build(selectors),
-            (Err(RunError::InvalidProfile { selector: outside }), 0, 1)
-        );
-    }
+    assert!(interface.provider(interface.members().len()).is_none());
 }
 
 #[test]
-fn profile_new_refuses_a_member_that_is_not_a_provider() {
+fn interface_provider_refuses_a_member_that_is_not_a_provider() {
     let interface = interface();
-    let good = selector(&interface, "good");
     let twice = selector(&interface, "twice");
     assert!(!interface.members()[twice].member.provider);
-    for selectors in [&[twice][..], &[good, twice][..]] {
-        assert_eq!(
-            build(selectors),
-            (Err(RunError::InvalidProfile { selector: twice }), 0, 1)
-        );
-    }
+    assert!(interface.provider(twice).is_none());
 }
 
 #[test]
 fn profile_new_refuses_a_duplicate_entry() {
     let interface = interface();
-    let good = selector(&interface, "good");
+    let good = provider(&interface, "good");
+    let at = good.selector();
     assert_eq!(
-        build(&[good, good]),
-        (Err(RunError::DuplicateEntry { selector: good }), 0, 1)
+        build(&[good.clone(), good.clone()]),
+        (Err(RunError::DuplicateEntry { selector: at }), 0, 1)
     );
-    // Entries are checked in order: the invalid second entry is reported
+    // Entries are checked in order: the foreign second entry is reported
     // before the third would duplicate the first.
-    let outside = interface.members().len();
+    let foreign = provider(&checked("other", HOST), "good");
     assert_eq!(
-        build(&[good, outside, good]),
-        (Err(RunError::InvalidProfile { selector: outside }), 0, 1)
+        build(&[good.clone(), foreign, good]),
+        (Err(RunError::InvalidProfile { selector: at }), 0, 1)
     );
+}
+
+/// An entry built for `good` in `source` placed in a profile over each
+/// header is refused at `Profile::new`, before any handler runs.
+fn refused_over(module: &str, source: &str, headers: &[(&str, &str)]) {
+    let member = provider(&checked(module, source), "good");
+    for &(module, header) in headers {
+        let selector = member.selector();
+        let target = checked(module, header);
+        assert!(
+            target.provider(selector).is_some(),
+            "{header}: the selector names a provider, so only the member \
+             contract can refuse it"
+        );
+        assert_eq!(
+            build_over(target, std::slice::from_ref(&member)),
+            (Err(RunError::InvalidProfile { selector }), 0, 1),
+            "{module}: {header}"
+        );
+    }
+}
+
+#[test]
+fn profile_new_refuses_an_entry_for_another_member() {
+    // Reordered: `other` now sits at the selector `good` was built at.
+    let reordered =
+        "pub other: Integer -> Integer\npub good: Integer -> Integer";
+    let original =
+        "pub good: Integer -> Integer\npub other: Integer -> Integer";
+    let target = checked("methods", reordered);
+    assert_eq!(
+        target.members()[selector(&checked("methods", original), "good")]
+            .member
+            .name,
+        "other"
+    );
+    refused_over("methods", original, &[("methods", reordered)]);
+    // Another module, another arity and another scalar type tag.
+    refused_over(
+        "methods",
+        "pub good: Integer -> Integer",
+        &[
+            ("other", "pub good: Integer -> Integer"),
+            ("methods", "pub good: Integer -> Integer -> Integer"),
+            ("methods", "pub good: F64 -> Integer"),
+            ("methods", "pub good: Integer -> Bool"),
+        ],
+    );
+}
+
+#[test]
+fn profile_new_refuses_a_refinement_only_difference() {
+    let wide = "pub good: Integer -> Integer";
+    let narrow = "pub good: U8 -> Integer";
+    refused_over("methods", wide, &[("methods", narrow)]);
+    refused_over("methods", narrow, &[("methods", wide)]);
+    let small =
+        "pub type Small: Integer where self < 10\npub good: Small -> Integer";
+    let large =
+        "pub type Small: Integer where self < 20\npub good: Small -> Integer";
+    let plain = "pub type Small: Integer\npub good: Small -> Integer";
+    refused_over("methods", small, &[("methods", large), ("methods", plain)]);
+    refused_over("methods", large, &[("methods", small)]);
+    refused_over("methods", plain, &[("methods", small)]);
+}
+
+#[test]
+fn profile_new_accepts_an_entry_from_an_equal_interface() {
+    // A separately checked interface with the same member and contract.
+    for source in [
+        HOST,
+        "pub type Small: Integer where self < 10\npub good: Small -> U8",
+    ] {
+        let member = provider(&checked("methods", source), "good");
+        assert_eq!(
+            build_over(checked("methods", source), &[member]),
+            (Ok(()), 0, 1)
+        );
+    }
 }
 
 /// A receiver-first adapter with a protocol result: `m.op x` dispatches
@@ -151,7 +230,7 @@ fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
     let calls = Rc::new(Cell::new(0));
     let counted = Rc::clone(&calls);
     let entry = Entry::new(
-        op,
+        interface.provider(op).unwrap(),
         Transport::Value,
         move |&mut (), call: Invocation<'_>| {
             counted.set(counted.get() + 1);
@@ -339,7 +418,7 @@ fn forged_adapter(meanings: Vec<fipe::ir::Type>) -> ForgedRun {
         .map(|name| {
             let calls = Rc::clone(&calls);
             Entry::new(
-                selector(&interface, name),
+                interface.provider(selector(&interface, name)).unwrap(),
                 Transport::Value,
                 move |&mut (), call: Invocation<'_>| {
                     calls.borrow_mut().push(name);

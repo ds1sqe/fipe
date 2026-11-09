@@ -471,8 +471,8 @@ fn declarations() -> Declarations {
     declarations.module("io", API).unwrap();
     declarations
 }
-/// The interface and every entry come from the same declarations here, so a
-/// selector always names a member of this profile's own interface.
+/// The interface and every entry come from the same declarations here;
+/// `Profile::new` refuses an entry built for another interface's member.
 fn profile() -> Rc<Profile<'static, (), Call>> {
     let interface =
         Interface::check(&declarations(), &[], Limits::default()).unwrap();
@@ -484,13 +484,17 @@ fn profile() -> Rc<Profile<'static, (), Call>> {
                 .iter()
                 .position(|source| source.member.name == label)
                 .unwrap();
-            Entry::new(selector, Transport::Value, move |(), mut call| {
-                if label == "read" {
-                    Call::Read(call.arguments()[0].clone())
-                } else {
-                    Call::Acquire(call.pending_resource_type())
-                }
-            })
+            Entry::new(
+                interface.provider(selector).unwrap(),
+                Transport::Value,
+                move |(), mut call| {
+                    if label == "read" {
+                        Call::Read(call.arguments()[0].clone())
+                    } else {
+                        Call::Acquire(call.pending_resource_type())
+                    }
+                },
+            )
         })
         .collect();
     Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())

@@ -53,7 +53,8 @@ handler and served by another. An entry's handler may be a capturing closure; it
 can borrow a specific provider for the profile's lifetime `'p`.
 
 ~~~text
-Entry::new(selector: usize, transport: Transport,
+Interface::provider(&self, selector: usize) -> Option<ProviderMember>
+Entry::new(member: ProviderMember, transport: Transport,
            handler: impl for<'c> Fn(&mut H, Invocation<'c>) -> R + 'p) -> Entry<'p, H, R>
 Profile::new(interface: Interface, entries: Vec<Entry<'p, H, R>>, limits: ProfileLimits)
     -> Result<Profile<'p, H, R>, RunError>
@@ -61,10 +62,21 @@ CheckedMachine::new(profile: Rc<Profile<'p, H, R>>, fuel: Option<u64>) -> Checke
 Transport = Value | Scalar
 ~~~
 
-`selector` is an index into `interface.members()`. `Profile::new` refuses a
-selector that is out of range, names written Fipe code rather than a provider,
-or does not come from a Host or `commands` module (`InvalidProfile`), and a
-selector listed twice (`DuplicateEntry`). `fuel` is the ordinary VM fuel budget;
+`selector` is an index into `interface.members()`. `Interface::provider`
+returns `None` for a selector that is out of range, names written Fipe code
+rather than a provider, or does not come from a Host or `commands` module.
+A `ProviderMember` records the member's selector and its full declared
+contract, parameter and result types with their ranges and `where`
+refinements, so an entry knows exactly which member it was built for.
+`Profile::new` refuses, before any run, an entry whose member is not the
+member at its selector in the profile's own interface with the same contract
+(`InvalidProfile`), and a selector listed twice (`DuplicateEntry`). It
+compares with the checker's own source comparison, the one dispatch uses to
+map a call to its profile selector. So an entry built for one interface and
+placed in a profile over another (members reordered, another module, arity
+or scalar type, or only a refinement such as `U8` instead of `Integer`) is
+refused, and an entry is only ever dispatched calls for its own member. Build
+entries from the profile's interface, or from an equal one. `fuel` is the ordinary VM fuel budget;
 admission work is metered separately (see [Limits](#limits)).
 
 `Transport::Value` carries any checked value, including resources and
@@ -280,7 +292,8 @@ let profile = |names: &[&str]| {
     let entries = names.iter().map(|name| {
         let selector = interface.members().iter()
             .position(|source| source.member.name == *name).unwrap();
-        Entry::new(selector, Transport::Scalar, |host: &mut Counter, _call| {
+        let member = interface.provider(selector).unwrap();
+        Entry::new(member, Transport::Scalar, |host: &mut Counter, _call| {
             host.reads += 1;
             Reply::Value(Ok(Value::Int(host.reads)))
         })
@@ -564,7 +577,7 @@ Sources: [`RunLimits`](../src/admission/limits.rs),
 | `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport` | A reached Host member is absent, its contract differs, or its transport cannot carry the call. |
 | `MissingIntrinsic`, `IncompatibleIntrinsic` | A reached intrinsic is absent from, or differs from, the session's catalog. |
 | `Incomplete { at }` | The run reaches a walk the graph does not model, so not every reached call is proved. |
-| `InvalidProfile { selector }`, `DuplicateEntry { selector }` | `Profile::new` refused an entry. |
+| `InvalidProfile { selector }`, `DuplicateEntry { selector }` | `Profile::new` refused an entry: its member is not a host provider, or not the member and contract at its selector in the profile's interface; or its selector is listed twice. |
 | `InvalidCall`, `AlreadyDispatched`, `InvalidReply` | A step, dispatch or reply does not match the current call. |
 | `InvalidWithdrawal`, `RunPaused` | The withdrawal ticket is never valid here, or is valid only after the run ends. |
 | `LimitExceeded { bound, at }` | A logical limit was reached. |

@@ -32,7 +32,8 @@ pub enum Error {
     /// A [`Provider::bind`] entry received a call whose declaration is not
     /// the member it was bound for: another module, another label, or other
     /// scalar tags.
-    /// It is refused before the native callback runs.
+    /// It is refused before the native callback runs. `Profile::new` already
+    /// refuses such an entry, so this is defence in depth.
     Mismatch {
         member: String,
     },
@@ -183,21 +184,17 @@ impl<'a> Provider<'a> {
     /// [`Entry`] of `interface`. Each entry's handler borrows this exact
     /// provider, so a run admitted against it is served by this descriptor;
     /// the `H` passed to `CheckedMachine::dispatch` is ignored, so another
-    /// provider of the same Rust type cannot serve it. Each entry also keeps
-    /// the label, module and scalar tags of the member it was bound for, and
-    /// refuses any other call with [`Error::Mismatch`] before the callback
-    /// runs, so it never serves another label, module, arity or scalar type
-    /// tag. That holds even when the profile is built from a different
-    /// interface than `interface`, for example with members reordered.
-    ///
-    /// A difference only in a range or `where` refinement (`U8` instead of
-    /// `Integer`) is not detected at call time, because the call carries no
-    /// refinements. `bind` refuses such a member, so build the `Profile`
-    /// from the same `interface`; then no contract `bind` refused reaches
-    /// the callback. A planned Core change makes each entry record its bound
-    /// contract, refinements included, so that building a profile refuses a
-    /// mismatch. With the same interface, admission refuses a run that
-    /// reaches a member left out with `MissingMember` before any callback.
+    /// provider of the same Rust type cannot serve it. Each entry records
+    /// its member's full declared contract, refinements included, so
+    /// `Profile::new` refuses it before any run unless the profile's
+    /// interface has the same member and contract at its selector: a
+    /// reordered interface, another module, arity, scalar type tag or only a
+    /// range (`U8` instead of `Integer`) is refused before any callback.
+    /// Each entry also keeps the label, module and scalar tags of its member
+    /// and refuses any other call with [`Error::Mismatch`] before the
+    /// callback runs; `Profile::new` makes that guard unreachable, and it
+    /// stays as defence in depth. Admission refuses a run that reaches a
+    /// member left out with `MissingMember` before any callback.
     ///
     /// Static linking only: the descriptor's code must stay loaded for `'p`.
     /// Dynamic unloading is not qualified.
@@ -241,12 +238,15 @@ impl<'a> Provider<'a> {
                             && member.name == *name
                     })
                     .map(|(selector, _)| selector);
-                let (Some(selector), None) = (found.next(), found.next())
-                else {
+                let (Some(provider), None) = (
+                    found.next().and_then(|selector| interface.provider(selector)),
+                    found.next(),
+                ) else {
                     return Err(Error::Contract(
                         "selected member is not one provider member",
                     ));
                 };
+                let selector = provider.selector();
                 own.compatible(
                     interface,
                     &[selector],
@@ -260,7 +260,7 @@ impl<'a> Provider<'a> {
                 let tags =
                     scalar_scheme(&interface.members()[selector].scheme)?;
                 let member = (*name).to_owned();
-                Ok(Entry::new(selector, Transport::Scalar, move |_: &mut H, call| {
+                Ok(Entry::new(provider, Transport::Scalar, move |_: &mut H, call| {
                     // Any declaration `signature` refuses (another module,
                     // a type outside the scalar ABI) is not the bound member.
                     let bound = self

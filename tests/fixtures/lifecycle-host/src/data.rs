@@ -3088,7 +3088,7 @@ mod metadata_source_tests {
                     .position(|source| source.member.name == *label)
                     .unwrap();
                 Entry::new(
-                    selector,
+                    interface.provider(selector).unwrap(),
                     Transport::Scalar,
                     move |counters: &mut [usize; 4], call| {
                         assert_eq!(call.arguments(), [Value::Unit]);

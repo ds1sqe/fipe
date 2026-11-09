@@ -1,5 +1,7 @@
 //! Immutable binding of source selectors to the actual dispatch closures.
-use super::{runtime::RunError, Interface, ProfileLimits, RunMeter};
+use super::{
+    runtime::RunError, Interface, ProfileLimits, ProviderMember, RunMeter,
+};
 use crate::{
     ir,
     token::Span,
@@ -107,26 +109,31 @@ impl Invocation<'_> {
     }
 }
 
+/// One handler, built for exactly one [`ProviderMember`].
+///
+/// It records that member's full declared contract, so [`Profile::new`] places it only where
+/// the profile's interface has the same member with the same contract.
 pub struct Entry<'binding, H, R> {
-    selector: usize,
+    member: ProviderMember,
     transport: Transport,
     handler: Box<Handler<'binding, H, R>>,
 }
 impl<'binding, H, R> Entry<'binding, H, R> {
     pub fn new(
-        selector: usize,
+        member: ProviderMember,
         transport: Transport,
         handler: impl for<'call> Fn(&mut H, Invocation<'call>) -> R + 'binding,
     ) -> Self {
         Self {
-            selector,
+            member,
             transport,
             handler: Box::new(handler),
         }
     }
+    /// The member's selector in the interface it was built for.
     #[must_use]
     pub const fn selector(&self) -> usize {
-        self.selector
+        self.member.selector()
     }
     #[must_use]
     pub const fn transport(&self) -> Transport {
@@ -144,45 +151,65 @@ pub struct Profile<'binding, H, R> {
     entries: Vec<Entry<'binding, H, R>>,
 }
 impl<'binding, H, R> Profile<'binding, H, R> {
-    /// A profile binding each entry to a provider member of `interface`.
+    /// A profile binding each entry to the provider member of `interface`
+    /// it was built for.
     ///
     /// # Errors
     ///
-    /// `InvalidProfile` when an entry's selector is not a host provider
-    /// member, `DuplicateEntry` when two entries share a selector, or a
-    /// limit error when the entries exceed `limits`.
+    /// `InvalidProfile` when the member at an entry's selector in
+    /// `interface` is not a host provider, or is not the member the entry
+    /// was built for with the same declared contract, ranges and `where`
+    /// refinements included; `DuplicateEntry` when two entries share a
+    /// selector; or a limit error when the entries exceed `limits`.
     pub fn new(
         interface: Interface,
         entries: Vec<Entry<'binding, H, R>>,
         limits: ProfileLimits,
     ) -> Result<Self, RunError> {
-        let meter = RunMeter::new(limits);
+        let meter = Rc::new(RunMeter::new(limits));
         meter.nodes(entries.len())?;
         meter.edges(entries.len())?;
         for (position, entry) in entries.iter().enumerate() {
             meter.members(1)?;
+            let selector = entry.selector();
+            let invalid = || RunError::InvalidProfile { selector };
             let member = interface
                 .members()
-                .get(entry.selector)
+                .get(selector)
                 .filter(|source| source.member.provider)
-                .ok_or(RunError::InvalidProfile {
-                    selector: entry.selector,
-                })?;
+                .ok_or_else(invalid)?;
             if !matches!(
                 member.member.origin,
                 crate::resolve::Origin::Host(_)
                     | crate::resolve::Origin::Commands
             ) {
-                return Err(RunError::InvalidProfile {
-                    selector: entry.selector,
-                });
+                return Err(invalid());
+            }
+            // The same complete source comparison dispatch uses to map a
+            // required member to its profile selector.
+            match crate::infer::interface::corresponding(
+                &interface,
+                &entry.member.contract,
+                0,
+                super::Limits {
+                    modules: usize::MAX,
+                    members: usize::MAX,
+                    nodes: usize::MAX,
+                    work: u64::MAX,
+                },
+                Rc::clone(&meter),
+            ) {
+                Ok(found) if found == selector => {}
+                _ => {
+                    return Err(meter
+                        .exhausted()
+                        .map_or_else(invalid, Into::into))
+                }
             }
             for prior in &entries[..position] {
                 meter.work(1)?;
-                if prior.selector == entry.selector {
-                    return Err(RunError::DuplicateEntry {
-                        selector: entry.selector,
-                    });
+                if prior.selector() == selector {
+                    return Err(RunError::DuplicateEntry { selector });
                 }
             }
         }
@@ -195,7 +222,7 @@ impl<'binding, H, R> Profile<'binding, H, R> {
     ) -> Result<Option<&Entry<'binding, H, R>>, RunError> {
         for entry in &self.entries {
             meter.work(1)?;
-            if entry.selector == selector {
+            if entry.selector() == selector {
                 return Ok(Some(entry));
             }
         }

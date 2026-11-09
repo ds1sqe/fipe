@@ -227,7 +227,7 @@ impl Host {
                     find(&format!("{namespace}.{}", source.member.name))
                         .filter(|_| source.member.provider)?;
                 Some(Entry::new(
-                    selector,
+                    interface.provider(selector)?,
                     member.transport,
                     move |host: &mut Self, invocation: Invocation<'_>| {
                         host.invoke(member, &invocation)

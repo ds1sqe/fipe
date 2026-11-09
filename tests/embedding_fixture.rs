@@ -284,6 +284,7 @@ fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
             .members()
             .iter()
             .position(|member| member.member.name == name)
+            .and_then(|selector| interface.provider(selector))
             .unwrap()
     };
     let entries = vec![

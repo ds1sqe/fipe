@@ -233,7 +233,7 @@ fn native_unavailable_is_distinct_from_runtime_fault() {
         .position(|source| source.member.name == "read")
         .unwrap();
     let entries = vec![Entry::new(
-        read,
+        interface.provider(read).unwrap(),
         Transport::Scalar,
         |down: &mut bool, _: Invocation<'_>| {
             if *down {

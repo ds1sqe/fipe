@@ -67,6 +67,28 @@ impl Interface {
     pub fn members(&self) -> &[Rc<SourceContract>] {
         &self.members
     }
+    /// The member at `selector` as a [`ProviderMember`] an
+    /// [`Entry`](super::Entry) can be built for, or `None` when it is out of
+    /// range, written Fipe code, or not from a Host or `commands` module.
+    #[must_use]
+    pub fn provider(&self, selector: usize) -> Option<ProviderMember> {
+        let source = self.members.get(selector)?;
+        let projection = self.projections.get(selector)?;
+        let bindable = source.member.provider
+            && matches!(
+                source.member.origin,
+                crate::resolve::Origin::Host(_)
+                    | crate::resolve::Origin::Commands
+            );
+        bindable.then(|| ProviderMember {
+            selector,
+            contract: Self {
+                members: super::Contracts(alloc::vec![Rc::clone(source)]),
+                projections: alloc::vec![projection.clone()],
+                checked: Vec::new(),
+            },
+        })
+    }
     /// Compare exactly the selected required catalog entries and their contract
     /// dependencies. Written implementation bodies matter only when referenced
     /// by contract code. This does not inspect a program or authorize execution.
@@ -87,6 +109,26 @@ impl Interface {
             required_members,
             limits,
         )
+    }
+}
+
+/// One provider member of the [`Interface`] it came from.
+///
+/// It holds its selector there and its full declared contract, ranges and
+/// `where` refinements included. Only [`Interface::provider`] makes one, so an [`Entry`](super::Entry) built
+/// for it records exactly the member it serves.
+#[derive(Clone, Debug)]
+pub struct ProviderMember {
+    selector: usize,
+    /// A one-member catalog of this member's projection, compared with
+    /// `infer::interface::corresponding`, the checker's own comparison.
+    pub(crate) contract: Interface,
+}
+impl ProviderMember {
+    /// The member's index in the `members()` of the interface it came from.
+    #[must_use]
+    pub const fn selector(&self) -> usize {
+        self.selector
     }
 }
 

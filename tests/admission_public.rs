@@ -38,7 +38,7 @@ fn profile(names: &[&str]) -> Rc<Profile<'static, Counter, Reply>> {
                 .position(|source| source.member.name == *name)
                 .unwrap();
             Entry::new(
-                selector,
+                interface.provider(selector).unwrap(),
                 Transport::Scalar,
                 |host: &mut Counter, call: Invocation<'_>| {
                     assert!(call.arguments().len() <= 1);

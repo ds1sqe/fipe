@@ -489,9 +489,10 @@ fn first_dispatch(
     }
 }
 
-/// Entries bound against one interface keep the member they were bound
-/// for, even in a profile built from another interface: a call for any
-/// other declaration is refused before the C callback runs.
+/// Entries bound against one interface keep the member and contract they
+/// were bound for: `Profile::new` refuses them in a profile built from an
+/// interface with another member or contract at their selector, before any
+/// run, so the C callback never runs.
 #[test]
 fn bound_entries_refuse_a_profile_from_another_interface() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -502,15 +503,22 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
     let mut declarations = Declarations::new();
     c.register(&mut declarations).unwrap();
     let bound = interface(&declarations);
-    let mismatch = |expected: &str, result| match result {
-        Ok(Err(Error::Mismatch { member })) => assert_eq!(member, expected),
-        other => panic!("expected Mismatch: {other:?}"),
-    };
     let api = include_str!("api.fipe");
-    let header = |source: &str| {
+    let header = |module: &str, source: &str| {
         let mut declarations = Declarations::new();
-        declarations.module("proof.ops", source).unwrap();
-        declarations
+        declarations.module(module, source).unwrap();
+        interface(&declarations)
+    };
+    let refused = |target: Interface, member: &str| {
+        let entries = c.bind::<()>(&bound, &[member]).unwrap();
+        let selector = entries[0].selector();
+        assert!(target.provider(selector).is_some(), "{member}");
+        match Profile::new(target, entries, ProfileLimits::default()) {
+            Err(error) => {
+                assert_eq!(error, RunError::InvalidProfile { selector });
+            }
+            Ok(_) => panic!("{member} must be refused"),
+        }
     };
     let before = c_calls();
     assert!(matches!(
@@ -519,65 +527,48 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
     ));
 
     // Reordered: `text` takes the selector `integer` was bound at.
-    let reordered = header(
+    let swapped = header(
+        "proof.ops",
         "pub unit: () -> ()\npub text: String -> String\npub float: F64 -> F64\npub integer: Integer -> Integer\npub choose: Integer -> String -> String\npub fail: () -> Integer\npub wrong: () -> Integer\n",
     );
-    let swapped = interface(&reordered);
     let selector = c.bind::<()>(&bound, &["integer"]).unwrap()[0].selector();
     assert_eq!(swapped.members()[selector].member.name, "text");
-    let profile = Rc::new(
-        Profile::new(
-            swapped,
-            c.bind(&bound, &["integer"]).unwrap(),
-            ProfileLimits::default(),
-        )
-        .unwrap(),
-    );
-    let mut session = session(&c);
-    mismatch(
-        "integer",
-        first_dispatch(&mut session, &profile, "use proof.ops\nops.text \"x\""),
-    );
-    let refused =
-        first_dispatch(&mut session, &profile, "use proof.ops\nops.integer 7");
-    assert!(
-        matches!(refused, Err(RunError::MissingMember { .. })),
-        "{refused:?}"
-    );
+    refused(swapped, "integer");
 
-    // Changed contract at the same selector: `bind` refuses it directly,
-    // and an entry bound against the original refuses it at call time.
-    let changed = header(&api.replace(
-        "pub integer: Integer -> Integer",
-        "pub integer: String -> String",
-    ));
-    let changed_header = interface(&changed);
-    assert_eq!(changed_header.members()[selector].member.name, "integer");
-    assert!(c.bind::<()>(&changed_header, &["integer"]).is_err());
-    let profile = Rc::new(
-        Profile::new(
-            changed_header,
-            c.bind(&bound, &["integer"]).unwrap(),
-            ProfileLimits::default(),
-        )
-        .unwrap(),
-    );
-    let mut session = session_over(changed);
-    mismatch(
-        "integer",
-        first_dispatch(
-            &mut session,
-            &profile,
-            "use proof.ops\nops.integer \"x\"",
+    // Two members with the same tags swap places: only the label tells
+    // `wrong` from the `fail` the entry was bound for.
+    let same_tags = header(
+        "proof.ops",
+        &api.replace(
+            "pub fail: () -> Integer\npub wrong: () -> Integer",
+            "pub wrong: () -> Integer\npub fail: () -> Integer",
         ),
     );
+    let selector = c.bind::<()>(&bound, &["fail"]).unwrap()[0].selector();
+    assert_eq!(same_tags.members()[selector].member.name, "wrong");
+    refused(same_tags, "fail");
 
+    // A changed contract at the same selector, which `bind` itself refuses,
+    // and the same source under another module name.
+    let changed = header(
+        "proof.ops",
+        &api.replace(
+            "pub integer: Integer -> Integer",
+            "pub integer: String -> String",
+        ),
+    );
+    assert!(c.bind::<()>(&changed, &["integer"]).is_err());
+    refused(changed, "integer");
+    refused(header("other.ops", api), "integer");
     assert_eq!(c_calls(), before);
 }
 
-/// The guard checks the label and the module, not only the tags.
+/// A difference only in a range or `where` refinement is invisible at call
+/// time, which is refinement-erased. `Profile::new` refuses it before any
+/// run, and `bind` refuses it against the refined interface; either way no
+/// run reaches C.
 #[test]
-fn bound_entries_refuse_same_tags_and_other_modules() {
+fn refinement_mismatch_is_refused_before_any_run() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     // The C function returns a complete by-value descriptor backed by static storage.
     let c = unsafe { proof_c_descriptor() };
@@ -586,103 +577,49 @@ fn bound_entries_refuse_same_tags_and_other_modules() {
     let mut declarations = Declarations::new();
     c.register(&mut declarations).unwrap();
     let bound = interface(&declarations);
-    let mismatch = |expected: &str, result| match result {
-        Ok(Err(Error::Mismatch { member })) => assert_eq!(member, expected),
-        other => panic!("expected Mismatch: {other:?}"),
-    };
+    let before = c_calls();
     let api = include_str!("api.fipe");
-    let header = |source: &str| {
-        let mut declarations = Declarations::new();
-        declarations.module("proof.ops", source).unwrap();
-        declarations
-    };
-    let before = c_calls();
+    for refined in [
+        api.replace("pub integer: Integer -> Integer", "pub integer: U8 -> U8"),
+        api.replace(
+            "pub integer: Integer -> Integer",
+            "pub type Small: Integer where self < 10\npub integer: Small -> Small",
+        ),
+    ] {
+        let mut narrowed = Declarations::new();
+        narrowed.module("proof.ops", &refined).unwrap();
+        let header = interface(&narrowed);
+        assert_eq!(
+            bind_error(&c, &header, "integer"),
+            "selected member differs from the provider declarations"
+        );
+        // An entry bound against the provider's own interface is refused in
+        // a profile over the refined one.
+        let entries = c.bind::<()>(&bound, &["integer"]).unwrap();
+        let selector = entries[0].selector();
+        let refused =
+            Profile::new(header.clone(), entries, ProfileLimits::default());
+        assert!(
+            matches!(refused, Err(RunError::InvalidProfile { selector: s }) if s == selector),
+            "{refined}"
+        );
 
-    // Two members with the same tags swap places: only the label tells
-    // `wrong` from the `fail` the entry was bound for.
-    let same_tags = header(&api.replace(
-        "pub fail: () -> Integer\npub wrong: () -> Integer",
-        "pub wrong: () -> Integer\npub fail: () -> Integer",
-    ));
-    let same_tags_header = interface(&same_tags);
-    let selector = c.bind::<()>(&bound, &["fail"]).unwrap()[0].selector();
-    assert_eq!(same_tags_header.members()[selector].member.name, "wrong");
-    let profile = Rc::new(
-        Profile::new(
-            same_tags_header,
-            c.bind(&bound, &["fail"]).unwrap(),
-            ProfileLimits::default(),
-        )
-        .unwrap(),
-    );
-    let mut session = session_over(same_tags);
-    mismatch(
-        "fail",
-        first_dispatch(&mut session, &profile, "use proof.ops\nops.wrong ()"),
-    );
-
-    // The same source under another module name: the call belongs to
-    // another provider, and is refused the same way.
-    let other = {
-        let mut declarations = Declarations::new();
-        declarations.module("other.ops", api).unwrap();
-        declarations
-    };
-    let profile = Rc::new(
-        Profile::new(
-            interface(&other),
-            c.bind(&bound, &["integer"]).unwrap(),
-            ProfileLimits::default(),
-        )
-        .unwrap(),
-    );
-    let mut session = session_over(other);
-    mismatch(
-        "integer",
-        first_dispatch(&mut session, &profile, "use other.ops\nops.integer 7"),
-    );
-    assert_eq!(c_calls(), before);
-}
-
-/// A range-only contract change is not visible at call time, so the caller
-/// builds the profile from the interface it passed to `bind`. Then `bind`
-/// itself refuses the refinement-mismatched member, and no run reaches C.
-#[test]
-fn refinement_mismatch_is_refused_at_bind_with_the_profile_interface() {
-    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    // The C function returns a complete by-value descriptor backed by static storage.
-    let c = unsafe { proof_c_descriptor() };
-    // The descriptor refers to immutable static bytes and linked code.
-    let c = unsafe { Provider::new(&c).unwrap() };
-    let before = c_calls();
-    let mut narrowed = Declarations::new();
-    narrowed
-        .module(
-            "proof.ops",
-            &include_str!("api.fipe").replace(
-                "pub integer: Integer -> Integer",
-                "pub integer: U8 -> U8",
-            ),
-        )
-        .unwrap();
-    let header = interface(&narrowed);
-    assert_eq!(
-        bind_error(&c, &header, "integer"),
-        "selected member differs from the provider declarations"
-    );
-
-    // The same interface builds the profile, so the refused member has no
-    // entry and admission refuses the run before any callback.
-    let entries = c.bind(&header, &["text"]).unwrap();
-    let profile = Rc::new(
-        Profile::new(header, entries, ProfileLimits::default()).unwrap(),
-    );
-    let mut session = session_over(narrowed);
-    let refused =
-        first_dispatch(&mut session, &profile, "use proof.ops\nops.integer 7");
-    assert!(
-        matches!(refused, Err(RunError::MissingMember { .. })),
-        "{refused:?}"
-    );
+        // The same interface builds the profile, so the refused member has
+        // no entry and admission refuses the run before any callback.
+        let entries = c.bind(&header, &["text"]).unwrap();
+        let profile = Rc::new(
+            Profile::new(header, entries, ProfileLimits::default()).unwrap(),
+        );
+        let mut session = session_over(narrowed);
+        let refused = first_dispatch(
+            &mut session,
+            &profile,
+            "use proof.ops\nops.integer 7",
+        );
+        assert!(
+            matches!(refused, Err(RunError::MissingMember { .. })),
+            "{refused:?}"
+        );
+    }
     assert_eq!(c_calls(), before);
 }

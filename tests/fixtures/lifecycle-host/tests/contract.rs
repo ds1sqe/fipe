@@ -135,9 +135,11 @@ fn other_witness() -> ResourceType {
         .iter()
         .position(|source| source.member.name == "other")
         .unwrap();
-    let entry = Entry::new(selector, Transport::Value, |(), mut call| {
-        call.pending_resource_type().unwrap()
-    });
+    let entry = Entry::new(
+        interface.provider(selector).unwrap(),
+        Transport::Value,
+        |(), mut call| call.pending_resource_type().unwrap(),
+    );
     let profile =
         Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap();
     let mut session = CheckedSession::new(

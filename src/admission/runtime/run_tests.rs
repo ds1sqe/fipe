@@ -208,7 +208,7 @@ fn counting(text: &str) -> Rc<Profile<'static, Host, Reply>> {
         .map(|(selector, source)| {
             let write = source.member.name == "write";
             Entry::new(
-                selector,
+                interface.provider(selector).unwrap(),
                 Transport::Value,
                 move |host: &mut Host, call| {
                     let seen = (
