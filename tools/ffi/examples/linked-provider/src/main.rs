@@ -1,19 +1,22 @@
 //! Explicit linked scalar providers: offline interface pairing is Host policy.
 use fipe::{
-    check, compile,
+    admission::{
+        CheckedMachine, Executable, Interface, Limits, ProducerLimits, Profile,
+        ProfileLimits, RunLimits,
+    },
+    check,
     decl::Declarations,
-    embed::{Outcome, Reply, Request},
-    lex::lex,
-    parse::parse,
+    embed::Reply,
     value::Value,
-    vm::Machine,
+    vm::Stop,
 };
 use fipe_ffi::{abi, Provider};
 use fipe_linked_rust_provider as rust_provider;
-use std::{env, fs, path::Path};
+use std::{env, fs, path::Path, rc::Rc};
 
 const MODULE: &str = "proof.ops";
 const SCRIPT: &str = "use proof.ops\n(ops.integer 42, ops.text \"hello\")";
+const MEMBERS: [&str; 3] = ["integer", "text", "fail"];
 
 extern "C" {
     fn linked_c_descriptor() -> abi::Provider;
@@ -63,58 +66,66 @@ fn paired<'a>(
     Ok(provider)
 }
 
-fn execute(provider: &mut Provider<'_>, source: &str, allowed: bool) -> Result<Value, String> {
+/// Run `source` on the checked path. Only the members in `bound` get an
+/// entry, and each entry borrows this exact provider; a run that reaches any
+/// other member is refused before any callback.
+fn execute(provider: &Provider<'_>, source: &str, bound: &[&str]) -> Result<Value, String> {
     let mut declarations = Declarations::new();
     provider
         .register(&mut declarations)
         .map_err(|error| error.to_string())?;
-    let module = parse(lex(source)).map_err(|error| format!("parse: {error:?}"))?;
-    let unit = check::check(&module, &declarations, &[], check::Options::default())
-        .map_err(|error| format!("check: {error:?}"))?;
-    let program = compile::compile(&unit);
-    let mut machine = Machine::new(Some(10_000));
-    let mut outcome = machine.run(&program);
+    let interface = Interface::check(&declarations, &[], Limits::default())
+        .map_err(|error| format!("interface: {error:?}"))?;
+    let entries = provider
+        .bind(&interface, bound)
+        .map_err(|error| error.to_string())?;
+    let profile = Profile::new(interface, entries, ProfileLimits::default())
+        .map_err(|error| format!("profile: {error:?}"))?;
+    let report = Executable::check_script(
+        source,
+        "main",
+        Vec::new(),
+        &declarations,
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .map_err(|error| format!("check: {error:?}"))?;
+    let code = report
+        .into_executable()
+        .ok_or_else(|| "check: the script has diagnostics".to_owned())?;
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000));
+    machine
+        .begin(&code, limits)
+        .map_err(|error| format!("refused: {error:?}"))?;
     loop {
-        match outcome {
-            Outcome::Request(request @ Request::Call { .. }) => {
-                let reply = {
-                    let tables = program.tables.borrow();
-                    let Request::Call {
-                        declaration,
-                        environment,
-                        ..
-                    } = &request
-                    else {
-                        unreachable!()
-                    };
-                    let declared = &tables.declarations[*declaration];
-                    let permitted = allowed
-                        && environment.is_empty()
-                        && tables.namespaces[declared.namespace] == MODULE
-                        && matches!(declared.label.as_str(), "integer" | "text" | "fail");
-                    if permitted {
-                        provider
-                            .call(&request, &tables)
-                            .map_err(|error| error.to_string())
-                    } else {
-                        Err("denied by driver".into())
-                    }
-                };
-                outcome = machine.reply(&program, Reply::Value(reply));
+        match machine.next_stop(limits).map_err(|error| format!("{error:?}"))? {
+            Stop::Request(_) => {
+                // Bound entries ignore the dispatched host value.
+                let (call, result) = machine
+                    .dispatch(&mut (), limits)
+                    .map_err(|error| format!("{error:?}"))?
+                    .into_parts();
+                let reply = Reply::Value(result.map_err(|error| error.to_string()));
+                machine
+                    .answer(&call, reply, limits)
+                    .map_err(|error| format!("reply: {error:?}"))?;
             }
-            Outcome::Request(Request::File { .. }) => return Err("unexpected file request".into()),
-            Outcome::Done(result) => {
+            Stop::Done(result) => {
                 return result.map_err(|fault| {
-                    let tables = program.tables.borrow();
+                    let view = machine.view().expect("a finished run keeps its tables");
+                    let tables = view.tables();
                     format!(
                         "fault in {} at {}..{}: {}",
                         tables.namespaces[fault.namespace],
                         fault.span.start,
                         fault.span.end,
-                        fault.reason.describe(&tables)
+                        fault.reason.describe(tables)
                     )
                 })
             }
+            Stop::Before(_) | Stop::After(..) => {}
         }
     }
 }
@@ -131,8 +142,8 @@ fn main() -> Result<(), String> {
     };
     let saved = snapshot(Path::new(&args[1]))?;
     let descriptor = language.descriptor();
-    let mut provider = paired(&descriptor, MODULE, &saved)?;
-    let result = execute(&mut provider, SCRIPT, true)?;
+    let provider = paired(&descriptor, MODULE, &saved)?;
+    let result = execute(&provider, SCRIPT, &MEMBERS)?;
     // This fixed script returns ordinary scalars; no live metadata is inspected.
     let Value::Tuple(values) = result else {
         return Err("expected tuple result".into());
@@ -177,22 +188,21 @@ mod tests {
             assert!(paired(&invalid, MODULE, saved).is_err());
             assert_eq!(calls(language), before);
 
-            let mut provider = paired(&descriptor, MODULE, saved).unwrap();
+            let provider = paired(&descriptor, MODULE, saved).unwrap();
             let source = "use proof.ops\nops.integer 42";
-            let denied = execute(&mut provider, source, false).unwrap_err();
-            assert!(denied.contains("fault in main at 14..28"), "{denied}");
-            assert!(denied.contains("denied by driver"), "{denied}");
+            // An unbound member is refused before any callback.
+            let denied = execute(&provider, source, &["text", "fail"]).unwrap_err();
+            assert!(denied.contains("refused: MissingMember"), "{denied}");
             assert_eq!(calls(language), before);
+            assert!(execute(&provider, source, &["bool"]).is_err());
+            assert_eq!(calls(language), before);
+            assert_eq!(execute(&provider, source, &MEMBERS).unwrap(), Value::Int(42));
             assert_eq!(
-                execute(&mut provider, source, true).unwrap(),
-                Value::Int(42)
-            );
-            assert_eq!(
-                execute(&mut provider, "use proof.ops\nops.text \"한\\0글\"", true).unwrap(),
+                execute(&provider, "use proof.ops\nops.text \"한\\0글\"", &MEMBERS).unwrap(),
                 Value::text("한\0글")
             );
             assert_eq!(calls(language), before + 2);
-            let failed = execute(&mut provider, "use proof.ops\nops.fail ()", true).unwrap_err();
+            let failed = execute(&provider, "use proof.ops\nops.fail ()", &MEMBERS).unwrap_err();
             assert!(failed.contains("fault in main at 14..25"), "{failed}");
             assert!(failed.contains("provider refused"), "{failed}");
             assert_eq!(calls(language), before + 3);

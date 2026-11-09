@@ -13,8 +13,12 @@ The three operations echo `Integer`, echo `String`, and return a Host failure.
 The host reads a selected interface once, compares its module and exact bytes to
 the linked descriptor, then registers into fresh declarations. Whitespace, comments
 and line endings are part of this scalar pairing. A mismatch stops before callback;
-matching bytes do not grant permission or authenticate code. Each actual call
-still needs Host authorization and its reply goes through `Machine::reply`.
+matching bytes do not grant permission or authenticate code. The host then runs
+the script on the checked path: `Provider::bind` gives each authorized member a
+`CheckedMachine` profile entry that borrows the selected provider, and every
+reply goes through `CheckedMachine::answer`. A script that reaches a member
+without an entry is refused before any callback. This is a linked static
+fixture; dynamic unload is not qualified.
 
 ## Copy before building
 
@@ -88,7 +92,8 @@ hello
 ```
 
 One serial unit test checks matching actual C/Rust calls, UTF-8 with embedded NUL,
-module/source mismatch, bad ABI metadata, file failures and denial before callback.
+module/source mismatch, bad ABI metadata, file failures, an unbound member
+refused before callback and a name that does not bind.
 It also checks the intentional provider failure remains a located VM Host Fault.
 The full scalar/layout conformance matrix belongs to the existing repository proof;
 this example does not duplicate it or establish other-target compatibility.

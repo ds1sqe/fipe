@@ -25,6 +25,25 @@ never grants authority. Status 0 carries one scalar; status 1 carries a TEXT hos
 Fault; unknown statuses, missing/duplicate emissions and invalid scalar metadata
 are contract errors.
 
+## Checked path
+
+`Provider::bind(&self, &Interface, &[&str])` turns the named members of the
+provider's module into `fipe::admission` profile entries for a
+`CheckedMachine`. Each entry's handler borrows this exact `Provider` and calls
+`Provider::call_invocation(&self, &Invocation)`, so a run admitted against the
+profile is served by this descriptor: the `H` passed to `dispatch` is ignored,
+and another provider of the same Rust type cannot serve the call. Members not
+named get no entry, so admission refuses a run that reaches one with
+`MissingMember` before any callback. `bind` refuses, before any callback, a
+name that is not one provider member of the module, a member whose contract in
+the interface differs from the provider's own declarations, and a generic or
+non-scalar parameter or result. The handler's result is
+`Result<Value, Error>`; the driver answers the call with it.
+
+This binding is qualified for linked static code only: the descriptor and its
+code live in the process image for the profile's borrow. Dynamic loading and
+unloading are not qualified. The legacy `Provider::call` path is unchanged.
+
 `Provider::call` refuses resource-marked parameter and result types, including
 container types, before invoking the callback. A genuine `Value::Resource` supplied
 to an otherwise valid scalar request is rejected too, directly or inside a
@@ -94,7 +113,8 @@ scalar proof to other targets, resources or native/LLVM execution.
 [examples/linked-provider](examples/linked-provider/README.md) supplies a small C
 object and separately compiled Rust crate, selected explicitly by a custom VM host.
 The host compares a saved `.fipi` module/source snapshot with the descriptor before
-fresh registration, then authorizes each request. It uses the existing public API
+fresh registration, then runs the script through `CheckedMachine` with entries
+bound to that provider. It uses the existing public API
 and the actual shipped header. Both manifest templates must be copied/materialized
 outside this package so Cargo does not exclude the author assets as subpackages.
 
