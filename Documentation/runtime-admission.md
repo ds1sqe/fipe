@@ -20,7 +20,7 @@ effect.
 | Type | Role |
 | --- | --- |
 | `CheckedSession` | Checks source lines like `Session` and publishes each accepted line as an `Executable`. |
-| `Executable` | Checked compiler output bound to the session that produced it. There is no conversion from a public `Unit` or `Program`. `Executable::check_script` produces one from a whole script, as `check::check_at` checks it. |
+| `Executable` | Checked compiler output. One published by a `CheckedSession` is bound to that session. `Executable::check_script` produces one from a whole script, as `check::check_at` checks it; it belongs to no session. There is no conversion from a public `Unit` or `Program`. |
 | `Interface` | The Host header, checked independently of the script's session. |
 | `Entry`, `Profile` | The handler table: one entry per implemented member, with its transport and handler closure. |
 | `CheckedMachine` | Owns a VM `Machine` and runs `Executable`s against one `Profile`. |
@@ -298,9 +298,7 @@ assert_eq!(host.reads, 1);
 `run` and `run_with_input` are `begin` or `begin_with_input` followed by stepping
 to the first `Request` or `Done`, so they have no admission path of their own.
 
-A line refused at execution admission stays published in its `CheckedSession`:
-admission refuses the run, not the source. A caller that will not run the line
-again withdraws it with `CheckedSession::withdraw`.
+An admission refusal keeps the line published; see [`withdraw`](#withdraw).
 
 ### Delayed input
 
