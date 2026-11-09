@@ -1471,6 +1471,7 @@ use crate::{
     embed::{Outcome, Reply, Request},
     session::{self, Session},
 };
+use alloc::collections::{BTreeMap, BTreeSet};
 use core::cell::{OnceCell, RefCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1642,18 +1643,19 @@ struct Published {
     next_generation: u64,
 }
 /// The interface the producer last committed, with the exact inputs that
-/// determine it.
+/// determine it and the intrinsic comparison verdicts reached against it.
 ///
 /// The key is compared in full: the declarations (Prelude included), every
 /// file by stem and syntax tree, and the interface limits. Any difference
 /// misses, so a hit returns exactly the interface a rebuild would. Only a
 /// successful build is stored, and only when its line or withdrawal
-/// commits.
+/// commits; comparisons store definite results, never errors.
 struct Remembered {
     declarations: crate::decl::Declarations,
     files: Vec<(String, crate::ast::Module)>,
     limits: super::Limits,
     interface: Rc<super::Interface>,
+    compared: Compared,
 }
 impl Remembered {
     fn matches(
@@ -1670,6 +1672,20 @@ impl Remembered {
 /// The declarations and files an interface was built from.
 type InterfaceKey =
     (crate::decl::Declarations, Vec<(String, crate::ast::Module)>);
+/// Intrinsic comparisons against one interface: the Prelude builtin labels
+/// that passed `compatible_builtin_type`, and the verdict of `corresponding`
+/// per Prelude declaration index.
+#[derive(Default)]
+struct Compared {
+    builtins: BTreeSet<String>,
+    declarations: BTreeMap<usize, bool>,
+}
+impl Compared {
+    fn absorb(&mut self, other: Self) {
+        self.builtins.extend(other.builtins);
+        self.declarations.extend(other.declarations);
+    }
+}
 pub struct Producer {
     published: RefCell<Published>,
     pub(crate) intrinsics: Rc<super::Interface>,
@@ -1724,18 +1740,27 @@ impl Producer {
             .map(|entry| Rc::clone(&entry.interface))
     }
     /// Commit what an accepted preparation learned: a freshly built
-    /// interface replaces the entry.
+    /// interface replaces the entry; comparisons against the entry's own
+    /// interface are added to it.
     fn commit(&self, context: &CompileContext) {
         let Some(interface) = context.interface.get() else {
             return;
         };
+        let compared = context.compared.take();
+        let mut slot = self.remembered.borrow_mut();
         if let Some((declarations, files)) = context.built.take() {
-            *self.remembered.borrow_mut() = Some(Remembered {
+            *slot = Some(Remembered {
                 declarations,
                 files,
                 limits: context.limits,
                 interface: Rc::clone(interface),
+                compared,
             });
+        } else if let Some(entry) = slot
+            .as_mut()
+            .filter(|entry| Rc::ptr_eq(&entry.interface, interface))
+        {
+            entry.compared.absorb(compared);
         }
     }
 
@@ -2455,6 +2480,7 @@ impl CheckedSession {
                 files: preview.files,
                 limits: self.interface_limits,
                 interface,
+                compared: Compared::default(),
             });
         }
         self.last = None;
@@ -2853,6 +2879,8 @@ pub struct CompileContext {
     /// The key of `interface` when this attempt built it rather than
     /// recalling it; committed to the producer only if the attempt is.
     built: RefCell<Option<InterfaceKey>>,
+    /// Comparisons this attempt passed against `interface`, also staged.
+    compared: RefCell<Compared>,
     prelude: OnceCell<Rc<crate::value::Prelude>>,
     natives: OnceCell<Rc<crate::vm::Natives>>,
     error: RefCell<Option<super::PrepareError>>,
@@ -2869,6 +2897,10 @@ impl CompileContext {
             limits,
             interface: OnceCell::new(),
             built: RefCell::new(None),
+            compared: RefCell::new(Compared {
+                builtins: BTreeSet::new(),
+                declarations: BTreeMap::new(),
+            }),
             prelude: OnceCell::new(),
             natives: OnceCell::new(),
             error: RefCell::new(None),
@@ -2907,6 +2939,27 @@ impl CompileContext {
         let _ = self.interface.set(Rc::clone(&interface));
         *self.built.borrow_mut() = Some((declarations.clone(), files.to_vec()));
         Ok(interface)
+    }
+    /// Whether a comparison against `interface` is already known, from the
+    /// producer's committed entry or from this attempt.
+    fn known<T>(
+        &self,
+        interface: &super::Interface,
+        find: impl Fn(&Compared) -> Option<T>,
+    ) -> Option<T> {
+        let remembered = self.owner.remembered.borrow();
+        remembered
+            .as_ref()
+            .filter(|entry| {
+                core::ptr::eq(Rc::as_ptr(&entry.interface), interface)
+            })
+            .and_then(|entry| find(&entry.compared))
+            .or_else(|| {
+                self.interface
+                    .get()
+                    .filter(|own| core::ptr::eq(Rc::as_ptr(own), interface))
+                    .and_then(|_| find(&self.compared.borrow()))
+            })
     }
     fn prelude(
         &self,
@@ -2949,6 +3002,31 @@ impl CompileContext {
         interface: &super::Interface,
         declaration: &ir::Declaration,
     ) -> Result<bool, super::PrepareError> {
+        if let Some(known) = self.known(interface, |compared| {
+            compared.declarations.get(&declaration.index).copied()
+        }) {
+            return Ok(known);
+        }
+        let known =
+            self.compare_declaration(declarations, interface, declaration)?;
+        if self
+            .interface
+            .get()
+            .is_some_and(|own| core::ptr::eq(Rc::as_ptr(own), interface))
+        {
+            self.compared
+                .borrow_mut()
+                .declarations
+                .insert(declaration.index, known);
+        }
+        Ok(known)
+    }
+    fn compare_declaration(
+        &self,
+        declarations: &crate::decl::Declarations,
+        interface: &super::Interface,
+        declaration: &ir::Declaration,
+    ) -> Result<bool, super::PrepareError> {
         let selected =
             self.source_selector(declarations, interface, declaration)?;
         match crate::infer::interface::corresponding(
@@ -2983,6 +3061,14 @@ impl CompileContext {
                 super::PrepareError::LimitExceeded { bound }
             })?;
             let meaning = &tables.meanings[index];
+            if self
+                .known(&interface, |compared| {
+                    compared.builtins.contains(&meaning.label).then_some(())
+                })
+                .is_some()
+            {
+                continue;
+            }
             crate::infer::interface::compatible_builtin_type(
                 declarations,
                 files,
@@ -2996,6 +3082,10 @@ impl CompileContext {
                 ),
             )
             .map_err(|error| prepare_error(error, &self.meter))?;
+            self.compared
+                .borrow_mut()
+                .builtins
+                .insert(meaning.label.clone());
         }
         // Prepared literals still depend on their original intrinsic contracts.
         for node in &tables.nodes {
@@ -5564,6 +5654,22 @@ mod remembered_interface_tests {
             .as_ref()
             .map(|entry| Rc::clone(&entry.interface))
     }
+    fn compared(session: &CheckedSession) -> (Vec<String>, Vec<(usize, bool)>) {
+        session.owner.remembered.borrow().as_ref().map_or_else(
+            Default::default,
+            |entry| {
+                (
+                    entry.compared.builtins.iter().cloned().collect(),
+                    entry
+                        .compared
+                        .declarations
+                        .iter()
+                        .map(|(k, v)| (*k, *v))
+                        .collect(),
+                )
+            },
+        )
+    }
     /// One step to its report, answering the file request; `cold` forgets
     /// the producer's entry before every check so each one rebuilds.
     fn step(
@@ -5611,7 +5717,7 @@ mod remembered_interface_tests {
     }
 
     #[test]
-    fn remembered_interface_matches_rebuilding_every_step() {
+    fn remembered_interface_and_comparisons_match_rebuilding_every_step() {
         let mut warm = session(ProducerLimits::default());
         let mut cold = session(ProducerLimits::default());
         let mut previous = None;
@@ -5679,7 +5785,61 @@ mod remembered_interface_tests {
             }
             previous = Some(interface);
         }
+        comparisons_match_fresh_ones(&warm);
     }
+    /// Every remembered comparison is the verdict a fresh comparison gives.
+    fn comparisons_match_fresh_ones(warm: &CheckedSession) {
+        let interface = remembered(warm).unwrap();
+        let (builtins, declarations) = compared(warm);
+        assert!(!builtins.is_empty());
+        assert!(!declarations.is_empty());
+        let intrinsics = &warm.owner.intrinsics;
+        for label in &builtins {
+            crate::infer::interface::compatible_builtin_type(
+                warm.source.admission_declarations(),
+                warm.source.admission_files(),
+                &interface,
+                &warm.owner.canonical,
+                intrinsics,
+                label,
+                &mut super::super::Meter::with_run(
+                    Limits::default(),
+                    Rc::new(RunMeter::new(ProducerLimits::default())),
+                ),
+            )
+            .unwrap();
+        }
+        let context = CompileContext::new(
+            Rc::clone(&warm.owner),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+            Limits::default(),
+        );
+        for (index, verdict) in declarations {
+            let declaration = ir::Declaration {
+                index,
+                ..warm
+                    .source
+                    .admission_tables()
+                    .unwrap()
+                    .declarations
+                    .iter()
+                    .find(|d| d.index == index)
+                    .unwrap()
+                    .clone()
+            };
+            assert_eq!(
+                context
+                    .compare_declaration(
+                        warm.source.admission_declarations(),
+                        &interface,
+                        &declaration,
+                    )
+                    .unwrap(),
+                verdict
+            );
+        }
+    }
+
     #[test]
     fn any_change_to_the_key_misses() {
         let mut warm = session(ProducerLimits::default());
@@ -5843,6 +6003,7 @@ mod remembered_interface_tests {
                 // Tighten only the later line's meter.
                 limited.limits = limits;
                 let before = remembered(&limited).unwrap();
+                let compared_before = compared(&limited);
                 let source = String::from(limited.source.source());
                 assert!(
                     matches!(
@@ -5857,6 +6018,7 @@ mod remembered_interface_tests {
                         &remembered(&limited).unwrap(),
                         &before
                     ));
+                    assert_eq!(compared(&limited), compared_before);
                 } else {
                     assert!(remembered(&limited).is_none());
                 }

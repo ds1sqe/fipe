@@ -534,14 +534,15 @@ the same limits while stepping.
 A `CheckedSession` builds its source interface once per file set, and the
 builder pays. The line, reply or withdrawal that builds it is charged for the
 whole build on its own meter, and is refused at its limit exactly as if
-nothing were cached. When that entry commits, the session keeps the interface.
-A later entry whose declarations, files and interface `Limits` are all equal
-reuses it and pays only its own work. A changed file set rebuilds and pays
-again. A refused entry keeps nothing, so the session and what it keeps stay as
-they were. Reuse only removes charges, so any limit that refuses a reusing
-entry also refuses the same entry when it rebuilds. Comparing the reuse key is
-not charged: the declarations were charged when the session was created, and
-the files when their replies arrived.
+nothing were cached. When that entry commits, the session keeps the interface
+and every intrinsic comparison verdict reached against it (errors are never
+kept). A later entry whose declarations, files and interface `Limits` are all
+equal reuses them and pays only its own work. A changed file set rebuilds and
+pays again. A refused entry keeps nothing, so the session and what it keeps
+stay as they were. Reuse only removes charges, so any limit that refuses a
+reusing entry also refuses the same entry when it rebuilds. Comparing the
+reuse key is not charged: the declarations were charged when the session was
+created, and the files when their replies arrived.
 
 These are logical quotas. They do not bound CPU time, heap, stack depth or
 latency.
