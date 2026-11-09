@@ -184,13 +184,20 @@ impl<'a> Provider<'a> {
     /// provider, so a run admitted against it is served by this descriptor;
     /// the `H` passed to `CheckedMachine::dispatch` is ignored, so another
     /// provider of the same Rust type cannot serve it. Each entry also keeps
-    /// the label and scalar tags of the member it was bound for, and refuses
-    /// any other call with [`Error::Mismatch`] before the callback runs.
-    /// That holds even when the profile is built from a different interface
-    /// than `interface`, for example with members reordered: no member left
-    /// out, and no contract `bind` refused, reaches the callback. With the
-    /// same interface, admission refuses a run that reaches a member left
-    /// out with `MissingMember` before any callback.
+    /// the label, module and scalar tags of the member it was bound for, and
+    /// refuses any other call with [`Error::Mismatch`] before the callback
+    /// runs, so it never serves another label, module, arity or scalar type
+    /// tag. That holds even when the profile is built from a different
+    /// interface than `interface`, for example with members reordered.
+    ///
+    /// A difference only in a range or `where` refinement (`U8` instead of
+    /// `Integer`) is not detected at call time, because the call carries no
+    /// refinements. `bind` refuses such a member, so build the `Profile`
+    /// from the same `interface`; then no contract `bind` refused reaches
+    /// the callback. A planned Core change makes each entry record its bound
+    /// contract, refinements included, so that building a profile refuses a
+    /// mismatch. With the same interface, admission refuses a run that
+    /// reaches a member left out with `MissingMember` before any callback.
     ///
     /// Static linking only: the descriptor's code must stay loaded for `'p`.
     /// Dynamic unloading is not qualified.

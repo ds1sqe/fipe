@@ -643,3 +643,46 @@ fn bound_entries_refuse_same_tags_and_other_modules() {
     );
     assert_eq!(c_calls(), before);
 }
+
+/// A range-only contract change is not visible at call time, so the caller
+/// builds the profile from the interface it passed to `bind`. Then `bind`
+/// itself refuses the refinement-mismatched member, and no run reaches C.
+#[test]
+fn refinement_mismatch_is_refused_at_bind_with_the_profile_interface() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    // The C function returns a complete by-value descriptor backed by static storage.
+    let c = unsafe { proof_c_descriptor() };
+    // The descriptor refers to immutable static bytes and linked code.
+    let c = unsafe { Provider::new(&c).unwrap() };
+    let before = c_calls();
+    let mut narrowed = Declarations::new();
+    narrowed
+        .module(
+            "proof.ops",
+            &include_str!("api.fipe").replace(
+                "pub integer: Integer -> Integer",
+                "pub integer: U8 -> U8",
+            ),
+        )
+        .unwrap();
+    let header = interface(&narrowed);
+    assert_eq!(
+        bind_error(&c, &header, "integer"),
+        "selected member differs from the provider declarations"
+    );
+
+    // The same interface builds the profile, so the refused member has no
+    // entry and admission refuses the run before any callback.
+    let entries = c.bind(&header, &["text"]).unwrap();
+    let profile = Rc::new(
+        Profile::new(header, entries, ProfileLimits::default()).unwrap(),
+    );
+    let mut session = session_over(narrowed);
+    let refused =
+        first_dispatch(&mut session, &profile, "use proof.ops\nops.integer 7");
+    assert!(
+        matches!(refused, Err(RunError::MissingMember { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(c_calls(), before);
+}

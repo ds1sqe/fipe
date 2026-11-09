@@ -33,20 +33,27 @@ provider's module into `fipe::admission` profile entries for a
 `Provider::call_invocation(&self, &Invocation)`, so a run admitted against the
 profile is served by this descriptor: the `H` passed to `dispatch` is ignored,
 and another provider of the same Rust type cannot serve the call. Each entry
-also keeps the label and scalar tags of the member it was bound for, and
-refuses any other call with `Error::Mismatch` before the callback runs. This
-holds even when the profile is built from a different `Interface` than the one
-passed to `bind` (members reordered, or a changed contract): no member left
-out, and no contract `bind` refused, reaches the callback. With the same
-interface, members not named get no entry, so admission refuses a run that
-reaches one with `MissingMember` before any callback. `bind` refuses, before
-any callback, a name that is not one provider member of the module, a name
-given twice, a member whose contract in the interface differs from the
-provider's own declarations, and a generic or non-scalar parameter or result.
+also keeps the label, module and scalar tags of the member it was bound for,
+and refuses any other call with `Error::Mismatch` before the callback runs, so
+a bound entry never serves a call for another label, module, arity or scalar
+type tag. This holds even when the profile is built from a different
+`Interface` than the one passed to `bind`, for example with members
+reordered. A difference only in a range or `where` refinement (`U8` instead
+of `Integer`) is not detected at call time: the call the handler sees has its
+refinements erased. `bind` refuses such a member, so build the `Profile` from
+the same `Interface` you passed to `bind`; then no contract `bind` refused
+reaches the callback. A planned Core change makes each admission entry record
+the contract it was bound against, refinements included, so that building a
+profile refuses a mismatch. With the same interface, members not named get no
+entry, so admission refuses a run that reaches one with `MissingMember` before
+any callback. `bind` refuses, before any callback, a name that is not one
+provider member of the module, a name given twice, a member whose contract in
+the interface differs from the provider's own declarations, and a generic or
+non-scalar parameter or result.
 The handler's result is `Result<Value, Error>`; the driver answers the call
-with it. A wrongly typed reply is refused by the checked path's reply preflight
-with `RunError::InvalidReply`, leaving the call waiting; on the legacy path,
-`Machine::reply` turns it into a Fault.
+with it. A reply of the wrong type (`Text` for an `Integer` result) is refused
+by the checked path's reply preflight with `RunError::InvalidReply`, leaving
+the call waiting; on the legacy path, `Machine::reply` turns it into a Fault.
 
 This binding is qualified for linked static code only: the descriptor and its
 code live in the process image for the profile's borrow. Dynamic loading and
