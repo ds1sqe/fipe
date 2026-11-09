@@ -1641,10 +1641,40 @@ struct Published {
     next_revision: u64,
     next_generation: u64,
 }
+/// The interface the producer last committed, with the exact inputs that
+/// determine it.
+///
+/// The key is compared in full: the declarations (Prelude included), every
+/// file by stem and syntax tree, and the interface limits. Any difference
+/// misses, so a hit returns exactly the interface a rebuild would. Only a
+/// successful build is stored, and only when its line or withdrawal
+/// commits.
+struct Remembered {
+    declarations: crate::decl::Declarations,
+    files: Vec<(String, crate::ast::Module)>,
+    limits: super::Limits,
+    interface: Rc<super::Interface>,
+}
+impl Remembered {
+    fn matches(
+        &self,
+        declarations: &crate::decl::Declarations,
+        files: &[(String, crate::ast::Module)],
+        limits: super::Limits,
+    ) -> bool {
+        self.limits == limits
+            && self.files.as_slice() == files
+            && self.declarations == *declarations
+    }
+}
+/// The declarations and files an interface was built from.
+type InterfaceKey =
+    (crate::decl::Declarations, Vec<(String, crate::ast::Module)>);
 pub struct Producer {
     published: RefCell<Published>,
     pub(crate) intrinsics: Rc<super::Interface>,
     canonical: crate::decl::Declarations,
+    remembered: RefCell<Option<Remembered>>,
 }
 impl Producer {
     /// A fresh producer over valid `declarations`, with nothing published.
@@ -1676,7 +1706,37 @@ impl Producer {
             }),
             intrinsics: Rc::new(intrinsics),
             canonical,
+            remembered: RefCell::new(None),
         }))
+    }
+
+    /// The committed interface for exactly these inputs, if any.
+    fn recall(
+        &self,
+        declarations: &crate::decl::Declarations,
+        files: &[(String, crate::ast::Module)],
+        limits: super::Limits,
+    ) -> Option<Rc<super::Interface>> {
+        self.remembered
+            .borrow()
+            .as_ref()
+            .filter(|entry| entry.matches(declarations, files, limits))
+            .map(|entry| Rc::clone(&entry.interface))
+    }
+    /// Commit what an accepted preparation learned: a freshly built
+    /// interface replaces the entry.
+    fn commit(&self, context: &CompileContext) {
+        let Some(interface) = context.interface.get() else {
+            return;
+        };
+        if let Some((declarations, files)) = context.built.take() {
+            *self.remembered.borrow_mut() = Some(Remembered {
+                declarations,
+                files,
+                limits: context.limits,
+                interface: Rc::clone(interface),
+            });
+        }
     }
 
     /// Publish a prepared catalog as the latest; its compiled code, if
@@ -2288,6 +2348,7 @@ impl CheckedSession {
         };
         let revision = prepared.0.revision;
         let executable = self.owner.publish(prepared, &meter);
+        self.owner.commit(context);
         self.previous_last = None;
         self.last = Some(LastPublished { revision, original });
         Outcome::Done(Ok(CheckedReport {
@@ -2332,13 +2393,24 @@ impl CheckedSession {
         else {
             return Err(super::PrepareError::InvalidTicket);
         };
-        let interface = crate::infer::interface::check_context_bounded(
+        let recalled = self.owner.recall(
             self.source.admission_declarations(),
             &preview.files,
             self.interface_limits,
-            Rc::clone(&meter),
-        )
-        .map_err(|error| prepare_error(error, &meter))?;
+        );
+        let built = recalled.is_none();
+        let interface = match recalled {
+            Some(interface) => interface,
+            None => Rc::new(
+                crate::infer::interface::check_context_bounded(
+                    self.source.admission_declarations(),
+                    &preview.files,
+                    self.interface_limits,
+                    Rc::clone(&meter),
+                )
+                .map_err(|error| prepare_error(error, &meter))?,
+            ),
+        };
         let mut state = self.owner.published.borrow_mut();
         let revision = state.next_revision;
         let next_revision = revision
@@ -2362,7 +2434,7 @@ impl CheckedSession {
             tables: Rc::new(RefCell::new(core::mem::take(
                 &mut preview.tables.0,
             ))),
-            interface: Rc::new(interface),
+            interface: Rc::clone(&interface),
             generations,
             revision,
             source: preview.source,
@@ -2377,6 +2449,14 @@ impl CheckedSession {
         state.latest = Some(Rc::clone(&catalog));
         state.next_revision = next_revision;
         state.next_generation = next;
+        if built {
+            *self.owner.remembered.borrow_mut() = Some(Remembered {
+                declarations: self.source.admission_declarations().clone(),
+                files: preview.files,
+                limits: self.interface_limits,
+                interface,
+            });
+        }
         self.last = None;
         self.pending_source = None;
         Ok(Some(CheckedWithdrawal {
@@ -2700,13 +2780,18 @@ mod session_tests {
     fn late_snapshot_limit_preserves_prefix_catalog_cache_and_old_ticket() {
         let mut measured = new();
         let report = done(measured.line("x = 1")).unwrap();
-        let baseline = report.executable().unwrap().preparation_charges();
+        let first = report.executable().unwrap().preparation_charges();
         // Construction is this same default context plus its independent prefix.
         // Twice the measured work covers both, while staying below defaults.
-        let cap = baseline
+        let cap = first
             .work
             .saturating_mul(2)
             .min(ProducerLimits::default().work);
+        // The first line built and paid for the interface; the line under test
+        // recalls it (C9), so size it from a measured recalling line instead.
+        let report = done(measured.line("text = \"a\"")).unwrap();
+        let baseline = report.executable().unwrap().preparation_charges();
+        assert!(baseline.work < first.work);
         let mut session = CheckedSession::new(
             crate::decl::Declarations::new(),
             check::Options::default(),
@@ -2726,6 +2811,9 @@ mod session_tests {
         // frozen source require two more. Fail in that real post-accept copy,
         // without making the ordinary checker process a huge list of nodes.
         let length = usize::try_from((cap - baseline.work) / 5).unwrap() + 64;
+        // The text charge and the recalled line's own work still fit, so the
+        // limit is reached only after acceptance.
+        assert!(baseline.work + 4 * u64::try_from(length).unwrap() < cap);
         let mut source = String::from("text = \"");
         source.extend(core::iter::repeat_n('a', length));
         source.push('"');
@@ -2762,6 +2850,9 @@ pub struct CompileContext {
     meter: Rc<RunMeter>,
     limits: super::Limits,
     interface: OnceCell<Rc<super::Interface>>,
+    /// The key of `interface` when this attempt built it rather than
+    /// recalling it; committed to the producer only if the attempt is.
+    built: RefCell<Option<InterfaceKey>>,
     prelude: OnceCell<Rc<crate::value::Prelude>>,
     natives: OnceCell<Rc<crate::vm::Natives>>,
     error: RefCell<Option<super::PrepareError>>,
@@ -2777,6 +2868,7 @@ impl CompileContext {
             meter,
             limits,
             interface: OnceCell::new(),
+            built: RefCell::new(None),
             prelude: OnceCell::new(),
             natives: OnceCell::new(),
             error: RefCell::new(None),
@@ -2796,6 +2888,14 @@ impl CompileContext {
         if let Some(interface) = self.interface.get() {
             return Ok(Rc::clone(interface));
         }
+        // A recalled interface was built and paid for by the line that
+        // committed it; this attempt pays nothing for it (C9).
+        if let Some(interface) =
+            self.owner.recall(declarations, files, self.limits)
+        {
+            let _ = self.interface.set(Rc::clone(&interface));
+            return Ok(interface);
+        }
         let interface = crate::infer::interface::check_context_bounded(
             declarations,
             files,
@@ -2805,6 +2905,7 @@ impl CompileContext {
         .map_err(|error| prepare_error(error, &self.meter))?;
         let interface = Rc::new(interface);
         let _ = self.interface.set(Rc::clone(&interface));
+        *self.built.borrow_mut() = Some((declarations.clone(), files.to_vec()));
         Ok(interface)
     }
     fn prelude(
@@ -5416,5 +5517,367 @@ mod nominal_role_tests {
             outcome,
             Outcome::Done(Ok(crate::value::Value::Record(_)))
         ));
+    }
+}
+
+#[cfg(test)]
+mod remembered_interface_tests {
+    use super::*;
+    use crate::admission::{Limits, PrepareError, ProducerLimits};
+    use alloc::format;
+
+    /// Ten steps: plain lines, a diagnostic, and a file reply that changes
+    /// the file set mid-session.
+    const LINES: [&str; 10] = [
+        "a1 = 1",
+        "a2 = a1 + 1",
+        "s = \"text\"",
+        "missing_name",
+        "use definitions\ndefinitions.answer",
+        "a3 = a2 + definitions.answer",
+        "make = n => [n, n + 1]\nk = make a3\nk",
+        "pair = (s, 1.5)",
+        "a4 = a3 * 7",
+        "(a4, pair, k)",
+    ];
+    const FILE: &str = "pub answer = 7";
+
+    fn session(limits: ProducerLimits) -> CheckedSession {
+        CheckedSession::new(
+            crate::decl::Declarations::new(),
+            check::Options::default(),
+            Limits::default(),
+            limits,
+        )
+        .unwrap()
+    }
+    fn forget(session: &CheckedSession) {
+        *session.owner.remembered.borrow_mut() = None;
+    }
+    fn remembered(
+        session: &CheckedSession,
+    ) -> Option<Rc<super::super::Interface>> {
+        session
+            .owner
+            .remembered
+            .borrow()
+            .as_ref()
+            .map(|entry| Rc::clone(&entry.interface))
+    }
+    /// One step to its report, answering the file request; `cold` forgets
+    /// the producer's entry before every check so each one rebuilds.
+    fn step(
+        session: &mut CheckedSession,
+        text: &str,
+        cold: bool,
+    ) -> Result<CheckedReport, PrepareError> {
+        if cold {
+            forget(session);
+        }
+        match session.line(text) {
+            Outcome::Done(report) => report,
+            Outcome::Request(Request::File { .. }) => {
+                if cold {
+                    forget(session);
+                }
+                match session.reply(Reply::File(Some(FILE.into()))).unwrap() {
+                    Outcome::Done(report) => report,
+                    Outcome::Request(_) => panic!("second request"),
+                }
+            }
+            Outcome::Request(_) => panic!("host call"),
+        }
+    }
+    fn rebuilt(session: &CheckedSession) -> String {
+        format!(
+            "{:?}",
+            crate::infer::interface::check_context_bounded(
+                session.source.admission_declarations(),
+                session.source.admission_files(),
+                Limits::default(),
+                Rc::new(RunMeter::new(ProducerLimits::default())),
+            )
+            .unwrap()
+        )
+    }
+    fn at_most(
+        charges: super::super::Charges,
+        bound: super::super::Charges,
+    ) -> bool {
+        charges.nodes <= bound.nodes
+            && charges.edges <= bound.edges
+            && charges.members <= bound.members
+            && charges.work <= bound.work
+    }
+
+    #[test]
+    fn remembered_interface_matches_rebuilding_every_step() {
+        let mut warm = session(ProducerLimits::default());
+        let mut cold = session(ProducerLimits::default());
+        let mut previous = None;
+        for (index, text) in LINES.into_iter().enumerate() {
+            let hot = step(&mut warm, text, false).unwrap();
+            let rebuilt_report = step(&mut cold, text, true).unwrap();
+            assert_eq!(hot.source(), rebuilt_report.source());
+            assert_eq!(
+                format!("{:?}", hot.diagnostics()),
+                format!("{:?}", rebuilt_report.diagnostics()),
+                "line {index}"
+            );
+            assert_eq!(
+                format!("{:?}", hot.warnings()),
+                format!("{:?}", rebuilt_report.warnings())
+            );
+            assert_eq!(
+                hot.accepted().is_some(),
+                rebuilt_report.accepted().is_some()
+            );
+            assert_eq!(
+                hot.executable().is_some(),
+                rebuilt_report.executable().is_some()
+            );
+            assert_eq!(warm.source.source(), cold.source.source());
+            let interface = remembered(&warm).unwrap();
+            // A cold executable's catalog holds the interface its step just
+            // built; other steps compare against a fresh build here.
+            if let (Some(hot), Some(rebuilt_executable)) =
+                (hot.executable(), rebuilt_report.executable())
+            {
+                assert!(Rc::ptr_eq(&hot.0.catalog.interface, &interface));
+                assert_eq!(
+                    format!("{:?}", hot.0.catalog.interface),
+                    format!("{:?}", rebuilt_executable.0.catalog.interface)
+                );
+                assert_eq!(
+                    *hot.0.catalog.tables.borrow(),
+                    *rebuilt_executable.0.catalog.tables.borrow()
+                );
+                assert_eq!(
+                    hot.0.catalog.prelude_selectors,
+                    rebuilt_executable.0.catalog.prelude_selectors
+                );
+                // Recalling only removes charges; it never adds any.
+                assert!(at_most(
+                    hot.preparation_charges(),
+                    rebuilt_executable.preparation_charges()
+                ));
+            } else {
+                assert_eq!(format!("{interface:?}"), rebuilt(&warm));
+            }
+            match index {
+                0 => assert!(previous.is_none()),
+                // The file reply changed the file set: that step must miss.
+                4 => {
+                    assert!(!Rc::ptr_eq(
+                        previous.as_ref().unwrap(),
+                        &interface
+                    ));
+                }
+                _ => {
+                    assert!(Rc::ptr_eq(previous.as_ref().unwrap(), &interface));
+                }
+            }
+            previous = Some(interface);
+        }
+    }
+    #[test]
+    fn any_change_to_the_key_misses() {
+        let mut warm = session(ProducerLimits::default());
+        step(&mut warm, LINES[4], false).unwrap();
+        let declarations = warm.source.admission_declarations().clone();
+        let files = warm.source.admission_files().to_vec();
+        let owner = &warm.owner;
+        assert!(owner
+            .recall(&declarations, &files, Limits::default())
+            .is_some());
+        assert!(owner
+            .recall(&declarations, &[], Limits::default())
+            .is_none());
+        let mut edited = files.clone();
+        edited[0].1 =
+            crate::parse::parse(crate::lex::lex("pub answer = 8")).unwrap();
+        assert!(owner
+            .recall(&declarations, &edited, Limits::default())
+            .is_none());
+        let mut renamed = files.clone();
+        renamed[0].0 = "other".into();
+        assert!(owner
+            .recall(&declarations, &renamed, Limits::default())
+            .is_none());
+        let mut host = declarations.clone();
+        host.module("host", "pub extra: Integer").unwrap();
+        assert!(owner.recall(&host, &files, Limits::default()).is_none());
+        let tighter = Limits {
+            work: Limits::default().work - 1,
+            ..Limits::default()
+        };
+        assert!(owner.recall(&declarations, &files, tighter).is_none());
+    }
+
+    #[test]
+    fn first_line_at_the_interface_limit_is_refused_as_before() {
+        let charged =
+            step(&mut session(ProducerLimits::default()), "x = 1", false)
+                .unwrap()
+                .executable()
+                .unwrap()
+                .preparation_charges();
+        // Construction uses its own meter; only the line's meter is limited.
+        let limited = |limits| {
+            let mut session = session(ProducerLimits::default());
+            session.limits = limits;
+            session
+        };
+        // Exactly the charged quota admits the building line.
+        let exact = ProducerLimits {
+            nodes: charged.nodes,
+            edges: charged.edges,
+            members: charged.members,
+            work: charged.work,
+        };
+        let mut admitted = limited(exact);
+        let report = step(&mut admitted, "x = 1", false).unwrap();
+        assert_eq!(report.executable().unwrap().preparation_charges(), charged);
+        assert!(remembered(&admitted).is_some());
+        // One less in any charged counter refuses it, remembering nothing.
+        for (bound, charge, limit) in [
+            (
+                RunBound::Nodes,
+                charged.nodes,
+                ProducerLimits {
+                    nodes: charged.nodes.saturating_sub(1),
+                    ..exact
+                },
+            ),
+            (
+                RunBound::Edges,
+                charged.edges,
+                ProducerLimits {
+                    edges: charged.edges.saturating_sub(1),
+                    ..exact
+                },
+            ),
+            (
+                RunBound::Members,
+                charged.members,
+                ProducerLimits {
+                    members: charged.members.saturating_sub(1),
+                    ..exact
+                },
+            ),
+            (
+                RunBound::Work,
+                usize::try_from(charged.work).unwrap(),
+                ProducerLimits {
+                    work: charged.work.saturating_sub(1),
+                    ..exact
+                },
+            ),
+        ] {
+            if charge == 0 {
+                continue;
+            }
+            let mut refused = limited(limit);
+            assert!(
+                matches!(
+                    step(&mut refused, "x = 1", false),
+                    Err(PrepareError::LimitExceeded { bound: refused_bound }) if refused_bound == bound
+                ),
+                "{bound:?}"
+            );
+            assert!(remembered(&refused).is_none());
+            assert_eq!(refused.source.source(), "");
+            assert!(refused.owner.published.borrow().latest.is_none());
+        }
+    }
+
+    #[test]
+    fn a_recalling_line_is_refused_wherever_its_rebuilding_twin_is() {
+        let mut warm = session(ProducerLimits::default());
+        let mut cold = session(ProducerLimits::default());
+        step(&mut warm, "x = 1", false).unwrap();
+        step(&mut cold, "x = 1", false).unwrap();
+        let text = "y = x + 1";
+        let hit = step(&mut warm, text, false)
+            .unwrap()
+            .executable()
+            .unwrap()
+            .preparation_charges();
+        let miss = step(&mut cold, text, true)
+            .unwrap()
+            .executable()
+            .unwrap()
+            .preparation_charges();
+        assert!(hit.nodes <= miss.nodes && hit.edges <= miss.edges);
+        assert!(hit.members <= miss.members && hit.work < miss.work);
+        // Below the recalling line's own charge in any counter, both the
+        // recalling and the rebuilding line are refused, and neither changes
+        // the session or the remembered interface.
+        let full = ProducerLimits::default();
+        for (bound, limits) in [
+            (
+                RunBound::Nodes,
+                ProducerLimits {
+                    nodes: hit.nodes - 1,
+                    ..full
+                },
+            ),
+            (
+                RunBound::Edges,
+                ProducerLimits {
+                    edges: hit.edges - 1,
+                    ..full
+                },
+            ),
+            (
+                RunBound::Work,
+                ProducerLimits {
+                    work: hit.work - 1,
+                    ..full
+                },
+            ),
+        ] {
+            for recall in [true, false] {
+                let mut limited = session(full);
+                step(&mut limited, "x = 1", false).unwrap();
+                // Tighten only the later line's meter.
+                limited.limits = limits;
+                let before = remembered(&limited).unwrap();
+                let source = String::from(limited.source.source());
+                assert!(
+                    matches!(
+                        step(&mut limited, text, !recall),
+                        Err(PrepareError::LimitExceeded { bound: refused }) if refused == bound
+                    ),
+                    "{bound:?} recall={recall}"
+                );
+                assert_eq!(limited.source.source(), source);
+                if recall {
+                    assert!(Rc::ptr_eq(
+                        &remembered(&limited).unwrap(),
+                        &before
+                    ));
+                } else {
+                    assert!(remembered(&limited).is_none());
+                }
+            }
+        }
+        // Exactly the recalling line's charge admits it.
+        let mut exact = session(ProducerLimits::default());
+        step(&mut exact, "x = 1", false).unwrap();
+        exact.limits = ProducerLimits {
+            nodes: hit.nodes,
+            edges: hit.edges,
+            members: hit.members,
+            work: hit.work,
+        };
+        assert_eq!(
+            step(&mut exact, text, false)
+                .unwrap()
+                .executable()
+                .unwrap()
+                .preparation_charges(),
+            hit
+        );
     }
 }
