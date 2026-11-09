@@ -14,6 +14,159 @@ use std::{
     time::SystemTime,
 };
 
+/// One std member's implementation: the `namespace.label` it answers
+/// and its body, the one every route to the member dispatches through.
+struct Member {
+    key: &'static str,
+    body: fn(&mut Host, &Call<'_>) -> Result<Value, String>,
+}
+
+/// Every member the std host implements, by `namespace.label`.
+const MEMBERS: &[Member] = &[
+    // A source or a sink is its path as written; an entry is the file
+    // system's; a missing one Faults, as the conformance host's does.
+    // One body serves the three `read`s (`Src`, `Sink`, `Entry`).
+    member("commands.read", |_, call| {
+        let prelude = call.prelude();
+        let declared = &call.tables.declarations[call.declaration];
+        Ok(match read_target(call.tables, &declared.ty) {
+            Some("Entry") => prelude.ok(call
+                .entries()
+                .at(&call.base, &call.text(0))?
+                .ok_or_else(|| format!("no entry {}", call.text(0)))?),
+            _ => prelude.ok(Value::text(&call.text(0))),
+        })
+    }),
+    member("commands.ls", |_, call| {
+        call.entries().list(
+            &call.base,
+            &call.text(0),
+            call.flag(2).then(|| call.number(3)),
+            &call.text(4),
+        )
+    }),
+    member("fs.list", |_, call| {
+        let written = Path::new(&call.text(0)).join(call.text(1));
+        let written = written.to_string_lossy();
+        call.entries().list(&call.base, &written, None, "*")
+    }),
+    member("commands.find", |_, call| {
+        let prelude = call.prelude();
+        Ok(call
+            .entries()
+            .at(&call.base, &call.text(0))?
+            .map_or_else(|| prelude.nothing(), |entry| prelude.just(entry)))
+    }),
+    member("commands.cat", |_, call| {
+        let path = call.base.join(call.text(0));
+        let bytes = fs::read(&path).map_err(|error| {
+            format!("cannot read {}: {error}", call.text(0))
+        })?;
+        let body = String::from_utf8(bytes)
+            .map_err(|_| format!("{} is not UTF-8 text", call.text(0)))?;
+        Ok(Value::text(&body))
+    }),
+    member("commands.grep", |_, call| {
+        let pattern = call.text(0);
+        let lines: String = call
+            .text(1)
+            .lines()
+            .filter(|line| line.contains(pattern.as_str()))
+            .flat_map(|line| [line, "\n"])
+            .collect();
+        Ok(Value::text(&lines))
+    }),
+    member("commands.rm", |host, call| {
+        Ok(host.remove(call, &call.text(0)))
+    }),
+    member("fs.remove", |host, call| {
+        let written = Path::new(&call.text(0)).join(call.text(1));
+        Ok(host.remove(call, &written.to_string_lossy()))
+    }),
+    member("commands.put", |host, call| host.write(call, true)),
+    member("commands.append", |host, call| host.write(call, false)),
+    member("commands.root", |_, _| Ok(Value::text("/"))),
+    member("commands.out", |_, _| Ok(Value::text("out"))),
+    member("commands.Rd", |host, call| host.resource(call.number(0))),
+    member("sys.lookup", |host, call| {
+        host.lookup(&call.base.join(call.text(0)).join(call.text(1)))
+    }),
+    member("fs.size", |_, call| {
+        Ok(match call.arguments.first() {
+            Some(Value::Record(record)) => record.fields[2].clone(),
+            _ => Value::Int(0),
+        })
+    }),
+    member("cli.args", |host, _| {
+        Ok(Value::seq(
+            host.args.iter().map(|arg| Value::text(arg)).collect(),
+        ))
+    }),
+    member("cli.env", |_, call| {
+        let prelude = call.prelude();
+        Ok(std::env::var(call.text(0)).map_or_else(
+            |_| prelude.nothing(),
+            |value| prelude.just(Value::text(&value)),
+        ))
+    }),
+    member("text.trim", |_, call| Ok(Value::text(call.text(0).trim()))),
+    member("text.wrap", |_, call| {
+        Ok(Value::text(&wrap(&call.text(1), call.number(0))))
+    }),
+];
+
+const fn member(
+    key: &'static str,
+    body: fn(&mut Host, &Call<'_>) -> Result<Value, String>,
+) -> Member {
+    Member { key, body }
+}
+
+/// The member answering `key`, a `namespace.label`.
+fn find(key: &str) -> Option<&'static Member> {
+    MEMBERS.iter().find(|member| member.key == key)
+}
+
+/// A host call as the member bodies read it, from a legacy request or
+/// a checked invocation alike.
+struct Call<'a> {
+    tables: &'a Tables,
+    declaration: usize,
+    arguments: &'a [Value],
+    /// Where paths resolve: see [`Host::base`].
+    base: PathBuf,
+}
+
+impl Call<'_> {
+    fn prelude(&self) -> Prelude {
+        Prelude::new(self.tables)
+    }
+
+    const fn entries(&self) -> Entries<'_> {
+        Entries {
+            tables: self.tables,
+        }
+    }
+
+    fn text(&self, at: usize) -> String {
+        text(self.arguments.get(at))
+    }
+
+    fn flag(&self, at: usize) -> bool {
+        let prelude = self.prelude();
+        self.arguments
+            .get(at)
+            .is_some_and(|value| prelude.is_true(value))
+    }
+
+    fn number(&self, at: usize) -> usize {
+        match self.arguments.get(at) {
+            Some(Value::Int(n)) => usize::try_from(*n).unwrap_or(0),
+            _ => 0,
+        }
+    }
+}
+
 impl Host {
     /// Answer a request: a host call performed, or a file module's
     /// source read from the working directory (`<stem>.fipe`).
@@ -33,9 +186,34 @@ impl Host {
                 arguments,
                 environment,
             } => {
-                let base = self.base(environment, tables);
-                Reply::Value(self.call(tables, *declaration, arguments, &base))
+                let call =
+                    self.call(tables, *declaration, arguments, environment);
+                let declared = &tables.declarations[*declaration];
+                let key = format!(
+                    "{}.{}",
+                    tables.namespaces[declared.namespace], declared.label
+                );
+                Reply::Value(find(&key).map_or_else(
+                    || Err(format!("the std host has no {key}")),
+                    |member| (member.body)(self, &call),
+                ))
             }
+        }
+    }
+
+    /// A call's view for the member bodies.
+    fn call<'a>(
+        &self,
+        tables: &'a Tables,
+        declaration: usize,
+        arguments: &'a [Value],
+        environment: &[(usize, Value)],
+    ) -> Call<'a> {
+        Call {
+            tables,
+            declaration,
+            arguments,
+            base: self.base(environment, tables),
         }
     }
 
@@ -54,113 +232,10 @@ impl Host {
             .unwrap_or_else(|| self.policy.cwd().to_path_buf())
     }
 
-    fn call(
-        &mut self,
-        tables: &Tables,
-        declaration: usize,
-        arguments: &[Value],
-        base: &Path,
-    ) -> Result<Value, String> {
-        let prelude = Prelude::new(tables);
-        let declared = &tables.declarations[declaration];
-        let key = format!(
-            "{}.{}",
-            tables.namespaces[declared.namespace], declared.label
-        );
-        let text = |at: usize| text(arguments.get(at));
-        let flag = |at: usize| {
-            arguments
-                .get(at)
-                .is_some_and(|value| prelude.is_true(value))
-        };
-        let number = |at: usize| match arguments.get(at) {
-            Some(Value::Int(n)) => usize::try_from(*n).unwrap_or(0),
-            _ => 0,
-        };
-        let entries = Entries { tables };
-        Ok(match key.as_str() {
-            // A source or a sink is its path as written; an entry is the
-            // file system's; a missing one Faults, as the conformance
-            // host's does.
-            "commands.read" => match read_target(tables, &declared.ty) {
-                Some("Entry") => prelude.ok(entries
-                    .at(base, &text(0))?
-                    .ok_or_else(|| format!("no entry {}", text(0)))?),
-                _ => prelude.ok(Value::text(&text(0))),
-            },
-            "commands.ls" => entries.list(
-                base,
-                &text(0),
-                flag(2).then(|| number(3)),
-                &text(4),
-            )?,
-            "fs.list" => {
-                let written = Path::new(&text(0)).join(text(1));
-                let written = written.to_string_lossy();
-                entries.list(base, &written, None, "*")?
-            }
-            "commands.find" => entries
-                .at(base, &text(0))?
-                .map_or_else(|| prelude.nothing(), |entry| prelude.just(entry)),
-            "commands.cat" => {
-                let path = base.join(text(0));
-                let bytes = fs::read(&path).map_err(|error| {
-                    format!("cannot read {}: {error}", text(0))
-                })?;
-                let body = String::from_utf8(bytes)
-                    .map_err(|_| format!("{} is not UTF-8 text", text(0)))?;
-                Value::text(&body)
-            }
-            "commands.grep" => {
-                let pattern = text(0);
-                let lines: String = text(1)
-                    .lines()
-                    .filter(|line| line.contains(pattern.as_str()))
-                    .flat_map(|line| [line, "\n"])
-                    .collect();
-                Value::text(&lines)
-            }
-            "commands.rm" => self.remove(tables, &prelude, base, &text(0)),
-            "fs.remove" => {
-                let written = Path::new(&text(0)).join(text(1));
-                let written = written.to_string_lossy();
-                self.remove(tables, &prelude, base, &written)
-            }
-            "commands.put" | "commands.append" => {
-                let bytes = bytes(arguments.get(1))?;
-                self.write(base, &text(0), &bytes, key == "commands.put")?;
-                Value::Unit
-            }
-            "commands.root" => Value::text("/"),
-            "commands.out" => Value::text("out"),
-            "commands.Rd" => self.resource(number(0))?,
-            "sys.lookup" => self.lookup(&base.join(text(0)).join(text(1)))?,
-            "fs.size" => match arguments.first() {
-                Some(Value::Record(record)) => record.fields[2].clone(),
-                _ => Value::Int(0),
-            },
-            "cli.args" => Value::seq(
-                self.args.iter().map(|arg| Value::text(arg)).collect(),
-            ),
-            "cli.env" => std::env::var(text(0)).map_or_else(
-                |_| prelude.nothing(),
-                |value| prelude.just(Value::text(&value)),
-            ),
-            "text.trim" => Value::text(text(0).trim()),
-            "text.wrap" => Value::text(&wrap(&text(1), number(0))),
-            other => return Err(format!("the std host has no {other}")),
-        })
-    }
-
     /// Remove a file, a link or an empty directory under the write
     /// roots: `Ok ()`, or `Err fs.Error` with the reason.
-    fn remove(
-        &self,
-        tables: &Tables,
-        prelude: &Prelude,
-        base: &Path,
-        written: &str,
-    ) -> Value {
+    fn remove(&self, call: &Call<'_>, written: &str) -> Value {
+        let (tables, base, prelude) = (call.tables, &call.base, call.prelude());
         let removed =
             self.policy
                 .writable(base, written, false)
@@ -215,28 +290,29 @@ impl Host {
         ))
     }
 
-    /// Write bytes to a sink: `out` is the success output, any other a
-    /// file under the write roots, replaced or extended.
+    /// Write a call's bytes to its sink: `out` is the success output,
+    /// any other a file under the write roots, replaced or extended.
     fn write(
         &mut self,
-        base: &Path,
-        sink: &str,
-        bytes: &[u8],
+        call: &Call<'_>,
         replace: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Value, String> {
+        let bytes = bytes(call.arguments.get(1))?;
+        let sink = call.text(0);
         if sink == "out" {
             self.sink.success.extend(bytes);
-            return Ok(());
+            return Ok(Value::Unit);
         }
-        let target = self.policy.writable(base, sink, true)?;
+        let target = self.policy.writable(&call.base, &sink, true)?;
         OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(replace)
             .append(!replace)
             .open(&target)
-            .and_then(|mut file| file.write_all(bytes))
-            .map_err(|error| format!("cannot write {sink}: {error}"))
+            .and_then(|mut file| file.write_all(&bytes))
+            .map_err(|error| format!("cannot write {sink}: {error}"))?;
+        Ok(Value::Unit)
     }
 }
 
