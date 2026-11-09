@@ -1,15 +1,18 @@
 //! Linked Linux application ownership example. See Documentation/resource-lifecycle.md.
 use fipe::{
-    compile,
+    admission::{
+        CallId, CheckedAccepted, CheckedMachine, CheckedSession, Entry,
+        Executable, Interface, Limits, ProducerLimits, Profile, ProfileLimits,
+        RunError, RunLimits, Transport,
+    },
+    check,
     decl::Declarations,
-    embed::{Outcome, Reply, Request},
-    mir::Program,
-    session::Session,
+    embed::{Outcome, Reply},
     value::{
-        resource::{ResourceDomain, ResourceType},
+        resource::{ResourceDomain, ResourceError, ResourceType},
         Value,
     },
-    vm::{Fault, Machine},
+    vm::{Fault, Stop},
 };
 use std::{
     fs::File,
@@ -424,18 +427,12 @@ impl Drop for Buffer {
             .push(Event::BufferRetired);
     }
 }
-#[derive(Clone, PartialEq, Eq)]
-struct Association {
-    driver: ResourceDomain,
-    run: u64,
-    request: u64,
-}
 /// Own this handle outside the Machine; `finish` joins the physical worker.
 /// Dropping the handle does not free native storage: the worker retains it and
 /// retires automatically, and the retained Retirement still observes cleanup.
 pub struct ReadJob {
     worker: JoinHandle<Result<Vec<u8>, io::ErrorKind>>,
-    association: Option<Association>,
+    association: Option<CallId>,
     retirement: Retirement,
 }
 impl ReadJob {
@@ -452,7 +449,7 @@ impl ReadJob {
 }
 #[derive(Clone)]
 pub struct Completion {
-    association: Option<Association>,
+    association: Option<CallId>,
     pub result: Result<Vec<u8>, io::ErrorKind>,
     retirement: Retirement,
 }
@@ -460,29 +457,72 @@ pub enum Progress {
     Done(Result<Value, Fault>),
     Pending(ReadJob),
 }
+/// The private call description an `io` entry returns. The driver applies
+/// it: a trusted alias override or the Owner answers an acquisition, and a
+/// read starts the Owner's native job.
+enum Call {
+    Acquire(Result<ResourceType, ResourceError>),
+    Read(Value),
+}
+type Machine = CheckedMachine<'static, (), Call>;
+
+fn declarations() -> Declarations {
+    let mut declarations = Declarations::new();
+    declarations.module("io", API).unwrap();
+    declarations
+}
+/// The interface and every entry come from the same declarations here, so a
+/// selector always names a member of this profile's own interface.
+fn profile() -> Rc<Profile<'static, (), Call>> {
+    let interface =
+        Interface::check(&declarations(), &[], Limits::default()).unwrap();
+    let entries = ["acquire", "other", "read"]
+        .into_iter()
+        .map(|label| {
+            let selector = interface
+                .members()
+                .iter()
+                .position(|source| source.member.name == label)
+                .unwrap();
+            Entry::new(selector, Transport::Value, move |(), mut call| {
+                if label == "read" {
+                    Call::Read(call.arguments()[0].clone())
+                } else {
+                    Call::Acquire(call.pending_resource_type())
+                }
+            })
+        })
+        .collect();
+    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+}
 /// One pending read per checked Machine. Rc language objects stay on this thread.
 pub struct Driver {
-    session: Session,
+    session: CheckedSession,
     machine: Machine,
-    program: Option<Program>,
-    identity: ResourceDomain,
-    run: u64,
-    request: u64,
-    pending: Option<Association>,
+    /// The last code this driver ran, kept for the replay probe.
+    code: Option<Executable>,
+    /// The last started cell's line, withdrawn by `cancel`.
+    accepted: Option<CheckedAccepted>,
+    lines: usize,
+    /// The owed read's call; its `CallId` is the completion's association.
+    pending: Option<CallId>,
     replayed: bool,
     alias: Option<Value>,
 }
 impl Default for Driver {
     fn default() -> Self {
-        let mut declarations = Declarations::new();
-        declarations.module("io", API).unwrap();
         Self {
-            session: Session::new(declarations),
-            machine: Machine::new(Some(100_000)),
-            program: None,
-            identity: ResourceDomain::new(),
-            run: 0,
-            request: 0,
+            session: CheckedSession::new(
+                declarations(),
+                check::Options::default(),
+                Limits::default(),
+                ProducerLimits::default(),
+            )
+            .unwrap(),
+            machine: Machine::new(profile(), Some(100_000)),
+            code: None,
+            accepted: None,
+            lines: 0,
             pending: None,
             replayed: false,
             alias: None,
@@ -490,8 +530,9 @@ impl Default for Driver {
     }
 }
 impl Driver {
-    /// Check/compile/execute a cell. An alias override is a trusted application
-    /// input for acquisition/refusal controls; the VM still checks its witness.
+    /// Check, admit and execute a cell. An alias override is a trusted
+    /// application input for acquisition/refusal controls; Core still checks
+    /// its witness against the owed result.
     pub fn start(
         &mut self,
         owner: &mut Owner,
@@ -504,27 +545,29 @@ impl Driver {
         if self.replayed {
             return Err(Refusal::Profile);
         }
-        let run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
-        let mut session = self.session.clone();
-        let Outcome::Done(report) = session.line(source) else {
+        let report = match self.session.line(source) {
+            Outcome::Done(report) => report.map_err(|_| Refusal::Source)?,
+            Outcome::Request(_) => {
+                // No source modules: settle the request; the line is refused.
+                let _ = self.session.reply(Reply::File(None));
+                return Err(Refusal::Profile);
+            }
+        };
+        let (Some(code), Some(accepted)) =
+            (report.executable(), report.accepted())
+        else {
+            return Err(Refusal::Source);
+        };
+        if self.machine.begin(code, RunLimits::default()).is_err() {
+            // Refused before any effect; the machine never joined the line.
+            self.session.withdraw(accepted).unwrap();
             return Err(Refusal::Profile);
-        };
-        if !report.diagnostics.is_empty() {
-            return Err(Refusal::Source);
         }
-        if report.unit.is_none() {
-            return Err(Refusal::Source);
-        }
-        // A clone has fresh nominal stamps; only preflight in it, then compile
-        // accepted source in the original context that owns existing VM values.
-        let Outcome::Done(report) = self.session.line(source) else {
-            unreachable!("same source already passed request-free preflight");
-        };
-        let program = compile::compile(
-            report.unit.as_ref().expect("preflight accepted unit"),
-        );
-        self.run = run;
-        self.execute(owner, program, alias)
+        self.lines += 1;
+        self.code = Some(code.clone());
+        self.accepted = Some(accepted.clone());
+        self.alias = alias;
+        self.pump(owner)
     }
     /// Replay a first accepted cell in a fresh second Machine for the refusal
     /// probe. Later cells/used targets return Profile; reset before source use.
@@ -537,120 +580,88 @@ impl Driver {
         if self.pending.is_some() {
             return Err(Refusal::Busy);
         }
-        let program = checked
-            .program
-            .as_ref()
-            .ok_or(Refusal::Association)?
-            .clone();
-        if self.program.is_some() || checked.session.lines().count() != 1 {
+        let code = checked.code.as_ref().ok_or(Refusal::Association)?.clone();
+        if self.code.is_some() || checked.lines != 1 {
             return Err(Refusal::Profile);
         }
-        self.run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
+        self.machine
+            .begin(&code, RunLimits::default())
+            .map_err(|_| Refusal::Profile)?;
         self.replayed = true;
-        self.execute(owner, program, Some(alias))
+        self.code = Some(code);
+        self.alias = Some(alias);
+        self.pump(owner)
     }
-
-    fn execute(
-        &mut self,
-        owner: &mut Owner,
-        program: Program,
-        alias: Option<Value>,
-    ) -> Result<Progress, Refusal> {
-        self.alias = alias;
-        let outcome = self.machine.run(&program);
-        self.pump(owner, program, outcome)
+    /// Deliver a result to the owed call. A value Core refuses, such as an
+    /// alias of the wrong resource type, becomes a Host failure at the call.
+    fn settle(&mut self, call: &CallId, result: Result<Value, String>) {
+        let limits = RunLimits::default();
+        if self.machine.answer(call, Reply::Value(result), limits)
+            == Err(RunError::InvalidReply)
+        {
+            self.machine
+                .answer(call, Reply::Value(Err("InvalidReply".into())), limits)
+                .unwrap();
+        }
     }
-
-    fn pump(
-        &mut self,
-        owner: &mut Owner,
-        program: Program,
-        mut outcome: Outcome<Result<Value, Fault>>,
-    ) -> Result<Progress, Refusal> {
+    fn pump(&mut self, owner: &mut Owner) -> Result<Progress, Refusal> {
+        let limits = RunLimits::default();
         loop {
-            match outcome {
-                Outcome::Done(result) => {
-                    self.program = Some(program);
+            match self.machine.next_stop(limits).unwrap() {
+                Stop::Done(result) => {
                     self.alias = None;
                     return Ok(Progress::Done(result));
                 }
-                Outcome::Request(Request::Call {
-                    declaration,
-                    arguments,
-                    ..
-                }) => {
-                    let label = program.tables.borrow().declarations
-                        [declaration]
-                        .label
-                        .clone();
-                    match label.as_str() {
-                        "acquire" | "other" => {
-                            let witness =
-                                self.machine.pending_resource_type().unwrap();
+                Stop::Request(_) => {
+                    let (call, description) = self
+                        .machine
+                        .dispatch(&mut (), limits)
+                        .unwrap()
+                        .into_parts();
+                    match description {
+                        Call::Acquire(witness) => {
                             let value = match self.alias.clone() {
                                 Some(value) => Ok(value),
-                                None => {
-                                    owner.open(&owner.path.clone(), witness)
-                                }
-                            };
-                            outcome = self.machine.reply(
-                                &program,
-                                Reply::Value(
-                                    value.map_err(|error| format!("{error:?}")),
+                                None => owner.open(
+                                    &owner.path.clone(),
+                                    witness.unwrap(),
                                 ),
+                            };
+                            self.settle(
+                                &call,
+                                value.map_err(|error| format!("{error:?}")),
                             );
                         }
-                        "read" => {
-                            let Some(request) = self.request.checked_add(1)
-                            else {
-                                outcome = self.machine.reply(
-                                    &program,
-                                    Reply::Value(Err(format!(
-                                        "{:?}",
-                                        Refusal::Exhausted
-                                    ))),
-                                );
-                                continue;
-                            };
-                            self.request = request;
-                            match owner.begin_read(&arguments[0]) {
-                                Ok(mut job) => {
-                                    let association = Association {
-                                        driver: self.identity.clone(),
-                                        run: self.run,
-                                        request: self.request,
-                                    };
-                                    job.association = Some(association.clone());
-                                    self.pending = Some(association);
-                                    self.program = Some(program);
-                                    return Ok(Progress::Pending(job));
-                                }
-                                Err(error) => {
-                                    outcome = self.machine.reply(
-                                        &program,
-                                        Reply::Value(Err(format!("{error:?}"))),
-                                    )
-                                }
+                        Call::Read(alias) => match owner.begin_read(&alias) {
+                            Ok(mut job) => {
+                                job.association = Some(call.clone());
+                                self.pending = Some(call);
+                                return Ok(Progress::Pending(job));
                             }
-                        }
-                        _ => panic!("unknown application declaration"),
+                            Err(error) => {
+                                self.settle(&call, Err(format!("{error:?}")));
+                            }
+                        },
                     }
                 }
-                _ => panic!("unexpected VM request"),
+                Stop::Before(_) | Stop::After(..) => {}
             }
         }
     }
-    /// Refuse stale/cross-driver/duplicate completions before calling VM reply.
-    /// Resume the accepted cell, returning its next owned read or terminal result.
+    /// Refuse stale/cross-driver/duplicate completions before replying: the
+    /// completion must carry this driver's owed `CallId`. Resume the accepted
+    /// cell, returning its next owned read or terminal result.
     pub fn deliver(
         &mut self,
         owner: &mut Owner,
         completion: &Completion,
     ) -> Result<Progress, Refusal> {
-        if self.pending.is_none() || self.pending != completion.association {
+        let Some(call) = self
+            .pending
+            .take_if(|call| completion.association.as_ref() == Some(call))
+        else {
             return Err(Refusal::Association);
-        }
-        self.pending = None;
+        };
         let result =
             completion.result.as_ref().map_err(|error| *error).and_then(
                 |bytes| {
@@ -665,23 +676,42 @@ impl Driver {
         }
         native.status.events.push(Event::Published);
         drop(native);
-        let result = result.map_err(|error| format!("{error:?}"));
-        let program = self.program.take().unwrap();
-        let outcome = self.machine.reply(&program, Reply::Value(result));
-        self.pump(owner, program, outcome)
+        self.settle(&call, result.map_err(|error| format!("{error:?}")));
+        self.pump(owner)
     }
-    /// Invalidate association before abandoning the Machine; the caller retains
+    /// Cancel the pending cell: abandon its run, so the owed `CallId` goes
+    /// stale, then withdraw the cell's line. No Host effect is undone; the
+    /// caller keeps and joins the `ReadJob`, whose completion is refused.
+    ///
+    /// # Errors
+    /// `Association` without a pending cell; `Profile` when the line cannot
+    /// be withdrawn.
+    pub fn cancel(&mut self) -> Result<(), Refusal> {
+        if self.pending.take().is_none() {
+            return Err(Refusal::Association);
+        }
+        self.machine.abandon();
+        // A pending cell is the session's last line: new cells wait (Busy).
+        let accepted = self.accepted.take().ok_or(Refusal::Association)?;
+        let ticket = self
+            .session
+            .withdraw(&accepted)
+            .map_err(|_| Refusal::Profile)?
+            .ok_or(Refusal::Profile)?;
+        self.machine
+            .withdraw(&ticket)
+            .map_err(|_| Refusal::Profile)?;
+        self.lines -= 1;
+        self.code = None;
+        Ok(())
+    }
+    /// Dispose the owner, then abandon the run: the owed `CallId` goes stale,
+    /// so a late completion cannot reach the fresh driver. The caller retains
     /// each ReadJob/Retirement and supplies peer completion before joining it.
     pub fn reset(&mut self, owner: &mut Owner) -> Result<Status, Refusal> {
-        let run = self.run.checked_add(1).ok_or(Refusal::Exhausted)?;
         let status = owner.dispose()?;
-        self.run = run;
-        self.pending = None;
-        let _ = self.machine.abandon();
-        *self = Self {
-            run,
-            ..Self::default()
-        };
+        self.machine.abandon();
+        *self = Self::default();
         Ok(status)
     }
 }
@@ -766,84 +796,57 @@ mod tests {
         assert!(status.events.contains(&Event::Released));
     }
     #[test]
-    fn generation_counters_refuse_exhaustion_without_effects() {
-        let mut owner =
-            Owner::new(PathBuf::from("never-open"), Ownership::Session);
-        let mut driver = Driver {
-            run: u64::MAX,
-            ..Driver::default()
-        };
-        assert_eq!(
-            driver.start(&mut owner, "io.acquire ()", None).err(),
-            Some(Refusal::Exhausted)
-        );
-        assert!(owner.status().events.is_empty());
-        owner.session = u64::MAX;
-        assert_eq!(owner.dispose(), Err(Refusal::Exhausted));
-        assert_eq!(owner.status().cleanup, Cleanup::Open);
+    fn late_reply_after_cancel_is_a_stale_call_and_the_line_is_withdrawn() {
         let mut owner =
             Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
         owner.grant_read(true);
-        let mut driver = Driver {
-            request: u64::MAX,
-            ..Driver::default()
-        };
-        let Ok(Progress::Done(Err(fault))) =
+        let mut driver = Driver::default();
+        assert!(matches!(
+            driver.start(&mut owner, "saved = 7", None),
+            Ok(Progress::Done(Ok(_)))
+        ));
+        let Ok(Progress::Pending(job)) =
             driver.start(&mut owner, "f = io.acquire ()\nio.read f", None)
         else {
-            panic!("source-located exhaustion");
+            panic!("pending read");
         };
-        assert_eq!(fault.reason, fipe::value::Reason::Host("Exhausted".into()));
-        assert_eq!(owner.status().events, [Event::Open]);
-        assert!(matches!(
-            driver.start(&mut owner, "7", None),
-            Ok(Progress::Done(Ok(Value::Int(7))))
-        ));
-    }
-    #[test]
-    fn followup_request_exhaustion_is_terminal_and_source_located() {
-        let mut owner =
-            Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
-        owner.grant_read(true);
-        let mut driver = Driver {
-            request: u64::MAX - 1,
-            ..Driver::default()
-        };
-        let source = "f = io.acquire ()\nfirst = io.read f\nio.read f";
-        let Ok(Progress::Pending(job)) = driver.start(&mut owner, source, None)
-        else {
-            panic!("last representable request");
-        };
+        driver.cancel().unwrap();
+        assert_eq!(driver.cancel(), Err(Refusal::Association));
         let completion = job.finish();
-        owner.grant_read(false);
-        let Ok(Progress::Done(Err(fault))) =
-            driver.deliver(&mut owner, &completion)
-        else {
-            panic!("terminal exhaustion before owner policy");
-        };
-        assert_eq!(fault.reason, fipe::value::Reason::Host("Exhausted".into()));
-        assert_eq!(&source[fault.span.start..fault.span.end], "io.read f");
-        assert!(fault.span.start > source.find("first").unwrap());
-        assert_eq!(driver.request, u64::MAX);
-        assert!(driver.pending.is_none());
-        assert_eq!(
-            owner
-                .status()
-                .events
-                .iter()
-                .filter(|event| **event == Event::Start)
-                .count(),
-            1
-        );
+        let call = completion.association.clone().unwrap();
+        // Core refuses the abandoned run's call id before any delivery.
+        assert!(matches!(
+            driver.machine.reply(
+                &call,
+                Reply::Value(Ok(Value::text(""))),
+                RunLimits::default()
+            ),
+            Err(RunError::InvalidCall)
+        ));
         assert_eq!(
             driver.deliver(&mut owner, &completion).err(),
             Some(Refusal::Association)
         );
+        assert!(!owner.status().events.contains(&Event::Published));
+        // The withdrawn cell's bindings are gone; the earlier line stays.
+        assert_eq!(
+            driver.start(&mut owner, "f", None).err(),
+            Some(Refusal::Source)
+        );
         assert!(matches!(
-            driver.start(&mut owner, "7", None),
+            driver.start(&mut owner, "saved", None),
             Ok(Progress::Done(Ok(Value::Int(7))))
         ));
         owner.dispose().unwrap();
+    }
+    #[test]
+    fn owner_session_counter_refuses_exhaustion_without_effects() {
+        let mut owner =
+            Owner::new(PathBuf::from("never-open"), Ownership::Session);
+        owner.session = u64::MAX;
+        assert_eq!(owner.dispose(), Err(Refusal::Exhausted));
+        assert_eq!(owner.status().cleanup, Cleanup::Open);
+        assert!(owner.status().events.is_empty());
     }
 }
 

@@ -14,7 +14,7 @@ Keep its Execution alive. `take_metadata_reply(&host, &ticket)` moves the copied
 reply out once; another take returns `AlreadyTaken`. The reply's snapshot, kind,
 optional field, and original Site describe its capture. They do not assert current
 validity. `publish_metadata(&mut host, reply)` matches that exact still-pending
-Execution, Host, Context, generation, run, and request. Wrong-target native
+Execution, Host, Context, generation, and owed call (`CallId`). Wrong-target native
 submissions return `MetadataPublishError`; `into_reply()` recovers the unchanged
 reply for its rightful Execution. A matching provider failure instead answers the
 original checked call with a fault at its original source span.

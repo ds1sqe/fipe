@@ -1526,7 +1526,7 @@ impl FieldLease {
             g.release
                 .lock()
                 .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(30))
+                .recv_timeout(std::time::Duration::from_secs(300))
                 .expect("parent release/rescue");
         }
     }
@@ -1544,7 +1544,9 @@ mod tests {
         thread::{self, JoinHandle},
         time::Duration,
     };
-    const WAIT: Duration = Duration::from_secs(30);
+    // Each checked session line costs seconds in a debug build (worker
+    // threads check their own lines), so the rescue bound is generous.
+    const WAIT: Duration = Duration::from_secs(300);
     fn full() -> DataGrants {
         DataGrants {
             schema: true,
@@ -2970,14 +2972,18 @@ mod metadata_source_tests {
     use super::*;
     use crate::work::{Context, Host, Progress};
     use fipe::{
-        analysis,
+        admission::{
+            CheckedMachine, CheckedSession, Entry, Interface, Limits,
+            ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
+        },
+        analysis, check,
         decl::{Declarations, Kind},
-        embed::{Outcome, Reply, Request},
+        embed::{Outcome, Reply},
         lex::lex,
         parse::parse_partial,
         resolve::Origin,
-        session::Session,
     };
+    use std::rc::Rc;
 
     #[test]
     fn delayed_reorder_bytes_and_matching_poison_leave_no_result_entry() {
@@ -3067,38 +3073,64 @@ mod metadata_source_tests {
         let mut declarations = Declarations::new();
         declarations.module("app.data", API).unwrap();
         declarations.module("sentinel", sentinel).unwrap();
+        let labels = ["getter", "default_value", "predicate", "formatter"];
+        // One counting entry per sentinel, from the same declarations as the
+        // session's interface.
+        let interface =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let entries = labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| {
+                let selector = interface
+                    .members()
+                    .iter()
+                    .position(|source| source.member.name == *label)
+                    .unwrap();
+                Entry::new(
+                    selector,
+                    Transport::Scalar,
+                    move |counters: &mut [usize; 4], call| {
+                        assert_eq!(call.arguments(), [Value::Unit]);
+                        counters[index] += 1;
+                        Value::Int(2)
+                    },
+                )
+            })
+            .collect();
+        let profile = Rc::new(
+            Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+        );
         let mut counters = [0usize; 4];
-        let mut session = Session::new(declarations.clone());
-        assert!(matches!(session.line("use sentinel"), Outcome::Done(_)));
-        for (index, label) in
-            ["getter", "default_value", "predicate", "formatter"]
-                .iter()
-                .enumerate()
-        {
+        let mut session = CheckedSession::new(
+            declarations.clone(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        assert!(matches!(session.line("use sentinel"), Outcome::Done(Ok(_))));
+        let limits = RunLimits::default();
+        for label in labels {
             let Outcome::Done(report) =
                 session.line(&format!("sentinel.{label} ()"))
             else {
                 panic!("checked source")
             };
-            assert!(report.diagnostics.is_empty());
-            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
-            let mut machine = fipe::vm::Machine::new(Some(1000));
-            let Outcome::Request(Request::Call {
-                declaration,
-                arguments,
-                ..
-            }) = machine.run(&program)
-            else {
-                panic!("real external request")
-            };
-            assert_eq!(
-                program.tables.borrow().declarations[declaration].label,
-                *label
-            );
-            assert_eq!(arguments, [Value::Unit]);
-            counters[index] += 1;
+            let code = report.unwrap().into_executable().unwrap();
+            let mut machine = CheckedMachine::new(profile.clone(), Some(1000));
             assert!(matches!(
-                machine.reply(&program, Reply::Value(Ok(Value::Int(2)))),
+                machine.run(&code, limits).unwrap(),
+                Outcome::Request(_)
+            ));
+            let (call, value) = machine
+                .dispatch(&mut counters, limits)
+                .unwrap()
+                .into_parts();
+            assert!(matches!(
+                machine
+                    .reply(&call, Reply::Value(Ok(value)), limits)
+                    .unwrap(),
                 Outcome::Done(Ok(Value::Int(2)))
             ));
         }

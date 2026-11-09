@@ -5,8 +5,8 @@ use fipe::{
 };
 use fipe_lifecycle_host_proof::{
     work::{
-        Checked, Context, Execution, Host, Observer, Progress, Refusal,
-        Retirement, Terminal,
+        Checked, Context, Dimension, Execution, Host, Limits, Observer,
+        OperationOptions, Progress, Refusal, Retirement, Terminal,
     },
     Cleanup, Event,
 };
@@ -301,8 +301,11 @@ fn checked_context_source_profile_input_and_busy_refuse_before_effect() {
         e.run(&c, &mut h, &checked, Some(w.clone())).err(),
         Some(Refusal::Busy)
     );
-    let (_, p) = c.execute(&mut h, &checked, Some(Value::Int(7))).unwrap();
-    assert!(matches!(p, Progress::Done(Err(_))));
+    // A wrong-typed input is refused by the input gate before any effect.
+    assert_eq!(
+        c.execute(&mut h, &checked, Some(Value::Int(7))).err(),
+        Some(Refusal::Input)
+    );
     let foreign_checked = foreign.prepare("work.wait").unwrap();
     assert_eq!(
         foreign
@@ -755,4 +758,59 @@ fn file_setup_refusal_is_source_located_and_restores_reserved_storage() {
             .count(),
         1
     );
+}
+
+#[test]
+fn withheld_work_member_is_refused_before_any_effect() {
+    let opened = |native: &fipe_lifecycle_host_proof::Retirement| {
+        native
+            .status()
+            .events
+            .iter()
+            .filter(|event| **event == Event::Open)
+            .count()
+    };
+    // The only reached member is withheld: refused, the File stays unopened.
+    let mut c = Context::withholding(&["file"]);
+    let mut h = Host::with_limits(Limits::default()).unwrap();
+    h.register_file("a", PathBuf::from("/dev/null")).unwrap();
+    h.grant_start("a", true).unwrap();
+    h.grant_observe(true);
+    let native = h.native_retirement("a").unwrap();
+    let checked = c.prepare("work.file \"a\"").unwrap();
+    assert_eq!(
+        c.execute(&mut h, &checked, None).err(),
+        Some(Refusal::Profile)
+    );
+    assert_eq!(opened(&native), 0);
+    // An earlier effect in the same script does not happen either: the run
+    // would open the File before reaching the withheld `start_read`.
+    let mut c = Context::withholding(&["start_read"]);
+    let checked = c
+        .prepare("work.wait (work.start_read (work.file \"a\"))")
+        .unwrap();
+    assert_eq!(
+        c.execute(&mut h, &checked, None).err(),
+        Some(Refusal::Profile)
+    );
+    let mut scope = h.scope(Limits::default()).unwrap();
+    assert_eq!(
+        scope
+            .execute(&mut c, &mut h, &checked, None, OperationOptions::None)
+            .err(),
+        Some(Refusal::Profile)
+    );
+    assert_eq!(scope.status().tasks, 0);
+    assert_eq!(scope.accounting().live(Dimension::Tasks), 0);
+    assert_eq!(opened(&native), 0);
+    assert_eq!(h.physical(), 0);
+    assert!(h.retirement().status().is_empty());
+    // The implemented members still run against the same Host.
+    let file = c.prepare("work.file \"a\"").unwrap();
+    let Progress::Done(Ok(Value::Resource(_))) =
+        c.execute(&mut h, &file, None).unwrap().1
+    else {
+        panic!("implemented acquisition");
+    };
+    assert_eq!(opened(&native), 1);
 }

@@ -1,5 +1,14 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use fipe::{embed::Outcome, value::Value};
+use fipe::{
+    admission::{
+        CheckedMachine, CheckedSession, Entry, Interface, Limits,
+        ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
+    },
+    check,
+    decl::Declarations,
+    embed::Outcome,
+    value::{resource::ResourceType, Value},
+};
 use fipe_lifecycle_host_proof::{
     Cleanup, Completion, Driver, Event, Owner, Ownership, Progress, ReadJob,
     Refusal, Status,
@@ -108,6 +117,47 @@ fn acquired(driver: &mut Driver, owner: &mut Owner) -> Value {
         panic!("checked acquisition");
     };
     alias
+}
+/// The witness an `Other` acquisition owes, read through the pending call's
+/// `Invocation` in a separate checked session.
+fn other_witness() -> ResourceType {
+    let declarations = || {
+        let mut declarations = Declarations::new();
+        declarations
+            .module("io", "pub type resource Other\npub other: () -> Other")
+            .unwrap();
+        declarations
+    };
+    let interface =
+        Interface::check(&declarations(), &[], Limits::default()).unwrap();
+    let selector = interface
+        .members()
+        .iter()
+        .position(|source| source.member.name == "other")
+        .unwrap();
+    let entry = Entry::new(selector, Transport::Value, |(), mut call| {
+        call.pending_resource_type().unwrap()
+    });
+    let profile =
+        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap();
+    let mut session = CheckedSession::new(
+        declarations(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let Outcome::Done(report) = session.line("io.other ()") else {
+        panic!("checked other");
+    };
+    let code = report.unwrap().into_executable().unwrap();
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(Rc::new(profile), Some(100_000));
+    assert!(matches!(
+        machine.run(&code, limits).unwrap(),
+        Outcome::Request(_)
+    ));
+    machine.dispatch(&mut (), limits).unwrap().into_parts().1
 }
 fn count(status: &Status, event: Event) -> usize {
     status.events.iter().filter(|item| **item == event).count()
@@ -305,21 +355,7 @@ fn grants_identity_alias_drop_and_borrowed_disposal() {
         owner.begin_read(&issue(key)).err(),
         Some(Refusal::Generation)
     );
-    let mut declarations = fipe::decl::Declarations::new();
-    declarations
-        .module("io", "pub type resource Other\npub other: () -> Other")
-        .unwrap();
-    let mut session = fipe::session::Session::new(declarations);
-    let Outcome::Done(report) = session.line("io.other ()") else {
-        panic!("checked other");
-    };
-    let program = fipe::compile::compile(report.unit.as_ref().unwrap());
-    let mut machine = fipe::vm::Machine::new(Some(100_000));
-    assert!(matches!(machine.run(&program), Outcome::Request(_)));
-    let wrong = domain.issue(
-        &machine.pending_resource_type().unwrap(),
-        Rc::from(reference.key()),
-    );
+    let wrong = domain.issue(&other_witness(), Rc::from(reference.key()));
     assert_eq!(owner.begin_read(&wrong).err(), Some(Refusal::Type));
     refused(
         Driver::default()

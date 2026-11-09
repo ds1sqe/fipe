@@ -1,23 +1,32 @@
 # Application-owned work completion
 
 The independent `tests/fixtures/lifecycle-host` consumer exports `work`, an
-optional linked Unix/std example using Core's ordinary checked resource and
-request/reply APIs. Core has no executor or new Work type.
+optional linked Unix/std example on Core's guarded runtime
+([runtime admission](runtime-admission.md)). Core has no executor or new Work
+type.
 
 `Host` registers at most four named owned File paths or nonblocking UnixStream
 endpoints. Grants default to denied. `grant_start` authorizes acquisition and new
 reads; `grant_observe` independently authorizes every wait and delivery. Names
 select registered resources and are not filesystem or networking confinement.
 
-A `Context` owns one original Session and imports `app.work`. `prepare` accepts
-one expression, including block-local declarations. Top-level bindings, imports
-and multiple expressions are refused before the original Session changes.
-`Checked` keeps its Program and originating context private; it is a functional
-handle, not admission certification. Trusted Rust Value/compiler invariants still
-apply. `execute` returns a separately owned `Execution` and `Progress`; optional
-input uses Core's ordinary `run_with_input`. Executions can share Work values
-checked in this original context. Fresh/cloned Sessions do not share nominal
-resource identity. `Execution::run` refuses while a call is pending.
+A `Context` owns one original `CheckedSession` and imports `app.work`. `prepare`
+accepts one expression, including block-local declarations. Top-level bindings,
+imports and multiple expressions are refused before the session changes.
+`Checked` keeps its `Executable` and originating context private. Every
+execution's `CheckedMachine` uses the Context's handler table: one `Profile`
+entry per `app.work`/`app.data` member, built with its `Interface` from the same
+declarations. An entry only returns a private description of the call (member,
+arguments, pending resource witness and site, all read through the
+`Invocation`); the execution routes it to the Host and replies through the
+call's `CallId`, or keeps that `CallId` in the `Observer` or `MetadataTicket` of
+a wait. `execute` admits the whole run before any effect; optional input uses
+`CheckedMachine::run_with_input`. A run that can reach a member the table lacks
+(`Context::withholding`) is refused `Profile` with no Host effect, even when an
+earlier call in the script would have had one; an input the gate refuses is
+`Input`. Executions can share Work values checked in this original context. A
+fresh session's Work is a different nominal type and is refused at the input
+gate. `Execution::run` refuses while a call is pending.
 
 The language surface is `app.work` (imported as `work`):
 

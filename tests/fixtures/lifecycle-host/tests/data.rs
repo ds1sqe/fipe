@@ -218,7 +218,13 @@ fn source_binding_domain_and_reset_never_retarget_old_resources() {
     );
     let (other, _, mut other_c, mut other_h) = setup(DataLimits::default());
     let foreign = field(&mut other_c, &mut other_h, "counter");
-    error(read(&mut c, &mut h, &foreign), "the input is not a Field");
+    // Another session's nominal Field is refused at the input gate, before
+    // any effect, where the legacy VM faulted at run time.
+    let checked = c.prepare("data.read").unwrap();
+    assert_eq!(
+        c.execute(&mut h, &checked, Some(foreign)).err(),
+        Some(Refusal::Input)
+    );
     assert_eq!(other.status().unwrap().successful_reads(), 0);
     let (same_context_attachment, _) = other.attach(full()).unwrap();
     let mut same_context_host = Host::default();
@@ -242,9 +248,10 @@ fn source_binding_domain_and_reset_never_retarget_old_resources() {
         c.execute(&mut h, &checked, Some(fresh.clone())).err(),
         Some(Refusal::Context)
     );
-    error(
-        execute(&mut c, &mut h, "data.get", Some(fresh)),
-        "the input is not a Record",
+    let checked = c.prepare("data.get").unwrap();
+    assert_eq!(
+        c.execute(&mut h, &checked, Some(fresh)).err(),
+        Some(Refusal::Input)
     );
     assert_eq!(
         run(&mut c, &mut h, "data.get (data.record \"r\")"),

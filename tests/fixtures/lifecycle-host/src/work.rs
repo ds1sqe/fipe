@@ -9,18 +9,21 @@ use crate::{Owner, Ownership, ReadJob};
 use std::time::{Duration, Instant};
 mod scope;
 use fipe::{
+    admission::{
+        CallId, CheckedMachine, CheckedSession, Entry as Handler, Executable,
+        Interface, Limits as InterfaceLimits, ProducerLimits, Profile,
+        ProfileLimits, RunError, RunLimits, Transport,
+    },
     ast::{Entry, ExprKind},
-    compile,
+    check,
     decl::Declarations,
-    embed::{Outcome, Reply, Request},
-    mir::Program,
-    session::Session,
+    embed::{Outcome, Reply},
     token::Span,
     value::{
         resource::{ResourceDomain, ResourceType},
         Value,
     },
-    vm::{Fault, Frame, Machine},
+    vm::Fault,
 };
 pub use scope::*;
 use std::{
@@ -1298,37 +1301,92 @@ struct ContextState {
     identity: ResourceDomain,
     executions: Vec<Weak<RefCell<Running>>>,
 }
-/// One original Session; source is a single closed expression, with local block bindings allowed.
+/// The private call description every `app.work`/`app.data` entry returns.
+/// The execution's router applies it to the Host and answers with a result
+/// or a wait.
+struct Call {
+    namespace: Rc<str>,
+    label: Rc<str>,
+    arguments: Vec<Value>,
+    /// The pending result's resource type, read through the `Invocation`.
+    witness: Option<ResourceType>,
+    namespace_index: usize,
+    span: Span,
+}
+type Machine = CheckedMachine<'static, (), Call>;
+type WorkProfile = Profile<'static, (), Call>;
+
+fn declarations() -> Declarations {
+    let mut declarations = Declarations::new();
+    declarations.module("app.work", API).unwrap();
+    declarations.module("app.data", crate::data::API).unwrap();
+    declarations
+}
+/// One entry per member except `withheld`. The interface and the entries
+/// come from the same declarations here, so a selector always names a member
+/// of this profile's own interface.
+fn profile(withheld: &[&str]) -> Rc<WorkProfile> {
+    let interface =
+        Interface::check(&declarations(), &[], InterfaceLimits::default())
+            .unwrap();
+    let entries = interface
+        .members()
+        .iter()
+        .enumerate()
+        .filter_map(|(selector, source)| {
+            let fipe::resolve::Origin::Host(namespace) = &source.member.origin
+            else {
+                return None;
+            };
+            let label = source.member.name.as_str();
+            if !source.member.provider || withheld.contains(&label) {
+                return None;
+            }
+            let (namespace, label): (Rc<str>, Rc<str>) =
+                (namespace.as_str().into(), label.into());
+            Some(Handler::new(
+                selector,
+                Transport::Value,
+                move |(), mut call| Call {
+                    namespace: namespace.clone(),
+                    label: label.clone(),
+                    arguments: call.arguments().to_vec(),
+                    witness: call.pending_resource_type().ok(),
+                    namespace_index: call.namespace(),
+                    span: call.site(),
+                },
+            ))
+        })
+        .collect();
+    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+}
+fn refusal(error: &RunError) -> Refusal {
+    match error {
+        RunError::InputArity { .. }
+        | RunError::InputMismatch { .. }
+        | RunError::InvalidInputReference { .. } => Refusal::Input,
+        _ => Refusal::Profile,
+    }
+}
+
+/// One original checked session; source is a single closed expression, with
+/// local block bindings allowed. Every execution's handler table is `profile`.
 pub struct Context {
-    session: Session,
+    session: CheckedSession,
+    profile: Rc<WorkProfile>,
+    source: Rc<str>,
     shared: Rc<RefCell<ContextState>>,
     serial: u64,
 }
 impl Default for Context {
     fn default() -> Self {
-        let mut declarations = Declarations::new();
-        declarations.module("app.work", API).unwrap();
-        declarations.module("app.data", crate::data::API).unwrap();
-        let mut session = Session::new(declarations);
-        let Outcome::Done(report) = session.line("use app.work\nuse app.data")
-        else {
-            unreachable!()
-        };
-        assert!(report.diagnostics.is_empty());
-        Self {
-            session,
-            shared: Rc::new(RefCell::new(ContextState {
-                identity: ResourceDomain::new(),
-                executions: vec![],
-            })),
-            serial: 0,
-        }
+        Self::withholding(&[])
     }
 }
-/// Private program/context pairing, not an artifact/admission certificate.
+/// Private code/context pairing, not an artifact/admission certificate.
 #[derive(Clone)]
 pub struct Checked {
-    program: Program,
+    code: Executable,
     context: ResourceDomain,
     source: Rc<str>,
 }
@@ -1338,8 +1396,8 @@ struct Association {
     context: ResourceDomain,
     host: ResourceDomain,
     generation: u64,
-    run: u64,
-    request: u64,
+    /// The owed call: Core refuses a reply to any other or a stale one.
+    call: CallId,
     work: usize,
 }
 /// Opaque cloneable token; only its exact still-pending execution can consume it once.
@@ -1355,8 +1413,7 @@ struct MetadataAssociation {
     context: ResourceDomain,
     host: ResourceDomain,
     generation: u64,
-    run: u64,
-    request: u64,
+    call: CallId,
 }
 /// Authentic owner-thread association; retains no payload or provider.
 #[derive(Clone)]
@@ -1435,12 +1492,11 @@ fn metadata_message(error: MetadataError) -> String {
 }
 struct Running {
     machine: Machine,
-    program: Program,
     source: Rc<str>,
     context: ResourceDomain,
     execution: ResourceDomain,
-    run: u64,
-    request: u64,
+    /// The dispatched call still owed a reply.
+    call: Option<CallId>,
     pending: Option<Pending>,
     valid: bool,
 }
@@ -1451,8 +1507,39 @@ pub enum Progress {
     Metadata(MetadataTicket),
 }
 impl Context {
+    /// A context whose handler table lacks the members named in `withheld`.
+    /// A run that can reach one of them is refused before any effect.
+    ///
+    /// # Panics
+    /// If the fixture's own declarations do not check.
+    #[must_use]
+    pub fn withholding(withheld: &[&str]) -> Self {
+        let mut session = CheckedSession::new(
+            declarations(),
+            check::Options::default(),
+            InterfaceLimits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(report) = session.line("use app.work\nuse app.data")
+        else {
+            unreachable!()
+        };
+        let report = report.unwrap();
+        assert!(report.diagnostics().is_empty());
+        Self {
+            source: report.source().into(),
+            session,
+            profile: profile(withheld),
+            shared: Rc::new(RefCell::new(ContextState {
+                identity: ResourceDomain::new(),
+                executions: vec![],
+            })),
+            serial: 0,
+        }
+    }
     pub fn source(&self) -> &str {
-        self.session.source()
+        &self.source
     }
     pub fn prepare(&mut self, source: &str) -> Result<Checked, Refusal> {
         let serial = self.serial.checked_add(1).ok_or(Refusal::Exhausted)?;
@@ -1464,23 +1551,21 @@ impl Context {
         if matches!(module.expr(*id).unwrap().kind, ExprKind::Bind { .. }) {
             return Err(Refusal::Profile);
         }
-        let mut probe = self.session.clone();
-        let Outcome::Done(report) = probe.line(source) else {
-            return Err(Refusal::Profile);
+        let report = match self.session.line(source) {
+            Outcome::Done(report) => report.map_err(|_| Refusal::Source)?,
+            Outcome::Request(_) => {
+                // No source modules: settle the request; the line is refused.
+                let _ = self.session.reply(Reply::File(None));
+                return Err(Refusal::Profile);
+            }
         };
-        if !report.diagnostics.is_empty() || report.unit.is_none() {
-            return Err(Refusal::Source);
-        }
-        let Outcome::Done(report) = self.session.line(source) else {
-            unreachable!("preflight")
-        };
-        let program =
-            compile::compile(report.unit.as_ref().expect("preflight"));
+        let code = report.into_executable().ok_or(Refusal::Source)?;
         self.serial = serial;
+        self.source = code.source().into();
         Ok(Checked {
-            program,
+            source: self.source.clone(),
+            code,
             context: self.shared.borrow().identity.clone(),
-            source: Rc::from(self.session.source()),
         })
     }
     pub fn execute(
@@ -1499,22 +1584,20 @@ impl Context {
                 return Err(Refusal::Context);
             }
         }
-        let mut machine = Machine::new(Some(100_000));
+        let mut machine = Machine::new(self.profile.clone(), Some(100_000));
+        let limits = RunLimits::default();
         let outcome = match input {
-            Some(input) => machine
-                .run_with_input(&checked.program, input)
-                .map_err(|_| Refusal::Input)?,
-            None => machine.run(&checked.program),
-        };
+            Some(input) => machine.run_with_input(&checked.code, input, limits),
+            None => machine.run(&checked.code, limits),
+        }
+        .map_err(|error| refusal(&error))?;
         host.state.borrow_mut().context = Some(identity.clone());
         let mut running = Running {
             machine,
-            program: checked.program.clone(),
             source: checked.source.clone(),
             context: identity,
             execution: ResourceDomain::new(),
-            run: 1,
-            request: 0,
+            call: None,
             pending: None,
             valid: true,
         };
@@ -1555,8 +1638,9 @@ impl Context {
             if let Some(execution) = execution.upgrade() {
                 let mut e = execution.borrow_mut();
                 e.pending = None;
+                e.call = None;
                 e.valid = false;
-                let _ = e.machine.abandon();
+                e.machine.abandon();
             }
         }
         let abandoned = {
@@ -1568,17 +1652,17 @@ impl Context {
             state.fail_setup = false;
             abandoned
         };
-        *self = Self { serial, ..fresh };
+        *self = Self {
+            serial,
+            profile: Rc::clone(&self.profile),
+            ..fresh
+        };
         Ok(abandoned)
     }
 }
 impl Running {
-    fn capture_metadata(
-        &mut self,
-        host: &mut Host,
-        label: &str,
-        arguments: &[Value],
-    ) -> Route {
+    fn capture_metadata(&mut self, host: &mut Host, call: &Call) -> Route {
+        let (label, arguments) = (&*call.label, &call.arguments);
         let result = (|| -> Result<MetadataTicket, MetadataError> {
             let mut state = host.state.borrow_mut();
             if !self.valid
@@ -1599,21 +1683,23 @@ impl Running {
             } else {
                 MetadataKind::Field
             };
-            let witness =
-                self.machine.pending_resource_type().map_err(|_| {
-                    MetadataError::Data(crate::data::DataError::Type)
-                })?;
-            let (subject, snapshot, field) = state
-                .data
-                .borrow_mut()
-                .capture_metadata(kind, &arguments[0], witness, self.site())?;
+            let witness = call
+                .witness
+                .clone()
+                .ok_or(MetadataError::Data(crate::data::DataError::Type))?;
+            let (subject, snapshot, field) =
+                state.data.borrow_mut().capture_metadata(
+                    kind,
+                    &arguments[0],
+                    witness,
+                    self.site(call),
+                )?;
             let association = MetadataAssociation {
                 execution: self.execution.clone(),
                 context: self.context.clone(),
                 host: state.domain.clone(),
                 generation: state.generation,
-                run: self.run,
-                request: self.request,
+                call: self.call.clone().expect("dispatched call"),
             };
             let cell = Rc::new(RefCell::new(MetadataCell {
                 subject,
@@ -1705,23 +1791,49 @@ impl Running {
         self.pending = None;
         result.map_err(metadata_message)
     }
-    fn site(&self) -> Site {
-        // Public frames retain the exact current call node until its owed reply.
-        let program = self.machine.program().unwrap();
-        let node = match self.machine.frames().last().unwrap() {
-            Frame::Native(frame) => frame.node,
-            Frame::Body(frame) => *program.bodies[frame.body].blocks
-                [frame.block]
-                .nodes
-                .last()
-                .unwrap(),
-        };
-        let tables = program.tables.borrow();
-        let node = &tables.nodes[node];
+    fn site(&self, call: &Call) -> Site {
         Site {
             source: self.source.clone(),
-            namespace: node.namespace,
-            span: node.span,
+            namespace: call.namespace_index,
+            span: call.span,
+        }
+    }
+    /// Dispatch the owed request to its entry, then route its description.
+    fn dispatch(&mut self, host: &mut Host) -> Route {
+        let (id, call) = self
+            .machine
+            .dispatch(&mut (), RunLimits::default())
+            .unwrap()
+            .into_parts();
+        self.call = Some(id);
+        self.route(host, &call)
+    }
+    /// Reply to the owed call and run on. A value Core refuses becomes a
+    /// Host failure at the call.
+    fn reply(
+        &mut self,
+        result: Result<Value, String>,
+    ) -> Outcome<Result<Value, Fault>> {
+        let call = self.call.take().expect("owed call");
+        let limits = RunLimits::default();
+        match self.machine.reply(&call, Reply::Value(result), limits) {
+            Err(RunError::InvalidReply) => self
+                .machine
+                .reply(&call, Reply::Value(Err("InvalidReply".into())), limits)
+                .unwrap(),
+            outcome => outcome.unwrap(),
+        }
+    }
+    /// Reply to the owed call and stop; the next `next_stop` resumes.
+    fn answer(&mut self, result: Result<Value, String>) {
+        let call = self.call.take().expect("owed call");
+        let limits = RunLimits::default();
+        if self.machine.answer(&call, Reply::Value(result), limits)
+            == Err(RunError::InvalidReply)
+        {
+            self.machine
+                .answer(&call, Reply::Value(Err("InvalidReply".into())), limits)
+                .unwrap();
         }
     }
     fn pending_answer(
@@ -1766,7 +1878,7 @@ impl Running {
         loop {
             match outcome {
                 Outcome::Done(result) => return Progress::Done(result),
-                Outcome::Request(request) => match self.route(host, request) {
+                Outcome::Request(_) => match self.dispatch(host) {
                     Route::Metadata(ticket) => {
                         return Progress::Metadata(ticket)
                     }
@@ -1774,48 +1886,32 @@ impl Running {
                         return Progress::Pending(observer)
                     }
                     Route::Encoded(result) => {
-                        outcome = self
-                            .machine
-                            .reply(&self.program, Reply::Value(result));
+                        outcome = self.reply(result);
                     }
                     Route::Reply(result) => {
-                        outcome = self.machine.reply(
-                            &self.program,
-                            Reply::Value(result.map_err(|e| format!("{e:?}"))),
-                        );
+                        outcome =
+                            self.reply(result.map_err(|e| format!("{e:?}")));
                     }
                 },
             }
         }
     }
-    fn route(&mut self, host: &mut Host, request: Request) -> Route {
-        let result = match request {
-            Request::Call {
-                declaration,
-                arguments,
-                ..
-            } => {
-                let route = {
-                    let tables = self.program.tables.borrow();
-                    let d = &tables.declarations[declaration];
-                    (tables.namespaces[d.namespace].clone(), d.label.clone())
-                };
-                let Some(request) = self.request.checked_add(1) else {
-                    return Route::Reply(Err(Refusal::Exhausted));
-                };
-                self.request = request;
+    fn route(&mut self, host: &mut Host, call: &Call) -> Route {
+        let arguments = &call.arguments;
+        let result = {
+            {
+                let route = (&*call.namespace, &*call.label);
                 if route.0 == "app.data" {
                     if route.1 == "request_schema" || route.1 == "request_field"
                     {
-                        return self
-                            .capture_metadata(host, &route.1, &arguments);
+                        return self.capture_metadata(host, call);
                     }
                     let registry = host.state.borrow().data.clone();
                     let operation = registry.borrow_mut().prepare(
-                        &route.1,
-                        &arguments,
-                        self.machine.pending_resource_type().ok(),
-                        self.site(),
+                        route.1,
+                        arguments,
+                        call.witness.clone(),
+                        self.site(call),
                     );
                     return Route::Encoded(
                         operation
@@ -1827,70 +1923,60 @@ impl Running {
                     Err(Refusal::Profile)
                 } else {
                     let mut state = host.state.borrow_mut();
-                    match route.1.as_str() {
-                        "view" => {
-                            match (
-                                &arguments[0],
-                                self.machine.pending_resource_type(),
-                            ) {
-                                (Value::Text(name), Ok(witness)) => {
-                                    let index = state
-                                        .views
-                                        .iter()
-                                        .position(|v| v.name == name.as_str())
-                                        .ok_or(Refusal::Name);
-                                    match index {
-                                        Err(error) => Err(error),
-                                        Ok(i) => {
-                                            let v = &mut state.views[i];
-                                            if v.witness.as_ref().is_some_and(
-                                                |ty| ty != &witness,
-                                            ) {
-                                                Err(Refusal::Type)
-                                            } else if !v.granted {
-                                                Err(Refusal::Grant)
-                                            } else {
-                                                v.witness =
-                                                    Some(witness.clone());
-                                                Ok(state
-                                                    .key(&witness, i as u64))
-                                            }
+                    match route.1 {
+                        "view" => match (&arguments[0], call.witness.clone()) {
+                            (Value::Text(name), Some(witness)) => {
+                                let index = state
+                                    .views
+                                    .iter()
+                                    .position(|v| v.name == name.as_str())
+                                    .ok_or(Refusal::Name);
+                                match index {
+                                    Err(error) => Err(error),
+                                    Ok(i) => {
+                                        let v = &mut state.views[i];
+                                        if v.witness
+                                            .as_ref()
+                                            .is_some_and(|ty| ty != &witness)
+                                        {
+                                            Err(Refusal::Type)
+                                        } else if !v.granted {
+                                            Err(Refusal::Grant)
+                                        } else {
+                                            v.witness = Some(witness.clone());
+                                            Ok(state.key(&witness, i as u64))
                                         }
                                     }
                                 }
-                                _ => Err(Refusal::Type),
-                            }
-                        }
-                        "start_read_into" => {
-                            match self.machine.pending_resource_type() {
-                                Ok(witness) => state.start_into(
-                                    &arguments[0],
-                                    true,
-                                    witness,
-                                    self.site(),
-                                    Some(&arguments[1]),
-                                ),
-                                Err(_) => Err(Refusal::Type),
-                            }
-                        }
-                        "file" | "stream" => match (
-                            &arguments[0],
-                            self.machine.pending_resource_type(),
-                        ) {
-                            (Value::Text(name), Ok(witness)) => {
-                                state.acquire(name, route.1 == "file", witness)
                             }
                             _ => Err(Refusal::Type),
                         },
+                        "start_read_into" => match call.witness.clone() {
+                            Some(witness) => state.start_into(
+                                &arguments[0],
+                                true,
+                                witness,
+                                self.site(call),
+                                Some(&arguments[1]),
+                            ),
+                            None => Err(Refusal::Type),
+                        },
+                        "file" | "stream" => {
+                            match (&arguments[0], call.witness.clone()) {
+                                (Value::Text(name), Some(witness)) => state
+                                    .acquire(name, route.1 == "file", witness),
+                                _ => Err(Refusal::Type),
+                            }
+                        }
                         "start_read" | "start_stream_read" => {
-                            match self.machine.pending_resource_type() {
-                                Ok(witness) => state.start(
+                            match call.witness.clone() {
+                                Some(witness) => state.start(
                                     &arguments[0],
                                     route.1 == "start_read",
                                     witness,
-                                    self.site(),
+                                    self.site(call),
                                 ),
-                                Err(_) => Err(Refusal::Type),
+                                None => Err(Refusal::Type),
                             }
                         }
                         "wait" => match state.work(&arguments[0]) {
@@ -1924,8 +2010,10 @@ impl Running {
                                             context: self.context.clone(),
                                             host: state.domain.clone(),
                                             generation: state.generation,
-                                            run: self.run,
-                                            request,
+                                            call: self
+                                                .call
+                                                .clone()
+                                                .expect("dispatched call"),
                                             work: i,
                                         };
                                         self.pending =
@@ -1945,7 +2033,6 @@ impl Running {
                     }
                 }
             }
-            _ => Err(Refusal::Profile),
         };
         Route::Reply(result)
     }
@@ -1984,8 +2071,7 @@ impl Execution {
             return Err(MetadataPublishError { error, reply });
         }
         let result = running.finish_metadata(host, reply);
-        let program = running.program.clone();
-        let outcome = running.machine.reply(&program, Reply::Value(result));
+        let outcome = running.reply(result);
         Ok(running.pump(host, outcome))
     }
     pub fn cancel_metadata(
@@ -1996,10 +2082,7 @@ impl Execution {
         let mut running = self.0.borrow_mut();
         running.metadata_cell(host, &ticket.0)?;
         running.pending = None;
-        let program = running.program.clone();
-        let outcome = running
-            .machine
-            .reply(&program, Reply::Value(Err("Cancelled".into())));
+        let outcome = running.reply(Err("Cancelled".into()));
         Ok(running.pump(host, outcome))
     }
     /// Observation never drives I/O. Wrong, duplicate and stale tokens leave the owed call intact.
@@ -2012,8 +2095,7 @@ impl Execution {
         let Some(result) = running.pending_answer(host, observer)? else {
             return Ok(Progress::Pending(observer.clone()));
         };
-        let program = running.program.clone();
-        let outcome = running.machine.reply(&program, Reply::Value(result));
+        let outcome = running.reply(result);
         Ok(running.pump(host, outcome))
     }
     /// Reuse this Machine only after its previous request was answered, in its original context.
@@ -2040,16 +2122,14 @@ impl Execution {
                 return Err(Refusal::Context);
             }
         }
-        let run = running.run.checked_add(1).ok_or(Refusal::Exhausted)?;
+        let limits = RunLimits::default();
         let outcome = match input {
-            Some(input) => running
-                .machine
-                .run_with_input(&checked.program, input)
-                .map_err(|_| Refusal::Input)?,
-            None => running.machine.run(&checked.program),
-        };
-        running.run = run;
-        running.program = checked.program.clone();
+            Some(input) => {
+                running.machine.run_with_input(&checked.code, input, limits)
+            }
+            None => running.machine.run(&checked.code, limits),
+        }
+        .map_err(|error| refusal(&error))?;
         running.source = checked.source.clone();
         Ok(running.pump(host, outcome))
     }
@@ -2121,29 +2201,48 @@ mod tests {
             c.execute(&mut h, &checked, Some(w.clone())).unwrap();
         // This all-inline program is terminal and has performed two cached waits.
         done(progress);
-        e.0.borrow_mut().run = u64::MAX;
+        // Run and request identity is Core's CallId now; a rerun's calls are
+        // fresh and owe nothing afterwards.
         let before = h.status(&w).unwrap();
-        assert_eq!(
-            e.run(&c, &mut h, &checked, Some(w.clone())).err(),
-            Some(Refusal::Exhausted)
-        );
-        assert_eq!(h.status(&w).unwrap(), before);
-        e.0.borrow_mut().run = 1;
-        e.0.borrow_mut().request = u64::MAX - 1;
-        let f = fault(
-            e.run(&c, &mut h, &checked, Some(w.clone())).unwrap(),
-            "Exhausted",
-        );
-        let source = c.source();
-        assert_eq!(&source[f.span.start..f.span.end], "work.wait w");
-        assert_eq!(f.span.start, source.rfind("work.wait w").unwrap());
+        done(e.run(&c, &mut h, &checked, Some(w.clone())).unwrap());
         assert!(e.0.borrow().pending.is_none());
-        assert_eq!(h.status(&w).unwrap().deliveries, before.deliveries + 1);
+        assert_eq!(h.status(&w).unwrap().deliveries, before.deliveries + 2);
         let simple = c.prepare("7").unwrap();
         assert_eq!(
             done(e.run(&c, &mut h, &simple, None).unwrap()),
             Value::Int(7)
         );
+    }
+    #[test]
+    fn pending_witness_comes_through_the_invocation() {
+        let (mut c, mut h, _peer, work) = started();
+        let checked = c.prepare("work.stream \"a\"").unwrap();
+        // Dispatch alone: the entry reads the owed type from its Invocation.
+        let limits = RunLimits::default();
+        let mut machine = Machine::new(c.profile.clone(), Some(100_000));
+        assert!(matches!(
+            machine.run(&checked.code, limits).unwrap(),
+            Outcome::Request(_)
+        ));
+        let (_, call) = machine.dispatch(&mut (), limits).unwrap().into_parts();
+        assert_eq!((&*call.namespace, &*call.label), ("app.work", "stream"));
+        let witness = call.witness.expect("an owed resource");
+        // The routed run issues the endpoint with that same witness.
+        let Value::Resource(alias) =
+            done(c.execute(&mut h, &checked, None).unwrap().1)
+        else {
+            panic!("issued endpoint")
+        };
+        assert_eq!(alias.resource_type(), &witness);
+        // A call whose result is no resource sees no witness.
+        let wait = c.prepare("work.wait").unwrap();
+        let mut machine = Machine::new(c.profile.clone(), Some(100_000));
+        assert!(matches!(
+            machine.run_with_input(&wait.code, work, limits).unwrap(),
+            Outcome::Request(_)
+        ));
+        let (_, call) = machine.dispatch(&mut (), limits).unwrap().into_parts();
+        assert!(call.witness.is_none());
     }
     #[test]
     fn malformed_identity_precedes_grants_and_leaves_native_effect_unchanged() {
@@ -2189,50 +2288,31 @@ mod tests {
         assert_eq!(h.physical(), 1);
     }
     #[test]
-    fn fresh_and_cloned_session_nominal_types_refuse_original_work_before_wait()
-    {
+    fn fresh_session_nominal_types_refuse_original_work_before_admission() {
         let (mut c, mut h, mut peer, w) = started();
         use std::io::Write;
         peer.write_all(b"abc").unwrap();
         h.drive();
         let p = c.prepare("work.wait").unwrap();
         let before = h.status(&w).unwrap();
-        for mut session in [Context::default().session, c.session.clone()] {
-            let Outcome::Done(report) = session.line("work.wait") else {
-                panic!("check")
-            };
-            assert!(report.diagnostics.is_empty());
-            let program = compile::compile(report.unit.as_ref().unwrap());
-            let mut machine = Machine::new(Some(100_000));
-            assert!(matches!(
-                machine.run_with_input(&program, w.clone()).unwrap(),
-                Outcome::Done(Err(_))
-            ));
-        }
+        let mut fresh = Context::default();
+        let checked = fresh.prepare("work.wait").unwrap();
+        let mut machine = Machine::new(fresh.profile.clone(), Some(100_000));
+        // The original Work is not the fresh session's nominal Work: the input
+        // gate refuses it before any handler runs.
+        assert!(matches!(
+            machine.run_with_input(
+                &checked.code,
+                w.clone(),
+                RunLimits::default()
+            ),
+            Err(RunError::InvalidInputReference { .. })
+        ));
         assert_eq!(h.status(&w).unwrap(), before);
         assert_eq!(
             done(c.execute(&mut h, &p, Some(w)).unwrap().1),
             Value::text("abc")
         );
-    }
-    #[test]
-    fn observer_request_exhaustion_after_pending_reply_is_owned_and_located() {
-        let (mut c, mut h, mut peer, w) = started();
-        use std::io::Write;
-        let p = c.prepare("{ w => (work.wait w, work.wait w) }").unwrap();
-        let (mut e, progress) = c.execute(&mut h, &p, Some(w.clone())).unwrap();
-        let Progress::Pending(o) = progress else {
-            panic!("pending")
-        };
-        e.0.borrow_mut().request = u64::MAX;
-        peer.write_all(b"abc").unwrap();
-        h.drive();
-        let f = fault(e.observe(&mut h, &o).unwrap(), "Exhausted");
-        assert_eq!(&c.source()[f.span.start..f.span.end], "work.wait w");
-        assert_eq!(f.span.start, c.source().rfind("work.wait w").unwrap());
-        assert_eq!(e.observe(&mut h, &o).err(), Some(Refusal::Association));
-        assert!(e.0.borrow().pending.is_none());
-        assert_eq!(h.status(&w).unwrap().publications, 1);
     }
     #[test]
     fn original_nonprelude_err_schema_and_scope_counter_overflow_refuse() {
@@ -2242,7 +2322,12 @@ mod tests {
         else {
             panic!("type definition")
         };
-        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        let report = report.unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
         let checked = context.prepare("Err \"fake\"").unwrap();
         let mut host = Host::with_limits(Limits::default()).unwrap();
         let mut scope = host.scope(Limits::default()).unwrap();
@@ -2369,8 +2454,7 @@ mod metadata_protocol_tests {
             .count()
     }
     #[test]
-    fn failed_reset_preserves_prepared_cell_and_request_counter_exhaustion_does_not_copy(
-    ) {
+    fn failed_reset_preserves_prepared_cell_and_rerun_metadata_waits_again() {
         let (r, mut c, mut h, mut e, t) = setup();
         let before = r.status().unwrap();
         c.serial = u64::MAX;
@@ -2387,13 +2471,9 @@ mod metadata_protocol_tests {
         let checked = c
             .prepare("data.request_schema (data.record \"r\")")
             .unwrap();
-        e.0.borrow_mut().request = u64::MAX;
-        let before = r.status().unwrap();
         let p = e.run(&c, &mut h, &checked, None).unwrap();
-        assert!(
-            matches!(p,Progress::Done(Err(f)) if f.reason==fipe::value::Reason::Host("Exhausted".into()))
-        );
-        assert_eq!(r.status().unwrap(), before);
+        assert!(matches!(p, Progress::Metadata(_)));
+        assert_eq!(active(&h), 1);
     }
     #[test]
     fn cancellation_before_take_and_wrong_host_leave_exact_cells() {

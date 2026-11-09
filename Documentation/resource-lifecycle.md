@@ -23,8 +23,8 @@ close observes Pending, Closed or the retained Failed outcome. Failed is termina
 logical closure with a quarantined physical payload. The accepted read
 continues until the peer supplies bytes or EOF. A read holds no state mutex while
 inside `File::read`. File, fixed three-byte buffer and shared retirement storage
-move into the std worker; Rc language values, type witnesses, Session and Machine
-stay on the driver thread. Until OS thread creation succeeds, a parent-retained
+move into the std worker; Rc language values, type witnesses, the checked session
+and machine stay on the driver thread. Until OS thread creation succeeds, a parent-retained
 storage cell holds File/buffer; refused spawn retires the buffer, restores the File,
 clears active use and records the setup error before returning Worker refusal.
 No native read began. Its test injects the refused-spawn recovery path without
@@ -32,35 +32,43 @@ exhausting OS threads. Linked provider code lives for the process lifetime.
 
 The String declaration validates UTF-8; invalid bytes produce a located Host
 `InvalidData` fault and retained primary-error status, never replacement text.
-`Driver::replay` supports the first accepted cell in a fresh second Machine, preserving
-its actual nominal stamps for the checked close-refusal test. Source checking is
-preflighted in a cloned Session, then accepted in the original nominal context: malformed input returns Source, and external source
-requests return Profile because this fixture has no module loader. These refusals
-preserve accepted language and driver state. Replay without a checked Program
-returns Association instead of panicking. Later-cell Programs and previously used
-targets return Profile without mutation; source execution after replay requires
-reset. This is the first-cell close-refusal probe, not a suffix/artifact replay
-engine. Ordinary source execution across cells retains the original Session.
+The `Driver` runs on Core's guarded runtime: a `CheckedSession`, a
+`CheckedMachine` and a `Profile` with one entry for each `io` member, built with
+its `Interface` from the same declarations. An entry returns a private
+description of the call; the driver answers an acquisition (the pending witness
+comes through the call's `Invocation`) or starts the Owner's read. A run is
+admitted before any effect; a refused cell returns Profile and is withdrawn.
+`Driver::replay` runs the first accepted cell's `Executable` in a fresh second
+machine, preserving its nominal stamps for the checked close-refusal test.
+Malformed input returns Source, and external source requests return Profile
+because this fixture has no module loader. These refusals preserve accepted
+language and driver state. Replay without checked code returns Association
+instead of panicking. Later cells and previously used targets return Profile
+without mutation; source execution after replay requires reset. This is the
+first-cell close-refusal probe, not a suffix/artifact replay engine. An alias
+override of the wrong resource type is refused by Core's reply check and
+delivered as a Host failure at the call.
 
 The application keeps each `ReadJob` and a `Retirement` outside language state.
 Poll `ReadJob::is_finished`, then `finish` to join the worker and retrieve its
 `Completion`. Supply peer progress before joining: FIFO completion has no timeout
 or cancellation implementation. The worker records physical return and retires
 the buffer before returning File ownership to the shared state. Closing then
-releases that File exactly once. `Driver::deliver` checks private driver/run/request
-association before VM reply; duplicates and stale/cross-driver completions cannot
-reply to a fresh waiting Machine. Call `deliver(&mut owner, &completion)` to
+releases that File exactly once. A `Completion` carries the owed call's `CallId`.
+`Driver::deliver` compares it with the driver's owed call before publishing or
+replying, and Core refuses any stale or foreign id again; duplicates and
+stale/cross-driver completions cannot reply to a fresh waiting machine. Call `deliver(&mut owner, &completion)` to
 resume the accepted cell through the same checked request pump as `start`.
 It returns `Progress::Done` at the actual terminal result or `Progress::Pending`
 with a fresh associated `ReadJob` for the next sequential read. Each read rechecks
 the current owner policy and identity; `start` remains Busy until the accepted
 cell terminates or reset invalidates it, even after a worker physically finishes.
-Request-counter exhaustion replies with a source-located Host Exhausted fault
-without starting native work; run/session exhaustion remains a typed refusal.
 Core Reply itself is untagged.
 
-`Driver::reset` invalidates that association before `Machine::abandon` and disposes
-session ownership. Both reset and Owner disposal return the existing Status
+`Driver::cancel` abandons a pending cell's run, so its `CallId` is stale, and
+withdraws the cell's line; the caller still joins the job, and its completion is
+refused. `Driver::reset` disposes session ownership, then abandons the run and
+starts a fresh driver. Both reset and Owner disposal return the existing Status
 snapshot: cleanup and active physical use are separate. A borrowed pending reset
 returns cleanup Open with active=true; Open preserves application ownership and
 does not mean the reset's physical debt is complete. Owned pending cleanup is
@@ -78,7 +86,8 @@ are refused; the application explicitly calls `take_borrowed` after any physical
 read returns, receives the actual File, and controls its eventual drop. This is a
 single-entry example supporting sequential reads, without slot reuse or concurrent
 operation scheduling.
-Checked session/run/request counters refuse exhaustion instead of wrapping.
+The Owner's session counter refuses exhaustion instead of wrapping; run and
+request identity is Core's `CallId`.
 
 Rust File destruction exposes no fallible OS close result. The optional
 `inject_cleanup_failure` is a **controlled cleanup-hook adapter**, not a real

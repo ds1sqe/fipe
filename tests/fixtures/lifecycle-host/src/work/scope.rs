@@ -1,6 +1,6 @@
-//! One flat application scope over the existing checked Machine and Work routing.
+//! One flat application scope over the checked Machine and Work routing.
 use super::*;
-use fipe::{ir::Type, vm::Stop};
+use fipe::{embed::Request, ir::Type, vm::Stop};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TaskEnd {
@@ -59,7 +59,6 @@ struct Entry {
     deadline: Option<Instant>,
     timing: Timing,
     requested: Option<Cause>,
-    owed: Option<Request>,
     _charge: Charge,
 }
 /// Owner-thread scope; native ownership remains retained by Work/Retirement after wrapper loss.
@@ -203,17 +202,20 @@ impl Scope {
             &[(Dimension::Tasks, 1)],
         )?;
         drop(state);
-        let mut machine = Machine::new(Some(self.limits.fuel));
+        let mut machine =
+            Machine::new(context.profile.clone(), Some(self.limits.fuel));
+        let limits = RunLimits::default();
         match input {
-            Some(input) => machine
-                .begin_with_input(&checked.program, input)
-                .map_err(|_| Refusal::Input)?,
-            None => machine.begin(&checked.program),
+            Some(input) => {
+                machine.begin_with_input(&checked.code, input, limits)
+            }
+            None => machine.begin(&checked.code, limits),
         }
-        let node = checked.program.bodies[checked.program.main].node;
+        .map_err(|error| refusal(&error))?;
         let (site, mut schema) = {
-            let tables = checked.program.tables.borrow();
-            let node = &tables.nodes[node];
+            let view = machine.view().expect("begun run");
+            let tables = view.tables();
+            let node = &tables.nodes[view.bodies()[view.main()].node];
             (
                 Site {
                     source: checked.source.clone(),
@@ -228,12 +230,10 @@ impl Scope {
         }
         let running = Rc::new(RefCell::new(Running {
             machine,
-            program: checked.program.clone(),
             source: checked.source.clone(),
             context: identity.clone(),
             execution: ResourceDomain::new(),
-            run: 1,
-            request: 0,
+            call: None,
             pending: None,
             valid: true,
         }));
@@ -255,7 +255,6 @@ impl Scope {
                 checkpoint: None,
             },
             requested: None,
-            owed: None,
             _charge: charge,
         });
         let task = Task {
@@ -363,8 +362,8 @@ impl Scope {
         if let Some(cause) = entry.requested {
             let mut running = entry.running.borrow_mut();
             running.pending = None;
-            entry.owed = None;
-            let _ = running.machine.abandon();
+            running.call = None;
+            running.machine.abandon();
             entry.timing.checkpoint = Some(Instant::now());
             entry.end = Some(if cause == Cause::Deadline {
                 TaskEnd::TimedOut {
@@ -502,7 +501,7 @@ impl Scope {
                 observations += 1;
                 match running.pending_answer(host, &observer) {
                     Ok(Some(result)) => {
-                        running.machine.answer(Reply::Value(result));
+                        running.answer(result);
                         deliveries += 1;
                     }
                     Ok(None) => {
@@ -534,13 +533,12 @@ impl Scope {
                     cell.borrow_mut().queued.take().expect("queued reply");
                 observations += 1;
                 let result = running.finish_metadata(host, reply);
-                running.machine.answer(Reply::Value(result));
+                running.answer(result);
                 deliveries += 1;
             }
-            let stop = match self.entries[i].owed.take() {
-                Some(request) => Stop::Request(request),
-                None => running.machine.next_stop(),
-            };
+            // A deferred request stays owed and undispatched: the next
+            // `next_stop` reports it again without stepping.
+            let stop = running.machine.next_stop(RunLimits::default()).unwrap();
             stops += 1;
             if deadline.is_some_and(|at| reached(Instant::now(), at)) {
                 drop(running);
@@ -552,8 +550,8 @@ impl Scope {
             let mut end = None;
             match stop {
                 Stop::Before(node) | Stop::After(node, _) => {
-                    let tables = running.program.tables.borrow();
-                    let node = &tables.nodes[node];
+                    let view = running.machine.view().expect("begun run");
+                    let node = &view.tables().nodes[node];
                     self.entries[i].site = Site {
                         source: running.source.clone(),
                         namespace: node.namespace,
@@ -561,40 +559,32 @@ impl Scope {
                     };
                 }
                 Stop::Request(request) => {
-                    let route = match &request {
+                    let (route, data_request) = match &request {
                         Request::Call { declaration, .. } => {
-                            running.program.tables.borrow().declarations
-                                [*declaration]
-                                .label
-                                .clone()
+                            let view =
+                                running.machine.view().expect("begun run");
+                            let tables = view.tables();
+                            let declaration =
+                                &tables.declarations[*declaration];
+                            (
+                                declaration.label.clone(),
+                                tables.namespaces[declaration.namespace]
+                                    == "app.data",
+                            )
                         }
-                        _ => String::new(),
+                        _ => (String::new(), false),
                     };
-                    let data_request = match &request {
-                        Request::Call { declaration, .. } => {
-                            let tables = running.program.tables.borrow();
-                            tables.namespaces
-                                [tables.declarations[*declaration].namespace]
-                                == "app.data"
-                        }
-                        _ => false,
-                    };
-                    if (route.starts_with("start_")
+                    let deferred = (route.starts_with("start_")
                         && host.state.borrow().pass_attempts == Some(0))
                         || ((route == "wait" || data_request)
-                            && deliveries >= self.limits.deliveries)
-                    {
-                        self.entries[i].owed = Some(request);
-                    } else {
-                        match running.route(host, request) {
+                            && deliveries >= self.limits.deliveries);
+                    if !deferred {
+                        match running.dispatch(host) {
                             Route::Pending(_) | Route::Metadata(_) => {}
-                            Route::Reply(result) => {
-                                running.machine.answer(Reply::Value(
-                                    result.map_err(|e| format!("{e:?}")),
-                                ))
-                            }
+                            Route::Reply(result) => running
+                                .answer(result.map_err(|e| format!("{e:?}"))),
                             Route::Encoded(result) => {
-                                running.machine.answer(Reply::Value(result));
+                                running.answer(result);
                                 deliveries += 1;
                             }
                         }
@@ -658,7 +648,8 @@ impl Scope {
             return Err(Refusal::Type);
         };
         let running = entry.running.borrow();
-        let tables = running.program.tables.borrow();
+        let view = running.machine.view().ok_or(Refusal::Type)?;
+        let tables = view.tables();
         let meaning = tables.meanings.get(*index).ok_or(Refusal::Type)?;
         if Some(meaning.namespace) != tables.prelude_namespace
             || meaning.label != "Result"
@@ -681,7 +672,7 @@ impl Scope {
             payload: record.fields[0].clone(),
             site: site.clone(),
         };
-        drop(tables);
+        drop(view);
         drop(running);
         self.failures.push(failure);
         self.stop(Cause::SiblingFailed);
