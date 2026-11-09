@@ -2,8 +2,8 @@
 //! a receiver-protocol adapter is admitted and ends as the ordinary Machine.
 
 use fipe::admission::{
-    Entry, Interface, Invocation, Limits, Profile, ProfileLimits,
-    ProviderMember, RunError, Transport,
+    Entry, Interface, Invocation, Limits, Locator, Profile, ProfileLimits,
+    ProviderMember, RunBound, RunError, Transport,
 };
 use fipe::{decl::Declarations, embed::Reply};
 use std::{cell::Cell, rc::Rc};
@@ -41,6 +41,15 @@ fn build_over(
     interface: Interface,
     members: &[ProviderMember],
 ) -> (Result<(), RunError>, usize, usize) {
+    build_limited(interface, members, ProfileLimits::default())
+}
+
+/// [`build_over`] with explicit profile limits.
+fn build_limited(
+    interface: Interface,
+    members: &[ProviderMember],
+    limits: ProfileLimits,
+) -> (Result<(), RunError>, usize, usize) {
     let calls = Rc::new(Cell::new(0));
     let entries = members
         .iter()
@@ -57,8 +66,7 @@ fn build_over(
         })
         .collect();
     let result =
-        Profile::<(), Reply>::new(interface, entries, ProfileLimits::default())
-            .map(drop);
+        Profile::<(), Reply>::new(interface, entries, limits).map(drop);
     (result, calls.get(), Rc::strong_count(&calls))
 }
 
@@ -182,6 +190,63 @@ fn profile_new_accepts_an_entry_from_an_equal_interface() {
             (Ok(()), 0, 1)
         );
     }
+}
+
+#[test]
+fn profile_new_charges_the_contract_comparison_to_its_limits() {
+    // The comparison of a refined contract costs far more than the
+    // one node, edge and member the entry itself is charged.
+    let source =
+        "pub type Small: Integer where self < 10\npub good: Small -> U8";
+    let member = provider(&checked("methods", source), "good");
+    let target = checked("methods", source);
+    let at = |limits| {
+        build_limited(target.clone(), std::slice::from_ref(&member), limits)
+    };
+    let refused = |bound| {
+        (
+            Err(RunError::LimitExceeded {
+                bound,
+                at: Locator::default(),
+            }),
+            0,
+            1,
+        )
+    };
+    let defaults = ProfileLimits::default();
+    let accepted = (Ok(()), 0, 1);
+    // The least sufficient budget for one bound, every smaller budget
+    // checked to be that limit's error, never `InvalidProfile`. A coarse
+    // stride keeps the sweep cheap; the boundary is then found exactly.
+    let least = |bound, limits: &dyn Fn(u64) -> ProfileLimits| {
+        let refused = refused(bound);
+        let mut budget = 0;
+        while at(limits(budget + 64)) != accepted {
+            assert_eq!(at(limits(budget)), refused, "{bound:?} {budget}");
+            budget += 64;
+        }
+        while at(limits(budget)) != accepted {
+            assert_eq!(at(limits(budget)), refused, "{bound:?} {budget}");
+            budget += 1;
+        }
+        assert_eq!(at(limits(budget + 1)), accepted, "{bound:?}");
+        budget
+    };
+    let work =
+        least(RunBound::Work, &|work| ProfileLimits { work, ..defaults });
+    let nodes = least(RunBound::Nodes, &|nodes| ProfileLimits {
+        nodes: usize::try_from(nodes).unwrap(),
+        ..defaults
+    });
+    assert!(nodes > 1, "nodes {nodes}: the comparison was not charged");
+    assert!(work > nodes, "work {work} counts every node");
+    assert_eq!(
+        at(ProfileLimits {
+            members: 1,
+            ..defaults
+        }),
+        refused(RunBound::Members)
+    );
 }
 
 /// A receiver-first adapter with a protocol result: `m.op x` dispatches

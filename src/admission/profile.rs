@@ -111,8 +111,9 @@ impl Invocation<'_> {
 
 /// One handler, built for exactly one [`ProviderMember`].
 ///
-/// It records that member's full declared contract, so [`Profile::new`] places it only where
-/// the profile's interface has the same member with the same contract.
+/// It records that member's full declared contract, so [`Profile::new`]
+/// places it only where the profile's interface has the same member with
+/// the same contract.
 pub struct Entry<'binding, H, R> {
     member: ProviderMember,
     transport: Transport,

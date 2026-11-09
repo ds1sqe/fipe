@@ -557,6 +557,12 @@ reusing entry also refuses the same entry when it rebuilds. Comparing the
 reuse key is not charged: the declarations were charged when the session was
 created, and the files when their replies arrived.
 
+`Profile::new` also charges each entry's contract comparison, the one
+dispatch uses, to its `ProfileLimits`. That costs far more than the entry's
+own node, edge and member: one entry for `good: Small -> U8`, with
+`Small: Integer where self < 10`, needs about 1,700 nodes and 20,000 work.
+Too small a limit gives `LimitExceeded`, never `InvalidProfile`.
+
 These are logical quotas. They do not bound CPU time, heap, stack depth or
 latency.
 

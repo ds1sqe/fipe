@@ -115,8 +115,9 @@ impl Interface {
 /// One provider member of the [`Interface`] it came from.
 ///
 /// It holds its selector there and its full declared contract, ranges and
-/// `where` refinements included. Only [`Interface::provider`] makes one, so an [`Entry`](super::Entry) built
-/// for it records exactly the member it serves.
+/// `where` refinements included. Only [`Interface::provider`] makes one, so
+/// an [`Entry`](super::Entry) built for it records exactly the member it
+/// serves.
 #[derive(Clone, Debug)]
 pub struct ProviderMember {
     selector: usize,
