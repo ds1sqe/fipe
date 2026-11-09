@@ -162,16 +162,34 @@ pub fn check_context_bounded(
     check_mode(declarations, files, limits, true, Some(run))
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "the interface check's ordered phases share one meter and cache"
-)]
 fn check_mode(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
     limits: Limits,
     capture_intrinsics: bool,
     run: Option<Rc<crate::admission::RunMeter>>,
+) -> Result<Interface, Error> {
+    check_with(
+        declarations,
+        files,
+        limits,
+        capture_intrinsics,
+        run,
+        &mut Probes::default(),
+    )
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "the interface check's ordered phases share one meter and cache"
+)]
+fn check_with(
+    declarations: &Declarations,
+    files: &[(String, ast::Module)],
+    limits: Limits,
+    capture_intrinsics: bool,
+    run: Option<Rc<crate::admission::RunMeter>>,
+    probes: &mut Probes,
 ) -> Result<Interface, Error> {
     let mut meter = run
         .map_or_else(|| Meter::new(limits), |run| Meter::with_run(limits, run));
@@ -395,8 +413,14 @@ fn check_mode(
     let mut projections = Vec::new();
     for source in &sources {
         meter.work(checked.len() as u64)?;
-        let mut projector =
-            Projector::new(declarations, files, &sources, &checked, &mut meter);
+        let mut projector = Projector::new(
+            declarations,
+            files,
+            &sources,
+            &checked,
+            &mut meter,
+            probes,
+        );
         projector.contract(source)?;
         projector.drain()?;
         projections.push(Projection {
@@ -736,12 +760,14 @@ fn project_builtin_type(
     meter: &mut Meter,
 ) -> Result<Vec<Atom>, Error> {
     meter.work(interface.checked.len() as u64)?;
+    let mut probes = Probes::default();
     let mut projector = Projector::new(
         declarations,
         files,
         &interface.members,
         &interface.checked,
         meter,
+        &mut probes,
     );
     projector.code_types(
         &Type::named(Origin::Prelude, label, Vec::new()),
@@ -1169,7 +1195,55 @@ struct Projector<'a> {
     locals: BTreeMap<Span, usize>,
     variables: Vec<(Var, Var)>,
     rigids: Vec<(String, Var)>,
+    probes: &'a mut Probes,
 }
+
+/// Completed [`Projector::probe`] queries of one interface check.
+///
+/// A probe's checking remainder reads only its inputs, the declarations and
+/// the files, and those are fixed for the whole check. Equal inputs therefore
+/// give the same result and the same checked decisions, which a hit replays.
+/// The memo lives only as long as one check, so it can never go stale.
+#[derive(Default)]
+struct Probes {
+    /// The empty unit resolved against the declarations and files.
+    empty: Option<Result<Rc<Resolved>, ()>>,
+    /// Keyed by the probed expression.
+    done: BTreeMap<(Origin, usize), Vec<Probed>>,
+    /// Test-only bypass that re-runs every probe, for equality tests.
+    bypass: bool,
+}
+
+/// Everything a probe's query reads besides the expression, the
+/// declarations and the files.
+#[derive(PartialEq)]
+struct ProbeInput {
+    ty: Type,
+    earlier: Vec<SlotInput>,
+    owner: Option<Type>,
+    predicate: bool,
+    spots: Vec<(String, Span)>,
+    reserve: usize,
+}
+
+/// A context slot's fields, in declaration order.
+type SlotInput = (
+    typed::Place,
+    Option<String>,
+    Type,
+    bool,
+    Option<usize>,
+    Span,
+);
+
+/// One completed probe: its result and the decisions it appended to
+/// `checked`.
+struct Probed {
+    input: ProbeInput,
+    result: Option<typed::DeclaredExpression>,
+    appended: Vec<typed::DeclaredExpression>,
+}
+
 impl<'a> Projector<'a> {
     fn new(
         declarations: &'a Declarations,
@@ -1177,6 +1251,7 @@ impl<'a> Projector<'a> {
         sources: &'a [Rc<SourceContract>],
         checked: &'a [typed::DeclaredExpression],
         meter: &'a mut Meter,
+        probes: &'a mut Probes,
     ) -> Self {
         Self {
             declarations,
@@ -1201,6 +1276,7 @@ impl<'a> Projector<'a> {
             locals: BTreeMap::new(),
             variables: Vec::new(),
             rigids: Vec::new(),
+            probes,
         }
     }
     fn atom(&mut self, atom: Atom) -> Result<(), Error> {
@@ -1832,19 +1908,16 @@ impl<'a> Projector<'a> {
                 + 1) as u64,
         )?;
         let empty = ast::Module::default();
-        let resolved = resolve::resolve(&empty, self.declarations, self.files)
-            .map_err(|_| invalid(0, source.module.span))?;
-        let cache = FileCache::new();
-        let mut query = Infer::new(
-            &empty,
-            &resolved,
-            self.declarations,
-            self.files,
-            None,
-            &[],
-            &cache,
-        );
-        query.capture_contracts = true;
+        let resolved = self
+            .probes
+            .empty
+            .get_or_insert_with(|| {
+                resolve::resolve(&empty, self.declarations, self.files)
+                    .map(Rc::new)
+                    .map_err(|_| ())
+            })
+            .clone()
+            .map_err(|()| invalid(0, source.module.span))?;
         let mut variables = Vec::new();
         ty.variables(&mut variables);
         for slot in &earlier {
@@ -1861,6 +1934,53 @@ impl<'a> Projector<'a> {
                 .max()
                 .unwrap_or(0),
         );
+        // Charges above are paid on a hit too, so metering is unchanged. The
+        // origin names the module (`Projector::module`), so the expression
+        // key is complete.
+        let key = (source.origin.clone(), source.value.0);
+        let input = ProbeInput {
+            ty: ty.clone(),
+            earlier: earlier
+                .iter()
+                .map(|slot| {
+                    (
+                        slot.place_kind.clone(),
+                        slot.name.clone(),
+                        slot.ty.clone(),
+                        slot.default,
+                        slot.value.map(|value| value.0),
+                        slot.site,
+                    )
+                })
+                .collect(),
+            owner: owner.clone(),
+            predicate,
+            spots: spots.to_vec(),
+            reserve,
+        };
+        if !self.probes.bypass {
+            if let Some(probed) = self
+                .probes
+                .done
+                .get(&key)
+                .and_then(|done| done.iter().find(|p| p.input == input))
+            {
+                self.checked.extend(probed.appended.iter().cloned());
+                return Ok(probed.result.clone());
+            }
+        }
+        let checked_before = self.checked.len();
+        let cache = FileCache::new();
+        let mut query = Infer::new(
+            &empty,
+            &resolved,
+            self.declarations,
+            self.files,
+            None,
+            &[],
+            &cache,
+        );
+        query.capture_contracts = true;
         for _ in 0..reserve {
             query.fresh();
         }
@@ -1929,6 +2049,12 @@ impl<'a> Projector<'a> {
                 }
             }
         }
+        let appended = self.checked[checked_before..].to_vec();
+        self.probes.done.entry(key).or_default().push(Probed {
+            input,
+            result: result.clone(),
+            appended,
+        });
         Ok(result)
     }
     fn source(
@@ -4330,5 +4456,108 @@ mod intrinsic_catalog_tests {
             .iter()
             .any(|source| source.member.origin == Origin::Prelude
                 && source.member.owner.is_some()));
+    }
+}
+
+#[cfg(test)]
+mod probe_memo_tests {
+    use super::*;
+    use crate::admission::{RunLimits, RunMeter};
+
+    /// One interface check, with the probe memo on or bypassed: its outcome
+    /// as Debug text, its run charges, and the stored probe count.
+    fn run(
+        declarations: &Declarations,
+        files: &[(String, ast::Module)],
+        capture: bool,
+        limits: RunLimits,
+        bypass: bool,
+    ) -> (String, crate::admission::Charges, usize) {
+        let meter = Rc::new(RunMeter::new(limits));
+        let mut probes = Probes {
+            bypass,
+            ..Probes::default()
+        };
+        let outcome = check_with(
+            declarations,
+            files,
+            Limits::default(),
+            capture,
+            Some(Rc::clone(&meter)),
+            &mut probes,
+        );
+        let stored = probes.done.values().map(Vec::len).sum();
+        (alloc::format!("{outcome:?}"), meter.charges(), stored)
+    }
+
+    /// The memo changes neither the interface, nor a refusal, nor a charge.
+    fn same(
+        declarations: &Declarations,
+        files: &[(String, ast::Module)],
+        capture: bool,
+    ) {
+        let (fresh, charges, all) =
+            run(declarations, files, capture, RunLimits::default(), true);
+        assert!(fresh.starts_with("Ok("), "{fresh}");
+        let (memo, memo_charges, distinct) =
+            run(declarations, files, capture, RunLimits::default(), false);
+        assert_eq!(fresh, memo);
+        assert_eq!(charges, memo_charges);
+        assert!(distinct <= all);
+        // Refusals at every bound land at the same place with the same text.
+        let full = RunLimits::default();
+        for cut in [
+            RunLimits {
+                work: charges.work / 2,
+                ..full
+            },
+            RunLimits {
+                nodes: charges.nodes / 2,
+                ..full
+            },
+            RunLimits {
+                members: charges.members / 2,
+                ..full
+            },
+        ] {
+            let fresh = run(declarations, files, capture, cut, true);
+            let memo = run(declarations, files, capture, cut, false);
+            assert!(!capture || fresh.0.starts_with("Err("), "{}", fresh.0);
+            assert_eq!((fresh.0, fresh.1), (memo.0, memo.1));
+        }
+    }
+
+    #[test]
+    fn std_prelude_context_is_unchanged_and_reuses_probes() {
+        let declarations = Declarations::new();
+        same(&declarations, &[], true);
+        let (_, _, all) =
+            run(&declarations, &[], true, RunLimits::default(), true);
+        let (_, _, distinct) =
+            run(&declarations, &[], true, RunLimits::default(), false);
+        // Natural's and U8's predicates are probed once per projector.
+        assert!(distinct * 10 < all, "{distinct} of {all}");
+    }
+
+    #[test]
+    fn host_predicates_defaults_and_files_are_unchanged() {
+        let mut declarations = Declarations::new();
+        declarations
+            .module(
+                "host",
+                "pub type Positive: Integer where self > 0\n\
+                 pub type R<T> { pub items: Vec<T>, checked: Integer = (helper items) }\n\
+                 helper: Vec<a> -> Integer = xs => 0\n\
+                 pub read: R<a> -> Integer\n\
+                 pub small: (x: U8) -> (y: Positive) -> Natural",
+            )
+            .unwrap();
+        let file = crate::parse::parse(crate::lex::lex(
+            "use host\npub twice: (n: U8) -> Natural = n => n\npub size = host.read",
+        ))
+        .unwrap();
+        let files = [(String::from("main"), file)];
+        same(&declarations, &files, true);
+        same(&declarations, &files, false);
     }
 }
