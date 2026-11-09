@@ -502,8 +502,8 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
     let mut declarations = Declarations::new();
     c.register(&mut declarations).unwrap();
     let bound = interface(&declarations);
-    let mismatch = |result| match result {
-        Ok(Err(Error::Mismatch { member })) => assert_eq!(member, "integer"),
+    let mismatch = |expected: &str, result| match result {
+        Ok(Err(Error::Mismatch { member })) => assert_eq!(member, expected),
         other => panic!("expected Mismatch: {other:?}"),
     };
     let api = include_str!("api.fipe");
@@ -534,11 +534,10 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
         .unwrap(),
     );
     let mut session = session(&c);
-    mismatch(first_dispatch(
-        &mut session,
-        &profile,
-        "use proof.ops\nops.text \"x\"",
-    ));
+    mismatch(
+        "integer",
+        first_dispatch(&mut session, &profile, "use proof.ops\nops.text \"x\""),
+    );
     let refused =
         first_dispatch(&mut session, &profile, "use proof.ops\nops.integer 7");
     assert!(
@@ -564,10 +563,83 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
         .unwrap(),
     );
     let mut session = session_over(changed);
-    mismatch(first_dispatch(
-        &mut session,
-        &profile,
-        "use proof.ops\nops.integer \"x\"",
+    mismatch(
+        "integer",
+        first_dispatch(
+            &mut session,
+            &profile,
+            "use proof.ops\nops.integer \"x\"",
+        ),
+    );
+
+    assert_eq!(c_calls(), before);
+}
+
+/// The guard checks the label and the module, not only the tags.
+#[test]
+fn bound_entries_refuse_same_tags_and_other_modules() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    // The C function returns a complete by-value descriptor backed by static storage.
+    let c = unsafe { proof_c_descriptor() };
+    // The descriptor refers to immutable static bytes and linked code.
+    let c = unsafe { Provider::new(&c).unwrap() };
+    let mut declarations = Declarations::new();
+    c.register(&mut declarations).unwrap();
+    let bound = interface(&declarations);
+    let mismatch = |expected: &str, result| match result {
+        Ok(Err(Error::Mismatch { member })) => assert_eq!(member, expected),
+        other => panic!("expected Mismatch: {other:?}"),
+    };
+    let api = include_str!("api.fipe");
+    let header = |source: &str| {
+        let mut declarations = Declarations::new();
+        declarations.module("proof.ops", source).unwrap();
+        declarations
+    };
+    let before = c_calls();
+
+    // Two members with the same tags swap places: only the label tells
+    // `wrong` from the `fail` the entry was bound for.
+    let same_tags = header(&api.replace(
+        "pub fail: () -> Integer\npub wrong: () -> Integer",
+        "pub wrong: () -> Integer\npub fail: () -> Integer",
     ));
+    let same_tags_header = interface(&same_tags);
+    let selector = c.bind::<()>(&bound, &["fail"]).unwrap()[0].selector();
+    assert_eq!(same_tags_header.members()[selector].member.name, "wrong");
+    let profile = Rc::new(
+        Profile::new(
+            same_tags_header,
+            c.bind(&bound, &["fail"]).unwrap(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
+    );
+    let mut session = session_over(same_tags);
+    mismatch(
+        "fail",
+        first_dispatch(&mut session, &profile, "use proof.ops\nops.wrong ()"),
+    );
+
+    // The same source under another module name: the call belongs to
+    // another provider, and is refused the same way.
+    let other = {
+        let mut declarations = Declarations::new();
+        declarations.module("other.ops", api).unwrap();
+        declarations
+    };
+    let profile = Rc::new(
+        Profile::new(
+            interface(&other),
+            c.bind(&bound, &["integer"]).unwrap(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
+    );
+    let mut session = session_over(other);
+    mismatch(
+        "integer",
+        first_dispatch(&mut session, &profile, "use other.ops\nops.integer 7"),
+    );
     assert_eq!(c_calls(), before);
 }

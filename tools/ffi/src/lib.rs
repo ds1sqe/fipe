@@ -30,7 +30,8 @@ pub enum Error {
     Declarations(Vec<decl::Error>),
     Host(String),
     /// A [`Provider::bind`] entry received a call whose declaration is not
-    /// the member it was bound for: another label, or other scalar tags.
+    /// the member it was bound for: another module, another label, or other
+    /// scalar tags.
     /// It is refused before the native callback runs.
     Mismatch {
         member: String,
@@ -253,9 +254,14 @@ impl<'a> Provider<'a> {
                     scalar_scheme(&interface.members()[selector].scheme)?;
                 let member = (*name).to_owned();
                 Ok(Entry::new(selector, Transport::Scalar, move |_: &mut H, call| {
-                    let (label, called) =
-                        self.signature(call.declaration(), call.tables())?;
-                    if label != member || called != tags {
+                    // Any declaration `signature` refuses (another module,
+                    // a type outside the scalar ABI) is not the bound member.
+                    let bound = self
+                        .signature(call.declaration(), call.tables())
+                        .is_ok_and(|(label, called)| {
+                            label == member && called == tags
+                        });
+                    if !bound {
                         return Err(Error::Mismatch {
                             member: member.clone(),
                         });
