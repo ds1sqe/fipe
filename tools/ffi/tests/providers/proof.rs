@@ -1,20 +1,32 @@
 use fipe::{
+    admission::{
+        CheckedMachine, CheckedSession, Interface, Limits, ProducerLimits,
+        Profile, ProfileLimits, RunError, RunLimits,
+    },
     check, compile,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     lex::lex,
     parse::parse,
     value::{Reason, Value},
-    vm::Machine,
+    vm::{Fault, Machine, Stop},
 };
-use fipe_ffi::{abi, Provider};
+use fipe_ffi::{abi, Error, Provider};
 use fipe_proof_rust_provider as rust_provider;
-use std::mem::{align_of, offset_of, size_of};
+use std::{
+    mem::{align_of, offset_of, size_of},
+    rc::Rc,
+    sync::{Mutex, PoisonError},
+};
+
+/// The C call counter is process-global; tests that call C take turns.
+static SERIAL: Mutex<()> = Mutex::new(());
 
 extern "C" {
     fn proof_c_descriptor() -> abi::Provider;
     fn proof_c_bad_version() -> abi::Provider;
     fn proof_c_bad_size() -> abi::Provider;
+    fn proof_c_wide_descriptor() -> abi::Provider;
     fn proof_c_calls() -> usize;
     fn proof_c_layout(index: usize) -> usize;
 }
@@ -41,7 +53,7 @@ struct Run {
 }
 
 fn c_calls() -> usize {
-    // Single serial test owns the C counter; there are no overlapping calls.
+    // SERIAL serializes every test that calls C; there are no overlapping calls.
     unsafe { proof_c_calls() }
 }
 
@@ -228,6 +240,7 @@ fn verify(descriptor: &abi::Provider, calls: fn() -> usize) -> Vec<Run> {
 
 #[test]
 fn independently_compiled_c_and_rust_providers_match() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     layout();
     // C functions return complete by-value descriptors backed by static storage.
     let (c, bad_version, bad_size) = unsafe {
@@ -260,4 +273,193 @@ fn independently_compiled_c_and_rust_providers_match() {
     }
     assert_eq!(c_calls(), before);
     assert_eq!(verify(&c, c_calls), verify(&rust, rust_provider::calls));
+}
+
+fn interface(declarations: &Declarations) -> Interface {
+    Interface::check(declarations, &[], Limits::default()).unwrap()
+}
+
+/// One session over `proof.ops` serves every line: both providers declare
+/// the same bytes, and a session is costly to prepare in debug builds.
+fn session(provider: &Provider<'_>) -> CheckedSession {
+    let mut declarations = Declarations::new();
+    provider.register(&mut declarations).unwrap();
+    CheckedSession::new(
+        declarations,
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap()
+}
+
+/// Run one session line on the checked path. Entries come from `bound`;
+/// `host` is the `H` handed to dispatch, which bound entries must ignore.
+fn checked(
+    session: &mut CheckedSession,
+    bound: &Provider<'_>,
+    members: &[&str],
+    host: &mut Provider<'_>,
+    source: &str,
+) -> Result<Result<Value, Fault>, RunError> {
+    let mut declarations = Declarations::new();
+    bound.register(&mut declarations).unwrap();
+    let header = interface(&declarations);
+    let entries = bound.bind(&header, members).unwrap();
+    let profile = Profile::new(header, entries, ProfileLimits::default());
+    let Outcome::Done(report) = session.line(source) else {
+        panic!("no file modules are used");
+    };
+    let code = report.unwrap().into_executable().expect("the line checks");
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(Rc::new(profile.unwrap()), None);
+    machine.begin(&code, limits)?;
+    loop {
+        match machine.next_stop(limits)? {
+            Stop::Request(_) => {
+                let (call, result) =
+                    machine.dispatch(host, limits)?.into_parts();
+                let reply = result.map_err(|error| error.to_string());
+                machine.answer(&call, Reply::Value(reply), limits)?;
+            }
+            Stop::Done(result) => return Ok(result),
+            Stop::Before(_) | Stop::After(..) => {}
+        }
+    }
+}
+
+/// Serve with each provider bound in turn, the other one dispatched as H.
+fn both<'a>(
+    c: &mut Provider<'a>,
+    rust: &mut Provider<'a>,
+    mut check: impl FnMut(usize, &Provider<'a>, &mut Provider<'a>),
+) {
+    check(0, c, rust);
+    check(1, rust, c);
+}
+
+fn bind_error(
+    provider: &Provider<'_>,
+    header: &Interface,
+    name: &str,
+) -> String {
+    match provider.bind::<()>(header, &[name]) {
+        Err(Error::Contract(message)) => message.to_owned(),
+        Err(other) => panic!("expected contract failure: {other}"),
+        Ok(_) => panic!("{name} must not bind"),
+    }
+}
+
+#[test]
+fn checked_entries_bind_the_exact_c_and_rust_descriptors() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    // C functions return complete by-value descriptors backed by static storage.
+    let (c, wide) =
+        unsafe { (proof_c_descriptor(), proof_c_wide_descriptor()) };
+    let rust = rust_provider::descriptor();
+    // Every descriptor refers to immutable static bytes and linked code.
+    let (mut c, mut rust, wide) = unsafe {
+        (
+            Provider::new(&c).unwrap(),
+            Provider::new(&rust).unwrap(),
+            Provider::new(&wide).unwrap(),
+        )
+    };
+    let calls = || (c_calls(), rust_provider::calls());
+    let mut session = session(&c);
+    let start = calls();
+
+    // The selected member reaches only the bound descriptor, even when the
+    // dispatched H is another Provider of the same Rust type.
+    let source = "use proof.ops\nops.integer 42";
+    assert_eq!(
+        checked(&mut session, &c, &["integer"], &mut rust, source),
+        Ok(Ok(Value::Int(42)))
+    );
+    assert_eq!(calls(), (start.0 + 1, start.1));
+    assert_eq!(
+        checked(&mut session, &rust, &["integer"], &mut c, source),
+        Ok(Ok(Value::Int(42)))
+    );
+    assert_eq!(calls(), (start.0 + 1, start.1 + 1));
+
+    // An unbound member refuses the whole run before any C call, including
+    // the bound call that would come first.
+    let before = calls();
+    let source = "use proof.ops\n(ops.integer 1, ops.text \"x\")";
+    both(&mut c, &mut rust, |_, bound, host| {
+        let refused = checked(&mut session, bound, &["integer"], host, source);
+        assert!(
+            matches!(refused, Err(RunError::MissingMember { .. })),
+            "{refused:?}"
+        );
+    });
+    assert_eq!(calls(), before);
+
+    // Bind-time refusals: tags outside the scalar ABI, a generic member, a
+    // name the module does not declare, another module's member and a
+    // header whose contract differs from the descriptor.
+    let mut declarations = Declarations::new();
+    wide.register(&mut declarations).unwrap();
+    let wide_header = interface(&declarations);
+    for name in ["flag", "pair", "same"] {
+        assert_eq!(
+            bind_error(&wide, &wide_header, name),
+            "unsupported native declaration type",
+            "{name}"
+        );
+    }
+    assert_eq!(
+        wide.bind::<()>(&wide_header, &["integer"]).unwrap().len(),
+        1
+    );
+    let not_member = "selected member is not one provider member";
+    assert_eq!(bind_error(&wide, &wide_header, "missing"), not_member);
+    assert_eq!(bind_error(&c, &wide_header, "integer"), not_member);
+    let mut changed = Declarations::new();
+    changed
+        .module("proof.ops", "pub integer: String -> String")
+        .unwrap();
+    assert_eq!(
+        bind_error(&c, &interface(&changed), "integer"),
+        "selected member differs from the provider declarations"
+    );
+    assert_eq!(calls(), before);
+
+    // Supported members give the legacy results; a provider Fault stays a
+    // Host Fault, and a wrong-typed reply is refused before delivery.
+    let all = [
+        "unit", "integer", "float", "text", "choose", "fail", "wrong",
+    ];
+    let source = "use proof.ops\n(ops.unit (), ops.integer -9223372036854775808, ops.integer 9223372036854775807, ops.float -0.0, ops.text \"hé\\0x\", ops.choose 7 \"two args\", ops.float 1.25, ops.text \"\")";
+    let expected = [
+        run(&mut c, source, true).result.unwrap(),
+        run(&mut rust, source, true).result.unwrap(),
+    ];
+    both(&mut c, &mut rust, |index, bound, host| {
+        let Ok(Ok(actual)) = checked(&mut session, bound, &all, host, source)
+        else {
+            panic!("checked run");
+        };
+        assert_eq!(format!("{actual:?}"), format!("{:?}", expected[index]));
+        let fault = checked(
+            &mut session,
+            bound,
+            &all,
+            host,
+            "use proof.ops\nops.fail ()",
+        )
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(fault.reason, Reason::Host("provider refused".into()));
+        let wrong = checked(
+            &mut session,
+            bound,
+            &all,
+            host,
+            "use proof.ops\nops.wrong ()",
+        );
+        assert!(matches!(wrong, Err(RunError::InvalidReply)), "{wrong:?}");
+    });
+    assert_eq!(calls(), (before.0 + 18, before.1 + 18));
 }

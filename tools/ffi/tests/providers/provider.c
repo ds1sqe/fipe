@@ -77,6 +77,20 @@ FipeProvider proof_c_bad_size(void) {
     --provider.size;
     return provider;
 }
+/* Same callback; declarations outside the scalar ABI must refuse at bind. */
+static const char wide[] =
+    "pub integer: Integer -> Integer\n"
+    "pub flag: Bool -> Bool\n"
+    "pub pair: Integer -> Integer * Integer\n"
+    "pub same: x -> x\n";
+FipeProvider proof_c_wide_descriptor(void) {
+    FipeProvider provider = proof_c_descriptor();
+    provider.module.data = (const uint8_t *)"proof.wide";
+    provider.module.len = sizeof("proof.wide") - 1;
+    provider.declarations.data = (const uint8_t *)wide;
+    provider.declarations.len = sizeof(wide) - 1;
+    return provider;
+}
 size_t proof_c_calls(void) { return calls; }
 size_t proof_c_layout(size_t index) {
     const size_t fields[] = {
