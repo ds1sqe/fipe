@@ -1355,7 +1355,9 @@ impl Infer<'_> {
                         parameters,
                         members,
                         ..
-                    } if super::last(n) == name => {
+                    } if n.segments.last().map_or("", String::as_str)
+                        == name =>
+                    {
                         Some((parameters.as_slice(), members.as_ref()))
                     }
                     _ => None,
@@ -1416,7 +1418,8 @@ impl<'a> Infer<'a> {
         } else {
             None
         };
-        let variable = vars.names.iter().any(|(n, _)| n == &super::last(name))
+        let last = name.segments.last().map_or("", String::as_str);
+        let variable = vars.names.iter().any(|(n, _)| n == last)
             || matches!(head, Type::Var(_) | Type::Rigid(_));
         let impl_head = module.entries.iter().any(|entry| matches!(entry, Entry::Item(item) if matches!(item.kind, ItemKind::Impl { target, .. } if target == id)));
         if !impl_head

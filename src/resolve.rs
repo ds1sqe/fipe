@@ -3253,6 +3253,11 @@ fn last(name: &Name) -> String {
     name.segments.last().cloned().unwrap_or_default()
 }
 
+/// `last(name) == text` without allocating; an empty name's last is `""`.
+fn last_is(name: &Name, text: &str) -> bool {
+    name.segments.last().map_or("", String::as_str) == text
+}
+
 /// The type a `Named` type syntax names, for `Self` in an impl.
 fn named(module: &Module, id: TypeId) -> Option<String> {
     match &module.types[id.0].kind {
@@ -3273,7 +3278,7 @@ fn namespace_value(
             name: name.to_string(),
         });
     }
-    if namespace.module.entries.iter().any(|e| matches!(e, Entry::Item(item) if matches!(&item.kind, ItemKind::Type { name: n, members: None, .. } if last(n) == name))) && test_chain(&namespace.module, &namespace.module, name, 0) {
+    if namespace.module.entries.iter().any(|e| matches!(e, Entry::Item(item) if matches!(&item.kind, ItemKind::Type { name: n, members: None, .. } if last_is(n, name)))) && test_chain(&namespace.module, &namespace.module, name, 0) {
         return Some(Target::Type { origin, name: name.to_string() });
     }
     if namespace.value(name).is_some() {
@@ -3330,7 +3335,7 @@ fn test_chain(
             ..
         } = &item.kind
         {
-            if last(n) == name {
+            if last_is(n, name) {
                 return Some((base, limits));
             }
         }
