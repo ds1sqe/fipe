@@ -2,8 +2,13 @@
 //! real machine, its reply of the declared shape.
 use crate::Host;
 use fipe::{
+    admission::{
+        Entry, Interface, Invocation, Profile, ProfileLimits, RunError,
+        Transport,
+    },
     embed::{Reply, Request},
     ir::{self, Tables},
+    resolve::Origin,
     value::{Prelude, Record, Value},
 };
 use std::{
@@ -14,19 +19,25 @@ use std::{
     time::SystemTime,
 };
 
-/// One std member's implementation: the `namespace.label` it answers
-/// and its body, the one every route to the member dispatches through.
+/// One std member's implementation: the `namespace.label` it answers,
+/// its transport on the checked path and its body. The legacy
+/// [`Host::answer`] and the checked [`Host::profile`] both dispatch
+/// through this table, so each member has one body.
 struct Member {
     key: &'static str,
+    transport: Transport,
     body: fn(&mut Host, &Call<'_>) -> Result<Value, String>,
 }
 
-/// Every member the std host implements, by `namespace.label`.
+/// Every member the std host implements, by `namespace.label`. A
+/// member whose parameters and result are all `()`, `Bool`, `Integer`
+/// (`U64` lowers to it) or `String` is `Scalar`; any other carries a
+/// `Value` (entries, resources, sinks, sequences, `Maybe`, `Result`).
 const MEMBERS: &[Member] = &[
     // A source or a sink is its path as written; an entry is the file
     // system's; a missing one Faults, as the conformance host's does.
     // One body serves the three `read`s (`Src`, `Sink`, `Entry`).
-    member("commands.read", |_, call| {
+    member("commands.read", Transport::Value, |_, call| {
         let prelude = call.prelude();
         let declared = &call.tables.declarations[call.declaration];
         Ok(match read_target(call.tables, &declared.ty) {
@@ -37,7 +48,7 @@ const MEMBERS: &[Member] = &[
             _ => prelude.ok(Value::text(&call.text(0))),
         })
     }),
-    member("commands.ls", |_, call| {
+    member("commands.ls", Transport::Value, |_, call| {
         call.entries().list(
             &call.base,
             &call.text(0),
@@ -45,19 +56,19 @@ const MEMBERS: &[Member] = &[
             &call.text(4),
         )
     }),
-    member("fs.list", |_, call| {
+    member("fs.list", Transport::Value, |_, call| {
         let written = Path::new(&call.text(0)).join(call.text(1));
         let written = written.to_string_lossy();
         call.entries().list(&call.base, &written, None, "*")
     }),
-    member("commands.find", |_, call| {
+    member("commands.find", Transport::Value, |_, call| {
         let prelude = call.prelude();
         Ok(call
             .entries()
             .at(&call.base, &call.text(0))?
             .map_or_else(|| prelude.nothing(), |entry| prelude.just(entry)))
     }),
-    member("commands.cat", |_, call| {
+    member("commands.cat", Transport::Value, |_, call| {
         let path = call.base.join(call.text(0));
         let bytes = fs::read(&path).map_err(|error| {
             format!("cannot read {}: {error}", call.text(0))
@@ -66,7 +77,7 @@ const MEMBERS: &[Member] = &[
             .map_err(|_| format!("{} is not UTF-8 text", call.text(0)))?;
         Ok(Value::text(&body))
     }),
-    member("commands.grep", |_, call| {
+    member("commands.grep", Transport::Scalar, |_, call| {
         let pattern = call.text(0);
         let lines: String = call
             .text(1)
@@ -76,50 +87,67 @@ const MEMBERS: &[Member] = &[
             .collect();
         Ok(Value::text(&lines))
     }),
-    member("commands.rm", |host, call| {
+    member("commands.rm", Transport::Value, |host, call| {
         Ok(host.remove(call, &call.text(0)))
     }),
-    member("fs.remove", |host, call| {
+    member("fs.remove", Transport::Value, |host, call| {
         let written = Path::new(&call.text(0)).join(call.text(1));
         Ok(host.remove(call, &written.to_string_lossy()))
     }),
-    member("commands.put", |host, call| host.write(call, true)),
-    member("commands.append", |host, call| host.write(call, false)),
-    member("commands.root", |_, _| Ok(Value::text("/"))),
-    member("commands.out", |_, _| Ok(Value::text("out"))),
-    member("commands.Rd", |host, call| host.resource(call.number(0))),
-    member("sys.lookup", |host, call| {
+    member("commands.put", Transport::Value, |host, call| {
+        host.write(call, true)
+    }),
+    member("commands.append", Transport::Value, |host, call| {
+        host.write(call, false)
+    }),
+    member("commands.root", Transport::Value, |_, _| {
+        Ok(Value::text("/"))
+    }),
+    member("commands.out", Transport::Value, |_, _| {
+        Ok(Value::text("out"))
+    }),
+    member("commands.Rd", Transport::Value, |host, call| {
+        host.resource(call.number(0))
+    }),
+    member("sys.lookup", Transport::Value, |host, call| {
         host.lookup(&call.base.join(call.text(0)).join(call.text(1)))
     }),
-    member("fs.size", |_, call| {
+    member("fs.size", Transport::Value, |_, call| {
         Ok(match call.arguments.first() {
             Some(Value::Record(record)) => record.fields[2].clone(),
             _ => Value::Int(0),
         })
     }),
-    member("cli.args", |host, _| {
+    member("cli.args", Transport::Value, |host, _| {
         Ok(Value::seq(
             host.args.iter().map(|arg| Value::text(arg)).collect(),
         ))
     }),
-    member("cli.env", |_, call| {
+    member("cli.env", Transport::Value, |_, call| {
         let prelude = call.prelude();
         Ok(std::env::var(call.text(0)).map_or_else(
             |_| prelude.nothing(),
             |value| prelude.just(Value::text(&value)),
         ))
     }),
-    member("text.trim", |_, call| Ok(Value::text(call.text(0).trim()))),
-    member("text.wrap", |_, call| {
+    member("text.trim", Transport::Scalar, |_, call| {
+        Ok(Value::text(call.text(0).trim()))
+    }),
+    member("text.wrap", Transport::Scalar, |_, call| {
         Ok(Value::text(&wrap(&call.text(1), call.number(0))))
     }),
 ];
 
 const fn member(
     key: &'static str,
+    transport: Transport,
     body: fn(&mut Host, &Call<'_>) -> Result<Value, String>,
 ) -> Member {
-    Member { key, body }
+    Member {
+        key,
+        transport,
+        body,
+    }
 }
 
 /// The member answering `key`, a `namespace.label`.
@@ -168,6 +196,70 @@ impl Call<'_> {
 }
 
 impl Host {
+    /// The std host's checked handler table over `interface`: one
+    /// entry for each provider member of a std namespace whose
+    /// `namespace.label` this host implements, with that member's
+    /// transport, dispatching to the same body as [`Host::answer`].
+    ///
+    /// It takes the interface by value because [`Profile::new`] owns
+    /// it, and binds no host: the handlers capture only their table
+    /// row, so the profile is `'static` and receives the `Host` at each
+    /// dispatch. Pass [`crate::interface`] for the std declarations; an
+    /// interface with further members gets no entry for them, so a run
+    /// that reaches one is refused `MissingMember`.
+    ///
+    /// # Errors
+    /// The [`Profile::new`] refusals, which a std interface never meets.
+    pub fn profile(
+        interface: Interface,
+    ) -> Result<Profile<'static, Self, Reply>, RunError> {
+        let entries = interface
+            .members()
+            .iter()
+            .enumerate()
+            .filter_map(|(selector, source)| {
+                let namespace = match &source.member.origin {
+                    Origin::Host(name) => name.as_str(),
+                    Origin::Commands => "commands",
+                    _ => return None,
+                };
+                let member =
+                    find(&format!("{namespace}.{}", source.member.name))
+                        .filter(|_| source.member.provider)?;
+                Some(Entry::new(
+                    selector,
+                    member.transport,
+                    move |host: &mut Self, invocation: Invocation<'_>| {
+                        host.invoke(member, &invocation)
+                    },
+                ))
+            })
+            .collect();
+        Profile::new(interface, entries, ProfileLimits::default())
+    }
+
+    /// Answer a checked call by its member's body. While the output
+    /// streams are failed, the call gets that failure without its
+    /// effect, as [`Host::run`] answers a call after a failed flush.
+    fn invoke(
+        &mut self,
+        member: &Member,
+        invocation: &Invocation<'_>,
+    ) -> Reply {
+        if let Some((_, message)) = self.output_error.as_deref() {
+            return Reply::Value(Err(format!(
+                "cannot write output: {message}"
+            )));
+        }
+        let call = self.call(
+            invocation.tables(),
+            invocation.declaration(),
+            invocation.arguments(),
+            invocation.environment(),
+        );
+        Reply::Value((member.body)(self, &call))
+    }
+
     /// Answer a request: a host call performed, or a file module's
     /// source read from the working directory (`<stem>.fipe`).
     ///
@@ -511,7 +603,42 @@ fn wrap(text: &str, width: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{matches, wrap};
+    use super::{find, matches, wrap, Origin, MEMBERS};
+
+    /// Every provider member the std declarations name has a row, and
+    /// every row serves a declared member: the profile binds them all.
+    #[test]
+    fn every_std_member_has_one_entry() {
+        let interface = crate::interface();
+        let mut keys = Vec::new();
+        for source in interface.members() {
+            let namespace = match &source.member.origin {
+                Origin::Host(name) => name.clone(),
+                Origin::Commands => String::from("commands"),
+                _ => continue,
+            };
+            if !source.member.provider {
+                continue;
+            }
+            let key = format!("{namespace}.{}", source.member.name);
+            assert!(find(&key).is_some(), "no entry for {key}");
+            keys.push(key);
+        }
+        // The three `read`s (`Src`, `Sink`, `Entry`) share one row.
+        assert_eq!(keys.len(), 21, "{keys:?}");
+        assert_eq!(
+            keys.iter().filter(|key| *key == "commands.read").count(),
+            3
+        );
+        for member in MEMBERS {
+            assert!(
+                keys.iter().any(|key| key == member.key),
+                "{} is undeclared",
+                member.key
+            );
+        }
+        crate::Host::profile(interface).expect("the std profile binds");
+    }
 
     #[test]
     fn a_pattern_matches_runs_and_single_bytes() {

@@ -1,7 +1,8 @@
 //! A script and the file modules it `use`s, read, checked against the
 //! std host's declarations and compiled.
 use fipe::{
-    ast::Module,
+    admission::{Executable, Limits, PrepareError, ProducerLimits},
+    ast::{Entry, Module},
     check,
     lex::lex,
     mir::Program,
@@ -20,6 +21,18 @@ pub struct Script {
     /// The source of each namespace a Fault may name: `main`, then each
     /// file module by its stem.
     pub sources: Vec<(String, String)>,
+}
+
+/// A script checked for the guarded runtime: its [`Executable`], as
+/// [`Executable::check_script`] produces it, run by
+/// [`Host::run_checked`](crate::Host::run_checked).
+pub struct CheckedScript {
+    pub(crate) executable: Executable,
+    /// The source of each namespace a Fault may name, as [`Script::sources`].
+    pub sources: Vec<(String, String)>,
+    /// The line and column of the entry's last line, where a refused
+    /// run is located, as the legacy run locates it at the main line.
+    pub(crate) last_line: (usize, usize),
 }
 
 /// A diagnostic located in the file it is about.
@@ -51,6 +64,9 @@ pub enum LoadError {
     Read { path: PathBuf, error: io::Error },
     /// The script or a module it uses does not check.
     Check(Vec<Diagnostic>),
+    /// The guarded producer refused the script ([`load_checked`] only):
+    /// invalid host declarations or an exceeded producer limit.
+    Prepare(PrepareError),
 }
 
 impl fmt::Display for LoadError {
@@ -67,6 +83,9 @@ impl fmt::Display for LoadError {
                     write!(f, "{diagnostic}")?;
                 }
                 Ok(())
+            }
+            Self::Prepare(error) => {
+                write!(f, "the script cannot be prepared: {error:?}")
             }
         }
     }
@@ -110,6 +129,70 @@ pub fn load(path: &Path) -> Result<Script, LoadError> {
     Ok(Script {
         program: fipe::compile::compile(&unit),
         sources,
+    })
+}
+
+/// Load a script as [`load`] does, checked for the guarded runtime.
+///
+/// [`Executable::check_script`] checks it with the same `check_at`
+/// semantics (the entry is `main`, its stem the home of `self.child`),
+/// every file supplied from the graph, and every diagnostic is located
+/// as [`load`] locates it.
+///
+/// # Errors
+/// [`LoadError`] when a file cannot be read, the unit does not check,
+/// or the producer refuses it.
+///
+/// # Panics
+/// When a report without diagnostics has no executable, a Core defect.
+pub fn load_checked(path: &Path) -> Result<CheckedScript, LoadError> {
+    let graph = Graph::read(path)?;
+    let files = graph
+        .files
+        .iter()
+        .map(|file| (file.stem.clone(), file.text.clone()))
+        .collect();
+    let report = Executable::check_script(
+        &graph.entry.text,
+        &graph.home,
+        files,
+        &crate::declarations(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .map_err(LoadError::Prepare)?;
+    if !report.diagnostics().is_empty() {
+        return Err(LoadError::Check(
+            report
+                .diagnostics()
+                .iter()
+                .map(|error| graph.diagnostic(error))
+                .collect(),
+        ));
+    }
+    let executable = report
+        .into_executable()
+        .expect("a report without diagnostics carries its executable");
+    // The legacy run locates a refusal at the main body's node, the
+    // last line; with no line it falls back to the module's start.
+    let last = graph
+        .main
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match entry {
+            Entry::Line(line) => graph.main.expr(*line).map(|expr| expr.span),
+            Entry::Item(_) => None,
+        });
+    let last_line = Source::new(&graph.entry.text)
+        .line_col(last.map_or(0, |span| span.start));
+    let mut sources = vec![(String::from("main"), graph.entry.text)];
+    sources.extend(graph.files.into_iter().map(|file| (file.stem, file.text)));
+    Ok(CheckedScript {
+        executable,
+        sources,
+        last_line,
     })
 }
 

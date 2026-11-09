@@ -1,0 +1,397 @@
+//! The checked path against the real std host: `load_checked` +
+//! `Host::run_checked` admits a run before any effect or input read, and
+//! an admitted run writes and exits as `load` + `Host::run` does.
+use fipe::{
+    admission::{
+        CheckedMachine, Executable, Interface, Limits, ProducerLimits,
+        RunError, RunLimits,
+    },
+    check,
+    value::Reason,
+    vm::Fault,
+};
+use fipe_host::{load, load_checked, Host, Policy, Refusal, Refused};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+/// A fresh directory under the test target's scratch directory.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "checked-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(fs::canonicalize(dir).unwrap())
+    }
+
+    fn path(&self, relative: &str) -> PathBuf {
+        self.0.join(relative)
+    }
+
+    fn file(&self, relative: &str, text: &str) -> PathBuf {
+        let path = self.path(relative);
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn host(&self) -> Host {
+        Host::new(Policy::new(&self.0, &[]).unwrap())
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What a run wrote and how it exited.
+type Ran = (Vec<u8>, Vec<u8>, u8);
+
+/// Input that counts its reads and fails a read after its end.
+struct Spy {
+    bytes: Vec<u8>,
+    reads: Rc<Cell<usize>>,
+    ended: bool,
+}
+
+impl Spy {
+    fn new(bytes: &[u8]) -> (Self, Rc<Cell<usize>>) {
+        let reads = Rc::new(Cell::new(0));
+        let spy = Self {
+            bytes: bytes.to_vec(),
+            reads: Rc::clone(&reads),
+            ended: false,
+        };
+        (spy, reads)
+    }
+}
+
+impl Read for Spy {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        assert!(!self.ended, "the input is read again after its end");
+        self.reads.set(self.reads.get() + 1);
+        let count = buffer.len().min(self.bytes.len());
+        buffer[..count].copy_from_slice(&self.bytes[..count]);
+        self.bytes.drain(..count);
+        self.ended = count == 0;
+        Ok(count)
+    }
+}
+
+/// `script` run on both paths in fresh directories: the legacy run, and
+/// the checked run or its refusal, the input reads it made and whether
+/// it left a file `touched`.
+fn both(
+    script: &str,
+    input: &[u8],
+) -> (Ran, Result<Ran, Refused>, usize, bool) {
+    let temp = Temp::new();
+    let path = temp.file("script.fipe", script);
+    let legacy = load(&path).unwrap_or_else(|error| panic!("{error}"));
+    let (observation, exit) = temp.host().run(&legacy, &mut &input[..], None);
+    let legacy = (observation.success, observation.error, exit);
+    let temp = Temp::new();
+    let path = temp.file("script.fipe", script);
+    let checked = load_checked(&path).unwrap_or_else(|error| panic!("{error}"));
+    let (mut spy, reads) = Spy::new(input);
+    let (ran, exit) = temp.host().run_checked(&checked, &mut spy, None);
+    let checked =
+        ran.map(|observation| (observation.success, observation.error, exit));
+    if checked.is_err() {
+        assert_eq!(exit, 2);
+    }
+    (legacy, checked, reads.get(), temp.path("touched").exists())
+}
+
+/// `script` admitted on the checked path and written alike.
+fn same(script: &str, input: &[u8]) -> Ran {
+    let (legacy, checked, ..) = both(script, input);
+    let checked =
+        checked.unwrap_or_else(|refused| panic!("{script}: {refused:?}"));
+    assert_eq!(checked, legacy, "{script}");
+    checked
+}
+
+#[test]
+fn exit_codes_and_output_equal_the_legacy_run() {
+    let ran = same("x: Result<Integer, String> = Ok 1\nx\n", b"");
+    assert_eq!((ran.0.as_slice(), ran.2), (&b"1\n"[..], 0));
+    let ran = same("x: Result<Integer, String> = Err \"bad\"\nx\n", b"");
+    assert_eq!((ran.1.as_slice(), ran.2), (&b"bad\n"[..], 1));
+    let ran = same("a = 1\nfault \"stop\"\n", b"");
+    assert_eq!(
+        (ran.1.as_slice(), ran.2),
+        (&b"fault in main at 2:1: stop\n"[..], 1)
+    );
+    let ran = same(
+        "[1, 2, 3] | map (n => n * 2) | fold 0 (a b => a + b)\n",
+        b"",
+    );
+    assert_eq!(ran.0, b"12\n");
+    let ran = same("count: String -> Integer = s => len s\ncount\n", b"abc");
+    assert_eq!((ran.0.as_slice(), ran.2), (&b"3\n"[..], 0));
+    same("size: Vec<U8> -> Integer = b => len b\nsize\n", b"\xff\x00");
+    same("text.trim \"  x  \"\n", b"");
+}
+
+#[test]
+fn input_is_read_once_and_only_after_the_gate() {
+    let script = "count: String -> Integer = s => len s\ncount\n";
+    let (_, checked, reads, _) = both(script, b"four");
+    assert_eq!(checked.unwrap().0, b"4\n");
+    // One read hands the bytes, one more finds the end; the spy fails
+    // any read after that.
+    assert_eq!(reads, 2);
+    // No input spot: nothing is read.
+    let (_, checked, reads, _) = both("1 + 1\n", b"unread");
+    assert_eq!(checked.unwrap().0, b"2\n");
+    assert_eq!(reads, 0);
+}
+
+#[test]
+fn input_refusals_equal_the_legacy_ones_and_make_no_effect() {
+    let script =
+        "put ./touched \"x\"\ncount: String -> Integer = s => len s\ncount\n";
+    let (legacy, checked, reads, touched) = both(script, b"\xff");
+    let refused = checked.unwrap_err();
+    assert_eq!(
+        refused.refusal,
+        Refusal::Input(String::from("the input is not UTF-8 text"))
+    );
+    assert_eq!((refused.error, 2), (legacy.1, legacy.2));
+    assert_eq!(reads, 2);
+    assert!(!touched);
+    // A spot of another type is refused unread.
+    let (legacy, checked, reads, _) =
+        both("twice: Integer -> Integer = n => n * 2\ntwice\n", b"4");
+    let refused = checked.unwrap_err();
+    assert!(matches!(refused.refusal, Refusal::Input(_)));
+    assert_eq!((refused.error, 2), (legacy.1, legacy.2));
+    assert_eq!(reads, 0);
+}
+
+/// A run the gate cannot prove is refused before its effects and its
+/// input: no file, no output, nothing read.
+#[test]
+fn an_unproved_run_is_refused_before_any_effect_or_read() {
+    let temp = Temp::new();
+    let path = temp.file(
+        "script.fipe",
+        "use cli\nput ./touched \"x\"\nn = first cli.args || \"\"\ncount: String -> Integer = s => len s\ncount\n",
+    );
+    let script = load_checked(&path).unwrap();
+    let out = Shared::default();
+    let mut host = temp
+        .host()
+        .with_args(vec![String::from("a")])
+        .streaming(out.clone(), Shared::default());
+    let (mut spy, reads) = Spy::new(b"input");
+    let (ran, exit) = host.run_checked(&script, &mut spy, None);
+    let refused = ran.unwrap_err();
+    assert_eq!(exit, 2);
+    assert!(
+        matches!(
+            refused.refusal,
+            Refusal::Admission(RunError::Incomplete { .. })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(reads.get(), 0);
+    assert!(!temp.path("touched").exists());
+    assert!(out.0.borrow().is_empty());
+}
+
+/// The std profile over an interface with a member the std host does
+/// not implement: a run that reaches it is refused `MissingMember`
+/// before the real host makes its earlier effect.
+#[test]
+fn a_member_the_std_host_lacks_is_refused_before_any_effect() {
+    let temp = Temp::new();
+    let declarations = || {
+        let mut declarations = fipe_host::declarations();
+        declarations.module("extra", "pub ping: () -> ()").unwrap();
+        declarations
+    };
+    let interface =
+        Interface::check(&declarations(), &[], Limits::default()).unwrap();
+    let profile = Rc::new(Host::profile(interface).unwrap());
+    let report = Executable::check_script(
+        "use extra\nput ./touched \"x\"\nextra.ping ()\n",
+        "script",
+        Vec::new(),
+        &declarations(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+    let code = report.into_executable().unwrap();
+    let mut host = temp.host();
+    let mut machine = CheckedMachine::new(profile, None);
+    let refused = machine.run(&code, RunLimits::default());
+    assert!(
+        matches!(refused, Err(RunError::MissingMember { .. })),
+        "{:?}",
+        refused.err()
+    );
+    // Nothing was dispatched to the real host.
+    assert!(machine.dispatch(&mut host, RunLimits::default()).is_err());
+    assert!(!temp.path("touched").exists());
+}
+
+/// A writer every clone shares, to read back what a stream received.
+#[derive(Clone, Default)]
+struct Shared(Rc<RefCell<Vec<u8>>>);
+
+impl Write for Shared {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A writer that fails every write or every flush.
+#[derive(Clone, Copy)]
+enum Failing {
+    Write,
+    Flush,
+}
+
+impl Write for Failing {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Write => Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "injected output write failure",
+            )),
+            Self::Flush => Ok(bytes.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Write => Ok(()),
+            Self::Flush => {
+                Err(io::Error::other("injected output flush failure"))
+            }
+        }
+    }
+}
+
+fn host_fault(result: &Result<fipe::value::Value, Fault>) -> &str {
+    match result {
+        Err(Fault {
+            reason: Reason::Host(message),
+            ..
+        }) => message,
+        other => panic!("expected a Host fault, got {other:?}"),
+    }
+}
+
+/// Output failures before a call, after a call and at the end: the same
+/// effects, faults and exit codes on both paths.
+#[test]
+fn output_failure_precedence_equals_the_legacy_run() {
+    for failing in [Failing::Write, Failing::Flush] {
+        for script in [
+            "put ./before \"yes\"\n\"payload\"\nput ./after \"no\"\n",
+            "put ./before \"yes\"\nput out \"payload\"\nput ./after \"no\"\n",
+            "42\n",
+        ] {
+            let mut ends = Vec::new();
+            for checked in [false, true] {
+                let temp = Temp::new();
+                let path = temp.file("script.fipe", script);
+                let mut host =
+                    temp.host().streaming(failing, Shared::default());
+                let observation = if checked {
+                    let script = load_checked(&path).unwrap();
+                    let (ran, exit) =
+                        host.run_checked(&script, &mut &b""[..], None);
+                    (ran.unwrap(), exit)
+                } else {
+                    host.run(&load(&path).unwrap(), &mut &b""[..], None)
+                };
+                let (observation, exit) = observation;
+                assert_eq!(exit, 1, "{script}");
+                assert!(host_fault(&observation.result)
+                    .contains("cannot write output"));
+                assert!(host.flush().is_err());
+                ends.push((
+                    host_fault(&observation.result).to_owned(),
+                    observation.trace.len(),
+                    fs::read(temp.path("before")).ok(),
+                    temp.path("after").exists(),
+                ));
+            }
+            assert_eq!(ends[0], ends[1], "{script}");
+        }
+    }
+    // A primary Fault survives a failed error stream, on both paths.
+    let temp = Temp::new();
+    let path = temp.file("fault.fipe", "cat ./absent\n");
+    let mut host = temp.host().streaming(Shared::default(), Failing::Write);
+    let (ran, exit) =
+        host.run_checked(&load_checked(&path).unwrap(), &mut &b""[..], None);
+    assert_eq!(exit, 1);
+    assert!(host_fault(&ran.unwrap().result).contains("no entry ./absent"));
+}
+
+/// A known failed stream refuses the checked run before the gate and
+/// the input, as the legacy run does, until new writers replace it.
+#[test]
+fn a_poisoned_stream_refuses_before_input_until_replaced() {
+    let temp = Temp::new();
+    let path = temp.file(
+        "input.fipe",
+        "put ./after \"no\"\ncount: String -> Integer = s => len s\ncount\n",
+    );
+    let script = load_checked(&path).unwrap();
+    let mut host = temp.host().streaming(Failing::Write, Shared::default());
+    host.sink.success.extend(b"poison");
+    assert!(host.flush().is_err());
+    let (mut spy, reads) = Spy::new(b"ok");
+    let (ran, exit) = host.run_checked(&script, &mut spy, None);
+    assert_eq!(exit, 2);
+    assert_eq!(reads.get(), 0);
+    assert!(matches!(ran.unwrap_err().refusal, Refusal::Output(_)));
+    assert!(!temp.path("after").exists());
+    let out = Shared::default();
+    let mut host = host.streaming(out.clone(), Shared::default());
+    let (ran, exit) = host.run_checked(&script, &mut &b"ok"[..], None);
+    assert_eq!(exit, 0, "{:?}", ran.err());
+    assert_eq!(fs::read(temp.path("after")).unwrap(), b"no");
+    assert_eq!(out.0.borrow().as_slice(), b"2\n");
+}
+
+/// The checked load returns every diagnostic located as `load` does.
+#[test]
+fn a_script_that_does_not_check_is_located_alike() {
+    let temp = Temp::new();
+    let path = temp.file("bad.fipe", "x: Integer = \"a\"\ny: String = 1\n");
+    let legacy = load(&path).unwrap_err().to_string();
+    let checked = load_checked(&path).err().expect("refused").to_string();
+    assert_eq!(checked, legacy);
+}

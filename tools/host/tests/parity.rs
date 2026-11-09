@@ -1,0 +1,239 @@
+//! Parity of the checked path with the legacy one over the Standard-hosted
+//! scripts of `Documentation/dogfood` and `Documentation/examples`: each
+//! runs through `load` + `Host::run` and through `load_checked` +
+//! `Host::run_checked` in fresh copies of its directory, with the same
+//! arguments and input. Every admitted script must write the same bytes
+//! and exit alike; every refusal is listed with its error. With
+//! `FIPE_PARITY_TABLE` set, the table is written to that path.
+//!
+//! Admission of these scripts takes seconds each even optimized, so the
+//! smoke is ignored by default: `cargo test --release -p fipe-host
+//! --test parity -- --ignored`.
+use fipe::admission::RunError;
+use fipe_host::{load, load_checked, Host, LoadError, Policy, Refusal};
+use std::{
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+/// Each script: its directory under `Documentation`, name, arguments,
+/// input file. The dogfood rows are the dogfood test's.
+const SCRIPTS: &[(&str, &str, &[&str], Option<&str>)] = &[
+    ("dogfood", "wc", &[], Some("input/poem.txt")),
+    ("dogfood", "grep-log", &["ERROR"], Some("input/app.log")),
+    ("dogfood", "du", &["input/tree"], None),
+    ("dogfood", "csv-sum", &["units"], Some("input/sales.csv")),
+    ("dogfood", "config-lint", &[], Some("input/app.conf")),
+    ("dogfood", "dedupe", &[], Some("input/fruit.txt")),
+    ("dogfood", "todos", &["input/src"], None),
+    ("dogfood", "rename-plan", &["input/names"], None),
+    ("dogfood", "rm-old", &["input/stale", "315360000"], None),
+    ("dogfood", "calc", &[], Some("input/sums.txt")),
+    ("examples", "01-files", &[], None),
+    ("examples", "02-outcomes", &[], None),
+    ("examples", "03-types", &[], None),
+    ("examples", "04-text", &[], None),
+    ("examples", "05-modules", &[], None),
+    ("examples", "geometry", &[], None),
+    ("examples", "hello", &[], None),
+];
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// `rm-old` reads each entry's age, as the dogfood test dates it.
+fn date_stale(dir: &Path) {
+    let year = Duration::from_hours(365 * 24);
+    let old = SystemTime::UNIX_EPOCH + 31 * year;
+    let new = SystemTime::now() + 20 * year;
+    for (file, time) in [
+        ("old.log", old),
+        ("cache/older.tmp", old),
+        ("keep.txt", new),
+        ("cache/newer.tmp", new),
+    ] {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join("input/stale").join(file))
+            .unwrap();
+        file.set_modified(time).unwrap();
+    }
+}
+
+/// A fresh copy of a documentation directory for one run.
+fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../Documentation")
+        .join(group);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("parity")
+        .join(format!("{group}-{name}-{route}"));
+    let _ = fs::remove_dir_all(&dir);
+    copy(&source, &dir);
+    if group == "dogfood" {
+        date_stale(&dir);
+    }
+    fs::canonicalize(dir).unwrap()
+}
+
+/// What one route wrote: stdout, stderr and the exit code.
+type Ran = (Vec<u8>, Vec<u8>, u8);
+
+fn host(dir: &Path, args: &[&str]) -> Host {
+    Host::new(Policy::new(dir, &[]).unwrap())
+        .with_args(args.iter().map(|arg| String::from(*arg)).collect())
+}
+
+fn input(dir: &Path, file: Option<&str>) -> Vec<u8> {
+    file.map_or_else(Vec::new, |file| fs::read(dir.join(file)).unwrap())
+}
+
+fn legacy(
+    group: &str,
+    name: &str,
+    args: &[&str],
+    file: Option<&str>,
+) -> Result<Ran, String> {
+    let dir = fresh(group, name, "legacy");
+    let script = load(&dir.join(format!("{name}.fipe")))
+        .map_err(|error| error.to_string())?;
+    let (observation, exit) =
+        host(&dir, args).run(&script, &mut &input(&dir, file)[..], None);
+    Ok((observation.success, observation.error, exit))
+}
+
+/// The checked route: its run, or the refusal and the gate it belongs to.
+enum Checked {
+    Ran(Ran),
+    Refused { error: String, gate: String },
+}
+
+fn checked(
+    group: &str,
+    name: &str,
+    args: &[&str],
+    file: Option<&str>,
+) -> Checked {
+    let dir = fresh(group, name, "checked");
+    let path = dir.join(format!("{name}.fipe"));
+    let script = match load_checked(&path) {
+        Ok(script) => script,
+        Err(error @ LoadError::Check(_)) => {
+            return Checked::Refused {
+                gate: String::from("diagnostic (load)"),
+                error: error
+                    .to_string()
+                    .replace(&format!("{}/", dir.display()), ""),
+            }
+        }
+        Err(error) => {
+            return Checked::Refused {
+                gate: String::from("load"),
+                error: error.to_string(),
+            }
+        }
+    };
+    let (ran, exit) = host(&dir, args).run_checked(
+        &script,
+        &mut &input(&dir, file)[..],
+        None,
+    );
+    match ran {
+        Ok(observation) => {
+            Checked::Ran((observation.success, observation.error, exit))
+        }
+        Err(refused) => {
+            let source = fs::read_to_string(&path).unwrap();
+            let gate = match &refused.refusal {
+                Refusal::Admission(RunError::Incomplete { at }) => {
+                    let text =
+                        source.get(at.span.start..at.span.end).unwrap_or("?");
+                    format!(
+                        "gate c: Incomplete at `{}`",
+                        text.replace('\n', " ")
+                    )
+                }
+                Refusal::Admission(error) => format!("admission: {error:?}"),
+                other => format!("{other:?}"),
+            };
+            Checked::Refused {
+                gate,
+                error: String::from_utf8_lossy(&refused.error)
+                    .trim_end()
+                    .to_owned(),
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "seconds of admission per script; run with --release --ignored"]
+fn checked_runs_match_legacy_runs_byte_for_byte() {
+    let mut table = String::from(
+        "| Script | Legacy exit | Checked | Gate / error |\n| --- | --- | --- | --- |\n",
+    );
+    let mut mismatches = Vec::new();
+    for (group, name, args, file) in SCRIPTS {
+        let label = format!("{group}/{name}");
+        if std::env::var("FIPE_PARITY_ONLY").is_ok_and(|only| only != *name) {
+            continue;
+        }
+        eprintln!("parity: {label}");
+        let legacy = legacy(group, name, args, *file);
+        let legacy_exit = legacy.as_ref().map_or_else(
+            |error| format!("load error: {error}"),
+            |ran| ran.2.to_string(),
+        );
+        match (checked(group, name, args, *file), &legacy) {
+            (Checked::Ran(ran), Ok(expected)) => {
+                let same = &ran == expected;
+                if !same {
+                    mismatches.push(label.clone());
+                }
+                let verdict = if same {
+                    "admitted, byte-identical"
+                } else {
+                    "admitted, DIFFERS"
+                };
+                writeln!(
+                    table,
+                    "| {label} | {legacy_exit} | {verdict} (exit {}) | |",
+                    ran.2
+                )
+                .unwrap();
+            }
+            (Checked::Ran(_), Err(_)) => {
+                mismatches.push(label.clone());
+                writeln!(table, "| {label} | {legacy_exit} | admitted, legacy did not load | |").unwrap();
+            }
+            (Checked::Refused { error, gate }, _) => {
+                writeln!(
+                    table,
+                    "| {label} | {legacy_exit} | refused | {gate}; `{}` |",
+                    error.replace('\n', " / ").replace('|', "\\|")
+                )
+                .unwrap();
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("FIPE_PARITY_TABLE") {
+        fs::write(path, &table).unwrap();
+    }
+    println!("{table}");
+    assert!(
+        mismatches.is_empty(),
+        "differing admitted scripts: {mismatches:?}\n{table}"
+    );
+}

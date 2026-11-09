@@ -8,6 +8,11 @@
 //! [`Host::answer`] for each request, writes main lines through
 //! [`Sink`], takes its [`input`] and ends with [`exit_code`]; with
 //! [`Host::streaming`] the output reaches its writers as it is made.
+//!
+//! The guarded runtime ([`fipe::admission`]) is beside it:
+//! [`load_checked`] produces a [`CheckedScript`], and
+//! [`Host::run_checked`] proves the whole run against [`Host::profile`],
+//! the std host's handler table, before any effect or input read.
 #![forbid(unsafe_code)]
 
 pub mod format;
@@ -17,11 +22,18 @@ mod load;
 mod policy;
 mod sink;
 
-pub use load::{load, Diagnostic, File, Graph, LoadError, Script};
+pub use load::{
+    load, load_checked, CheckedScript, Diagnostic, File, Graph, LoadError,
+    Script,
+};
 pub use policy::Policy;
 pub use sink::{located, Sink};
 
 use fipe::{
+    admission::{
+        AcquireError, CheckedMachine, InputDescriptor, Interface, Limits,
+        RunError, RunLimits, RunView,
+    },
     decl::Declarations,
     embed::{Outcome, Reply},
     ir,
@@ -32,6 +44,7 @@ use fipe::{
 use std::{
     io::{self, Read, Write},
     path::PathBuf,
+    rc::Rc,
 };
 
 const SOURCES: &[(&str, &str)] = &[
@@ -66,6 +79,40 @@ pub fn declarations() -> Declarations {
         }
     }
     declarations
+}
+
+/// The std host's declarations as the guarded runtime's header, the
+/// interface [`Host::profile`] binds.
+///
+/// # Panics
+/// When the declarations do not form an interface, a defect the tests
+/// catch.
+#[must_use]
+pub fn interface() -> Interface {
+    Interface::check(&declarations(), &[], Limits::default())
+        .unwrap_or_else(|error| panic!("the std host's interface: {error:?}"))
+}
+
+/// Why a checked run was refused before any effect or output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The output streams failed before; nothing was proved or read.
+    Output(String),
+    /// The admission gate refused the run: before the input was read,
+    /// or after, when the read value does not fit.
+    Admission(RunError),
+    /// The input: a spot that takes neither text nor bytes (unread),
+    /// a stream that cannot be read, or text that is not UTF-8.
+    Input(String),
+}
+
+/// A checked run refused before any effect, with exit 2.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub refusal: Refusal,
+    /// The located refusal on the error output, unless the streams
+    /// took it.
+    pub error: Vec<u8>,
 }
 
 /// The std host over runs: its policy, the script's arguments, the
@@ -267,6 +314,188 @@ impl Host {
         };
         (observation, 2)
     }
+
+    /// Run a checked script under a budget, as [`Host::run`] runs a
+    /// script, with admission first (the C8 order):
+    ///
+    /// 1. A known failed stream refuses the run; nothing is proved,
+    ///    reset or read.
+    /// 2. [`CheckedMachine::run_with_input_from`] proves the whole run
+    ///    against [`Host::profile`], then reads `input` once, only for
+    ///    a `String` or `Vec<U8>` spot, then proves the value and
+    ///    commits.
+    /// 3. Only then is the sink reset; each call is answered by its
+    ///    entry, and the output is written and flushed as [`Host::run`]
+    ///    writes it.
+    ///
+    /// A refusal is located at the entry's last line on the error
+    /// output, with exit 2; the script made no effect and wrote nothing.
+    /// An admitted run gives its observation with the exit codes and
+    /// output-failure precedence of [`Host::run`].
+    ///
+    /// # Panics
+    /// When the std profile does not bind its own interface, a defect
+    /// the tests catch.
+    pub fn run_checked(
+        &mut self,
+        script: &CheckedScript,
+        input: &mut dyn Read,
+        budget: Option<u64>,
+    ) -> (Result<Observation, Refused>, u8) {
+        if let Some((_, message)) = self.output_error.as_deref() {
+            let reason = format!("cannot write output: {message}");
+            return self.refuse_checked(script, Refusal::Output(reason));
+        }
+        let profile = Rc::new(
+            Self::profile(interface())
+                .unwrap_or_else(|error| panic!("the std profile: {error:?}")),
+        );
+        let limits = RunLimits::default();
+        let mut machine = CheckedMachine::new(profile, budget);
+        let started = machine.run_with_input_from(
+            &script.executable,
+            limits,
+            |descriptor| match descriptor {
+                InputDescriptor::Text => decode(input, true),
+                InputDescriptor::Bytes => decode(input, false),
+                _ => Err(String::from(
+                    "host input enters only a String or Vec<U8> spot",
+                )),
+            },
+        );
+        let outcome = match started {
+            Ok(outcome) => outcome,
+            Err(AcquireError::Refused(error)) => {
+                return self.refuse_checked(script, Refusal::Admission(error));
+            }
+            Err(AcquireError::Reader(reason)) => {
+                return self.refuse_checked(script, Refusal::Input(reason));
+            }
+        };
+        self.sink = Sink::new();
+        let (mut result, trace) =
+            self.drive_checked(&mut machine, outcome, limits);
+        let view = machine.view().expect("an admitted run installs its code");
+        match &result {
+            Err(fault) => {
+                self.sink.fault(fault, view.tables(), &script.sources);
+            }
+            Ok(value) => {
+                self.sink.ending(value, machine.lines(), view.tables());
+            }
+        }
+        let mut exit = exit_code(&result, view.tables());
+        if let Err(error) = self.flush() {
+            if result.is_ok() {
+                result = Err(main_fault(
+                    &view,
+                    format!("cannot write output: {error}"),
+                ));
+                exit = 1;
+            }
+        }
+        let observation = Observation {
+            result,
+            trace,
+            success: std::mem::take(&mut self.sink.success),
+            error: std::mem::take(&mut self.sink.error),
+        };
+        (Ok(observation), exit)
+    }
+
+    /// Dispatch each owed call to its entry until the run ends: its
+    /// result and trace. The output is written and flushed around each
+    /// call as [`Host::run`] does.
+    fn drive_checked(
+        &mut self,
+        machine: &mut CheckedMachine<'static, Self, Reply>,
+        mut outcome: Outcome<Result<Value, Fault>>,
+        limits: RunLimits,
+    ) -> (
+        Result<Value, Fault>,
+        Vec<(fipe::embed::Request, fipe::embed::Reply)>,
+    ) {
+        let mut trace = Vec::new();
+        loop {
+            let view =
+                machine.view().expect("an admitted run installs its code");
+            self.sink.lines(machine.lines(), view.tables());
+            drop(view);
+            let request = match outcome {
+                Outcome::Done(result) => return (result, trace),
+                Outcome::Request(request) => request,
+            };
+            // A failed flush leaves the streams failed, so the entry
+            // answers this call with that failure and no effect.
+            let pre = self.flush();
+            let dispatched = machine.dispatch(self, limits);
+            let replied = dispatched.and_then(|dispatched| {
+                let (call, reply) = dispatched.into_parts();
+                let reply = match (pre, reply) {
+                    (Err(_), reply)
+                    | (Ok(()), reply @ Reply::Value(Err(_))) => reply,
+                    (Ok(()), reply) => match self.flush() {
+                        Ok(()) => reply,
+                        Err(error) => Reply::Value(Err(format!(
+                            "cannot write output: {error}"
+                        ))),
+                    },
+                };
+                trace.push((request, reply.clone()));
+                machine.reply(&call, reply, limits)
+            });
+            outcome = match replied {
+                Ok(outcome) => outcome,
+                // Admission bound every call, so only a dispatch or a
+                // reply the machine refuses (a reply that does not fit
+                // its declared shape) gets here: a host defect, after
+                // effects, so a Fault rather than a refusal.
+                Err(error) => {
+                    machine.abandon();
+                    let view = machine
+                        .view()
+                        .expect("an admitted run installs its code");
+                    let fault = main_fault(
+                        &view,
+                        format!("the run cannot continue: {error:?}"),
+                    );
+                    return (Err(fault), trace);
+                }
+            };
+        }
+    }
+
+    /// A checked run refused before any effect: the refusal located at
+    /// the entry's last line, written to the error output, and exit 2.
+    fn refuse_checked(
+        &mut self,
+        script: &CheckedScript,
+        refusal: Refusal,
+    ) -> (Result<Observation, Refused>, u8) {
+        let reason = match &refusal {
+            Refusal::Output(reason) | Refusal::Input(reason) => reason.clone(),
+            // The legacy run's own words for an input spot it cannot take.
+            Refusal::Admission(RunError::InputArity { spots }) => {
+                vm::InputError { spots: *spots }.to_string()
+            }
+            Refusal::Admission(error) => {
+                format!("the run is not admitted: {error:?}")
+            }
+        };
+        let (line, column) = script.last_line;
+        self.sink = Sink::new();
+        self.sink.error.extend(
+            format!(
+                "fault in main at {line}:{column}: {}\n",
+                Reason::Host(reason)
+            )
+            .as_bytes(),
+        );
+        // Flush retains a secondary stream failure; the refusal stays primary.
+        let _secondary_output_error = self.flush().err();
+        let error = std::mem::take(&mut self.sink.error);
+        (Err(Refused { refusal, error }), 2)
+    }
 }
 
 /// The host input the program's last line takes: none when it is not
@@ -304,16 +533,31 @@ pub fn input(
             ))
         }
     };
+    decode(input, text).map(Some)
+}
+
+/// The whole input read once, as text or as bytes.
+fn decode(input: &mut dyn Read, text: bool) -> Result<Value, String> {
     let mut bytes = Vec::new();
     input
         .read_to_end(&mut bytes)
         .map_err(|error| format!("cannot read the input: {error}"))?;
     if text {
         String::from_utf8(bytes)
-            .map(|text| Some(Value::text(&text)))
+            .map(|text| Value::text(&text))
             .map_err(|_| String::from("the input is not UTF-8 text"))
     } else {
-        Ok(Some(Value::bytes(&bytes)))
+        Ok(Value::bytes(&bytes))
+    }
+}
+
+/// A `Host` Fault at the installed main line, as [`refusal`] makes one.
+fn main_fault(view: &RunView<'_>, reason: String) -> Fault {
+    let node = &view.tables().nodes[view.bodies()[view.main()].node];
+    Fault {
+        span: node.span,
+        namespace: node.namespace,
+        reason: Reason::Host(reason),
     }
 }
 
