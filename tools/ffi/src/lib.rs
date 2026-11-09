@@ -29,6 +29,12 @@ pub enum Error {
     Contract(&'static str),
     Declarations(Vec<decl::Error>),
     Host(String),
+    /// A [`Provider::bind`] entry received a call whose declaration is not
+    /// the member it was bound for: another label, or other scalar tags.
+    /// It is refused before the native callback runs.
+    Mismatch {
+        member: String,
+    },
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -38,6 +44,10 @@ impl fmt::Display for Error {
                 write!(f, "invalid provider declarations: {errors:?}")
             }
             Self::Host(message) => f.write_str(message),
+            Self::Mismatch { member } => write!(
+                f,
+                "the call is not the member `{member}` this entry was bound for"
+            ),
         }
     }
 }
@@ -172,18 +182,23 @@ impl<'a> Provider<'a> {
     /// [`Entry`] of `interface`. Each entry's handler borrows this exact
     /// provider, so a run admitted against it is served by this descriptor;
     /// the `H` passed to `CheckedMachine::dispatch` is ignored, so another
-    /// provider of the same Rust type cannot serve it. Members left out have
-    /// no entry, and admission refuses a run that reaches one with
-    /// `MissingMember` before any callback.
+    /// provider of the same Rust type cannot serve it. Each entry also keeps
+    /// the label and scalar tags of the member it was bound for, and refuses
+    /// any other call with [`Error::Mismatch`] before the callback runs.
+    /// That holds even when the profile is built from a different interface
+    /// than `interface`, for example with members reordered: no member left
+    /// out, and no contract `bind` refused, reaches the callback. With the
+    /// same interface, admission refuses a run that reaches a member left
+    /// out with `MissingMember` before any callback.
     ///
     /// Static linking only: the descriptor's code must stay loaded for `'p`.
     /// Dynamic unloading is not qualified.
     ///
     /// # Errors
     /// A name that is not a provider member of this module in `interface`,
-    /// a member whose contract differs from this provider's declarations,
-    /// or a parameter or result type outside the scalar ABI. Nothing is
-    /// bound and no callback runs on error.
+    /// a name given twice, a member whose contract differs from this
+    /// provider's declarations, or a parameter or result type outside the
+    /// scalar ABI. Nothing is bound and no callback runs on error.
     pub fn bind<'p, H: 'p>(
         &'p self,
         interface: &Interface,
@@ -195,6 +210,13 @@ impl<'a> Provider<'a> {
             .map_err(|_| {
                 Error::Contract("provider declarations do not check")
             })?;
+        if members
+            .iter()
+            .enumerate()
+            .any(|(index, name)| members[..index].contains(name))
+        {
+            return Err(Error::Contract("selected member is named twice"));
+        }
         let origin = Origin::Host(self.module.clone());
         members
             .iter()
@@ -227,20 +249,30 @@ impl<'a> Provider<'a> {
                         "selected member differs from the provider declarations",
                     )
                 })?;
-                scalar_scheme(&interface.members()[selector].scheme)?;
+                let tags =
+                    scalar_scheme(&interface.members()[selector].scheme)?;
+                let member = (*name).to_owned();
                 Ok(Entry::new(selector, Transport::Scalar, move |_: &mut H, call| {
+                    let (label, called) =
+                        self.signature(call.declaration(), call.tables())?;
+                    if label != member || called != tags {
+                        return Err(Error::Mismatch {
+                            member: member.clone(),
+                        });
+                    }
                     self.call_invocation(&call)
                 }))
             })
             .collect()
     }
 
-    fn invoke(
+    /// The label and the scalar tags (parameters, then the result) of a
+    /// declaration of this provider's module.
+    fn signature<'t>(
         &self,
         declaration: usize,
-        arguments: &[Value],
-        tables: &Tables,
-    ) -> Result<Value, Error> {
+        tables: &'t Tables,
+    ) -> Result<(&'t str, Vec<u32>), Error> {
         let declared = tables
             .declarations
             .get(declaration)
@@ -258,7 +290,18 @@ impl<'a> Provider<'a> {
             ty = result;
         }
         // Opaque results must be refused before even a scalar-only callback runs.
-        values::tag(ty, &prelude)?;
+        tags.push(values::tag(ty, &prelude)?);
+        Ok((&declared.label, tags))
+    }
+
+    fn invoke(
+        &self,
+        declaration: usize,
+        arguments: &[Value],
+        tables: &Tables,
+    ) -> Result<Value, Error> {
+        let (label, mut tags) = self.signature(declaration, tables)?;
+        tags.pop();
         if tags.len() != arguments.len() {
             return Err(Error::Contract("wrong native argument count"));
         }
@@ -276,7 +319,7 @@ impl<'a> Provider<'a> {
             self.descriptor
                 .call
                 .ok_or(Error::Contract("provider has no call function"))?(
-                abi::Bytes::new(declared.label.as_bytes()),
+                abi::Bytes::new(label.as_bytes()),
                 arguments.as_ptr(),
                 arguments.len(),
                 emit,
@@ -303,33 +346,39 @@ impl<'a> Provider<'a> {
 /// Refuse at bind time what `invoke` would refuse at call time: a generic
 /// member or a type outside `()`, `Integer`, `F64` and `String`. A refinement
 /// such as `I64` is carried by its meaning, as it is after lowering.
-fn scalar_scheme(scheme: &types::Scheme) -> Result<(), Error> {
-    fn tag(ty: &types::Type) -> Result<(), Error> {
+/// Returns the tags `signature` gives the lowered declaration.
+fn scalar_scheme(scheme: &types::Scheme) -> Result<Vec<u32>, Error> {
+    const fn unsupported() -> Error {
+        Error::Contract("unsupported native declaration type")
+    }
+    fn tag(ty: &types::Type) -> Result<u32, Error> {
         match ty {
-            types::Type::Unit => Ok(()),
+            types::Type::Unit => Ok(abi::UNIT),
             types::Type::Limited { meaning, .. } => tag(meaning),
             types::Type::Named { name, arguments }
-                if arguments.is_empty()
-                    && name.origin == Origin::Prelude
-                    && matches!(
-                        name.name.as_str(),
-                        "Integer" | "F64" | "String"
-                    ) =>
+                if arguments.is_empty() && name.origin == Origin::Prelude =>
             {
-                Ok(())
+                match name.name.as_str() {
+                    "Integer" => Ok(abi::INTEGER),
+                    "F64" => Ok(abi::FLOAT),
+                    "String" => Ok(abi::TEXT),
+                    _ => Err(unsupported()),
+                }
             }
-            _ => Err(Error::Contract("unsupported native declaration type")),
+            _ => Err(unsupported()),
         }
     }
     if !scheme.variables.is_empty() {
-        return Err(Error::Contract("unsupported native declaration type"));
+        return Err(unsupported());
     }
     let mut ty = &scheme.ty;
+    let mut tags = Vec::new();
     while let types::Type::Function { parameter, result } = ty {
-        tag(parameter)?;
+        tags.push(tag(parameter)?);
         ty = result;
     }
-    tag(ty)
+    tags.push(tag(ty)?);
+    Ok(tags)
 }
 
 struct Reply {

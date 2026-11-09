@@ -284,6 +284,10 @@ fn interface(declarations: &Declarations) -> Interface {
 fn session(provider: &Provider<'_>) -> CheckedSession {
     let mut declarations = Declarations::new();
     provider.register(&mut declarations).unwrap();
+    session_over(declarations)
+}
+
+fn session_over(declarations: Declarations) -> CheckedSession {
     CheckedSession::new(
         declarations,
         check::Options::default(),
@@ -462,4 +466,108 @@ fn checked_entries_bind_the_exact_c_and_rust_descriptors() {
         assert!(matches!(wrong, Err(RunError::InvalidReply)), "{wrong:?}");
     });
     assert_eq!(calls(), (before.0 + 18, before.1 + 18));
+}
+
+/// Run one session line against `profile` until its first dispatch, and
+/// return that handler's result.
+fn first_dispatch(
+    session: &mut CheckedSession,
+    profile: &Rc<Profile<'_, (), Result<Value, Error>>>,
+    source: &str,
+) -> Result<Result<Value, Error>, RunError> {
+    let Outcome::Done(report) = session.line(source) else {
+        panic!("no file modules are used");
+    };
+    let code = report.unwrap().into_executable().expect("the line checks");
+    let limits = RunLimits::default();
+    let mut machine = CheckedMachine::new(Rc::clone(profile), None);
+    machine.begin(&code, limits)?;
+    loop {
+        if let Stop::Request(_) = machine.next_stop(limits)? {
+            return Ok(machine.dispatch(&mut (), limits)?.into_parts().1);
+        }
+    }
+}
+
+/// Entries bound against one interface keep the member they were bound
+/// for, even in a profile built from another interface: a call for any
+/// other declaration is refused before the C callback runs.
+#[test]
+fn bound_entries_refuse_a_profile_from_another_interface() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    // The C function returns a complete by-value descriptor backed by static storage.
+    let c = unsafe { proof_c_descriptor() };
+    // The descriptor refers to immutable static bytes and linked code.
+    let c = unsafe { Provider::new(&c).unwrap() };
+    let mut declarations = Declarations::new();
+    c.register(&mut declarations).unwrap();
+    let bound = interface(&declarations);
+    let mismatch = |result| match result {
+        Ok(Err(Error::Mismatch { member })) => assert_eq!(member, "integer"),
+        other => panic!("expected Mismatch: {other:?}"),
+    };
+    let api = include_str!("api.fipe");
+    let header = |source: &str| {
+        let mut declarations = Declarations::new();
+        declarations.module("proof.ops", source).unwrap();
+        declarations
+    };
+    let before = c_calls();
+    assert!(matches!(
+        c.bind::<()>(&bound, &["integer", "integer"]),
+        Err(Error::Contract("selected member is named twice"))
+    ));
+
+    // Reordered: `text` takes the selector `integer` was bound at.
+    let reordered = header(
+        "pub unit: () -> ()\npub text: String -> String\npub float: F64 -> F64\npub integer: Integer -> Integer\npub choose: Integer -> String -> String\npub fail: () -> Integer\npub wrong: () -> Integer\n",
+    );
+    let swapped = interface(&reordered);
+    let selector = c.bind::<()>(&bound, &["integer"]).unwrap()[0].selector();
+    assert_eq!(swapped.members()[selector].member.name, "text");
+    let profile = Rc::new(
+        Profile::new(
+            swapped,
+            c.bind(&bound, &["integer"]).unwrap(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
+    );
+    let mut session = session(&c);
+    mismatch(first_dispatch(
+        &mut session,
+        &profile,
+        "use proof.ops\nops.text \"x\"",
+    ));
+    let refused =
+        first_dispatch(&mut session, &profile, "use proof.ops\nops.integer 7");
+    assert!(
+        matches!(refused, Err(RunError::MissingMember { .. })),
+        "{refused:?}"
+    );
+
+    // Changed contract at the same selector: `bind` refuses it directly,
+    // and an entry bound against the original refuses it at call time.
+    let changed = header(&api.replace(
+        "pub integer: Integer -> Integer",
+        "pub integer: String -> String",
+    ));
+    let changed_header = interface(&changed);
+    assert_eq!(changed_header.members()[selector].member.name, "integer");
+    assert!(c.bind::<()>(&changed_header, &["integer"]).is_err());
+    let profile = Rc::new(
+        Profile::new(
+            changed_header,
+            c.bind(&bound, &["integer"]).unwrap(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
+    );
+    let mut session = session_over(changed);
+    mismatch(first_dispatch(
+        &mut session,
+        &profile,
+        "use proof.ops\nops.integer \"x\"",
+    ));
+    assert_eq!(c_calls(), before);
 }
