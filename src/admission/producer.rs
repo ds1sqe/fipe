@@ -1691,6 +1691,10 @@ pub struct Producer {
     pub(crate) intrinsics: Rc<super::Interface>,
     canonical: crate::decl::Declarations,
     remembered: RefCell<Option<Remembered>>,
+    /// Tests turn comparison reuse off to measure an attempt that reuses
+    /// nothing, as every attempt did before comparisons were kept.
+    #[cfg(test)]
+    reuse: core::cell::Cell<bool>,
 }
 impl Producer {
     /// A fresh producer over valid `declarations`, with nothing published.
@@ -1723,6 +1727,8 @@ impl Producer {
             intrinsics: Rc::new(intrinsics),
             canonical,
             remembered: RefCell::new(None),
+            #[cfg(test)]
+            reuse: core::cell::Cell::new(true),
         }))
     }
 
@@ -2940,13 +2946,19 @@ impl CompileContext {
         *self.built.borrow_mut() = Some((declarations.clone(), files.to_vec()));
         Ok(interface)
     }
-    /// Whether a comparison against `interface` is already known, from the
-    /// producer's committed entry or from this attempt.
+    /// Whether a comparison against `interface` is already known from the
+    /// producer's committed entry. This attempt's own staged comparisons
+    /// are never consulted: an attempt pays for every comparison it makes,
+    /// repeats included, exactly as if nothing were kept (C9).
     fn known<T>(
         &self,
         interface: &super::Interface,
         find: impl Fn(&Compared) -> Option<T>,
     ) -> Option<T> {
+        #[cfg(test)]
+        if !self.owner.reuse.get() {
+            return None;
+        }
         let remembered = self.owner.remembered.borrow();
         remembered
             .as_ref()
@@ -2954,12 +2966,21 @@ impl CompileContext {
                 core::ptr::eq(Rc::as_ptr(&entry.interface), interface)
             })
             .and_then(|entry| find(&entry.compared))
-            .or_else(|| {
-                self.interface
-                    .get()
-                    .filter(|own| core::ptr::eq(Rc::as_ptr(own), interface))
-                    .and_then(|_| find(&self.compared.borrow()))
-            })
+    }
+    /// Stage a comparison for `commit`, only when it was reached against
+    /// this attempt's own interface.
+    fn stage(
+        &self,
+        interface: &super::Interface,
+        record: impl FnOnce(&mut Compared),
+    ) {
+        if self
+            .interface
+            .get()
+            .is_some_and(|own| core::ptr::eq(Rc::as_ptr(own), interface))
+        {
+            record(&mut self.compared.borrow_mut());
+        }
     }
     fn prelude(
         &self,
@@ -3009,16 +3030,9 @@ impl CompileContext {
         }
         let known =
             self.compare_declaration(declarations, interface, declaration)?;
-        if self
-            .interface
-            .get()
-            .is_some_and(|own| core::ptr::eq(Rc::as_ptr(own), interface))
-        {
-            self.compared
-                .borrow_mut()
-                .declarations
-                .insert(declaration.index, known);
-        }
+        self.stage(interface, |compared| {
+            compared.declarations.insert(declaration.index, known);
+        });
         Ok(known)
     }
     fn compare_declaration(
@@ -3082,10 +3096,9 @@ impl CompileContext {
                 ),
             )
             .map_err(|error| prepare_error(error, &self.meter))?;
-            self.compared
-                .borrow_mut()
-                .builtins
-                .insert(meaning.label.clone());
+            self.stage(&interface, |compared| {
+                compared.builtins.insert(meaning.label.clone());
+            });
         }
         // Prepared literals still depend on their original intrinsic contracts.
         for node in &tables.nodes {
@@ -6041,5 +6054,249 @@ mod remembered_interface_tests {
                 .preparation_charges(),
             hit
         );
+    }
+
+    /// Charges of `text` as the first line of a fresh session; `reuse:
+    /// false` turns comparison reuse off, as every attempt was before.
+    fn first_line(
+        text: &str,
+        reuse: bool,
+        limits: ProducerLimits,
+    ) -> Result<super::super::Charges, PrepareError> {
+        let mut session = session(ProducerLimits::default());
+        session.owner.reuse.set(reuse);
+        // Construction uses its own meter; only the line's meter is limited.
+        session.limits = limits;
+        let charged = step(&mut session, text, false)
+            .map(|report| report.executable().unwrap().preparation_charges());
+        if charged.is_err() {
+            assert!(remembered(&session).is_none());
+            assert_eq!(session.source.source(), "");
+        }
+        charged
+    }
+    fn script(
+        text: &str,
+        limits: ProducerLimits,
+    ) -> Result<super::super::Charges, PrepareError> {
+        Executable::check_script(
+            text,
+            "main",
+            Vec::new(),
+            &crate::decl::Declarations::new(),
+            check::Options::default(),
+            Limits::default(),
+            limits,
+        )
+        .map(|report| report.executable().unwrap().preparation_charges())
+    }
+    /// Exactly `charged` admits `run`; one less in any counter refuses it
+    /// at that counter.
+    fn refused_just_below(
+        charged: super::super::Charges,
+        run: impl Fn(ProducerLimits) -> Result<super::super::Charges, PrepareError>,
+    ) {
+        let exact = ProducerLimits {
+            nodes: charged.nodes,
+            edges: charged.edges,
+            members: charged.members,
+            work: charged.work,
+        };
+        assert_eq!(run(exact).unwrap(), charged);
+        for (bound, limits) in [
+            (
+                RunBound::Nodes,
+                ProducerLimits {
+                    nodes: charged.nodes - 1,
+                    ..exact
+                },
+            ),
+            (
+                RunBound::Edges,
+                ProducerLimits {
+                    edges: charged.edges - 1,
+                    ..exact
+                },
+            ),
+            (
+                RunBound::Members,
+                ProducerLimits {
+                    members: charged.members - 1,
+                    ..exact
+                },
+            ),
+            (
+                RunBound::Work,
+                ProducerLimits {
+                    work: charged.work - 1,
+                    ..exact
+                },
+            ),
+        ] {
+            assert!(
+                matches!(
+                    run(limits),
+                    Err(PrepareError::LimitExceeded { bound: refused }) if refused == bound
+                ),
+                "{bound:?}"
+            );
+        }
+    }
+
+    /// Repeated literals, compile-time units and declarations each repeat
+    /// an intrinsic comparison within one attempt. A building line and a
+    /// script pay for every repeat, exactly as with nothing reused.
+    #[test]
+    fn repeated_comparisons_in_one_attempt_are_each_charged() {
+        let full = ProducerLimits::default();
+        for text in [
+            "x = 1 + 2 + 3 + 4 + 5",
+            "Compile (1 + 2)\nCompile (3 + 4)",
+            "u: U8 = 3\nv: U8 = 4\nw: U8 = 5",
+        ] {
+            assert_eq!(
+                first_line(text, true, full).unwrap(),
+                first_line(text, false, full).unwrap(),
+                "{text:?}"
+            );
+        }
+        let text = "x = 1 + 2 + 3 + 4 + 5";
+        let base = first_line(text, false, full).unwrap();
+        refused_just_below(base, |limits| first_line(text, true, limits));
+        // A script differs from a session line by a fixed source charge
+        // only, which `x = 1` (no repeated comparison) measures. Its
+        // construction meters separately under the same limits, so only
+        // the charges are compared.
+        let line = first_line("x = 1", false, full).unwrap();
+        let single = script("x = 1", full).unwrap();
+        assert_eq!(
+            (single.nodes, single.edges, single.members),
+            (line.nodes, line.edges, line.members)
+        );
+        assert_eq!(
+            script(text, full).unwrap(),
+            super::super::Charges {
+                work: base.work - (line.work - single.work),
+                ..base
+            }
+        );
+    }
+
+    /// Verdicts kept against another interface are never used: a planted
+    /// entry whose interface is not this attempt's, with every Prelude
+    /// verdict false, leaves the line admitted.
+    #[test]
+    fn verdicts_against_another_interface_are_ignored() {
+        let mut session = session(ProducerLimits::default());
+        let declarations = session.source.admission_declarations().clone();
+        let count = crate::check::lower::declaration_names(
+            &declarations.prelude.module,
+        )
+        .count();
+        let other = Rc::new(
+            crate::infer::interface::check_context_bounded(
+                &declarations,
+                &[],
+                Limits::default(),
+                Rc::new(RunMeter::new(ProducerLimits::default())),
+            )
+            .unwrap(),
+        );
+        *session.owner.remembered.borrow_mut() = Some(Remembered {
+            declarations,
+            files: alloc::vec![(
+                "other".into(),
+                crate::parse::parse(crate::lex::lex("pub z = 1")).unwrap(),
+            )],
+            limits: Limits::default(),
+            interface: Rc::clone(&other),
+            compared: Compared {
+                builtins: BTreeSet::new(),
+                declarations: (0..count).map(|index| (index, false)).collect(),
+            },
+        });
+        let report = step(&mut session, "x = 1 + 2", false).unwrap();
+        assert!(report.executable().is_some());
+        assert!(!Rc::ptr_eq(&remembered(&session).unwrap(), &other));
+        let (_, verdicts) = compared(&session);
+        assert!(verdicts.iter().any(|(_, verdict)| *verdict));
+    }
+
+    /// Only comparisons against the attempt's own interface are staged.
+    #[test]
+    fn only_comparisons_against_the_own_interface_are_staged() {
+        let session = session(ProducerLimits::default());
+        let context = CompileContext::new(
+            Rc::clone(&session.owner),
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+            Limits::default(),
+        );
+        let own = context
+            .original(session.source.admission_declarations(), &[])
+            .unwrap();
+        let record = |compared: &mut Compared| {
+            compared.builtins.insert("Integer".into());
+            compared.declarations.insert(0, true);
+        };
+        context.stage(&session.owner.intrinsics, record);
+        assert!(context.compared.borrow().builtins.is_empty());
+        assert!(context.compared.borrow().declarations.is_empty());
+        context.stage(&own, record);
+        assert_eq!(context.compared.borrow().builtins.len(), 1);
+        assert_eq!(context.compared.borrow().declarations.len(), 1);
+    }
+
+    /// A withdrawal that rebuilds and is then refused by a later step keeps
+    /// the committed entry, the source and the latest catalog.
+    #[test]
+    fn a_withdrawal_refused_after_its_rebuild_keeps_the_entry() {
+        let mut session = session(ProducerLimits::default());
+        step(&mut session, "x = 0", false).unwrap();
+        let ticket = step(&mut session, LINES[4], false)
+            .unwrap()
+            .accepted()
+            .unwrap()
+            .clone();
+        let entry = remembered(&session).unwrap();
+        // Withdrawing drops the file: a miss that rebuilds. Allow exactly
+        // the preview and the rebuild, so a later step is refused.
+        let meter = Rc::new(RunMeter::new(ProducerLimits::default()));
+        let preview = session
+            .source
+            .admission_withdraw_preview(
+                ticket.original,
+                session.previous_last.as_ref(),
+                session.interface_limits,
+                &meter,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(preview.files.is_empty());
+        crate::infer::interface::check_context_bounded(
+            session.source.admission_declarations(),
+            &preview.files,
+            session.interface_limits,
+            Rc::clone(&meter),
+        )
+        .unwrap();
+        let source = String::from(session.source.source());
+        let latest = session.owner.published.borrow().latest.clone().unwrap();
+        session.limits = ProducerLimits {
+            work: meter.charges().work,
+            ..ProducerLimits::default()
+        };
+        assert!(matches!(
+            session.withdraw(&ticket),
+            Err(PrepareError::LimitExceeded { .. })
+        ));
+        assert!(Rc::ptr_eq(&remembered(&session).unwrap(), &entry));
+        assert_eq!(session.source.source(), source);
+        assert!(Rc::ptr_eq(
+            session.owner.published.borrow().latest.as_ref().unwrap(),
+            &latest
+        ));
+        session.limits = ProducerLimits::default();
+        assert!(session.withdraw(&ticket).unwrap().is_some());
+        assert!(!Rc::ptr_eq(&remembered(&session).unwrap(), &entry));
     }
 }
