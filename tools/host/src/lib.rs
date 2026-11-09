@@ -32,7 +32,7 @@ pub use sink::{located, Sink};
 use fipe::{
     admission::{
         AcquireError, CheckedMachine, InputDescriptor, Interface, Limits,
-        RunError, RunLimits, RunView,
+        Profile, RunError, RunLimits, RunView,
     },
     decl::Declarations,
     embed::{Outcome, Reply},
@@ -42,6 +42,7 @@ use fipe::{
     vm::{self, Fault, Machine, Observation},
 };
 use std::{
+    cell::OnceCell,
     io::{self, Read, Write},
     path::PathBuf,
     rc::Rc,
@@ -128,6 +129,10 @@ pub struct Host {
     streams: Option<(Box<dyn Write>, Box<dyn Write>)>,
     /// The first stream failure; only explicit replacement writers repair it.
     output_error: Option<Box<(io::ErrorKind, String)>>,
+    /// [`Host::profile`] of [`interface`], built by the first checked run.
+    /// Nothing invalidates it: the std declarations are compiled in, so
+    /// every build would be equal, and a profile is immutable.
+    profile: OnceCell<Rc<Profile<'static, Self, Reply>>>,
 }
 
 impl Host {
@@ -141,6 +146,7 @@ impl Host {
             sink: Sink::new(),
             streams: None,
             output_error: None,
+            profile: OnceCell::new(),
         }
     }
 
@@ -346,10 +352,12 @@ impl Host {
             let reason = format!("cannot write output: {message}");
             return self.refuse_checked(script, Refusal::Output(reason));
         }
-        let profile = Rc::new(
-            Self::profile(interface())
-                .unwrap_or_else(|error| panic!("the std profile: {error:?}")),
-        );
+        let profile =
+            Rc::clone(self.profile.get_or_init(|| {
+                Rc::new(Self::profile(interface()).unwrap_or_else(|error| {
+                    panic!("the std profile: {error:?}")
+                }))
+            }));
         let limits = RunLimits::default();
         let mut machine = CheckedMachine::new(profile, budget);
         let started = machine.run_with_input_from(
@@ -598,4 +606,28 @@ fn prelude_label<'t>(tables: &'t ir::Tables, ty: &ir::Type) -> Option<&'t str> {
     let meaning = &tables.meanings[*index];
     (Some(meaning.namespace) == tables.prelude_namespace)
         .then_some(meaning.label.as_str())
+}
+
+#[cfg(test)]
+mod profile_cache_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn checked_runs_on_one_host_share_one_profile() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Documentation/examples");
+        let script = load_checked(&dir.join("hello.fipe")).unwrap();
+        let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
+        assert!(host.profile.get().is_none());
+        let (first, exit) = host.run_checked(&script, &mut io::empty(), None);
+        assert_eq!(exit, 0);
+        let built = Rc::clone(host.profile.get().unwrap());
+        let (second, again) = host.run_checked(&script, &mut io::empty(), None);
+        assert_eq!(again, 0);
+        assert!(Rc::ptr_eq(&built, host.profile.get().unwrap()));
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert_eq!(first.success, second.success);
+        assert_eq!(first.success, b"12\n");
+    }
 }
