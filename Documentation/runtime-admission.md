@@ -217,10 +217,10 @@ position of the walked types is visited, also below a written row. A free `read`
 enters that row the same way, called with the text. The rows' own calls are
 traced: a Host call in a row is matched to the profile like any other.
 
-A local checked by an entry that is not a function contract, such as
-`n: I64 = round 2.5`, keeps its value: the entry tests it, entering any
+A data-only local checked by an entry that is not a function contract, such
+as `n: I64 = round 2.5`, keeps its value: the entry tests it, entering any
 `where` test body, and never replaces it, so the local's source is the value
-before the entry.
+before the entry. Such an entry at any other local stays refused.
 
 A global that this run's main stores on every path to its return, and that
 has no initializer body, holds what main stored once main has returned:

@@ -7554,8 +7554,9 @@ impl<'a> Trace<'a> {
                     WalkedComparison::Structural => Ok((Vec::new(), true)),
                     WalkedComparison::Unmodeled => Ok((Vec::new(), false)),
                     WalkedComparison::Definition(body, meanings, _) => {
-                        let entered =
-                            self.enter_row(program, live, body, meanings, meter)?;
+                        let entered = self.enter_row(
+                            program, live, body, meanings, meter,
+                        )?;
                         Ok(entered.map_or_else(
                             || (Vec::new(), false),
                             |target| (alloc::vec![target], true),
@@ -10396,8 +10397,13 @@ impl<'a> Trace<'a> {
                             Statement::Enter {
                                 entry,
                                 value: Operand::Local(target),
-                            } if *target == local
-                                && matches!(
+                            } if *target == local => {
+                                // An entry that is not a function contract
+                                // tests the value and never replaces it, so
+                                // the source is the value before it. Only at
+                                // a data-only local, which holds no callable
+                                // an entry could be misapplied to.
+                                let contract = matches!(
                                     program
                                         .tables
                                         .borrow()
@@ -10405,8 +10411,16 @@ impl<'a> Trace<'a> {
                                         .get(*entry)
                                         .map(|entry| &entry.predicate),
                                     Some(ir::Predicate::Function { .. }) | None
-                                ) =>
-                            {
+                                );
+                                if !contract
+                                    && self.data_only(
+                                        program,
+                                        &body.locals[local].ty,
+                                        meter,
+                                    )?
+                                {
+                                    continue;
+                                }
                                 defined = true;
                                 let tables = program.tables.borrow();
                                 let entry_value = tables

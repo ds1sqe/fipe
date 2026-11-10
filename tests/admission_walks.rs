@@ -250,6 +250,17 @@ fn entry_checked_locals_keep_their_source() {
     assert_admitted("xs: Vec<String> = fs.args\nxs | map len | sum");
 }
 
+#[test]
+fn entries_at_callable_locals_stay_refused() {
+    // The lowered line enters a closure local with the array's element
+    // entries; the ordinary Machine faults on it, so the gate must keep
+    // refusing rather than read through those entries.
+    assert_refused(
+        "g = fs.good 1\na: [U16; 2] = [1, 2]\na.map (x => x * 3)",
+        Refusal::Incomplete,
+    );
+}
+
 // Globals main stores, read after main returned (grep-log, csv-sum).
 
 #[test]
