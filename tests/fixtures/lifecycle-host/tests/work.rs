@@ -726,7 +726,7 @@ fn withheld_work_member_is_refused_before_any_effect() {
     let checked = c.prepare("work.file \"a\"").unwrap();
     assert_eq!(
         c.execute(&mut h, &checked, None).err(),
-        Some(Refusal::Profile)
+        Some(Refusal::Member)
     );
     assert_eq!(opened(&native), 0);
     // An earlier effect in the same script does not happen either: the run
@@ -737,14 +737,14 @@ fn withheld_work_member_is_refused_before_any_effect() {
         .unwrap();
     assert_eq!(
         c.execute(&mut h, &checked, None).err(),
-        Some(Refusal::Profile)
+        Some(Refusal::Member)
     );
     let mut scope = h.scope(Limits::default()).unwrap();
     assert_eq!(
         scope
             .execute(&mut c, &mut h, &checked, None, OperationOptions::None)
             .err(),
-        Some(Refusal::Profile)
+        Some(Refusal::Member)
     );
     assert_eq!(scope.status().tasks, 0);
     assert_eq!(scope.accounting().live(Dimension::Tasks), 0);

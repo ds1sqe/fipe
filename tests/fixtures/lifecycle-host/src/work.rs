@@ -54,6 +54,8 @@ pub enum Refusal {
     Setup,
     Association,
     Input,
+    /// The run can reach a member the profile has no entry for.
+    Member,
     Range,
     Stale,
     Clock,
@@ -1365,6 +1367,10 @@ fn refusal(error: &RunError) -> Refusal {
         RunError::InputArity { .. }
         | RunError::InputMismatch { .. }
         | RunError::InvalidInputReference { .. } => Refusal::Input,
+        RunError::MissingMember { .. } => Refusal::Member,
+        RunError::InvalidCall | RunError::AlreadyDispatched => {
+            Refusal::Association
+        }
         _ => Refusal::Profile,
     }
 }
@@ -1824,17 +1830,21 @@ impl Running {
             outcome => outcome.unwrap(),
         }
     }
-    /// Reply to the owed call and stop; the next `next_stop` resumes.
-    fn answer(&mut self, result: Result<Value, String>) {
+    /// Reply to the owed call and stop; the next `next_stop` resumes. A
+    /// value Core refuses becomes a Host failure at the call; Core refusing
+    /// the call itself is returned, never dropped.
+    fn answer(&mut self, result: Result<Value, String>) -> Result<(), Refusal> {
         let call = self.call.take().expect("owed call");
         let limits = RunLimits::default();
-        if self.machine.answer(&call, Reply::Value(result), limits)
-            == Err(RunError::InvalidReply)
-        {
-            self.machine
-                .answer(&call, Reply::Value(Err("InvalidReply".into())), limits)
-                .unwrap();
+        match self.machine.answer(&call, Reply::Value(result), limits) {
+            Err(RunError::InvalidReply) => self.machine.answer(
+                &call,
+                Reply::Value(Err("InvalidReply".into())),
+                limits,
+            ),
+            answered => answered,
         }
+        .map_err(|error| refusal(&error))
     }
     fn pending_answer(
         &mut self,

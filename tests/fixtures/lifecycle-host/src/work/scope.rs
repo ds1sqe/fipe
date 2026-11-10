@@ -501,7 +501,7 @@ impl Scope {
                 observations += 1;
                 match running.pending_answer(host, &observer) {
                     Ok(Some(result)) => {
-                        running.answer(result);
+                        running.answer(result).or_else(|e| abort(host, e))?;
                         deliveries += 1;
                     }
                     Ok(None) => {
@@ -533,7 +533,7 @@ impl Scope {
                     cell.borrow_mut().queued.take().expect("queued reply");
                 observations += 1;
                 let result = running.finish_metadata(host, reply);
-                running.answer(result);
+                running.answer(result).or_else(|e| abort(host, e))?;
                 deliveries += 1;
             }
             // A deferred request stays owed and undispatched: the next
@@ -582,9 +582,12 @@ impl Scope {
                         match running.dispatch(host) {
                             Route::Pending(_) | Route::Metadata(_) => {}
                             Route::Reply(result) => running
-                                .answer(result.map_err(|e| format!("{e:?}"))),
+                                .answer(result.map_err(|e| format!("{e:?}")))
+                                .or_else(|e| abort(host, e))?,
                             Route::Encoded(result) => {
-                                running.answer(result);
+                                running
+                                    .answer(result)
+                                    .or_else(|e| abort(host, e))?;
                                 deliveries += 1;
                             }
                         }
@@ -679,6 +682,13 @@ impl Scope {
         Ok(self.status())
     }
 }
+/// End a pass early on a refusal, releasing its per-pass Host state.
+fn abort(host: &Host, error: Refusal) -> Result<(), Refusal> {
+    let mut state = host.state.borrow_mut();
+    state.active_scope = None;
+    state.pass_attempts = None;
+    Err(error)
+}
 impl Drop for Scope {
     fn drop(&mut self) {
         self.stop(Cause::ScopeExit);
@@ -754,6 +764,19 @@ mod metadata_tests {
             assert_eq!(r.status().unwrap().successful_reads(), 0);
             assert!(scope.metadata_ticket(&h, &task).is_err());
         }
+    }
+    #[test]
+    fn a_call_core_refuses_ends_the_pass_with_a_clear_refusal() {
+        let (_r, _c, mut h, mut scope, task) = setup();
+        let ticket = scope.metadata_ticket(&h, &task).unwrap();
+        let reply = scope.take_metadata_reply(&h, &task, &ticket).unwrap();
+        assert!(scope.publish_metadata(&mut h, &task, reply).is_ok());
+        // The fixture still holds the call, but Core no longer owes it.
+        scope.entries[0].running.borrow_mut().machine.abandon();
+        assert_eq!(scope.drive(&mut h), Err(Refusal::Association));
+        let state = h.state.borrow();
+        assert!(state.active_scope.is_none());
+        assert!(state.pass_attempts.is_none());
     }
     #[test]
     fn scope_drop_and_missing_reply_have_no_implicit_publication() {

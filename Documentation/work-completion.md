@@ -22,7 +22,7 @@ arguments, pending resource witness and site, all read through the
 call's `CallId`, or keeps that `CallId` in the `Observer` or `MetadataTicket` of
 a wait. `execute` admits the whole run before any effect; optional input uses
 `CheckedMachine::run_with_input`. A run that can reach a member the table lacks
-(`Context::withholding`) is refused `Profile` with no Host effect, even when an
+(`Context::withholding`) is refused `Member` with no Host effect, even when an
 earlier call in the script would have had one; an input the gate refuses is
 `Input`. Executions can share Work values checked in this original context. A
 fresh session's Work is a different nominal type and is refused at the input
