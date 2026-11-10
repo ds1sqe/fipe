@@ -598,15 +598,28 @@ impl Driver {
     }
     /// Deliver a result to the owed call. A value Core refuses, such as an
     /// alias of the wrong resource type, becomes a Host failure at the call.
-    fn settle(&mut self, call: &CallId, result: Result<Value, String>) {
+    /// Core refusing the call itself is `Association`; any other refusal is
+    /// `Profile`. Neither is silently dropped.
+    fn settle(
+        &mut self,
+        call: &CallId,
+        result: Result<Value, String>,
+    ) -> Result<(), Refusal> {
         let limits = RunLimits::default();
-        if self.machine.answer(call, Reply::Value(result), limits)
-            == Err(RunError::InvalidReply)
-        {
-            self.machine
-                .answer(call, Reply::Value(Err("InvalidReply".into())), limits)
-                .unwrap();
+        match self.machine.answer(call, Reply::Value(result), limits) {
+            Err(RunError::InvalidReply) => self.machine.answer(
+                call,
+                Reply::Value(Err("InvalidReply".into())),
+                limits,
+            ),
+            answered => answered,
         }
+        .map_err(|error| match error {
+            RunError::InvalidCall | RunError::AlreadyDispatched => {
+                Refusal::Association
+            }
+            _ => Refusal::Profile,
+        })
     }
     fn pump(&mut self, owner: &mut Owner) -> Result<Progress, Refusal> {
         let limits = RunLimits::default();
@@ -634,7 +647,7 @@ impl Driver {
                             self.settle(
                                 &call,
                                 value.map_err(|error| format!("{error:?}")),
-                            );
+                            )?;
                         }
                         Call::Read(alias) => match owner.begin_read(&alias) {
                             Ok(mut job) => {
@@ -643,7 +656,7 @@ impl Driver {
                                 return Ok(Progress::Pending(job));
                             }
                             Err(error) => {
-                                self.settle(&call, Err(format!("{error:?}")));
+                                self.settle(&call, Err(format!("{error:?}")))?;
                             }
                         },
                     }
@@ -680,12 +693,15 @@ impl Driver {
         }
         native.status.events.push(Event::Published);
         drop(native);
-        self.settle(&call, result.map_err(|error| format!("{error:?}")));
+        self.settle(&call, result.map_err(|error| format!("{error:?}")))?;
         self.pump(owner)
     }
     /// Cancel the pending cell: abandon its run, so the owed `CallId` goes
     /// stale, then withdraw the cell's line. No Host effect is undone; the
     /// caller keeps and joins the `ReadJob`, whose completion is refused.
+    ///
+    /// A replayed run has no line in this driver's session, so abandoning
+    /// it is the whole cancel.
     ///
     /// # Errors
     /// `Association` without a pending cell; `Profile` when the line cannot
@@ -696,7 +712,9 @@ impl Driver {
         }
         self.machine.abandon();
         // A pending cell is the session's last line: new cells wait (Busy).
-        let accepted = self.accepted.take().ok_or(Refusal::Association)?;
+        let Some(accepted) = self.accepted.take() else {
+            return Ok(());
+        };
         let ticket = self
             .session
             .withdraw(&accepted)
@@ -841,6 +859,57 @@ mod tests {
             driver.start(&mut owner, "saved", None),
             Ok(Progress::Done(Ok(Value::Int(7))))
         ));
+        owner.dispose().unwrap();
+    }
+    #[test]
+    fn a_call_core_refuses_is_a_clear_association_refusal() {
+        let mut owner =
+            Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
+        owner.grant_read(true);
+        let mut driver = Driver::default();
+        let Ok(Progress::Pending(job)) =
+            driver.start(&mut owner, "f = io.acquire ()\nio.read f", None)
+        else {
+            panic!("pending read");
+        };
+        // The completion still matches `pending`, but Core no longer owes
+        // its call: the refusal is returned, not dropped into a later panic.
+        driver.machine.abandon();
+        let completion = job.finish();
+        assert_eq!(
+            driver.deliver(&mut owner, &completion).err(),
+            Some(Refusal::Association)
+        );
+        owner.dispose().unwrap();
+    }
+    #[test]
+    fn cancelling_a_replayed_read_succeeds_and_refuses_its_completion() {
+        let mut owner =
+            Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
+        owner.grant_read(true);
+        let mut checked = Driver::default();
+        let Ok(Progress::Pending(job)) =
+            checked.start(&mut owner, "f = io.acquire ()\nio.read f", None)
+        else {
+            panic!("pending read");
+        };
+        assert!(matches!(
+            checked.deliver(&mut owner, &job.finish()),
+            Ok(Progress::Done(Ok(_)))
+        ));
+        let alias = owner.alias().unwrap();
+        let mut replay = Driver::default();
+        let Ok(Progress::Pending(job)) =
+            replay.replay(&checked, &mut owner, alias)
+        else {
+            panic!("pending replayed read");
+        };
+        assert_eq!(replay.cancel(), Ok(()));
+        assert_eq!(replay.cancel(), Err(Refusal::Association));
+        assert_eq!(
+            replay.deliver(&mut owner, &job.finish()).err(),
+            Some(Refusal::Association)
+        );
         owner.dispose().unwrap();
     }
     #[test]
