@@ -8,4 +8,5 @@ pub mod inspect;
 pub mod lines;
 pub mod protocol;
 pub mod replay;
+pub mod run;
 pub mod session;

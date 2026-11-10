@@ -220,6 +220,84 @@ fn a_launch_without_a_trace_runs_live_on_the_std_host() {
     );
 }
 
+/// The launch response of a session over `arguments`, and its events.
+fn refused_launch(arguments: Value) -> (Value, Vec<Value>) {
+    let sent = launch(arguments);
+    let response = sent
+        .iter()
+        .find(|m| m["command"] == "launch")
+        .expect("a launch response")
+        .clone();
+    let events = events(&sent).into_iter().cloned().collect();
+    (response, events)
+}
+
+#[test]
+fn a_run_the_gate_refuses_fails_its_launch_where_and_why_before_any_effect() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("refused");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("unproved.fipe");
+    std::fs::write(
+        &program,
+        "type B<T>: Show { v: T }\nimpl B<a>: Show { show = self => \"b\" }\n\
+         put ./touched \"x\"\nn = len (show (B 1))\n\
+         count: String -> Integer = s => len s\ncount\n",
+    )
+    .unwrap();
+    let (response, events) = refused_launch(
+        json!({ "program": program, "cwd": dir, "input": "in" }),
+    );
+    assert_eq!(response["success"], false);
+    assert_eq!(
+        response["message"],
+        format!(
+            "{}:4:10: the run is not admitted: admission cannot follow \
+             every host call this code may make\n    show (B 1)",
+            program.display()
+        )
+    );
+    assert!(events.is_empty(), "{events:?}");
+    assert!(!dir.join("touched").exists());
+}
+
+#[test]
+fn a_live_run_binds_only_what_the_std_host_implements() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unbound");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("host")).unwrap();
+    std::fs::write(dir.join("host/extra.fipe"), "pub ping: () -> ()\n")
+        .unwrap();
+    let program = dir.join("ping.fipe");
+    std::fs::write(&program, "use extra\nextra.ping ()\n").unwrap();
+    // Live, the std host's profile has no entry for `extra.ping`.
+    let (response, sent) = refused_launch(
+        json!({ "program": program, "host": dir.join("host"), "cwd": dir }),
+    );
+    assert_eq!(response["success"], false);
+    let message = response["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!("{}:", program.display()))
+            && message
+                .contains("the run is not admitted: the host does not implement this member"),
+        "{message}"
+    );
+    assert!(sent.is_empty(), "{sent:?}");
+    // Replayed, every declared member has an entry: the trace answers.
+    std::fs::write(dir.join("trace.txt"), "call extra.ping (()) -> ()\n")
+        .unwrap();
+    let sent = launch(json!({
+        "program": program,
+        "host": dir.join("host"),
+        "trace": dir.join("trace.txt"),
+    }));
+    assert_eq!(
+        outputs(&sent, "console"),
+        ["call extra.ping (()) -> ()\n", "value ()\n"]
+    );
+    assert_eq!(events(&sent).last().unwrap()["event"], "terminated");
+}
+
 #[test]
 fn a_budget_too_small_stops_as_an_exception() {
     let root = root();

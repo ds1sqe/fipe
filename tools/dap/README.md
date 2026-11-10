@@ -3,8 +3,31 @@
 A debug adapter for Fipe: the Debug Adapter Protocol over stdio, as a
 package beside the crate. It depends on `fipe` and `fipe-host` by path
 and on `serde_json`; the crate depends on nothing of it. Every value
-the adapter shows is the VM's and every stop is one the VM took
-(`vm::Machine::begin`, `begin_with_input`, `next_stop`, `answer`).
+the adapter shows is the VM's and every stop is one the VM took, on
+the guarded runtime (`fipe::admission`): the program is checked by
+`Executable::check_script`, and `CheckedMachine::begin` (or
+`begin_with_input_from`) admits the whole run against a profile before
+any effect or input. Each host call is then `dispatch`ed to the entry
+admission bound it to and `answer`ed; frames, locals, globals, lines
+and the budget come from the machine's observation API (`frames`,
+`globals`, `lines`, `charged`, `budget`, `view`).
+
+The profile is the host's handler table:
+
+- live, the std host's own (`fipe_host::Host::profile`); a member it
+  does not implement (one a `host` directory declares, say) refuses the
+  run;
+- under a trace, a replay profile with an entry for every provider
+  member the declarations name, each answering with the trace's next
+  recorded reply, or with the replay's failure, which Faults the run at
+  that call, when the trace records another call or none. A recorded
+  reply that does not fit the call's declared result is such a failure
+  too.
+
+A run admission refuses fails `launch` before any effect, as `fipe run`
+words it: `PATH:LINE:COLUMN: the run is not admitted: <why>`, then the
+refused construct's first source line (at the program's last line when
+the refusal names no site).
 
 ## Launch configuration
 
@@ -38,7 +61,8 @@ the adapter shows is the VM's and every stop is one the VM took
   directory, the adapter's own by default) and each `allowWrite`
   directory are the write roots, `args` is `cli.args`, and `input` is
   the host input the last line takes (a launch whose `input` the
-  program cannot take fails, before any effect).
+  program cannot take fails, before any effect; it is read only after
+  admission proved the run, and only for a `String` or `Vec<U8>` spot).
 - `budget`: the run's budget in the VM's units, a natural number;
   without one the run is unbounded. Anything else fails the launch.
 
@@ -50,7 +74,7 @@ Launch diagnostics retain exact source origins, including helper files named
 | Request | What it does |
 | --- | --- |
 | `initialize` | answers `supportsConfigurationDoneRequest`, `supportsBreakpointLocationsRequest` and `supportsExceptionInfoRequest`; `linesStartAt1` and `columnsStartAt1` set how every line and column is counted both ways (from one by default) |
-| `launch` | checks and lowers the program, then sends `initialized`; a program that does not check fails the request, naming its first diagnostic in words; `stopOnEntry` stops before the first node |
+| `launch` | checks the program and has admission prove and begin its run, then sends `initialized`; a program that does not check, or a run admission refuses, fails the request, naming the first diagnostic or the refusal in words; `stopOnEntry` stops before the first node |
 | `setBreakpoints` | a line, or a line and the column of a pipe mark (`\|`, `\|:`, `\|!`, `\|\|`, `&&`) for a stage; a column with no mark, or a line nothing runs on, is not verified; a line breakpoint stops each time a frame arrives at its line, not again while the line runs a closure written on it or when the run comes back to a `with` or pattern on it after their code; every call arrives anew, a recursive one included |
 | `breakpointLocations` | the pipe marks of the lines asked for: the stage columns |
 | `configurationDone` | runs the program to a breakpoint, its end or its Fault |

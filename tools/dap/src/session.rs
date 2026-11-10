@@ -4,12 +4,18 @@
 //! States: waiting for `launch`, launched, then the program's own
 //! phase (running, stopped, faulted, ended) until `disconnect`.
 use crate::{
-    debuggee::{Debuggee, Host, Phase, THREAD},
+    debuggee::{Debuggee, Phase, THREAD},
     lines::Files,
     protocol::Outgoing,
     replay::Replay,
+    run::Host,
 };
 use fipe::{
+    admission::{
+        AcquireError, Executable, Interface, Limits, ProducerLimits, RunBound,
+        RunError,
+    },
+    ast::Entry,
     check,
     decl::Declarations,
     lex::lex,
@@ -362,7 +368,9 @@ fn number(value: &Value) -> usize {
         .map_or(0, |number| usize::try_from(number).unwrap_or(0))
 }
 
-/// Check and lower the program `launch` names. Arguments: `program`
+/// Check the program `launch` names and admit and begin its run on the
+/// checked machine; a refusal fails the launch before any effect, in
+/// `fipe run`'s words. Arguments: `program`
 /// (a path), `host` (a directory of host declaration files:
 /// `commands.fipe` is the command namespace, every other file a module
 /// by its stem; the std host's own without one), `trace` (a trace
@@ -415,59 +423,180 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         &mut files,
         &declarations,
     )?;
-    let unit = check::check_at(
-        &module,
+    let report = Executable::check_script(
+        &text,
+        &home,
+        modules,
         &declarations,
-        &modules,
         check::Options::default(),
-        Some(&home),
+        Limits::default(),
+        ProducerLimits::default(),
     )
-    .map_err(|errors| {
-        format!(
+    .map_err(|error| {
+        format!("{} is refused by the checker: {error:?}", path.display())
+    })?;
+    let errors = report.diagnostics();
+    if let Some(first) = errors.first() {
+        return Err(format!(
             "{} does not check: {} diagnostic{}, the first {}",
             path.display(),
             errors.len(),
             if errors.len() == 1 { "" } else { "s" },
-            describe(&errors[0], &files)
-        )
-    })?;
-    let program = fipe::compile::compile(&unit);
+            describe(first, &files)
+        ));
+    }
+    let code = report
+        .into_executable()
+        .ok_or("launch: a report without diagnostics has no executable")?;
     let (host, input) = if let Some(trace) = arguments["trace"].as_str() {
-        (Host::Replay(Replay::parse(&read(Path::new(trace))?)?), None)
+        let replay = Replay::parse(&read(Path::new(trace))?)?;
+        let interface = Interface::check(&declarations, &[], Limits::default())
+            .map_err(|error| {
+                format!("launch: the host declarations: {error:?}")
+            })?;
+        (Host::Replay(replay, interface), None)
     } else {
-        let strings = |key: &str| -> Result<Vec<String>, String> {
-            match &arguments[key] {
-                Value::Null => Ok(Vec::new()),
-                Value::Array(items) => items
-                    .iter()
-                    .map(|item| {
-                        item.as_str().map(String::from).ok_or_else(|| {
-                            format!("launch: {key} holds strings, not {item}")
-                        })
-                    })
-                    .collect(),
-                other => Err(format!("launch: {key} is a list, not {other}")),
-            }
-        };
-        let cwd = arguments["cwd"].as_str().unwrap_or(".");
-        let allow: Vec<PathBuf> = strings("allowWrite")?
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
-        let policy = fipe_host::Policy::new(Path::new(cwd), &allow)
-            .map_err(|error| format!("launch: the write roots: {error}"))?;
-        let host = fipe_host::Host::new(policy).with_args(strings("args")?);
-        let input = match &arguments["input"] {
-            Value::Null => None,
-            Value::String(text) => {
-                fipe_host::input(&program, &mut text.as_bytes())
-                    .map_err(|reason| format!("launch: {reason}"))?
-            }
-            other => return Err(format!("launch: input is text, not {other}")),
-        };
-        (Host::Live(host), input)
+        live(arguments)?
     };
-    Ok(Debuggee::new(program, files, host, input, budget))
+    Debuggee::new(&code, files, host, input, budget).map_err(
+        |error| match error {
+            AcquireError::Refused(error) => {
+                not_admitted(&path, &text, &module, &error)
+            }
+            AcquireError::Reader(reason) => format!("launch: {reason}"),
+        },
+    )
+}
+
+/// The std host live, under `launch`'s `cwd`, `allowWrite` and `args`,
+/// and the host input `input` holds.
+fn live(arguments: &Value) -> Result<(Host, Option<String>), String> {
+    let strings = |key: &str| -> Result<Vec<String>, String> {
+        match &arguments[key] {
+            Value::Null => Ok(Vec::new()),
+            Value::Array(items) => items
+                .iter()
+                .map(|item| {
+                    item.as_str().map(String::from).ok_or_else(|| {
+                        format!("launch: {key} holds strings, not {item}")
+                    })
+                })
+                .collect(),
+            other => Err(format!("launch: {key} is a list, not {other}")),
+        }
+    };
+    let cwd = arguments["cwd"].as_str().unwrap_or(".");
+    let allow: Vec<PathBuf> = strings("allowWrite")?
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let policy = fipe_host::Policy::new(Path::new(cwd), &allow)
+        .map_err(|error| format!("launch: the write roots: {error}"))?;
+    let host = fipe_host::Host::new(policy).with_args(strings("args")?);
+    let input = match &arguments["input"] {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        other => return Err(format!("launch: input is text, not {other}")),
+    };
+    Ok((Host::Live(host), input))
+}
+
+/// A run Core's gate refused, as `fipe run` reports it:
+/// `<path>:<line>:<column>: the run is not admitted: <why>`, then the
+/// refused construct's first source line. Without a site it is located
+/// at the program's last line.
+fn not_admitted(
+    path: &Path,
+    text: &str,
+    module: &fipe::ast::Module,
+    error: &RunError,
+) -> String {
+    let (why, at) = admission_words(error);
+    // ponytail: a `Locator` names no file, so its span is read against
+    // the entry; a site in a used module would show the entry's text.
+    // Locate by source once Core's `Locator` carries one.
+    let site = at
+        .map(|at| at.span)
+        .filter(|span| span.end > span.start)
+        .and_then(|span| Some((span, text.get(span.start..span.end)?)));
+    let Some((span, construct)) = site else {
+        let last = module.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Line(line) => module.expr(*line).map(|expr| expr.span),
+            Entry::Item(_) => None,
+        });
+        let (line, column) =
+            Source::new(text).line_col(last.map_or(0, |span| span.start));
+        return format!(
+            "{}:{line}:{column}: the run is not admitted: {why}",
+            path.display()
+        );
+    };
+    let (line, column) = Source::new(text).line_col(span.start);
+    let first = construct.lines().next().unwrap_or_default();
+    let more = if first.len() < construct.trim_end().len() {
+        " ..."
+    } else {
+        ""
+    };
+    format!(
+        "{}:{line}:{column}: the run is not admitted: {why}\n    {first}{more}",
+        path.display()
+    )
+}
+
+/// What a gate refusal means to a program's author, and its site.
+fn admission_words(
+    error: &RunError,
+) -> (String, Option<&fipe::admission::Locator>) {
+    match error {
+        RunError::Incomplete { at } => (
+            "admission cannot follow every host call this code may make".into(),
+            Some(at),
+        ),
+        RunError::MissingMember { at, .. } => {
+            ("the host does not implement this member".into(), Some(at))
+        }
+        RunError::IncompatibleInterface { at, .. } => (
+            "the host's handler does not fit this member's declaration".into(),
+            Some(at),
+        ),
+        RunError::UnsupportedTransport { at, .. } => (
+            "the host cannot carry this member's values".into(),
+            Some(at),
+        ),
+        RunError::MissingIntrinsic { at, .. }
+        | RunError::IncompatibleIntrinsic { at, .. } => (
+            "this runtime lacks an intrinsic the code uses".into(),
+            Some(at),
+        ),
+        RunError::InputMismatch { at }
+        | RunError::InvalidInputReference { at } => (
+            "the input does not fit the program's input spot".into(),
+            Some(at),
+        ),
+        RunError::LimitExceeded { bound, at } => {
+            let bound = match bound {
+                RunBound::Nodes => "nodes",
+                RunBound::Edges => "edges",
+                RunBound::Members => "members",
+                RunBound::Work => "work",
+            };
+            (
+                format!("the run exceeds the admission limit on {bound}"),
+                Some(at),
+            )
+        }
+        RunError::InputArity { spots } => {
+            (fipe::vm::InputError { spots: *spots }.to_string(), None)
+        }
+        // A defect of a profile or of admission itself: named by its
+        // variant, located at the last line.
+        error => {
+            let debug = format!("{error:?}");
+            let name = debug.split([' ', '{']).next().unwrap_or_default();
+            (format!("an internal admission error ({name})"), None)
+        }
+    }
 }
 
 /// A check error in words: where it is and the crate's own words for
@@ -577,7 +706,7 @@ fn load_uses(
     owner_path: &Path,
     home: &str,
     module: &fipe::ast::Module,
-    modules: &mut Vec<(String, fipe::ast::Module)>,
+    modules: &mut Vec<(String, String)>,
     files: &mut Files,
     declarations: &Declarations,
 ) -> Result<(), String> {
@@ -602,7 +731,7 @@ fn load_uses(
         }
         let text = read(&path)?;
         let file = parse_partial(lex(&text));
-        modules.push((stem.clone(), file.clone()));
+        modules.push((stem.clone(), text.clone()));
         files.push_origin(Origin::File(stem.clone()), Some(path.clone()), text);
         load_uses(
             directory,

@@ -1,21 +1,23 @@
 //! A launched program under the adapter: its machine, the stops it
 //! takes, breakpoints, stepping and what each stop shows.
 //!
-//! Every stop is one the VM took (`Machine::next_stop`); the adapter
-//! only decides which of them the client sees. Its host calls are
-//! answered by a [`Host`]: a trace replayed, or the std host live.
+//! Every stop is one the checked machine took
+//! (`CheckedMachine::next_stop`) after Core admitted the run; the
+//! adapter only decides which of them the client sees. Its host calls
+//! are dispatched to the entries of a [`Host`]'s profile: a trace
+//! replayed, or the std host live.
 use crate::{
     inspect::{self, Item, References},
     lines::{self, Files, Pipe},
     protocol::Outgoing,
-    replay::Replay,
+    run::{self, Host, Run},
 };
 use fipe::{
-    embed::{Reply, Request},
+    admission::{AcquireError, Executable, RunView},
+    embed::Request,
     ir::{Kind, Tables},
-    mir::Program,
     value::{structural::show, Prelude, Value},
-    vm::{Fault, Frame, Machine, Stop},
+    vm::{Fault, Frame, Stop},
 };
 use serde_json::{json, Value as Json};
 use std::{
@@ -113,35 +115,13 @@ impl Track {
     }
 }
 
-/// Who answers the run's host calls.
-pub enum Host {
-    /// A trace fixture, the Nth call getting the Nth recorded reply.
-    Replay(Replay),
-    /// The std host on this machine; `stdout` and `stderr` events
-    /// carry its output bytes, by its sink policy.
-    Live(fipe_host::Host),
-}
-
-impl std::fmt::Debug for Host {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Replay(replay) => {
-                f.debug_tuple("Replay").field(replay).finish()
-            }
-            Self::Live(_) => f.write_str("Live(the std host)"),
-        }
-    }
-}
-
-/// A checked program and its run.
-#[derive(Debug)]
+/// An admitted program and its run.
 pub struct Debuggee {
-    program: Program,
     files: Files,
-    host: Host,
-    /// Host input the run applies at its end, under the live host.
-    input: Option<Value>,
-    machine: Machine,
+    /// The begun run on its checked machine, with its host.
+    run: Box<dyn Run>,
+    /// Whether the std host answers live: its bytes are the output.
+    live: bool,
     pipes: Vec<Pipe>,
     pub phase: Phase,
     mode: Mode,
@@ -162,24 +142,41 @@ pub struct Debuggee {
     references: References,
 }
 
+impl std::fmt::Debug for Debuggee {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Debuggee")
+            .field("live", &self.live)
+            .field("phase", &self.phase)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Debuggee {
-    /// A program ready to run under a budget, its host calls answered
-    /// by `host`.
-    #[must_use]
+    /// A program admitted and begun under a budget, its host calls
+    /// answered by `host`'s profile, its last line applied to `input`
+    /// when it takes text or bytes. Nothing runs before
+    /// [`Debuggee::start`].
+    ///
+    /// # Errors
+    /// Core's refusal of the run, or input its spot cannot take, before
+    /// any effect.
     pub fn new(
-        program: Program,
+        code: &Executable,
         files: Files,
         host: Host,
-        input: Option<Value>,
+        input: Option<String>,
         budget: Option<u64>,
-    ) -> Self {
-        let pipes = lines::pipes(&program.tables.borrow(), &files);
-        Self {
-            program,
+    ) -> Result<Self, AcquireError<String>> {
+        let live = matches!(host, Host::Live(_));
+        let run = run::begin(code, host, input, budget)?;
+        let pipes = {
+            let view = installed(run.machine());
+            lines::pipes(view.tables(), &files)
+        };
+        Ok(Self {
             files,
-            host,
-            input,
-            machine: Machine::new(budget),
+            run,
+            live,
             pipes,
             phase: Phase::Idle,
             mode: Mode::Continue { entry: false },
@@ -193,19 +190,17 @@ impl Debuggee {
             current: None,
             sent_lines: 0,
             references: References::default(),
-        }
+        })
+    }
+
+    /// The installed code's tables and bodies.
+    fn view(&self) -> RunView<'_> {
+        installed(self.run.machine())
     }
 
     /// Start the run: to a breakpoint, or to the first stop when
     /// `entry`.
     pub fn start(&mut self, entry: bool) {
-        match self.input.take() {
-            // `launch` checked the spot, so this cannot fail.
-            Some(input) => {
-                let _ = self.machine.begin_with_input(&self.program, input);
-            }
-            None => self.machine.begin(&self.program),
-        }
         self.mode = Mode::Continue { entry };
         self.phase = Phase::Running;
     }
@@ -276,27 +271,36 @@ impl Debuggee {
                 self.stopped("pause", &[], out);
                 return;
             }
-            let stop = self.machine.next_stop();
+            let stop = match self.run.next_stop() {
+                Ok(stop) => stop,
+                Err(error) => {
+                    self.defect(&error, out);
+                    return;
+                }
+            };
             self.send_lines(out);
             match stop {
                 Stop::Before(node) => self.at(node, None, out),
                 Stop::After(node, value) => self.at(node, Some(value), out),
                 Stop::Request(request) => self.call(&request, out),
                 Stop::Done(Ok(value)) => {
-                    let tables = self.program.tables.borrow();
-                    let line = format!("value {}\n", show(&value, &tables));
-                    let code = match &mut self.host {
-                        Host::Replay(_) => 0,
-                        Host::Live(host) => {
+                    let line = {
+                        let view = self.view();
+                        format!("value {}\n", show(&value, view.tables()))
+                    };
+                    let code = match self.run.live() {
+                        None => 0,
+                        Some((host, machine)) => {
+                            let view = installed(machine);
                             host.sink.ending(
                                 &value,
-                                self.machine.lines(),
-                                &tables,
+                                machine.lines(),
+                                view.tables(),
                             );
-                            fipe_host::exit_code(&Ok(value), &tables)
+                            fipe_host::exit_code(&Ok(value), view.tables())
                         }
                     };
-                    drop(tables);
+                    self.send_sink(out);
                     output(out, "console", &line);
                     out.event("exited", json!({ "exitCode": code }));
                     out.event("terminated", Json::Null);
@@ -313,7 +317,7 @@ impl Debuggee {
                         json!({
                             "reason": "exception",
                             "description": description,
-                            "text": fault.reason.describe(&self.program.tables.borrow()),
+                            "text": fault.reason.describe(self.view().tables()),
                             "threadId": THREAD,
                             "allThreadsStopped": true,
                         }),
@@ -328,20 +332,23 @@ impl Debuggee {
     /// stop: `()` and `Nothing` write nothing, `Just v` and `Ok v` write
     /// `v` and `Err e` writes `e` to `stderr`, anything else itself.
     fn send_lines(&mut self, out: &mut Outgoing) {
-        let lines = self.machine.lines();
-        if lines.len() <= self.sent_lines {
+        let count = self.run.machine().lines().len();
+        if count <= self.sent_lines {
             return;
         }
-        let tables = self.program.tables.borrow();
-        if let Host::Live(host) = &mut self.host {
-            host.sink.lines(lines, &tables);
-            self.sent_lines = lines.len();
-            drop(tables);
+        if let Some((host, machine)) = self.run.live() {
+            let view = installed(machine);
+            host.sink.lines(machine.lines(), view.tables());
+            drop(view);
+            self.sent_lines = count;
             self.send_sink(out);
             return;
         }
-        let prelude = Prelude::new(&tables);
-        for (_, value) in &lines[self.sent_lines..] {
+        let machine = self.run.machine();
+        let view = installed(machine);
+        let tables = view.tables();
+        let prelude = Prelude::new(tables);
+        for (_, value) in &machine.lines()[self.sent_lines..] {
             let (category, value) = match value {
                 Value::Record(record)
                     if Some(record.meaning) == prelude.maybe =>
@@ -364,10 +371,11 @@ impl Debuggee {
                 value => ("stdout", value),
             };
             if *value != Value::Unit {
-                output(out, category, &format!("{}\n", show(value, &tables)));
+                output(out, category, &format!("{}\n", show(value, tables)));
             }
         }
-        self.sent_lines = lines.len();
+        drop(view);
+        self.sent_lines = count;
     }
 
     /// End a run that stopped on a Fault: it cannot go on.
@@ -394,34 +402,54 @@ impl Debuggee {
         }
     }
 
-    /// Answer a host call from the host and send its trace line.
+    /// Dispatch a host call to its profile entry, deliver the reply
+    /// and send its trace line.
     fn call(&mut self, request: &Request, out: &mut Outgoing) {
-        let tables = self.program.tables.borrow();
-        let (callee, mut line) = call_line(request, &tables);
-        let reply = match &mut self.host {
-            Host::Replay(replay) => replay.answer(&callee, &tables),
-            Host::Live(host) => match host.answer(request, &tables) {
-                Reply::Value(reply) => reply,
-                Reply::File(_) => {
-                    unreachable!("a run asks only for host calls")
-                }
-            },
+        let mut line = call_line(request, self.view().tables());
+        let reply = match self.run.call() {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.send_sink(out);
+                self.defect(&error, out);
+                return;
+            }
         };
-        match &reply {
-            Ok(value) => write!(line, " -> {}", show(value, &tables)).unwrap(),
-            Err(message) => write!(line, " -> failure {message:?}").unwrap(),
+        {
+            let view = self.view();
+            match &reply {
+                Ok(value) => {
+                    write!(line, " -> {}", show(value, view.tables())).unwrap();
+                }
+                Err(message) => {
+                    write!(line, " -> failure {message:?}").unwrap();
+                }
+            }
         }
-        drop(tables);
         self.send_sink(out);
         output(out, "console", &format!("{line}\n"));
         self.effects.push(line);
-        self.machine.answer(Reply::Value(reply));
+    }
+
+    /// End a run the machine refused to go on with after admission (a
+    /// host reply or call it cannot take): a defect, not the program's
+    /// Fault, so the run ends with it on `stderr`.
+    fn defect(
+        &mut self,
+        error: &fipe::admission::RunError,
+        out: &mut Outgoing,
+    ) {
+        output(
+            out,
+            "stderr",
+            &format!("the run cannot continue: {error:?}\n"),
+        );
+        self.end(out);
     }
 
     /// Send the live host's output since the last stop as `stdout` and
     /// `stderr` events.
     fn send_sink(&mut self, out: &mut Outgoing) {
-        let Host::Live(host) = &mut self.host else {
+        let Some((host, _)) = self.run.live() else {
             return;
         };
         for (category, bytes) in [
@@ -441,7 +469,8 @@ impl Debuggee {
         // Adapter nodes belong to their first creation site, not to a
         // new source arrival. Do not let them overwrite source/pipe state.
         if self
-            .machine
+            .run
+            .machine()
             .frames()
             .iter()
             .rev()
@@ -463,12 +492,13 @@ impl Debuggee {
         } else {
             self.entered(node);
         }
-        let tables = self.program.tables.borrow();
+        let view = self.view();
+        let tables = view.tables();
         let entry = &tables.nodes[node];
         // A node of another module run in this frame (a parameter's
         // default, say) is part of the line that called it.
         if self
-            .frame_namespace(&tables)
+            .frame_namespace(tables)
             .is_some_and(|at| at != entry.namespace)
         {
             return;
@@ -479,8 +509,8 @@ impl Debuggee {
             self.files.position(name, entry.span.start).0,
         ));
         let pipe =
-            lines::pipe_of(node, &tables, &self.pipes).map(|pipe| pipe.node);
-        drop(tables);
+            lines::pipe_of(node, tables, &self.pipes).map(|pipe| pipe.node);
+        drop(view);
         let (line_entered, pipe_entered) =
             self.arrive(node, before, line, pipe);
         let hits: Vec<u64> = self
@@ -639,7 +669,7 @@ impl Debuggee {
     }
 
     fn namespace(&self, index: usize) -> String {
-        self.program.tables.borrow().namespaces[index].clone()
+        self.view().tables().namespaces[index].clone()
     }
 
     /// Replace the breakpoints of one source: a line, or a line and the
@@ -719,7 +749,8 @@ impl Debuggee {
         line: usize,
         column: usize,
     ) -> Option<Pipe> {
-        let tables = self.program.tables.borrow();
+        let view = self.view();
+        let tables = view.tables();
         self.pipes
             .iter()
             .find(|pipe| {
@@ -733,7 +764,8 @@ impl Debuggee {
 
     /// Whether some node of a namespace starts on `line`.
     fn has_line(&self, namespace: &str, line: usize) -> bool {
-        let tables = self.program.tables.borrow();
+        let view = self.view();
+        let tables = view.tables();
         tables.nodes.iter().any(|node| {
             tables.namespaces[node.namespace] == namespace
                 && self.files.position(namespace, node.span.start).0 == line
@@ -747,7 +779,8 @@ impl Debuggee {
         let Some(namespace) = self.files.named(path) else {
             return Vec::new();
         };
-        let tables = self.program.tables.borrow();
+        let view = self.view();
+        let tables = view.tables();
         let mut marks: Vec<(usize, usize)> = self
             .pipes
             .iter()
@@ -769,7 +802,8 @@ impl Debuggee {
     /// one frame where it happened.
     #[must_use]
     pub fn stack(&self) -> Vec<Json> {
-        let tables = self.program.tables.borrow();
+        let view = self.view();
+        let tables = view.tables();
         if let Phase::Faulted(fault) = &self.phase {
             let name = &tables.namespaces[fault.namespace];
             let (line, column) = self.files.position(name, fault.span.start);
@@ -778,16 +812,13 @@ impl Debuggee {
                 "source": self.source(name),
             })];
         }
-        let Some(program) = self.machine.program() else {
-            return Vec::new();
-        };
         let bodies: Vec<_> = self.body_frames();
         bodies
             .iter()
             .rev()
             .enumerate()
             .map(|(id, frame)| {
-                let body = &program.bodies[frame.body];
+                let body = &view.bodies()[frame.body];
                 let node = if id == 0 {
                     self.current.unwrap_or(body.node)
                 } else {
@@ -799,10 +830,10 @@ impl Debuggee {
                         .copied()
                         .unwrap_or(body.node)
                 };
-                let (name, line, column) = self.position(node, &tables);
+                let (name, line, column) = self.position(node, tables);
                 json!({
                     "id": id,
-                    "name": self.frame_name(body.node, &tables),
+                    "name": self.frame_name(body.node, tables),
                     "line": line,
                     "column": column,
                     "source": self.source(&name),
@@ -813,24 +844,22 @@ impl Debuggee {
 
     /// The namespace of the innermost body frame's definition.
     fn frame_namespace(&self, tables: &Tables) -> Option<usize> {
-        let program = self.machine.program()?;
         let frame = self.body_frames().pop()?;
-        Some(tables.nodes[program.bodies[frame.body].node].namespace)
+        Some(tables.nodes[self.view().bodies()[frame.body].node].namespace)
     }
 
     fn receiver_adapter_body(&self, body: usize) -> bool {
-        self.machine.program().is_some_and(|program| {
-            program
-                .receiver_contexts
-                .get(body)
-                .is_some_and(Option::is_some)
-        })
+        self.view()
+            .receiver_contexts()
+            .get(body)
+            .is_some_and(Option::is_some)
     }
 
     fn visible_bodies(
         &self,
     ) -> impl DoubleEndedIterator<Item = &fipe::vm::BodyFrame> {
-        self.machine
+        self.run
+            .machine()
             .frames()
             .iter()
             .filter_map(|frame| match frame {
@@ -891,10 +920,10 @@ impl Debuggee {
     /// The scopes of a frame: Locals, Captures, Globals, the Pipe of the
     /// top frame's stop, Effects and Budget.
     pub fn scopes(&mut self, frame: usize) -> Vec<Json> {
-        let tables = self.program.tables.clone();
-        let tables = tables.borrow();
+        let view = installed(self.run.machine());
+        let tables = view.tables();
         let mut scopes = Vec::new();
-        let (locals, captures) = self.frame_values(frame, &tables);
+        let (locals, captures) = self.frame_values(frame, tables);
         if !matches!(self.phase, Phase::Faulted(_)) {
             let reference = self.references.add(locals);
             scopes.push(scope("Locals", reference));
@@ -903,13 +932,13 @@ impl Debuggee {
                 scopes.push(scope("Captures", reference));
             }
         }
-        let globals = self.globals(&tables);
+        let globals = self.globals(tables);
         if !globals.is_empty() {
             let reference = self.references.add(globals);
             scopes.push(scope("Globals", reference));
         }
         if frame == 0 {
-            if let Some(items) = self.pipe_items(&tables) {
+            if let Some(items) = self.pipe_items(tables) {
                 let reference = self.references.add(items);
                 scopes.push(scope("Pipe", reference));
             }
@@ -932,14 +961,12 @@ impl Debuggee {
     /// The named locals and the captures of the frame `frame` from the
     /// top, each named by the slot it holds.
     fn frame_values(&self, frame: usize, tables: &Tables) -> (Named, Named) {
-        let Some(program) = self.machine.program() else {
-            return (Vec::new(), Vec::new());
-        };
         let frames = self.body_frames();
         let Some(frame) = frames.iter().rev().nth(frame) else {
             return (Vec::new(), Vec::new());
         };
-        let body = &program.bodies[frame.body];
+        let view = self.view();
+        let body = &view.bodies()[frame.body];
         let locals = body
             .locals
             .iter()
@@ -979,7 +1006,8 @@ impl Debuggee {
     /// The module-level values the runs so far stored, of the program
     /// and the file modules it loaded, by name.
     fn globals(&self, tables: &Tables) -> Named {
-        self.machine
+        self.run
+            .machine()
             .globals()
             .filter_map(|(definition, value)| {
                 let definition = &tables.definitions[definition];
@@ -1053,9 +1081,9 @@ impl Debuggee {
     }
 
     fn budget_items(&self) -> Vec<(String, Item)> {
-        let charged = self.machine.charged();
+        let charged = self.run.machine().charged();
         let mut items = Vec::new();
-        match self.machine.budget() {
+        match self.run.machine().budget() {
             Some(budget) => {
                 items.push((
                     String::from("remaining"),
@@ -1077,9 +1105,9 @@ impl Debuggee {
 
     /// The variables behind a reference.
     pub fn variables(&mut self, reference: u64) -> Option<Json> {
-        let tables = self.program.tables.clone();
-        let tables = tables.borrow();
-        self.references.variables(reference, &tables)
+        let view = installed(self.run.machine());
+        let tables = view.tables();
+        self.references.variables(reference, tables)
     }
 
     /// The value of a name bound in a frame: its latest local of that
@@ -1098,19 +1126,19 @@ impl Debuggee {
                 "evaluate takes a name bound in the frame, not an expression",
             ));
         }
-        let tables = self.program.tables.clone();
-        let tables = tables.borrow();
-        let (locals, captures) = self.frame_values(frame, &tables);
+        let view = installed(self.run.machine());
+        let tables = view.tables();
+        let (locals, captures) = self.frame_values(frame, tables);
         let found = locals
             .into_iter()
             .rev()
             .chain(captures)
-            .chain(self.globals(&tables))
+            .chain(self.globals(tables))
             .find(|(bound, _)| bound == name);
         let Some((_, item)) = found else {
             return Err(format!("{name} is not bound in this frame"));
         };
-        let variable = self.references.variable(name, &item, &tables);
+        let variable = self.references.variable(name, &item, tables);
         Ok(json!({
             "result": variable["value"],
             "variablesReference": variable["variablesReference"],
@@ -1128,7 +1156,7 @@ impl Debuggee {
             "description": self.located(fault),
             "breakMode": "always",
             "details": {
-                "message": fault.reason.describe(&self.program.tables.borrow()),
+                "message": fault.reason.describe(self.view().tables()),
                 "typeName": "Fault",
             },
         }))
@@ -1137,14 +1165,21 @@ impl Debuggee {
     /// A Fault located as `fault in <source> at line:column: <reason>`.
     #[must_use]
     pub fn located(&self, fault: &Fault) -> String {
-        let tables = self.program.tables.borrow();
+        let view = self.view();
+        let tables = view.tables();
         let name = &tables.namespaces[fault.namespace];
         let (line, column) = self.files.position(name, fault.span.start);
         format!(
             "fault in {name} at {line}:{column}: {}",
-            fault.reason.describe(&tables)
+            fault.reason.describe(tables)
         )
     }
+}
+
+/// The code a begun run installed: [`Debuggee::new`] begins the run, so
+/// a debuggee's machine always has it.
+fn installed(machine: &dyn run::Observe) -> RunView<'_> {
+    machine.view().expect("a begun run is installed")
 }
 
 /// Whether a step from `place` ends at this stop: back in a caller, or
@@ -1204,8 +1239,8 @@ fn scope(name: &str, reference: u64) -> Json {
     json!({ "name": name, "variablesReference": reference, "expensive": false })
 }
 
-/// A host call's `ns.label` and its trace line up to the reply.
-fn call_line(request: &Request, tables: &Tables) -> (String, String) {
+/// A host call's trace line up to the reply.
+fn call_line(request: &Request, tables: &Tables) -> String {
     let Request::Call {
         declaration,
         arguments,
@@ -1226,5 +1261,5 @@ fn call_line(request: &Request, tables: &Tables) -> (String, String) {
         write!(line, " with {} {}", tables.keys[*key], show(value, tables))
             .unwrap();
     }
-    (callee, line)
+    line
 }

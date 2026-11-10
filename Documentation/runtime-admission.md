@@ -787,5 +787,6 @@ Sources: [`RunError`](../src/admission/runtime.rs),
 - **Other routes.** Standard's `Host::run`, and so `fipe run`, uses this path;
   `Host::run_trusted` keeps the legacy one. FFI providers can bind entries
   through `Provider::bind` for checked dispatch; the C/Rust provider proof
-  exercises this path. The REPL, the debug adapter and the native and LLVM
-  backends do not use this path yet.
+  exercises this path. The debug adapter also uses this path
+  ([tools/dap/README.md](../tools/dap/README.md)). The REPL and the native and
+  LLVM backends do not use this path yet.
