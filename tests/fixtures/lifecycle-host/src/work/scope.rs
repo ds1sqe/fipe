@@ -766,6 +766,25 @@ mod metadata_tests {
         }
     }
     #[test]
+    fn scope_stop_abandons_the_waiting_run() {
+        let (_r, _c, mut h, mut scope, _task) = setup();
+        assert!(!scope.entries[0]
+            .running
+            .borrow()
+            .machine
+            .frames()
+            .is_empty());
+        scope.close(&mut h).unwrap();
+        // Clearing the fixture's own call is not enough: Core's run ends too.
+        assert!(scope.entries[0]
+            .running
+            .borrow()
+            .machine
+            .frames()
+            .is_empty());
+        assert!(!scope.entries[0].running.borrow_mut().machine.abandon());
+    }
+    #[test]
     fn a_call_core_refuses_ends_the_pass_with_a_clear_refusal() {
         let (_r, _c, mut h, mut scope, task) = setup();
         let ticket = scope.metadata_ticket(&h, &task).unwrap();
