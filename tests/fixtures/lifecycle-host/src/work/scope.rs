@@ -1,5 +1,11 @@
 //! One flat application scope over the checked Machine and Work routing.
-use super::*;
+use super::{
+    reached, refusal, Accounting, Book, Buffer, Cause, Charge, Checked,
+    Context, Dimension, Fault, Host, Instant, Ledger, Limits, Machine,
+    MetadataError, MetadataPublishError, MetadataReply, MetadataTicket,
+    Observer, OperationOptions, Pending, Rc, RefCell, Refusal, ResourceDomain,
+    Route, RunLimits, Running, Site, State, Timing, Value, LIMIT,
+};
 use fipe::{embed::Request, ir::Type, vm::Stop};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +133,7 @@ impl Scope {
             .position(|e| e.id == task.id)
             .ok_or(Refusal::Association)
     }
+    #[must_use]
     pub fn accounting(&self) -> Accounting {
         Ledger::accounting(&self.local)
     }
@@ -319,7 +326,10 @@ impl Scope {
             Ok(())
         })();
         if let Err(error) = result {
-            return Err(MetadataPublishError { error, reply });
+            return Err(MetadataPublishError {
+                error,
+                reply: Box::new(reply),
+            });
         }
         let i = self.index(task).expect("validated task");
         let cell = self.entries[i]
@@ -402,7 +412,7 @@ impl Scope {
                 entry.requested = Some(Cause::Requested);
             }
         }
-        let mut state = self.state.borrow_mut();
+        let state = self.state.borrow();
         for i in 0..state.works.len() {
             if state.works[i].scope == Some(self.id) {
                 state.request_stop(i, Cause::Requested);
@@ -418,6 +428,7 @@ impl Scope {
         self.sealed = true;
         Ok(self.status())
     }
+    #[must_use]
     pub fn status(&self) -> ScopeStatus {
         let state = self.state.borrow();
         let physical = state
@@ -461,6 +472,8 @@ impl Scope {
         Ok(self.progress(i))
     }
     /// One Host pass shares stop/observation/delivery allowances among runnable tasks.
+    // One pass with shared allowances; splitting it would thread them through.
+    #[allow(clippy::too_many_lines)]
     pub fn drive(&mut self, host: &mut Host) -> Result<(), Refusal> {
         self.host(host)?;
         {
@@ -532,7 +545,8 @@ impl Scope {
                 let reply =
                     cell.borrow_mut().queued.take().expect("queued reply");
                 observations += 1;
-                let result = running.finish_metadata(host, reply);
+                let result = running.finish_metadata(host, &reply);
+                drop(reply);
                 running.answer(result).or_else(|e| abort(host, e))?;
                 deliveries += 1;
             }
@@ -572,7 +586,7 @@ impl Scope {
                                     == "app.data",
                             )
                         }
-                        _ => (String::new(), false),
+                        Request::File { .. } => (String::new(), false),
                     };
                     let deferred = (route.starts_with("start_")
                         && host.state.borrow().pass_attempts == Some(0))
@@ -627,7 +641,7 @@ impl Scope {
         host.state.borrow_mut().pass_attempts = None;
         Ok(())
     }
-    /// Classify only this original checked task's stored Prelude Result::Err.
+    /// Classify only this original checked task's stored Prelude `Result::Err`.
     pub fn report_err(
         &mut self,
         host: &mut Host,
@@ -829,9 +843,8 @@ mod metadata_tests {
         let (other, _) = scope
             .execute(&mut c, &mut h, &checked, None, OperationOptions::None)
             .unwrap();
-        let error = match scope.publish_metadata(&mut h, &other, reply) {
-            Err(e) => e,
-            Ok(_) => panic!("wrong task"),
+        let Err(error) = scope.publish_metadata(&mut h, &other, reply) else {
+            panic!("wrong task")
         };
         assert_eq!(error.error(), &MetadataError::Association);
         assert!(scope

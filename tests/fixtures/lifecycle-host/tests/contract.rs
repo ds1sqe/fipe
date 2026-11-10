@@ -161,8 +161,8 @@ fn other_witness() -> ResourceType {
     ));
     machine.dispatch(&mut (), limits).unwrap().into_parts().1
 }
-fn count(status: &Status, event: Event) -> usize {
-    status.events.iter().filter(|item| **item == event).count()
+fn count(status: &Status, event: &Event) -> usize {
+    status.events.iter().filter(|item| *item == event).count()
 }
 fn blocked(owner: &Owner) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -184,14 +184,14 @@ fn blocked(owner: &Owner) {
                         16,
                     )
                     .ok()
-                        == Some(*fd as u64)
+                        == Some(u64::from(fd.cast_unsigned()))
                     && fields[3] == "0x3"
                 {
                     println!("BLOCKED {path}: {syscall}");
                     assert!(status.active);
                     assert_eq!(
-                        count(&status, Event::Returned) + 1,
-                        count(&status, Event::Start)
+                        count(&status, &Event::Returned) + 1,
+                        count(&status, &Event::Start)
                     );
                     return;
                 }
@@ -211,7 +211,7 @@ fn success(driver: &mut Driver, owner: &mut Owner, completion: &Completion) {
     };
     assert_eq!(value, Value::text("abc"));
 }
-fn refused(progress: Progress) {
+fn refused(progress: &Progress) {
     assert!(matches!(progress, Progress::Done(Err(_))));
 }
 fn retired(status: &Status) {
@@ -222,7 +222,7 @@ fn retired(status: &Status) {
         Event::BufferRetired,
         Event::Released,
     ] {
-        assert_eq!(count(status, event), 1, "{status:?}");
+        assert_eq!(count(status, &event), 1, "{status:?}");
     }
     let position = |event| {
         status
@@ -262,7 +262,7 @@ fn physical_fifo_alias_close_refusal_and_stable_retirement() {
     };
     assert_eq!(fault.reason, fipe::value::Reason::Host("Closed".into()));
     assert_eq!(owner.begin_read(&alias).err(), Some(Refusal::Closed));
-    assert_eq!(count(&owner.status(), Event::Start), 1);
+    assert_eq!(count(&owner.status(), &Event::Start), 1);
     let completion = fixture.complete();
     success(&mut driver, &mut owner, &completion);
     assert_eq!(
@@ -276,7 +276,7 @@ fn physical_fifo_alias_close_refusal_and_stable_retirement() {
     assert_eq!(owner.close(&alias), Ok(Cleanup::Closed));
     retired(&owner.status());
     let status = owner.status();
-    assert_eq!(count(&status, Event::Published), 1);
+    assert_eq!(count(&status, &Event::Published), 1);
     let position = |event| {
         status
             .events
@@ -298,7 +298,7 @@ fn reset_pending_rejects_stale_reply_to_fresh_waiting_machine() {
     assert_eq!(reset.cleanup, Cleanup::Pending);
     assert!(reset.active);
     assert!(owner.status().active);
-    assert_eq!(count(&owner.status(), Event::Released), 0);
+    assert_eq!(count(&owner.status(), &Event::Released), 0);
     let mut fresh_fixture = Fixture::new();
     let mut fresh_owner = self::owner(fresh_fixture.fifo(), Ownership::Session);
     fresh_fixture.pending(driver.start(&mut fresh_owner, READ, None).unwrap());
@@ -308,7 +308,7 @@ fn reset_pending_rejects_stale_reply_to_fresh_waiting_machine() {
         driver.deliver(&mut fresh_owner, &stale).err(),
         Some(Refusal::Association)
     );
-    assert_eq!(count(&owner.status(), Event::Published), 0);
+    assert_eq!(count(&owner.status(), &Event::Published), 0);
     retired(&owner.status());
     let current = fresh_fixture.complete();
     success(&mut driver, &mut fresh_owner, &current);
@@ -326,7 +326,7 @@ fn wrapper_loss_preserves_worker_storage_and_retained_status() {
     drop(owner);
     drop(driver);
     assert_eq!(retirement.status().cleanup, Cleanup::Pending);
-    assert_eq!(count(&retirement.status(), Event::Released), 0);
+    assert_eq!(count(&retirement.status(), &Event::Released), 0);
     assert_eq!(fixture.complete().result, Ok(b"abc".to_vec()));
     retired(&retirement.status());
 }
@@ -334,7 +334,7 @@ fn wrapper_loss_preserves_worker_storage_and_retained_status() {
 fn grants_identity_alias_drop_and_borrowed_disposal() {
     let fixture = Fixture::new();
     let path = fixture.regular();
-    let mut owner = owner(path.clone(), Ownership::Borrowed);
+    let mut owner = owner(path, Ownership::Borrowed);
     let mut driver = Driver::default();
     let alias = acquired(&mut driver, &mut owner);
     let Value::Resource(reference) = &alias else {
@@ -360,13 +360,13 @@ fn grants_identity_alias_drop_and_borrowed_disposal() {
     let wrong = domain.issue(&other_witness(), Rc::from(reference.key()));
     assert_eq!(owner.begin_read(&wrong).err(), Some(Refusal::Type));
     refused(
-        Driver::default()
+        &Driver::default()
             .start(&mut owner, "io.other ()", Some(alias.clone()))
             .unwrap(),
     );
     owner.grant_read(false);
     assert_eq!(owner.begin_read(&alias).err(), Some(Refusal::Grant));
-    assert_eq!(count(&owner.status(), Event::Start), 0);
+    assert_eq!(count(&owner.status(), &Event::Start), 0);
     owner.grant_read(true);
     assert_eq!(
         owner
@@ -374,7 +374,7 @@ fn grants_identity_alias_drop_and_borrowed_disposal() {
             .err(),
         Some(Refusal::Path)
     );
-    assert_eq!(count(&owner.status(), Event::Start), 0);
+    assert_eq!(count(&owner.status(), &Event::Start), 0);
     let completion = owner.begin_read(&alias).unwrap().finish();
     assert_eq!(completion.result, Ok(b"abc".to_vec()));
     assert_eq!(
@@ -383,7 +383,7 @@ fn grants_identity_alias_drop_and_borrowed_disposal() {
     );
     let stale = issue(reference.key().to_vec());
     drop(alias);
-    assert_eq!(count(&owner.status(), Event::Released), 0);
+    assert_eq!(count(&owner.status(), &Event::Released), 0);
     let disposal = owner.dispose().unwrap();
     assert_eq!(disposal.cleanup, Cleanup::Open);
     assert!(!disposal.active);
@@ -391,7 +391,7 @@ fn grants_identity_alias_drop_and_borrowed_disposal() {
     let file = owner.take_borrowed().unwrap();
     drop(file);
     assert_eq!(owner.status().cleanup, Cleanup::Closed);
-    assert_eq!(count(&owner.status(), Event::Released), 0);
+    assert_eq!(count(&owner.status(), &Event::Released), 0);
 }
 #[test]
 fn read_error_and_injected_cleanup_failure_remain_separate() {
@@ -417,12 +417,12 @@ fn read_error_and_injected_cleanup_failure_remain_separate() {
     let status = owner.status();
     assert_eq!(status.primary_error, Some(io::ErrorKind::IsADirectory));
     assert_eq!(status.cleanup_error, Some("injected cleanup failure"));
-    assert_eq!(count(&status, Event::CleanupFailed), 1);
-    assert_eq!(count(&status, Event::Released), 0);
+    assert_eq!(count(&status, &Event::CleanupFailed), 1);
+    assert_eq!(count(&status, &Event::Released), 0);
     let retained = owner.retirement();
     retained.drain_failed().unwrap();
     retained.drain_failed().unwrap();
-    assert_eq!(count(&retained.status(), Event::Released), 1);
+    assert_eq!(count(&retained.status(), &Event::Released), 1);
     assert_eq!(owner.close(&alias), Ok(Cleanup::Failed));
     println!("ERRORS {:?}", retained.status());
 }
@@ -431,7 +431,7 @@ fn grant_before_open_and_owner_cleanup_after_revocation() {
     let fixture = Fixture::new();
     let mut owner = Owner::new(fixture.regular(), Ownership::Session);
     refused(
-        Driver::default()
+        &Driver::default()
             .start(&mut owner, "io.acquire ()", None)
             .unwrap(),
     );
@@ -441,8 +441,8 @@ fn grant_before_open_and_owner_cleanup_after_revocation() {
     owner.grant_read(false);
     assert_eq!(owner.begin_read(&alias).err(), Some(Refusal::Grant));
     assert_eq!(owner.close(&alias), Ok(Cleanup::Closed));
-    assert_eq!(count(&owner.status(), Event::Start), 0);
-    assert_eq!(count(&owner.status(), Event::Released), 1);
+    assert_eq!(count(&owner.status(), &Event::Start), 0);
+    assert_eq!(count(&owner.status(), &Event::Released), 1);
 }
 
 #[test]
@@ -464,7 +464,7 @@ fn cross_driver_completion_refuses_while_another_machine_waits() {
             .err(),
         Some(Refusal::Association)
     );
-    assert_eq!(count(&first_owner.status(), Event::Published), 0);
+    assert_eq!(count(&first_owner.status(), &Event::Published), 0);
     success(&mut first_driver, &mut first_owner, &first_completion);
     success(&mut second_driver, &mut second_owner, &second.complete());
     first_owner.dispose().unwrap();
@@ -486,13 +486,13 @@ fn borrowed_pending_disposal_returns_payload_explicitly() {
         "borrowed cleanup remains Open but reset retains physical debt"
     );
     assert_eq!(owner.take_borrowed().err().unwrap(), Refusal::Busy);
-    assert_eq!(count(&owner.status(), Event::Released), 0);
+    assert_eq!(count(&owner.status(), &Event::Released), 0);
     let completion = fixture.complete();
     assert_eq!(
         driver.deliver(&mut owner, &completion).err(),
         Some(Refusal::Association)
     );
-    assert_eq!(count(&owner.status(), Event::Released), 0);
+    assert_eq!(count(&owner.status(), &Event::Released), 0);
     let mut file = owner.take_borrowed().unwrap();
     fixture.writer.as_mut().unwrap().write_all(b"def").unwrap();
     let mut bytes = [0; 3];
@@ -509,7 +509,7 @@ fn dropping_all_aliases_and_language_state_keeps_owner_file() {
     let alias = acquired(&mut driver, &mut owner);
     drop(alias);
     drop(driver);
-    assert_eq!(count(&owner.status(), Event::Released), 0);
+    assert_eq!(count(&owner.status(), &Event::Released), 0);
     let alias = owner.alias().unwrap();
     assert_eq!(
         owner.begin_read(&alias).unwrap().finish().result,
@@ -578,7 +578,7 @@ fn invalid_source_profile_and_empty_replay_preserve_checked_state() {
         driver.replay(&Driver::default(), &mut owner, alias).err(),
         Some(Refusal::Association)
     );
-    assert_eq!(count(&owner.status(), Event::Start), 0);
+    assert_eq!(count(&owner.status(), &Event::Start), 0);
     assert!(matches!(
         driver.start(&mut owner, "saved", None).unwrap(),
         Progress::Done(Ok(Value::Int(7)))
@@ -629,7 +629,7 @@ fn stateful_replay_is_refused_without_poisoning_source_execution() {
         target.start(&mut owner, "3", None).unwrap(),
         Progress::Done(Ok(Value::Int(3)))
     ));
-    assert_eq!(count(&owner.status(), Event::Start), 0);
+    assert_eq!(count(&owner.status(), &Event::Start), 0);
     replay.reset(&mut owner).unwrap();
     assert!(matches!(
         replay.start(&mut owner, "4", None).unwrap(),
@@ -666,7 +666,7 @@ fn sequential_native_reads_keep_checked_values_and_fresh_associations() {
         driver.deliver(&mut owner, &first.clone()).err(),
         Some(Refusal::Association)
     );
-    assert_eq!(count(&owner.status(), Event::Published), 1);
+    assert_eq!(count(&owner.status(), &Event::Published), 1);
     let Progress::Done(Ok(Value::Tuple(values))) =
         driver.deliver(&mut owner, &second).unwrap()
     else {
@@ -688,10 +688,10 @@ fn sequential_native_reads_keep_checked_values_and_fresh_associations() {
         Event::BufferRetired,
         Event::Published,
     ] {
-        assert_eq!(count(&status, event), 2, "{status:?}");
+        assert_eq!(count(&status, &event), 2, "{status:?}");
     }
-    assert_eq!(count(&status, Event::Open), 1);
-    assert_eq!(count(&status, Event::Released), 1);
+    assert_eq!(count(&status, &Event::Open), 1);
+    assert_eq!(count(&status, &Event::Released), 1);
     println!("SEQUENTIAL TERMINAL {status:?}");
 }
 
@@ -742,9 +742,9 @@ fn followup_reads_recheck_close_grant_session_and_issuer() {
         );
         assert_eq!(&source[fault.span.start..fault.span.end], "io.read f");
         assert!(fault.span.start > source.find("first").unwrap());
-        assert_eq!(count(&owner.status(), Event::Start), 1);
-        assert_eq!(count(&foreign.status(), Event::Start), 0);
-        assert_eq!(count(&owner.status(), Event::Published), 1);
+        assert_eq!(count(&owner.status(), &Event::Start), 1);
+        assert_eq!(count(&foreign.status(), &Event::Start), 0);
+        assert_eq!(count(&owner.status(), &Event::Published), 1);
         assert!(matches!(
             driver.start(&mut owner, "7", None),
             Ok(Progress::Done(Ok(Value::Int(7))))
@@ -776,9 +776,9 @@ fn reset_second_physically_pending_read_rejects_late_completion() {
     let reset = driver.reset(&mut owner).unwrap();
     assert_eq!(reset.cleanup, Cleanup::Pending);
     assert!(reset.active);
-    assert_eq!(count(&reset, Event::Returned), 1);
-    assert_eq!(count(&reset, Event::BufferRetired), 1);
-    assert_eq!(count(&reset, Event::Released), 0);
+    assert_eq!(count(&reset, &Event::Returned), 1);
+    assert_eq!(count(&reset, &Event::BufferRetired), 1);
+    assert_eq!(count(&reset, &Event::Released), 0);
     let mut fresh = Fixture::new();
     let mut fresh_owner = self::owner(fresh.fifo(), Ownership::Session);
     fresh.pending(driver.start(&mut fresh_owner, READ, None).unwrap());
@@ -799,10 +799,10 @@ fn reset_second_physically_pending_read_rejects_late_completion() {
     let status = owner.status();
     assert_eq!(status.cleanup, Cleanup::Closed);
     for event in [Event::Start, Event::Returned, Event::BufferRetired] {
-        assert_eq!(count(&status, event), 2);
+        assert_eq!(count(&status, &event), 2);
     }
-    assert_eq!(count(&status, Event::Released), 1);
-    assert_eq!(count(&status, Event::Published), 1);
+    assert_eq!(count(&status, &Event::Released), 1);
+    assert_eq!(count(&status, &Event::Published), 1);
     success(&mut driver, &mut fresh_owner, &fresh.complete());
     fresh_owner.dispose().unwrap();
     retired(&fresh_owner.status());

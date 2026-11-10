@@ -5,7 +5,7 @@ use fipe::{
 };
 use fipe_lifecycle_host_proof::{data::*, work::*};
 
-fn full() -> DataGrants {
+const fn full() -> DataGrants {
     DataGrants {
         schema: true,
         read: true,

@@ -1,4 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+// Scenario tests: single letters name the scenario's context, host, record,
+// work and peer throughout, and one test walks one whole scenario.
+#![allow(clippy::many_single_char_names)]
 use fipe::{
     value::{Reason, Value},
     vm::Fault,
@@ -345,13 +348,13 @@ struct Fifo {
 }
 impl Fifo {
     fn new(h: &mut Host, name: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!(
             "fipe-work-{}-{}",
             std::process::id(),
             SERIAL.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&dir).unwrap();
-        use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.join("fifo");
         assert!(Command::new("mkfifo")
@@ -401,7 +404,7 @@ impl Fifo {
                                 16,
                             )
                             .ok()
-                                == Some(fd as u64)
+                                == Some(u64::from(fd.cast_unsigned()))
                         {
                             println!("File real blocked pid={} task={task} fd={fd} syscall={s}",std::process::id());
                             return;

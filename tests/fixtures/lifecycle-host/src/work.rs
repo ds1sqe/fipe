@@ -106,6 +106,7 @@ pub struct Text {
     _charge: Option<Rc<Charge>>,
 }
 impl Text {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.value
     }
@@ -159,6 +160,7 @@ pub struct WorkReport {
     physical: Option<Rc<PhysicalRead>>,
 }
 impl WorkReport {
+    #[must_use]
     pub fn physical_read(&self) -> Option<&NativeRead> {
         self.physical.as_ref().map(|p| &p.read)
     }
@@ -201,6 +203,7 @@ pub struct CancelRequest {
     control: Rc<RefCell<Control>>,
 }
 impl CancelRequest {
+    #[must_use]
     pub fn status(&self) -> CancelStatus {
         self.control.borrow().status.clone()
     }
@@ -219,9 +222,12 @@ impl Cancel {
             control: self.control.clone(),
         })
     }
+    #[must_use]
     pub fn status(&self) -> CancelStatus {
         self.control.borrow().status.clone()
     }
+    // Drives retirement through the shared state; the status is optional.
+    #[allow(clippy::must_use_candidate)]
     pub fn retire(&self) -> CancelStatus {
         self.state.borrow_mut().drive();
         self.status()
@@ -280,6 +286,8 @@ struct Debt {
     charge: Option<Charge>,
     scope: Option<u64>,
 }
+// Independent grant and availability flags, not a state machine.
+#[allow(clippy::struct_excessive_bools)]
 struct State {
     metadata: Vec<Rc<RefCell<MetadataCell>>>,
     metadata_limits: MetadataLimits,
@@ -355,6 +363,8 @@ impl State {
         self.observe_granted = false;
         abandoned
     }
+    // One retirement pass over every Work; the steps share its quantum.
+    #[allow(clippy::too_many_lines)]
     fn drive(&mut self) -> Drive {
         let mut report = Drive::default();
         let quantum = self
@@ -396,7 +406,7 @@ impl State {
             };
             match job {
                 Job::File(job) if !job.is_finished() => {
-                    self.works[i].job = Some(Job::File(job))
+                    self.works[i].job = Some(Job::File(job));
                 }
                 Job::File(job) => {
                     let result = job.finish().result;
@@ -423,7 +433,7 @@ impl State {
                             if error.kind() == io::ErrorKind::WouldBlock =>
                         {
                             self.works[i].job =
-                                Some(Job::Stream { stream, bytes })
+                                Some(Job::Stream { stream, bytes });
                         }
                         result => {
                             let endpoint =
@@ -479,7 +489,7 @@ impl State {
         report.pending = self.physical();
         report
     }
-    fn request_stop(&mut self, i: usize, cause: Cause) {
+    fn request_stop(&self, i: usize, cause: Cause) {
         let mut c = self.works[i].control.borrow_mut();
         if c.outcome.is_none() && c.status.requested.is_none() {
             c.status.requested = Some(cause);
@@ -563,19 +573,21 @@ impl State {
         c.physical = Some(Rc::new(PhysicalRead { read }));
         text_charge
     }
+    // `Text::_charge` is only ever set here, kept alive for its drop.
+    #[allow(clippy::used_underscore_binding)]
     fn publish(&mut self, i: usize, result: Result<Vec<u8>, io::ErrorKind>) {
         self.checkpoint(i);
         let work = &mut self.works[i];
         let mut text = false;
         if work.status.terminal.is_none() {
             let read = match &result {
-                Ok(bytes) => match std::str::from_utf8(bytes) {
-                    Ok(value) => {
+                Ok(bytes) => std::str::from_utf8(bytes).map_or(
+                    ReadOutcome::InvalidUtf8,
+                    |value| {
                         text = true;
                         ReadOutcome::Text(Text::from(value))
-                    }
-                    Err(_) => ReadOutcome::InvalidUtf8,
-                },
+                    },
+                ),
                 Err(error) => ReadOutcome::NativeError(*error),
             };
             work.status.terminal = Some(match &read {
@@ -693,7 +705,7 @@ impl State {
         &mut self,
         name: &str,
         file: bool,
-        witness: ResourceType,
+        witness: &ResourceType,
     ) -> Result<Value, Refusal> {
         let i = self
             .endpoints
@@ -704,7 +716,7 @@ impl State {
         if matches!(endpoint.provider, Provider::File { .. }) != file {
             return Err(Refusal::Type);
         }
-        if endpoint.witness.as_ref().is_some_and(|w| w != &witness) {
+        if endpoint.witness.as_ref().is_some_and(|w| w != witness) {
             return Err(Refusal::Type);
         }
         if !endpoint.start_granted {
@@ -719,22 +731,24 @@ impl State {
                 .map_err(|_| Refusal::Setup)?;
         }
         endpoint.witness = Some(witness.clone());
-        Ok(self.key(&witness, i as u64))
+        Ok(self.key(witness, i as u64))
     }
     fn start(
         &mut self,
         value: &Value,
         file: bool,
-        witness: ResourceType,
+        witness: &ResourceType,
         site: Site,
     ) -> Result<Value, Refusal> {
         self.start_into(value, file, witness, site, None)
     }
+    // One admission sequence: each refusal comes before the first effect.
+    #[allow(clippy::too_many_lines)]
     fn start_into(
         &mut self,
         value: &Value,
         file: bool,
-        witness: ResourceType,
+        witness: &ResourceType,
         site: Site,
         view: Option<&Value>,
     ) -> Result<Value, Refusal> {
@@ -865,13 +879,15 @@ impl State {
         }
         let endpoint = &mut self.endpoints[i];
         let job = match &mut endpoint.provider {
-            Provider::File { owner, .. } => match lease {
-                Some(lease) => {
-                    owner.begin_read_into(&owner.alias().unwrap(), lease)
-                }
-                None => owner.begin_read(&owner.alias().unwrap()),
+            Provider::File { owner, .. } => {
+                let alias = owner.alias().unwrap();
+                lease
+                    .map_or_else(
+                        || owner.begin_read(&alias),
+                        |lease| owner.begin_read_into(&alias, lease),
+                    )
+                    .map(Job::File)
             }
-            .map(Job::File)
             .map_err(|_| Refusal::Setup),
             Provider::Stream(stream) => Ok(Job::Stream {
                 stream: stream.take().expect("idle endpoint"),
@@ -904,7 +920,7 @@ impl State {
                 mut bytes,
             } => match stream.read(&mut bytes) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    self.works[index].job = Some(Job::Stream { stream, bytes })
+                    self.works[index].job = Some(Job::Stream { stream, bytes });
                 }
                 result => {
                     endpoint.provider = Provider::Stream(Some(stream));
@@ -916,12 +932,12 @@ impl State {
                     );
                 }
             },
-            job => self.works[index].job = Some(job),
+            job @ Job::File(_) => self.works[index].job = Some(job),
         }
         self.works[index].status.physical = self.works[index].job.is_some();
         self.works[index].control.borrow_mut().status.physical =
             self.works[index].job.is_some();
-        Ok(self.key(&witness, id))
+        Ok(self.key(witness, id))
     }
 }
 /// Session-owned endpoints and bounded work cache. Defaults deny all grants.
@@ -1050,7 +1066,7 @@ impl Host {
         self.register_local_view(name, buffer, offset, len, None)
     }
     fn register_local_view(
-        &mut self,
+        &self,
         name: &str,
         buffer: &Buffer,
         offset: usize,
@@ -1114,7 +1130,7 @@ impl Host {
             status: work.status.clone(),
             native: match &state.endpoints[work.endpoint].provider {
                 Provider::File { owner, .. } => Some(owner.retirement()),
-                _ => None,
+                Provider::Stream(_) => None,
             },
             outcome: control.outcome.clone(),
             timing: control.timing.clone(),
@@ -1142,11 +1158,7 @@ impl Host {
         stream.set_nonblocking(true).map_err(|_| Refusal::Setup)?;
         self.register(name, Provider::Stream(Some(stream)))
     }
-    fn register(
-        &mut self,
-        name: &str,
-        provider: Provider,
-    ) -> Result<(), Refusal> {
+    fn register(&self, name: &str, provider: Provider) -> Result<(), Refusal> {
         let mut state = self.state.borrow_mut();
         if state.endpoints.iter().any(|e| e.name == name) {
             return Err(Refusal::Name);
@@ -1244,12 +1256,14 @@ impl Host {
         let state = self.state.borrow();
         Ok(state.works[state.work(work)?].status.clone())
     }
+    #[must_use]
     pub fn physical(&self) -> usize {
         self.state.borrow().physical()
     }
     pub fn drive(&mut self) -> Drive {
         self.state.borrow_mut().drive()
     }
+    #[must_use]
     pub fn retirement(&self) -> Retirement {
         Retirement(self.state.clone())
     }
@@ -1266,6 +1280,8 @@ impl Drop for Host {
 #[derive(Clone)]
 pub struct Retirement(Rc<RefCell<State>>);
 impl Retirement {
+    // Drives retirement through the shared state; the report is optional.
+    #[allow(clippy::must_use_candidate)]
     pub fn drive(&self) -> Drive {
         self.0.borrow_mut().drive()
     }
@@ -1277,9 +1293,11 @@ impl Retirement {
             .map(Ledger::accounting)
             .ok_or(Refusal::Profile)
     }
+    #[must_use]
     pub fn physical(&self) -> usize {
         self.0.borrow().physical()
     }
+    #[must_use]
     pub fn pending(&self) -> Vec<Status> {
         self.0
             .borrow()
@@ -1288,6 +1306,7 @@ impl Retirement {
             .map(|d| d.status.clone())
             .collect()
     }
+    #[must_use]
     pub fn status(&self) -> Vec<Status> {
         let state = self.0.borrow();
         state
@@ -1362,7 +1381,7 @@ fn profile(withheld: &[&str]) -> Rc<WorkProfile> {
         .collect();
     Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
 }
-fn refusal(error: &RunError) -> Refusal {
+const fn refusal(error: &RunError) -> Refusal {
     match error {
         RunError::InputArity { .. }
         | RunError::InputMismatch { .. }
@@ -1431,38 +1450,44 @@ pub struct MetadataReply {
     field: Option<FieldId>,
 }
 impl MetadataReply {
-    pub fn snapshot(&self) -> &SchemaObservation {
+    #[must_use]
+    pub const fn snapshot(&self) -> &SchemaObservation {
         &self.snapshot
     }
-    pub fn site(&self) -> &Site {
+    #[must_use]
+    pub const fn site(&self) -> &Site {
         self.snapshot.site()
     }
-    pub fn kind(&self) -> MetadataKind {
+    #[must_use]
+    pub const fn kind(&self) -> MetadataKind {
         if self.field.is_some() {
             MetadataKind::Field
         } else {
             MetadataKind::Schema
         }
     }
+    #[must_use]
     pub fn field(&self) -> Option<&FieldSchema> {
         self.field
             .and_then(|id| self.snapshot.fields().iter().find(|f| f.id == id))
     }
-    pub fn universal_positive(&self) -> Result<bool, MetadataError> {
+    pub const fn universal_positive(&self) -> Result<bool, MetadataError> {
         Err(MetadataError::Unknown)
     }
 }
 /// A native protocol refusal preserves the submitted reply for its rightful owner.
 pub struct MetadataPublishError {
     error: MetadataError,
-    reply: MetadataReply,
+    reply: Box<MetadataReply>,
 }
 impl MetadataPublishError {
-    pub fn error(&self) -> &MetadataError {
+    #[must_use]
+    pub const fn error(&self) -> &MetadataError {
         &self.error
     }
+    #[must_use]
     pub fn into_reply(self) -> MetadataReply {
-        self.reply
+        *self.reply
     }
 }
 struct MetadataCell {
@@ -1667,7 +1692,7 @@ impl Context {
     }
 }
 impl Running {
-    fn capture_metadata(&mut self, host: &mut Host, call: &Call) -> Route {
+    fn capture_metadata(&mut self, host: &Host, call: &Call) -> Route {
         let (label, arguments) = (&*call.label, &call.arguments);
         let result = (|| -> Result<MetadataTicket, MetadataError> {
             let mut state = host.state.borrow_mut();
@@ -1707,7 +1732,7 @@ impl Running {
                 generation: state.generation,
                 call: self.call.clone().expect("dispatched call"),
             };
-            let cell = Rc::new(RefCell::new(MetadataCell {
+            let metadata = Rc::new(RefCell::new(MetadataCell {
                 subject,
                 prepared: Some(MetadataReply {
                     association: association.clone(),
@@ -1718,8 +1743,8 @@ impl Running {
                 active: true,
                 association: association.clone(),
             }));
-            state.metadata.push(cell.clone());
-            self.pending = Some(Pending::Metadata(MetadataPending(cell)));
+            state.metadata.push(metadata.clone());
+            self.pending = Some(Pending::Metadata(MetadataPending(metadata)));
             Ok(MetadataTicket(association))
         })();
         match result {
@@ -1750,7 +1775,7 @@ impl Running {
         Ok(pending.0.clone())
     }
     fn take_metadata_reply(
-        &mut self,
+        &self,
         host: &Host,
         ticket: &MetadataTicket,
     ) -> Result<MetadataReply, MetadataError> {
@@ -1775,8 +1800,8 @@ impl Running {
     }
     fn finish_metadata(
         &mut self,
-        host: &mut Host,
-        reply: MetadataReply,
+        host: &Host,
+        reply: &MetadataReply,
     ) -> Result<Value, String> {
         let Some(Pending::Metadata(pending)) = &self.pending else {
             unreachable!()
@@ -1784,14 +1809,14 @@ impl Running {
         let subject = pending.0.borrow().subject.clone();
         let result = {
             let state = host.state.borrow();
-            if !state.metadata_available {
-                Err(MetadataError::Unavailable)
-            } else {
+            if state.metadata_available {
                 state
                     .data
                     .borrow_mut()
                     .publish_metadata(&subject, &reply.snapshot)
                     .map_err(MetadataError::Data)
+            } else {
+                Err(MetadataError::Unavailable)
             }
         };
         self.pending = None;
@@ -1805,7 +1830,7 @@ impl Running {
         }
     }
     /// Dispatch the owed request to its entry, then route its description.
-    fn dispatch(&mut self, host: &mut Host) -> Route {
+    fn dispatch(&mut self, host: &Host) -> Route {
         let (id, call) = self
             .machine
             .dispatch(&mut (), RunLimits::default())
@@ -1848,7 +1873,7 @@ impl Running {
     }
     fn pending_answer(
         &mut self,
-        host: &mut Host,
+        host: &Host,
         observer: &Observer,
     ) -> Result<Option<Result<Value, String>>, Refusal> {
         if !self.valid
@@ -1869,20 +1894,20 @@ impl Running {
         }
         let i = observer.0.work;
         state.checkpoint(i);
-        let result = if !state.observe_granted {
-            Err(format!("{:?}", Refusal::Grant))
-        } else {
+        let result = if state.observe_granted {
             let Some(terminal) = state.works[i].status.terminal.clone() else {
                 return Ok(None);
             };
             state.deliver(i, terminal)
+        } else {
+            Err(format!("{:?}", Refusal::Grant))
         };
         self.pending = None;
         Ok(Some(result))
     }
     fn pump(
         &mut self,
-        host: &mut Host,
+        host: &Host,
         mut outcome: Outcome<Result<Value, Fault>>,
     ) -> Progress {
         loop {
@@ -1906,7 +1931,9 @@ impl Running {
             }
         }
     }
-    fn route(&mut self, host: &mut Host, call: &Call) -> Route {
+    // One dispatch over the declared members, one arm per route.
+    #[allow(clippy::too_many_lines)]
+    fn route(&mut self, host: &Host, call: &Call) -> Route {
         let arguments = &call.arguments;
         let result = {
             {
@@ -1929,9 +1956,7 @@ impl Running {
                             .map_err(|e| format!("{e:?}")),
                     );
                 }
-                if route.0 != "app.work" {
-                    Err(Refusal::Profile)
-                } else {
+                if route.0 == "app.work" {
                     let mut state = host.state.borrow_mut();
                     match route.1 {
                         "view" => match (&arguments[0], call.witness.clone()) {
@@ -1961,50 +1986,52 @@ impl Running {
                             }
                             _ => Err(Refusal::Type),
                         },
-                        "start_read_into" => match call.witness.clone() {
-                            Some(witness) => state.start_into(
-                                &arguments[0],
-                                true,
-                                witness,
-                                self.site(call),
-                                Some(&arguments[1]),
-                            ),
-                            None => Err(Refusal::Type),
-                        },
+                        "start_read_into" => {
+                            call.witness.clone().ok_or(Refusal::Type).and_then(
+                                |witness| {
+                                    state.start_into(
+                                        &arguments[0],
+                                        true,
+                                        &witness,
+                                        self.site(call),
+                                        Some(&arguments[1]),
+                                    )
+                                },
+                            )
+                        }
                         "file" | "stream" => {
                             match (&arguments[0], call.witness.clone()) {
                                 (Value::Text(name), Some(witness)) => state
-                                    .acquire(name, route.1 == "file", witness),
+                                    .acquire(name, route.1 == "file", &witness),
                                 _ => Err(Refusal::Type),
                             }
                         }
                         "start_read" | "start_stream_read" => {
-                            match call.witness.clone() {
-                                Some(witness) => state.start(
-                                    &arguments[0],
-                                    route.1 == "start_read",
-                                    witness,
-                                    self.site(call),
-                                ),
-                                None => Err(Refusal::Type),
-                            }
+                            call.witness.clone().ok_or(Refusal::Type).and_then(
+                                |witness| {
+                                    state.start(
+                                        &arguments[0],
+                                        route.1 == "start_read",
+                                        &witness,
+                                        self.site(call),
+                                    )
+                                },
+                            )
                         }
                         "wait" => match state.work(&arguments[0]) {
                             Err(error) => Err(error),
                             Ok(_) if !state.observe_granted => {
                                 Err(Refusal::Grant)
                             }
-                            Ok(i) => match state.works[i]
-                                .status
-                                .terminal
-                                .clone()
-                            {
-                                Some(terminal) => {
+                            Ok(i) => {
+                                if let Some(terminal) =
+                                    state.works[i].status.terminal.clone()
+                                {
                                     return Route::Encoded(
                                         state.deliver(i, terminal),
                                     );
                                 }
-                                None => {
+                                {
                                     state
                                         .observers
                                         .retain(|p| p.strong_count() > 0);
@@ -2037,10 +2064,12 @@ impl Running {
                                         ));
                                     }
                                 }
-                            },
+                            }
                         },
                         _ => Err(Refusal::Profile),
                     }
+                } else {
+                    Err(Refusal::Profile)
                 }
             }
         };
@@ -2078,9 +2107,13 @@ impl Execution {
     ) -> Result<Progress, MetadataPublishError> {
         let mut running = self.0.borrow_mut();
         if let Err(error) = running.validate_submission(host, &reply) {
-            return Err(MetadataPublishError { error, reply });
+            return Err(MetadataPublishError {
+                error,
+                reply: Box::new(reply),
+            });
         }
-        let result = running.finish_metadata(host, reply);
+        let result = running.finish_metadata(host, &reply);
+        drop(reply);
         let outcome = running.reply(result);
         Ok(running.pump(host, outcome))
     }
@@ -2145,6 +2178,9 @@ impl Execution {
     }
 }
 
+// Scenario tests: single letters name the scenario's context, host, record,
+// work and peer throughout, and one test walks one whole scenario.
+#[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2201,10 +2237,7 @@ mod tests {
         );
         peer.write_all(b"abc").unwrap();
         h.drive();
-        fault(
-            c.execute(&mut h, &p, Some(alias.clone())).unwrap().1,
-            "Exhausted",
-        );
+        fault(c.execute(&mut h, &p, Some(alias)).unwrap().1, "Exhausted");
         assert_eq!(h.physical(), 0);
         let checked = c.prepare("{ w => (work.wait w, work.wait w) }").unwrap();
         let (mut e, progress) =
@@ -2299,8 +2332,8 @@ mod tests {
     }
     #[test]
     fn fresh_session_nominal_types_refuse_original_work_before_admission() {
-        let (mut c, mut h, mut peer, w) = started();
         use std::io::Write;
+        let (mut c, mut h, mut peer, w) = started();
         peer.write_all(b"abc").unwrap();
         h.drive();
         let p = c.prepare("work.wait").unwrap();
@@ -2386,7 +2419,10 @@ mod tests {
     fn exact_monotonic_boundary_expires_at_equality() {
         let at = Instant::now();
         assert!(reached(at, at));
-        assert!(!reached(at - Duration::from_nanos(1), at));
+        assert!(!reached(
+            at.checked_sub(Duration::from_nanos(1)).unwrap(),
+            at
+        ));
         assert!(reached(at + Duration::from_nanos(1), at));
     }
 
@@ -2426,6 +2462,9 @@ mod tests {
     }
 }
 
+// Scenario tests: single letters name the scenario's context, host, record,
+// work and peer throughout, and one test walks one whole scenario.
+#[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
 mod metadata_protocol_tests {
     use super::*;

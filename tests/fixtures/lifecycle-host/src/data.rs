@@ -106,6 +106,8 @@ fn charge(book: &Book, amounts: &[(Dimension, u64)]) -> Result<Charge> {
         _ => DataError::Exhausted,
     })
 }
+// Independent grants, one per right.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DataGrants {
     pub schema: bool,
@@ -131,7 +133,7 @@ impl FieldId {
             _ => Err(DataError::Unsupported),
         }
     }
-    fn name(self) -> &'static str {
+    const fn name(self) -> &'static str {
         match self {
             Self::Counter => "counter",
             Self::Tag => "tag",
@@ -219,7 +221,11 @@ impl Default for DataLimits {
     }
 }
 impl DataLimits {
-    pub fn with(mut self, dimension: Dimension, ceiling: u64) -> Result<Self> {
+    pub const fn with(
+        mut self,
+        dimension: Dimension,
+        ceiling: u64,
+    ) -> Result<Self> {
         let max = match dimension {
             Dimension::Backings => 1,
             Dimension::BackingBytes => 16,
@@ -233,42 +239,42 @@ impl DataLimits {
         self.ledger = self.ledger.with(dimension, ceiling);
         Ok(self)
     }
-    pub fn attachments(mut self, n: usize) -> Result<Self> {
+    pub const fn attachments(mut self, n: usize) -> Result<Self> {
         if n > self.attachments {
             return Err(DataError::Profile);
         }
         self.attachments = n;
         Ok(self)
     }
-    pub fn bindings(mut self, n: usize) -> Result<Self> {
+    pub const fn bindings(mut self, n: usize) -> Result<Self> {
         if n > self.bindings {
             return Err(DataError::Profile);
         }
         self.bindings = n;
         Ok(self)
     }
-    pub fn fields(mut self, n: usize) -> Result<Self> {
+    pub const fn fields(mut self, n: usize) -> Result<Self> {
         if n > self.fields {
             return Err(DataError::Profile);
         }
         self.fields = n;
         Ok(self)
     }
-    pub fn schemas(mut self, n: usize) -> Result<Self> {
+    pub const fn schemas(mut self, n: usize) -> Result<Self> {
         if n > self.schemas {
             return Err(DataError::Profile);
         }
         self.schemas = n;
         Ok(self)
     }
-    pub fn observations(mut self, n: usize) -> Result<Self> {
+    pub const fn observations(mut self, n: usize) -> Result<Self> {
         if n > self.observations {
             return Err(DataError::Profile);
         }
         self.observations = n;
         Ok(self)
     }
-    pub fn observation_bytes(mut self, n: usize) -> Result<Self> {
+    pub const fn observation_bytes(mut self, n: usize) -> Result<Self> {
         if n > self.observation_bytes {
             return Err(DataError::Profile);
         }
@@ -336,34 +342,44 @@ pub struct DataStatus {
     accounting: Accounting,
 }
 impl DataStatus {
-    pub fn source_revision(&self) -> u64 {
+    #[must_use]
+    pub const fn source_revision(&self) -> u64 {
         self.source_revision
     }
-    pub fn schema_revision(&self) -> u64 {
+    #[must_use]
+    pub const fn schema_revision(&self) -> u64 {
         self.schema_revision
     }
-    pub fn data_revision(&self) -> u64 {
+    #[must_use]
+    pub const fn data_revision(&self) -> u64 {
         self.data_revision
     }
-    pub fn closed(&self) -> bool {
+    #[must_use]
+    pub const fn closed(&self) -> bool {
         self.closed
     }
-    pub fn active_field_lease(&self) -> bool {
+    #[must_use]
+    pub const fn active_field_lease(&self) -> bool {
         self.active_field_lease
     }
-    pub fn successful_reads(&self) -> u64 {
+    #[must_use]
+    pub const fn successful_reads(&self) -> u64 {
         self.successful_reads
     }
-    pub fn successful_writes(&self) -> u64 {
+    #[must_use]
+    pub const fn successful_writes(&self) -> u64 {
         self.successful_writes
     }
-    pub fn successful_fetch_adds(&self) -> u64 {
+    #[must_use]
+    pub const fn successful_fetch_adds(&self) -> u64 {
         self.successful_fetch_adds
     }
-    pub fn lifetime_attachments(&self) -> usize {
+    #[must_use]
+    pub const fn lifetime_attachments(&self) -> usize {
         self.lifetime_attachments
     }
-    pub fn accounting(&self) -> &Accounting {
+    #[must_use]
+    pub const fn accounting(&self) -> &Accounting {
         &self.accounting
     }
 }
@@ -371,7 +387,7 @@ fn next(n: u64) -> Result<u64> {
     n.checked_add(1).ok_or(DataError::Exhausted)
 }
 impl RecordState {
-    fn offset(&self, id: FieldId) -> usize {
+    const fn offset(&self, id: FieldId) -> usize {
         match (self.order, id) {
             (FieldOrder::CounterTag, FieldId::Counter)
             | (FieldOrder::TagCounter, FieldId::Tag) => 0,
@@ -402,14 +418,14 @@ impl RecordState {
             nullable: false,
         })
     }
-    fn available(&self) -> Result<()> {
+    const fn available(&self) -> Result<()> {
         if self.closed {
             Err(DataError::Closed)
         } else {
             Ok(())
         }
     }
-    fn idle(&self) -> Result<()> {
+    const fn idle(&self) -> Result<()> {
         if self.leased {
             Err(DataError::Busy)
         } else {
@@ -586,7 +602,7 @@ impl Drop for Attachment {
             .0
             .state
             .lock()
-            .unwrap_or_else(|p| p.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(g) = s
             .grants
             .iter_mut()
@@ -596,6 +612,8 @@ impl Drop for Attachment {
         }
     }
 }
+// Independent rights, one per grant.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy)]
 struct Need {
     schema: bool,
@@ -610,7 +628,7 @@ impl Need {
         write: false,
         atomic: false,
     };
-    fn row(read: bool, write: bool, atomic: bool) -> Self {
+    const fn row(read: bool, write: bool, atomic: bool) -> Self {
         Self {
             schema: false,
             read,
@@ -664,25 +682,32 @@ pub struct SchemaObservation {
     site: Site,
 }
 impl SchemaObservation {
+    #[must_use]
     pub fn source_revision(&self) -> u64 {
         self.owner.payload.source_revision
     }
+    #[must_use]
     pub fn binding_revision(&self) -> u64 {
         self.owner.payload.binding_revision
     }
+    #[must_use]
     pub fn schema_revision(&self) -> u64 {
         self.owner.payload.schema_revision
     }
+    #[must_use]
     pub fn observed_data_revision(&self) -> u64 {
         self.owner.payload.observed_data_revision
     }
+    #[must_use]
     pub fn fields(&self) -> &[FieldSchema; 2] {
         &self.owner.payload.fields
     }
+    #[must_use]
     pub fn layout(&self) -> RecordLayout {
         self.owner.payload.layout
     }
-    pub fn site(&self) -> &Site {
+    #[must_use]
+    pub const fn site(&self) -> &Site {
         &self.site
     }
 }
@@ -764,6 +789,13 @@ impl Registry {
             })
             .count()
     }
+    // `b`/`p`/`s`/`f` name binding, provider, state and field as in
+    // `prepare`; the binding-revision comparison is intended.
+    #[allow(
+        clippy::many_single_char_names,
+        clippy::suspicious_operation_groupings,
+        clippy::too_many_lines
+    )]
     pub(crate) fn capture_metadata(
         &mut self,
         kind: MetadataKind,
@@ -943,7 +975,7 @@ impl Registry {
         }
     }
     #[cfg(test)]
-    pub(crate) fn exhaust_generation_for_test(&mut self) {
+    pub(crate) const fn exhaust_generation_for_test(&mut self) {
         self.generation = u64::MAX;
     }
     pub(crate) fn preflight_reset(&self) -> Result<()> {
@@ -1118,6 +1150,9 @@ impl Registry {
         self.next = id;
         Ok(id)
     }
+    // One dispatch over the data members; `b`/`p`/`s` name binding,
+    // provider and state in every arm.
+    #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
     pub(crate) fn prepare(
         &mut self,
         label: &str,
@@ -1506,7 +1541,7 @@ impl Drop for FieldLease {
                 .0
                 .state
                 .lock()
-                .unwrap_or_else(|p| p.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             s.leased = false;
         }
     }
@@ -1532,6 +1567,9 @@ impl FieldLease {
     }
 }
 
+// Scenario tests: single letters name the scenario's context, host, record,
+// work and peer throughout, and one test walks one whole scenario.
+#[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1608,6 +1646,7 @@ mod tests {
 
     #[test]
     fn encoded_bytes_reorder_write_and_numeric_admission_are_real() {
+        use fipe::{token::Magnitude, value::BigInt};
         let (p, _, mut c, mut h) = setup(DataLimits::default());
         let initial = physical(&p);
         assert_eq!(&initial.0[..8], &2i64.to_le_bytes());
@@ -1627,7 +1666,6 @@ mod tests {
         assert_eq!(reordered.1, [-5, 7]);
         assert_eq!(&reordered.0[..8], &7i64.to_le_bytes());
         assert_eq!(&reordered.0[8..], &(-5i64).to_le_bytes());
-        use fipe::{token::Magnitude, value::BigInt};
         for (negative, magnitude, want) in
             [(false, 7u64, 7), (true, 0, 0), (true, 1u64 << 63, i64::MIN)]
         {
@@ -1772,12 +1810,12 @@ mod tests {
     #[test]
     fn checked_read_lease_retains_original_storage_through_revoke_close_and_join(
     ) {
-        gated_checked_use(false)
+        gated_checked_use(false);
     }
     #[test]
     fn checked_write_lease_retains_original_storage_through_revoke_close_and_join(
     ) {
-        gated_checked_use(true)
+        gated_checked_use(true);
     }
 
     #[test]
@@ -1861,7 +1899,10 @@ mod tests {
     struct Exit(Arc<Mutex<Census>>);
     impl Drop for Exit {
         fn drop(&mut self) {
-            self.0.lock().unwrap_or_else(|p| p.into_inner()).exited += 1;
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .exited += 1;
         }
     }
     struct Worker {
@@ -1893,8 +1934,10 @@ mod tests {
             for w in &mut self.workers {
                 if let Some(join) = w.join.take() {
                     let result = join.join();
-                    let mut census =
-                        self.census.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut census = self
+                        .census
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     census.joined += 1;
                     match result {
                         Ok(Ok(())) => {}
@@ -1904,7 +1947,8 @@ mod tests {
                         }
                         Err(_) => {
                             census.failures += 1;
-                            failure.get_or_insert("worker panic".into());
+                            failure
+                                .get_or_insert_with(|| "worker panic".into());
                         }
                     }
                 }
@@ -1946,7 +1990,7 @@ mod tests {
         }
         n.checked_mul(10)
             .and_then(|n| i64::try_from(n).ok())
-            .ok_or("10*N overflow before spawn".into())
+            .ok_or_else(|| "10*N overflow before spawn".into())
     }
     fn checked_value(
         c: &mut Context,
@@ -1972,10 +2016,10 @@ mod tests {
     fn worker_body(
         settings: (usize, usize, bool, Injection),
         attachment: Attachment,
-        commands: Receiver<Command>,
+        commands: &Receiver<Command>,
         reports: &Sender<Report>,
         abort: &AtomicBool,
-        census: Arc<Mutex<Census>>,
+        census: &Arc<Mutex<Census>>,
     ) -> std::result::Result<(), String> {
         let (index, n, negative, injection) = settings;
         let _exit = Exit(census.clone());
@@ -1992,7 +2036,7 @@ mod tests {
         {
             let mut v = census.lock().unwrap();
             v.tids.push(native_tid());
-            v.contexts.push(&c as *const Context as usize);
+            v.contexts.push(&raw const c as usize);
             v.sources.push(source.into());
         }
         let p = c
@@ -2039,9 +2083,12 @@ mod tests {
                 if abort.load(Ordering::Acquire) {
                     return Ok(());
                 }
-                if index == 3 && round == 0 && injection == Injection::Panic {
-                    panic!("injected worker panic before checked read")
-                }
+                assert!(
+                    !(index == 3
+                        && round == 0
+                        && injection == Injection::Panic),
+                    "injected worker panic before checked read"
+                );
                 let Value::Int(observed) =
                     checked_value(&mut c, &mut h, &p, None)?
                 else {
@@ -2151,11 +2198,12 @@ mod tests {
                     let result = worker_body(
                         (index, n, negative, injection),
                         attachment,
-                        commands,
+                        &commands,
                         &reports,
                         &abort,
-                        count,
+                        &count,
                     );
+                    drop(commands);
                     if let Err(e) = &result {
                         let _ = reports.send(Report::Failed(e.clone()));
                     }
@@ -2207,16 +2255,17 @@ mod tests {
                     let Report::Read(value) = rescue.recv(i, wait)? else {
                         return Err("expected checked read".into());
                     };
-                    if value != round as i64 {
+                    if usize::try_from(value).ok() != Some(round) {
                         return Err(format!(
                             "round{round} worker{i} read{value}"
                         ));
                     }
                     *slot = value;
                 }
-                if injection == Injection::ParentPanic {
-                    panic!("injected parent panic before store release");
-                }
+                assert!(
+                    injection != Injection::ParentPanic,
+                    "injected parent panic before store release"
+                );
                 if injection == Injection::Parent {
                     return Err(
                         "injected parent failure before store release".into()
@@ -2260,7 +2309,7 @@ mod tests {
                     FieldOrder::CounterTag
                 })
                 .map_err(|e| format!("reorder {e:?}"))?;
-                if adds > 0 && adds < total as u64 {
+                if adds > 0 && adds < total.cast_unsigned() {
                     middle_reorders += 1;
                 }
             }
@@ -2308,7 +2357,7 @@ mod tests {
             cohort(&p, n, negative, reorder, Injection::None, census.clone())
                 .unwrap();
         let want = if negative {
-            n as i64
+            i64::try_from(n).unwrap()
         } else {
             expected(n).unwrap()
         };
@@ -2358,15 +2407,15 @@ mod tests {
     }
     #[test]
     fn ten_checked_atomic_owner_threads_reach_10000() {
-        successful_cohort(1000, false, false)
+        successful_cohort(1000, false, false);
     }
     #[test]
     fn ten_checked_get_set_owner_threads_deterministically_reach_1000() {
-        successful_cohort(1000, true, false)
+        successful_cohort(1000, true, false);
     }
     #[test]
     fn ten_checked_atomic_threads_with_physical_schema_reorder_reach_10000() {
-        successful_cohort(1000, false, true)
+        successful_cohort(1000, false, true);
     }
     #[test]
     fn one_round_and_overflow_configuration_are_checked_before_spawn() {
@@ -2967,6 +3016,9 @@ mod tests {
     }
 }
 
+// Scenario tests: single letters name the scenario's context, host, record,
+// work and peer throughout, and one test walks one whole scenario.
+#[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
 mod metadata_source_tests {
     use super::*;

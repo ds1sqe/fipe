@@ -1,4 +1,11 @@
 //! Linked Linux application ownership example. See Documentation/resource-lifecycle.md.
+// The refusal contracts of this proof fixture are its typed `Refusal` enums
+// and the resource-lifecycle, work-completion and metadata-facts pages under
+// Documentation/; its panics are poisoned-lock and test-only invariants.
+#![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
+// Guards are held across the whole state transition they protect; the
+// suggested early drops would split those updates.
+#![allow(clippy::significant_drop_tightening)]
 use fipe::{
     admission::{
         CallId, CheckedAccepted, CheckedMachine, CheckedSession, Entry,
@@ -122,6 +129,7 @@ impl Native {
 #[derive(Clone)]
 pub struct Retirement(Arc<Mutex<Native>>);
 impl Retirement {
+    #[must_use]
     pub fn status(&self) -> Status {
         self.0.lock().unwrap().status.clone()
     }
@@ -152,6 +160,7 @@ pub struct Owner {
     native: Retirement,
 }
 impl Owner {
+    #[must_use]
     pub fn new(path: PathBuf, ownership: Ownership) -> Self {
         Self {
             path,
@@ -175,12 +184,14 @@ impl Owner {
             }))),
         }
     }
-    pub fn grant_read(&mut self, granted: bool) {
+    pub const fn grant_read(&mut self, granted: bool) {
         self.read_granted = granted;
     }
+    #[must_use]
     pub fn retirement(&self) -> Retirement {
         self.native.clone()
     }
+    #[must_use]
     pub fn status(&self) -> Status {
         self.native.status()
     }
@@ -219,6 +230,7 @@ impl Owner {
         drop(native);
         Ok(self.alias().unwrap())
     }
+    #[must_use]
     pub fn alias(&self) -> Option<Value> {
         let witness = self.witness.as_ref()?;
         let mut bytes = 0_u64.to_le_bytes().to_vec();
@@ -304,16 +316,18 @@ impl Owner {
             return Err(Refusal::Busy);
         }
         let file = native.file.take().ok_or(Refusal::Closed)?;
-        let buffer = match lease {
-            Some(lease) => ReadBuffer::View {
+        let buffer = lease.map_or_else(
+            || {
+                ReadBuffer::Legacy(Buffer {
+                    bytes: [0; 3],
+                    retirement: self.native.clone(),
+                })
+            },
+            |lease| ReadBuffer::View {
                 lease: Some(lease),
                 retirement: self.native.clone(),
             },
-            None => ReadBuffer::Legacy(Buffer {
-                bytes: [0; 3],
-                retirement: self.native.clone(),
-            }),
-        };
+        );
         native.status.active = true;
         native.status.events.push(Event::Start);
         let retirement = self.native.clone();
@@ -428,6 +442,7 @@ impl Drop for Buffer {
     }
 }
 /// Own this handle outside the Machine; `finish` joins the physical worker.
+///
 /// Dropping the handle does not free native storage: the worker retains it and
 /// retires automatically, and the retained Retirement still observes cleanup.
 pub struct ReadJob {
@@ -436,9 +451,11 @@ pub struct ReadJob {
     retirement: Retirement,
 }
 impl ReadJob {
+    #[must_use]
     pub fn is_finished(&self) -> bool {
         self.worker.is_finished()
     }
+    #[must_use]
     pub fn finish(self) -> Completion {
         Completion {
             association: self.association,

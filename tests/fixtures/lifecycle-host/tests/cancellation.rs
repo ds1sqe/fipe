@@ -1,4 +1,7 @@
 //! Scoped cancellation and retained native storage qualification.
+// Scenario tests: single letters name the scenario's context, host, record,
+// work and peer throughout, and one test walks one whole scenario.
+#![allow(clippy::many_single_char_names, clippy::too_many_lines)]
 use fipe::{value::Value, vm::Fault};
 use fipe_lifecycle_host_proof::work::*;
 use std::{io::Write, os::unix::net::UnixStream, time::Duration};
@@ -422,13 +425,13 @@ mod native {
     }
     impl Fifo {
         fn new(host: &mut Host) -> Self {
+            use std::os::unix::fs::PermissionsExt;
             let dir = std::env::temp_dir().join(format!(
                 "fipe-cancellation-{}-{}",
                 std::process::id(),
                 SERIAL.fetch_add(1, Ordering::Relaxed)
             ));
             fs::create_dir(&dir).unwrap();
-            use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
                 .unwrap();
             let path = dir.join("fifo");
@@ -475,7 +478,8 @@ mod native {
                                 })
                             };
                             if fields.first() == Some(&"0")
-                                && parse(1) == Some(fd as u64)
+                                && parse(1)
+                                    == Some(u64::from(fd.cast_unsigned()))
                                 && parse(2) == Some(address as u64)
                                 && parse(3) == Some(len as u64)
                             {
@@ -931,7 +935,7 @@ mod native {
         assert_eq!(finish(&mut scope, &mut h, &task), original);
         let wait = c.prepare("work.wait").unwrap();
         let Progress::Done(Err(legacy)) =
-            c.execute(&mut h, &wait, Some(work.clone())).unwrap().1
+            c.execute(&mut h, &wait, Some(work)).unwrap().1
         else {
             panic!("legacy timeout fault")
         };

@@ -1,6 +1,9 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 //! The thread-count proof needs a process of its own: tests running in
 //! parallel in another binary's process start and end threads of their own.
+// Scenario tests: single letters name the scenario's context, host, record,
+// work and peer throughout, and one test walks one whole scenario.
+#![allow(clippy::many_single_char_names)]
 use fipe::value::{Reason, Value};
 use fipe_lifecycle_host_proof::work::{
     Checked, Context, Execution, Host, Observer, Progress, Refusal,

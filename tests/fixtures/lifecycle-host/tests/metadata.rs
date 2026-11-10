@@ -1,7 +1,10 @@
 //! Actual checked delayed requests; no native row operation substitutes for dispatch.
+// Scenario tests: single letters name the scenario's context, host, record,
+// work and peer throughout, and one test walks one whole scenario.
+#![allow(clippy::many_single_char_names, clippy::too_many_lines)]
 use fipe::value::{Reason, Value};
 use fipe_lifecycle_host_proof::{data::*, work::*};
-fn grants() -> DataGrants {
+const fn grants() -> DataGrants {
     DataGrants {
         schema: true,
         read: true,
@@ -128,9 +131,8 @@ fn swapped_replies_are_recoverable_and_two_original_executions_finish() {
     );
     let ra = a.take_metadata_reply(&h, &ta).unwrap();
     let rb = b.take_metadata_reply(&h, &tb).unwrap();
-    let err = match b.publish_metadata(&mut h, ra) {
-        Err(e) => e,
-        Ok(_) => panic!("foreign reply"),
+    let Err(err) = b.publish_metadata(&mut h, ra) else {
+        panic!("foreign reply")
     };
     assert_eq!(err.error(), &MetadataError::Association);
     assert_eq!(r.status().unwrap().successful_reads(), 0);
@@ -259,9 +261,8 @@ fn cancellation_and_reset_release_pending_but_keep_exported_history() {
         } else {
             fault(e.cancel_metadata(&mut h, &t).unwrap(), "Cancelled");
         }
-        let error = match e.publish_metadata(&mut h, reply) {
-            Err(e) => e,
-            Ok(_) => panic!("late reply"),
+        let Err(error) = e.publish_metadata(&mut h, reply) else {
+            panic!("late reply")
         };
         assert_eq!(error.error(), &MetadataError::Association);
         let reply = error.into_reply();
@@ -614,9 +615,8 @@ fn real_scope_cancel_close_and_sibling_fault_discard_queued_metadata() {
             assert_eq!(r.status().unwrap().successful_reads(), 0);
             continue;
         }
-        let err = match scope.publish_metadata(&mut h, &task, reply) {
-            Err(e) => e,
-            Ok(_) => panic!("late sibling reply"),
+        let Err(err) = scope.publish_metadata(&mut h, &task, reply) else {
+            panic!("late sibling reply")
         };
         assert_eq!(err.error(), &MetadataError::Association);
         drop(err);
@@ -710,7 +710,9 @@ fn complete_capture_take_publication_use_revision_and_authority_matrix() {
                     mutate(&mut c, &mut h);
                 }
                 let publication = publish(&mut e, &mut h, reply);
-                let publish_error = if interval != "after_publish" {
+                let publish_error = if interval == "after_publish" {
+                    None
+                } else {
                     match change {
                         "data" if field => Some("Stale"),
                         "schema" | "source" | "binding" => Some("Stale"),
@@ -718,8 +720,6 @@ fn complete_capture_take_publication_use_revision_and_authority_matrix() {
                         "close" => Some("Closed"),
                         _ => None,
                     }
-                } else {
-                    None
                 };
                 if let Some(error) = publish_error {
                     fault(publication, error);

@@ -46,11 +46,13 @@ impl Default for Limits {
     }
 }
 impl Limits {
-    pub fn with(mut self, dimension: Dimension, ceiling: u64) -> Self {
+    #[must_use]
+    pub const fn with(mut self, dimension: Dimension, ceiling: u64) -> Self {
         self.ceilings[dimension as usize] = ceiling;
         self
     }
-    pub fn ceiling(&self, dimension: Dimension) -> u64 {
+    #[must_use]
+    pub const fn ceiling(&self, dimension: Dimension) -> u64 {
         self.ceilings[dimension as usize]
     }
     pub(crate) fn tighten(&self, other: &Self) -> Self {
@@ -74,16 +76,20 @@ pub struct Accounting {
 }
 impl Accounting {
     /// Occupancy, or committed plus pending reservations for cumulative dimensions.
-    pub fn used(&self, dimension: Dimension) -> u64 {
+    #[must_use]
+    pub const fn used(&self, dimension: Dimension) -> u64 {
         self.amounts[dimension as usize]
     }
-    pub fn reserved(&self, dimension: Dimension) -> u64 {
+    #[must_use]
+    pub const fn reserved(&self, dimension: Dimension) -> u64 {
         self.reserved[dimension as usize]
     }
-    pub fn committed(&self, dimension: Dimension) -> u64 {
+    #[must_use]
+    pub const fn committed(&self, dimension: Dimension) -> u64 {
         self.committed[dimension as usize]
     }
-    pub fn live(&self, dimension: Dimension) -> u64 {
+    #[must_use]
+    pub const fn live(&self, dimension: Dimension) -> u64 {
         if cumulative(dimension) {
             0
         } else {
@@ -91,7 +97,7 @@ impl Accounting {
         }
     }
 }
-fn cumulative(dimension: Dimension) -> bool {
+const fn cumulative(dimension: Dimension) -> bool {
     matches!(
         dimension,
         Dimension::InputBytes
@@ -242,7 +248,7 @@ struct Bytes {
 }
 struct Storage {
     bytes: Mutex<Bytes>,
-    _charge: Charge,
+    charge: Charge,
 }
 /// Fixed byte allocation. Snapshot/access refuses Busy while an accepted native writer owns it.
 #[derive(Clone)]
@@ -271,7 +277,7 @@ impl Buffer {
                     revision: 0,
                     leased: false,
                 }),
-                _charge: charge,
+                charge,
             }),
             domain: global.clone(),
         })
@@ -286,7 +292,7 @@ impl Buffer {
         self.access(|b| {
             let charge = Charge::reserve(
                 &self.domain,
-                self.storage._charge.local.as_ref(),
+                self.storage.charge.local.as_ref(),
                 &[
                     (Dimension::CopyBytes, b.data.len() as u64),
                     (Dimension::CopiedBytes, b.data.len() as u64),
@@ -350,6 +356,7 @@ impl Snapshot {
             _charge: charge,
         }))
     }
+    #[must_use]
     pub fn as_slice(&self) -> &[u8] {
         &self.0.bytes
     }
