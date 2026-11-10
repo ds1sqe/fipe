@@ -14,6 +14,7 @@ use alloc::{
     vec::Vec,
 };
 use fipe::{
+    admission::CheckedReport,
     ast::{
         Entry, ExprKind, ImplMember, Item, ItemKind, Member, Module, PatternId,
         PatternKind,
@@ -24,12 +25,15 @@ use fipe::{
     parse::parse_partial,
 };
 
-impl Repl {
+impl<H> Repl<'_, H> {
     /// The completion of the word that ends `before`, the line's text
     /// before the cursor; no candidate inside a quote or a comment, or
     /// for an empty word outside a member.
+    ///
+    /// The members after a dot come from a query of the value before it,
+    /// which changes nothing the session's lines read.
     #[must_use]
-    pub fn complete(&self, before: &str) -> Completion {
+    pub fn complete(&mut self, before: &str) -> Completion {
         let start = before
             .trim_end_matches(|c: char| {
                 c.is_ascii_alphanumeric() || c == '_' || c == '.'
@@ -101,17 +105,15 @@ impl Repl {
     }
 
     /// The members after `head.`.
-    fn members(&self, head: &str) -> Vec<String> {
+    fn members(&mut self, head: &str) -> Vec<String> {
         let Some(report) = self.query_head(head) else {
             return Vec::new();
         };
         let Some(Entry::Line(id)) = report.entries().first() else {
             return Vec::new();
         };
-        if let Some(fipe::resolve::Target::Module(origin)) = report
-            .resolved
-            .as_ref()
-            .and_then(|resolved| resolved.expr(*id))
+        if let Some(fipe::resolve::Target::Module(origin)) =
+            report.resolved().and_then(|resolved| resolved.expr(*id))
         {
             match origin {
                 fipe::resolve::Origin::File(key) => {
@@ -139,10 +141,10 @@ impl Repl {
                 _ => {}
             }
         }
-        if !report.diagnostics.is_empty() {
+        if !report.diagnostics().is_empty() {
             return Vec::new();
         }
-        let Some(typed) = &report.typed else {
+        let Some(typed) = report.typed() else {
             return Vec::new();
         };
         let Some(ty) = typed
@@ -183,23 +185,25 @@ impl Repl {
         members
     }
 
-    /// The type of `head` as a query prints it, on a copy of the session
-    /// so nothing is accepted; a `use` it needs is answered from the
-    /// files already read.
-    fn query_head(&self, head: &str) -> Option<fipe::session::Report> {
-        let mut session = self.session.clone();
-        let mut outcome = session.query(head);
-        let report = loop {
+    /// The type of `head` as a query prints it, so nothing is accepted;
+    /// a `use` it needs is answered from the files already read. None
+    /// while a line or query waits for a file, which a query would
+    /// disturb, or when the query is refused.
+    fn query_head(&mut self, head: &str) -> Option<CheckedReport> {
+        if matches!(self.wait, Some(crate::Wait::Line { .. })) {
+            return None;
+        }
+        let mut outcome = self.session.query(head);
+        loop {
             match outcome {
                 Outcome::Request(Request::File { stem }) => {
                     let text = self.cached(&stem).map(String::from);
-                    outcome = session.reply(Reply::File(text));
+                    outcome = self.session.reply(Reply::File(text)).ok()?;
                 }
                 Outcome::Request(Request::Call { .. }) => return None,
-                Outcome::Done(report) => break report,
+                Outcome::Done(report) => return report.ok(),
             }
-        };
-        Some(report)
+        }
     }
 }
 

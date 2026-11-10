@@ -256,25 +256,12 @@ fn check(args: &[String]) -> Ran {
     Ok(code)
 }
 
-fn repl_answer(
-    host: &mut Host,
-    request: &fipe::embed::Request,
-    tables: &fipe::ir::Tables,
-) -> Result<fipe::embed::Reply, String> {
+/// The REPL's output around each host call: what the host wrote moves
+/// to the streams before the call, so a failed stream stops the call
+/// before its effect, and after it, so a failure there ends the REPL.
+fn repl_flush(host: &mut Host) -> Result<(), String> {
     host.flush()
-        .map_err(|error| format!("cannot write output: {error}"))?;
-    let reply = host.answer(request, tables);
-    repl_reply(reply, host.flush())
-}
-fn repl_reply(
-    reply: fipe::embed::Reply,
-    flushed: io::Result<()>,
-) -> Result<fipe::embed::Reply, String> {
-    match (reply, flushed) {
-        (fipe::embed::Reply::Value(Err(primary)), Err(_)) => Err(primary),
-        (_, Err(error)) => Err(format!("cannot write output: {error}")),
-        (reply, Ok(())) => Ok(reply),
-    }
+        .map_err(|error| format!("cannot write output: {error}"))
 }
 
 fn repl(args: &[String]) -> Ran {
@@ -286,10 +273,8 @@ fn repl(args: &[String]) -> Ran {
     if !options.files.is_empty() {
         return Err(usage(String::from(USAGE)));
     }
-    let mut host = Host::new(policy(&options.allow)?)
+    let host = Host::new(policy(&options.allow)?)
         .streaming(io::stdout(), io::stderr());
-    let mut answer =
-        |request: &_, tables: &_| repl_answer(&mut host, request, tables);
     let defaults = fipe_repl::Options::default();
     fipe_repl::run(
         &fipe_repl::Options {
@@ -303,7 +288,9 @@ fn repl(args: &[String]) -> Ran {
         Some(fipe_repl::Host {
             name: "tools/host/decl",
             sources: fipe_host::sources(),
-            answer: &mut answer,
+            host,
+            profile: Host::profile,
+            around: repl_flush,
         }),
     );
     Ok(0)
@@ -364,7 +351,6 @@ fn build(args: &[String]) -> Ran {
 #[cfg(test)]
 mod repl_output_tests {
     use super::*;
-    use fipe::embed::{Outcome, Reply, Request};
     use std::io::Write;
     struct Broken;
     impl Write for Broken {
@@ -375,93 +361,23 @@ mod repl_output_tests {
             Ok(())
         }
     }
-    fn checked(source: &str) -> fipe::mir::Program {
-        let ast = fipe::parse::parse(fipe::lex::lex(source)).unwrap();
-        fipe::compile::compile(
-            &fipe::check::check(
-                &ast,
-                &fipe_host::declarations(),
-                &[],
-                fipe::check::Options::default(),
-            )
-            .unwrap(),
-        )
-    }
-    fn request(
-        program: &fipe::mir::Program,
-        directory: &std::path::Path,
-    ) -> Request {
-        let mut machine = fipe::vm::Machine::new(None);
-        let mut host = Host::new(Policy::new(directory, &[]).unwrap());
-        let mut outcome = machine.run(program);
-        loop {
-            let Outcome::Request(request) = outcome else {
-                panic!("real put request")
-            };
-            if matches!(&request,Request::Call{declaration,..} if program.tables.borrow().declarations[*declaration].label=="put")
-            {
-                return request;
-            }
-            outcome = machine.reply(
-                program,
-                host.answer(&request, &program.tables.borrow()),
-            );
-        }
-    }
+    /// The REPL writes the host's output around each call; a failed
+    /// stream fails it, which the driver takes as fatal before the call
+    /// and after it alike.
     #[test]
-    fn output_repl_adapter_preflush_refuses_effect_and_postflush_is_fatal() {
-        let directory = std::env::temp_dir()
-            .join(format!("fipe-repl-adapter-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let program = checked("put ./sentinel \"no\"");
-        let mut host = Host::new(Policy::new(&directory, &[]).unwrap())
-            .streaming(Broken, io::sink());
+    fn output_repl_flush_fails_on_a_failed_stream() {
+        let policy = || Policy::new(&std::env::temp_dir(), &[]).unwrap();
+        let mut host = Host::new(policy()).streaming(Broken, io::sink());
+        // Nothing to write yet: the stream is not touched.
+        assert!(repl_flush(&mut host).is_ok());
         host.sink.success.extend_from_slice(b"before");
-        assert!(repl_answer(
-            &mut host,
-            &request(&program, &directory),
-            &program.tables.borrow()
-        )
-        .unwrap_err()
-        .contains("cannot write output"));
-        assert!(!directory.join("sentinel").exists());
-        let mut healthy = Host::new(Policy::new(&directory, &[]).unwrap())
-            .streaming(io::sink(), io::sink());
-        assert!(repl_answer(
-            &mut healthy,
-            &request(&program, &directory),
-            &program.tables.borrow()
-        )
-        .is_ok());
-        assert_eq!(std::fs::read(directory.join("sentinel")).unwrap(), b"no");
-        std::fs::remove_file(directory.join("sentinel")).unwrap();
-        let program = checked("put out \"payload\"");
-        let mut host = Host::new(Policy::new(&directory, &[]).unwrap())
-            .streaming(Broken, io::sink());
-        assert!(repl_answer(
-            &mut host,
-            &request(&program, &directory),
-            &program.tables.borrow()
-        )
-        .unwrap_err()
-        .contains("cannot write output"));
-        let mut host = Host::new(Policy::new(&directory, &[]).unwrap())
-            .streaming(io::sink(), io::sink());
-        assert!(repl_answer(
-            &mut host,
-            &request(&program, &directory),
-            &program.tables.borrow()
-        )
-        .is_ok());
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-    #[test]
-    fn output_repl_adapter_keeps_primary_fault_and_recoverable_reply() {
-        let reply = || Reply::Value(Err(String::from("primary")));
-        assert_eq!(
-            repl_reply(reply(), Err(io::ErrorKind::BrokenPipe.into())),
-            Err(String::from("primary"))
-        );
-        assert_eq!(repl_reply(reply(), Ok(())), Ok(reply()));
+        assert!(repl_flush(&mut host)
+            .unwrap_err()
+            .contains("cannot write output"));
+        // A failed pair stays failed.
+        assert!(repl_flush(&mut host).is_err());
+        let mut healthy = Host::new(policy()).streaming(io::sink(), io::sink());
+        healthy.sink.success.extend_from_slice(b"payload");
+        assert!(repl_flush(&mut healthy).is_ok());
     }
 }

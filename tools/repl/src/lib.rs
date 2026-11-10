@@ -1,7 +1,7 @@
 //! The Fipe REPL: one pump over `fipe-repl-core`, with I/O from the
 //! platform chosen by feature. [`program`] is the `fipe-repl` command;
-//! [`run`] is the pump under given [`Options`], answering host calls
-//! through a [`Host`] when one is given.
+//! [`run`] is the pump under given [`Options`], dispatching host calls
+//! to a [`Host`] when one is given.
 //!
 //! `fipe-repl [--cwd <dir>] [--host <dir>] [--strict] [--budget <n>]
 //! [--compile-budget <n>]`: the
@@ -32,14 +32,10 @@ mod platform;
 
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::fmt::Write as _;
-use fipe::{
-    embed::{Reply, Request},
-    ir::Tables,
-};
 use fipe_repl_core::{
     edit::{Editor, Event, Keys, View},
     highlight::Class,
-    Out, Repl, BUDGET, COMPILE_BUDGET,
+    Out, ProfileOf, Repl, BUDGET, COMPILE_BUDGET,
 };
 
 const USAGE: &str = "usage: fipe-repl [--cwd <dir>] [--host <dir>] \
@@ -65,19 +61,29 @@ impl Default for Options {
     }
 }
 
-/// A host answering the session's calls: its declaration sources by
-/// namespace, `commands` first; `name`, where a Fault in one is
-/// located, as `:host` names a directory; and the answer to each call.
+/// A host answering the session's calls.
+///
+/// Its declaration sources by namespace, `commands` first; `name`, where
+/// a Fault in one is located, as `:host` names a directory; the host
+/// itself and its profile, whose entries answer each call
+/// ([`Repl::with_host`]); and what runs before and after each call.
 ///
 /// This adapter acknowledges boundaries immediately, without owner cleanup hooks.
 /// Resource-owning hosts must use a lifecycle-aware `fipe-repl-core` driver.
-pub struct Host<'a> {
+pub struct Host<'a, 'b, H> {
     pub name: &'a str,
     pub sources: &'a [(&'a str, &'a str)],
-    /// `Ok(Reply::Value(Err(_)))` is a recoverable script fault.
-    /// `Err` is a fatal driver failure: dispose, restore cooked mode and exit code 2.
-    pub answer: &'a mut dyn FnMut(&Request, &Tables) -> Result<Reply, String>,
+    pub host: H,
+    /// An entry's `Reply::Value(Err(_))` is a recoverable script fault.
+    pub profile: ProfileOf<'b, H>,
+    /// Before and after each call, such as writing the host's output.
+    /// `Err` is a fatal driver failure: dispose, restore cooked mode and
+    /// exit code 2; one before the call keeps it from being answered.
+    pub around: Around<H>,
 }
+
+/// What runs around each host call: [`Host::around`].
+pub type Around<H> = fn(&mut H) -> Result<(), String>;
 
 /// The `fipe-repl` command: the options from the command line, then
 /// [`run`] with no host.
@@ -89,7 +95,7 @@ pub fn program() {
             platform::exit(2);
         }
     };
-    run(&options, None);
+    run::<()>(&options, None);
 }
 
 /// Read, feed, act on every output; stop at `Out::Exit` or end of input.
@@ -101,10 +107,40 @@ pub fn program() {
 ///
 /// # Panics
 /// If internal request ordering or initial-session state is inconsistent.
-pub fn run(options: &Options, host: Option<Host<'_>>) {
-    if run_driver(options, host, &mut Output::new(platform::write)).is_err() {
+pub fn run<H>(options: &Options, host: Option<Host<'_, '_, H>>) {
+    let output = &mut Output::new(platform::write);
+    let failed = match host {
+        Some(host) => {
+            let mut repl = Repl::with_host(host.host, host.profile);
+            configure(&mut repl, options);
+            let outs = repl
+                .host_sources(host.name, host.sources)
+                .expect("a new REPL has no pending request");
+            run_driver(repl, outs, Some(host.around), output)
+        }
+        None => run_unhosted(options, output),
+    };
+    if failed.is_err() {
         platform::exit(2);
     }
+}
+
+fn configure<H>(repl: &mut Repl<'_, H>, options: &Options) {
+    repl.strict(options.strict);
+    repl.budget(options.budget);
+    repl.compile_budget(options.compile_budget);
+}
+
+fn run_unhosted(options: &Options, output: &mut Output) -> Result<(), ()> {
+    let mut repl = Repl::new();
+    configure(&mut repl, options);
+    let outs = match &options.host {
+        Some(dir) => repl
+            .host_directory(dir)
+            .expect("a new REPL has no pending request"),
+        None => repl.feed(&[]),
+    };
+    run_driver(repl, outs, None, output)
 }
 
 struct Output {
@@ -128,32 +164,19 @@ impl Output {
     }
 }
 
-fn run_driver(
-    options: &Options,
-    mut host: Option<Host<'_>>,
+fn run_driver<H>(
+    mut repl: Repl<'_, H>,
+    outs: Vec<Out>,
+    around: Option<Around<H>>,
     output: &mut Output,
 ) -> Result<(), ()> {
-    let mut repl = Repl::new();
-    repl.strict(options.strict);
-    repl.budget(options.budget);
-    repl.compile_budget(options.compile_budget);
-    let mut outs = VecDeque::from(match (&host, &options.host) {
-        (Some(host), _) => {
-            repl.hosted(true);
-            repl.host_sources(host.name, host.sources)
-                .expect("a new REPL has no pending request")
-        }
-        (None, Some(dir)) => repl
-            .host_directory(dir)
-            .expect("a new REPL has no pending request"),
-        (None, None) => repl.feed(&[]),
-    });
+    let mut outs = VecDeque::from(outs);
     let result = if platform::terminal() && platform::raw() {
         output
             .write(b"Fipe REPL: :help lists the commands, :q quits.\n")
-            .and_then(|()| edited(&mut repl, &mut outs, &mut host, output))
+            .and_then(|()| edited(&mut repl, &mut outs, around, output))
     } else {
-        piped(&mut repl, &mut outs, &mut host, output)
+        piped(&mut repl, &mut outs, around, output)
     };
     if result.is_err() {
         dispose(&mut repl, &mut outs);
@@ -163,7 +186,7 @@ fn run_driver(
 }
 
 /// Close before any new Start; retain already computed End/Reset boundaries.
-fn dispose(repl: &mut Repl, outs: &mut VecDeque<Out>) {
+fn dispose<H>(repl: &mut Repl<'_, H>, outs: &mut VecDeque<Out>) {
     loop {
         if outs.iter().any(|out| matches!(out, Out::Exit)) {
             return;
@@ -203,11 +226,11 @@ fn dispose(repl: &mut Repl, outs: &mut VecDeque<Out>) {
 /// Act on every output in order; false at `Out::Exit`. With `last`,
 /// the last byte written before a prompt, a prompt starts its own line,
 /// since the editor's redraw returns to the line's start.
-fn act(
-    repl: &mut Repl,
+fn act<H>(
+    repl: &mut Repl<'_, H>,
     outs: &mut VecDeque<Out>,
     mut last: Option<&mut u8>,
-    host: &mut Option<Host<'_>>,
+    around: Option<Around<H>>,
     output: &mut Output,
 ) -> Result<bool, ()> {
     while let Some(out) = outs.pop_front() {
@@ -235,27 +258,16 @@ fn act(
                 );
             }
             Out::Call { id } => {
-                let Some(host) = host else {
+                let Some(around) = around else {
                     unreachable!("a session not hosted asks for no call")
                 };
                 // ponytail: the host's own output bypasses `last`, so a
                 // prompt after a `put out` without LF shares its line.
-                let mut fatal = false;
+                around(repl.host_mut()).map_err(|_| ())?;
                 outs.extend(
-                    repl.answer(&id, |request, tables| {
-                        match (host.answer)(request, tables) {
-                            Ok(reply) => reply,
-                            Err(reason) => {
-                                fatal = true;
-                                Reply::Value(Err(reason))
-                            }
-                        }
-                    })
-                    .expect("the emitted host call is current"),
+                    repl.answer(&id).expect("the emitted host call is current"),
                 );
-                if fatal {
-                    return Err(());
-                }
+                around(repl.host_mut()).map_err(|_| ())?;
             }
             Out::Start { resume, .. }
             | Out::End { resume, .. }
@@ -297,10 +309,10 @@ fn write_edited(
 }
 
 /// Input as it comes, from a pipe, a file or a terminal left cooked.
-fn piped(
-    repl: &mut Repl,
+fn piped<H>(
+    repl: &mut Repl<'_, H>,
     outs: &mut VecDeque<Out>,
-    host: &mut Option<Host<'_>>,
+    host: Option<Around<H>>,
     output: &mut Output,
 ) -> Result<(), ()> {
     let mut buffer = [0; 4096];
@@ -334,11 +346,11 @@ fn piped(
 }
 
 /// Drain final input on EOF, or discard it after a read error; then close explicitly.
-fn finish_input(
-    repl: &mut Repl,
+fn finish_input<H>(
+    repl: &mut Repl<'_, H>,
     outs: &mut VecDeque<Out>,
     mut last: Option<&mut u8>,
-    host: &mut Option<Host<'_>>,
+    host: Option<Around<H>>,
     flush: bool,
     output: &mut Output,
 ) -> Result<(), ()> {
@@ -359,10 +371,10 @@ fn finish_input(
 /// Keys from a terminal in raw mode, through the line editor; each
 /// line entered is fed with its LF. The line is coloured by token class
 /// unless `NO_COLOR` is set.
-fn edited(
-    repl: &mut Repl,
+fn edited<H>(
+    repl: &mut Repl<'_, H>,
     outs: &mut VecDeque<Out>,
-    host: &mut Option<Host<'_>>,
+    host: Option<Around<H>>,
     output: &mut Output,
 ) -> Result<(), ()> {
     let color = !platform::no_color();
@@ -593,47 +605,71 @@ mod output_tests {
         assert!(output.write(b"later").is_err());
         assert_eq!(WRITES.load(Ordering::SeqCst), 1);
     }
-    fn hosted() -> (Repl, VecDeque<Out>) {
-        let mut repl = Repl::new();
-        repl.hosted(true);
+    use fipe::{
+        admission::{
+            Entry, Interface, Profile, ProfileLimits, RunError, Transport,
+        },
+        embed::Reply,
+    };
+    /// A host whose every call is counted and answered `reply`; `around`
+    /// fails once a call was made when `fatal`.
+    struct Fixture {
+        calls: usize,
+        fatal: bool,
+        reply: Reply,
+    }
+    fn profile(
+        interface: Interface,
+    ) -> Result<Profile<'static, Fixture, Reply>, RunError> {
+        let entries = (0..interface.members().len())
+            .filter_map(|selector| interface.provider(selector))
+            .map(|member| {
+                Entry::new(member, Transport::Value, |host: &mut Fixture, _| {
+                    host.calls += 1;
+                    host.reply.clone()
+                })
+            })
+            .collect();
+        Profile::new(interface, entries, ProfileLimits::default())
+    }
+    fn around(host: &mut Fixture) -> Result<(), String> {
+        if host.fatal && host.calls > 0 {
+            Err(String::from("transport"))
+        } else {
+            Ok(())
+        }
+    }
+    fn hosted(
+        fatal: bool,
+        reply: Reply,
+    ) -> (Repl<'static, Fixture>, VecDeque<Out>) {
+        let host = Fixture {
+            calls: 0,
+            fatal,
+            reply,
+        };
+        let mut repl = Repl::with_host(host, profile);
         let outs = repl
             .host_sources("fixture", &[("commands", "pub touch: Integer")])
             .unwrap();
         let mut outs = VecDeque::from(outs);
-        act(
-            &mut repl,
-            &mut outs,
-            None,
-            &mut None,
-            &mut Output::new(good),
-        )
-        .unwrap();
+        act(&mut repl, &mut outs, None, None, &mut Output::new(good)).unwrap();
         (repl, outs)
     }
     #[test]
     fn output_fatal_callback_closes_before_buffered_effect() {
-        let (mut repl, mut outs) = hosted();
+        let (mut repl, mut outs) =
+            hosted(true, Reply::Value(Err(String::from("transport"))));
         outs.extend(repl.feed(b"touch\n\ntouch\n\n"));
-        let mut calls = 0;
-        let mut answer = |_: &Request, _: &Tables| {
-            calls += 1;
-            Err(String::from("transport"))
-        };
-        let mut host = Some(Host {
-            name: "fixture",
-            sources: &[],
-            answer: &mut answer,
-        });
         assert!(act(
             &mut repl,
             &mut outs,
             None,
-            &mut host,
+            Some(around),
             &mut Output::new(good)
         )
         .is_err());
-        drop(host);
-        assert_eq!(calls, 1);
+        assert_eq!(repl.host_mut().calls, 1);
         assert!(outs.iter().any(|out| matches!(
             out,
             Out::End {
@@ -644,16 +680,34 @@ mod output_tests {
         dispose(&mut repl, &mut outs);
         assert!(repl.close().unwrap().is_empty());
     }
+    /// A failure before a call keeps the host from answering it.
+    #[test]
+    fn output_failure_before_a_call_keeps_its_effect() {
+        let (mut repl, mut outs) = hosted(false, Reply::Value(Err("x".into())));
+        repl.host_mut().fatal = true;
+        repl.host_mut().calls = 1;
+        outs.extend(repl.feed(b"touch\n\n"));
+        assert!(act(
+            &mut repl,
+            &mut outs,
+            None,
+            Some(around),
+            &mut Output::new(good)
+        )
+        .is_err());
+        assert_eq!(repl.host_mut().calls, 1);
+        dispose(&mut repl, &mut outs);
+    }
     #[test]
     fn output_write_failure_cancels_queued_start() {
-        let (mut repl, mut outs) = hosted();
+        let (mut repl, mut outs) = hosted(false, Reply::Value(Err("x".into())));
         outs.push_back(Out::Write(b"fail".to_vec()));
         outs.extend(repl.feed(b"touch\n\n"));
         assert!(act(
             &mut repl,
             &mut outs,
             None,
-            &mut None,
+            Some(around),
             &mut Output::new(fail)
         )
         .is_err());
@@ -663,33 +717,24 @@ mod output_tests {
     }
     #[test]
     fn output_recoverable_reply_keeps_later_call() {
-        let (mut repl, mut outs) = hosted();
+        let (mut repl, mut outs) =
+            hosted(false, Reply::Value(Err(String::from("ordinary"))));
         outs.extend(repl.feed(b"touch\n\ntouch\n\n"));
-        let mut calls = 0;
-        let mut answer = |_: &Request, _: &Tables| {
-            calls += 1;
-            Ok(Reply::Value(Err(String::from("ordinary"))))
-        };
-        let mut host = Some(Host {
-            name: "fixture",
-            sources: &[],
-            answer: &mut answer,
-        });
         assert!(act(
             &mut repl,
             &mut outs,
             None,
-            &mut host,
+            Some(around),
             &mut Output::new(good)
         )
         .unwrap());
-        drop(host);
-        assert_eq!(calls, 2);
+        assert_eq!(repl.host_mut().calls, 2);
         dispose(&mut repl, &mut outs);
     }
     #[test]
     fn output_dispose_preserves_busy_end_and_reset_without_next_start() {
-        let (mut repl, mut outs) = hosted();
+        let one = Reply::Value(Ok(fipe::value::Value::Int(1)));
+        let (mut repl, mut outs) = hosted(false, one.clone());
         outs.extend(repl.feed(b"touch\n\ntouch\n\n"));
         let start = outs
             .iter()
@@ -712,12 +757,7 @@ mod output_tests {
                 }
             })
             .unwrap();
-        outs = VecDeque::from(
-            repl.answer(&call, |_, _| {
-                Reply::Value(Ok(fipe::value::Value::Int(1)))
-            })
-            .unwrap(),
-        );
+        outs = VecDeque::from(repl.answer(&call).unwrap());
         assert!(outs.iter().any(|out| matches!(
             out,
             Out::End {
@@ -764,16 +804,9 @@ mod output_tests {
             ]
         ));
         assert!(repl.close().unwrap().is_empty());
-        let (mut repl, mut outs) = hosted();
+        let (mut repl, mut outs) = hosted(false, one);
         outs.extend(repl.feed(b"retained = 1\n\n"));
-        act(
-            &mut repl,
-            &mut outs,
-            None,
-            &mut None,
-            &mut Output::new(good),
-        )
-        .unwrap();
+        act(&mut repl, &mut outs, None, None, &mut Output::new(good)).unwrap();
         trace();
         outs.extend(
             repl.host_sources(
@@ -824,9 +857,8 @@ mod output_tests {
             Err(())
         }
         assert!(platform::terminal());
-        assert!(run_driver(
+        assert!(run_unhosted(
             &Options::default(),
-            None,
             &mut Output::new(worker_fail)
         )
         .is_err());

@@ -3,8 +3,8 @@
 The Fipe REPL: one pump over `fipe-repl-core`, built with the `std`
 platform (default) or for x86_64 Linux with no `std`
 (`--no-default-features --features linux`). The package is a library,
-`fipe_repl::run` with its `Options` and an optional `Host` answering
-the session's calls, and the `fipe-repl` binary over it; `fipe repl`
+`fipe_repl::run` with its `Options` and an optional `Host` whose
+profile answers the session's calls, and the `fipe-repl` binary over it; `fipe repl`
 ([`tools/fipe`](../fipe/README.md)) is the same pump over the std host.
 
 ```sh
@@ -48,10 +48,13 @@ The std platform is selected for Linux, Windows and both macOS architectures;
 real Windows/macOS terminal qualification is pending. The exclusive linux feature
 remains x86-64 Linux only and requires panic abort.
 
-The `Host.answer` callback returns `Result<Reply, String>`: `Ok` includes ordinary
-recoverable language faults; `Err` reports a fatal driver/transport failure. The
-CLI adapter checks its Host output before and after effects. A rendering error or
-fatal callback stops later input/effects, preserves already computed End/Reset
+A `Host` carries the host value, its `profile` builder
+(`fipe_repl_core::ProfileOf`) and `around`, which runs before and after each
+call. An entry's `Reply::Value(Err(_))` is an ordinary recoverable language
+fault; `around` returning `Err` is a fatal driver/transport failure, and one
+before a call keeps the host from answering it. The CLI adapter writes its Host
+output there, before and after effects. A rendering error or
+fatal `around` stops later input/effects, preserves already computed End/Reset
 outcomes, closes before acknowledging another Start, restores cooked mode and
 exits with code 2. Output stops after its first error; partial bytes and discarded tails are
 not retried or recoverable. This is explicit disposal, not payload cleanup or

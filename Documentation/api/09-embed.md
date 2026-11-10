@@ -745,10 +745,11 @@ distinguish the outcome errors; the latter recommends `||` or `|:`.
 starts loading host files directly from a directory, without interpreting the
 path as source or commands. Drivers call it before feeding session input and
 service each `Out::File { id, path }` with `Repl::file(&id, &path, text)`.
-`Out::Call { id }` is answered with `Repl::answer(&id, callback)`. These
-methods return a `Result`; a stale or wrong-kind identity, or wrong file path,
-returns `DriveError::WrongRequest` without changing the request or invoking
-the callback. Ordinary executable units yield `Out::Start { run, resume }`
+`Out::Call { id }` is answered with `Repl::answer(&id)`, which dispatches the
+call to its entry in the profile of a `Repl::with_host(host, profile)` with the
+host. These methods return a `Result`; a stale or wrong-kind identity, or wrong
+file path, returns `DriveError::WrongRequest` without changing the request or
+invoking the host. Ordinary executable units yield `Out::Start { run, resume }`
 before runtime execution and `Out::End { run, result, resume }` before
 presentation, failed-line withdrawal or next buffered acceptance. Handle each
 boundary and process `Repl::resume(&resume)` outputs in order; stale/foreign

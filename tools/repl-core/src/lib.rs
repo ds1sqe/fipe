@@ -2,8 +2,9 @@
 //!
 //! A driver passes input to [`Repl::feed`] and acts on each [`Out`] in
 //! order: it writes [`Out::Write`], answers [`Out::File`] with [`Repl::file`]
-//! using its request identity and path, answers a host call ([`Out::Call`],
-//! when it hosts the session) with [`Repl::answer`] using its request identity,
+//! using its request identity and path, lets its host answer a call
+//! ([`Out::Call`], when it hosts the session: [`Repl::with_host`]) with
+//! [`Repl::answer`] using its request identity,
 //! acknowledges [`Out::Start`], [`Out::End`] and [`Out::Reset`] with [`Repl::resume`] after its
 //! boundary actions, and stops at [`Out::Exit`]. Lines end at LF; at end of input the driver calls
 //! [`Repl::flush`] so a last line without LF runs, drains it, then calls
@@ -23,6 +24,12 @@
 //! line, `:` first, runs on its own line after submitting the entry
 //! before it; a bracket or quote it opens is closed first. A comment
 //! line between entries is skipped.
+//!
+//! Lines are checked by a [`CheckedSession`] and run on a
+//! [`CheckedMachine`], each run admitted before its [`Out::Start`]; a run
+//! admission refuses says why, makes no effect and withdraws its line.
+//! `:ir` and `:mir` display a legacy compile of the accepted lines that
+//! never runs.
 //!
 //! `:ast` prints the last line that parsed, accepted or not: a tree
 //! never depends on checking. Commands: `:ast`, `:r [line]`, `:t [line]`,
@@ -54,16 +61,19 @@ use alloc::{
 use core::fmt::Write as _;
 pub use fipe::check::COMPILE_BUDGET;
 use fipe::{
+    admission::{
+        CheckedMachine, CheckedReport, CheckedSession, Entry as Handler,
+        Interface, Limits, PrepareError, ProducerLimits, Profile,
+        ProfileLimits, RunError, RunLimits, Transport,
+    },
     ast::{Entry, ExprKind},
     decl::{self, Declarations},
     embed::{Outcome, Reply, Request},
-    ir::Tables,
     lex::{lex, Lexed},
-    mir::Program,
-    session::{Diagnostic, Report, Session},
+    session::{Diagnostic, Session},
     token::{Kind, Source, Span, Symbol},
     value::Value,
-    vm::{Fault, Machine},
+    vm::{Fault, Stop},
 };
 use render::Context;
 use source::open_quote;
@@ -231,9 +241,9 @@ pub enum Out {
         id: RequestId,
         path: String,
     },
-    /// A host call of the line's run, which the driver answers with
-    /// [`Repl::answer`]; only when it hosts the session
-    /// ([`Repl::hosted`]).
+    /// A host call of the line's run, which the driver lets the host
+    /// answer with [`Repl::answer`]; only when it hosts the session
+    /// ([`Repl::with_host`]).
     Call {
         id: RequestId,
     },
@@ -245,10 +255,18 @@ pub enum Out {
     Exit,
 }
 
+/// What builds a hosted session's profile over each declaration set:
+/// [`Repl::with_host`].
+pub type ProfileOf<'b, H> =
+    fn(Interface) -> Result<Profile<'b, H, Reply>, RunError>;
+
+/// The REPL over a [`CheckedSession`] and a [`CheckedMachine`]: each line
+/// is admitted before it runs. `H` is the host its calls dispatch to;
+/// `()` when it hosts nothing ([`Repl::new`]).
 // The flags are independent session facts, not one state machine.
 #[allow(clippy::struct_excessive_bools)]
-pub struct Repl {
-    session: Session,
+pub struct Repl<'b, H = ()> {
+    session: CheckedSession,
     /// The session's declarations, for completion.
     declarations: Declarations,
     strict: bool,
@@ -258,9 +276,17 @@ pub struct Repl {
     /// The entry's lines so far.
     entry: String,
     continuation: Continuation,
-    wait: Option<Wait>,
-    /// Whether the driver answers host calls; otherwise each Faults.
-    hosted: bool,
+    wait: Option<Wait<'b, H>>,
+    /// The host each call dispatches to.
+    host: H,
+    /// What builds the host's profile, when the driver answers host
+    /// calls; otherwise each call Faults.
+    hosted: Option<ProfileOf<'b, H>>,
+    /// The host's profile over the current declarations, once replay
+    /// has ended; the machine runs replayed lines under [`refusing`].
+    profile: Option<Rc<Profile<'b, H, Reply>>>,
+    /// [`refusing`] over the current declarations.
+    refusing: Rc<Profile<'b, H, Reply>>,
     /// Replied file texts by stem, for replays and file diagnostics.
     files: Vec<(String, String)>,
     /// Declaration sources by namespace, for diagnostics and docs.
@@ -278,12 +304,12 @@ pub struct Repl {
     /// Whether the last output was a prompt, which exit ends with LF.
     prompted: bool,
     /// The last accepted line, for `:t` and `:r`.
-    last: Option<(Report, String)>,
+    last: Option<(Rc<CheckedReport>, String)>,
     /// The last line that parsed, accepted or not, for `:ast`.
-    parsed: Option<Report>,
+    parsed: Option<Rc<CheckedReport>>,
     /// The machine every accepted line runs on; its globals are the
     /// session's values.
-    machine: Machine,
+    machine: CheckedMachine<'b, H, Reply>,
     /// Accepted lines replayed after a host reload run without output.
     replay: Option<Replay>,
     closing: bool,
@@ -291,7 +317,8 @@ pub struct Repl {
     ended: bool,
 }
 
-struct Replacement {
+struct Replacement<'b, H> {
+    parts: Parts<'b, H>,
     declarations: Declarations,
     texts: Vec<(String, String)>,
     dir: String,
@@ -301,18 +328,18 @@ struct Replay {
     lines: Vec<String>,
     next: usize,
 }
-enum Reset {
-    Host(Box<Replacement>),
+enum Reset<'b, H> {
+    Host(Box<Replacement<'b, H>>),
     Exit,
 }
 enum Terminal {
     Vm(Result<Value, Fault>),
     Abandoned,
 }
-enum Wait {
+enum Wait<'b, H> {
     Reset {
         resume: ResumeId,
-        action: Reset,
+        action: Reset<'b, H>,
     },
     Start {
         resume: ResumeId,
@@ -341,15 +368,13 @@ enum Wait {
 /// A line's run stopped at a host call.
 struct Pending {
     id: RequestId,
-    request: Request,
     execution: Execution,
 }
 
 /// One execution moves through its boundaries and host calls without copying source.
 struct Execution {
     run: RunId,
-    program: Program,
-    report: Report,
+    report: Rc<CheckedReport>,
     text: String,
 }
 
@@ -380,26 +405,66 @@ impl Outs {
     }
 }
 
-impl Default for Repl {
+impl Default for Repl<'static> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Repl {
-    /// A session over the prelude alone.
+impl Repl<'static> {
+    /// A session over the prelude alone, hosting nothing: each host call
+    /// Faults `no host for <namespace>.<name>`.
+    ///
+    /// # Panics
+    /// Never: the prelude alone checks within the default limits.
     #[must_use]
     pub fn new() -> Self {
+        Self::over((), None)
+    }
+}
+
+impl<'b, H> Repl<'b, H> {
+    /// A session over the prelude alone whose host calls go to `host`:
+    /// each comes out as [`Out::Call`] and [`Repl::answer`] dispatches it
+    /// to its entry in `profile`'s table for the declarations of the
+    /// time. `profile` runs again over each `:host` reload's declarations;
+    /// a member it leaves out refuses a run that reaches it before any
+    /// effect. Replayed lines never reach the host.
+    ///
+    /// # Panics
+    /// Never: the prelude alone checks within the default limits.
+    #[must_use]
+    pub fn with_host(host: H, profile: ProfileOf<'b, H>) -> Self {
+        Self::over(host, Some(profile))
+    }
+
+    fn over(host: H, hosted: Option<ProfileOf<'b, H>>) -> Self {
+        let declarations = Declarations::new();
+        let Parts {
+            session,
+            mut machine,
+            profile,
+            refusing,
+        } = checked(&declarations, false, COMPILE_BUDGET, hosted, Some(BUDGET))
+            .expect("the prelude alone checks");
+        if let Some(profile) = &profile {
+            machine
+                .replace_profile(Rc::clone(profile), RunLimits::default())
+                .expect("an idle machine takes any profile");
+        }
         Self {
-            session: Session::new(Declarations::new()),
-            declarations: Declarations::new(),
+            session,
+            declarations,
             strict: false,
             compile_budget: COMPILE_BUDGET,
             input: Vec::new(),
             entry: String::new(),
             continuation: Continuation::default(),
             wait: None,
-            hosted: false,
+            host,
+            hosted,
+            profile,
+            refusing,
             files: Vec::new(),
             host_texts: Vec::new(),
             host_dir: String::new(),
@@ -409,7 +474,7 @@ impl Repl {
             prompted: false,
             last: None,
             parsed: None,
-            machine: Machine::new(Some(BUDGET)),
+            machine,
             replay: None,
             closing: false,
             quit: false,
@@ -417,28 +482,26 @@ impl Repl {
         }
     }
 
+    /// The host calls dispatch to, for a driver's own work around them,
+    /// such as writing its output before and after each.
+    pub const fn host_mut(&mut self) -> &mut H {
+        &mut self.host
+    }
+
     /// The charge budget each accepted line runs under.
     pub const fn budget(&mut self, budget: u64) {
         self.machine.set_budget(Some(budget));
     }
 
-    /// Whether the driver answers host calls: each comes out as
-    /// [`Out::Call`] and waits for [`Repl::answer`]. Otherwise, and
-    /// while accepted lines replay after a host reload, a call Faults
-    /// `no host for <namespace>.<name>`.
-    pub const fn hosted(&mut self, hosted: bool) {
-        self.hosted = hosted;
-    }
-
     /// Reject open implicit checks, including after a host reload.
-    pub const fn strict(&mut self, enabled: bool) {
+    pub fn strict(&mut self, enabled: bool) {
         self.strict = enabled;
         self.session.strict(enabled);
     }
 
     /// The charge units each compile-time evaluation may spend,
     /// including after a host reload.
-    pub const fn compile_budget(&mut self, units: u64) {
+    pub fn compile_budget(&mut self, units: u64) {
         self.compile_budget = units;
         self.session.compile_budget(units);
     }
@@ -531,7 +594,11 @@ impl Repl {
     fn abandon(&mut self, out: &mut Outs) {
         // Taking the Wait invalidates the driver's association before VM work.
         let execution = match self.wait.take() {
-            Some(Wait::Start { execution, .. }) => Some(*execution),
+            Some(Wait::Start { execution, .. }) => {
+                // Admitted and begun before its Start, it ends unstepped.
+                self.machine.abandon();
+                Some(*execution)
+            }
             Some(Wait::Call(pending)) => {
                 assert!(
                     self.machine.abandon(),
@@ -553,7 +620,7 @@ impl Repl {
         }
     }
 
-    fn reset(&mut self, action: Reset, out: &mut Outs) {
+    fn reset(&mut self, action: Reset<'b, H>, out: &mut Outs) {
         let reason = match &action {
             Reset::Host(_) => ResetReason::HostReplacement,
             Reset::Exit => ResetReason::Exit,
@@ -629,8 +696,10 @@ impl Repl {
                     );
                 }
                 let reply = Reply::File(text.map(String::from));
-                let outcome = self.session.reply(reply);
-                self.step(line, mode, outcome, &mut out);
+                match self.session.reply(reply) {
+                    Ok(outcome) => self.step(line, mode, outcome, &mut out),
+                    Err(error) => refused(&error, &mut out),
+                }
             }
             Some(Wait::Host { dir, mut texts, .. }) => match text {
                 None => out.write(format!("{path}: not found\n").as_bytes()),
@@ -659,18 +728,14 @@ impl Repl {
         Ok(self.finish(out))
     }
 
-    /// The answer to the last [`Out::Call`]: `answer` gets the request
-    /// and the run's tables and gives the reply, after which the run
-    /// goes on.
+    /// The answer to the last [`Out::Call`]: the call is dispatched to
+    /// its entry in the host's profile, with the host, and its reply
+    /// delivered, after which the run goes on.
     ///
     /// # Errors
     /// [`DriveError::WrongRequest`] unless this host call is pending. The
-    /// callback is never invoked for a stale or wrong-kind identity.
-    pub fn answer(
-        &mut self,
-        id: &RequestId,
-        answer: impl FnOnce(&Request, &Tables) -> Reply,
-    ) -> Result<Vec<Out>, DriveError> {
+    /// host is never invoked for a stale or wrong-kind identity.
+    pub fn answer(&mut self, id: &RequestId) -> Result<Vec<Out>, DriveError> {
         if !matches!(&self.wait, Some(Wait::Call(pending)) if pending.id == *id)
         {
             return Err(DriveError::WrongRequest);
@@ -678,18 +743,21 @@ impl Repl {
         let mut out = Outs::default();
         match self.wait.take() {
             Some(Wait::Call(pending)) => {
-                let Pending {
-                    request, execution, ..
-                } = *pending;
-                let reply =
-                    answer(&request, &execution.program.tables.borrow());
-                let outcome = self.machine.reply(&execution.program, reply);
-                self.settle(execution, outcome, &mut out);
+                let outcome = self.dispatch();
+                self.settle(pending.execution, outcome, &mut out);
             }
             _ => unreachable!("the host call was checked before taking it"),
         }
         self.run(&mut out);
         Ok(self.finish(out))
+    }
+
+    /// Dispatch the owed call to its entry with the host, then reply.
+    fn dispatch(&mut self) -> Result<Outcome<Result<Value, Fault>>, RunError> {
+        let limits = RunLimits::default();
+        let (call, reply) =
+            self.machine.dispatch(&mut self.host, limits)?.into_parts();
+        self.machine.reply(&call, reply, limits)
     }
 
     /// Acknowledge a runtime boundary or session reset before the pump advances.
@@ -706,7 +774,7 @@ impl Repl {
         let mut out = Outs::default();
         match self.wait.take() {
             Some(Wait::Start { execution, .. }) => {
-                let outcome = self.machine.run(&execution.program);
+                let outcome = self.advance();
                 self.settle(*execution, outcome, &mut out);
             }
             Some(Wait::End {
@@ -718,7 +786,7 @@ impl Repl {
                 Reset::Host(replacement) => self.install(*replacement),
                 Reset::Exit => {
                     // Owner disposal was acknowledged; release all old language aliases.
-                    *self = Self::new();
+                    self.release();
                     self.quit = true;
                     out.0.push(Out::Exit);
                 }
@@ -738,10 +806,22 @@ impl Repl {
             if let Some(replay) = &mut self.replay {
                 if let Some(line) = replay.lines.get(replay.next).cloned() {
                     replay.next += 1;
-                    let report = self.replay(&line);
-                    self.done(report, line, Mode::Accept, out);
+                    match self.replay(&line) {
+                        Ok(report) => {
+                            self.done(report, line, Mode::Accept, out);
+                        }
+                        Err(error) => refused(&error, out),
+                    }
                 } else {
                     self.replay = None;
+                    if let Some(profile) = &self.profile {
+                        self.machine
+                            .replace_profile(
+                                Rc::clone(profile),
+                                RunLimits::default(),
+                            )
+                            .expect("an idle machine takes any profile");
+                    }
                     out.write(format!("host: {}\n", self.host_dir).as_bytes());
                 }
                 continue;
@@ -842,12 +922,12 @@ impl Repl {
             },
             ("t", arg) => self.start(arg, Mode::Types, out),
             ("ir", "") => match &self.last {
-                Some((report, _)) => ir::render(report.unit.as_ref(), out),
+                Some(_) => ir::render(self.display(None).as_ref(), out),
                 None => out.write(b"no accepted line\n"),
             },
             ("ir", arg) => self.start(arg, Mode::Ir, out),
             ("mir", "") => match &self.last {
-                Some((report, _)) => mir::render(report.unit.as_ref(), out),
+                Some(_) => mir::render(self.display(None).as_ref(), out),
                 None => out.write(b"no accepted line\n"),
             },
             ("mir", arg) => self.start(arg, Mode::Mir, out),
@@ -1116,7 +1196,7 @@ impl Repl {
         &mut self,
         text: String,
         mode: Mode,
-        outcome: Outcome<Report>,
+        outcome: Outcome<Result<CheckedReport, PrepareError>>,
         out: &mut Outs,
     ) {
         match outcome {
@@ -1136,38 +1216,41 @@ impl Repl {
             Outcome::Request(Request::Call { .. }) => {
                 unreachable!("a session asks only for files")
             }
-            Outcome::Done(report) => self.done(report, text, mode, out),
+            Outcome::Done(Ok(report)) => self.done(report, text, mode, out),
+            Outcome::Done(Err(error)) => refused(&error, out),
         }
     }
 
     fn done(
         &mut self,
-        report: Report,
+        report: CheckedReport,
         text: String,
         mode: Mode,
         out: &mut Outs,
     ) {
-        if matches!(mode, Mode::Help) && report.diagnostics.iter().any(unknown)
+        if matches!(mode, Mode::Help)
+            && report.diagnostics().iter().any(unknown)
         {
             let text = format!("no name `{text}` in scope\n");
             return out.write(text.as_bytes());
         }
-        for warning in &report.warnings {
+        for warning in report.warnings() {
             let reading = match warning.style {
                 fipe::ast::CallStyle::Space => "one tuple argument",
                 fipe::ast::CallStyle::Parenthesized => "an argument list",
             };
             located("", &text, warning.span, &format!("warning: written as {reading}; both readings bind; write double parentheses to keep the tuple"), out);
         }
-        for diagnostic in &report.diagnostics {
+        for diagnostic in report.diagnostics() {
             self.diagnostic(diagnostic, &report, &text, out);
         }
-        if matches!(mode, Mode::Accept) && report.module.is_some() {
-            self.parsed = Some(report.clone());
+        let report = Rc::new(report);
+        if matches!(mode, Mode::Accept) && report.module().is_some() {
+            self.parsed = Some(Rc::clone(&report));
         }
         match mode {
             Mode::Accept | Mode::Load => {
-                if report.diagnostics.iter().all(from_file) {
+                if report.diagnostics().iter().all(from_file) {
                     self.execute(report, text, out);
                 }
             }
@@ -1175,23 +1258,34 @@ impl Repl {
             Mode::Types | Mode::Help => {
                 types(&self.session, &report, &text, out);
             }
-            Mode::Ir => ir::render(report.unit.as_ref(), out),
-            Mode::Mir => mir::render(report.unit.as_ref(), out),
+            Mode::Ir => ir::render(self.display(Some(&text)).as_ref(), out),
+            Mode::Mir => mir::render(self.display(Some(&text)).as_ref(), out),
         }
     }
 
     /// Run an accepted line on the machine: its value in the language's
     /// spelling, nothing for `()`, or the Fault where it happened, after
     /// which the line is withdrawn. A line that stands is the last.
-    fn execute(&mut self, report: Report, text: String, out: &mut Outs) {
-        let Some(unit) = &report.unit else {
+    ///
+    /// The run is admitted before its Start: a line the machine refuses
+    /// says why and is withdrawn, with no boundary and no effect.
+    fn execute(
+        &mut self,
+        report: Rc<CheckedReport>,
+        text: String,
+        out: &mut Outs,
+    ) {
+        let Some(code) = report.executable() else {
             self.last = Some((report, text));
             return;
         };
-        let program = fipe::compile::compile(unit);
+        if let Err(error) = self.machine.begin(code, RunLimits::default()) {
+            out.write(format!("not run: {error:?}\n").as_bytes());
+            self.withdraw(&report, false);
+            return;
+        }
         let execution = Execution {
             run: RunId::new(),
-            program,
             report,
             text,
         };
@@ -1206,48 +1300,53 @@ impl Repl {
         });
     }
 
+    /// Step the begun run to its first host call or its end.
+    fn advance(&mut self) -> Result<Outcome<Result<Value, Fault>>, RunError> {
+        loop {
+            match self.machine.next_stop(RunLimits::default())? {
+                Stop::Request(request) => return Ok(Outcome::Request(request)),
+                Stop::Done(result) => return Ok(Outcome::Done(result)),
+                Stop::Before(_) | Stop::After(..) => {}
+            }
+        }
+    }
+
     /// Carry a line's run to its end: each host call goes to the driver
     /// when it hosts the session, the run then waiting on its answer;
-    /// otherwise the call fails, naming its declaration, and the run
-    /// Faults there.
+    /// otherwise the call's entry refuses it, naming its declaration, and
+    /// the run Faults there. A run the machine cannot carry on after an
+    /// effect is abandoned, saying why.
     fn settle(
         &mut self,
         execution: Execution,
-        mut outcome: Outcome<Result<Value, Fault>>,
+        mut outcome: Result<Outcome<Result<Value, Fault>>, RunError>,
         out: &mut Outs,
     ) {
         loop {
-            let request = match outcome {
-                Outcome::Request(request) => request,
-                Outcome::Done(result) => {
+            match outcome {
+                Ok(Outcome::Request(_)) => {}
+                Ok(Outcome::Done(result)) => {
                     self.terminal(execution, Terminal::Vm(result), out);
                     return;
                 }
-            };
-            let Request::Call { declaration, .. } = &request else {
-                unreachable!("a run asks only for host calls")
-            };
-            if self.hosted && self.replay.is_none() {
+                Err(error) => {
+                    self.machine.abandon();
+                    out.write(
+                        format!("the run cannot continue: {error:?}\n")
+                            .as_bytes(),
+                    );
+                    self.terminal(execution, Terminal::Abandoned, out);
+                    return;
+                }
+            }
+            if self.hosted.is_some() && self.replay.is_none() {
                 let id = RequestId::new();
                 out.0.push(Out::Call { id: id.clone() });
-                self.wait = Some(Wait::Call(Box::new(Pending {
-                    id,
-                    request,
-                    execution,
-                })));
+                self.wait =
+                    Some(Wait::Call(Box::new(Pending { id, execution })));
                 return;
             }
-            let message = {
-                let tables = execution.program.tables.borrow();
-                let declaration = &tables.declarations[*declaration];
-                format!(
-                    "no host for {}.{}",
-                    tables.namespaces[declaration.namespace], declaration.label
-                )
-            };
-            outcome = self
-                .machine
-                .reply(&execution.program, Reply::Value(Err(message)));
+            outcome = self.dispatch();
         }
     }
 
@@ -1283,17 +1382,12 @@ impl Repl {
     ) {
         match result {
             Terminal::Vm(result) => {
-                if self.ended(
-                    &execution.program,
-                    &execution.report,
-                    &execution.text,
-                    result,
-                    out,
-                ) {
+                if self.ended(&execution.report, &execution.text, &result, out)
+                {
                     self.last = Some((execution.report, execution.text));
                 }
             }
-            Terminal::Abandoned => self.withdraw(&execution.report),
+            Terminal::Abandoned => self.withdraw(&execution.report, true),
         }
     }
 
@@ -1301,55 +1395,63 @@ impl Repl {
     /// withdrawn. Whether the line stands.
     fn ended(
         &mut self,
-        program: &Program,
-        report: &Report,
+        report: &CheckedReport,
         text: &str,
-        result: Result<Value, Fault>,
+        result: &Result<Value, Fault>,
         out: &mut Outs,
     ) -> bool {
-        match result {
-            Ok(value) => {
-                if self.replay.is_none() && !matches!(value, Value::Unit) {
-                    let shown = render::value(&value, &program.tables.borrow());
+        let view = self.machine.view().filter(|_| self.replay.is_none());
+        if let Some(view) = &view {
+            let tables = view.tables();
+            match result {
+                Ok(Value::Unit) => {}
+                Ok(value) => {
+                    let shown = render::value(value, tables);
                     out.write(format!("{}\n", visible(&shown)).as_bytes());
                 }
-                true
-            }
-            Err(fault) => {
-                if self.replay.is_none() {
-                    let tables = program.tables.borrow();
-                    let reason = render::fault(&fault.reason, &tables);
+                Err(fault) => {
+                    let reason = render::fault(&fault.reason, tables);
                     let namespace = &tables.namespaces[fault.namespace];
                     if let Some((path, source)) = self.source_of(namespace) {
                         let prefix = format!("fault at {path}:");
                         located(&prefix, source, fault.span, &reason, out);
                     } else {
-                        self.fault(&fault, &reason, report.offset, text, out);
+                        self.fault(fault, &reason, report.offset(), text, out);
                     }
                 }
-                self.withdraw(report);
-                false
             }
         }
+        drop(view);
+        if result.is_err() {
+            self.withdraw(report, true);
+        }
+        result.is_ok()
     }
 
-    /// `fault at L:C: reason` in the line, or in the earlier accepted
-    /// line the span falls in, with its source line and a caret.
-    fn withdraw(&mut self, report: &Report) {
-        if let Some(withdrawn) =
-            report.accepted.and_then(|line| self.session.withdraw(line))
-        {
-            self.machine.withdraw(&withdrawn);
-            let (files, paths) = core::mem::take(&mut self.before);
-            self.files.truncate(files);
-            for load in &self.paths {
-                if !paths.contains(load) {
-                    self.withdrawn_loads.retain(|(name, _)| *name != load.0);
-                    self.withdrawn_loads.push(load.clone());
-                }
-            }
-            self.paths = paths;
+    /// Take back the line `report` accepted, from the session and, when
+    /// its run `began`, from the machine; a line the machine refused never
+    /// joined it.
+    fn withdraw(&mut self, report: &CheckedReport, began: bool) {
+        let Some(accepted) = report.accepted() else {
+            return;
+        };
+        let Ok(Some(withdrawn)) = self.session.withdraw(accepted) else {
+            return;
+        };
+        if began {
+            self.machine
+                .withdraw(&withdrawn)
+                .expect("an ended run's line is the machine's last");
         }
+        let (files, paths) = core::mem::take(&mut self.before);
+        self.files.truncate(files);
+        for load in &self.paths {
+            if !paths.contains(load) {
+                self.withdrawn_loads.retain(|(name, _)| *name != load.0);
+                self.withdrawn_loads.push(load.clone());
+            }
+        }
+        self.paths = paths;
     }
 
     fn fault(
@@ -1390,7 +1492,7 @@ impl Repl {
     fn diagnostic(
         &self,
         diagnostic: &Diagnostic,
-        report: &Report,
+        report: &CheckedReport,
         line: &str,
         out: &mut Outs,
     ) {
@@ -1562,7 +1664,9 @@ impl Repl {
         let Some(report) = &self.parsed else {
             return out.write(b"no line has parsed\n");
         };
-        let Some(module) = &report.module else { return };
+        let Some(module) = report.module() else {
+            return;
+        };
         if let Some(doc) = &module.doc {
             out.write(format!("Module doc {doc:?}\n").as_bytes());
         }
@@ -1594,7 +1698,21 @@ impl Repl {
         if failed {
             return;
         }
+        let checked = checked(
+            &declarations,
+            self.strict,
+            self.compile_budget,
+            self.hosted,
+            self.machine.budget(),
+        );
+        let parts = match checked {
+            Ok(parts) => parts,
+            Err(reason) => {
+                return out.write(format!("{dir}: {reason}\n").as_bytes());
+            }
+        };
         let replacement = Replacement {
+            parts,
             declarations,
             texts: texts
                 .iter()
@@ -1606,16 +1724,19 @@ impl Repl {
         self.reset(Reset::Host(Box::new(replacement)), out);
     }
 
-    fn install(&mut self, replacement: Replacement) {
+    /// A new producer and machine over the replacement's declarations;
+    /// the old ones are dropped here, once the driver disposed what it
+    /// owned of them.
+    fn install(&mut self, replacement: Replacement<'b, H>) {
         self.host_texts = replacement.texts;
         self.host_dir = replacement.dir;
-        self.declarations = replacement.declarations.clone();
-        self.session = Session::new(replacement.declarations);
-        self.session.strict(self.strict);
-        self.session.compile_budget(self.compile_budget);
+        self.declarations = replacement.declarations;
+        self.session = replacement.parts.session;
+        self.machine = replacement.parts.machine;
+        self.profile = replacement.parts.profile;
+        self.refusing = replacement.parts.refusing;
         self.last = None;
         self.parsed = None;
-        self.machine = Machine::new(self.machine.budget());
         self.replay = Some(Replay {
             lines: replacement.lines,
             next: 0,
@@ -1623,14 +1744,14 @@ impl Repl {
     }
 
     /// Accept a line again, answering its `use` requests from the cache.
-    fn replay(&mut self, line: &str) -> Report {
+    fn replay(&mut self, line: &str) -> Result<CheckedReport, PrepareError> {
         self.before = (self.files.len(), self.paths.clone());
         let mut outcome = self.session.line(line);
         loop {
             match outcome {
                 Outcome::Request(Request::File { stem }) => {
                     let text = self.cached(&stem).map(String::from);
-                    outcome = self.session.reply(Reply::File(text));
+                    outcome = self.session.reply(Reply::File(text))?;
                 }
                 Outcome::Request(Request::Call { .. }) => {
                     unreachable!("a session asks only for files")
@@ -1639,6 +1760,142 @@ impl Repl {
             }
         }
     }
+
+    /// The checked unit of the last accepted line, or of `query` after
+    /// it, from a legacy session over the accepted lines that answers
+    /// their `use` requests from the cache. It is for `:ir` and `:mir`
+    /// to display, never run; the line or query itself was checked by
+    /// the session first, which asked for any file it reads.
+    fn display(&self, query: Option<&str>) -> Option<fipe::ir::Unit> {
+        let mut session = Session::new(self.declarations.clone());
+        session.strict(self.strict);
+        session.compile_budget(self.compile_budget);
+        let mut unit = None;
+        for line in self.session.lines() {
+            unit = self.legacy(&mut session, line, true).unit;
+        }
+        query.map_or(unit, |text| self.legacy(&mut session, text, false).unit)
+    }
+
+    fn legacy(
+        &self,
+        session: &mut Session,
+        text: &str,
+        accept: bool,
+    ) -> fipe::session::Report {
+        let mut outcome = if accept {
+            session.line(text)
+        } else {
+            session.query(text)
+        };
+        loop {
+            match outcome {
+                Outcome::Request(Request::File { stem }) => {
+                    let text = self.cached(&stem).map(String::from);
+                    outcome = session.reply(Reply::File(text));
+                }
+                Outcome::Request(Request::Call { .. }) => {
+                    unreachable!("a session asks only for files")
+                }
+                Outcome::Done(report) => return report,
+            }
+        }
+    }
+
+    /// Drop the machine, whose values may alias what the driver owned,
+    /// and every report and text kept for the lines, once the driver
+    /// acknowledged its disposal at exit. The session holds no run's
+    /// values; it stays, unused, with the host.
+    fn release(&mut self) {
+        self.machine = CheckedMachine::new(Rc::clone(&self.refusing), None);
+        self.profile = None;
+        self.files.clear();
+        self.host_texts.clear();
+        self.paths.clear();
+        self.before = (0, Vec::new());
+        self.withdrawn_loads.clear();
+        self.last = None;
+        self.parsed = None;
+        self.replay = None;
+        self.clear_input();
+    }
+}
+
+/// What a session over a set of declarations is made of.
+struct Parts<'b, H> {
+    session: CheckedSession,
+    /// The machine its lines run on, under `refusing` until replaced.
+    machine: CheckedMachine<'b, H, Reply>,
+    /// The host's profile, when it is hosted.
+    profile: Option<Rc<Profile<'b, H, Reply>>>,
+    refusing: Rc<Profile<'b, H, Reply>>,
+}
+
+/// The [`Parts`] of a session over `declarations`.
+fn checked<'b, H>(
+    declarations: &Declarations,
+    strict: bool,
+    compile_budget: u64,
+    hosted: Option<ProfileOf<'b, H>>,
+    budget: Option<u64>,
+) -> Result<Parts<'b, H>, String> {
+    let options = fipe::check::Options {
+        strict,
+        compile_budget,
+    };
+    let session = CheckedSession::new(
+        declarations.clone(),
+        options,
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .map_err(|error| format!("the declarations are refused: {error:?}"))?;
+    let interface = Interface::check(declarations, &[], Limits::default())
+        .map_err(|error| format!("the declarations are refused: {error:?}"))?;
+    let profile = hosted
+        .map(|profile| profile(interface.clone()).map(Rc::new))
+        .transpose()
+        .map_err(|error| format!("the host's profile is refused: {error:?}"))?;
+    let refusing =
+        Rc::new(refusing(interface).map_err(|error| {
+            format!("the declarations are refused: {error:?}")
+        })?);
+    let machine = CheckedMachine::new(Rc::clone(&refusing), budget);
+    Ok(Parts {
+        session,
+        machine,
+        profile,
+        refusing,
+    })
+}
+
+/// A profile with an entry for every provider member of `interface`
+/// that refuses its call: `no host for <namespace>.<name>`, which Faults
+/// at the call, as a call to no host always has. It serves a session
+/// that hosts nothing and the lines replayed after a host reload.
+fn refusing<'b, H>(
+    interface: Interface,
+) -> Result<Profile<'b, H, Reply>, RunError> {
+    let entries = (0..interface.members().len())
+        .filter_map(|selector| interface.provider(selector))
+        .map(|member| {
+            Handler::new(member, Transport::Value, |_: &mut H, call| {
+                let tables = call.tables();
+                let declaration = &tables.declarations[call.declaration()];
+                Reply::Value(Err(format!(
+                    "no host for {}.{}",
+                    tables.namespaces[declaration.namespace], declaration.label
+                )))
+            })
+        })
+        .collect();
+    Profile::new(interface, entries, ProfileLimits::default())
+}
+
+/// A line, query or reply the session refused at its producer limits
+/// or state, with nothing accepted.
+fn refused(error: &PrepareError, out: &mut Outs) {
+    out.write(format!("not checked: {error:?}\n").as_bytes());
 }
 
 fn host_path(dir: &str, name: &str) -> String {
@@ -1685,8 +1942,13 @@ fn visible(text: &str) -> String {
 
 /// Each name expression of the line: line:col and target, with
 /// spans in the line's text and a `Local` site in the session's source.
-fn names(session: &Session, report: &Report, line: &str, out: &mut Outs) {
-    let (Some(module), Some(resolved)) = (&report.module, &report.resolved)
+fn names(
+    session: &CheckedSession,
+    report: &CheckedReport,
+    line: &str,
+    out: &mut Outs,
+) {
+    let (Some(module), Some(resolved)) = (report.module(), report.resolved())
     else {
         return;
     };
@@ -1697,8 +1959,8 @@ fn names(session: &Session, report: &Report, line: &str, out: &mut Outs) {
             let ExprKind::Name(name) = &expr.kind else {
                 return None;
             };
-            let start = expr.span.start.checked_sub(report.offset)?;
-            let end = expr.span.end - report.offset;
+            let start = expr.span.start.checked_sub(report.offset())?;
+            let end = expr.span.end - report.offset();
             Some((start, end, name.segments.join("."), target))
         })
         .collect();
@@ -1722,16 +1984,16 @@ fn names(session: &Session, report: &Report, line: &str, out: &mut Outs) {
 
 /// Whether the line's expression at `span` (in the line's coordinates)
 /// is an unbound name in an argument position, which is text.
-fn unbound_word(report: &Report, span: Span) -> bool {
-    let (Some(module), Some(resolved)) = (&report.module, &report.resolved)
+fn unbound_word(report: &CheckedReport, span: Span) -> bool {
+    let (Some(module), Some(resolved)) = (report.module(), report.resolved())
     else {
         return false;
     };
     resolved.expressions().any(|(id, target)| {
         matches!(target, fipe::resolve::Target::Word)
             && module.expr(id).is_some_and(|expr| {
-                expr.span.start.checked_sub(report.offset) == Some(span.start)
-                    && expr.span.end - report.offset == span.end
+                expr.span.start.checked_sub(report.offset()) == Some(span.start)
+                    && expr.span.end - report.offset() == span.end
             })
     })
 }
@@ -1745,8 +2007,13 @@ fn text_of(line: &str, offset: usize, span: Span) -> Option<&str> {
 
 /// Each top-level entry of the line: a binding's name and its scheme, or
 /// the entry's own source text and its type.
-fn types(session: &Session, report: &Report, line: &str, out: &mut Outs) {
-    let (Some(module), Some(typed)) = (&report.module, &report.typed) else {
+fn types(
+    session: &CheckedSession,
+    report: &CheckedReport,
+    line: &str,
+    out: &mut Outs,
+) {
+    let (Some(module), Some(typed)) = (report.module(), report.typed()) else {
         return;
     };
     for entry in report.entries() {
@@ -1757,7 +2024,9 @@ fn types(session: &Session, report: &Report, line: &str, out: &mut Outs) {
         let rendered = if let ExprKind::Bind { pattern, .. } = &expr.kind {
             let name = module
                 .pattern(*pattern)
-                .and_then(|pattern| text_of(line, report.offset, pattern.span))
+                .and_then(|pattern| {
+                    text_of(line, report.offset(), pattern.span)
+                })
                 .unwrap_or_default();
             let Some(scheme) = typed.binding(*id) else {
                 continue;
@@ -1765,7 +2034,7 @@ fn types(session: &Session, report: &Report, line: &str, out: &mut Outs) {
             format!("{name}: {scheme}\n")
         } else {
             let source =
-                text_of(line, report.offset, expr.span).unwrap_or_default();
+                text_of(line, report.offset(), expr.span).unwrap_or_default();
             let source = if source.contains(['\'', '"']) {
                 visible(source)
             } else {

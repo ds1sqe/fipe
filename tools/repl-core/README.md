@@ -7,8 +7,42 @@ can use it without Standard. The driver owns I/O and output presentation.
 
 Feed bytes to `Repl::feed`, handle each `Out` in order, and call `Repl::flush`
 at end of input. The driver writes `Out::Write`, supplies file sources through
-`Repl::file`, and answers host calls through `Repl::answer`. The `edit` and
-`highlight` modules provide terminal editing and token classes.
+`Repl::file`, and lets its host answer each call through `Repl::answer`. The
+`edit` and `highlight` modules provide terminal editing and token classes.
+
+## Checked lines
+
+The REPL checks lines with a `fipe::admission::CheckedSession` and runs them on
+a `CheckedMachine`. Each line's run is admitted before its `Out::Start`: a run
+admission refuses (`not run: <refusal>`) makes no effect, yields no boundary,
+and its line is withdrawn.
+
+`Repl::new()` hosts nothing. `Repl::with_host(host, profile)` owns a host `H`
+and a `ProfileOf<'b, H>`, a `fn(Interface) -> Result<Profile<'b, H, Reply>,
+RunError>` such as `fipe_host::Host::profile`. The profile is built again over
+each `:host` reload's declarations, with a new session and machine. A run that
+reaches a member the profile leaves out is refused `MissingMember`. Each host
+call comes out as `Out::Call { id }`; `answer(&id)` dispatches it to its entry
+with the host and delivers the reply. `host_mut()` reaches the host between
+calls, for example to write its output before and after each.
+
+Without a host, and for the lines replayed after a reload, every declared
+provider member has an entry that refuses its call with `no host for
+<namespace>.<name>`, which Faults at the call as before.
+
+`:t`, `:r`, `:ast`, `:help` and `:checks` read the checked session and its
+reports. `:ir` and `:mir` display the unit of a legacy session built from the
+accepted lines and the cached files when they run. That compile is display
+only and never executes.
+
+A query runs on a copy of the session, so a file it loads is not kept: a later
+line that uses the module asks for it again. A query issued while a line waits
+for a file leaves that line waiting. Tab completion of a value's members runs
+such a query and takes `&mut self`.
+
+A checked session costs more to start than a legacy one: building it and its
+first line check the prelude interface (about half a second in a release
+build), once per session and per `:host` reload.
 
 Use `fipe-repl` for a terminal driver, or `fipe-cli` for the `fipe repl`
 command with filesystem and environment access through the standard host.
@@ -40,12 +74,11 @@ order. The directory-based `:host` command still reads the conformance host's
 fixed file list; custom hosts should supply named sources through the API.
 
 Each `Out::File { id, path }` and `Out::Call { id }` carries an opaque
-`RequestId`. Pass that ID to `file(&id, &path, text)` or
-`answer(&id, |request, tables| reply)` and handle its `Result`. Every request gets
-its own identity, including successive calls in one run and repeated file paths.
-Cloning an ID preserves it. A stale, foreign or wrong-kind ID, or wrong file path,
-returns `DriveError::WrongRequest` before changing state or invoking the answer
-callback. Do not retry an old reply with the newest ID.
+`RequestId`. Pass that ID to `file(&id, &path, text)` or `answer(&id)` and handle
+its `Result`. Every request gets its own identity, including successive calls in
+one run and repeated file paths. Cloning an ID preserves it. A stale, foreign or
+wrong-kind ID, or wrong file path, returns `DriveError::WrongRequest` before
+changing state or invoking the host. Do not retry an old reply with the newest ID.
 
 Every ordinary executable unit yields `Out::Start { run, resume }` before runtime
 execution and `Out::End { run, result, resume }` after its VM terminal. Handle each
