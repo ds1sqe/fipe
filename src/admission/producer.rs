@@ -1960,10 +1960,14 @@ impl Executable {
                     let report = report?;
                     return report.executable.ok_or_else(|| {
                         super::PrepareError::InvalidSource {
-                            site: report.diagnostics.first().map_or_else(
-                                crate::token::Span::default,
-                                diagnostic_span,
-                            ),
+                            site: report
+                                .report
+                                .diagnostics
+                                .first()
+                                .map_or_else(
+                                    crate::token::Span::default,
+                                    diagnostic_span,
+                                ),
                         }
                     });
                 }
@@ -2015,13 +2019,25 @@ impl Executable {
         })();
         charged
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        let report = |diagnostics, warnings, executable| CheckedReport {
-            source: String::from(source),
-            offset: 0,
-            warnings,
-            diagnostics,
-            executable,
-            accepted: None,
+        let report = |diagnostics, warnings, executable| {
+            CheckedReport::new(
+                String::from(source),
+                session::Report {
+                    warnings,
+                    module: None,
+                    offset: 0,
+                    diagnostics,
+                    resolved: None,
+                    typed: None,
+                    checks: Vec::new(),
+                    settled: Vec::new(),
+                    unit: None,
+                    accepted: None,
+                },
+                executable,
+                None,
+                None,
+            )
         };
         let mut diagnostics = Vec::new();
         let module = crate::parse::parse(crate::lex::lex(source))
@@ -2168,28 +2184,68 @@ struct LastPublished {
 /// Selected source results. Neither Unit nor the private table allocation escapes.
 pub struct CheckedReport {
     source: String,
-    offset: usize,
-    warnings: Vec<crate::typed::Warning>,
-    diagnostics: Vec<session::Diagnostic>,
+    /// The original report with its unit and accepted ticket removed.
+    report: session::Report,
     executable: Option<Executable>,
     accepted: Option<CheckedAccepted>,
+    /// The scratch session a query checked against, which documentation
+    /// lookups read: it holds the files the query loaded.
+    scratch: Option<Box<Session>>,
 }
 impl CheckedReport {
+    fn new(
+        source: String,
+        mut report: session::Report,
+        executable: Option<Executable>,
+        accepted: Option<CheckedAccepted>,
+        scratch: Option<Box<Session>>,
+    ) -> Self {
+        report.unit = None;
+        report.accepted = None;
+        Self {
+            source,
+            report,
+            executable,
+            accepted,
+            scratch,
+        }
+    }
     #[must_use]
     pub fn source(&self) -> &str {
         &self.source
     }
     #[must_use]
     pub const fn offset(&self) -> usize {
-        self.offset
+        self.report.offset
     }
     #[must_use]
     pub fn warnings(&self) -> &[crate::typed::Warning] {
-        &self.warnings
+        &self.report.warnings
     }
     #[must_use]
     pub fn diagnostics(&self) -> &[session::Diagnostic] {
-        &self.diagnostics
+        &self.report.diagnostics
+    }
+    /// The line, parsed; `None` when it does not parse or for a script.
+    /// Its spans are in the session's source followed by the line.
+    #[must_use]
+    pub const fn module(&self) -> Option<&crate::ast::Module> {
+        self.report.module.as_ref()
+    }
+    /// The line's own entries of [`Self::module`].
+    #[must_use]
+    pub fn entries(&self) -> &[crate::ast::Entry] {
+        self.report.entries()
+    }
+    /// Present when the combined module resolved.
+    #[must_use]
+    pub const fn resolved(&self) -> Option<&crate::resolve::Resolved> {
+        self.report.resolved.as_ref()
+    }
+    /// Present when the combined module resolved and typed.
+    #[must_use]
+    pub const fn typed(&self) -> Option<&crate::typed::Typed> {
+        self.report.typed.as_ref()
     }
     #[must_use]
     pub const fn executable(&self) -> Option<&Executable> {
@@ -2214,6 +2270,9 @@ pub struct CheckedSession {
     pending_source: Option<String>,
     previous_last: Option<session::Last>,
     last: Option<LastPublished>,
+    /// A query waiting for a file reply: its text and the scratch copy of
+    /// `source` it checks against. Nothing else reads it.
+    query: Option<(String, Box<Session>)>,
 }
 /// A prepared line: its catalog, compiled program, roots and next generation.
 type Prepared = (
@@ -2248,6 +2307,7 @@ impl CheckedSession {
             pending_source: None,
             previous_last: None,
             last: None,
+            query: None,
         })
     }
     pub fn line(
@@ -2265,6 +2325,7 @@ impl CheckedSession {
                 bound,
             }));
         }
+        self.query = None;
         if self.pending_source.is_none() {
             self.previous_last = self.source.admission_take_last();
         }
@@ -2290,7 +2351,12 @@ impl CheckedSession {
         Outcome<Result<CheckedReport, super::PrepareError>>,
         super::PrepareError,
     > {
-        if !self.source.admission_waiting() || !matches!(reply, Reply::File(_))
+        let query = self
+            .query
+            .as_ref()
+            .is_some_and(|(_, scratch)| scratch.admission_waiting());
+        if !(query || self.source.admission_waiting())
+            || !matches!(reply, Reply::File(_))
         {
             return Err(super::PrepareError::InvalidState);
         }
@@ -2311,6 +2377,10 @@ impl CheckedSession {
             meter,
             self.interface_limits,
         );
+        if let Some((text, mut scratch)) = self.query.take_if(|_| query) {
+            let outcome = scratch.admission_reply(reply, &context);
+            return Ok(self.finish_query(text, scratch, outcome, &context));
+        }
         let outcome = self.source.admission_reply(reply, &context);
         Ok(self.finish(outcome, &context))
     }
@@ -2336,27 +2406,17 @@ impl CheckedSession {
         let Some(original) = report.accepted.take() else {
             self.source
                 .admission_restore_last(self.previous_last.take());
-            return Outcome::Done(Ok(CheckedReport {
-                source,
-                offset: report.offset,
-                warnings: report.warnings,
-                diagnostics: report.diagnostics,
-                executable: None,
-                accepted: None,
-            }));
+            return Outcome::Done(Ok(CheckedReport::new(
+                source, report, None, None, None,
+            )));
         };
         if !report.diagnostics.is_empty() {
             self.source.withdraw(original);
             self.source
                 .admission_restore_last(self.previous_last.take());
-            return Outcome::Done(Ok(CheckedReport {
-                source,
-                offset: report.offset,
-                warnings: report.warnings,
-                diagnostics: report.diagnostics,
-                executable: None,
-                accepted: None,
-            }));
+            return Outcome::Done(Ok(CheckedReport::new(
+                source, report, None, None, None,
+            )));
         }
         let prepared = prepare(
             &self.owner,
@@ -2382,19 +2442,162 @@ impl CheckedSession {
         self.owner.commit(context);
         self.previous_last = None;
         self.last = Some(LastPublished { revision, original });
-        Outcome::Done(Ok(CheckedReport {
+        let accepted = CheckedAccepted {
+            owner: Rc::clone(&self.owner),
+            revision,
+            original,
+        };
+        Outcome::Done(Ok(CheckedReport::new(
             source,
-            offset: report.offset,
-            warnings: report.warnings,
-            diagnostics: report.diagnostics,
+            report,
             executable,
-            accepted: Some(CheckedAccepted {
-                owner: Rc::clone(&self.owner),
-                revision,
-                original,
-            }),
-        }))
+            Some(accepted),
+            None,
+        )))
     }
+    /// Check a line without accepting it, as [`Session::query`] does: an
+    /// expression line is generalized, not defaulted. The query runs on a
+    /// scratch copy of the session, so it accepts nothing, publishes
+    /// nothing and leaves every later line exactly as it would be without
+    /// it; files it loads stay in the copy. A file request is answered with
+    /// [`Self::reply`]; a later [`Self::line`], query or withdrawal
+    /// abandons it.
+    ///
+    /// It pays a fresh meter at the producer limits: the text as a line
+    /// does, the copy by the accepted source bytes and table nodes, then
+    /// its checking and compile phase.
+    ///
+    /// # Errors
+    ///
+    /// `LimitExceeded` when the query exceeds the producer limits.
+    pub fn query(
+        &mut self,
+        text: &str,
+    ) -> Outcome<Result<CheckedReport, super::PrepareError>> {
+        self.query = None;
+        let meter = Rc::new(RunMeter::new(self.limits));
+        // ponytail: the copy is charged by source bytes and table nodes,
+        // not by its exact allocation; meter the clone itself if a query
+        // copy ever needs an exact bound.
+        let charge = (|| {
+            let n = u64::try_from(text.len()).map_err(|_| RunBound::Work)?;
+            meter.work(n.checked_mul(4).ok_or(RunBound::Work)?)?;
+            let n = u64::try_from(self.source.source().len())
+                .map_err(|_| RunBound::Work)?;
+            meter.work(n)?;
+            let nodes = self
+                .source
+                .admission_tables()
+                .map_or(0, |tables| tables.nodes.len());
+            meter.nodes(nodes)
+        })();
+        if let Err(bound) = charge {
+            return Outcome::Done(Err(super::PrepareError::LimitExceeded {
+                bound,
+            }));
+        }
+        let mut scratch = Box::new(self.source.clone());
+        let context = CompileContext::new(
+            Rc::clone(&self.owner),
+            meter,
+            self.interface_limits,
+        );
+        let outcome = scratch.admission_query(text, &context);
+        self.finish_query(String::from(text), scratch, outcome, &context)
+    }
+    fn finish_query(
+        &mut self,
+        text: String,
+        scratch: Box<Session>,
+        outcome: Outcome<session::Report>,
+        context: &CompileContext,
+    ) -> Outcome<Result<CheckedReport, super::PrepareError>> {
+        let report = match outcome {
+            Outcome::Request(request) => {
+                self.query = Some((text, scratch));
+                return Outcome::Request(request);
+            }
+            Outcome::Done(report) => report,
+        };
+        if let Some(error) = context.error.borrow_mut().take() {
+            return Outcome::Done(Err(error));
+        }
+        Outcome::Done(Ok(CheckedReport::new(
+            text,
+            report,
+            None,
+            None,
+            Some(scratch),
+        )))
+    }
+
+    /// Reject open implicit entries in later lines and queries, as
+    /// [`Session::strict`]. Accepted lines keep their earlier checks.
+    /// No cached interface or comparison depends on it.
+    pub fn strict(&mut self, enabled: bool) {
+        self.source.strict(enabled);
+        if let Some((_, scratch)) = &mut self.query {
+            scratch.strict(enabled);
+        }
+    }
+
+    /// The charge units each compile-time evaluation of later lines and
+    /// queries may spend, as [`Session::compile_budget`]. No cached
+    /// interface or comparison depends on it.
+    pub fn compile_budget(&mut self, units: u64) {
+        self.source.compile_budget(units);
+        if let Some((_, scratch)) = &mut self.query {
+            scratch.compile_budget(units);
+        }
+    }
+
+    /// The accepted lines, each followed by a blank line.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        self.source.source()
+    }
+
+    /// Accepted lines in order, as [`Session::lines`].
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.source.lines()
+    }
+
+    /// Whether a withdrawn line bound `name`, as [`Session::withdrawn`].
+    #[must_use]
+    pub fn withdrawn(&self, name: &str) -> bool {
+        self.source.withdrawn(name)
+    }
+
+    /// Open checks of accepted lines, or of the latest binding named
+    /// `name`, as [`Session::checks`].
+    #[must_use]
+    pub fn checks(&self, name: Option<&str>) -> Vec<crate::typed::Check> {
+        self.source.checks(name)
+    }
+
+    /// Entries the compile phase proved in accepted lines, or in the
+    /// latest binding named `name`, as [`Session::settled`].
+    #[must_use]
+    pub fn settled(&self, name: Option<&str>) -> Vec<check::Settled> {
+        self.source.settled(name)
+    }
+
+    /// Logical documentation on a binding or resolved name of `report`,
+    /// as [`Session::documentation_view`]. A query's report reads the
+    /// scratch copy it checked against.
+    #[must_use]
+    pub fn documentation_view<'a>(
+        &'a self,
+        report: &'a CheckedReport,
+        id: crate::ast::ExprId,
+    ) -> Vec<crate::documentation::LogicalBlock<'a>> {
+        report
+            .scratch
+            .as_deref()
+            .unwrap_or(&self.source)
+            .documentation_view(&report.report, id)
+    }
+
     /// Withdraw the last accepted line.
     ///
     /// # Errors
@@ -2477,6 +2680,8 @@ impl CheckedSession {
         let Some(original) = self.source.withdraw(accepted.original) else {
             return Err(super::PrepareError::InvalidTicket);
         };
+        // A waiting query's copy still holds the withdrawn line.
+        self.query = None;
         state.latest = Some(Rc::clone(&catalog));
         state.next_revision = next_revision;
         state.next_generation = next;

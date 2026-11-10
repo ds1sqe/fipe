@@ -527,6 +527,13 @@ impl Session {
     ) -> Outcome<Report> {
         self.start(text, true, Some(context))
     }
+    pub(crate) fn admission_query(
+        &mut self,
+        text: &str,
+        context: &crate::admission::producer::CompileContext,
+    ) -> Outcome<Report> {
+        self.start(text, false, Some(context))
+    }
     pub(crate) fn admission_reply(
         &mut self,
         reply: Reply,

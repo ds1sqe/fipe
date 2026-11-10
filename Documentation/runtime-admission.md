@@ -541,6 +541,53 @@ Sources: [`CheckedMachine::next_stop`](../src/admission/runtime.rs),
 [`CheckedMachine::prepare_installed`](../src/admission/runtime.rs),
 [`CheckedSession::withdraw`](../src/admission/producer.rs).
 
+### REPL views
+
+A REPL reads its session through `CheckedSession` the way it reads a legacy
+`Session`.
+
+~~~text
+CheckedSession::query(&mut self, &str) -> Outcome<Result<CheckedReport, PrepareError>>
+CheckedSession::source(&self) -> &str
+CheckedSession::lines(&self) -> impl Iterator<Item = &str>
+CheckedSession::withdrawn(&self, &str) -> bool
+CheckedSession::checks(&self, Option<&str>) -> Vec<typed::Check>
+CheckedSession::settled(&self, Option<&str>) -> Vec<check::Settled>
+CheckedSession::documentation_view(&self, &CheckedReport, ExprId) -> Vec<LogicalBlock<'_>>
+CheckedSession::strict(&mut self, bool)
+CheckedSession::compile_budget(&mut self, u64)
+CheckedReport::{module, entries, resolved, typed}
+~~~
+
+Each returns what the `Session` method of the same name returns over the same
+lines. The getters borrow the session and pay nothing. The report views borrow
+the report; neither a report nor a view holds a Unit or the session's tables.
+
+`query` checks a line without accepting it. It runs on a scratch copy of the
+session, so it publishes nothing, accepts nothing and changes nothing a later
+line reads: the next line and its charges are those of a session that never
+queried. A file the query loads stays in the copy, and a later line that uses
+it asks for it again. A file request is answered with `reply`; the next `line`,
+`query` or `withdraw` abandons it. A query pays a fresh meter at the producer
+limits: four units of work a byte of text, as a line does, the copy by the
+source bytes in work and the table nodes in nodes, then its checking and
+compile phase. Past a limit it is `LimitExceeded`, with nothing changed.
+
+`strict` and `compile_budget` set the options of the lines and queries to
+come; accepted lines keep their checks. The session interface cache and its
+intrinsic comparisons read neither option: an interface is built from the
+declarations, files and interface limits only, and a comparison's verdict
+depends only on the interface. The setters therefore leave the cache as it
+is, and a line after a change equals, charges included, the same line in a
+session built with the new option. The builder still pays, as in Limits.
+
+`:ir` and `:mir` are not views: a REPL keeps a display-only legacy compile for
+them, which never runs.
+
+Sources: [`CheckedSession::query`](../src/admission/producer.rs),
+[`CheckedReport`](../src/admission/producer.rs),
+[`tests/admission_repl_views.rs`](../tests/admission_repl_views.rs).
+
 ## Call identity
 
 A `CallId` binds four things: the machine that issued it, the run, the request
