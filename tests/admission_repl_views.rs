@@ -423,3 +423,17 @@ fn compile_budget_set_mid_session_equals_a_fresh_session() {
     let (fed, _) = twin_after_setting(none, full, &prefix, text);
     assert!(fed.executable().is_some(), "{:?}", fed.diagnostics());
 }
+
+/// A query's copy charge grows linearly with the session: after 4,000
+/// short lines a query is still admitted at the default producer limits.
+#[test]
+fn a_query_after_a_long_session_is_admitted_at_default_limits() {
+    let mut session = checked(check::Options::default());
+    for k in 0..4_000 {
+        let line = format!("a{k} = {k}");
+        assert!(new(&mut session, &line, true).accepted().is_some());
+    }
+    let report = new(&mut session, "1", false);
+    assert!(report.diagnostics().is_empty() && report.accepted().is_none());
+    assert!(new(&mut session, "b = 1", true).accepted().is_some());
+}

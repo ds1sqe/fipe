@@ -6659,4 +6659,88 @@ mod query_charge_tests {
         let (bytes, entries) = s.source.admission_copy_size();
         u64::try_from(4 * text.len() + bytes + entries).unwrap()
     }
+
+    /// A session of `n` accepted lines of one width.
+    fn with_lines(n: usize) -> CheckedSession {
+        let mut s = session();
+        for k in 0..n {
+            let line = format!("v{k:04} = {k:04}");
+            assert!(done(s.line(&line)).unwrap().accepted().is_some());
+        }
+        s
+    }
+
+    /// The copy charge grows linearly with the session's lines: the
+    /// second hundred lines cost what the first hundred did, within one
+    /// line's worth.
+    #[test]
+    fn a_query_copy_charge_is_linear_in_the_session_lines() {
+        let n = 100;
+        let charges: Vec<u64> =
+            [0, n, 2 * n].map(|k| cut(&mut with_lines(k))).to_vec();
+        let (first, second) =
+            (charges[1] - charges[0], charges[2] - charges[1]);
+        let line = first / u64::try_from(n).unwrap();
+        assert!(line > 0);
+        assert!(
+            first.abs_diff(second) <= line,
+            "{}",
+            format!("first {first}, second {second}, a line {line}")
+        );
+    }
+
+    /// A line waiting for a file holds its replied files' syntax errors;
+    /// a query copies them and pays one entry and the stem's bytes for
+    /// each, in work.
+    #[test]
+    fn a_query_pays_for_a_waiting_lines_file_errors() {
+        let mut charges = Vec::new();
+        let mut counts = Vec::new();
+        for reps in [10, 10_000] {
+            let junk = "\u{1} ".repeat(reps);
+            counts.push(
+                crate::parse::parse(crate::lex::lex(&junk))
+                    .unwrap_err()
+                    .len(),
+            );
+            let mut s = session();
+            let line = "use bad\nuse other\nbad.x";
+            assert!(matches!(s.line(line), Outcome::Request(_)));
+            let waiting = s.reply(Reply::File(Some(junk))).unwrap();
+            assert!(matches!(waiting, Outcome::Request(_)));
+            charges.push(cut(&mut s));
+        }
+        let errors = u64::try_from(counts[1] - counts[0]).unwrap();
+        assert!(errors >= 9_990);
+        assert_eq!(charges[1] - charges[0], errors * (1 + "bad".len() as u64));
+    }
+
+    /// A withdrawal refused, by its ticket or by a limit, keeps a waiting
+    /// query; only one that succeeds abandons it.
+    #[test]
+    fn a_refused_withdrawal_keeps_a_waiting_query() {
+        let mut s = session();
+        assert!(done(s.line("x = 1")).unwrap().accepted().is_some());
+        let first = done(s.line("y = 2")).unwrap();
+        let line = done(s.line("z = 3")).unwrap();
+        assert!(matches!(
+            s.query("use helper\nhelper.double x"),
+            Outcome::Request(_)
+        ));
+        assert!(matches!(
+            s.withdraw(first.accepted().unwrap()),
+            Err(PrepareError::InvalidTicket)
+        ));
+        s.limits.work = 1;
+        assert!(matches!(
+            s.withdraw(line.accepted().unwrap()),
+            Err(PrepareError::LimitExceeded { .. })
+        ));
+        s.limits = ProducerLimits::default();
+        assert!(s.query.is_some());
+        let report =
+            done(s.reply(Reply::File(Some(HELPER.into()))).unwrap()).unwrap();
+        assert!(report.diagnostics().is_empty() && report.accepted().is_none());
+        assert_eq!(s.source(), "x = 1\n\ny = 2\n\nz = 3\n\n");
+    }
 }
