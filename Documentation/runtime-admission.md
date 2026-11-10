@@ -575,12 +575,15 @@ call refused before that point keeps the waiting query.
 A query pays a fresh meter at the producer limits, all before the copy is made:
 
 - four units of work a byte of text, as a line does;
-- the copy: one unit of work a byte of text the session holds (its source, its
-  lines, each declaration module, each loaded file, a waiting line, and the
-  absent and withdrawn names);
+- the copy: one unit of work a byte of text the session holds, each byte once
+  (its source, its lines, each declaration module, each loaded file, the
+  absent and withdrawn names, and a waiting line's text and stems). A line's
+  parsed module adds nodes, not bytes, so the charge grows linearly with the
+  session;
 - the copy's entries in nodes, each also one unit of work: the parsed nodes of
   every line, file and declaration module, the frame's bindings, the
-  declared-expression cache, the settled entries and the table nodes;
+  declared-expression cache, the settled entries, the table nodes and a
+  waiting line's file errors (each error also pays its file's stem in bytes);
 - then its checking and compile phase.
 
 A query that a limit refuses is `LimitExceeded`. Refused before its copy, it

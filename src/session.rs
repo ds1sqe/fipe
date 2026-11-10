@@ -535,40 +535,58 @@ impl Session {
         self.start(text, false, Some(context))
     }
     /// What [`Clone`] duplicates, for the query that copies the session to
-    /// pay for: `(bytes, entries)`. Bytes are the text the session holds
-    /// or was parsed from: the source and its lines, each declaration
-    /// module and loaded file, a waiting line, and the absent and withdrawn
-    /// names. Entries are the parsed nodes of every line, file and
-    /// declaration module, the frame's bindings, the declared cache, the
-    /// settled entries and the table nodes. Each line's resolution and
-    /// typing, and the last line's undo, grow with those nodes.
+    /// pay for: `(bytes, entries)`, each held once.
+    ///
+    /// Bytes are the text the session holds: the source and its lines,
+    /// each declaration module's and loaded file's text, the absent and
+    /// withdrawn names, and a waiting line's text, stems and file errors'
+    /// stems. A line's module adds no bytes: its text is already counted
+    /// once in the lines, and its spans are offsets into the whole source.
+    ///
+    /// Entries are the parsed nodes of every line, file and declaration
+    /// module, the frame's bindings, the declared cache, the settled
+    /// entries, the table nodes and a waiting line's file errors. Each
+    /// line's resolution and typing, and the last line's undo, grow with
+    /// those nodes.
     pub(crate) fn admission_copy_size(&self) -> (usize, usize) {
-        let module = |m: &Module| {
-            (
-                m.span.end,
-                m.entries.len()
-                    + m.expressions.len()
-                    + m.patterns.len()
-                    + m.types.len(),
-            )
+        let nodes = |m: &Module| {
+            m.entries.len()
+                + m.expressions.len()
+                + m.patterns.len()
+                + m.types.len()
         };
         let declarations = &self.declarations;
-        let modules = core::iter::once(&declarations.prelude)
+        // Declaration modules and files are parsed from their own text, so
+        // a span end is the module's size.
+        let own = core::iter::once(&declarations.prelude)
             .chain(&declarations.commands)
             .chain(&declarations.modules)
             .map(|n| &n.module)
-            .chain(self.files.iter().map(|(_, m)| m))
-            .chain(self.frame.lines.iter().map(|line| &line.module));
-        let (mut bytes, mut entries) = (0usize, 0usize);
-        for (b, e) in modules.map(module) {
-            bytes = bytes.saturating_add(b);
-            entries = entries.saturating_add(e);
+            .chain(self.files.iter().map(|(_, m)| m));
+        let (mut bytes, mut entries) = (self.source.len(), 0usize);
+        for m in own {
+            bytes = bytes.saturating_add(m.span.end);
+            entries = entries.saturating_add(nodes(m));
         }
-        let names = self.absent.iter().chain(&self.withdrawn);
-        let texts = self.lines.iter().map(|(text, _)| text);
-        let pending = self.pending.iter().map(|p| &p.text);
-        for text in names.chain(texts).chain(pending) {
-            bytes = bytes.saturating_add(text.len());
+        for line in &self.frame.lines {
+            entries = entries.saturating_add(nodes(&line.module));
+        }
+        let mut held = |text: &String| bytes = bytes.saturating_add(text.len());
+        self.absent
+            .iter()
+            .chain(&self.withdrawn)
+            .for_each(&mut held);
+        self.lines.iter().map(|(text, _)| text).for_each(&mut held);
+        if let Some(p) = &self.pending {
+            held(&p.text);
+            p.waiting.iter().chain(&p.absent).for_each(&mut held);
+            p.loaded.iter().chain(&p.absent_before).for_each(&mut held);
+            for error in &p.errors {
+                if let Diagnostic::File { stem, .. } = error {
+                    held(stem);
+                }
+            }
+            entries = entries.saturating_add(p.errors.len());
         }
         let frame = &self.frame;
         let declared = &self.declared;
@@ -581,13 +599,12 @@ impl Session {
             frame.members.len(),
             frame.constructors.len(),
             declared.expressions.borrow().len(),
-            declared.files.borrow().len(),
             declared.values.borrow().len(),
             self.settled.iter().map(Vec::len).sum(),
             self.admission_tables().map_or(0, |t| t.nodes.len()),
         ];
         let entries = counts.iter().fold(entries, |n, c| n.saturating_add(*c));
-        (bytes.saturating_add(self.source.len()), entries)
+        (bytes, entries)
     }
     pub(crate) fn admission_reply(
         &mut self,

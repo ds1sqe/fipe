@@ -2465,10 +2465,11 @@ impl CheckedSession {
     ///
     /// It pays a fresh meter at the producer limits, before the copy: the
     /// text as a line does, then the copy, with the bytes of text the
-    /// session holds (source, lines, declaration modules and loaded files)
+    /// session holds, each once (source, lines, declaration modules, loaded
+    /// files, absent and withdrawn names, a waiting line's text and stems)
     /// in work and its entries (parsed nodes, bindings, cached and settled
-    /// entries, table nodes) in nodes and as much work again. Then it pays
-    /// its checking and compile phase.
+    /// entries, table nodes, a waiting line's file errors) in nodes and as
+    /// much work again. Then it pays its checking and compile phase.
     ///
     /// # Errors
     ///
