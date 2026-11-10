@@ -282,6 +282,40 @@ fn a_query_leaves_the_session_unchanged() {
     ));
 }
 
+/// A query waiting for a file is abandoned by a later query and by a
+/// withdrawal: no reply is owed after either.
+#[test]
+fn a_waiting_query_is_abandoned_by_a_query_and_by_a_withdrawal() {
+    let mut session = checked(check::Options::default());
+    new(&mut session, "x = 1", true);
+    let waiting = |session: &mut CheckedSession| {
+        assert!(matches!(
+            session.query("use helper\nhelper.double x"),
+            Outcome::Request(Request::File { .. })
+        ));
+    };
+    waiting(&mut session);
+    let Outcome::Done(Ok(report)) = session.query("x + 1") else {
+        panic!("the second query did not finish");
+    };
+    assert!(report.diagnostics().is_empty());
+    assert!(matches!(
+        session.reply(Reply::File(file("helper"))),
+        Err(PrepareError::InvalidState)
+    ));
+    let line = new(&mut session, "z = 2", true);
+    waiting(&mut session);
+    assert!(session
+        .withdraw(line.accepted().unwrap())
+        .unwrap()
+        .is_some());
+    assert!(matches!(
+        session.reply(Reply::File(file("helper"))),
+        Err(PrepareError::InvalidState)
+    ));
+    assert_eq!(session.source(), "x = 1\n\n");
+}
+
 /// A query pays a fresh meter at the producer limits and is refused, with
 /// nothing changed, when it exceeds them.
 #[test]
