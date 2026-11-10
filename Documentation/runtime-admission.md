@@ -567,11 +567,25 @@ the report; neither a report nor a view holds a Unit or the session's tables.
 session, so it publishes nothing, accepts nothing and changes nothing a later
 line reads: the next line and its charges are those of a session that never
 queried. A file the query loads stays in the copy, and a later line that uses
-it asks for it again. A file request is answered with `reply`; the next `line`,
-`query` or `withdraw` abandons it. A query pays a fresh meter at the producer
-limits: four units of work a byte of text, as a line does, the copy by the
-source bytes in work and the table nodes in nodes, then its checking and
-compile phase. Past a limit it is `LimitExceeded`, with nothing changed.
+it asks for it again. A file request is answered with `reply`. A later `line`
+or `query` abandons it once that call has paid for its text (and, for a query,
+its copy), even if it is refused later; so does a `withdraw` that succeeds. A
+call refused before that point keeps the waiting query.
+
+A query pays a fresh meter at the producer limits, all before the copy is made:
+
+- four units of work a byte of text, as a line does;
+- the copy: one unit of work a byte of text the session holds (its source, its
+  lines, each declaration module, each loaded file, a waiting line, and the
+  absent and withdrawn names);
+- the copy's entries in nodes, each also one unit of work: the parsed nodes of
+  every line, file and declaration module, the frame's bindings, the
+  declared-expression cache, the settled entries and the table nodes;
+- then its checking and compile phase.
+
+A query that a limit refuses is `LimitExceeded`. Refused before its copy, it
+changes nothing, a waiting query included. Refused later, it has abandoned the
+waiting query and changed nothing else.
 
 `strict` and `compile_budget` set the options of the lines and queries to
 come; accepted lines keep their checks. The session interface cache and its
