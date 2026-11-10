@@ -108,8 +108,9 @@ determine the available operations, and replies are checked against them.
 
 Runnable examples: [pure evaluation](examples/embed.rs) and
 [a custom host function](examples/custom_host.rs). For scripts that need the
-standard host, use [`fipe-host`](tools/host/README.md): `load`, `Policy` and
-`Host::run` provide loading, write roots and execution. See the
+standard host, use [`fipe-host`](tools/host/README.md): `load_checked`, `Policy`
+and `Host::run` provide loading, write roots and execution proved before its
+first effect. See the
 [embedding API](Documentation/api/09-embed.md) for sessions and stepping.
 
 ## Choose a package

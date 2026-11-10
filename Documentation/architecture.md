@@ -27,8 +27,9 @@ so an application may supply its own `text.open` and `fs.fs`. See the
 
 ## Standard CLI path
 
-`fipe run` in `fipe-cli` uses `fipe-host` to load and check sources and run the
-VM. Core checks and evaluates; Embed returns call requests and line values;
+`fipe run` in `fipe-cli` uses `fipe-host` to load and check sources, prove the
+run against Standard's handler table ([runtime admission](runtime-admission.md))
+and run the VM. Core checks and evaluates; Embed returns call requests and line values;
 Standard answers with OS operations and applies its sink policy. Standard owns
 its [write roots and output rules](../tools/host/README.md), rather than Core
 or Embed granting OS access. `fipe repl` also selects Standard.

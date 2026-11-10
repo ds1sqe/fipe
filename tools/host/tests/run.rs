@@ -64,7 +64,7 @@ fn run_with(
     let policy = Policy::new(cwd, allow).unwrap();
     let mut host = Host::new(policy)
         .with_args(args.iter().map(|arg| String::from(*arg)).collect());
-    let (observation, exit) = host.run(&script, &mut &input[..], None);
+    let (observation, exit) = host.run_trusted(&script, &mut &input[..], None);
     Ran {
         success: String::from_utf8(observation.success).unwrap(),
         error: String::from_utf8(observation.error).unwrap(),
@@ -388,7 +388,7 @@ fn a_streaming_host_writes_as_the_run_goes_and_keeps_nothing() {
     let (out, err) = (Shared::default(), Shared::default());
     let mut host = Host::new(Policy::new(&temp.0, &[]).unwrap())
         .streaming(out.clone(), err.clone());
-    let (observation, exit) = host.run(&script, &mut &b""[..], None);
+    let (observation, exit) = host.run_trusted(&script, &mut &b""[..], None);
     assert_eq!(exit, 1);
     assert_eq!(observation.success, b"");
     assert_eq!(observation.error, b"");
@@ -523,7 +523,8 @@ fn output_pre_and_post_call_failures_preserve_earlier_effects_only() {
             let out = FailingOutput::new(mode);
             let mut host = Host::new(Policy::new(&temp.0, &[]).unwrap())
                 .streaming(out.clone(), Shared::default());
-            let (observation, code) = host.run(&script, &mut &b""[..], None);
+            let (observation, code) =
+                host.run_trusted(&script, &mut &b""[..], None);
             assert_eq!(code, 1);
             assert!(output_fault(&observation.result)
                 .contains("cannot write output"));
@@ -548,7 +549,8 @@ fn output_terminal_failure_changes_success_but_preserves_a_primary_fault() {
     for mode in [OutputFailure::Write, OutputFailure::Flush] {
         let mut host = Host::new(Policy::new(&temp.0, &[]).unwrap())
             .streaming(FailingOutput::new(mode), Shared::default());
-        let (observation, code) = host.run(&script, &mut &b""[..], None);
+        let (observation, code) =
+            host.run_trusted(&script, &mut &b""[..], None);
         assert_eq!(code, 1);
         assert!(
             output_fault(&observation.result).contains("cannot write output")
@@ -557,7 +559,7 @@ fn output_terminal_failure_changes_success_but_preserves_a_primary_fault() {
     let script = load(&temp.file("fault.fipe", "cat ./absent\n")).unwrap();
     let mut host = Host::new(Policy::new(&temp.0, &[]).unwrap())
         .streaming(Shared::default(), FailingOutput::new(OutputFailure::Write));
-    let (observation, code) = host.run(&script, &mut &b""[..], None);
+    let (observation, code) = host.run_trusted(&script, &mut &b""[..], None);
     assert_eq!(code, 1);
     assert!(output_fault(&observation.result).contains("no entry ./absent"));
     assert!(host.flush().is_err());
@@ -573,7 +575,8 @@ fn output_input_refusal_keeps_its_primary_fault_and_exit_two() {
     let script = load(&path).unwrap();
     let mut host = Host::new(Policy::new(&temp.0, &[]).unwrap())
         .streaming(Shared::default(), FailingOutput::new(OutputFailure::Flush));
-    let (observation, code) = host.run(&script, &mut &b"\xff"[..], None);
+    let (observation, code) =
+        host.run_trusted(&script, &mut &b"\xff"[..], None);
     assert_eq!(code, 2);
     assert_eq!(
         output_fault(&observation.result),
@@ -605,7 +608,7 @@ fn output_poisoned_reuse_refuses_before_input_until_writers_are_replaced() {
     assert!(host.flush().is_err());
     let reads = std::rc::Rc::new(std::cell::Cell::new(0));
     let (observation, code) =
-        host.run(&script, &mut InputSpy(reads.clone()), None);
+        host.run_trusted(&script, &mut InputSpy(reads.clone()), None);
     assert_eq!(code, 2);
     assert_eq!(reads.get(), 0);
     assert!(!temp.path("after").exists());
@@ -613,7 +616,7 @@ fn output_poisoned_reuse_refuses_before_input_until_writers_are_replaced() {
     assert!(output_fault(&observation.result).contains("cannot write output"));
     let out = Shared::default();
     let mut host = host.streaming(out.clone(), Shared::default());
-    let (_, code) = host.run(&script, &mut &b"ok"[..], None);
+    let (_, code) = host.run_trusted(&script, &mut &b"ok"[..], None);
     assert_eq!(code, 0);
     assert_eq!(fs::read(temp.path("after")).unwrap(), b"no");
     assert_eq!(out.0.borrow().as_slice(), b"2\n");

@@ -7,7 +7,8 @@ and supply its own declarations and request replies.
 The std host runs a Fipe script against the real machine: its files,
 its arguments and its environment. `fipe run`, `fipe repl`, a live DAP
 launch and a native executable answer through it, so one script gives
-the same bytes and exit code under each. This README is the host's
+the same bytes and exit code under each (under `fipe run`, once
+admission admits it; see [Guarded runtime](#guarded-runtime)). This README is the host's
 documented contract ([host](../../Documentation/spec/09-host.md)
 §Input, output and observation): its declarations, sink policy, input,
 exit codes and write roots. The conformance host
@@ -57,7 +58,7 @@ it.
 ## Runners
 
 `fipe run`, `fipe repl` and `fipe build` ([`tools/fipe`](../fipe/README.md))
-run through `Host::run`, `Host::answer` and a built executable's
+run through `load_checked` + `Host::run`, `Host::answer` and a built executable's
 in-process host ([`tools/native`](../native/README.md) §Running); a
 runner streams the output as the run makes it (`Host::streaming`),
 after each host call and at the end. `fipe repl` shows each line's value
@@ -110,11 +111,11 @@ Natural = text => text | lines | len` then `count`.
 | --- | --- |
 | 0 | the run ended with a value that is not an `Err` |
 | 1 | the run ended with `Err e`, or Faulted |
-| 2 | the script could not run: it does not check, or its input is refused |
+| 2 | the script could not run: it does not check, admission refuses it, or its input is refused |
 
 ## Streaming output failures
 
-`Host::run` flushes earlier main lines before performing the next request,
+`Host::run` and `Host::run_trusted` flush earlier main lines before performing the next request,
 and flushes output made by a request before continuing the VM. A newly observed
 write or flush failure ends that run with exit1; earlier effects remain and later
 request effects are not performed. A primary Fault remains primary. An input
@@ -135,9 +136,9 @@ fatal adapter path are separately tracked; this is not a whole-REPL output claim
 
 ## Guarded runtime
 
-Beside the legacy path, the host serves the guarded runtime
-([runtime admission](../../Documentation/runtime-admission.md)). No runner
-uses it yet; `Host::run`, `Host::answer` and the CLI keep the legacy path.
+`Host::run` serves the guarded runtime
+([runtime admission](../../Documentation/runtime-admission.md)); `fipe run`
+runs every script through it.
 
 - `Host::profile(interface())` is the handler table: one entry for each
   std member, dispatching to the same body `Host::answer` runs. `grep`,
@@ -147,16 +148,26 @@ uses it yet; `Host::run`, `Host::answer` and the CLI keep the legacy path.
 - `load_checked` reads the same graph as `load` and checks it with
   `Executable::check_script` (`check_at` semantics), returning every
   diagnostic located as `load` locates it.
-- `Host::run_checked` refuses a known failed stream first, then proves the
+- `Host::run` refuses a known failed stream first, then proves the
   whole run before reading the input once (only for a `String` or
-  `Vec<U8>` spot), and only then resets the sink. A refusal writes
-  `fault in main at <last line>: host: <reason>` and exits 2 with no
-  effect; an admitted run keeps the sink policy, exit codes and
-  output-failure precedence of `Host::run`.
+  `Vec<U8>` spot), and only then resets the sink. A refusal exits 2 with
+  no effect and nothing else written. An input or output refusal writes
+  `fault in main at <last line>: host: <reason>`, as the trusted path
+  does. A run the gate cannot prove writes a diagnostic at the construct
+  it could not prove, then that construct's first source line:
 
-Today admission refuses most ordinary scripts `Incomplete`: Host reply data
-read by code (`first cli.args`, `e.size`) and native results derived from
-the input (`len (lines text)`); see the `core04-walk-precision` gate.
+  ```text
+  script.fipe:4:10: the run is not admitted: admission cannot follow every host call this code may make
+      show (B 1)
+  ```
+
+  The site is read against the entry file; a site inside a used module
+  or the prelude cannot be told apart yet. An admitted run keeps the
+  sink policy, exit codes and output-failure precedence above.
+- Nothing falls back to the trusted path. `load` + `Host::run_trusted`
+  remains the explicit legacy trusted path: no admission, effects as the
+  run goes, for trusted scripts only. `fipe repl`, `fipe test`, a live
+  DAP launch and native executables still use the legacy path.
 
 ## Development
 

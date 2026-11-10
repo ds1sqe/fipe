@@ -1,18 +1,18 @@
 //! The std host: Fipe scripts against the real machine, under the
 //! contract `tools/host/README.md` documents.
 //!
-//! [`load`] reads and checks a script; [`Host::run`] runs it, answering
-//! each host call with a real effect under the [`Policy`]'s write
-//! roots, and gives the observation and the exit code. A driver that
+//! [`load_checked`] reads and checks a script; [`Host::run`] proves the
+//! whole run against [`Host::profile`], the std host's handler table,
+//! before any effect or input read, then answers each host call with a
+//! real effect under the [`Policy`]'s write roots, and gives the
+//! observation and the exit code. `fipe run` runs scripts this way.
+//!
+//! The legacy trusted path is beside it: [`load`] reads a script and
+//! [`Host::run_trusted`] runs it with no admission. A driver that
 //! runs the machine itself (a REPL, a debugger, a native runtime) calls
 //! [`Host::answer`] for each request, writes main lines through
 //! [`Sink`], takes its [`input`] and ends with [`exit_code`]; with
 //! [`Host::streaming`] the output reaches its writers as it is made.
-//!
-//! The guarded runtime ([`fipe::admission`]) is beside it:
-//! [`load_checked`] produces a [`CheckedScript`], and
-//! [`Host::run_checked`] proves the whole run against [`Host::profile`],
-//! the std host's handler table, before any effect or input read.
 #![forbid(unsafe_code)]
 
 pub mod format;
@@ -32,7 +32,7 @@ pub use sink::{located, Sink};
 use fipe::{
     admission::{
         AcquireError, CheckedMachine, InputDescriptor, Interface, Limits,
-        Profile, RunError, RunLimits, RunView,
+        Locator, Profile, RunBound, RunError, RunLimits, RunView,
     },
     decl::Declarations,
     embed::{Outcome, Reply},
@@ -215,13 +215,19 @@ impl Host {
         self
     }
 
-    /// Run a script under a budget: host input from `input` when its
-    /// last line opens a `String` or `Vec<U8>` spot, each host call
-    /// answered, main lines and Faults written by the sink policy. The
-    /// observation and the exit code: 0 a value, 1 an `Err` value, Fault
-    /// or new output failure, 2 input or a known failed stream refused
-    /// before any effect. A secondary output failure preserves a primary Fault.
-    pub fn run(
+    /// Run a [`load`]ed script on the legacy trusted path, with no
+    /// admission: the run starts at once and each host call is answered
+    /// as it comes, so a script makes its effects before anything it
+    /// reaches later could be refused. Use it only for trusted scripts;
+    /// [`Host::run`] proves the run first.
+    ///
+    /// Host input comes from `input` when the last line opens a `String`
+    /// or `Vec<U8>` spot; main lines and Faults are written by the sink
+    /// policy. The observation and the exit code: 0 a value, 1 an `Err`
+    /// value, Fault or new output failure, 2 input or a known failed
+    /// stream refused before any effect. A secondary output failure
+    /// preserves a primary Fault.
+    pub fn run_trusted(
         &mut self,
         script: &Script,
         input: &mut dyn Read,
@@ -329,8 +335,8 @@ impl Host {
         (observation, 2)
     }
 
-    /// Run a checked script under a budget, as [`Host::run`] runs a
-    /// script, with admission first (the C8 order):
+    /// Run a [`load_checked`] script under a budget, admission first
+    /// (the C8 order); `fipe run` runs scripts this way:
     ///
     /// 1. A known failed stream refuses the run; nothing is proved,
     ///    reset or read.
@@ -339,18 +345,25 @@ impl Host {
     ///    a `String` or `Vec<U8>` spot, then proves the value and
     ///    commits.
     /// 3. Only then is the sink reset; each call is answered by its
-    ///    entry, and the output is written and flushed as [`Host::run`]
-    ///    writes it.
+    ///    entry; main lines and Faults are written by the sink policy
+    ///    and flushed before each effect, after each call and at the end.
     ///
-    /// A refusal is located at the entry's last line on the error
-    /// output, with exit 2; the script made no effect and wrote nothing.
-    /// An admitted run gives its observation with the exit codes and
-    /// output-failure precedence of [`Host::run`].
+    /// A refusal is written to the error output with exit 2; the script
+    /// made no effect and wrote nothing else. A gate refusal is located
+    /// as a diagnostic at the construct the gate could not prove:
+    /// `<path>:<line>:<column>: the run is not admitted: <why>`, then the
+    /// construct's source; input and output refusals keep the words of
+    /// [`Host::run_trusted`]. Nothing falls back to the trusted path.
+    ///
+    /// An admitted run gives its observation and the exit code: 0 a
+    /// value, 1 an `Err` value, Fault or new output failure. A failure of
+    /// the final flush turns only a successful result into that Fault; a
+    /// secondary output failure preserves a primary Fault.
     ///
     /// # Panics
     /// When the std profile does not bind its own interface, a defect
     /// the tests catch.
-    pub fn run_checked(
+    pub fn run(
         &mut self,
         script: &CheckedScript,
         input: &mut dyn Read,
@@ -421,7 +434,7 @@ impl Host {
 
     /// Dispatch each owed call to its entry until the run ends: its
     /// result and trace. The output is written and flushed around each
-    /// call as [`Host::run`] does.
+    /// call as [`Host::run_trusted`] does.
     fn drive_checked(
         &mut self,
         machine: &mut CheckedMachine<'static, Self, Reply>,
@@ -481,36 +494,126 @@ impl Host {
         }
     }
 
-    /// A checked run refused before any effect: the refusal located at
-    /// the entry's last line, written to the error output, and exit 2.
+    /// A checked run refused before any effect, written to the error
+    /// output, and exit 2: a gate refusal as a diagnostic at its site,
+    /// any other as the legacy run's Fault at the entry's last line.
     fn refuse_checked(
         &mut self,
         script: &CheckedScript,
         refusal: Refusal,
     ) -> (Result<Observation, Refused>, u8) {
-        let reason = match &refusal {
-            Refusal::Output(reason) | Refusal::Input(reason) => reason.clone(),
-            // The legacy run's own words for an input spot it cannot take.
-            Refusal::Admission(RunError::InputArity { spots }) => {
-                vm::InputError { spots: *spots }.to_string()
-            }
-            Refusal::Admission(error) => {
-                format!("the run is not admitted: {error:?}")
-            }
-        };
         let (line, column) = script.last_line;
-        self.sink = Sink::new();
-        self.sink.error.extend(
+        let fault = |reason: String| {
             format!(
                 "fault in main at {line}:{column}: {}\n",
                 Reason::Host(reason)
             )
-            .as_bytes(),
-        );
+        };
+        let message = match &refusal {
+            Refusal::Output(reason) | Refusal::Input(reason) => {
+                fault(reason.clone())
+            }
+            // The legacy run's own words for an input spot it cannot take.
+            Refusal::Admission(RunError::InputArity { spots }) => {
+                fault(vm::InputError { spots: *spots }.to_string())
+            }
+            Refusal::Admission(error) => not_admitted(script, error),
+        };
+        self.sink = Sink::new();
+        self.sink.error.extend(message.as_bytes());
         // Flush retains a secondary stream failure; the refusal stays primary.
         let _secondary_output_error = self.flush().err();
         let error = std::mem::take(&mut self.sink.error);
         (Err(Refused { refusal, error }), 2)
+    }
+}
+
+/// A gate refusal as a diagnostic, `<path>:<line>:<column>: the run is
+/// not admitted: <why>`, then the refused construct's first source line.
+/// Without a site it is located at the entry's last line.
+fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
+    let (why, at) = admission_words(error);
+    let main = script.sources.first().map_or("", |(_, text)| text.as_str());
+    // ponytail: a `Locator` names no file, so its span is read against
+    // the entry; a site in a used module or the prelude would show the
+    // entry's text there. Locate by namespace once Core's `Locator`
+    // carries one.
+    let site = at
+        .map(|at| at.span)
+        .filter(|span| span.end > span.start)
+        .and_then(|span| Some((span, main.get(span.start..span.end)?)));
+    let Some((span, text)) = site else {
+        let (line, column) = script.last_line;
+        let path = script.path.display();
+        return format!(
+            "{path}:{line}:{column}: the run is not admitted: {why}\n"
+        );
+    };
+    let (line, column) = fipe::token::Source::new(main).line_col(span.start);
+    let first = text.lines().next().unwrap_or_default();
+    let more = if first.len() < text.trim_end().len() {
+        " ..."
+    } else {
+        ""
+    };
+    format!(
+        "{}:{line}:{column}: the run is not admitted: {why}\n    {first}{more}\n",
+        script.path.display()
+    )
+}
+
+/// What a gate refusal means to a script's author, and its site.
+fn admission_words(error: &RunError) -> (String, Option<&Locator>) {
+    match error {
+        RunError::Incomplete { at } => (
+            "admission cannot follow every host call this code may make".into(),
+            Some(at),
+        ),
+        RunError::MissingMember { at, .. } => (
+            "the std host does not implement this member".into(),
+            Some(at),
+        ),
+        RunError::IncompatibleInterface { at, .. } => (
+            "the std host's handler does not fit this member's declaration"
+                .into(),
+            Some(at),
+        ),
+        RunError::UnsupportedTransport { at, .. } => (
+            "the std host cannot carry this member's values".into(),
+            Some(at),
+        ),
+        RunError::MissingIntrinsic { at, .. }
+        | RunError::IncompatibleIntrinsic { at, .. } => (
+            "this runtime lacks an intrinsic the code uses".into(),
+            Some(at),
+        ),
+        RunError::InputMismatch { at }
+        | RunError::InvalidInputReference { at } => (
+            "the input does not fit the script's input spot".into(),
+            Some(at),
+        ),
+        RunError::LimitExceeded { bound, at } => {
+            let bound = match bound {
+                RunBound::Nodes => "nodes",
+                RunBound::Edges => "edges",
+                RunBound::Members => "members",
+                RunBound::Work => "work",
+            };
+            (
+                format!("the run exceeds the admission limit on {bound}"),
+                Some(at),
+            )
+        }
+        RunError::InputArity { spots } => {
+            (vm::InputError { spots: *spots }.to_string(), None)
+        }
+        // A defect of the std profile or of admission itself: named by
+        // its variant, located at the last line.
+        error => {
+            let debug = format!("{error:?}");
+            let name = debug.split([' ', '{']).next().unwrap_or_default();
+            (format!("an internal admission error ({name})"), None)
+        }
     }
 }
 
@@ -628,10 +731,10 @@ mod profile_cache_tests {
         let script = load_checked(&dir.join("hello.fipe")).unwrap();
         let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
         assert!(host.profile.get().is_none());
-        let (first, exit) = host.run_checked(&script, &mut io::empty(), None);
+        let (first, exit) = host.run(&script, &mut io::empty(), None);
         assert_eq!(exit, 0);
         let built = Rc::clone(host.profile.get().unwrap());
-        let (second, again) = host.run_checked(&script, &mut io::empty(), None);
+        let (second, again) = host.run(&script, &mut io::empty(), None);
         assert_eq!(again, 0);
         assert!(Rc::ptr_eq(&built, host.profile.get().unwrap()));
         let (first, second) = (first.unwrap(), second.unwrap());

@@ -14,13 +14,25 @@ fipe help
 ```
 
 `run` loads the script and the file modules it `use`s beside it, checks
-the unit against the std host's declarations and runs it: the success
-output to stdout and the error output to stderr as the run goes, stdin
-as host input when the last line takes it, the arguments after `--` as
-`cli.args`, `--budget` the VM's charge units (unbounded otherwise).
-Exit 0 a value, 1 an `Err` value or a Fault, 2 when the script could
-not run: it does not check (each diagnostic as `FILE:LINE:COLUMN:
-reason`), or its input is refused.
+the unit against the std host's declarations, proves the whole run
+against the std host's handler table
+([runtime admission](../../Documentation/runtime-admission.md)) and only
+then runs it: the success output to stdout and the error output to
+stderr as the run goes, stdin as host input when the last line takes
+it, the arguments after `--` as `cli.args`, `--budget` the VM's charge
+units (unbounded otherwise). Exit 0 a value, 1 an `Err` value or a
+Fault, 2 when the script could not run: it does not check (each
+diagnostic as `FILE:LINE:COLUMN: reason`), admission refuses it, or its
+input is refused. A refused script makes no effect and writes only its
+refusal; admission reads stdin only after the run is proved. A run
+admission cannot prove is reported as
+
+```text
+FILE:LINE:COLUMN: the run is not admitted: <why>
+    <the refused construct's source line>
+```
+
+and is never run some other way.
 
 On Linux with `env -S`, an executable script can start with
 `#!/usr/bin/env -S fipe run` (`fipe` must be on `PATH`). Set its executable
@@ -50,9 +62,10 @@ LLVM IR compiled by `clang-23`, linked against the same runtime. Exit 0
 when built, 1 when it cannot be built or linked, 2 when the script does
 not check.
 
-One script gives equal stdout, stderr and exit code under `run` and
-as an executable from either backend; `tests/cli.rs` holds that for
-exit 0, 1 and 2.
+`build` and `check` do not use admission. Every script `run` admits
+gives equal stdout, stderr and exit code under `run` and as an
+executable from either backend; `tests/cli.rs` holds that for exit 0,
+1 and 2.
 
 ## Development
 

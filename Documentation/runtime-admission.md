@@ -752,5 +752,6 @@ Sources: [`RunError`](../src/admission/runtime.rs),
   later refusal or Fault.
 - **Consumed input.** A delayed-input entry refused after its read, or whose
   reader fails, does not restore the input the reader consumed.
-- **Other routes.** Standard, the REPL, the debug adapter, FFI providers and the
-  native and LLVM backends do not use this path yet.
+- **Other routes.** Standard's `Host::run`, and so `fipe run`, uses this path;
+  `Host::run_trusted` keeps the legacy one. The REPL, the debug adapter, FFI
+  providers and the native and LLVM backends do not use this path yet.

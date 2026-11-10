@@ -1,6 +1,7 @@
 //! The checked path against the real std host: `load_checked` +
-//! `Host::run_checked` admits a run before any effect or input read, and
-//! an admitted run writes and exits as `load` + `Host::run` does.
+//! `Host::run` admits a run before any effect or input read, and an
+//! admitted run writes and exits as the trusted `load` +
+//! `Host::run_trusted` does.
 use fipe::{
     admission::{
         CheckedMachine, Executable, Interface, Limits, ProducerLimits,
@@ -101,13 +102,14 @@ fn both(
     let temp = Temp::new();
     let path = temp.file("script.fipe", script);
     let legacy = load(&path).unwrap_or_else(|error| panic!("{error}"));
-    let (observation, exit) = temp.host().run(&legacy, &mut &input[..], None);
+    let (observation, exit) =
+        temp.host().run_trusted(&legacy, &mut &input[..], None);
     let legacy = (observation.success, observation.error, exit);
     let temp = Temp::new();
     let path = temp.file("script.fipe", script);
     let checked = load_checked(&path).unwrap_or_else(|error| panic!("{error}"));
     let (mut spy, reads) = Spy::new(input);
-    let (ran, exit) = temp.host().run_checked(&checked, &mut spy, None);
+    let (ran, exit) = temp.host().run(&checked, &mut spy, None);
     let checked =
         ran.map(|observation| (observation.success, observation.error, exit));
     if checked.is_err() {
@@ -194,13 +196,13 @@ fn an_unproved_run_is_refused_before_any_effect_or_read() {
         "type B<T>: Show { v: T }\nimpl B<a>: Show { show = self => \"b\" }\nput ./touched \"x\"\nn = len (show (B 1))\ncount: String -> Integer = s => len s\ncount\n",
     );
     let script = load_checked(&path).unwrap();
-    let out = Shared::default();
+    let (out, err) = (Shared::default(), Shared::default());
     let mut host = temp
         .host()
         .with_args(vec![String::from("a")])
-        .streaming(out.clone(), Shared::default());
+        .streaming(out.clone(), err.clone());
     let (mut spy, reads) = Spy::new(b"input");
-    let (ran, exit) = host.run_checked(&script, &mut spy, None);
+    let (ran, exit) = host.run(&script, &mut spy, None);
     let refused = ran.unwrap_err();
     assert_eq!(exit, 2);
     assert!(
@@ -213,6 +215,110 @@ fn an_unproved_run_is_refused_before_any_effect_or_read() {
     assert_eq!(reads.get(), 0);
     assert!(!temp.path("touched").exists());
     assert!(out.0.borrow().is_empty());
+    // A diagnostic at the construct the gate could not prove, not a
+    // dump of the refusal.
+    assert_eq!(
+        String::from_utf8(err.0.take()).unwrap(),
+        format!(
+            "{}:4:10: the run is not admitted: admission cannot follow \
+             every host call this code may make\n    show (B 1)\n",
+            path.display()
+        )
+    );
+}
+
+/// The trusted path stays as it was: no admission, so the run the gate
+/// refuses above runs and makes its effect.
+#[test]
+fn the_trusted_path_runs_what_the_gate_refuses() {
+    let temp = Temp::new();
+    let path = temp.file(
+        "script.fipe",
+        "type B<T>: Show { v: T }\nimpl B<a>: Show { show = self => \"b\" }\nput ./touched \"x\"\nlen (show (B 1))\n",
+    );
+    let (observation, exit) =
+        temp.host()
+            .run_trusted(&load(&path).unwrap(), &mut &b""[..], None);
+    assert_eq!((observation.success.as_slice(), exit), (&b"1\n"[..], 0));
+    assert_eq!(fs::read(temp.path("touched")).unwrap(), b"x");
+    let (ran, exit) =
+        temp.host()
+            .run(&load_checked(&path).unwrap(), &mut &b""[..], None);
+    assert!(ran.is_err());
+    assert_eq!(exit, 2);
+}
+
+/// Each entry runs its own member's body: `put` replaces an existing
+/// file and `append` extends one, through the checked path.
+#[test]
+fn each_entry_dispatches_its_own_member() {
+    let temp = Temp::new();
+    temp.file("put.txt", "old");
+    temp.file("append.txt", "old");
+    let path = temp.file(
+        "script.fipe",
+        "put ./put.txt \"new\"\nappend ./append.txt \"new\"\n",
+    );
+    let (ran, exit) =
+        temp.host()
+            .run(&load_checked(&path).unwrap(), &mut &b""[..], None);
+    assert_eq!(exit, 0, "{:?}", ran.err());
+    assert_eq!(fs::read(temp.path("put.txt")).unwrap(), b"new");
+    assert_eq!(fs::read(temp.path("append.txt")).unwrap(), b"oldnew");
+}
+
+/// Input whose every read fails.
+struct Broken(Rc<Cell<usize>>);
+
+impl Read for Broken {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        self.0.set(self.0.get() + 1);
+        Err(io::Error::other("injected read failure"))
+    }
+}
+
+/// A stream that cannot be read is refused after the gate, with one
+/// read, no effect, no output, and the trusted path's words.
+#[test]
+fn an_unreadable_input_is_refused_without_effect() {
+    let script =
+        "put ./touched \"x\"\ncount: String -> Integer = s => len s\ncount\n";
+    let run = |checked: bool| {
+        let temp = Temp::new();
+        let path = temp.file("script.fipe", script);
+        let (out, err) = (Shared::default(), Shared::default());
+        let mut host = temp.host().streaming(out.clone(), err.clone());
+        let reads = Rc::new(Cell::new(0));
+        let mut input = Broken(Rc::clone(&reads));
+        let (refusal, exit) = if checked {
+            let (ran, exit) =
+                host.run(&load_checked(&path).unwrap(), &mut input, None);
+            (Some(ran.unwrap_err().refusal), exit)
+        } else {
+            let (_, exit) =
+                host.run_trusted(&load(&path).unwrap(), &mut input, None);
+            (None, exit)
+        };
+        assert_eq!(exit, 2);
+        assert_eq!(reads.get(), 1);
+        assert!(!temp.path("touched").exists());
+        assert!(out.0.borrow().is_empty());
+        let err = err.0.borrow().clone();
+        (refusal, err)
+    };
+    let (refusal, checked) = run(true);
+    assert_eq!(
+        refusal,
+        Some(Refusal::Input(String::from(
+            "cannot read the input: injected read failure"
+        )))
+    );
+    let (_, trusted) = run(false);
+    assert_eq!(checked, trusted);
+    assert_eq!(
+        checked,
+        b"fault in main at 3:1: host: cannot read the input: injected read failure\n"
+    );
 }
 
 /// The std profile over an interface with a member the std host does
@@ -329,11 +435,10 @@ fn output_failure_precedence_equals_the_legacy_run() {
                     temp.host().streaming(failing, Shared::default());
                 let observation = if checked {
                     let script = load_checked(&path).unwrap();
-                    let (ran, exit) =
-                        host.run_checked(&script, &mut &b""[..], None);
+                    let (ran, exit) = host.run(&script, &mut &b""[..], None);
                     (ran.unwrap(), exit)
                 } else {
-                    host.run(&load(&path).unwrap(), &mut &b""[..], None)
+                    host.run_trusted(&load(&path).unwrap(), &mut &b""[..], None)
                 };
                 let (observation, exit) = observation;
                 assert_eq!(exit, 1, "{script}");
@@ -355,7 +460,7 @@ fn output_failure_precedence_equals_the_legacy_run() {
     let path = temp.file("fault.fipe", "cat ./absent\n");
     let mut host = temp.host().streaming(Shared::default(), Failing::Write);
     let (ran, exit) =
-        host.run_checked(&load_checked(&path).unwrap(), &mut &b""[..], None);
+        host.run(&load_checked(&path).unwrap(), &mut &b""[..], None);
     assert_eq!(exit, 1);
     assert!(host_fault(&ran.unwrap().result).contains("no entry ./absent"));
 }
@@ -374,14 +479,14 @@ fn a_poisoned_stream_refuses_before_input_until_replaced() {
     host.sink.success.extend(b"poison");
     assert!(host.flush().is_err());
     let (mut spy, reads) = Spy::new(b"ok");
-    let (ran, exit) = host.run_checked(&script, &mut spy, None);
+    let (ran, exit) = host.run(&script, &mut spy, None);
     assert_eq!(exit, 2);
     assert_eq!(reads.get(), 0);
     assert!(matches!(ran.unwrap_err().refusal, Refusal::Output(_)));
     assert!(!temp.path("after").exists());
     let out = Shared::default();
     let mut host = host.streaming(out.clone(), Shared::default());
-    let (ran, exit) = host.run_checked(&script, &mut &b"ok"[..], None);
+    let (ran, exit) = host.run(&script, &mut &b"ok"[..], None);
     assert_eq!(exit, 0, "{:?}", ran.err());
     assert_eq!(fs::read(temp.path("after")).unwrap(), b"no");
     assert_eq!(out.0.borrow().as_slice(), b"2\n");

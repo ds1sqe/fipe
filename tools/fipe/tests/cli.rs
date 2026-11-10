@@ -266,6 +266,31 @@ fn check_exits_by_the_worst_file() {
     assert!(stderr.starts_with("--budget takes a number\n"), "{stderr}");
 }
 
+/// `run` proves the run first: one admission cannot prove is refused
+/// with exit 2 before its earlier `put`, writing only a diagnostic at
+/// the unproved construct, and never runs on the trusted path.
+#[test]
+fn run_refuses_an_unproved_script_before_any_effect() {
+    let dir = scratch("refused");
+    fs::write(
+        dir.join("unproved.fipe"),
+        "type B<T>: Show { v: T }\nimpl B<a>: Show { show = self => \"b\" }\nput ./touched \"x\"\nn = len (show (B 1))\ncount: String -> Integer = s => len s\ncount\n",
+    )
+    .unwrap();
+    let ran = shown(&fipe(&dir, &["run", "unproved.fipe"], b"input"));
+    assert_eq!(
+        ran,
+        (
+            String::new(),
+            "unproved.fipe:4:10: the run is not admitted: admission cannot \
+             follow every host call this code may make\n    show (B 1)\n"
+                .into(),
+            2
+        )
+    );
+    assert!(!dir.join("touched").exists());
+}
+
 #[test]
 fn writes_outside_the_roots_are_refused_in_each_runner_unless_allowed() {
     let root = scratch("roots");

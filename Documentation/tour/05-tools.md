@@ -9,8 +9,11 @@ fipe help
 ```
 
 `check` checks files without running them, exit 0 when all check.
-`run` is the tour's runner. `--budget N` bounds the run in the VM's
-units, so a recursion that never ends Faults instead of hanging.
+`run` is the tour's runner. It proves the whole run against the std
+host before the first effect ([runtime admission](../runtime-admission.md)),
+so a script it cannot prove exits 2 without touching anything.
+`--budget N` bounds the run in the VM's units, so a recursion that
+never ends Faults instead of hanging.
 
 ## The REPL
 
@@ -32,7 +35,8 @@ fipe> :t ls
 `fipe build wc.fipe -o wc --runtime libfipe_native_rt.a` compiles the
 script with the native backend into an x86-64 Linux executable. Run
 without a host pipe, it answers through the std host in the process:
-the same bytes and exit code as `fipe run`, its own arguments as
+the same bytes and exit code as `fipe run` gives once it admits the
+script, its own arguments as
 `cli.args`, `FIPE_ALLOW_WRITE` as the further write roots. The runtime
 archive is built from `tools/native/runtime`.
 

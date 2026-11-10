@@ -2,9 +2,11 @@
 //! (`tools/host/README.md`).
 //!
 //! - `fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]`
-//!   runs a script: the success output to stdout, the error output to
-//!   stderr, stdin as host input when the last line takes it; exit 0 a
-//!   value, 1 an `Err` or a Fault, 2 when it could not run.
+//!   proves a script's run against the std host's handler table, then
+//!   runs it: the success output to stdout, the error output to stderr,
+//!   stdin as host input when the last line takes it; exit 0 a value, 1
+//!   an `Err` or a Fault, 2 when it could not run or was refused before
+//!   any effect.
 //! - `fipe check FILE...` checks each file; exit 0 when all check, 1
 //!   when one does not, 2 when one cannot be read.
 //! - `fipe repl [--strict] [--budget N] [--compile-budget N]
@@ -25,7 +27,7 @@ mod doc;
 mod doctest;
 mod format;
 
-use fipe_host::{load, Host, LoadError, Policy};
+use fipe_host::{load, load_checked, Host, LoadError, Policy};
 use fipe_native::{codec::Unit, elf, link, lower};
 use std::{
     fs,
@@ -221,11 +223,13 @@ fn run(args: &[String]) -> Ran {
         )));
     }
     let file = one_file(&options)?;
-    let script =
-        load(Path::new(file)).map_err(|error| (2, error.to_string()))?;
+    let script = load_checked(Path::new(file))
+        .map_err(|error| (2, error.to_string()))?;
     let mut host = Host::new(policy(&options.allow)?)
         .with_args(options.args)
         .streaming(io::stdout(), io::stderr());
+    // A refusal is written and exits 2 before any effect; it never
+    // falls back to the trusted path.
     let (_, exit) = host.run(&script, &mut io::stdin().lock(), options.budget);
     Ok(exit)
 }

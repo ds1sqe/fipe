@@ -201,7 +201,9 @@ missing target components are prerequisites, not passing checks.
 
 For an application that wants the existing filesystem/environment/arguments host,
 use the [Standard runner and policy](../tools/host/README.md), with matching package
-versions. It supplies `load`, `Policy` and `Host::run`; a custom Kernel does not need
+versions. It supplies `load_checked`, `Policy` and `Host::run`, which proves a run
+before its first effect (`load` and `Host::run_trusted` stay as the legacy trusted
+path); a custom Kernel does not need
 to adopt its modules or write policy. This walkthrough intentionally declares its
 own `text.open` and `client.open`. Only `prelude` and `commands` are reserved.
 

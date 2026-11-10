@@ -25,7 +25,7 @@ pub struct Script {
 
 /// A script checked for the guarded runtime: its [`Executable`], as
 /// [`Executable::check_script`] produces it, run by
-/// [`Host::run_checked`](crate::Host::run_checked).
+/// [`Host::run`](crate::Host::run).
 pub struct CheckedScript {
     pub(crate) executable: Executable,
     /// The source of each namespace a Fault may name, as [`Script::sources`].
@@ -33,6 +33,8 @@ pub struct CheckedScript {
     /// The line and column of the entry's last line, where a refused
     /// run is located, as the legacy run locates it at the main line.
     pub(crate) last_line: (usize, usize),
+    /// The entry's path as it was read, where a gate refusal is located.
+    pub(crate) path: PathBuf,
 }
 
 /// A diagnostic located in the file it is about.
@@ -193,6 +195,7 @@ pub fn load_checked(path: &Path) -> Result<CheckedScript, LoadError> {
         executable,
         sources,
         last_line,
+        path: graph.entry.path,
     })
 }
 

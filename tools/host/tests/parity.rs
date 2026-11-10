@@ -1,7 +1,7 @@
 //! Parity of the checked path with the legacy one over the Standard-hosted
 //! scripts of `Documentation/dogfood` and `Documentation/examples`: each
-//! runs through `load` + `Host::run` and through `load_checked` +
-//! `Host::run_checked` in fresh copies of its directory, with the same
+//! runs through `load` + `Host::run_trusted` and through `load_checked` +
+//! `Host::run` in fresh copies of its directory, with the same
 //! arguments and input. Every admitted script must write the same bytes
 //! and exit alike; every refusal is listed with its error. With
 //! `FIPE_PARITY_TABLE` set, the table is written to that path.
@@ -109,8 +109,11 @@ fn legacy(
     let dir = fresh(group, name, "legacy");
     let script = load(&dir.join(format!("{name}.fipe")))
         .map_err(|error| error.to_string())?;
-    let (observation, exit) =
-        host(&dir, args).run(&script, &mut &input(&dir, file)[..], None);
+    let (observation, exit) = host(&dir, args).run_trusted(
+        &script,
+        &mut &input(&dir, file)[..],
+        None,
+    );
     Ok((observation.success, observation.error, exit))
 }
 
@@ -145,11 +148,8 @@ fn checked(
             }
         }
     };
-    let (ran, exit) = host(&dir, args).run_checked(
-        &script,
-        &mut &input(&dir, file)[..],
-        None,
-    );
+    let (ran, exit) =
+        host(&dir, args).run(&script, &mut &input(&dir, file)[..], None);
     match ran {
         Ok(observation) => {
             Checked::Ran((observation.success, observation.error, exit))
