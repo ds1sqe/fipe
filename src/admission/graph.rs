@@ -678,8 +678,10 @@ impl<'a> InputRoots<'a> {
                             ir::Derived::Cmp => "cmp",
                             _ => "show",
                         };
+                        let live = trace.contexts[cursor].entered_by.is_some();
                         let (entered, w) = trace.walk_rows(
                             program,
+                            live,
                             &[label],
                             shape.parameters(),
                             meter,
@@ -741,8 +743,10 @@ impl<'a> InputRoots<'a> {
                                 meter,
                             )?;
                         }
+                        let live = trace.contexts[cursor].entered_by.is_some();
                         let (walked, w) = trace.native_walk_rows(
                             program,
+                            live,
                             *declaration,
                             &shape,
                             meter,
@@ -7487,6 +7491,7 @@ impl<'a> Trace<'a> {
     fn native_walk_rows(
         &mut self,
         program: &crate::mir::Program,
+        live: bool,
         declaration: usize,
         shape: &crate::vm::admission::InvocationShape,
         meter: &Rc<RunMeter>,
@@ -7503,7 +7508,7 @@ impl<'a> Trace<'a> {
             NativeMembers::None | NativeMembers::Sort => Ok((Vec::new(), true)),
             NativeMembers::Unmodeled => Ok((Vec::new(), false)),
             NativeMembers::Walk(labels) => {
-                self.walk_rows(program, labels, parameters, meter)
+                self.walk_rows(program, live, labels, parameters, meter)
             }
             // A sequence or text extent is read without a member.
             NativeMembers::Len
@@ -7550,7 +7555,7 @@ impl<'a> Trace<'a> {
                     WalkedComparison::Unmodeled => Ok((Vec::new(), false)),
                     WalkedComparison::Definition(body, meanings, _) => {
                         let entered =
-                            self.enter_row(program, body, meanings, meter)?;
+                            self.enter_row(program, live, body, meanings, meter)?;
                         Ok(entered.map_or_else(
                             || (Vec::new(), false),
                             |target| (alloc::vec![target], true),
@@ -7564,20 +7569,24 @@ impl<'a> Trace<'a> {
     /// The context of a written row's function `body` a native calls,
     /// with no argument sources: its data-only parameters read as `Data`.
     /// `None` for a row that admits its input by a contract, whose guards
-    /// the graph does not attach here.
+    /// the graph does not attach here, and for a call whose context is not
+    /// `live` (entered) yet: its walk stays incomplete, as an unmodelled one
+    /// would, and retained code gains no row it never runs.
     fn enter_row(
         &mut self,
         program: &crate::mir::Program,
+        live: bool,
         body: usize,
         meanings: Forest,
         meter: &Rc<RunMeter>,
     ) -> Result<Option<usize>, RunError> {
         meter.work(1)?;
-        if program
-            .receiver_contexts
-            .get(body)
-            .and_then(Option::as_ref)
-            .is_some_and(|context| context.input_contract.is_some())
+        if !live
+            || program
+                .receiver_contexts
+                .get(body)
+                .and_then(Option::as_ref)
+                .is_some_and(|context| context.input_contract.is_some())
         {
             return Ok(None);
         }
@@ -7725,6 +7734,7 @@ impl<'a> Trace<'a> {
     fn walk_rows(
         &mut self,
         program: &crate::mir::Program,
+        live: bool,
         labels: &[&str],
         parameters: &[ir::Type],
         meter: &Rc<RunMeter>,
@@ -7797,8 +7807,9 @@ impl<'a> Trace<'a> {
                             if !self.data_only(program, &ty, meter)? {
                                 return Ok((targets, false));
                             }
-                            let Some(target) =
-                                self.enter_row(program, body, meanings, meter)?
+                            let Some(target) = self.enter_row(
+                                program, live, body, meanings, meter,
+                            )?
                             else {
                                 return Ok((targets, false));
                             };
@@ -25803,13 +25814,10 @@ mod tests {
     const ECHO_HOST: &str = "pub echo: Integer -> Integer";
 
     #[test]
-    fn member_walks_into_written_rows_are_entered_or_stay_incomplete() {
+    fn member_walks_into_written_rows_stay_incomplete() {
         // Each walk reaches a written row whose body asks the host: the VM
-        // runs it (one request). The `len` and `sum` walks do not enter it,
-        // so the walking call stays incomplete rather than certified; the
-        // `show`, `==`, `cmp` and `count` walks enter the row of a data-only
-        // value, so the walking call is complete (its row's Host call is
-        // checked by the profile, `tests/admission_walks.rs`).
+        // runs it (one request), so the graph, which does not enter it, must
+        // leave the walking call incomplete rather than certify it.
         let k_eq = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (methods.echo self.n) == other.n }\n";
         let k_show = "type K: Show { n: Integer }\nimpl K: Show { show = self => { x = methods.echo 1\n\"k\" } }\ntype W: Show { inner: K }\n";
         let int = (Scalar::Int, Scalar::Int);
@@ -25829,15 +25837,7 @@ mod tests {
             assert_eq!(asked, 1, "{defs}: the VM runs the written row");
             assert!(matches!(outcome, Outcome::Done(Ok(_))), "{defs}: {outcome:?}");
             let incomplete = traced.unwrap();
-            let entered = !matches!(walk, "len" | "sum");
-            assert_eq!(
-                incomplete.iter().any(|call| call == walk),
-                !entered,
-                "{defs}: {incomplete:?}"
-            );
-            if entered {
-                assert!(incomplete.is_empty(), "{defs}: {incomplete:?}");
-            }
+            assert!(incomplete.iter().any(|call| call == walk), "{defs}: {incomplete:?}");
         }
         // Negative controls: walks that meet no written row stay complete.
         for (defs, places) in [

@@ -312,6 +312,15 @@ fn written_rows_reach_their_members() {
 }
 
 #[test]
+fn written_rows_in_code_the_run_never_enters_add_no_members() {
+    // `f` is returned, not called: its walk's row, which calls the unbound
+    // `echo`, is not part of this run.
+    assert_admitted(
+        "type E: Show { x: Integer }\nimpl E: Show { show = self => show (fs.echo self.x) }\ng = fs.good 1\nf: Integer -> String = k => show (E k)\nf",
+    );
+}
+
+#[test]
 fn stored_globals_read_before_main_returned_stay_refused() {
     // Main itself calls the reader, so the read may precede the store.
     assert_refused_with(
