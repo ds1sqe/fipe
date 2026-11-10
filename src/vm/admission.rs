@@ -4294,6 +4294,89 @@ pub fn walked_comparison(
     prelude: &crate::value::Prelude,
     meter: &Rc<RunMeter>,
 ) -> Result<WalkedComparison, crate::admission::RunError> {
+    let ordering = Type::Meaning {
+        index: prelude.ordering.ok_or_else(|| {
+            crate::admission::RunError::InvalidReference {
+                at: crate::admission::Locator::default(),
+            }
+        })?,
+        arguments: alloc::vec::Vec::new(),
+    };
+    walked_row(
+        program,
+        shapes,
+        (WalkedMember::Cmp, &ordering),
+        key,
+        receiver,
+        prelude,
+        meter,
+    )
+}
+
+/// A member a native calls on a value with a written row: a structural walk
+/// (`walk.rs`) calls `show` with the receiver alone, `eq` and `cmp` with one
+/// other value; the free `read` (`written_read`) calls `read` with the text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WalkedMember {
+    Eq,
+    Cmp,
+    Show,
+    Read,
+}
+
+impl WalkedMember {
+    /// The member of a walk native's or derived walk's member label.
+    pub fn of(label: &str) -> Option<Self> {
+        match label {
+            "eq" => Some(Self::Eq),
+            "cmp" => Some(Self::Cmp),
+            "show" => Some(Self::Show),
+            _ => None,
+        }
+    }
+    const fn arity(self) -> usize {
+        match self {
+            Self::Show | Self::Read => 1,
+            Self::Eq | Self::Cmp => 2,
+        }
+    }
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Eq => "eq",
+            Self::Cmp => "cmp",
+            Self::Show => "show",
+            Self::Read => "read",
+        }
+    }
+    /// The fixed result meaning `member_invoke` gives a walk's row; `read`
+    /// has the call's own result.
+    pub fn result(self, prelude: &crate::value::Prelude) -> Option<Type> {
+        let index = match self {
+            Self::Eq => prelude.bool,
+            Self::Cmp => prelude.ordering,
+            Self::Show => prelude.string,
+            Self::Read => None,
+        }?;
+        Some(Type::Meaning {
+            index,
+            arguments: alloc::vec::Vec::new(),
+        })
+    }
+}
+
+/// Select the row of `member` a native enters for a value of type `key`
+/// (by the actual value when there is one, else by the type), as
+/// `member_invoke` and `written_read` select it, and its target as they
+/// call it with the `result` type.
+pub fn walked_row(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    (member, result): (WalkedMember, &Type),
+    key: &Type,
+    receiver: Option<&crate::value::Value>,
+    prelude: &crate::value::Prelude,
+    meter: &Rc<RunMeter>,
+) -> Result<WalkedComparison, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
         value::Reason,
@@ -4302,13 +4385,30 @@ pub fn walked_comparison(
     let selected = (|| {
         let invalid = || Reason::Host("invalid walked comparison".into());
         let tables = program.tables.borrow();
-        let Some(member) = super::natives::cmp_member(&tables, &work)? else {
+        let index = match member {
+            WalkedMember::Cmp => super::natives::cmp_member(&tables, &work)?,
+            // The member `Natives::members` finds by the same label.
+            WalkedMember::Eq | WalkedMember::Show | WalkedMember::Read => {
+                let label = member.label();
+                work.proof(
+                    u64::try_from(tables.dispatch.len())
+                        .map_err(|_| work.overflow())?
+                        .checked_mul(8)
+                        .ok_or_else(|| work.overflow())?,
+                )?;
+                tables
+                    .dispatch
+                    .iter()
+                    .position(|member| member.label == label)
+            }
+        };
+        let Some(index) = index else {
             return Ok(None);
         };
         let Some(selected) = super::dispatch::select_for(
             &tables,
             prelude,
-            member,
+            index,
             Some(key),
             receiver,
             &work,
@@ -4318,12 +4418,12 @@ pub fn walked_comparison(
         };
         let row = tables
             .dispatch
-            .get(member)
+            .get(index)
             .and_then(|member| member.rows.get(selected.row))
             .ok_or_else(invalid)?;
         let spot = row.receiver_spot.unwrap_or(0);
-        // A prelude declaration is an intrinsic ordering the walk keeps
-        // structural; any other declared row is a host's written row.
+        // A prelude declaration is an intrinsic the walk keeps structural;
+        // any other declared row is a host's written row.
         let written = match row.target {
             ir::Implementation::Definition { .. } => Some(true),
             ir::Implementation::Declared(declaration) => (Some(
@@ -4337,7 +4437,7 @@ pub fn walked_comparison(
                 .then_some(false),
             _ => None,
         };
-        Ok(Some((member, selected, written, spot)))
+        Ok(Some((index, selected, written, spot)))
     })()
     .map_err(|_: Reason| {
         meter.exhausted().map_or_else(
@@ -4350,7 +4450,7 @@ pub fn walked_comparison(
             },
         )
     })?;
-    let Some((member, selection, written, spot)) = selected else {
+    let Some((index, selection, written, spot)) = selected else {
         return Ok(WalkedComparison::Structural);
     };
     match written {
@@ -4358,23 +4458,18 @@ pub fn walked_comparison(
         Some(false) => return Ok(WalkedComparison::Unmodeled),
         None => return Ok(WalkedComparison::Structural),
     }
-    let ordering = Type::Meaning {
-        index: prelude.ordering.ok_or_else(|| RunError::InvalidReference {
-            at: Locator::default(),
-        })?,
-        arguments: alloc::vec::Vec::new(),
-    };
+    let arity = member.arity();
     Ok(
         match row_target(
             program,
             shapes,
-            &(member, selection),
-            2,
-            &ordering,
+            &(index, selection),
+            arity,
+            result,
             meter,
         )? {
             Some(DefaultTarget::Function { body, meanings, .. })
-                if spot < 2 =>
+                if spot < arity =>
             {
                 WalkedComparison::Definition(body, meanings, spot)
             }

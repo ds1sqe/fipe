@@ -352,6 +352,8 @@ impl<'a> InputRoots<'a> {
             roots: Vec::new(),
             global_entries: Vec::new(),
             unmodeled: Vec::new(),
+            applied: Vec::new(),
+            stored_reads: Vec::new(),
         };
         if let Some(prepared) = prepared {
             prepared.visit_entries(machine, meter, |body, meanings| {
@@ -676,12 +678,14 @@ impl<'a> InputRoots<'a> {
                             ir::Derived::Cmp => "cmp",
                             _ => "show",
                         };
-                        complete &= trace.walk_modeled(
+                        let (entered, w) = trace.walk_rows(
                             program,
                             &[label],
                             shape.parameters(),
                             meter,
                         )?;
+                        targets.extend(entered);
+                        complete &= w;
                     }
                     if matches!(
                         callee,
@@ -737,12 +741,13 @@ impl<'a> InputRoots<'a> {
                                 meter,
                             )?;
                         }
-                        complete &= trace.native_walk_modeled(
+                        let (walked, w) = trace.native_walk_rows(
                             program,
                             *declaration,
                             &shape,
                             meter,
                         )?;
+                        complete &= w;
                         if let Some(evidence) =
                             crate::vm::admission::native_default_output(
                                 program,
@@ -786,6 +791,7 @@ impl<'a> InputRoots<'a> {
                             targets = entered;
                             completed = results;
                         }
+                        targets.extend(walked);
                     }
                     if trace.calls[call].complete != complete {
                         trace.calls[call].complete = complete;
@@ -1578,7 +1584,17 @@ pub(super) struct Trace<'a> {
     global_entries: Vec<(usize, usize)>,
     /// Sites that run code the graph does not model: (context, site).
     unmodeled: Vec<(usize, Locator)>,
+    /// The contexts main's result is applied to the input in: code that
+    /// runs only once main has returned.
+    applied: Vec<usize>,
+    /// Contexts that read a global main stores as main stored it
+    /// ([`Self::stored_by_main`]); each must run only after main returned.
+    stored_reads: Vec<usize>,
 }
+/// Main's run context and the stores of one global in main: (block,
+/// statement, stored value) each.
+type MainStores = (usize, Vec<(usize, usize, crate::mir::Operand)>);
+
 /// A witness of possible entry in this run. Retaining code creates no witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EnteredBy {
@@ -2083,8 +2099,171 @@ impl<'a> Trace<'a> {
                 return Ok(Some(at));
             }
         }
+        if let Some(reader) = self.early_stored_read(meter)? {
+            return Ok(Some(locate(self.contexts[reader].body, None)));
+        }
         if !self.input_complete {
             return Ok(Some(locate(program.main, None)));
+        }
+        Ok(None)
+    }
+
+    /// Main's run context and each store of global `definition` in main,
+    /// as (block, statement, value), when this run's main stores it on every
+    /// path to its return and it has no initializer body: then nothing but
+    /// main writes it. `None` otherwise, or outside a run.
+    fn stored_by_main(
+        &self,
+        program: &crate::mir::Program,
+        definition: usize,
+        meter: &RunMeter,
+    ) -> Result<Option<MainStores>, RunError> {
+        use crate::mir::{Statement, Terminator};
+        if self.prepared.is_none()
+            || program.globals.get(definition).copied().flatten().is_some()
+        {
+            return Ok(None);
+        }
+        let mut main = None;
+        for (index, context) in self.contexts.iter().enumerate() {
+            meter.work(1)?;
+            if context.body == program.main
+                && context.entered_by == Some(EnteredBy::Run)
+                && context.origin.is_none()
+                && context.arguments.is_empty()
+            {
+                main = Some(index);
+                break;
+            }
+        }
+        let Some(main) = main else {
+            return Ok(None);
+        };
+        let body = program.bodies.get(program.main).ok_or_else(|| {
+            RunError::InvalidReference {
+                at: Locator::default(),
+            }
+        })?;
+        let mut stores = Vec::new();
+        for (block, current) in body.blocks.iter().enumerate() {
+            for (statement, kind) in current.statements.iter().enumerate() {
+                meter.work(1)?;
+                if let Statement::Store {
+                    definition: stored,
+                    value,
+                } = kind
+                {
+                    if *stored == definition {
+                        meter.edges(1)?;
+                        stores.push((block, statement, *value));
+                    }
+                }
+            }
+        }
+        // A return reached from the entry without passing a store would
+        // leave the global unset.
+        meter.nodes(1)?;
+        meter.edges(body.blocks.len())?;
+        let mut seen = alloc::vec![false; body.blocks.len()];
+        let mut pending = alloc::vec![0usize];
+        while let Some(block) = pending.pop() {
+            meter.work(
+                u64::try_from(stores.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?
+                    .saturating_add(1),
+            )?;
+            if core::mem::replace(
+                seen.get_mut(block).ok_or_else(|| {
+                    RunError::InvalidReference {
+                        at: Locator::default(),
+                    }
+                })?,
+                true,
+            ) || stores.iter().any(|store| store.0 == block)
+            {
+                continue;
+            }
+            match &body.blocks[block].terminator {
+                Terminator::Return => return Ok(None),
+                Terminator::Goto(target) | Terminator::Call { target, .. } => {
+                    pending.push(*target);
+                }
+                Terminator::Switch {
+                    cases, otherwise, ..
+                } => {
+                    meter.work(
+                        u64::try_from(cases.len())
+                            .map_err(|_| meter.refuse(RunBound::Work))?,
+                    )?;
+                    pending.extend(cases.iter().map(|case| case.1));
+                    pending.extend(*otherwise);
+                }
+                Terminator::Test { pass, fail, .. } => {
+                    pending.push(*pass);
+                    pending.push(*fail);
+                }
+                Terminator::Unreachable => (),
+            }
+        }
+        Ok((!stores.is_empty()).then_some((main, stores)))
+    }
+
+    /// A context that reads a global as main stored it but may run before
+    /// main returns: one reachable from main or a module init, or from a
+    /// callable root, through the edges `first_incomplete` follows. Code
+    /// reached only from main's result applied to the input runs after
+    /// main returned, with each such global stored.
+    fn early_stored_read(
+        &self,
+        meter: &RunMeter,
+    ) -> Result<Option<usize>, RunError> {
+        if self.stored_reads.is_empty() {
+            return Ok(None);
+        }
+        meter.nodes(1)?;
+        meter.edges(self.contexts.len())?;
+        let mut early: Vec<bool> = Vec::with_capacity(self.contexts.len());
+        for (index, context) in self.contexts.iter().enumerate() {
+            meter.work(
+                u64::try_from(self.applied.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            early.push(
+                context.entered_by == Some(EnteredBy::Run)
+                    && !self.applied.contains(&index),
+            );
+        }
+        for &root in &self.roots {
+            meter.work(1)?;
+            early[root] = true;
+        }
+        let mut progress = true;
+        while progress {
+            progress = false;
+            for call in &self.calls {
+                meter.work(1)?;
+                if !early[call.context] {
+                    continue;
+                }
+                for &target in &call.targets {
+                    meter.work(1)?;
+                    progress |= !core::mem::replace(&mut early[target], true);
+                }
+            }
+            for &(owner, target) in
+                self.guard_entries.iter().chain(&self.global_entries)
+            {
+                meter.work(1)?;
+                if early[owner] {
+                    progress |= !core::mem::replace(&mut early[target], true);
+                }
+            }
+        }
+        for &reader in &self.stored_reads {
+            meter.work(1)?;
+            if early[reader] {
+                return Ok(Some(reader));
+            }
         }
         Ok(None)
     }
@@ -2145,6 +2324,14 @@ impl<'a> Trace<'a> {
         let known = !targets.is_empty();
         for target in targets {
             self.enter(target, EnteredBy::Run, meter)?;
+            meter.work(
+                u64::try_from(self.applied.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            if !self.applied.contains(&target) {
+                meter.edges(1)?;
+                self.applied.push(target);
+            }
         }
         Ok(ready && applied && known)
     }
@@ -7297,13 +7484,13 @@ impl<'a> Trace<'a> {
     /// prelude native: one that walks its operands must meet no written row
     /// of those members at any position of an operand type; `read` must
     /// meet none on its target; one the graph does not model is incomplete.
-    fn native_walk_modeled(
-        &self,
+    fn native_walk_rows(
+        &mut self,
         program: &crate::mir::Program,
         declaration: usize,
         shape: &crate::vm::admission::InvocationShape,
         meter: &Rc<RunMeter>,
-    ) -> Result<bool, RunError> {
+    ) -> Result<(Vec<usize>, bool), RunError> {
         use crate::vm::admission::NativeMembers;
         let parameters = shape.parameters();
         match crate::vm::admission::native_members(
@@ -7313,10 +7500,10 @@ impl<'a> Trace<'a> {
             meter,
         )? {
             // The sort callback models its key comparisons (`sort_comparisons`).
-            NativeMembers::None | NativeMembers::Sort => Ok(true),
-            NativeMembers::Unmodeled => Ok(false),
+            NativeMembers::None | NativeMembers::Sort => Ok((Vec::new(), true)),
+            NativeMembers::Unmodeled => Ok((Vec::new(), false)),
             NativeMembers::Walk(labels) => {
-                self.walk_modeled(program, labels, parameters, meter)
+                self.walk_rows(program, labels, parameters, meter)
             }
             // A sequence or text extent is read without a member.
             NativeMembers::Len
@@ -7326,20 +7513,79 @@ impl<'a> Trace<'a> {
                             if [self.prelude.vec, self.prelude.string].contains(&Some(*index)))
                 }) =>
             {
-                Ok(true)
+                Ok((Vec::new(), true))
             }
-            NativeMembers::Len => {
-                self.walk_modeled(program, &["len"], parameters, meter)
-            }
-            // `written_read` selects by the target's head alone.
+            NativeMembers::Len => Ok((
+                Vec::new(),
+                self.walk_modeled(program, &["len"], parameters, meter)?,
+            )),
+            // `written_read` selects the target's row by its type and
+            // calls it with the text, a primitive needing no source.
             NativeMembers::Read(target) => {
+                use crate::vm::admission::{WalkedComparison, WalkedMember};
                 let ir::Type::Meaning { index, .. } = target else {
-                    return Ok(false);
+                    return Ok((Vec::new(), false));
                 };
-                Ok(Self::written_receivers(program, &["read"], meter)?
-                    .is_some_and(|written| !written.contains(&index)))
+                let Some(written) =
+                    Self::written_receivers(program, &["read"], meter)?
+                else {
+                    return Ok((Vec::new(), false));
+                };
+                if !written.contains(&index) {
+                    return Ok((Vec::new(), true));
+                }
+                if !crate::vm::admission::concrete_type(shape.result(), meter)? {
+                    return Ok((Vec::new(), false));
+                }
+                match crate::vm::admission::walked_row(
+                    program,
+                    self.shapes,
+                    (WalkedMember::Read, shape.result()),
+                    &target,
+                    None,
+                    &self.prelude,
+                    meter,
+                )? {
+                    WalkedComparison::Structural => Ok((Vec::new(), true)),
+                    WalkedComparison::Unmodeled => Ok((Vec::new(), false)),
+                    WalkedComparison::Definition(body, meanings, _) => {
+                        let entered =
+                            self.enter_row(program, body, meanings, meter)?;
+                        Ok(entered.map_or_else(
+                            || (Vec::new(), false),
+                            |target| (alloc::vec![target], true),
+                        ))
+                    }
+                }
             }
         }
+    }
+
+    /// The context of a written row's function `body` a native calls,
+    /// with no argument sources: its data-only parameters read as `Data`.
+    /// `None` for a row that admits its input by a contract, whose guards
+    /// the graph does not attach here.
+    fn enter_row(
+        &mut self,
+        program: &crate::mir::Program,
+        body: usize,
+        meanings: Forest,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<usize>, RunError> {
+        meter.work(1)?;
+        if program
+            .receiver_contexts
+            .get(body)
+            .and_then(Option::as_ref)
+            .is_some_and(|context| context.input_contract.is_some())
+        {
+            return Ok(None);
+        }
+        meter.nodes(1)?;
+        let target =
+            self.insert(body, Rc::new(meanings), None, Vec::new(), meter)?;
+        meter.edges(1)?;
+        Ok(Some(target))
     }
 
     /// The meanings with a written or host row of the `labels` members;
@@ -7459,6 +7705,145 @@ impl<'a> Trace<'a> {
             }
         }
         Ok(true)
+    }
+
+    /// The written rows a structural `eq`, `cmp` or `show` walk (`walk.rs`)
+    /// over values of the `parameters` types can enter, and whether every
+    /// one is modelled. The walk selects a row by a value's tag; the tag of a
+    /// data-only value of a meaning without arguments is its static type, so
+    /// each row is selected by the type at its position and its body entered
+    /// with no argument sources, where a data-only parameter reads as
+    /// `Data`. Positions below a written row are walked too, an
+    /// over-approximation. Any other member falls back to
+    /// [`Self::walk_modeled`]. A host row, a row at a generic instance or at
+    /// a type that is not data-only, and a row that is not a plain function
+    /// or that admits its input by a contract stay unmodelled.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one explicit-stack walk over the walked types' positions"
+    )]
+    fn walk_rows(
+        &mut self,
+        program: &crate::mir::Program,
+        labels: &[&str],
+        parameters: &[ir::Type],
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<usize>, bool), RunError> {
+        use crate::vm::admission::{WalkedComparison, WalkedMember};
+        // ponytail: the same visit cap as `walk_modeled`.
+        const VISITS: usize = 64;
+        let member = match labels {
+            [label] => WalkedMember::of(label),
+            _ => None,
+        };
+        let Some(member) = member else {
+            return Ok((
+                Vec::new(),
+                self.walk_modeled(program, labels, parameters, meter)?,
+            ));
+        };
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let Some(written) = Self::written_receivers(program, labels, meter)?
+        else {
+            return Ok((Vec::new(), false));
+        };
+        let result = member.result(&self.prelude).ok_or_else(invalid)?;
+        let mut targets = Vec::new();
+        let mut seen: Vec<ir::Type> = Vec::new();
+        let mut pending = Vec::new();
+        for ty in parameters {
+            pending.append(&mut crate::vm::admission::copy_type(ty, meter)?.0);
+        }
+        while let Some(ty) = pending.pop() {
+            meter.work(
+                u64::try_from(seen.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            if primitive_type(&ty, &self.prelude)
+                || matches!(ty, ir::Type::Number(_))
+                || seen.contains(&ty)
+            {
+                continue;
+            }
+            if seen.len() == VISITS {
+                return Ok((targets, false));
+            }
+            meter.nodes(1)?;
+            seen.push(ty.clone());
+            if let ir::Type::Meaning { index, arguments } = &ty {
+                if written.contains(index) {
+                    // Without a static type the walk selects by the tag
+                    // alone, which names an instance only when it has no
+                    // arguments.
+                    if !arguments.is_empty() {
+                        return Ok((targets, false));
+                    }
+                    match crate::vm::admission::walked_row(
+                        program,
+                        self.shapes,
+                        (member, &result),
+                        &ty,
+                        None,
+                        &self.prelude,
+                        meter,
+                    )? {
+                        WalkedComparison::Structural => (),
+                        WalkedComparison::Unmodeled => {
+                            return Ok((targets, false));
+                        }
+                        WalkedComparison::Definition(body, meanings, _) => {
+                            if !self.data_only(program, &ty, meter)? {
+                                return Ok((targets, false));
+                            }
+                            let Some(target) =
+                                self.enter_row(program, body, meanings, meter)?
+                            else {
+                                return Ok((targets, false));
+                            };
+                            targets.push(target);
+                        }
+                    }
+                }
+            }
+            let tables = program.tables.borrow();
+            let mut push = |ty: &ir::Type,
+                            parameters: &[usize],
+                            arguments: &[ir::Type]| {
+                let mut ty = crate::vm::admission::project_type(
+                    ty, parameters, arguments, &tables, meter,
+                )?;
+                pending.append(&mut ty.0);
+                Ok::<_, RunError>(())
+            };
+            match &ty {
+                ir::Type::Tuple(parts) => {
+                    for part in parts {
+                        push(part, &[], &[])?;
+                    }
+                }
+                ir::Type::Array { element, .. } => push(element, &[], &[])?,
+                ir::Type::Meaning { index, arguments } => {
+                    let meaning =
+                        tables.meanings.get(*index).ok_or_else(invalid)?;
+                    if Some(*index) == self.prelude.vec
+                        || Some(*index) == self.prelude.deque
+                    {
+                        for argument in arguments {
+                            push(argument, &[], &[])?;
+                        }
+                    }
+                    for constructor in &meaning.constructors {
+                        for field in &constructor.fields {
+                            push(&field.ty, &meaning.parameters, arguments)?;
+                        }
+                    }
+                }
+                _ => return Ok((targets, false)),
+            }
+        }
+        Ok((targets, true))
     }
 
     /// Whether every value of type `ty` projected through `fields` (the
@@ -9704,6 +10089,36 @@ impl<'a> Trace<'a> {
                             }
                         }
                         results[goal].complete &= found;
+                    } else if let Some((main, stores)) =
+                        self.stored_by_main(program, index, meter)?
+                    {
+                        // Main stores this global on every path to its
+                        // return and nothing else writes it, so after main
+                        // returned the slot holds what main stored.
+                        // `early_stored_read` refuses a reader that may run
+                        // before.
+                        meter.work(
+                            u64::try_from(self.stored_reads.len())
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
+                        if !self.stored_reads.contains(&item.context) {
+                            meter.edges(1)?;
+                            self.stored_reads.push(item.context);
+                        }
+                        for (block, statement, value) in stores {
+                            SourceWork::read(
+                                &mut pending,
+                                main,
+                                (block, statement),
+                                value,
+                                Demand {
+                                    fields: &item.fields,
+                                    goal,
+                                },
+                                None,
+                                meter,
+                            )?;
+                        }
                     } else {
                         results[goal].complete = false;
                     }
@@ -9970,7 +10385,17 @@ impl<'a> Trace<'a> {
                             Statement::Enter {
                                 entry,
                                 value: Operand::Local(target),
-                            } if *target == local => {
+                            } if *target == local
+                                && matches!(
+                                    program
+                                        .tables
+                                        .borrow()
+                                        .entries
+                                        .get(*entry)
+                                        .map(|entry| &entry.predicate),
+                                    Some(ir::Predicate::Function { .. }) | None
+                                ) =>
+                            {
                                 defined = true;
                                 let tables = program.tables.borrow();
                                 let entry_value = tables
@@ -10418,6 +10843,8 @@ fn borrowed_values<'a>(
         roots: Vec::new(),
         global_entries: Vec::new(),
         unmodeled: Vec::new(),
+        applied: Vec::new(),
+        stored_reads: Vec::new(),
     };
     let (sources, _complete) =
         trace.sources(program, references, query, meter)?;
@@ -19055,6 +19482,8 @@ mod tests {
                 roots: trace.roots.clone(),
                 global_entries: trace.global_entries.clone(),
                 unmodeled: trace.unmodeled.clone(),
+                applied: trace.applied.clone(),
+                stored_reads: trace.stored_reads.clone(),
             }
         };
         let globals = machine
@@ -20005,6 +20434,8 @@ mod tests {
             roots: Vec::new(),
             global_entries: Vec::new(),
             unmodeled: Vec::new(),
+            applied: Vec::new(),
+            stored_reads: Vec::new(),
         };
         for empty in [false, true] {
             trace.contexts[0].arguments.clear();
@@ -25372,10 +25803,13 @@ mod tests {
     const ECHO_HOST: &str = "pub echo: Integer -> Integer";
 
     #[test]
-    fn member_walks_into_written_rows_stay_incomplete() {
+    fn member_walks_into_written_rows_are_entered_or_stay_incomplete() {
         // Each walk reaches a written row whose body asks the host: the VM
-        // runs it (one request), so the graph, which does not enter it, must
-        // leave the walking call incomplete rather than certify it.
+        // runs it (one request). The `len` and `sum` walks do not enter it,
+        // so the walking call stays incomplete rather than certified; the
+        // `show`, `==`, `cmp` and `count` walks enter the row of a data-only
+        // value, so the walking call is complete (its row's Host call is
+        // checked by the profile, `tests/admission_walks.rs`).
         let k_eq = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (methods.echo self.n) == other.n }\n";
         let k_show = "type K: Show { n: Integer }\nimpl K: Show { show = self => { x = methods.echo 1\n\"k\" } }\ntype W: Show { inner: K }\n";
         let int = (Scalar::Int, Scalar::Int);
@@ -25395,7 +25829,15 @@ mod tests {
             assert_eq!(asked, 1, "{defs}: the VM runs the written row");
             assert!(matches!(outcome, Outcome::Done(Ok(_))), "{defs}: {outcome:?}");
             let incomplete = traced.unwrap();
-            assert!(incomplete.iter().any(|call| call == walk), "{defs}: {incomplete:?}");
+            let entered = !matches!(walk, "len" | "sum");
+            assert_eq!(
+                incomplete.iter().any(|call| call == walk),
+                !entered,
+                "{defs}: {incomplete:?}"
+            );
+            if entered {
+                assert!(incomplete.is_empty(), "{defs}: {incomplete:?}");
+            }
         }
         // Negative controls: walks that meet no written row stay complete.
         for (defs, places) in [

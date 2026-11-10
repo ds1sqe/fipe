@@ -1,9 +1,12 @@
 //! A run whose trace is incomplete is refused before any effect.
 //!
 //! Each refused program walks into code the admission graph does not model
-//! (a written row under a derived or native walk, or a host row), so the
-//! graph cannot prove every call the run reaches. Each control is the same
-//! family without that walk: it is admitted and ends as the ordinary Machine.
+//! (a host row, a `sum` over written rows, a written `cmp` row under a
+//! sequence of sort keys, ...), so the graph cannot prove every call the run
+//! reaches. A written row a modelled walk enters is traced instead: its Host
+//! call is checked like any other, so an unbound one is `MissingMember`.
+//! Each control is the same family without the gap: it is admitted and ends
+//! as the ordinary Machine.
 
 use fipe::admission::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
@@ -13,7 +16,7 @@ use fipe::admission::{
 use fipe::{
     check,
     decl::Declarations,
-    embed::{Outcome, Reply},
+    embed::{Outcome, Reply, Request},
     value::Value,
     vm::{Fault, Machine, Stop},
 };
@@ -89,7 +92,8 @@ fn compile(module: &str, text: &str) -> Executable {
     report.into_executable().expect("the line checks")
 }
 
-/// The ordinary Machine, replying 1 to every request (`good 1` is 1).
+/// The ordinary Machine, replying each request's first argument as the
+/// handlers do (`good 1` is 1).
 fn ordinary(module: &str, text: &str) -> Result<Value, Fault> {
     let ast = fipe::parse::parse(fipe::lex::lex(text)).unwrap();
     let unit =
@@ -98,8 +102,12 @@ fn ordinary(module: &str, text: &str) -> Result<Value, Fault> {
     let program = fipe::compile::compile(&unit);
     let mut machine = Machine::new(Some(10_000_000));
     let mut outcome = machine.run(&program);
-    while let Outcome::Request(_) = outcome {
-        outcome = machine.reply(&program, Reply::Value(Ok(Value::Int(1))));
+    while let Outcome::Request(request) = outcome {
+        let reply = match request {
+            Request::Call { arguments, .. } => arguments[0].clone(),
+            Request::File { .. } => Value::Int(1),
+        };
+        outcome = machine.reply(&program, Reply::Value(Ok(reply)));
     }
     let Outcome::Done(result) = outcome else {
         unreachable!()
@@ -138,12 +146,41 @@ fn assert_refused_with(module: &str, names: &[&'static str], text: &str) {
     assert!(host.calls.is_empty(), "{text}");
 }
 
-/// Admitted, driven to its end, and equal to the ordinary Machine.
-fn assert_admitted(module: &str, text: &str, calls: usize) {
+/// `begin` and `run` both refuse at the unbound `echo` a traced written
+/// row calls; no handler ran.
+fn assert_reaches_echo(module: &str, text: &str) {
     let text = format!("use methods\n{text}");
     let code = compile(module, &text);
     let limits = RunLimits::default();
     let mut machine = CheckedMachine::new(profile(module), Some(10_000_000));
+    let begun = machine.begin(&code, limits);
+    assert!(
+        matches!(begun, Err(RunError::MissingMember { .. })),
+        "{text}: {begun:?}"
+    );
+    let ran = machine.run(&code, limits);
+    assert_eq!(ran.err(), begun.err(), "{text}");
+    let mut host = Host::default();
+    assert!(machine.dispatch(&mut host, limits).is_err());
+    assert!(host.calls.is_empty(), "{text}");
+}
+
+/// Admitted, driven to its end, and equal to the ordinary Machine.
+fn assert_admitted(module: &str, text: &str, calls: usize) {
+    assert_admitted_with(module, &["good"], text, calls);
+}
+
+fn assert_admitted_with(
+    module: &str,
+    names: &[&'static str],
+    text: &str,
+    calls: usize,
+) {
+    let text = format!("use methods\n{text}");
+    let code = compile(module, &text);
+    let limits = RunLimits::default();
+    let mut machine =
+        CheckedMachine::new(profile_of(module, names), Some(10_000_000));
     let mut host = Host::default();
     let mut outcome = machine.run(&code, limits).expect(&text);
     while let Outcome::Request(_) = outcome {
@@ -159,10 +196,10 @@ fn assert_admitted(module: &str, text: &str, calls: usize) {
 // an effect (`good`) the run would have taken first.
 
 #[test]
-fn derived_walks_into_written_rows_refuse() {
-    assert_refused(ECHO, &format!("{K_EQ}type W: Eq {{ inner: K }}\ng = methods.good 1\n(W (K 5)) == (W (K 1))"));
-    assert_refused(ECHO, &format!("{K_ORD}type W: Ord {{ inner: K }}\ng = methods.good 1\n(W (K 5)) < (W (K 1))"));
-    assert_refused(ECHO, "type K: Show { n: Integer }\nimpl K: Show { show = self => { x = methods.echo 1\n\"k\" } }\ntype W: Show { inner: K }\ng = methods.good 1\ns = show (W (K 5))\n1");
+fn derived_walks_into_written_rows_reach_their_members() {
+    assert_reaches_echo(ECHO, &format!("{K_EQ}type W: Eq {{ inner: K }}\ng = methods.good 1\n(W (K 5)) == (W (K 1))"));
+    assert_reaches_echo(ECHO, &format!("{K_ORD}type W: Ord {{ inner: K }}\ng = methods.good 1\n(W (K 5)) < (W (K 1))"));
+    assert_reaches_echo(ECHO, "type K: Show { n: Integer }\nimpl K: Show { show = self => { x = methods.echo 1\n\"k\" } }\ntype W: Show { inner: K }\ng = methods.good 1\ns = show (W (K 5))\n1");
 }
 
 #[test]
@@ -185,9 +222,11 @@ fn derived_walks_without_written_rows_are_admitted() {
 }
 
 #[test]
-fn native_walks_into_written_rows_refuse() {
+fn native_walks_into_written_rows_refuse_or_reach_their_members() {
+    // `sum` meets written `add` and `zero` rows, which stay unmodelled.
     assert_refused(ECHO, "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((methods.echo self.n) + other.n) }\nimpl V: Zero { zero = V 0 }\ng = methods.good 1\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n");
-    assert_refused(
+    // `count` enters the written `eq` row it meets.
+    assert_reaches_echo(
         ECHO,
         &format!(
             "{K_EQ}g = methods.good 1\nxs: Vec<K> = [K 5, K 1]\nxs | count"
@@ -242,7 +281,7 @@ fn sort_through_a_modeled_written_row_is_admitted() {
 const P_READ: &str = "type P: Read { n: Integer }\nimpl P: Read { read = s => Ok (P (methods.echo 1)) }\n";
 
 #[test]
-fn free_reads_into_written_rows_refuse() {
+fn free_reads_into_written_rows_reach_their_members() {
     for text in [
         format!("{P_READ}g = methods.good 1\nr: Result<P, ParseError> = read \"x\"\nr | {{ Ok p => p.n, Err e => 0 }}"),
         format!("{P_READ}r: Result<P, ParseError> = read \"x\"\nr | {{ Ok p => p.n, Err e => 0 }}"),
@@ -250,7 +289,7 @@ fn free_reads_into_written_rows_refuse() {
         format!("{P_READ}rd: Read a => String -> Maybe<a> = s => (read s) | {{ Ok v => Just v, Err e => Nothing }}\ng = methods.good 1\nm: Maybe<P> = rd \"x\"\nm | {{ Just p => p.n, Nothing => 0 }}"),
         format!("{P_READ}type W {{ p: P }}\ng = methods.good 1\nr: Result<P, ParseError> = read \"x\"\nr | {{ Ok q => (W q).p.n, Err e => 0 }}"),
     ] {
-        assert_refused(ECHO, &text);
+        assert_reaches_echo(ECHO, &text);
     }
 }
 
@@ -268,15 +307,23 @@ fn free_reads_the_prelude_reads_are_admitted() {
 #[test]
 fn intrinsics_behind_unmodeled_walks_refuse_rather_than_fault() {
     for text in [
+        &format!("{K_LT}type W: Ord {{ items: Vec<K> }}\nkey = x => {{ items: Vec<K> = [K x]\nW items }}\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"),
+        "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((show self.n) | len) }\nimpl V: Zero { zero = V 0 }\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n",
+    ] {
+        assert_refused(ECHO, text);
+    }
+}
+
+#[test]
+fn intrinsics_behind_modeled_walks_run_as_the_machine() {
+    for text in [
         "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (show self.n) == (show other.n) }\ntype W: Eq { inner: K }\n(W (K 5)) == (W (K 5))",
         "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (len [self.n, 2]) == 2 }\ntype W: Eq { inner: K }\n(W (K 5)) == (W (K 5))",
         "type K: Show { n: Integer }\nimpl K: Show { show = self => (show (self.n * 3)) }\ntype W: Show { inner: K }\nshow (W (K 5))",
-        &format!("{K_LT}type W: Ord {{ items: Vec<K> }}\nkey = x => {{ items: Vec<K> = [K x]\nW items }}\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"),
-        "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((show self.n) | len) }\nimpl V: Zero { zero = V 0 }\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n",
         "type Q: Read { n: Integer }\nimpl Q: Read { read = s => Ok (Q (len s)) }\nr: Result<Q, ParseError> = read \"xyz\"\nr | { Ok p => p.n, Err e => 0 }",
         "type Q: Read { n: Integer }\nimpl Q: Read { read = s => Ok (Q (len (show 12345))) }\nr: Result<Q, ParseError> = read \"xyz\"\nr | { Ok p => p.n, Err e => 0 }",
     ] {
-        assert_refused(ECHO, text);
+        assert_admitted(ECHO, text, 0);
     }
 }
 
@@ -327,7 +374,7 @@ fn input_application_is_traced() {
     };
     let refused = machine.begin_with_input(&walks, callback.clone(), limits);
     assert!(
-        matches!(refused, Err(RunError::Incomplete { .. })),
+        matches!(refused, Err(RunError::MissingMember { .. })),
         "{refused:?}"
     );
     let mut host = Host::default();
@@ -353,19 +400,26 @@ const GOOD: &str = "g = methods.good 1\n";
 const UNPACK: &str = "r | { Ok p => p, Err e => 0 }";
 
 #[test]
-fn refinement_tests_walking_into_written_rows_refuse() {
+fn refinement_tests_walking_into_written_rows_reach_their_members() {
     let read =
         format!("{GOOD}r: Result<Pos, ParseError> = read \"4\"\n{UNPACK}");
-    for (names, text) in [
-        (&["good"][..], format!("{WALK_TEST}f: Integer -> Pos -> Integer = a y => y\n{GOOD}f 1 g")),
-        (&["good"][..], format!("{WALK_TEST}f: Pos -> Integer = y => y\n{GOOD}f g")),
-        (&["good"][..], format!("{WALK_TEST}{read}")),
-        (&["good"][..], format!("{WALK_TEST_OF}{read}")),
-        (&["good"][..], format!("{WALK_TEST}{GOOD}g | {{ Pos v => v, _ => 0 }}")),
-        (&["good", "echo"][..], format!("{WALK_TEST_OF}{read}")),
-        (&["good", "echo"][..], format!("{WALK_TEST}{read}")),
+    for text in [
+        format!(
+            "{WALK_TEST}f: Integer -> Pos -> Integer = a y => y\n{GOOD}f 1 g"
+        ),
+        format!("{WALK_TEST}f: Pos -> Integer = y => y\n{GOOD}f g"),
+        format!("{WALK_TEST}{read}"),
+        format!("{WALK_TEST_OF}{read}"),
+        format!("{WALK_TEST}{GOOD}g | {{ Pos v => v, _ => 0 }}"),
     ] {
-        assert_refused_with(ECHO, names, &text);
+        assert_reaches_echo(ECHO, &text);
+    }
+    // With `echo` bound the row's call is traced and served.
+    for text in [
+        format!("{WALK_TEST_OF}{read}"),
+        format!("{WALK_TEST}{read}"),
+    ] {
+        assert_admitted_with(ECHO, &["good", "echo"], &text, 2);
     }
 }
 

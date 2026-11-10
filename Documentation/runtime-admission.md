@@ -152,14 +152,20 @@ The graph does not yet model every walk the VM can take. A run that reaches
 one of these is refused as `Incomplete`, even when the ordinary `Machine` would
 run it:
 
-- a derived `==`, `<` or `show` walk, or `len`, that meets a written or
-  host-declared row below its root;
-- a native walk such as `sum` or `count` over elements with a written row;
+- a derived or native `==`, `<` or `show` walk (`show`, `==`, `cmp`,
+  `count`) that meets a host-declared row, or a written row at a generic
+  instance such as `B<Integer>` or at a value that is not data-only, such as
+  a record holding a callable or a resource (written rows at data-only
+  values are modelled, see below);
+- `len` that meets a written or host-declared row, and `sum` over elements
+  with written `add` or `zero` rows;
 - a `sort` whose keys meet a written row under sequence or array elements, a
   multi-constructor field or a recursive position, or a host-declared row;
 - a written or host row selected by its witness alone, such as `Literal`;
 - a free `read` whose target, the `T` of its `Result<T, ParseError>`, has a
-  written or host `read` row, or is not yet a known meaning. The prelude's own
+  host `read` row, a written one that is not a plain function or that admits
+  its input by a contract, or is not yet a known meaning. A written `read`
+  row of a concrete target is entered (see below); the prelude's own
   readers (`Integer`, `F64`, `String`, ...) are admitted. A refinement such as
   `Natural` or `type Pos: Integer where 0 < self` is read by its base's reader,
   and its test then runs as an entry, traced as above. The prelude `default`
@@ -170,6 +176,9 @@ run it:
 - a read of a global callable after a call the graph cannot prove leaves the
   global unchanged, such as a `map` or a `sort --by` over written-row keys
   initializing another global of the same line;
+- a read of a global this run's main stores, by code that may run before
+  main returns: code main, a module init or a callable root can reach, such
+  as a function main itself calls before or after the store;
 - higher-order use of a parameter inside an input or reply callback, as its
   arguments have no source;
 - Host reply data that is not data-only (see below), such as a callable
@@ -196,6 +205,30 @@ data-only element, so the code it would run on each element is traced. A
 `map` or `then` whose callback returns something other than data-only over
 such data stays refused, as its returns are not placed.
 
+A written row a native meets is modelled from static types too. A
+structural `show`, `==` or `cmp` walk, derived or native (`show`, `==`,
+`cmp`, `count`), selects a written row by a value's tag; at a data-only
+value of a meaning without type arguments that tag is the static type at
+the walk's position. So each such row is selected by that type, as the walk
+would select it, and its body is entered with its parameters read as
+data-only. Every position of the walked types is visited, also below a
+written row. A free `read` into a concrete meaning with a written `read` row
+enters that row the same way, called with the text. The rows' own calls are
+traced: a Host call in a row is matched to the profile like any other.
+
+A local checked by an entry that is not a function contract, such as
+`n: I64 = round 2.5`, keeps its value: the entry tests it, entering any
+`where` test body, and never replaces it, so the local's source is the value
+before the entry.
+
+A global that this run's main stores on every path to its return, and that
+has no initializer body, holds what main stored once main has returned:
+nothing else writes it. Code reached only from main's result applied to the
+input runs after that, so its reads of such a global take the stored values
+as their sources, as in `pat = first cli.args || ""` read inside a
+function of the input. A reader that main, a module init or a callable
+root can also reach is refused, as it may read the global unset.
+
 Each prelude native is classified by the members it can enter: none, mapped
 members whose walks are checked as above, or unmodeled. A native that is not
 classified is refused.
@@ -210,10 +243,12 @@ imprecise: the walks are refused, not modelled.
 
 The work to model those walks rather than refuse them is tracked as the
 `core04-walk-precision` gate. It covers: derived and native walks that meet
-written or host rows (`==`, `<`, `show`, `len`, `sum`, `count`, `sort` keys,
-witness-selected rows), a free `read` into a type with a written `read` row or
-an open target, `read` used as a value, a native's non-primitive result read
-through a switch, global reads after a call that may rewrite the global, and
+host rows, or written rows at generic instances or at values that are not
+data-only (`==`, `<`, `show`, `count`), written `len`, `sum` and `sort` key
+rows, witness-selected rows, a free `read` into a host `read` row or an open
+target, `read` used as a value, a native's non-primitive result read through
+a switch, global reads after a call that may rewrite the global, reads of a
+main-stored global by code that may run before main returns, and
 higher-order parameters of input and reply callbacks.
 
 Earlier steps win: a wrong arity together with a missing member reports
@@ -234,6 +269,10 @@ Sources: [`CheckedMachine::enter`](../src/admission/runtime.rs),
 [`CheckedMachine::prove`](../src/admission/runtime.rs),
 [`Trace::first_incomplete`](../src/admission/graph.rs),
 [`Trace::data_only`](../src/admission/graph.rs),
+[`Trace::walk_rows`](../src/admission/graph.rs),
+[`walked_row`](../src/vm/admission.rs),
+[`Trace::stored_by_main`](../src/admission/graph.rs),
+[`Trace::early_stored_read`](../src/admission/graph.rs),
 [`native_members`](../src/vm/admission.rs),
 [`statement_code`](../src/vm/admission.rs),
 [`Trace::site_code`](../src/admission/graph.rs),
