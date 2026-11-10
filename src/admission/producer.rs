@@ -2468,7 +2468,8 @@ impl CheckedSession {
     /// session holds, each once (source, lines, declaration modules, loaded
     /// files, absent and withdrawn names, a waiting line's text and stems)
     /// in work and its entries (parsed nodes, bindings, cached and settled
-    /// entries, table nodes, a waiting line's file errors) in nodes and as
+    /// entries, table nodes, a waiting line's file errors, and the type
+    /// nodes of the lines, bindings and weak variables) in nodes and as
     /// much work again. Then it pays its checking and compile phase.
     ///
     /// # Errors

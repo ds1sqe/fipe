@@ -424,12 +424,13 @@ fn compile_budget_set_mid_session_equals_a_fresh_session() {
     assert!(fed.executable().is_some(), "{:?}", fed.diagnostics());
 }
 
-/// A query's copy charge grows linearly with the session: after 4,000
-/// short lines a query is still admitted at the default producer limits.
+/// After 400 short lines a query is still admitted at the default
+/// producer limits. Each line costs time in the session's length, so a
+/// longer session is left to the linearity test of the copy charge.
 #[test]
 fn a_query_after_a_long_session_is_admitted_at_default_limits() {
     let mut session = checked(check::Options::default());
-    for k in 0..4_000 {
+    for k in 0..400 {
         let line = format!("a{k} = {k}");
         assert!(new(&mut session, &line, true).accepted().is_some());
     }

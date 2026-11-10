@@ -601,7 +601,10 @@ A query pays a fresh meter at the producer limits, all before the copy is made:
 - the copy's entries in nodes, each also one unit of work: the parsed nodes of
   every line, file and declaration module, the frame's bindings, the
   declared-expression cache, the settled entries, the table nodes and a
-  waiting line's file errors (each error also pays its file's stem in bytes);
+  waiting line's file errors (each error also pays its file's stem in bytes),
+  and the type nodes of each line's expressions and bindings, of the frame's
+  bindings and of the weak variables. Types are unshared trees and `(a, a)`
+  doubles the type of `a`, so a line's types can far outgrow its parse;
 - then its checking and compile phase.
 
 A query that a limit refuses is `LimitExceeded`. Refused before its copy, it

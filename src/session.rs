@@ -116,6 +116,37 @@ impl Clone for Session {
     }
 }
 
+/// The nodes of a type tree, each of which `Clone` copies.
+fn type_nodes(ty: &crate::types::Type) -> usize {
+    use crate::types::Type as T;
+    let (mut pending, mut count) = (alloc::vec![ty], 0usize);
+    while let Some(ty) = pending.pop() {
+        count += 1;
+        match ty {
+            T::Named { arguments, .. }
+            | T::Sum(arguments)
+            | T::Tuple(arguments)
+            | T::Either(arguments)
+            | T::Both(arguments) => pending.extend(arguments),
+            T::Not(inner) => pending.push(inner),
+            T::Limited {
+                name: first,
+                meaning: second,
+            }
+            | T::Array {
+                element: first,
+                length: second,
+            }
+            | T::Function {
+                parameter: first,
+                result: second,
+            } => pending.extend([&**first, &**second]),
+            T::Unit | T::Number(_) | T::Var(_) | T::Rigid(_) => {}
+        }
+    }
+    count
+}
+
 /// A line waiting for a [`Reply`].
 #[derive(Clone, Debug)]
 struct Pending {
@@ -545,9 +576,16 @@ impl Session {
     ///
     /// Entries are the parsed nodes of every line, file and declaration
     /// module, the frame's bindings, the declared cache, the settled
-    /// entries, the table nodes and a waiting line's file errors. Each
-    /// line's resolution and typing, and the last line's undo, grow with
-    /// those nodes.
+    /// entries, the table nodes and a waiting line's file errors.
+    ///
+    /// Types are unshared trees, which `Clone` copies node by node, and a
+    /// line's types can be far larger than its parse: `(a, a)` doubles
+    /// the type of `a`. So entries also count the type nodes of each
+    /// line's expressions and bindings, of the frame's bindings and of
+    /// the weak variables. The other types a line's typing holds (its
+    /// calls' instantiations, its schemes before freezing) are copies of
+    /// or parts of those, and its resolution grows with its parse. The
+    /// last line's undo holds what that line replaced in the frame.
     pub(crate) fn admission_copy_size(&self) -> (usize, usize) {
         let nodes = |m: &Module| {
             m.entries.len()
@@ -568,9 +606,20 @@ impl Session {
             bytes = bytes.saturating_add(m.span.end);
             entries = entries.saturating_add(nodes(m));
         }
+        let scheme = |s: &crate::types::Scheme| type_nodes(&s.ty);
         for line in &self.frame.lines {
-            entries = entries.saturating_add(nodes(&line.module));
+            let expressions = line.typed.expressions.iter().flatten();
+            let bindings = line.typed.bindings.iter().flatten().map(scheme);
+            entries = expressions.map(type_nodes).chain(bindings).fold(
+                entries.saturating_add(nodes(&line.module)),
+                usize::saturating_add,
+            );
         }
+        let locals = self.frame.locals.values().map(|local| {
+            scheme(&local.scheme) + local.owner.as_ref().map_or(0, type_nodes)
+        });
+        let weak = self.frame.weak.bindings().iter().flatten().map(type_nodes);
+        entries = locals.chain(weak).fold(entries, usize::saturating_add);
         let mut held = |text: &String| bytes = bytes.saturating_add(text.len());
         self.absent
             .iter()
@@ -1678,7 +1727,7 @@ mod publication_materialization_proof {
 #[cfg(test)]
 mod admission_copy_size_tests {
     use super::*;
-    use alloc::string::ToString;
+    use alloc::{format, string::ToString};
 
     const HELPER: &str = "pub double = n => n * 2";
     const EXTRA: &str = "pub z = 1";
@@ -1693,7 +1742,6 @@ mod admission_copy_size_tests {
         "type C { n: Integer }",
         "impl C { n => Self { n: n } }",
         "x = extra.z",
-        // Last, so the declared cache still holds its checked file.
         "use helper\nh = helper.double 2",
     ];
     /// The waiting line: `fresh` loads, `bad` does not parse, and it
@@ -1788,6 +1836,55 @@ mod admission_copy_size_tests {
         );
     }
 
+    fn typing_nodes(typed: &Typed) -> usize {
+        let types = typed.expressions.iter().flatten().map(type_nodes);
+        let bindings = typed.bindings.iter().flatten();
+        types.chain(bindings.map(|s| type_nodes(&s.ty))).sum()
+    }
+
+    /// A tuple doubling the one before it: `a{k}` has a type of
+    /// `2^(k+1) - 1` nodes, the leaves its integer type. The copy charge
+    /// grows with those types, not only with the lines' parses.
+    #[test]
+    fn a_doubling_type_counts_its_nodes() {
+        let mut s = Session::new(Declarations::new());
+        let accept = |s: &mut Session, text: &str| match s.line(text) {
+            Outcome::Done(report) => assert!(
+                report.accepted.is_some(),
+                "{text}: {:?}",
+                report.diagnostics
+            ),
+            Outcome::Request(_) => unreachable!(),
+        };
+        accept(&mut s, "a0 = 1");
+        let mut last = s.admission_copy_size().1;
+        for k in 0..10 {
+            accept(&mut s, &format!("a{} = (a{k}, a{k})", k + 1));
+            let entries = s.admission_copy_size().1;
+            // At least the new binding's type, held once by the frame's
+            // bindings and once by the line's own binding.
+            let size = (1 << (k + 2)) - 1;
+            assert!(
+                entries - last >= 2 * size,
+                "a{}: {} < {}",
+                k + 1,
+                entries - last,
+                2 * size
+            );
+            last = entries;
+        }
+        assert!(last > 4 << 11, "{last}");
+        // A later line solving a weak variable puts its type in the frame.
+        accept(&mut s, "[empty] = [[]]");
+        accept(&mut s, "fixed: [Integer; 0] = empty");
+        let before = s.admission_copy_size().1;
+        let weak = core::mem::take(&mut s.frame.weak);
+        let types: usize =
+            weak.bindings().iter().flatten().map(type_nodes).sum();
+        assert!(types > 0);
+        assert_eq!(before - s.admission_copy_size().1, types);
+    }
+
     fn len(texts: &[String]) -> usize {
         texts.iter().map(String::len).sum()
     }
@@ -1799,10 +1896,15 @@ mod admission_copy_size_tests {
             f.s.lines.clear();
             (LINES.iter().map(|text| text.len()).sum(), 0)
         });
-        // A line's module adds its nodes and no bytes.
+        // A line's module adds its nodes and no bytes, and its typing the
+        // nodes of its expressions' and bindings' types.
         removed("frame lines", |f| {
-            f.s.frame.lines.clear();
-            (0, f.line_nodes)
+            let types: usize = core::mem::take(&mut f.s.frame.lines)
+                .iter()
+                .map(|line| typing_nodes(&line.typed))
+                .sum();
+            assert!(types > 0);
+            (0, f.line_nodes + types)
         });
         removed("files", |f| {
             assert_eq!(f.s.files.len(), 2);
@@ -1835,7 +1937,17 @@ mod admission_copy_size_tests {
         let frame: [(&str, Take); 7] = [
             ("values", |f| core::mem::take(&mut f.values).len()),
             ("types", |f| core::mem::take(&mut f.types).len()),
-            ("locals", |f| core::mem::take(&mut f.locals).len()),
+            ("locals", |f| {
+                let locals = core::mem::take(&mut f.locals);
+                locals.len()
+                    + locals
+                        .values()
+                        .map(|l| {
+                            type_nodes(&l.scheme.ty)
+                                + l.owner.as_ref().map_or(0, type_nodes)
+                        })
+                        .sum::<usize>()
+            }),
             ("facts", |f| core::mem::take(&mut f.facts).len()),
             ("impls", |f| core::mem::take(&mut f.impls).len()),
             ("members", |f| core::mem::take(&mut f.members).len()),
