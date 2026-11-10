@@ -138,6 +138,16 @@ fn ordinary(
 /// ordinary Machine: result and calls. With `input`, main's result is
 /// applied to it.
 fn assert_admitted_with(text: &str, input: Option<&str>) {
+    let (text, result) = assert_runs_equal(text, input);
+    assert!(result.is_ok(), "{text}: {result:?}");
+}
+
+/// Admitted and equal to the ordinary Machine, a Fault included: the
+/// line's text and the shared result.
+fn assert_runs_equal(
+    text: &str,
+    input: Option<&str>,
+) -> (String, Result<Value, Fault>) {
     let text = format!("use fs\n{text}");
     let code = compile(&text);
     let limits = RunLimits::default();
@@ -155,9 +165,9 @@ fn assert_admitted_with(text: &str, input: Option<&str>) {
         outcome = machine.reply(&call, reply, limits).unwrap();
     }
     let (result, calls) = ordinary(&text, input);
-    assert!(result.is_ok(), "{text}: {result:?}");
-    assert_eq!(outcome, Outcome::Done(result), "{text}");
+    assert_eq!(outcome, Outcome::Done(result.clone()), "{text}");
     assert_eq!(host.calls, calls, "{text}");
+    (text, result)
 }
 
 fn assert_admitted(text: &str) {
@@ -259,6 +269,49 @@ fn entries_at_callable_locals_stay_refused() {
         "g = fs.good 1\na: [U16; 2] = [1, 2]\na.map (x => x * 3)",
         Refusal::Incomplete,
     );
+}
+
+// A method on a literal receiver (`(1).div 0`, `"ab".len`) keeps its
+// checked Dispatch, so lowering creates the selected Declared row's receiver
+// adapter as a closure and calls it at once. The adapter holds the caller's
+// full callable where its result belongs; entering it peels that callable,
+// as the VM does.
+
+#[test]
+fn methods_on_literal_receivers_enter_their_adapter() {
+    for tail in [
+        "(1).div 1",
+        "(7).rem 2",
+        "(1.5).floor",
+        "(\"ab\").len",
+        "\"ab\".len",
+        "('a').show",
+        "(()).show",
+        "((1, 2)).show",
+        "(1).show.len",
+        "((1).div 1).rem 2",
+        "f = (7).rem\nf 2",
+        "h = n => (\"abc\".len) + n\nh 1",
+        "fs.good ((8).div 2)",
+        "(\"ab\".len) + (fs.good 1)",
+        "type P: Show { x: Integer }\nimpl P: Show { show = self => (self.x).show }\nshow (P 1)",
+    ] {
+        assert_admitted(tail);
+    }
+    // The ordinary Machine's fault, equal.
+    for tail in ["(1).div 0", "(fs.good 1).div 0", "(7).rem 0"] {
+        let (text, result) = assert_runs_equal(tail, None);
+        assert!(result.is_err(), "{text}: {result:?}");
+    }
+}
+
+#[test]
+fn methods_on_literal_receivers_reach_their_members() {
+    assert_refused(
+        "g = fs.good 1\n(\"ab\".len) + (fs.echo 1)",
+        Refusal::MissingMember,
+    );
+    assert_refused("g = fs.good 1\n(fs.echo 1).div 2", Refusal::MissingMember);
 }
 
 // Globals main stores, read after main returned (grep-log, csv-sum).

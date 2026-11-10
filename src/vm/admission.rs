@@ -3971,6 +3971,24 @@ pub fn emitted_body_context(
             )?;
         }
         if let Some(invocation) = invocation {
+            // An invoked Declared receiver adapter holds the caller's full
+            // callable where its result belongs; the VM peels it on entry
+            // (`admit_call_receiver`), so the invoked body's shape is matched
+            // against the peeled result, as `closure_meanings` does.
+            if let Some(result) = program
+                .receiver_contexts
+                .get(index)
+                .and_then(Option::as_ref)
+                .and_then(|context| context.protocol_result.as_ref())
+            {
+                let mut peeled = super::calls::peel_protocol_result(
+                    &mut projected,
+                    result,
+                    &work,
+                )?;
+                projected.0[result.meaning] =
+                    peeled.0.pop().ok_or_else(invalid)?;
+            }
             let actual = invocation.callable(&work, &tables)?;
             specialize_meanings(
                 (body, shape),
