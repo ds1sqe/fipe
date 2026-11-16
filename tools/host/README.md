@@ -151,7 +151,8 @@ runs every script through it.
 - `Host::run` refuses a known failed stream first, then proves the
   whole run before reading the input once (only for a `String` or
   `Vec<U8>` spot), and only then resets the sink. A refusal exits 2 with
-  no effect and nothing else written. An input or output refusal writes
+  no effect and nothing else written; pending sink output is preserved
+  without being flushed. An input or output refusal writes
   `fault in main at <last line>: host: <reason>`, as the trusted path
   does. A run the gate cannot prove writes a diagnostic at the construct
   it could not prove, then that construct's first source line:

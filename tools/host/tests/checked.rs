@@ -227,6 +227,53 @@ fn an_unproved_run_is_refused_before_any_effect_or_read() {
     );
 }
 
+/// Refusals preserve the whole pending sink, including when writers fail;
+/// only the refusal's diagnostic may reach the stream.
+#[test]
+fn refusals_preserve_pending_output() {
+    let temp = Temp::new();
+    let path = temp.file(
+        "script.fipe",
+        "type B<T>: Show { v: T }\nimpl B<a>: Show { show = self => \"b\" }\nput ./touched \"x\"\nlen (show (B 1))\n",
+    );
+    let script = load_checked(&path).unwrap();
+    for streaming in [false, true] {
+        for failing in [false, true] {
+            let (out, err) = (Shared::default(), Shared::default());
+            let mut host = temp.host();
+            if streaming {
+                host = if failing {
+                    host.streaming(out.clone(), Failing::Write)
+                } else {
+                    host.streaming(out.clone(), err.clone())
+                };
+            }
+            host.sink.success.extend(b"pending success");
+            host.sink.error.extend(b"pending error");
+            let pending = host.sink.clone();
+            let (ran, exit) = host.run(&script, &mut io::empty(), None);
+            let refused = ran.unwrap_err();
+            assert_eq!(exit, 2);
+            assert_eq!(host.sink, pending);
+            assert!(!temp.path("touched").exists());
+            assert!(out.0.borrow().is_empty());
+            if streaming {
+                assert!(refused.error.is_empty());
+                if failing {
+                    assert!(host.flush().is_err());
+                } else {
+                    let diagnostic = err.0.borrow();
+                    assert!(!diagnostic.is_empty());
+                    assert!(!diagnostic.windows(7).any(|s| s == b"pending"));
+                }
+            } else {
+                assert!(!refused.error.is_empty());
+                assert!(err.0.borrow().is_empty());
+            }
+        }
+    }
+}
+
 /// The trusted path stays as it was: no admission, so the run the gate
 /// refuses above runs and makes its effect.
 #[test]

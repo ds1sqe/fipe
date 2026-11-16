@@ -519,11 +519,12 @@ impl Host {
             }
             Refusal::Admission(error) => not_admitted(script, error),
         };
-        self.sink = Sink::new();
+        let pending = std::mem::take(&mut self.sink);
         self.sink.error.extend(message.as_bytes());
         // Flush retains a secondary stream failure; the refusal stays primary.
         let _secondary_output_error = self.flush().err();
         let error = std::mem::take(&mut self.sink.error);
+        self.sink = pending;
         (Err(Refused { refusal, error }), 2)
     }
 }
