@@ -2,8 +2,8 @@
 //! scripts of `Documentation/dogfood` and `Documentation/examples`: each
 //! runs through `load` + `Host::run_trusted` and through `load_checked` +
 //! `Host::run` in fresh copies of its directory, with the same
-//! arguments and input. Every admitted script must write the same bytes
-//! and exit alike; every refusal is listed with its error. With
+//! arguments and input. All 17 scripts must be admitted, write the same
+//! bytes, leave the same files and exit alike. With
 //! `FIPE_PARITY_TABLE` set, the table is written to that path.
 //!
 //! Admission of these scripts takes seconds each even optimized, so the
@@ -88,8 +88,29 @@ fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
     fs::canonicalize(dir).unwrap()
 }
 
-/// What one route wrote: stdout, stderr and the exit code.
-type Ran = (Vec<u8>, Vec<u8>, u8);
+/// Files left behind, keyed by relative path and sorted for comparison.
+fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, kept: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, kept);
+            } else {
+                kept.push((
+                    path.strip_prefix(root).unwrap().to_owned(),
+                    fs::read(&path).unwrap(),
+                ));
+            }
+        }
+    }
+    let mut kept = Vec::new();
+    walk(dir, dir, &mut kept);
+    kept.sort();
+    kept
+}
+
+/// What one route wrote: stdout, stderr, exit code and remaining files.
+type Ran = (Vec<u8>, Vec<u8>, u8, Vec<(PathBuf, Vec<u8>)>);
 
 fn host(dir: &Path, args: &[&str]) -> Host {
     Host::new(Policy::new(dir, &[]).unwrap())
@@ -114,7 +135,7 @@ fn legacy(
         &mut &input(&dir, file)[..],
         None,
     );
-    Ok((observation.success, observation.error, exit))
+    Ok((observation.success, observation.error, exit, files(&dir)))
 }
 
 /// The checked route: its run, or the refusal and the gate it belongs to.
@@ -151,9 +172,12 @@ fn checked(
     let (ran, exit) =
         host(&dir, args).run(&script, &mut &input(&dir, file)[..], None);
     match ran {
-        Ok(observation) => {
-            Checked::Ran((observation.success, observation.error, exit))
-        }
+        Ok(observation) => Checked::Ran((
+            observation.success,
+            observation.error,
+            exit,
+            files(&dir),
+        )),
         Err(refused) => {
             let source = fs::read_to_string(&path).unwrap();
             let gate = match &refused.refusal {
@@ -185,11 +209,9 @@ fn checked_runs_match_legacy_runs_byte_for_byte() {
         "| Script | Legacy exit | Checked | Gate / error |\n| --- | --- | --- | --- |\n",
     );
     let mut mismatches = Vec::new();
+    let mut admitted = 0;
     for (group, name, args, file) in SCRIPTS {
         let label = format!("{group}/{name}");
-        if std::env::var("FIPE_PARITY_ONLY").is_ok_and(|only| only != *name) {
-            continue;
-        }
         eprintln!("parity: {label}");
         let legacy = legacy(group, name, args, *file);
         let legacy_exit = legacy.as_ref().map_or_else(
@@ -198,6 +220,7 @@ fn checked_runs_match_legacy_runs_byte_for_byte() {
         );
         match (checked(group, name, args, *file), &legacy) {
             (Checked::Ran(ran), Ok(expected)) => {
+                admitted += 1;
                 let same = &ran == expected;
                 if !same {
                     mismatches.push(label.clone());
@@ -219,6 +242,7 @@ fn checked_runs_match_legacy_runs_byte_for_byte() {
                 writeln!(table, "| {label} | {legacy_exit} | admitted, legacy did not load | |").unwrap();
             }
             (Checked::Refused { error, gate }, _) => {
+                mismatches.push(label.clone());
                 writeln!(
                     table,
                     "| {label} | {legacy_exit} | refused | {gate}; `{}` |",
@@ -232,8 +256,9 @@ fn checked_runs_match_legacy_runs_byte_for_byte() {
         fs::write(path, &table).unwrap();
     }
     println!("{table}");
+    assert_eq!(admitted, 17, "expected all 17 scripts admitted\n{table}");
     assert!(
         mismatches.is_empty(),
-        "differing admitted scripts: {mismatches:?}\n{table}"
+        "refused or differing scripts: {mismatches:?}\n{table}"
     );
 }
