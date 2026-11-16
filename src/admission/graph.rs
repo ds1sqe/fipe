@@ -1681,8 +1681,7 @@ impl Feasible {
             return Ok(Self::default());
         }
         meter.nodes(1)?;
-        let mut globals =
-            crate::vm::admission::constructor_globals(program, index, meter)?;
+        let mut globals = Vec::new();
         for block in &body.blocks {
             for statement in &block.statements {
                 meter.work(1)?;
@@ -1695,6 +1694,20 @@ impl Feasible {
                         meter.edges(1)?;
                         globals.push(*definition);
                     }
+                }
+            }
+        }
+        if !globals.is_empty() || retained.is_some() {
+            for global in crate::vm::admission::constructor_globals(
+                program, index, meter,
+            )? {
+                meter.work(
+                    u64::try_from(globals.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                if !globals.contains(&global) {
+                    meter.edges(1)?;
+                    globals.push(global);
                 }
             }
         }
@@ -1774,18 +1787,21 @@ impl Feasible {
         meter.edges(1)?;
         let mut pending = alloc::vec![0];
         let mut edges = Vec::new();
+        let mut restricted = false;
         while let Some(from) = pending.pop() {
             meter.work(1)?;
             let block = body.blocks.get(from).ok_or_else(invalid)?;
             let mut state = copy(inputs[from].as_ref().ok_or_else(invalid)?)?;
             for statement in &block.statements {
                 meter.work(1)?;
-                if crate::vm::admission::may_initialize(
-                    program,
-                    Some(statement),
-                    &block.terminator,
-                    meter,
-                )? {
+                if !globals.is_empty()
+                    && crate::vm::admission::may_initialize(
+                        program,
+                        Some(statement),
+                        &block.terminator,
+                        meter,
+                    )?
+                {
                     forget_globals(&mut state)?;
                 }
                 match statement {
@@ -1825,12 +1841,14 @@ impl Feasible {
                     _ => (),
                 }
             }
-            if crate::vm::admission::may_initialize(
-                program,
-                None,
-                &block.terminator,
-                meter,
-            )? {
+            if !globals.is_empty()
+                && crate::vm::admission::may_initialize(
+                    program,
+                    None,
+                    &block.terminator,
+                    meter,
+                )?
+            {
                 forget_globals(&mut state)?;
             }
             meter.nodes(1)?;
@@ -1908,6 +1926,7 @@ impl Feasible {
                             .map_err(|_| meter.refuse(RunBound::Work))?,
                     )?;
                     if let Some(key) = operand(*value, &state)? {
+                        restricted = true;
                         if let Some(target) = cases
                             .iter()
                             .find_map(|(case, target)| {
@@ -1966,6 +1985,15 @@ impl Feasible {
             u64::try_from(inputs.len())
                 .map_err(|_| meter.refuse(RunBound::Work))?,
         )?;
+        if !restricted {
+            meter.work(
+                u64::try_from(inputs.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            if inputs.iter().all(Option::is_some) {
+                return Ok(Self::default());
+            }
+        }
         Ok(Self {
             blocks: Some(inputs.iter().map(Option::is_some).collect()),
             edges,
@@ -2024,6 +2052,8 @@ pub(super) struct Context<'a> {
     pub(super) entered_by: Option<EnteredBy>,
     pub(super) returned_complete: bool,
     feasible: Rc<Feasible>,
+    // Selected field schemas depend only on this immutable context and site.
+    outcome_data: Vec<(usize, usize)>,
     pub(super) body: usize,
     pub(super) meanings: Rc<Forest>,
     origin: Option<ValueSource<'a>>,
@@ -5653,6 +5683,7 @@ impl<'a> Trace<'a> {
             feasible,
             entered_by: None,
             returned_complete: false,
+            outcome_data: Vec::new(),
             body,
             meanings,
             origin,
@@ -9178,15 +9209,31 @@ impl<'a> Trace<'a> {
                         if *source == ValueSource::Data {
                             let parent = self
                                 .contexts
-                                .get(context)
+                                .get_mut(context)
                                 .ok_or_else(invalid)?;
-                            crate::vm::admission::outcome_data_passthrough(
-                                program,
-                                self.shapes,
-                                (parent.body, block, statement),
-                                &parent.meanings.0,
-                                meter,
+                            meter.work(
+                                u64::try_from(parent.outcome_data.len())
+                                    .map_err(|_| {
+                                        meter.refuse(RunBound::Work)
+                                    })?,
                             )?;
+                            if !parent
+                                .outcome_data
+                                .contains(&(block, statement))
+                            {
+                                crate::vm::admission::outcome_data_passthrough(
+                                    program,
+                                    self.shapes,
+                                    (parent.body, block, statement),
+                                    &parent.meanings.0,
+                                    meter,
+                                )?;
+                                if parent.outcome_data.is_empty() {
+                                    meter.nodes(1)?;
+                                }
+                                meter.edges(1)?;
+                                parent.outcome_data.push((block, statement));
+                            }
                             SourceWork::emit(
                                 &mut pending,
                                 ValueSource::Data,
@@ -11680,6 +11727,7 @@ fn borrowed_values<'a>(
         contexts: alloc::vec![Context {
             entered_by: None,
             returned_complete: false,
+            outcome_data: Vec::new(),
             feasible: Rc::new(Feasible::build(
                 program,
                 &[],
@@ -20306,6 +20354,7 @@ mod tests {
                     .map(|context| Context {
                         entered_by: context.entered_by,
                         returned_complete: context.returned_complete,
+                        outcome_data: context.outcome_data.clone(),
                         feasible: Rc::clone(&context.feasible),
                         body: context.body,
                         meanings: Rc::clone(&context.meanings),
@@ -21283,6 +21332,7 @@ mod tests {
             contexts: vec![Context {
                 entered_by: None,
                 returned_complete: false,
+                outcome_data: Vec::new(),
                 feasible: Rc::new(
                     Feasible::build(
                         program,
