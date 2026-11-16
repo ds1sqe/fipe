@@ -144,6 +144,24 @@ enum Checked {
     Refused { error: String, gate: String },
 }
 
+fn refusal_gate(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::Admission(RunError::Incomplete { .. }) => {
+            String::from("gate c: Incomplete")
+        }
+        Refusal::Admission(error) => format!("admission: {error:?}"),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn refusal_gate_does_not_guess_a_source_fragment() {
+    let refusal = Refusal::Admission(RunError::Incomplete {
+        at: fipe::admission::Locator::default(),
+    });
+    assert_eq!(refusal_gate(&refusal), "gate c: Incomplete");
+}
+
 fn checked(
     group: &str,
     name: &str,
@@ -179,19 +197,7 @@ fn checked(
             files(&dir),
         )),
         Err(refused) => {
-            let source = fs::read_to_string(&path).unwrap();
-            let gate = match &refused.refusal {
-                Refusal::Admission(RunError::Incomplete { at }) => {
-                    let text =
-                        source.get(at.span.start..at.span.end).unwrap_or("?");
-                    format!(
-                        "gate c: Incomplete at `{}`",
-                        text.replace('\n', " ")
-                    )
-                }
-                Refusal::Admission(error) => format!("admission: {error:?}"),
-                other => format!("{other:?}"),
-            };
+            let gate = refusal_gate(&refused.refusal);
             Checked::Refused {
                 gate,
                 error: String::from_utf8_lossy(&refused.error)
