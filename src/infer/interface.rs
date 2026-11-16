@@ -162,6 +162,13 @@ pub fn check_context_bounded(
     check_mode(declarations, files, limits, true, Some(run))
 }
 
+#[cfg(test)]
+extern crate std;
+#[cfg(test)]
+std::thread_local! {
+    static BYPASS_RESOLUTION: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
 fn check_mode(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
@@ -169,13 +176,20 @@ fn check_mode(
     capture_intrinsics: bool,
     run: Option<Rc<crate::admission::RunMeter>>,
 ) -> Result<Interface, Error> {
+    #[cfg(test)]
+    let mut probes = Probes {
+        bypass: BYPASS_RESOLUTION.with(core::cell::Cell::get),
+        ..Probes::default()
+    };
+    #[cfg(not(test))]
+    let mut probes = Probes::default();
     check_with(
         declarations,
         files,
         limits,
         capture_intrinsics,
         run,
-        &mut Probes::default(),
+        &mut probes,
     )
 }
 
@@ -436,6 +450,10 @@ fn check_with(
                 + projector.instances.len()
                 + 1,
         });
+    }
+    #[cfg(test)]
+    {
+        probes.usage = Some(meter.usage());
     }
     Ok(Interface {
         members: Rc::new(crate::admission::Contracts(sources)),
@@ -1208,10 +1226,41 @@ struct Projector<'a> {
 struct Probes {
     /// The empty unit resolved against the declarations and files.
     empty: Option<Result<Rc<Resolved>, ()>>,
+    /// Resolution reads these inputs plus this check's fixed declarations/files.
+    expressions: BTreeMap<ExpressionInput, Rc<Resolved>>,
     /// Keyed by the probed expression.
     done: BTreeMap<(Origin, usize), Vec<Probed>>,
+    #[cfg(test)]
+    usage: Option<Limits>,
     /// Test-only bypass that re-runs every probe, for equality tests.
     bypass: bool,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ExpressionInput {
+    origin: Origin,
+    expression: usize,
+    spots: Vec<(String, Span)>,
+    owner: Option<String>,
+}
+
+impl Probes {
+    fn resolved(
+        &mut self,
+        empty: &ast::Module,
+        declarations: &Declarations,
+        files: &[(String, ast::Module)],
+    ) -> Result<Rc<Resolved>, ()> {
+        let resolve = || {
+            resolve::resolve(empty, declarations, files)
+                .map(Rc::new)
+                .map_err(|_| ())
+        };
+        if self.bypass {
+            return resolve();
+        }
+        self.empty.get_or_insert_with(resolve).clone()
+    }
 }
 
 /// Everything a probe's query reads besides the expression, the
@@ -1506,8 +1555,10 @@ impl<'a> Projector<'a> {
         }
         self.meter.work(type_cost(&ty))?;
         let empty = ast::Module::default();
-        let resolved = resolve::resolve(&empty, self.declarations, self.files)
-            .map_err(|_| invalid(0, Span::default()))?;
+        let resolved = self
+            .probes
+            .resolved(&empty, self.declarations, self.files)
+            .map_err(|()| invalid(0, Span::default()))?;
         let cache = FileCache::new();
         let mut query = Infer::new(
             &empty,
@@ -1538,6 +1589,39 @@ impl<'a> Projector<'a> {
             self.named_schema(schema)?;
         }
         Ok(())
+    }
+    fn resolved_expression(
+        &mut self,
+        source: &SourceExpression,
+        spots: &[(String, Span)],
+        owner: Option<&str>,
+    ) -> Result<Rc<Resolved>, Error> {
+        let input = ExpressionInput {
+            origin: source.origin.clone(),
+            expression: source.value.0,
+            spots: spots.to_vec(),
+            owner: owner.map(String::from),
+        };
+        if !self.probes.bypass {
+            if let Some(resolved) = self.probes.expressions.get(&input) {
+                return Ok(Rc::clone(resolved));
+            }
+        }
+        let (resolved, _) = resolve::resolve_declared_expression_in(
+            self.module(&source.origin)
+                .ok_or_else(|| invalid(0, source.module.span))?,
+            self.declarations,
+            &source.origin,
+            source.value,
+            spots,
+            owner,
+            self.files,
+        );
+        let resolved = Rc::new(resolved);
+        if !self.probes.bypass {
+            self.probes.expressions.insert(input, Rc::clone(&resolved));
+        }
+        Ok(resolved)
     }
     fn arena(&mut self, origin: &Origin) -> Result<Rc<ast::Module>, Error> {
         if let Some(module) = self.arenas.get(origin) {
@@ -1621,9 +1705,10 @@ impl<'a> Projector<'a> {
                     as u64,
             )?;
             let empty = ast::Module::default();
-            let resolved =
-                resolve::resolve(&empty, self.declarations, self.files)
-                    .map_err(|_| invalid(0, source.module.span))?;
+            let resolved = self
+                .probes
+                .resolved(&empty, self.declarations, self.files)
+                .map_err(|()| invalid(0, source.module.span))?;
             let cache = FileCache::new();
             let mut query = Infer::new(
                 &empty,
@@ -1730,16 +1815,8 @@ impl<'a> Projector<'a> {
             // The source stays parsed. A disposable real checker query supplies
             // decisions without marking a lazy expression consumed or valid.
             self.tag(221)?;
-            let (resolved, _) = resolve::resolve_declared_expression_in(
-                self.module(&source.origin)
-                    .ok_or_else(|| invalid(0, source.module.span))?,
-                self.declarations,
-                &source.origin,
-                source.value,
-                &spots,
-                owner.as_deref(),
-                self.files,
-            );
+            let resolved =
+                self.resolved_expression(source, &spots, owner.as_deref())?;
             self.expr(
                 &source.module,
                 &source.origin,
@@ -1910,13 +1987,7 @@ impl<'a> Projector<'a> {
         let empty = ast::Module::default();
         let resolved = self
             .probes
-            .empty
-            .get_or_insert_with(|| {
-                resolve::resolve(&empty, self.declarations, self.files)
-                    .map(Rc::new)
-                    .map_err(|_| ())
-            })
-            .clone()
+            .resolved(&empty, self.declarations, self.files)
             .map_err(|()| invalid(0, source.module.span))?;
         let mut variables = Vec::new();
         ty.variables(&mut variables);
@@ -2292,8 +2363,10 @@ impl<'a> Projector<'a> {
         self.bindings.clear();
         self.meter.work(type_cost(callable))?;
         let empty = ast::Module::default();
-        let resolved = resolve::resolve(&empty, self.declarations, self.files)
-            .map_err(|_| invalid(0, source.member.declaration))?;
+        let resolved = self
+            .probes
+            .resolved(&empty, self.declarations, self.files)
+            .map_err(|()| invalid(0, source.member.declaration))?;
         let cache = FileCache::new();
         let mut query = Infer::new(
             &empty,
@@ -2382,8 +2455,10 @@ impl<'a> Projector<'a> {
     ) -> Result<(), Error> {
         self.meter.work(type_cost(head) + name.len() as u64 + 1)?;
         let empty = ast::Module::default();
-        let resolved = resolve::resolve(&empty, self.declarations, self.files)
-            .map_err(|_| invalid(0, Span::default()))?;
+        let resolved = self
+            .probes
+            .resolved(&empty, self.declarations, self.files)
+            .map_err(|()| invalid(0, Span::default()))?;
         let cache = FileCache::new();
         let mut query = Infer::new(
             &empty,
@@ -2563,8 +2638,10 @@ impl<'a> Projector<'a> {
                 + 1) as u64,
         )?;
         let empty = ast::Module::default();
-        let resolved = resolve::resolve(&empty, self.declarations, self.files)
-            .map_err(|_| invalid(0, site))?;
+        let resolved = self
+            .probes
+            .resolved(&empty, self.declarations, self.files)
+            .map_err(|()| invalid(0, site))?;
         let cache = FileCache::new();
         let mut query = Infer::new(
             &empty,
@@ -4446,6 +4523,10 @@ mod intrinsic_catalog_tests {
             )),
         )
         .unwrap();
+        let cloned = context.clone();
+        assert!(Rc::ptr_eq(&context.members, &cloned.members));
+        assert!(Rc::ptr_eq(&context.projections, &cloned.projections));
+        assert!(Rc::ptr_eq(&context.checked, &cloned.checked));
         assert!(context
             .members()
             .iter()
@@ -4473,6 +4554,24 @@ mod probe_memo_tests {
         limits: RunLimits,
         bypass: bool,
     ) -> (String, crate::admission::Charges, usize) {
+        run_at(
+            declarations,
+            files,
+            capture,
+            limits,
+            Limits::default(),
+            bypass,
+        )
+    }
+
+    fn run_at(
+        declarations: &Declarations,
+        files: &[(String, ast::Module)],
+        capture: bool,
+        limits: RunLimits,
+        interface_limits: Limits,
+        bypass: bool,
+    ) -> (String, crate::admission::Charges, usize) {
         let meter = Rc::new(RunMeter::new(limits));
         let mut probes = Probes {
             bypass,
@@ -4481,7 +4580,7 @@ mod probe_memo_tests {
         let outcome = check_with(
             declarations,
             files,
-            Limits::default(),
+            interface_limits,
             capture,
             Some(Rc::clone(&meter)),
             &mut probes,
@@ -4504,25 +4603,84 @@ mod probe_memo_tests {
         assert_eq!(fresh, memo);
         assert_eq!(charges, memo_charges);
         assert!(distinct <= all);
-        // Refusals at every bound land at the same place with the same text.
-        let full = RunLimits::default();
-        for cut in [
-            RunLimits {
-                work: charges.work / 2,
-                ..full
-            },
-            RunLimits {
-                nodes: charges.nodes / 2,
-                ..full
-            },
-            RunLimits {
-                members: charges.members / 2,
-                ..full
-            },
-        ] {
+        let exact = RunLimits {
+            nodes: charges.nodes,
+            edges: charges.edges,
+            members: charges.members,
+            work: charges.work,
+        };
+        let mut cuts = vec![exact];
+        for amount in [0, 1] {
+            cuts.extend([
+                RunLimits {
+                    nodes: charges.nodes.saturating_sub(amount),
+                    ..exact
+                },
+                RunLimits {
+                    edges: charges.edges.saturating_sub(amount),
+                    ..exact
+                },
+                RunLimits {
+                    members: charges.members.saturating_sub(amount),
+                    ..exact
+                },
+                RunLimits {
+                    work: charges.work.saturating_sub(amount as u64),
+                    ..exact
+                },
+            ]);
+        }
+        for cut in cuts {
             let fresh = run(declarations, files, capture, cut, true);
             let memo = run(declarations, files, capture, cut, false);
-            assert!(!capture || fresh.0.starts_with("Err("), "{}", fresh.0);
+            assert_eq!((fresh.0, fresh.1), (memo.0, memo.1));
+        }
+        let mut probes = Probes::default();
+        check_with(
+            declarations,
+            files,
+            Limits::default(),
+            capture,
+            None,
+            &mut probes,
+        )
+        .unwrap();
+        let exact = probes.usage.unwrap();
+        for limits in [
+            exact,
+            Limits {
+                modules: exact.modules.saturating_sub(1),
+                ..exact
+            },
+            Limits {
+                members: exact.members.saturating_sub(1),
+                ..exact
+            },
+            Limits {
+                nodes: exact.nodes.saturating_sub(1),
+                ..exact
+            },
+            Limits {
+                work: exact.work.saturating_sub(1),
+                ..exact
+            },
+        ] {
+            let fresh = run_at(
+                declarations,
+                files,
+                capture,
+                RunLimits::default(),
+                limits,
+                true,
+            );
+            let memo = run_at(
+                declarations,
+                files,
+                capture,
+                RunLimits::default(),
+                limits,
+                false,
+            );
             assert_eq!((fresh.0, fresh.1), (memo.0, memo.1));
         }
     }
@@ -4559,6 +4717,32 @@ mod probe_memo_tests {
         let files = [(String::from("main"), file)];
         same(&declarations, &files, true);
         same(&declarations, &files, false);
+    }
+
+    #[test]
+    fn custom_prelude_predicates_and_defaults_keep_exact_charges() {
+        let mut declarations = Declarations::new();
+        let text = alloc::format!("{}\npub type Strict: Integer where self > 1\npub own: (x: Integer = 1) -> Strict\n", crate::decl::prelude_source());
+        declarations.prelude =
+            crate::decl::Namespace::parse("prelude", &text).unwrap();
+        same(&declarations, &[], true);
+    }
+
+    #[test]
+    fn invalid_metadata_keeps_refusal_and_charges() {
+        let mut declarations = Declarations::new();
+        declarations
+            .module("m", "pub call: Integer -> Integer")
+            .unwrap();
+        declarations.modules[0].values[0].name.clear();
+        for capture in [false, true] {
+            let fresh =
+                run(&declarations, &[], capture, RunLimits::default(), true);
+            let memo =
+                run(&declarations, &[], capture, RunLimits::default(), false);
+            assert!(fresh.0.starts_with("Err("));
+            assert_eq!((fresh.0, fresh.1), (memo.0, memo.1));
+        }
     }
 
     /// `one`'s default is probed in its own context and in edited copies,
@@ -4782,5 +4966,211 @@ mod probe_memo_tests {
         assert_eq!(memo.2, 1);
         assert_eq!(fresh.0, memo.0);
         assert_eq!(fresh.1, memo.1);
+    }
+}
+
+#[cfg(test)]
+mod resolution_memo_tests {
+    use super::*;
+
+    type ResolutionInput = (Origin, usize, Vec<(String, Span)>, Option<String>);
+
+    fn resolutions(
+        declarations: &Declarations,
+        inputs: &[ResolutionInput],
+        bypass: bool,
+    ) -> Vec<Rc<Resolved>> {
+        let mut meter = Meter::new(Limits::default());
+        let mut probes = Probes {
+            bypass,
+            ..Probes::default()
+        };
+        let mut projector = Projector::new(
+            declarations,
+            &[],
+            &[],
+            &[],
+            &mut meter,
+            &mut probes,
+        );
+        inputs
+            .iter()
+            .map(|(origin, expression, spots, owner)| {
+                let module = Rc::new(projector.module(origin).unwrap().clone());
+                projector
+                    .resolved_expression(
+                        &SourceExpression {
+                            origin: origin.clone(),
+                            module,
+                            value: ExprId(*expression),
+                        },
+                        spots,
+                        owner.as_deref(),
+                    )
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn expression_resolution_keys_every_input() {
+        let mut declarations = Declarations::new();
+        let text = "pub type A { pub x: Integer }\npub type B { pub y: Integer }\npub helper: Integer\npub value: (x: Integer) -> (y: Integer = (x, Self.x, helper)) -> Integer\npub other: (y: Integer = B.y) -> Integer\n";
+        declarations.module("m", text).unwrap();
+        declarations.module("n", text).unwrap();
+        let module = &declarations.modules[0].module;
+        let expression = module
+            .expressions
+            .iter()
+            .position(|e| matches!(&e.kind, ExprKind::Tuple(_)))
+            .unwrap();
+        let other = module.expressions.iter().position(|e| matches!(&e.kind,
+            ExprKind::Name(name) if name.segments.first().is_some_and(|s| s == "B"))).unwrap();
+        let origin = Origin::Host(String::from("m"));
+        let first = (
+            origin.clone(),
+            expression,
+            vec![(String::from("x"), Span { start: 1, end: 2 })],
+            None,
+        );
+        let inputs = [
+            first.clone(),
+            (
+                Origin::Host(String::from("n")),
+                expression,
+                first.2.clone(),
+                None,
+            ),
+            (origin.clone(), other, first.2.clone(), None),
+            (
+                origin.clone(),
+                expression,
+                vec![(String::from("x"), Span { start: 3, end: 4 })],
+                None,
+            ),
+            (origin, expression, first.2.clone(), Some(String::from("A"))),
+            first,
+        ];
+        let fresh = resolutions(&declarations, &inputs, true);
+        let memo = resolutions(&declarations, &inputs, false);
+        assert_eq!(fresh, memo);
+        for resolved in &fresh[1..5] {
+            assert_ne!(fresh[0], *resolved);
+        }
+        assert!(Rc::ptr_eq(&memo[0], &memo[5]));
+    }
+
+    #[test]
+    fn resolution_dies_with_its_input_set() {
+        let mut first = Declarations::new();
+        first
+            .module("m", "pub value: (x: Integer = missing) -> Integer")
+            .unwrap();
+        let mut second = first.clone();
+        second.commands("pub missing: Integer").unwrap();
+        let module = &first.modules[0].module;
+        let expression = module
+            .expressions
+            .iter()
+            .position(|e| {
+                matches!(&e.kind,
+            ExprKind::Name(name) if super::super::last(name) == "missing")
+            })
+            .unwrap();
+        let inputs = [(
+            Origin::Host(String::from("m")),
+            expression,
+            Vec::new(),
+            None,
+        )];
+        let a = resolutions(&first, &inputs, false);
+        let b = resolutions(&second, &inputs, false);
+        assert_ne!(a, b);
+        assert_eq!(b, resolutions(&second, &inputs, true));
+    }
+}
+
+#[cfg(test)]
+mod startup_charge_tests {
+    use super::*;
+    use crate::{
+        admission::{Charges, CheckedSession, Executable, ProducerLimits},
+        check,
+        embed::Outcome,
+    };
+
+    fn preparation(
+        declarations: &Declarations,
+        script: bool,
+        limits: ProducerLimits,
+    ) -> Result<Charges, String> {
+        let report = if script {
+            Executable::check_script(
+                "1",
+                "main",
+                Vec::new(),
+                declarations,
+                check::Options::default(),
+                Limits::default(),
+                limits,
+            )
+        } else {
+            CheckedSession::new(
+                declarations.clone(),
+                check::Options::default(),
+                Limits::default(),
+                limits,
+            )
+            .map(|mut session| match session.line("1") {
+                Outcome::Done(report) => report,
+                Outcome::Request(_) => panic!("no files requested"),
+            })
+            .and_then(core::convert::identity)
+        };
+        report
+            .map(|r| r.executable().unwrap().preparation_charges())
+            .map_err(|e| alloc::format!("{e:?}"))
+    }
+
+    #[test]
+    fn first_line_and_script_keep_exact_charges() {
+        let declarations = Declarations::new();
+        for script in [false, true] {
+            let run = |limits, bypass| {
+                BYPASS_RESOLUTION.with(|flag| flag.set(bypass));
+                let outcome = preparation(&declarations, script, limits);
+                BYPASS_RESOLUTION.with(|flag| flag.set(false));
+                outcome
+            };
+            let charges = run(ProducerLimits::default(), false).unwrap();
+            assert_eq!(Ok(charges), run(ProducerLimits::default(), true));
+            let exact = ProducerLimits {
+                nodes: charges.nodes,
+                edges: charges.edges,
+                members: charges.members,
+                work: charges.work,
+            };
+            for limits in [
+                exact,
+                ProducerLimits {
+                    nodes: charges.nodes - 1,
+                    ..exact
+                },
+                ProducerLimits {
+                    edges: charges.edges - 1,
+                    ..exact
+                },
+                ProducerLimits {
+                    members: charges.members - 1,
+                    ..exact
+                },
+                ProducerLimits {
+                    work: charges.work - 1,
+                    ..exact
+                },
+            ] {
+                assert_eq!(run(limits, false), run(limits, true));
+            }
+        }
     }
 }
