@@ -9,7 +9,7 @@ use fipe_repl_core::{DriveError, Out, Repl, RequestId};
 use std::collections::VecDeque;
 
 /// Legacy transcript tests acknowledge only boundaries, never File/Call requests.
-fn drain<H>(repl: &mut Repl<'_, H>, outs: Vec<Out>) -> Vec<Out> {
+fn drain<H>(repl: &mut Repl<H>, outs: Vec<Out>) -> Vec<Out> {
     let mut pending = VecDeque::from(outs);
     let mut result = Vec::new();
     while let Some(out) = pending.pop_front() {
@@ -28,16 +28,16 @@ fn drain<H>(repl: &mut Repl<'_, H>, outs: Vec<Out>) -> Vec<Out> {
     }
     result
 }
-fn test_feed<H>(repl: &mut Repl<'_, H>, bytes: &[u8]) -> Vec<Out> {
+fn test_feed<H>(repl: &mut Repl<H>, bytes: &[u8]) -> Vec<Out> {
     let outs = repl.feed(bytes);
     drain(repl, outs)
 }
-fn test_flush<H>(repl: &mut Repl<'_, H>) -> Vec<Out> {
+fn test_flush<H>(repl: &mut Repl<H>) -> Vec<Out> {
     let outs = repl.flush();
     drain(repl, outs)
 }
 fn test_file<H>(
-    repl: &mut Repl<'_, H>,
+    repl: &mut Repl<H>,
     id: &RequestId,
     path: &str,
     text: Option<&str>,
@@ -54,7 +54,7 @@ struct Answers {
     next: Option<Answer>,
     calls: usize,
 }
-type Hosted = Repl<'static, Answers>;
+type Hosted = Repl<Answers>;
 
 /// An entry for every provider member, each giving the answer set.
 fn answers(
@@ -95,7 +95,7 @@ fn test_answer(
 }
 
 fn test_host_sources<H>(
-    repl: &mut Repl<'_, H>,
+    repl: &mut Repl<H>,
     dir: &str,
     sources: &[(&str, &str)],
 ) -> Result<Vec<Out>, DriveError> {
@@ -348,7 +348,7 @@ fn a_private_inherent_member_is_named() {
 }
 
 /// Answer `:host`'s six requests with the fixtures.
-fn host<H>(repl: &mut Repl<'_, H>, mut outs: Vec<Out>) -> String {
+fn host<H>(repl: &mut Repl<H>, mut outs: Vec<Out>) -> String {
     for (path, text) in &HOST {
         let id = file_request(&outs, path);
         outs = test_file(repl, &id, path, Some(text)).unwrap();
@@ -2636,7 +2636,7 @@ fn reset_gate(
     assert_eq!(*reason, expected);
     resume.clone()
 }
-fn exit_gate<H>(repl: &mut Repl<'_, H>, outs: &[Out]) {
+fn exit_gate<H>(repl: &mut Repl<H>, outs: &[Out]) {
     let reset = reset_gate(outs, fipe_repl_core::ResetReason::Exit);
     assert_eq!(repl.resume(&reset).unwrap(), [Out::Exit]);
 }
@@ -3348,7 +3348,7 @@ impl ResourceOwnerPump {
         Profile::new(interface, entries, ProfileLimits::default())
     }
 }
-type Owned = Repl<'static, ResourceOwnerPump>;
+type Owned = Repl<ResourceOwnerPump>;
 impl ResourceOwnerPump {
     fn acknowledge(
         repl: &mut Owned,

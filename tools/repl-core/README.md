@@ -18,7 +18,7 @@ admission refuses (`not run: <refusal>`) makes no effect, yields no boundary,
 and its line is withdrawn.
 
 `Repl::new()` hosts nothing. `Repl::with_host(host, profile)` owns a host `H`
-and a `ProfileOf<'b, H>`, a `fn(Interface) -> Result<Profile<'b, H, Reply>,
+and a `ProfileOf<H>`, a `fn(Interface) -> Result<Profile<'static, H, Reply>,
 RunError>` such as `fipe_host::Host::profile`. The profile is built again over
 each `:host` reload's declarations, with a new session and machine. A run that
 reaches a member the profile leaves out is refused `MissingMember`. Each host

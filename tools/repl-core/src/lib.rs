@@ -257,15 +257,15 @@ pub enum Out {
 
 /// What builds a hosted session's profile over each declaration set:
 /// [`Repl::with_host`].
-pub type ProfileOf<'b, H> =
-    fn(Interface) -> Result<Profile<'b, H, Reply>, RunError>;
+pub type ProfileOf<H> =
+    fn(Interface) -> Result<Profile<'static, H, Reply>, RunError>;
 
 /// The REPL over a [`CheckedSession`] and a [`CheckedMachine`]: each line
 /// is admitted before it runs. `H` is the host its calls dispatch to;
 /// `()` when it hosts nothing ([`Repl::new`]).
 // The flags are independent session facts, not one state machine.
 #[allow(clippy::struct_excessive_bools)]
-pub struct Repl<'b, H = ()> {
+pub struct Repl<H = ()> {
     session: CheckedSession,
     /// The session's declarations, for completion.
     declarations: Declarations,
@@ -276,17 +276,17 @@ pub struct Repl<'b, H = ()> {
     /// The entry's lines so far.
     entry: String,
     continuation: Continuation,
-    wait: Option<Wait<'b, H>>,
+    wait: Option<Wait<H>>,
     /// The host each call dispatches to.
     host: H,
     /// What builds the host's profile, when the driver answers host
     /// calls; otherwise each call Faults.
-    hosted: Option<ProfileOf<'b, H>>,
+    hosted: Option<ProfileOf<H>>,
     /// The host's profile over the current declarations, once replay
     /// has ended; the machine runs replayed lines under [`refusing`].
-    profile: Option<Rc<Profile<'b, H, Reply>>>,
+    profile: Option<Rc<Profile<'static, H, Reply>>>,
     /// [`refusing`] over the current declarations.
-    refusing: Rc<Profile<'b, H, Reply>>,
+    refusing: Rc<Profile<'static, H, Reply>>,
     /// Replied file texts by stem, for replays and file diagnostics.
     files: Vec<(String, String)>,
     /// Declaration sources by namespace, for diagnostics and docs.
@@ -309,7 +309,7 @@ pub struct Repl<'b, H = ()> {
     parsed: Option<Rc<CheckedReport>>,
     /// The machine every accepted line runs on; its globals are the
     /// session's values.
-    machine: CheckedMachine<'b, H, Reply>,
+    machine: CheckedMachine<'static, H, Reply>,
     /// Accepted lines replayed after a host reload run without output.
     replay: Option<Replay>,
     closing: bool,
@@ -317,8 +317,8 @@ pub struct Repl<'b, H = ()> {
     ended: bool,
 }
 
-struct Replacement<'b, H> {
-    parts: Parts<'b, H>,
+struct Replacement<H> {
+    parts: Parts<H>,
     declarations: Declarations,
     texts: Vec<(String, String)>,
     dir: String,
@@ -328,18 +328,18 @@ struct Replay {
     lines: Vec<String>,
     next: usize,
 }
-enum Reset<'b, H> {
-    Host(Box<Replacement<'b, H>>),
+enum Reset<H> {
+    Host(Box<Replacement<H>>),
     Exit,
 }
 enum Terminal {
     Vm(Result<Value, Fault>),
     Abandoned,
 }
-enum Wait<'b, H> {
+enum Wait<H> {
     Reset {
         resume: ResumeId,
-        action: Reset<'b, H>,
+        action: Reset<H>,
     },
     Start {
         resume: ResumeId,
@@ -405,13 +405,13 @@ impl Outs {
     }
 }
 
-impl Default for Repl<'static> {
+impl Default for Repl {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Repl<'static> {
+impl Repl {
     /// A session over the prelude alone, hosting nothing: each host call
     /// Faults `no host for <namespace>.<name>`.
     ///
@@ -423,7 +423,7 @@ impl Repl<'static> {
     }
 }
 
-impl<'b, H> Repl<'b, H> {
+impl<H> Repl<H> {
     /// A session over the prelude alone whose host calls go to `host`:
     /// each comes out as [`Out::Call`] and [`Repl::answer`] dispatches it
     /// to its entry in `profile`'s table for the declarations of the
@@ -434,11 +434,11 @@ impl<'b, H> Repl<'b, H> {
     /// # Panics
     /// Never: the prelude alone checks within the default limits.
     #[must_use]
-    pub fn with_host(host: H, profile: ProfileOf<'b, H>) -> Self {
+    pub fn with_host(host: H, profile: ProfileOf<H>) -> Self {
         Self::over(host, Some(profile))
     }
 
-    fn over(host: H, hosted: Option<ProfileOf<'b, H>>) -> Self {
+    fn over(host: H, hosted: Option<ProfileOf<H>>) -> Self {
         let declarations = Declarations::new();
         let Parts {
             session,
@@ -620,7 +620,7 @@ impl<'b, H> Repl<'b, H> {
         }
     }
 
-    fn reset(&mut self, action: Reset<'b, H>, out: &mut Outs) {
+    fn reset(&mut self, action: Reset<H>, out: &mut Outs) {
         let reason = match &action {
             Reset::Host(_) => ResetReason::HostReplacement,
             Reset::Exit => ResetReason::Exit,
@@ -1727,7 +1727,7 @@ impl<'b, H> Repl<'b, H> {
     /// A new producer and machine over the replacement's declarations;
     /// the old ones are dropped here, once the driver disposed what it
     /// owned of them.
-    fn install(&mut self, replacement: Replacement<'b, H>) {
+    fn install(&mut self, replacement: Replacement<H>) {
         self.host_texts = replacement.texts;
         self.host_dir = replacement.dir;
         self.declarations = replacement.declarations;
@@ -1822,23 +1822,23 @@ impl<'b, H> Repl<'b, H> {
 }
 
 /// What a session over a set of declarations is made of.
-struct Parts<'b, H> {
+struct Parts<H> {
     session: CheckedSession,
     /// The machine its lines run on, under `refusing` until replaced.
-    machine: CheckedMachine<'b, H, Reply>,
+    machine: CheckedMachine<'static, H, Reply>,
     /// The host's profile, when it is hosted.
-    profile: Option<Rc<Profile<'b, H, Reply>>>,
-    refusing: Rc<Profile<'b, H, Reply>>,
+    profile: Option<Rc<Profile<'static, H, Reply>>>,
+    refusing: Rc<Profile<'static, H, Reply>>,
 }
 
 /// The [`Parts`] of a session over `declarations`.
-fn checked<'b, H>(
+fn checked<H>(
     declarations: &Declarations,
     strict: bool,
     compile_budget: u64,
-    hosted: Option<ProfileOf<'b, H>>,
+    hosted: Option<ProfileOf<H>>,
     budget: Option<u64>,
-) -> Result<Parts<'b, H>, String> {
+) -> Result<Parts<H>, String> {
     let options = fipe::check::Options {
         strict,
         compile_budget,
@@ -1873,9 +1873,9 @@ fn checked<'b, H>(
 /// that refuses its call: `no host for <namespace>.<name>`, which Faults
 /// at the call, as a call to no host always has. It serves a session
 /// that hosts nothing and the lines replayed after a host reload.
-fn refusing<'b, H>(
+fn refusing<H>(
     interface: Interface,
-) -> Result<Profile<'b, H, Reply>, RunError> {
+) -> Result<Profile<'static, H, Reply>, RunError> {
     let entries = (0..interface.members().len())
         .filter_map(|selector| interface.provider(selector))
         .map(|member| {

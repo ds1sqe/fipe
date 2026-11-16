@@ -131,15 +131,15 @@ The candidate deliberately changes public Rust source APIs from published dev.2:
   acknowledgment contract, not the old automatic owner assumptions. Its pure
   `source_continuation` query adds no Session construction or I/O.
 - `fipe-repl-core` runs lines on the checked path. `Repl` is now
-  `Repl<'b, H = ()>`; `Repl::hosted(bool)` is replaced by
-  `Repl::with_host(host, profile)` with `ProfileOf<'b, H>` (a
-  `fn(Interface) -> Result<Profile<'b, H, Reply>, RunError>`), and
+  `Repl<H = ()>`; `Repl::hosted(bool)` is replaced by
+  `Repl::with_host(host, profile)` with `ProfileOf<H>` (a
+  `fn(Interface) -> Result<Profile<'static, H, Reply>, RunError>`), and
   `Repl::answer(&id, |request, tables| reply)` by `Repl::answer(&id)`, which
   dispatches to the profile's entry with the host; `Repl::host_mut` reaches the
   host. `complete` takes `&mut self`, and `strict` and `compile_budget` are no
   longer `const`. A refused run writes `not run: <refusal>` and withdraws its
   line with no Start.
-- `fipe_repl::Host` is `Host<'a, 'b, H>` with `host`, `profile` and `around`
+- `fipe_repl::Host` is `Host<'a, H>` with `host`, `profile` and `around`
   (`fn(&mut H) -> Result<(), String>`, run before and after each call) in place
   of the `answer` callback; `fipe_repl::run` is generic over `H`.
 - Native lowering/object/listing and LLVM module generation return fallible

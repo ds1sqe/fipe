@@ -70,12 +70,12 @@ impl Default for Options {
 ///
 /// This adapter acknowledges boundaries immediately, without owner cleanup hooks.
 /// Resource-owning hosts must use a lifecycle-aware `fipe-repl-core` driver.
-pub struct Host<'a, 'b, H> {
+pub struct Host<'a, H> {
     pub name: &'a str,
     pub sources: &'a [(&'a str, &'a str)],
     pub host: H,
     /// An entry's `Reply::Value(Err(_))` is a recoverable script fault.
-    pub profile: ProfileOf<'b, H>,
+    pub profile: ProfileOf<H>,
     /// Before and after each call, such as writing the host's output.
     /// `Err` is a fatal driver failure: dispose, restore cooked mode and
     /// exit code 2; one before the call keeps it from being answered.
@@ -107,7 +107,7 @@ pub fn program() {
 ///
 /// # Panics
 /// If internal request ordering or initial-session state is inconsistent.
-pub fn run<H>(options: &Options, host: Option<Host<'_, '_, H>>) {
+pub fn run<H>(options: &Options, host: Option<Host<'_, H>>) {
     let output = &mut Output::new(platform::write);
     let failed = match host {
         Some(host) => {
@@ -125,7 +125,7 @@ pub fn run<H>(options: &Options, host: Option<Host<'_, '_, H>>) {
     }
 }
 
-fn configure<H>(repl: &mut Repl<'_, H>, options: &Options) {
+fn configure<H>(repl: &mut Repl<H>, options: &Options) {
     repl.strict(options.strict);
     repl.budget(options.budget);
     repl.compile_budget(options.compile_budget);
@@ -165,7 +165,7 @@ impl Output {
 }
 
 fn run_driver<H>(
-    mut repl: Repl<'_, H>,
+    mut repl: Repl<H>,
     outs: Vec<Out>,
     around: Option<Around<H>>,
     output: &mut Output,
@@ -186,7 +186,7 @@ fn run_driver<H>(
 }
 
 /// Close before any new Start; retain already computed End/Reset boundaries.
-fn dispose<H>(repl: &mut Repl<'_, H>, outs: &mut VecDeque<Out>) {
+fn dispose<H>(repl: &mut Repl<H>, outs: &mut VecDeque<Out>) {
     loop {
         if outs.iter().any(|out| matches!(out, Out::Exit)) {
             return;
@@ -227,7 +227,7 @@ fn dispose<H>(repl: &mut Repl<'_, H>, outs: &mut VecDeque<Out>) {
 /// the last byte written before a prompt, a prompt starts its own line,
 /// since the editor's redraw returns to the line's start.
 fn act<H>(
-    repl: &mut Repl<'_, H>,
+    repl: &mut Repl<H>,
     outs: &mut VecDeque<Out>,
     mut last: Option<&mut u8>,
     around: Option<Around<H>>,
@@ -310,7 +310,7 @@ fn write_edited(
 
 /// Input as it comes, from a pipe, a file or a terminal left cooked.
 fn piped<H>(
-    repl: &mut Repl<'_, H>,
+    repl: &mut Repl<H>,
     outs: &mut VecDeque<Out>,
     host: Option<Around<H>>,
     output: &mut Output,
@@ -347,7 +347,7 @@ fn piped<H>(
 
 /// Drain final input on EOF, or discard it after a read error; then close explicitly.
 fn finish_input<H>(
-    repl: &mut Repl<'_, H>,
+    repl: &mut Repl<H>,
     outs: &mut VecDeque<Out>,
     mut last: Option<&mut u8>,
     host: Option<Around<H>>,
@@ -372,7 +372,7 @@ fn finish_input<H>(
 /// line entered is fed with its LF. The line is coloured by token class
 /// unless `NO_COLOR` is set.
 fn edited<H>(
-    repl: &mut Repl<'_, H>,
+    repl: &mut Repl<H>,
     outs: &mut VecDeque<Out>,
     host: Option<Around<H>>,
     output: &mut Output,
@@ -567,9 +567,7 @@ fn output_worker() {
         Err(())
     }
     assert!(platform::terminal());
-    assert!(
-        run_driver(&Options::default(), None, &mut Output::new(fail)).is_err()
-    );
+    assert!(run_unhosted(&Options::default(), &mut Output::new(fail)).is_err());
     assert!(!platform::saved());
     platform::exit(2);
 }
@@ -639,10 +637,7 @@ mod output_tests {
             Ok(())
         }
     }
-    fn hosted(
-        fatal: bool,
-        reply: Reply,
-    ) -> (Repl<'static, Fixture>, VecDeque<Out>) {
+    fn hosted(fatal: bool, reply: Reply) -> (Repl<Fixture>, VecDeque<Out>) {
         let host = Fixture {
             calls: 0,
             fatal,

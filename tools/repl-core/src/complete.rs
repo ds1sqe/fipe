@@ -25,7 +25,7 @@ use fipe::{
     parse::parse_partial,
 };
 
-impl<H> Repl<'_, H> {
+impl<H> Repl<H> {
     /// The completion of the word that ends `before`, the line's text
     /// before the cursor; no candidate inside a quote or a comment, or
     /// for an empty word outside a member.
