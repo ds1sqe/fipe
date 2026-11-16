@@ -1508,12 +1508,13 @@ fn the_compile_budget_leaves_an_entry_open() {
     let mut repl = Repl::new();
     repl.compile_budget(10);
     assert_eq!(written(test_feed(&mut repl, PRIME)), "fipe> ");
-    // The open entry would test `is_prime` when the line runs; admission
-    // cannot yet bound that recursion, so the run is refused before it
-    // starts and the line withdrawn (legacy ran it and kept `p`).
-    let text = written(test_feed(&mut repl, b"p: Prime = 7\n\n"));
-    assert!(text.starts_with("not run: Incomplete"), "{text}");
-    assert!(written(test_feed(&mut repl, b"p\n\n")).contains("withdrawn"));
+    assert_eq!(written(test_feed(&mut repl, b"p: Prime = 7\n\n")), "fipe> ");
+    assert_eq!(
+        written(test_feed(&mut repl, b":checks p\n")),
+        "p: Prime\nexact 7\nnames Prime\nknown at compile\n\
+         compile, once: binding p, exact 7, against Prime \
+         (compile budget exhausted)\nfipe> "
+    );
 }
 
 #[test]
@@ -1579,12 +1580,10 @@ fn an_empty_sum_is_its_meaning_s_zero() {
 impl Vec2: Add { add = o self => Self (self.x + o.x) (self.y + o.y) }\n\n\
 impl Vec2: Zero { zero = Self 0.0 0.0 }\n\n";
     assert_eq!(written(test_feed(&mut repl, vec2)), "fipe> ");
-    // `sum` reaches the impl's `zero` through a dispatch that admission
-    // cannot yet bound, so the run is refused before it starts (legacy
-    // printed `Vec2 0.0 0.0`), and the line is withdrawn.
-    let text = written(test_feed(&mut repl, b"t: Vec2 = [] | sum\n\n"));
-    assert!(text.starts_with("not run: Incomplete"), "{text}");
-    assert!(written(test_feed(&mut repl, b"t\n\n")).contains("withdrawn"));
+    assert_eq!(
+        written(test_feed(&mut repl, b"t: Vec2 = [] | sum\n\nt\n\n")),
+        "Vec2 0.0 0.0\nfipe> "
+    );
 }
 
 #[test]
