@@ -8,6 +8,14 @@ use fipe::{
 use fipe_repl_core::{DriveError, Out, Repl, RequestId};
 use std::collections::VecDeque;
 
+#[test]
+#[should_panic(
+    expected = "cannot create the REPL: the host's profile is refused: InvalidCall"
+)]
+fn a_constructor_profile_error_names_the_host_profile() {
+    let _ = Repl::with_host((), |_| Err(RunError::InvalidCall));
+}
+
 /// Legacy transcript tests acknowledge only boundaries, never File/Call requests.
 fn drain<H>(repl: &mut Repl<H>, outs: Vec<Out>) -> Vec<Out> {
     let mut pending = VecDeque::from(outs);

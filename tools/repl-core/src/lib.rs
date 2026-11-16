@@ -436,7 +436,7 @@ impl<H> Repl<H> {
     /// effect. Replayed lines never reach the host.
     ///
     /// # Panics
-    /// Never: the prelude alone checks within the default limits.
+    /// If `profile` fails to build the host's profile.
     #[must_use]
     pub fn with_host(host: H, profile: ProfileOf<H>) -> Self {
         Self::over(host, Some(profile))
@@ -450,7 +450,9 @@ impl<H> Repl<H> {
             profile,
             refusing,
         } = checked(&declarations, false, COMPILE_BUDGET, hosted, Some(BUDGET))
-            .expect("the prelude alone checks");
+            .unwrap_or_else(|reason| {
+                panic!("cannot create the REPL: {reason}")
+            });
         if let Some(profile) = &profile {
             machine
                 .replace_profile(Rc::clone(profile), RunLimits::default())
