@@ -554,8 +554,21 @@ impl<'a> Builder<'_, 'a> {
                     }
                 }
                 _ => {
-                    let value = self.lower(value)?;
-                    self.bind_pattern(pattern, value, node)?;
+                    // A pattern's parts are read from a local: a global, a
+                    // capture or a constant is copied into one first.
+                    let place = match self.lower(value)? {
+                        place @ Operand::Local(_) => place,
+                        other => {
+                            let ty = &self.tables().nodes[value].ty;
+                            self.materialize(
+                                Rvalue::Use(other),
+                                None,
+                                ty,
+                                node,
+                            )?
+                        }
+                    };
+                    self.bind_pattern(pattern, place, node)?;
                 }
             }
         };
