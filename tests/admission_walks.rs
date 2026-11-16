@@ -412,6 +412,20 @@ fn stored_callables_read_before_main_returned_stay_refused() {
 }
 
 #[test]
+fn stored_containers_of_callables_read_before_main_returned_stay_refused() {
+    for stored in [
+        "type R { f: Integer -> Integer, n: Integer }\nr = R (x => fs.good x) 5\ncall = n => r.f n\ncall 1",
+        "t = (6, (x => fs.good x))\nget = n => t | { (_, f) => f }\n(get 0) 1",
+        "functions = [(x => fs.good x)]\ncall = n => functions | map (f => f n) | sum\ncall 1",
+        "type Box<T> { v: T }\nk: Box<Integer -> Integer> = Box (x => fs.good x)\nget = n => k\n(get 0).v 1",
+    ] {
+        assert_refused(&format!("g = fs.good 1\n{stored}"), Refusal::Incomplete);
+        let missing = stored.replace("fs.good", "fs.echo");
+        assert_refused(&format!("g = fs.good 1\n{missing}"), Refusal::MissingMember);
+    }
+}
+
+#[test]
 fn stored_globals_holding_reply_callables_stay_refused() {
     assert_refused_with(
         "g = fs.good 1\nf = first (fs.fns 1) || (x => x)\nt => f (t | lines | len)",
