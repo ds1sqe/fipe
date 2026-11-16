@@ -66,52 +66,102 @@ and environment operations; applications add other capabilities through
 
 ## Embed in Rust
 
-In your application's `Cargo.toml`:
+The checked embedding API below requires this `0.2.2-dev` checkout; it is
+not in the published `0.2.0-dev.2` baseline. In another repository, use a
+matching checkout as a path dependency:
 
 ```toml
 [dependencies]
-fipe = "=0.2.0-dev.2"
+fipe = { path = "../fipe" }
 ```
 
-Compile and run a program without host effects:
+Check a program into an `Executable`, then admit it against the host's
+`Profile` before running it:
 
 ```rust
+//! Check and admit a pure pipeline without binding any host capabilities.
+use std::rc::Rc;
+
 use fipe::{
-    check, compile, decl::Declarations, embed::Outcome,
-    lex::lex, parse::parse, value::Value, vm::Machine,
+    admission::{
+        CheckedMachine, Executable, Interface, Limits, ProducerLimits, Profile,
+        ProfileLimits, RunLimits,
+    },
+    check,
+    decl::Declarations,
+    embed::{Outcome, Reply},
+    value::Value,
 };
 
-let module = parse(lex("1 + 2")).expect("valid syntax");
-let unit = check::check(
-    &module,
-    &Declarations::new(),
-    &[],
-    check::Options::default(),
-).expect("valid types and limits");
-let program = compile::compile(&unit);
-let mut machine = Machine::new(Some(10_000));
-let Outcome::Done(Ok(value)) = machine.run(&program) else {
-    panic!("expected a completed pure program");
-};
-assert_eq!(value, Value::Int(3));
+fn main() {
+    let declarations = Declarations::new();
+    let code = Executable::check_script(
+        "[1, 2, 3] | map (n => n * 2) | fold 0 (a b => a + b)",
+        "main",
+        vec![],
+        &declarations,
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .expect("valid script")
+    .into_executable()
+    .expect("no diagnostics");
+    // These declarations have no host members, so the complete profile is empty.
+    let interface =
+        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let profile = Rc::new(
+        Profile::<(), Reply>::new(interface, vec![], ProfileLimits::default())
+            .unwrap(),
+    );
+    let mut machine = CheckedMachine::new(profile, Some(10_000));
+    // Admission refuses unbound reachable calls before any handler can run.
+    let outcome = match machine.run(&code, RunLimits::default()) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            eprintln!("run refused: {error:?}");
+            return;
+        }
+    };
+    let Outcome::Done(Ok(value)) = outcome else {
+        panic!("the pure program should finish within its budget");
+    };
+    assert_eq!(value, Value::Int(12));
+    println!("{value:?}");
+}
 ```
+
+This is the complete [checked pure example](examples/embed_checked.rs).
+Run it or the [checked custom host](examples/custom_host_checked.rs):
+
+```sh
+cargo run -p fipe --example embed_checked
+cargo run -p fipe --example custom_host_checked
+```
+
+The custom host first handles a refusal because `greet` is declared but not
+bound, before any handler runs. It then binds a handler to that exact member,
+admits the same script and answers calls through `CheckedMachine::dispatch`
+and `reply`. The profile is built from the declarations used to check the script;
+admission proves reachable host membership and transport before execution.
+Handlers remain responsible for grants, service availability and correct replies.
 
 Core, Embed and the Host contract are available from `fipe` alone. An
 application Host supplies its own capabilities; the optional Standard
 implementation is `fipe-host`. The [layer ownership guide](Documentation/architecture.md)
-explains the boundaries and dependency direction.
+explains the boundaries and dependency direction. VM fuel and admission limits
+are logical work bounds, not time or memory limits.
 
-The budget bounds VM work; it is not a time or memory limit. A program that
-calls a host function returns `Outcome::Request`; your application performs
-the operation and resumes the VM with `Machine::reply`. Host declarations
-determine the available operations, and replies are checked against them.
+For a driver that already trusts its program and handler routing,
+[pure evaluation](examples/embed.rs) and
+[a custom host function](examples/custom_host.rs) document the legacy trusted
+path: `check` + `compile` + `Machine::run`/`reply`. That path does not prove
+host membership or bind calls to handlers before effects.
 
-Runnable examples: [pure evaluation](examples/embed.rs) and
-[a custom host function](examples/custom_host.rs). For scripts that need the
-standard host, use [`fipe-host`](tools/host/README.md): `load_checked`, `Policy`
-and `Host::run` provide loading, write roots and execution proved before its
-first effect. See the
-[embedding API](Documentation/api/09-embed.md) for sessions and stepping.
+For scripts that need the standard host, use
+[`fipe-host`](tools/host/README.md): `load_checked`, `Policy` and `Host::run`
+provide loading, write roots and execution proved before its first effect.
+See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping.
 
 ## Choose a package
 
@@ -144,8 +194,8 @@ From a checkout, try the standard-host script and the two embedding examples:
 
 ```sh
 cargo run -p fipe-cli -- run Documentation/examples/hello.fipe
-cargo run --example embed
-cargo run --example custom_host
+cargo run -p fipe --example embed_checked
+cargo run -p fipe --example custom_host_checked
 ```
 
 [Development](Documentation/development.md) owns workspace builds, verification,

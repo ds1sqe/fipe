@@ -1,4 +1,6 @@
-//! Compile and run without granting any host capabilities.
+//! Trusted path: the driver checks source and drives the VM directly.
+//! It does not prove host membership or bind calls to handlers before effects.
+//! See `embed_checked.rs` for the checked admission path.
 use fipe::{
     check, compile, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
     value::Value, vm::Machine,

@@ -14,8 +14,8 @@ LLVM integration uses `clang-23`, or the compiler named by `FIPE_CLANG`.
 
 ```sh
 cargo build -p fipe-cli -p fipe-lsp -p fipe-dap --release --locked
-cargo run --example embed
-cargo run --example custom_host
+cargo run -p fipe --example embed_checked
+cargo run -p fipe --example custom_host_checked
 cargo run -p fipe-cli -- run Documentation/examples/hello.fipe
 ```
 

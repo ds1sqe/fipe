@@ -26,15 +26,18 @@ cargo run -p fipe-cli -- run Documentation/dogfood/calc.fipe \
 From the repository root:
 
 ```sh
-cargo run --example embed
-cargo run --example custom_host
+cargo run -p fipe --example embed_checked
+cargo run -p fipe --example custom_host_checked
 ```
 
-[`embed.rs`](../../examples/embed.rs) checks and evaluates a pure pipeline.
-[`custom_host.rs`](../../examples/custom_host.rs) declares `greet`, receives
-its host call, validates the request and replies with a value. Both assert
+[`embed_checked.rs`](../../examples/embed_checked.rs) checks and admits a pure pipeline.
+[`custom_host_checked.rs`](../../examples/custom_host_checked.rs) declares `greet`, handles
+a refusal with no binding, then dispatches through its bound handler and replies. Both assert
 the expected result. Replace the literal source with your application's input
 and handle syntax/check errors and Faults instead of using `expect`.
+The legacy [`embed.rs`](../../examples/embed.rs) and
+[`custom_host.rs`](../../examples/custom_host.rs) document the trusted path
+without admission or bound dispatch.
 
 ## Explore the language
 

@@ -6,8 +6,9 @@ sources, private resource payloads and per-call permission checks. You do not ne
 Standard, a terminal REPL, a native provider or an OS integration to embed Core.
 
 **Candidate:** this guide targets unpublished `0.2.2-dev`. The registry
-commands require that exact version to be published first. For the published dev.2
-pure example, see the [README](../README.md#embed-in-rust).
+commands require that exact version to be published first. For runnable checked
+examples in this checkout, see the
+[README](../README.md#embed-in-rust).
 
 ## Choose who performs effects
 
@@ -43,10 +44,10 @@ import that name.
 | [Custom Host manifest](../tests/fixtures/custom-host/Cargo.toml.in) | `Cargo.toml` |
 | [Actual no_std Host](../tests/fixtures/custom-host/src/lib.rs) | `src/lib.rs` |
 | [Five contract tests](../tests/fixtures/custom-host/tests/contract.rs) | `tests/contract.rs` |
-| [Pure program](https://github.com/ds1sqe/fipe/blob/fe7f3d6a27b4bb18482becc645ab41e99729ec86/examples/embed.rs) | `src/main.rs` |
+| [Pure program](../examples/embed_checked.rs) | `src/main.rs` |
 
-The manifest, Host and tests follow the current checkout; the other links pin the
-example source. These links do not imply that the fixture is included in a published crate.
+The manifest, Host, tests and example follow the current checkout. These links
+do not imply that the fixture is included in a published crate.
 
 The manifest is a template only to keep the checked-in fixture from becoming a
 nested Cargo package. Once copied as `Cargo.toml`, it defines a normal independent
@@ -76,42 +77,39 @@ pin to dev.2 to make the custom Host compile; the APIs must match the example.
 
 ## First run: pure code
 
-With `examples/embed.rs` copied to `src/main.rs`, run:
+With `examples/embed_checked.rs` copied to `src/main.rs`, run:
 
 ```sh
 cargo +1.98.1 run --locked
 ```
 
-The program parses, checks and compiles a pipeline, runs a Machine with no Host
-declarations, and asserts the result is `Value::Int(12)`. It prints `Int(12)` using
+The program checks a pipeline into an `Executable`, builds an empty profile
+from its declarations with no Host members, runs a `CheckedMachine`, and asserts
+the result is `Value::Int(12)`. It prints `Int(12)` using
 Rust Debug. Standard's textual output policy is not involved. A program that does
 not check must not be run; applications should present the diagnostics rather than
 copying the example's `expect` calls as an error-handling policy.
 
 ## Answer one Host call
 
-Replace only `src/main.rs` with the existing
-[custom Host example](https://github.com/ds1sqe/fipe/blob/fe7f3d6a27b4bb18482becc645ab41e99729ec86/examples/custom_host.rs), then run the same command. It
-registers `app.greetings`, receives the actual `Request::Call`, checks its arguments,
-answers through `Machine::reply` and asserts `Hello, Fipe!`.
+Replace only `src/main.rs` with the
+[checked custom Host example](../examples/custom_host_checked.rs), then run the
+same command. It registers `app.greetings`, checks the script, and first handles
+admission refusal with no bound `greet`. It then binds a handler to that member,
+admits the script and dispatches the request through the bound handler. The
+reply is checked before execution resumes, and the example asserts `Hello, Fipe!`.
 
-Declarations describe available operations; they do not perform them. Core calls
-no application callback, loads no provider and reads no file on its own. A Call
-names a declaration index with arguments in parameter order. In a persistent
-Machine, inspect that declaration using `machine.program()`'s joined tables;
-together its namespace and label distinguish equal leaf names. The small one-unit
-greeting example uses its single Program's tables.
+Declarations describe operations; the `Profile` binds the handlers that serve
+them. Admission proves every reachable call against that table before the first
+effect. Handlers still own permission and liveness checks and correct replies.
+[Runtime admission](runtime-admission.md) defines these guarantees;
+[the embedding API](api/09-embed.md#requests-and-replies) owns request and reply
+contracts.
 
-A Host returns `Reply::Value(Ok(value))` or a failure message. The VM checks the
-reply's declared boundary shape; a Host failure becomes a source-located Fault.
-Host permission and liveness checks remain necessary even when language type fit
-succeeds. [The embedding API](api/09-embed.md#requests-and-replies) owns the precise
-request, reply and input contracts.
-
-This example drives the `Machine` directly, so a missing handler surfaces only
-when its request arrives. The guarded path in `fipe::admission`, which the Kernel
-below uses, proves every reachable call against your handler table before the
-first effect; see [runtime admission](runtime-admission.md).
+The legacy [pure](../examples/embed.rs) and
+[custom Host](../examples/custom_host.rs) examples retain the trusted
+`check` + `compile` + `Machine::run`/`reply` route. There the driver chooses a
+handler when each request arrives, without a pre-execution membership proof.
 
 ## Exercise an application-owned Kernel
 

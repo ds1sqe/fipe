@@ -7,12 +7,16 @@ the [embedding API](09-embed.md) owns the Rust request/reply protocol.
 
 ## Existing embedding
 
-Rust embeds Fipe by supplying declarations, checking and compiling source, and
-driving a `Machine` or `Session`. Fipe calls back into Rust by returning
-`Request::Call`; the driver chooses an implementation and resumes execution
-with `Reply::Value`. The crate itself invokes no host callback.
-[`examples/custom_host.rs`](../../examples/custom_host.rs) demonstrates both
-directions without Standard.
+Rust embeds Fipe by checking source into an `Executable`, binding handlers in
+a `Profile`, then admitting and driving a `CheckedMachine`.
+[`examples/custom_host_checked.rs`](../../examples/custom_host_checked.rs)
+demonstrates this without Standard: missing membership is refused before any
+effect, and `dispatch` invokes the handler bound to the requested member.
+The driver returns its reply to resume execution.
+
+The legacy trusted [`examples/custom_host.rs`](../../examples/custom_host.rs)
+checks and compiles source, drives `Machine` directly and chooses a handler
+when `Request::Call` arrives. That route does not prove membership before effects.
 
 Core and Embed use `no_std` plus `alloc`. File-module lookup is also a returned
 request, so a custom host can resolve a stem from memory or its own resource

@@ -139,6 +139,8 @@ case "$mode" in
             cargo_ci test -p fipe-cli --test cli --locked --offline \
                 ${profile_arg:+"$profile_arg"} "$test" -- --exact
         done
+        cargo_ci run -p fipe --example embed_checked --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --example custom_host_checked --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --example embed --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --example custom_host --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --example minimal_host --locked --offline ${profile_arg:+"$profile_arg"}

@@ -56,7 +56,7 @@ editing a rule. Update all three when behavior changes. [Open decisions](spec/11
 are unresolved proposals, not implemented features.
 
 Use `cargo test -p PACKAGE` for a focused check, then the workspace checks
-for changes shared by packages. `cargo run --example custom_host` exercises
+for changes shared by packages. `cargo run -p fipe --example custom_host_checked` exercises
 the host request/reply boundary. Keep the core dependency-free and no_std;
 add application effects through host declarations and replies.
 

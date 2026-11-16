@@ -9,16 +9,38 @@ distinguishes this boundary from an application Host and optional Standard.
 The [practical embedding walkthrough](../embedding.md) covers an independent
 project, pure execution, application-owned effects and the optional Standard
 choice. It uses the qualified but unpublished dev.3 candidate APIs; its
-registry-only walkthrough has not yet been verified. The introductory dev.2 examples
-below target the currently published baseline, not every later resource or REPL
-API in this checkout. Keep source, documentation and exact package versions matched.
+registry-only walkthrough has not yet been verified. The checked examples in
+this chapter require the current `0.2.2-dev` checkout, not the published
+`0.2.0-dev.2` baseline. Keep source, documentation and exact package versions
+matched; use a path dependency on this checkout in another repository.
 
-Add `fipe = "=0.2.0-dev.2"` to your Cargo dependencies. The
-[README](../../README.md#embed-in-rust) contains a minimal checked evaluation;
-[`examples/embed.rs`](../../examples/embed.rs) runs a pipeline and
-[`examples/custom_host.rs`](../../examples/custom_host.rs) supplies a host
-function through the request/reply protocol below. Run them in this workspace
-with `cargo run --example embed` and `cargo run --example custom_host`.
+Start with [`examples/embed_checked.rs`](../../examples/embed_checked.rs),
+which checks and admits a pure pipeline with no host members, or
+[`examples/custom_host_checked.rs`](../../examples/custom_host_checked.rs),
+which supplies a host function through a bound handler. The
+[README](../../README.md#embed-in-rust) reproduces the complete pure example.
+Run them in this workspace:
+
+```sh
+cargo run -p fipe --example embed_checked
+cargo run -p fipe --example custom_host_checked
+```
+
+Both use `Executable::check_script`, a `Profile` built from the same
+`Declarations`, and `CheckedMachine`. The custom host handles a missing-member
+refusal before any effect, then binds `greet` to its handler with `Entry::new`.
+`dispatch` invokes that member's bound handler; the driver passes its reply and
+`CallId` to `reply`. Admission proves membership and transport, while the
+handler still owns grants, service availability and reply behavior. The pure
+profile has no entries because its declarations have no host members.
+
+[`examples/embed.rs`](../../examples/embed.rs) and
+[`examples/custom_host.rs`](../../examples/custom_host.rs) retain the legacy
+trusted path (`check` + `compile` + `Machine::run`/`reply`) for drivers that
+already trust their programs and routing. They do not prove host membership
+or bind calls to handlers before effects. Run them with
+`cargo run -p fipe --example embed` and
+`cargo run -p fipe --example custom_host`.
 
 For the standard filesystem/environment host, depend on
 `fipe-host = "=0.2.0-dev.2"`; its [contract](../../tools/host/README.md) and

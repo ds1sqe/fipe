@@ -1,4 +1,6 @@
-//! A host declares a capability and answers the VM's requests.
+//! Trusted path: the driver checks source and drives the VM directly.
+//! It does not prove host membership or bind calls to handlers before effects.
+//! See `custom_host_checked.rs` for the checked admission path.
 use fipe::{
     check, compile,
     decl::Declarations,
