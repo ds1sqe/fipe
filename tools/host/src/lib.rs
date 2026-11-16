@@ -46,6 +46,7 @@ use std::{
     io::{self, Read, Write},
     path::PathBuf,
     rc::Rc,
+    sync::OnceLock,
 };
 
 const SOURCES: &[(&str, &str)] = &[
@@ -62,12 +63,19 @@ pub const fn sources() -> &'static [(&'static str, &'static str)] {
     SOURCES
 }
 
+// Only the fixed compiled sources populate this template; callers own deep clones.
+static DECLARATIONS: OnceLock<Declarations> = OnceLock::new();
+
 /// The std host's declarations, loaded from [`sources`].
 ///
 /// # Panics
 /// When a declaration file does not load, a defect the tests catch.
 #[must_use]
 pub fn declarations() -> Declarations {
+    DECLARATIONS.get_or_init(parse_declarations).clone()
+}
+
+fn parse_declarations() -> Declarations {
     let mut declarations = Declarations::new();
     for (name, text) in SOURCES {
         let loaded = if *name == "commands" {
@@ -629,5 +637,29 @@ mod profile_cache_tests {
         let (first, second) = (first.unwrap(), second.unwrap());
         assert_eq!(first.success, second.success);
         assert_eq!(first.success, b"12\n");
+    }
+}
+
+#[cfg(test)]
+mod declaration_tests {
+    use super::*;
+
+    #[test]
+    fn declaration_clones_are_independent_across_threads() {
+        let expected = declarations();
+        let mut edited = declarations();
+        edited.prelude.module.entries.clear();
+        edited.prelude.values.clear();
+        edited.commands.as_mut().unwrap().values.clear();
+        edited.modules.clear();
+        assert_ne!(edited, expected);
+        assert_eq!(expected, declarations());
+        assert_eq!(expected, std::thread::spawn(declarations).join().unwrap());
+        assert!(core::ptr::eq(
+            DECLARATIONS.get().unwrap(),
+            std::thread::spawn(|| DECLARATIONS.get().unwrap())
+                .join()
+                .unwrap(),
+        ));
     }
 }
