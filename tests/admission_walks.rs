@@ -261,14 +261,32 @@ fn entry_checked_locals_keep_their_source() {
 }
 
 #[test]
+fn members_of_entry_checked_arrays_are_admitted() {
+    // The array enters the member's `self`; the access itself enters
+    // nothing, so no entry stands at the closure it lowers to.
+    for tail in [
+        "a.map (x => x * 3)",
+        "a.fold 0 (n x => n + (fs.good x))",
+        "a.len",
+    ] {
+        assert_admitted(&format!(
+            "g = fs.good 1\na: [U16; 2] = [1, 2]\n{tail}"
+        ));
+    }
+}
+
+#[test]
 fn entries_at_callable_locals_stay_refused() {
-    // The lowered line enters a closure local with the array's element
-    // entries; the ordinary Machine faults on it, so the gate must keep
-    // refusing rather than read through those entries.
-    assert_refused(
-        "g = fs.good 1\na: [U16; 2] = [1, 2]\na.map (x => x * 3)",
-        Refusal::Incomplete,
-    );
+    // `p` holds a callable beside its entry-checked part: the gate does
+    // not read a callable through the entry of the local holding it.
+    let run = |part: &str| {
+        format!(
+            "g = fs.good 1\nmk = n => (n, (x => fs.good x))\nrun = k => {{\n    p: {part} * (Integer -> Integer) = mk k\n    p | {{ (_, f) => f 2 }}\n}}\nrun g"
+        )
+    };
+    assert_refused(&run("U8"), Refusal::Incomplete);
+    // Without the entry the same run is admitted.
+    assert_admitted(&run("Integer"));
 }
 
 // A method on a literal receiver (`(1).div 0`, `"ab".len`) keeps its

@@ -550,7 +550,7 @@ impl Infer<'_> {
                 });
             self.hint(expected, &whole);
         }
-        self.supply(&slots, &mut filled, stage);
+        self.supply(&slots, &mut filled, stage, head_slot);
         if let Some((target, kind)) = &callee.conversion {
             let source_slot = usize::from(
                 !conversion_word(kind) && callee.self_slot == Some(0),
@@ -1178,6 +1178,9 @@ impl Infer<'_> {
         rest
     }
 
+    /// A value of type `actual`, supplied at `span`, enters a place of
+    /// type `target`. A member's `receiver` is supplied at the span of
+    /// its access (`a.map`): what enters is the value before the dot.
     fn enter(
         &mut self,
         target: &Type,
@@ -1185,10 +1188,30 @@ impl Infer<'_> {
         span: Span,
         other: Span,
         place_kind: crate::typed::Place,
+        receiver: bool,
     ) {
         let variable = matches!(target, Type::Var(_));
         let target = self.apply(target);
-        if let Some(index) = self.expression_ids.get(&span).copied() {
+        let supplied = self.expression_ids.get(&span).copied();
+        // The expression before the dot is the receiver only in an
+        // access of one member; in a longer chain the supply does not
+        // say which member it is for. A receiver already has the type
+        // that chose its member, so no check is lost there.
+        let entering = if receiver {
+            supplied.and_then(|index| {
+                match &self.module.expressions[index].kind {
+                    ExprKind::Field { value, field }
+                        if field.segments.len() == 1 =>
+                    {
+                        Some(value.0)
+                    }
+                    _ => None,
+                }
+            })
+        } else {
+            supplied
+        };
+        if let Some(index) = supplied.filter(|_| !receiver) {
             if matches!(self.module.expressions[index].kind, ExprKind::List(_))
                 && !matches!(
                     super::meaning(&target),
@@ -1203,11 +1226,15 @@ impl Infer<'_> {
         if crate::limits::has_limits(&target)
             || crate::limits::has_limits(&self.apply(actual))
         {
-            if let Some(index) = self.expression_ids.get(&span).copied() {
+            if let Some(index) = entering {
                 self.state.entries.push((
                     ExprId(index),
                     target.clone(),
-                    span,
+                    if receiver {
+                        self.span(ExprId(index))
+                    } else {
+                        span
+                    },
                     place_kind,
                     variable,
                     Some(other),
@@ -1261,8 +1288,11 @@ impl Infer<'_> {
         slots: &[Slot],
         filled: &mut [Option<Supply>],
         stage: Span,
+        receiver: Option<usize>,
     ) {
-        for (slot, supply) in slots.iter().zip(filled.iter()) {
+        for (index, (slot, supply)) in
+            slots.iter().zip(filled.iter()).enumerate()
+        {
             match supply {
                 Some(Supply::Typed(ty, span)) => {
                     self.argument_span(&slot.ty, *span);
@@ -1272,6 +1302,7 @@ impl Infer<'_> {
                         *span,
                         stage,
                         slot.place_kind.clone(),
+                        receiver == Some(index),
                     );
                 }
                 Some(Supply::True(span)) => {
@@ -1429,6 +1460,7 @@ impl Infer<'_> {
                 span,
                 stage,
                 crate::typed::Place::Parameter(None),
+                false,
             );
         }
         for (operand, parameter) in operands.into_iter().zip(parameters) {
@@ -3592,6 +3624,7 @@ impl Infer<'_> {
                             self.span(value),
                             stage,
                             slot.place_kind.clone(),
+                            false,
                         );
                     }
                 }
