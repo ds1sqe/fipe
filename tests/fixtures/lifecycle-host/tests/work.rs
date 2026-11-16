@@ -1,6 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-// Scenario tests: single letters name the scenario's context, host, record,
-// work and peer throughout, and one test walks one whole scenario.
+// Short names track Context, Host, streams and Work in each scenario.
 #![allow(clippy::many_single_char_names)]
 use fipe::{
     value::{Reason, Value},

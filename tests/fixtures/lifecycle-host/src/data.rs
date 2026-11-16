@@ -1567,8 +1567,8 @@ impl FieldLease {
     }
 }
 
-// Scenario tests: single letters name the scenario's context, host, record,
-// work and peer throughout, and one test walks one whole scenario.
+// Short names track records, providers, fields, Contexts and Hosts. Each
+// test keeps one complete protocol scenario and its assertions together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
 mod tests {
@@ -3016,8 +3016,8 @@ mod tests {
     }
 }
 
-// Scenario tests: single letters name the scenario's context, host, record,
-// work and peer throughout, and one test walks one whole scenario.
+// Short names track Context, checked code, execution and metadata ticket.
+// Each test keeps the complete source-association scenario together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
 mod metadata_source_tests {

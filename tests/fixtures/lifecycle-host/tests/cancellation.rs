@@ -1,6 +1,6 @@
 //! Scoped cancellation and retained native storage qualification.
-// Scenario tests: single letters name the scenario's context, host, record,
-// work and peer throughout, and one test walks one whole scenario.
+// Short names track Context, Host, scope, task and buffer. Each test keeps
+// cancellation, peer progress and retirement assertions together.
 #![allow(clippy::many_single_char_names, clippy::too_many_lines)]
 use fipe::{value::Value, vm::Fault};
 use fipe_lifecycle_host_proof::work::*;

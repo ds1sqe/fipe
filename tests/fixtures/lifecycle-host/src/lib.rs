@@ -1,7 +1,7 @@
 //! Linked Linux application ownership example. See Documentation/resource-lifecycle.md.
 // The refusal contracts of this proof fixture are its typed `Refusal` enums
 // and the resource-lifecycle, work-completion and metadata-facts pages under
-// Documentation/; its panics are poisoned-lock and test-only invariants.
+// Documentation/. Panics enforce internal call, alias, borrow and lock invariants.
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 // Guards are held across the whole state transition they protect; the
 // suggested early drops would split those updates.

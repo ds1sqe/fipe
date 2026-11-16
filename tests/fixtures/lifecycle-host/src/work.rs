@@ -103,7 +103,7 @@ pub struct Retired {
 #[derive(Clone)]
 pub struct Text {
     value: Rc<str>,
-    _charge: Option<Rc<Charge>>,
+    charge: Option<Rc<Charge>>,
 }
 impl Text {
     #[must_use]
@@ -115,7 +115,7 @@ impl From<&str> for Text {
     fn from(value: &str) -> Self {
         Self {
             value: Rc::from(value),
-            _charge: None,
+            charge: None,
         }
     }
 }
@@ -573,8 +573,6 @@ impl State {
         c.physical = Some(Rc::new(PhysicalRead { read }));
         text_charge
     }
-    // `Text::_charge` is only ever set here, kept alive for its drop.
-    #[allow(clippy::used_underscore_binding)]
     fn publish(&mut self, i: usize, result: Result<Vec<u8>, io::ErrorKind>) {
         self.checkpoint(i);
         let work = &mut self.works[i];
@@ -611,7 +609,7 @@ impl State {
         if let Some(WorkOutcome::Read(ReadOutcome::Text(text))) =
             &mut work.control.borrow_mut().outcome
         {
-            text._charge = charge.map(Rc::new);
+            text.charge = charge.map(Rc::new);
         }
         work.status.physical = false;
         self.endpoints[work.endpoint].busy = false;
@@ -2182,8 +2180,8 @@ impl Execution {
     }
 }
 
-// Scenario tests: single letters name the scenario's context, host, record,
-// work and peer throughout, and one test walks one whole scenario.
+// Short names track Context, Host, streams and Work. Each test keeps
+// one complete Work protocol scenario and its assertions together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
 mod tests {
@@ -2466,8 +2464,8 @@ mod tests {
     }
 }
 
-// Scenario tests: single letters name the scenario's context, host, record,
-// work and peer throughout, and one test walks one whole scenario.
+// Short names track record, Context, Host, execution and request. Each
+// test keeps one complete metadata protocol scenario together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
 mod metadata_protocol_tests {
