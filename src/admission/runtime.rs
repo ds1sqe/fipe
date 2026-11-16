@@ -45,6 +45,12 @@ pub enum RunError {
     InvalidInputReference {
         at: Locator,
     },
+    /// Admission cannot validate an internal value's type or provenance.
+    /// This is a program proof refusal, independent of supplied launch input.
+    /// `at` preserves the proof's locator and may have no source location.
+    ValueProof {
+        at: Locator,
+    },
     MissingMember {
         required: usize,
         at: Locator,
@@ -440,44 +446,56 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         input: Option<&Value>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
-        let program = prepared.program();
-        roots.closure_parts(
-            program,
-            prepared.shapes(),
-            prepared.prelude(),
-            meter,
-        )?;
-        let references = crate::vm::admission::program_generation_references(
-            program,
-            prepared.shapes(),
-            &[program.main],
-            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            prepared.target_catalog(),
-            meter,
-        )?;
-        let trace = roots.calls_applied(
-            prepared,
-            &references,
-            &self.machine,
-            input,
-            meter,
-        )?;
-        let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
-        // A definite refusal above wins; otherwise an unmodeled walk refuses
-        // here, before any caller can install or run the plan.
-        if let Some(at) = trace.first_incomplete(program, meter)? {
-            return Err(RunError::Incomplete { at });
-        }
-        let deferred = bindings
-            .deferred
-            .iter()
-            .map(|obligation| Deferred {
-                declaration: obligation.declaration,
-                place: obligation.place,
-                required: obligation.required,
-            })
-            .collect();
-        Ok((bindings.hosts, bindings.natives, deferred))
+        (|| {
+            let program = prepared.program();
+            roots.closure_parts(
+                program,
+                prepared.shapes(),
+                prepared.prelude(),
+                meter,
+            )?;
+            let references =
+                crate::vm::admission::program_generation_references(
+                    program,
+                    prepared.shapes(),
+                    &[program.main],
+                    crate::vm::admission::ReferenceOrigins::Bodies(
+                        prepared.owners(),
+                    ),
+                    prepared.target_catalog(),
+                    meter,
+                )?;
+            let trace = roots.calls_applied(
+                prepared,
+                &references,
+                &self.machine,
+                input,
+                meter,
+            )?;
+            let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
+            // A definite refusal above wins; otherwise an unmodeled walk refuses
+            // here, before any caller can install or run the plan.
+            if let Some(at) = trace.first_incomplete(program, meter)? {
+                return Err(RunError::Incomplete { at });
+            }
+            let deferred = bindings
+                .deferred
+                .iter()
+                .map(|obligation| Deferred {
+                    declaration: obligation.declaration,
+                    place: obligation.place,
+                    required: obligation.required,
+                })
+                .collect();
+            Ok((bindings.hosts, bindings.natives, deferred))
+        })()
+        .map_err(|error| match error {
+            RunError::InputMismatch { at }
+            | RunError::InvalidInputReference { at } => {
+                RunError::ValueProof { at }
+            }
+            other => other,
+        })
     }
 
     /// Step the begun run to its next stop from its current state. An owed
@@ -734,7 +752,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             meter,
         )
         .map_err(|error| match error {
-            RunError::InputMismatch { .. } => RunError::InvalidReply,
+            RunError::InputMismatch { .. }
+            | RunError::InvalidInputReference { .. } => RunError::InvalidReply,
             other => other,
         })?;
         // New reply code runs after the owed call retires, so it binds to
@@ -1134,7 +1153,14 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 &prepared.program().tables.borrow(),
                 prepared.prelude(),
                 &meter,
-            )?;
+            )
+            .map_err(|error| match error {
+                RunError::InputMismatch { .. }
+                | RunError::InvalidInputReference { .. } => {
+                    RunError::InvalidReply
+                }
+                other => other,
+            })?;
             roots.callables.extend(found.callables);
         }
         // Natives are intrinsic, not profile members: the installed table

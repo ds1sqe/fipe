@@ -712,6 +712,7 @@ Sources: [`RunLimits`](../src/admission/limits.rs),
 | --- | --- |
 | `MissingProducer`, `StaleContext`, `InvalidReference`, `InvalidContract` | The code or the machine's state does not authenticate. |
 | `InputArity { spots }`, `InputMismatch`, `InvalidInputReference` | The supplied input is refused. |
+| `ValueProof { at }` | Admission cannot validate an internal value, type or provenance proof; this does not identify a bad launch input. The original locator is retained, including when it has no source location. |
 | `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport` | A reached Host member is absent, its contract differs, or its transport cannot carry the call. |
 | `MissingIntrinsic`, `IncompatibleIntrinsic` | A reached intrinsic is absent from, or differs from, the session's catalog. |
 | `Incomplete { at }` | The run reaches a walk the graph does not model, so not every reached call is proved. |

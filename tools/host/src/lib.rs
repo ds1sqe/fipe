@@ -107,7 +107,7 @@ pub fn interface() -> Interface {
 pub enum Refusal {
     /// The output streams failed before; nothing was proved or read.
     Output(String),
-    /// The admission gate refused the run: before the input was read,
+    /// The admission gate refused a program proof or its input: before input was read,
     /// or after, when the read value does not fit.
     Admission(RunError),
     /// The input: a spot that takes neither text nor bytes (unread),
@@ -559,6 +559,10 @@ fn admission_words(error: &RunError) -> String {
         | RunError::IncompatibleIntrinsic { .. } => {
             "this runtime lacks an intrinsic the code uses".into()
         }
+        RunError::ValueProof { .. } => {
+            "admission cannot prove an internal value's type or provenance"
+                .into()
+        }
         RunError::InputMismatch { .. }
         | RunError::InvalidInputReference { .. } => {
             "the input does not fit the script's input spot".into()
@@ -701,6 +705,29 @@ mod profile_cache_tests {
             format!(
                 "the run is not admitted for {}: an internal admission error (InvalidCall)\n",
                 path.display()
+            )
+        );
+    }
+
+    #[test]
+    fn an_internal_value_refusal_keeps_its_program_proof_wording() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Documentation/examples");
+        let script = load_checked(&dir.join("hello.fipe")).unwrap();
+        let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
+        let error = RunError::ValueProof {
+            at: fipe::admission::Locator::default(),
+        };
+        let (result, exit) =
+            host.refuse_checked(&script, Refusal::Admission(error));
+        let refused = result.unwrap_err();
+        assert_eq!(exit, 2);
+        let words = String::from_utf8(refused.error).unwrap();
+        assert_eq!(
+            words,
+            format!(
+                "the run is not admitted for {}: admission cannot prove an internal value's type or provenance\n",
+                script.path.display()
             )
         );
     }

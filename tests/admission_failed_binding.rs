@@ -345,6 +345,25 @@ fn a_host_replys_constructor_is_unknown_before_dispatch() {
 }
 
 #[test]
+fn internal_value_proofs_and_actual_input_failures_are_distinct() {
+    let source = "f = n => n + 1\nr: Result<Integer, String> = Err \"e\"\nn = f 1\nOk x = r\nx + 1";
+    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    assert!(matches!(
+        machine.begin(&script(source), RunLimits::default()),
+        Err(RunError::ValueProof { .. })
+    ));
+    let callable = script("x => x + 1");
+    assert!(matches!(
+        machine.run_with_input(
+            &callable,
+            Value::text("wrong"),
+            RunLimits::default()
+        ),
+        Err(RunError::InputMismatch { .. })
+    ));
+}
+
+#[test]
 fn joining_constructor_alternatives_keeps_both_continuations() {
     assert_refusal(&["use fs", "r: Result<Integer, String> = if (fs.good 1) == 1 { Err \"e\" } else { Ok 1 }\nOk x = r\nfs.echo (x + 1)"], true);
 }
