@@ -265,6 +265,31 @@ fn written_sums_follow_zero_and_add_in_both_modes() {
 }
 
 #[test]
+fn written_sum_rows_follow_captured_helpers_and_refuse_local_entries() {
+    for tail in ["v: V = [] | sum\nv.n", "v: V = [V 2, V 3] | sum\nv.n"] {
+        assert_equal(&[
+            "use fs", TYPE,
+            "mk = seed => { x => seed + x }",
+            "adjust = mk 2",
+            "impl V: Add { add = other self => V (fs.good (adjust (self.n + other.n))) }",
+            "impl V: Zero { zero = V (fs.good (adjust 0)) }", tail,
+        ], 1);
+    }
+    assert_refusal(
+        &[
+            "use fs",
+            TYPE,
+            ADD,
+            "type K: Eq { n: Integer }\nimpl K: Eq { eq = other self => (fs.echo self.n) == other.n }\ntype W: Eq { inner: K }\nchk: Integer -> Bool = x => (W (K x)) == (W (K x))\ntype Pos: Integer where chk self",
+            "impl V: Zero { zero = { n: Pos = fs.good 1\nV n } }",
+            "g = fs.good 1",
+            "v: V = [] | sum\nv.n",
+        ],
+        false,
+    );
+}
+
+#[test]
 fn written_sum_rows_reach_unbound_members_before_any_effect() {
     for (add, zero) in [
         (ADD, "impl V: Zero { zero = V (fs.echo 1) }"),
@@ -307,4 +332,31 @@ fn generic_and_code_bearing_sum_rows_stay_incomplete() {
             false,
         );
     }
+}
+
+#[test]
+fn missing_rows_and_quota_refusals_preserve_an_owed_call() {
+    let limits = RunLimits::default();
+    for text in [
+        "use fs\nmk = a => { x => fs.echo (a + x) }\nf: Integer -> Integer = mk 2\n(f 1) + (f 2)".to_string(),
+        format!("use fs\n{TYPE}\n{ADD}\nimpl V: Zero {{ zero = V (fs.echo 1) }}\nv: V = [] | sum\nv.n"),
+    ] {
+        let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+        let Outcome::Request(request) = machine.run(&script("use fs\nfs.good 7"), limits).unwrap() else { panic!("owed good") };
+        let code = script(&text);
+        for limits in [RunLimits { work: 0, ..limits }, limits] {
+            let refused = machine.begin(&code, limits);
+            assert!(matches!(refused, Err(RunError::MissingMember { .. } | RunError::LimitExceeded { .. })), "{text}: {refused:?}");
+        }
+        assert!(matches!(machine.next_stop(limits), Ok(fipe::vm::Stop::Request(again)) if again == request));
+        let mut calls = Vec::new();
+        let (call, reply) = machine.dispatch(&mut calls, limits).unwrap().into_parts();
+        assert_eq!(calls, ["good"]);
+        assert_eq!(machine.reply(&call, reply, limits).unwrap(), Outcome::Done(Ok(Value::Int(7))));
+    }
+}
+
+#[test]
+fn a_written_sort_key_keeps_an_uncertain_global_read_refused() {
+    assert_refusal(&["use fs", "type K: Ord { n: Integer }\nimpl K: Ord { cmp = other self => if self.n < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\nstep: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nxs: Vec<Integer> = [3, 1, 2]\nf: Integer -> Integer = xs | fold (x => x + 10) step\nsorted: Vec<Integer> = xs | sort --by (x => W (K x))\n(sorted | len) + (f 2)"], false);
 }

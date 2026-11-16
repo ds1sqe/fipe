@@ -7702,6 +7702,16 @@ impl<'a> Trace<'a> {
         else {
             return Ok((alloc::vec![add], false));
         };
+        // Local entries need the initializer's value provenance, not just its type.
+        for block in &program.bodies[body].blocks {
+            meter.work(1)?;
+            for statement in &block.statements {
+                meter.work(1)?;
+                if matches!(statement, crate::mir::Statement::Enter { .. }) {
+                    return Ok((alloc::vec![add], false));
+                }
+            }
+        }
         let Some(zero) =
             self.enter_row(program, live, body, meanings, meter)?
         else {
@@ -25702,9 +25712,23 @@ mod tests {
             ).unwrap();
             let roots = InputRoots { callables: Vec::new() };
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
-            let trace = roots.calls_prepared(&prepared, &references, &machine, &meter).unwrap();
-            assert!(trace.first_incomplete(&meter).unwrap().is_none(), "{text}");
+            let mut trace = roots.calls_prepared(&prepared, &references, &machine, &meter).unwrap();
+            assert!(trace.first_incomplete(program, &meter).unwrap().is_none(), "{text}");
             let charged = meter.charges();
+            if text.starts_with("mk =") {
+                let definition = program.tables.borrow().definitions.iter().position(|definition| definition.label == "f").unwrap();
+                let native = trace.calls.iter().position(|call| matches!(program.bodies[call.site.0].blocks[call.site.1].terminator, crate::mir::Terminator::Call { callee: crate::mir::Callee::Native(_), .. })).unwrap();
+                let proof = Rc::new(RunMeter::new(RunLimits::default()));
+                assert!(trace.call_preserves_global(program, &references, native, definition, &proof).unwrap());
+                // A selected guard can execute stores even at a pure native call.
+                let context = trace.calls[native].context;
+                let site = trace.calls[native].site;
+                let mut guarded = program.clone();
+                guarded.bodies[site.0].blocks[site.1].statements.push(crate::mir::Statement::Store { definition, value: crate::mir::Operand::Local(0) });
+                trace.guard_entries.push((context, context));
+                assert!(!trace.call_preserves_global(&guarded, &references, native, definition, &proof).unwrap());
+                trace.guard_entries.pop();
+            }
             for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
                 for edge in [0, 1, 2] {
                     let mut limits = RunLimits { nodes: charged.nodes, edges: charged.edges, members: charged.members, work: charged.work };
@@ -25716,7 +25740,7 @@ mod tests {
                     }
                     let meter = Rc::new(RunMeter::new(limits));
                     let result = roots.calls_prepared(&prepared, &references, &machine, &meter)
-                        .and_then(|trace| trace.first_incomplete(&meter));
+                        .and_then(|trace| trace.first_incomplete(program, &meter));
                     if edge == 2 { assert!(result.unwrap().is_none()); }
                     else { assert!(matches!(result, Err(RunError::LimitExceeded { bound: actual, .. }) if actual == bound)); }
                     assert_eq!(machine.charged(), 0);

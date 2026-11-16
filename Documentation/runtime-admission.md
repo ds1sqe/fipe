@@ -158,7 +158,8 @@ run it:
   a record holding a callable or a resource (written rows at data-only
   values are modelled, see below);
 - `len` that meets a written or host-declared row, and `sum` whose written
-  `add` or `zero` row is generic, guarded or not data-only. For a concrete,
+  `add` or `zero` row is generic, guarded or not data-only, or whose zero
+  initializer has local checked entries. For a concrete,
   data-only meaning, both the `add` body and the `zero` value's initializer
   are traced, including their nested calls. This covers empty and nonempty
   sums, conservatively tracing both possible routes;

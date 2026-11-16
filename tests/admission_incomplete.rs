@@ -306,11 +306,7 @@ fn free_reads_the_prelude_reads_are_admitted() {
 
 #[test]
 fn intrinsics_behind_unmodeled_walks_refuse_rather_than_fault() {
-    for text in [
-        &format!("{K_LT}type W: Ord {{ items: Vec<K> }}\nkey = x => {{ items: Vec<K> = [K x]\nW items }}\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"),
-    ] {
-        assert_refused(ECHO, text);
-    }
+    assert_refused(ECHO, &format!("{K_LT}type W: Ord {{ items: Vec<K> }}\nkey = x => {{ items: Vec<K> = [K x]\nW items }}\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"));
 }
 
 #[test]
