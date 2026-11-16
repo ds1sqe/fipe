@@ -388,3 +388,75 @@ fn the_access_of_a_member_enters_nothing() {
         assert_ne!((entry.span.start, entry.span.end), access, "{entry:?}");
     }
 }
+
+// A session answers a member as the script does (04-members §The dot),
+// whichever accepted line holds the type's impl.
+
+#[test]
+fn a_member_without_self_is_no_member_of_a_value_in_a_session() {
+    let no_field = &["NoField"];
+    assert_diagnostic(
+        &[
+            "type P { x: Integer }",
+            "impl P { origin = P 0 }",
+            "p = P 3",
+            "p.origin",
+        ],
+        no_field,
+    );
+    // The impl in the entry of the use.
+    assert_diagnostic(
+        &[
+            "type T { n: Integer }",
+            "impl T { zero = T 0 }\n((T 1).zero).n",
+        ],
+        no_field,
+    );
+    // A function member, an annotated one, and a type whose fields have
+    // defaults.
+    assert_diagnostic(
+        &[
+            "type T { n: Integer }",
+            "impl T { make = k => T k }",
+            "((T 1).make 3).n",
+        ],
+        no_field,
+    );
+    assert_diagnostic(
+        &[
+            "type T { n: Integer }",
+            "impl T { size: Integer = 3 }",
+            "(T 1).size",
+        ],
+        no_field,
+    );
+    assert_diagnostic(
+        &[
+            "type T { a: Integer = 1, b: Integer = 2 }",
+            "impl T { one = 1 }",
+            "(T 5 6).one",
+        ],
+        no_field,
+    );
+}
+
+#[test]
+fn members_of_impls_on_separate_lines_are_reached_as_in_a_script() {
+    let lines = [
+        "type T { n: Integer }",
+        "impl T { inc = self => T (self.n + 1) }",
+        "impl T { zero = T 0 }",
+    ];
+    let with = |last| [lines[0], lines[1], lines[2], last];
+    assert_value(&with("((T 1).inc).n"), &int(2));
+    assert_value(&with("(T.zero).n"), &int(0));
+    assert_diagnostic(&with("((T 1).zero).n"), &["NoField"]);
+}
+
+#[test]
+fn a_written_default_is_reached_through_a_value_in_a_session() {
+    let ty = "type T: Default { n: Integer }";
+    let default = "impl T: Default { default = T 7 }";
+    assert_value(&[ty, default, "((T 1).default).n"], &int(7));
+    assert_value(&[ty, &format!("{default}\n((T 1).default).n")], &int(7));
+}

@@ -1032,28 +1032,54 @@ impl<'a> Infer<'a> {
             }
         } else if matches!(origin, Origin::Line(_)) {
             for (module, _) in self.impl_scopes(origin, owner) {
-                for members in super::lower::impls(module, owner) {
-                    for entry in members {
-                        let ImplMember::Named { name, .. } = entry else {
-                            continue;
-                        };
-                        if super::last(name) == member
-                            && self.frame.is_some_and(|f| {
-                                f.locals.contains_key(&(
-                                    name.span.start,
-                                    name.span.end,
-                                ))
-                            })
-                        {
-                            callees.push(self.local(name.span, span));
-                        }
-                    }
-                }
+                self.frozen_members(module, owner, member, span, &mut callees);
             }
         } else {
             callees = self.supplied_members(origin, owner, ty, member, span);
         }
         callees
+    }
+
+    /// The members named `member` that the impls of `owner` in an
+    /// accepted line's `module` bound, as that line froze them.
+    fn frozen_members(
+        &mut self,
+        module: &Module,
+        owner: &str,
+        member: &str,
+        span: Span,
+        callees: &mut Vec<Callee>,
+    ) {
+        for members in super::lower::impls(module, owner) {
+            for entry in members {
+                let ImplMember::Named { name, .. } = entry else {
+                    continue;
+                };
+                if super::last(name) == member
+                    && self.frame.is_some_and(|f| {
+                        f.locals.contains_key(&(name.span.start, name.span.end))
+                    })
+                {
+                    callees.push(self.local(name.span, span));
+                }
+            }
+        }
+    }
+
+    /// The origin under which an impl found in `scope` is checked, for
+    /// a type of `origin`: this module's own for an impl the entry
+    /// writes for an accepted line's type. `None` for an accepted
+    /// line's impl: it was typed with its line and is frozen, never
+    /// checked again under the line of the type.
+    const fn impl_origin<'o>(
+        scope: &Scope<'_>,
+        origin: &'o Origin,
+    ) -> Option<&'o Origin> {
+        match scope {
+            Scope::Line { .. } => None,
+            Scope::This => Some(&Origin::This),
+            Scope::Declared { .. } => Some(origin),
+        }
     }
 
     fn supplied_member(
@@ -1086,6 +1112,10 @@ impl<'a> Infer<'a> {
         }
         let mut callees = Vec::new();
         for (module, scope) in self.impl_scopes(origin, owner) {
+            let Some(origin) = Self::impl_origin(&scope, origin) else {
+                self.frozen_members(module, owner, member, span, &mut callees);
+                continue;
+            };
             for members in super::lower::impls(module, owner) {
                 for entry in members {
                     let ImplMember::Named {
