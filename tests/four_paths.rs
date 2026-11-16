@@ -273,3 +273,12 @@ fn a_composite_pattern_binds_the_parts_of_a_captured_variable() {
         &int(2),
     );
 }
+
+#[test]
+fn a_unit_pattern_binds_nothing() {
+    assert_value(&["() = ()", "1"], &int(1));
+    assert_value(&["u = ()", "() = u", "1"], &int(1));
+    assert_value(&["(a, ()) = (1, ())", "a"], &int(1));
+    assert_value(&["p = ((), 2)", "((), b) = p", "b"], &int(2));
+    assert_value(&["f = n => {\n  (a, ()) = (n, ())\n  a\n}", "f 1"], &int(1));
+}

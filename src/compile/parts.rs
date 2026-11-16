@@ -157,7 +157,11 @@ impl<'a> Builder<'_, 'a> {
             match binding {
                 Binding::Pattern(pattern, place) => {
                     match &pattern.kind {
-                        PatternKind::Any => continue,
+                        // The one literal coverage admits in a binding is
+                        // the total `()`: it binds nothing.
+                        PatternKind::Any | PatternKind::Literal { .. } => {
+                            continue
+                        }
                         PatternKind::Slot(slot) => {
                             self.bind_slot(*slot, place, node)?;
                             continue;
