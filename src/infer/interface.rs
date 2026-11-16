@@ -438,9 +438,9 @@ fn check_with(
         });
     }
     Ok(Interface {
-        members: crate::admission::Contracts(sources),
-        projections,
-        checked,
+        members: Rc::new(crate::admission::Contracts(sources)),
+        projections: Rc::new(projections),
+        checked: Rc::new(checked),
     })
 }
 

@@ -45,9 +45,9 @@ pub enum Error {
 /// portable identities, provider membership, transport support or permission.
 #[derive(Clone, Debug)]
 pub struct Interface {
-    pub(crate) members: super::Contracts,
-    pub(crate) projections: Vec<crate::infer::interface::Projection>,
-    pub(crate) checked: Vec<crate::typed::DeclaredExpression>,
+    pub(crate) members: Rc<super::Contracts>,
+    pub(crate) projections: Rc<Vec<crate::infer::interface::Projection>>,
+    pub(crate) checked: Rc<Vec<crate::typed::DeclaredExpression>>,
 }
 impl Interface {
     /// Check original source signatures without invoking any Fipe or Host code.
@@ -83,9 +83,11 @@ impl Interface {
         bindable.then(|| ProviderMember {
             selector,
             contract: Self {
-                members: super::Contracts(alloc::vec![Rc::clone(source)]),
-                projections: alloc::vec![projection.clone()],
-                checked: Vec::new(),
+                members: Rc::new(super::Contracts(alloc::vec![Rc::clone(
+                    source
+                )])),
+                projections: Rc::new(alloc::vec![projection.clone()]),
+                checked: Rc::new(Vec::new()),
             },
         })
     }
@@ -142,6 +144,15 @@ pub struct Meter {
     run: Option<Rc<super::RunMeter>>,
 }
 impl Meter {
+    #[cfg(test)]
+    pub(crate) const fn usage(&self) -> Limits {
+        Limits {
+            modules: self.modules,
+            members: self.members,
+            nodes: self.nodes,
+            work: self.work,
+        }
+    }
     pub(crate) const fn new(limits: Limits) -> Self {
         Self {
             limits,
