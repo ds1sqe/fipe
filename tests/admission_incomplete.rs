@@ -1,7 +1,7 @@
 //! A run whose trace is incomplete is refused before any effect.
 //!
 //! Each refused program walks into code the admission graph does not model
-//! (a host row, a `sum` over written rows, a written `cmp` row under a
+//! (a host row, a written `cmp` row under a
 //! sequence of sort keys, ...), so the graph cannot prove every call the run
 //! reaches. A written row a modelled walk enters is traced instead: its Host
 //! call is checked like any other, so an unbound one is `MissingMember`.
@@ -223,8 +223,8 @@ fn derived_walks_without_written_rows_are_admitted() {
 
 #[test]
 fn native_walks_into_written_rows_refuse_or_reach_their_members() {
-    // `sum` meets written `add` and `zero` rows, which stay unmodelled.
-    assert_refused(ECHO, "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((methods.echo self.n) + other.n) }\nimpl V: Zero { zero = V 0 }\ng = methods.good 1\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n");
+    // `sum` follows both written rows before any effect.
+    assert_reaches_echo(ECHO, "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((methods.echo self.n) + other.n) }\nimpl V: Zero { zero = V 0 }\ng = methods.good 1\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n");
     // `count` enters the written `eq` row it meets.
     assert_reaches_echo(
         ECHO,
@@ -308,7 +308,6 @@ fn free_reads_the_prelude_reads_are_admitted() {
 fn intrinsics_behind_unmodeled_walks_refuse_rather_than_fault() {
     for text in [
         &format!("{K_LT}type W: Ord {{ items: Vec<K> }}\nkey = x => {{ items: Vec<K> = [K x]\nW items }}\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"),
-        "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((show self.n) | len) }\nimpl V: Zero { zero = V 0 }\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n",
     ] {
         assert_refused(ECHO, text);
     }
@@ -317,6 +316,7 @@ fn intrinsics_behind_unmodeled_walks_refuse_rather_than_fault() {
 #[test]
 fn intrinsics_behind_modeled_walks_run_as_the_machine() {
     for text in [
+        "type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((show self.n) | len) }\nimpl V: Zero { zero = V 0 }\nxs: Vec<V> = [V 5, V 1]\n(xs | sum).n",
         "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (show self.n) == (show other.n) }\ntype W: Eq { inner: K }\n(W (K 5)) == (W (K 5))",
         "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (len [self.n, 2]) == 2 }\ntype W: Eq { inner: K }\n(W (K 5)) == (W (K 5))",
         "type K: Show { n: Integer }\nimpl K: Show { show = self => (show (self.n * 3)) }\ntype W: Show { inner: K }\nshow (W (K 5))",

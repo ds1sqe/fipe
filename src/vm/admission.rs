@@ -4340,6 +4340,7 @@ pub enum WalkedMember {
     Cmp,
     Show,
     Read,
+    Add,
 }
 
 impl WalkedMember {
@@ -4355,7 +4356,7 @@ impl WalkedMember {
     const fn arity(self) -> usize {
         match self {
             Self::Show | Self::Read => 1,
-            Self::Eq | Self::Cmp => 2,
+            Self::Eq | Self::Cmp | Self::Add => 2,
         }
     }
     const fn label(self) -> &'static str {
@@ -4364,6 +4365,7 @@ impl WalkedMember {
             Self::Cmp => "cmp",
             Self::Show => "show",
             Self::Read => "read",
+            Self::Add => "add",
         }
     }
     /// The fixed result meaning `member_invoke` gives a walk's row; `read`
@@ -4373,7 +4375,7 @@ impl WalkedMember {
             Self::Eq => prelude.bool,
             Self::Cmp => prelude.ordering,
             Self::Show => prelude.string,
-            Self::Read => None,
+            Self::Read | Self::Add => None,
         }?;
         Some(Type::Meaning {
             index,
@@ -4406,7 +4408,10 @@ pub fn walked_row(
         let index = match member {
             WalkedMember::Cmp => super::natives::cmp_member(&tables, &work)?,
             // The member `Natives::members` finds by the same label.
-            WalkedMember::Eq | WalkedMember::Show | WalkedMember::Read => {
+            WalkedMember::Eq
+            | WalkedMember::Show
+            | WalkedMember::Read
+            | WalkedMember::Add => {
                 let label = member.label();
                 work.proof(
                     u64::try_from(tables.dispatch.len())
@@ -4494,6 +4499,79 @@ pub fn walked_row(
             _ => WalkedComparison::Unmodeled,
         },
     )
+}
+
+/// The value or initializer selected by an empty sum's `zero_of`.
+/// Function-valued and declared rows remain outside this data-only path.
+pub fn sum_zero_target(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize),
+    result: &Type,
+    prelude: &crate::value::Prelude,
+    meter: &Rc<RunMeter>,
+    prepared: Option<&PreparedProgram>,
+) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let selected = (|| {
+        let tables = program.tables.borrow();
+        work.proof(
+            u64::try_from(tables.dispatch.len())
+                .map_err(|_| work.overflow())?,
+        )?;
+        let Some(member) = tables
+            .dispatch
+            .iter()
+            .position(|member| member.label == "zero")
+        else {
+            return Ok(None);
+        };
+        let Some(selected) = super::dispatch::select_for(
+            &tables,
+            prelude,
+            member,
+            Some(result),
+            None,
+            &work,
+        )?
+        else {
+            return Ok(None);
+        };
+        let row = &tables.dispatch[member].rows[selected.row];
+        if row.input_contract.is_some()
+            || !matches!(row.target, ir::Implementation::Definition { .. })
+        {
+            return Ok(None);
+        }
+        selected_row_references(
+            program,
+            shapes,
+            site,
+            (member, selected.row),
+            prepared.map(PreparedProgram::target_catalog),
+            meter,
+        )?;
+        Ok(Some((member, selected)))
+    })()
+    .map_err(|_: crate::value::Reason| {
+        meter.exhausted().map_or_else(
+            || RunError::InvalidReference {
+                at: Locator {
+                    body: Some(site.0),
+                    block: Some(site.1),
+                    ..Locator::default()
+                },
+            },
+            Into::into,
+        )
+    })?;
+    selected
+        .map(|selected| {
+            default_target(program, shapes, &selected, result, meter)
+        })
+        .transpose()
+        .map(Option::flatten)
 }
 
 /// A written `cmp` row the comparison walk reaches below a structural key

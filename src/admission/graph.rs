@@ -745,13 +745,8 @@ impl<'a> InputRoots<'a> {
                             )?;
                         }
                         let live = trace.contexts[cursor].entered_by.is_some();
-                        let (walked, w) = trace.native_walk_rows(
-                            program,
-                            live,
-                            *declaration,
-                            &shape,
-                            meter,
-                        )?;
+                        let (walked, w) = trace
+                            .native_walk_rows(program, live, call, meter)?;
                         complete &= w;
                         if let Some(evidence) =
                             crate::vm::admission::native_default_output(
@@ -7545,21 +7540,35 @@ impl<'a> Trace<'a> {
         &mut self,
         program: &crate::mir::Program,
         live: bool,
-        declaration: usize,
-        shape: &crate::vm::admission::InvocationShape,
+        call: usize,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
         use crate::vm::admission::NativeMembers;
+        let owner = &self.calls[call];
+        let site = owner.site;
+        let shape = Rc::clone(&owner.shape);
+        let crate::mir::Terminator::Call {
+            callee: crate::mir::Callee::Native(declaration),
+            ..
+        } = program.bodies[site.0].blocks[site.1].terminator
+        else {
+            return Err(RunError::InvalidReference {
+                at: Locator::default(),
+            });
+        };
         let parameters = shape.parameters();
         match crate::vm::admission::native_members(
             program,
             declaration,
-            shape,
+            &shape,
             meter,
         )? {
             // The sort callback models its key comparisons (`sort_comparisons`).
             NativeMembers::None | NativeMembers::Sort => Ok((Vec::new(), true)),
             NativeMembers::Unmodeled => Ok((Vec::new(), false)),
+            NativeMembers::Walk(["add", "zero"]) => {
+                self.sum_rows(program, live, site, &shape, meter)
+            }
             NativeMembers::Walk(labels) => {
                 self.walk_rows(program, live, labels, parameters, meter)
             }
@@ -7618,6 +7627,89 @@ impl<'a> Trace<'a> {
                 }
             }
         }
+    }
+
+    /// Both possible sum routes are entered. Data-only accumulators keep no
+    /// callable provenance, including when an add result becomes the receiver.
+    fn sum_rows(
+        &mut self,
+        program: &crate::mir::Program,
+        live: bool,
+        site: (usize, usize),
+        shape: &crate::vm::admission::InvocationShape,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<usize>, bool), RunError> {
+        use crate::vm::admission::{
+            DefaultTarget, WalkedComparison, WalkedMember,
+        };
+        let result = shape.result();
+        let Some(written) =
+            Self::written_receivers(program, &["add", "zero"], meter)?
+        else {
+            return Ok((Vec::new(), false));
+        };
+        if !matches!(result, ir::Type::Meaning { index, .. } if written.contains(index))
+        {
+            return Ok((
+                Vec::new(),
+                self.walk_modeled(
+                    program,
+                    &["add", "zero"],
+                    shape.parameters(),
+                    meter,
+                )?,
+            ));
+        }
+        if !matches!(result, ir::Type::Meaning { arguments, .. } if arguments.is_empty())
+            || !self.data_only(program, result, meter)?
+            || !Self::prelude_arguments(program, shape.parameters(), meter)?
+        {
+            return Ok((Vec::new(), false));
+        }
+        let WalkedComparison::Definition(body, meanings, _) =
+            crate::vm::admission::walked_row(
+                program,
+                self.shapes,
+                (WalkedMember::Add, result),
+                result,
+                None,
+                &self.prelude,
+                meter,
+            )?
+        else {
+            return Ok((Vec::new(), false));
+        };
+        let Some(add) = self.enter_row(program, live, body, meanings, meter)?
+        else {
+            return Ok((Vec::new(), false));
+        };
+        let zero = crate::vm::admission::sum_zero_target(
+            program,
+            self.shapes,
+            site,
+            result,
+            &self.prelude,
+            meter,
+            self.prepared,
+        )?;
+        let Some(
+            DefaultTarget::Definition { body, meanings, .. }
+            | DefaultTarget::Global {
+                context: Some((body, meanings)),
+                ..
+            },
+        ) = zero
+        else {
+            return Ok((alloc::vec![add], false));
+        };
+        let Some(zero) =
+            self.enter_row(program, live, body, meanings, meter)?
+        else {
+            return Ok((alloc::vec![add], false));
+        };
+        meter.nodes(1)?;
+        meter.edges(2)?;
+        Ok((alloc::vec![add, zero], true))
     }
 
     /// The context of a written row's function `body` a native calls,
@@ -25587,6 +25679,54 @@ mod tests {
     }
 
     #[test]
+    fn written_sums_and_native_preservation_keep_exact_graph_quotas() {
+        for text in [
+            "mk = a => { x => a + x }\nf: Integer -> Integer = mk 2\n(f 1) + (f 2)",
+            "type V: Add & Zero { n: Integer }\nimpl V: Add { add = other self => V (self.n + other.n) }\nimpl V: Zero { zero = V (len (show 12)) }\nv: V = [] | sum\nv.n",
+            "type V: Add & Zero { n: Integer }\nimpl V: Add { add = other self => V (len (show (self.n + other.n))) }\nimpl V: Zero { zero = V 0 }\nv: V = [V 2, V 3] | sum\nv.n",
+        ] {
+            let code = Executable::check_source(
+                text, crate::decl::Declarations::new(), Vec::new(),
+                crate::check::Options::default(), Limits::default(), ProducerLimits::default(),
+            ).unwrap();
+            let machine = Machine::new(None);
+            let proof = Rc::new(RunMeter::new(RunLimits::default()));
+            let prepared = crate::vm::admission::prepare_program(
+                &machine, &code, &[], None, true, &proof,
+            ).unwrap();
+            let program = prepared.program();
+            let references = crate::vm::admission::program_generation_references(
+                program, prepared.shapes(), &[program.main],
+                crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+                &code.0.catalog, &proof,
+            ).unwrap();
+            let roots = InputRoots { callables: Vec::new() };
+            let meter = Rc::new(RunMeter::new(RunLimits::default()));
+            let trace = roots.calls_prepared(&prepared, &references, &machine, &meter).unwrap();
+            assert!(trace.first_incomplete(&meter).unwrap().is_none(), "{text}");
+            let charged = meter.charges();
+            for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+                for edge in [0, 1, 2] {
+                    let mut limits = RunLimits { nodes: charged.nodes, edges: charged.edges, members: charged.members, work: charged.work };
+                    match bound {
+                        RunBound::Nodes => limits.nodes = if edge == 0 { 0 } else { charged.nodes - usize::from(edge == 1) },
+                        RunBound::Edges => limits.edges = if edge == 0 { 0 } else { charged.edges - usize::from(edge == 1) },
+                        RunBound::Work => limits.work = if edge == 0 { 0 } else { charged.work - u64::from(edge == 1) },
+                        RunBound::Members => unreachable!(),
+                    }
+                    let meter = Rc::new(RunMeter::new(limits));
+                    let result = roots.calls_prepared(&prepared, &references, &machine, &meter)
+                        .and_then(|trace| trace.first_incomplete(&meter));
+                    if edge == 2 { assert!(result.unwrap().is_none()); }
+                    else { assert!(matches!(result, Err(RunError::LimitExceeded { bound: actual, .. }) if actual == bound)); }
+                    assert_eq!(machine.charged(), 0);
+                    assert!(machine.program().is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sum_over_map_output_completes() {
         receiver_trace(None, &alloc::format!("{RECEIVER_OPM}call = r d => r.op d\nms = [M 1, M 2]\nwrapper: Integer -> Integer = k => ms | map (r => call r k) | sum\n"),
             5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(13), |traced| {
@@ -25910,7 +26050,6 @@ mod tests {
             (alloc::format!("{k_eq}type W: Eq {{ inner: K }}\nwrapper: Integer -> Bool = k => (W (K k)) == (W (K 1))\n"), bool, "derived Eq"),
             (alloc::format!("{k_eq}type W: Eq {{ inner: K }}\nsame = a b => a == b\nwrapper: Integer -> Bool = k => same (W (K k)) (W (K 1))\n"), bool, "derived Eq"),
             ("type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if (methods.echo self.n) < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\nwrapper: Integer -> Bool = k => (W (K k)) < (W (K 1))\n".into(), bool, "derived Cmp"),
-            ("type V: Add & Zero { n: Integer }\nimpl V: Add { add = self other => V ((methods.echo self.n) + other.n) }\nimpl V: Zero { zero = V 0 }\nwrapper: Integer -> Integer = k => { xs: Vec<V> = [V k, V 1]\n(xs | sum).n }\n".into(), int, "sum"),
             (alloc::format!("{k_eq}wrapper: Integer -> Integer = k => {{ xs: Vec<K> = [K k, K 1]\nc = xs | count\n1 }}\n"), int, "count"),
         ] {
             let defs = alloc::format!("use methods\n{defs}");

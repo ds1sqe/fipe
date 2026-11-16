@@ -157,8 +157,11 @@ run it:
   instance such as `B<Integer>` or at a value that is not data-only, such as
   a record holding a callable or a resource (written rows at data-only
   values are modelled, see below);
-- `len` that meets a written or host-declared row, and `sum` over elements
-  with written `add` or `zero` rows;
+- `len` that meets a written or host-declared row, and `sum` whose written
+  `add` or `zero` row is generic, guarded or not data-only. For a concrete,
+  data-only meaning, both the `add` body and the `zero` value's initializer
+  are traced, including their nested calls. This covers empty and nonempty
+  sums, conservatively tracing both possible routes;
 - a `sort` whose keys meet a written row under sequence or array elements, a
   multi-constructor field or a recursive position, or a host-declared row;
 - a written or host row selected by its witness alone, such as `Literal`;
