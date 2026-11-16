@@ -25715,6 +25715,16 @@ mod tests {
             let mut trace = roots.calls_prepared(&prepared, &references, &machine, &meter).unwrap();
             assert!(trace.first_incomplete(program, &meter).unwrap().is_none(), "{text}");
             let charged = meter.charges();
+            if text.starts_with("type V") {
+                let sum = trace.calls.iter().position(|call| matches!(program.bodies[call.site.0].blocks[call.site.1].terminator, crate::mir::Terminator::Call { callee: crate::mir::Callee::Native(index), .. } if program.tables.borrow().declarations[index].label == "sum")).unwrap();
+                let shape = &trace.calls[sum].shape;
+                let proof = Rc::new(RunMeter::new(RunLimits::default()));
+                let crate::vm::admission::WalkedComparison::Definition(add, _, _) = crate::vm::admission::walked_row(program, prepared.shapes(), (crate::vm::admission::WalkedMember::Add, shape.result()), shape.result(), None, prepared.prelude(), &proof).unwrap() else { panic!("written add") };
+                let Some(crate::vm::admission::DefaultTarget::Definition { body: zero, .. } | crate::vm::admission::DefaultTarget::Global { context: Some((zero, _)), .. }) = crate::vm::admission::sum_zero_target(program, prepared.shapes(), trace.calls[sum].site, shape.result(), prepared.prelude(), &proof, Some(&prepared)).unwrap() else { panic!("written zero initializer") };
+                for expected in [add, zero] {
+                    assert!(trace.calls[sum].targets.iter().any(|target| trace.contexts[*target].body == expected && trace.contexts[*target].entered_by.is_some()), "sum must enter both selected row bodies");
+                }
+            }
             if text.starts_with("mk =") {
                 let definition = program.tables.borrow().definitions.iter().position(|definition| definition.label == "f").unwrap();
                 let native = trace.calls.iter().position(|call| matches!(program.bodies[call.site.0].blocks[call.site.1].terminator, crate::mir::Terminator::Call { callee: crate::mir::Callee::Native(_), .. })).unwrap();
@@ -25748,6 +25758,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn written_sort_is_not_a_plain_native_for_global_preservation() {
+        let text = "use fs\ntype K: Ord { n: Integer }\nimpl K: Ord { cmp = other self => Less }\ntype W: Ord { inner: K }\nxs: Vec<Integer> = [fs.good 3, 1, 2]\nf: Integer -> Integer = x => x + 10\nsorted: Vec<Integer> = xs | sort --by (x => W (K x))\n(sorted | len) + (f 2)";
+        let mut declarations = crate::decl::Declarations::new();
+        declarations
+            .module("fs", "pub good: Integer -> Integer")
+            .unwrap();
+        let code = Executable::check_source(
+            text,
+            declarations,
+            Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(
+            &machine,
+            &code,
+            &[],
+            None,
+            true,
+            &meter,
+        )
+        .unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            &meter,
+        )
+        .unwrap();
+        let roots = InputRoots {
+            callables: Vec::new(),
+        };
+        let trace = roots
+            .calls_prepared(&prepared, &references, &machine, &meter)
+            .unwrap();
+        let table = program.tables.borrow();
+        let definition = table
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "f")
+            .unwrap();
+        let sort = trace.calls.iter().position(|call| matches!(program.bodies[call.site.0].blocks[call.site.1].terminator, crate::mir::Terminator::Call { callee: crate::mir::Callee::Native(index), .. } if table.declarations[index].label == "sort")).expect("runtime sort");
+        assert!(trace.calls[sort].complete);
+        drop(table);
+        assert!(!trace
+            .call_preserves_global(
+                program,
+                &references,
+                sort,
+                definition,
+                &meter
+            )
+            .unwrap());
     }
 
     #[test]
