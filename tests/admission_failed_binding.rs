@@ -443,3 +443,27 @@ fn marked_conversions_and_nested_bindings_keep_legacy_outcomes() {
         assert_equal(&lines, 0);
     }
 }
+
+#[test]
+fn native_outcome_passthroughs_keep_data_arguments_complete() {
+    let source = include_str!("../Documentation/dogfood/calc.fipe");
+    let code = script(source);
+    let ast = fipe::parse::parse(fipe::lex::lex(source)).unwrap();
+    let unit = check::check_at(
+        &ast,
+        &header(),
+        &[],
+        check::Options::default(),
+        Some("program"),
+    )
+    .unwrap();
+    let program = fipe::compile::compile(&unit);
+    let input = Value::text("1 + 2\na b\n");
+    let expected = Machine::new(Some(1_000_000))
+        .run_with_input(&program, input.clone())
+        .unwrap();
+    let actual = CheckedMachine::new(profile(), Some(1_000_000))
+        .run_with_input(&code, input, RunLimits::default())
+        .unwrap();
+    assert_eq!(actual, expected);
+}

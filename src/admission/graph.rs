@@ -1141,6 +1141,14 @@ enum SourceWork<'a> {
         target: usize,
         fields: Vec<usize>,
     },
+    OutcomeSources {
+        sources: usize,
+        goal: usize,
+        context: usize,
+        block: usize,
+        statement: usize,
+        fields: Vec<usize>,
+    },
     Preflight {
         source: ValueSource<'a>,
         goal: usize,
@@ -8813,6 +8821,8 @@ impl<'a> Trace<'a> {
         let mut receivers: Vec<(usize, usize, usize)> = Vec::new();
         meter.nodes(1)?;
         let mut switch_inputs: Vec<(OperandUse, usize)> = Vec::new();
+        meter.nodes(1)?;
+        let mut outcome_inputs: Vec<(OperandUse, usize)> = Vec::new();
         // A default's global slot as (initialized by an earlier read, unset)
         // on some path; both mean no single slot state dominates the site.
         let mut slot_paths = (false, false);
@@ -9138,6 +9148,56 @@ impl<'a> Trace<'a> {
                         None,
                         meter,
                     )?;
+                    continue;
+                }
+                SourceWork::OutcomeSources {
+                    sources,
+                    goal,
+                    context,
+                    block,
+                    statement,
+                    fields,
+                } => {
+                    results[goal].complete &= results[sources].done
+                        && results[sources].complete
+                        && !results[sources].values.is_empty();
+                    for source in &results[sources].values {
+                        meter.work(1)?;
+                        // Data already proves that this source and every projection
+                        // hold no code; the authenticated copy does not add any.
+                        if *source == ValueSource::Data {
+                            let parent = self
+                                .contexts
+                                .get(context)
+                                .ok_or_else(invalid)?;
+                            crate::vm::admission::outcome_data_passthrough(
+                                program,
+                                self.shapes,
+                                (parent.body, block, statement),
+                                &parent.meanings.0,
+                                meter,
+                            )?;
+                            SourceWork::emit(
+                                &mut pending,
+                                ValueSource::Data,
+                                &[],
+                                goal,
+                                meter,
+                            )?;
+                        } else {
+                            SourceWork::emit(
+                                &mut pending,
+                                ValueSource::Outcome {
+                                    context,
+                                    block,
+                                    statement,
+                                },
+                                &fields,
+                                goal,
+                                meter,
+                            )?;
+                        }
+                    }
                     continue;
                 }
                 SourceWork::SwitchSources {
@@ -10885,7 +10945,25 @@ impl<'a> Trace<'a> {
                                 match value {
                                     Rvalue::Use(operand) => {
                                         if crate::vm::admission::outcome_passthrough(program, (context.body, item.block, index), meter)?.is_some() {
-                                            SourceWork::emit(&mut pending, ValueSource::Outcome { context: item.context, block: item.block, statement: index }, &item.fields, goal, meter)?;
+                                            let query = OperandUse { default: None, context: item.context, block: item.block, before: index, operand: *operand, fields: Vec::new() };
+                                            meter.work(u64::try_from(outcome_inputs.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                                            let prior = outcome_inputs.iter().find_map(|(input, result)| (input == &query).then_some(*result));
+                                            let sources = if let Some(prior) = prior { prior } else {
+                                                meter.nodes(2)?;
+                                                meter.edges(2)?;
+                                                let sources = results.len();
+                                                results.push(SourceResult { values: Vec::new(), complete: true, done: false });
+                                                outcome_inputs.push((query.clone(), sources));
+                                                sources
+                                            };
+                                            SourceWork::reserve(item.fields.len(), meter)?;
+                                            pending.push(SourceWork::OutcomeSources { sources, goal, context: item.context, block: item.block, statement: index, fields: item.fields.clone() });
+                                            if prior.is_none() {
+                                                SourceWork::reserve(0, meter)?;
+                                                pending.push(SourceWork::Done { goal: sources });
+                                                SourceWork::reserve(0, meter)?;
+                                                pending.push(SourceWork::Read { value: query, goal: sources });
+                                            }
                                         } else {
 SourceWork::read(
                                         &mut pending,

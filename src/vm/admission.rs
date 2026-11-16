@@ -5683,6 +5683,108 @@ pub fn outcome_passthrough_type(
         .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
 }
 
+/// Even an erased data source must preserve every possible inactive field schema.
+pub fn outcome_data_passthrough(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize, usize),
+    meanings: &[Type],
+    meter: &Rc<RunMeter>,
+) -> Result<(), crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let invalid = || RunError::InvalidInputReference {
+        at: Locator {
+            body: Some(site.0),
+            block: Some(site.1),
+            ..Locator::default()
+        },
+    };
+    let (node, local, predecessor) =
+        outcome_passthrough(program, site, meter)?.ok_or_else(invalid)?;
+    let body = &program.bodies[site.0];
+    let crate::mir::Terminator::Switch {
+        cases, otherwise, ..
+    } = &body.blocks[predecessor].terminator
+    else {
+        return Err(invalid());
+    };
+    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let result = (|| {
+        let tables = program.tables.borrow();
+        let reason =
+            || crate::value::Reason::Host("invalid data outcome copy".into());
+        let shape = shapes
+            .get(site.0)
+            .and_then(Option::as_ref)
+            .ok_or_else(reason)?;
+        let source = project_context(
+            &tables.nodes[node].ty,
+            body,
+            shape,
+            meanings,
+            &tables,
+            &work,
+        )?;
+        let target = project_context(
+            &body.locals[local].ty,
+            body,
+            shape,
+            meanings,
+            &tables,
+            &work,
+        )?;
+        let Type::Meaning { index, arguments } = &source.0[0] else {
+            return Err(reason());
+        };
+        let mut selected = false;
+        for (key, constructor) in tables
+            .meanings
+            .get(*index)
+            .ok_or_else(reason)?
+            .constructors
+            .iter()
+            .enumerate()
+        {
+            work.proof(
+                u64::try_from(cases.len())
+                    .map_err(|_| work.overflow())?
+                    .saturating_add(1),
+            )?;
+            if cases
+                .iter()
+                .find_map(|(case, target)| (*case == key).then_some(*target))
+                .or(*otherwise)
+                != Some(site.1)
+            {
+                continue;
+            }
+            selected = true;
+            let fields = record_field_types(
+                &tables,
+                *index,
+                arguments,
+                key,
+                constructor.fields.len(),
+                &work,
+            )?;
+            let _target = unchanged_record_fields(
+                &tables,
+                &fields,
+                &target.0[0],
+                *index,
+                key,
+                constructor.fields.len(),
+                &work,
+            )?;
+        }
+        if !selected {
+            return Err(reason());
+        }
+        Ok(())
+    })();
+    result.map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
+}
+
 fn unchanged_record_fields(
     tables: &ir::Tables,
     source: &Forest,
