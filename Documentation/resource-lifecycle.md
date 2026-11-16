@@ -66,8 +66,10 @@ cell terminates or reset invalidates it, even after a worker physically finishes
 Core Reply itself is untagged.
 
 `Driver::cancel` abandons a pending cell's run, so its `CallId` is stale, and
-withdraws the cell's line; the caller still joins the job, and its completion is
-refused. `Driver::reset` disposes session ownership, then abandons the run and
+withdraws the cell's line. A replay has no accepted cell line to withdraw, so
+abandoning its run completes cancellation. In both cases the caller still joins
+the job, and its completion is refused.
+`Driver::reset` disposes session ownership, then abandons the run and
 starts a fresh driver. Both reset and Owner disposal return the existing Status
 snapshot: cleanup and active physical use are separate. A borrowed pending reset
 returns cleanup Open with active=true; Open preserves application ownership and
