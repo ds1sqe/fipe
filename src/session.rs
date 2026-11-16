@@ -1837,9 +1837,9 @@ mod admission_copy_size_tests {
     }
 
     fn typing_nodes(typed: &Typed) -> usize {
-        let types = typed.expressions.iter().flatten().map(type_nodes);
+        let expressions = typed.expressions.iter().flatten().map(type_nodes);
         let bindings = typed.bindings.iter().flatten();
-        types.chain(bindings.map(|s| type_nodes(&s.ty))).sum()
+        expressions.chain(bindings.map(|s| type_nodes(&s.ty))).sum()
     }
 
     /// A tuple doubling the one before it: `a{k}` has a type of
