@@ -24,10 +24,11 @@ The profile is the host's handler table:
   reply that does not fit the call's declared result is such a failure
   too.
 
-A run admission refuses fails `launch` before any effect, as `fipe run`
-words it: `PATH:LINE:COLUMN: the run is not admitted: <why>`, then the
-refused construct's first source line (at the program's last line when
-the refusal names no site).
+A run admission refuses fails `launch` before any effect:
+`the run is not admitted for <program path>: <why>`. The path identifies
+the launched program. Core's refusal locator does not prove which source
+file contains its span, so the adapter reports no line, column or source
+fragment for a refusal that may come from a used module or the prelude.
 
 ## Launch configuration
 

@@ -233,7 +233,7 @@ fn refused_launch(arguments: Value) -> (Value, Vec<Value>) {
 }
 
 #[test]
-fn a_run_the_gate_refuses_fails_its_launch_where_and_why_before_any_effect() {
+fn a_run_the_gate_refuses_fails_its_launch_why_before_any_effect() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("refused");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -252,8 +252,89 @@ fn a_run_the_gate_refuses_fails_its_launch_where_and_why_before_any_effect() {
     assert_eq!(
         response["message"],
         format!(
-            "{}:4:10: the run is not admitted: admission cannot follow \
-             every host call this code may make\n    show (B 1)",
+            "the run is not admitted for {}: admission cannot follow \
+             every host call this code may make",
+            program.display()
+        )
+    );
+    assert!(events.is_empty(), "{events:?}");
+    assert!(!dir.join("touched").exists());
+}
+
+#[test]
+fn a_refusal_in_a_module_with_a_short_entry_names_only_the_run_context() {
+    let dir =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("refused-short-module");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("entry.fipe");
+    std::fs::write(
+        &program,
+        r#"use m
+put ./touched "x"
+greeting = "hello from the entry file, a line long enough to cover the span"
+m.n 1
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("m.fipe"),
+        r#"# A module whose function the gate cannot prove.
+pub type B<T>: Show { pub v: T }
+impl B<a>: Show { show = self => "b" }
+pub n: Integer -> Integer = k => (len (show (B 1))) + k
+"#,
+    )
+    .unwrap();
+    let (response, events) =
+        refused_launch(json!({ "program": program, "cwd": dir }));
+    assert_eq!(response["success"], false);
+    assert_eq!(
+        response["message"],
+        format!(
+            "the run is not admitted for {}: admission cannot follow every host call this code may make",
+            program.display()
+        )
+    );
+    assert!(events.is_empty(), "{events:?}");
+    assert!(!dir.join("touched").exists());
+}
+
+#[test]
+fn a_refusal_in_a_module_with_a_long_entry_names_only_the_run_context() {
+    let dir =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("refused-long-module");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("entry.fipe");
+    std::fs::write(
+        &program,
+        r#"use m
+put ./touched "x"
+greeting = "hello from the entry file"
+# The entry does nothing the gate refuses; the unproved call is in m.fipe.
+farewell = "goodbye from the entry file, on a line of its own"
+total = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9
+m.n 1
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("m.fipe"),
+        r#"# A module whose function the gate cannot prove.
+pub type B<T>: Show { pub v: T }
+impl B<a>: Show { show = self => "b" }
+pub n: Integer -> Integer = k => (len (show (B 1))) + k
+"#,
+    )
+    .unwrap();
+    let (response, events) =
+        refused_launch(json!({ "program": program, "cwd": dir }));
+    assert_eq!(response["success"], false);
+    assert_eq!(
+        response["message"],
+        format!(
+            "the run is not admitted for {}: admission cannot follow every host call this code may make",
             program.display()
         )
     );
@@ -275,12 +356,12 @@ fn a_live_run_binds_only_what_the_std_host_implements() {
         json!({ "program": program, "host": dir.join("host"), "cwd": dir }),
     );
     assert_eq!(response["success"], false);
-    let message = response["message"].as_str().unwrap();
-    assert!(
-        message.starts_with(&format!("{}:", program.display()))
-            && message
-                .contains("the run is not admitted: the host does not implement this member"),
-        "{message}"
+    assert_eq!(
+        response["message"],
+        format!(
+            "the run is not admitted for {}: the host does not implement this member",
+            program.display()
+        )
     );
     assert!(sent.is_empty(), "{sent:?}");
     // Replayed, every declared member has an entry: the trace answers.
