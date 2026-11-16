@@ -713,7 +713,13 @@ Sources: [`RunLimits`](../src/admission/limits.rs),
 `required` in member errors is the member's selector in the code's own source
 catalog. Most variants also carry `at: Locator`, bounded coordinates of the
 refusal: optional body, block, node, source and member indexes, plus a source
-span. A locator copies no source text or values.
+span. A locator copies no source text or values. The Standard host cannot prove
+which file owns a locator's span, so `Host::run` and `fipe run` omit admission
+sites and show the entry path as run context:
+`the run is not admitted for FILE: <why>`. This also applies to refusals
+inside used modules and the prelude. Guarded input and output refusals
+retain the trusted runner's wording.
+
 
 `PrepareError` is the source side's refusal:
 

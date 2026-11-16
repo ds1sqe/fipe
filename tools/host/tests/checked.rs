@@ -215,16 +215,40 @@ fn an_unproved_run_is_refused_before_any_effect_or_read() {
     assert_eq!(reads.get(), 0);
     assert!(!temp.path("touched").exists());
     assert!(out.0.borrow().is_empty());
-    // A diagnostic at the construct the gate could not prove, not a
-    // dump of the refusal.
+    // The entry path supplies run context without claiming source ownership.
     assert_eq!(
         String::from_utf8(err.0.take()).unwrap(),
         format!(
-            "{}:4:10: the run is not admitted: admission cannot follow \
-             every host call this code may make\n    show (B 1)\n",
+            "the run is not admitted for {}: admission cannot follow \
+             every host call this code may make\n",
             path.display()
         )
     );
+}
+
+/// Module-local spans must never be used to print a site in the entry.
+#[test]
+fn module_refusals_give_run_context_without_a_source_site() {
+    for entry in [
+        "use m\nput ./touched \"x\"\ngreeting = \"hello from the entry file, a line long enough to cover the span\"\nm.n 1\n",
+        "use m\nput ./touched \"x\"\ngreeting = \"hello from the entry file\"\n# The entry does nothing the gate refuses; the unproved call is in m.fipe.\nfarewell = \"goodbye from the entry file, on a line of its own\"\ntotal = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9\nm.n 1\n",
+    ] {
+        let temp = Temp::new();
+        temp.file("m.fipe", "# A module whose function the gate cannot prove.\npub type B<T>: Show { pub v: T }\nimpl B<a>: Show { show = self => \"b\" }\npub n: Integer -> Integer = k => (len (show (B 1))) + k\n");
+        let path = temp.file("entry.fipe", entry);
+        let script = load_checked(&path).unwrap();
+        let (mut spy, reads) = Spy::new(b"unread");
+        let (ran, exit) = temp.host().run(&script, &mut spy, None);
+        let refused = ran.unwrap_err();
+        assert!(matches!(refused.refusal, Refusal::Admission(RunError::Incomplete { .. })));
+        assert_eq!(exit, 2);
+        assert_eq!(reads.get(), 0);
+        assert!(!temp.path("touched").exists());
+        assert_eq!(String::from_utf8(refused.error).unwrap(), format!(
+            "the run is not admitted for {}: admission cannot follow every host call this code may make\n",
+            path.display()
+        ));
+    }
 }
 
 /// Refusals preserve the whole pending sink, including when writers fail;

@@ -30,10 +30,10 @@ pub struct CheckedScript {
     pub(crate) executable: Executable,
     /// The source of each namespace a Fault may name, as [`Script::sources`].
     pub sources: Vec<(String, String)>,
-    /// The line and column of the entry's last line, where a refused
-    /// run is located, as the legacy run locates it at the main line.
+    /// The entry's last line, used for input and output refusals as on
+    /// the trusted path.
     pub(crate) last_line: (usize, usize),
-    /// The entry's path as it was read, where a gate refusal is located.
+    /// The entry's path as it was read, used as run context in a gate refusal.
     pub(crate) path: PathBuf,
 }
 

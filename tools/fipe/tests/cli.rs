@@ -267,8 +267,8 @@ fn check_exits_by_the_worst_file() {
 }
 
 /// `run` proves the run first: one admission cannot prove is refused
-/// with exit 2 before its earlier `put`, writing only a diagnostic at
-/// the unproved construct, and never runs on the trusted path.
+/// with exit 2 before its earlier `put`, writing only a diagnostic with
+/// the entry as run context, and never runs on the trusted path.
 #[test]
 fn run_refuses_an_unproved_script_before_any_effect() {
     let dir = scratch("refused");
@@ -282,8 +282,8 @@ fn run_refuses_an_unproved_script_before_any_effect() {
         ran,
         (
             String::new(),
-            "unproved.fipe:4:10: the run is not admitted: admission cannot \
-             follow every host call this code may make\n    show (B 1)\n"
+            "the run is not admitted for unproved.fipe: admission cannot \
+             follow every host call this code may make\n"
                 .into(),
             2
         )

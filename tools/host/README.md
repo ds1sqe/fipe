@@ -154,17 +154,16 @@ runs every script through it.
   no effect and nothing else written; pending sink output is preserved
   without being flushed. An input or output refusal writes
   `fault in main at <last line>: host: <reason>`, as the trusted path
-  does. A run the gate cannot prove writes a diagnostic at the construct
-  it could not prove, then that construct's first source line:
+  does. A run the gate cannot prove names the entry path as run context:
 
   ```text
-  script.fipe:4:10: the run is not admitted: admission cannot follow every host call this code may make
-      show (B 1)
+  the run is not admitted for script.fipe: admission cannot follow every host call this code may make
   ```
 
-  The site is read against the entry file; a site inside a used module
-  or the prelude cannot be told apart yet. An admitted run keeps the
-  sink policy, exit codes and output-failure precedence above.
+  Locators cannot prove which source owns a span, so admission refusals
+  show no line, column or source fragment, including for entry, used-module
+  and prelude code. An admitted run keeps the sink policy, exit codes and
+  output-failure precedence above.
 - Nothing falls back to the trusted path. `load` + `Host::run_trusted`
   remains the explicit legacy trusted path: no admission, effects as the
   run goes, for trusted scripts only. `fipe repl`, `fipe test`, a live

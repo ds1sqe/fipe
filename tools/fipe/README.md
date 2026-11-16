@@ -28,11 +28,13 @@ refusal; admission reads stdin only after the run is proved. A run
 admission cannot prove is reported as
 
 ```text
-FILE:LINE:COLUMN: the run is not admitted: <why>
-    <the refused construct's source line>
+the run is not admitted for FILE: <why>
 ```
 
-and is never run some other way.
+`FILE` is the entry path as run context. Admission locators cannot prove
+source ownership, so no line, column or source fragment is shown, even
+when the refusal comes from the entry file. The script is never run some
+other way.
 
 On Linux with `env -S`, an executable script can start with
 `#!/usr/bin/env -S fipe run` (`fipe` must be on `PATH`). Set its executable

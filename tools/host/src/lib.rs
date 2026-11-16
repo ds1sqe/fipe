@@ -32,7 +32,7 @@ pub use sink::{located, Sink};
 use fipe::{
     admission::{
         AcquireError, CheckedMachine, InputDescriptor, Interface, Limits,
-        Locator, Profile, RunBound, RunError, RunLimits, RunView,
+        Profile, RunBound, RunError, RunLimits, RunView,
     },
     decl::Declarations,
     embed::{Outcome, Reply},
@@ -349,10 +349,11 @@ impl Host {
     ///    and flushed before each effect, after each call and at the end.
     ///
     /// A refusal is written to the error output with exit 2; the script
-    /// made no effect and wrote nothing else. A gate refusal is located
-    /// as a diagnostic at the construct the gate could not prove:
-    /// `<path>:<line>:<column>: the run is not admitted: <why>`, then the
-    /// construct's source; input and output refusals keep the words of
+    /// made no effect and wrote nothing else; pending sink output is
+    /// preserved without being flushed. A gate refusal gives the entry
+    /// path as run context: `the run is not admitted for <path>: <why>`.
+    /// Locators do not prove source ownership, so no source site is shown;
+    /// input and output refusals keep the words of
     /// [`Host::run_trusted`]. Nothing falls back to the trusted path.
     ///
     /// An admitted run gives its observation and the exit code: 0 a
@@ -495,7 +496,7 @@ impl Host {
     }
 
     /// A checked run refused before any effect, written to the error
-    /// output, and exit 2: a gate refusal as a diagnostic at its site,
+    /// output, and exit 2: a gate refusal with the entry as run context,
     /// any other as the legacy run's Fault at the entry's last line.
     fn refuse_checked(
         &mut self,
@@ -529,91 +530,56 @@ impl Host {
     }
 }
 
-/// A gate refusal as a diagnostic, `<path>:<line>:<column>: the run is
-/// not admitted: <why>`, then the refused construct's first source line.
-/// Without a site it is located at the entry's last line.
+/// The entry path is run context: locators cannot prove source ownership.
 fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
-    let (why, at) = admission_words(error);
-    let main = script.sources.first().map_or("", |(_, text)| text.as_str());
-    // ponytail: a `Locator` names no file, so its span is read against
-    // the entry; a site in a used module or the prelude would show the
-    // entry's text there. Locate by namespace once Core's `Locator`
-    // carries one.
-    let site = at
-        .map(|at| at.span)
-        .filter(|span| span.end > span.start)
-        .and_then(|span| Some((span, main.get(span.start..span.end)?)));
-    let Some((span, text)) = site else {
-        let (line, column) = script.last_line;
-        let path = script.path.display();
-        return format!(
-            "{path}:{line}:{column}: the run is not admitted: {why}\n"
-        );
-    };
-    let (line, column) = fipe::token::Source::new(main).line_col(span.start);
-    let first = text.lines().next().unwrap_or_default();
-    let more = if first.len() < text.trim_end().len() {
-        " ..."
-    } else {
-        ""
-    };
     format!(
-        "{}:{line}:{column}: the run is not admitted: {why}\n    {first}{more}\n",
-        script.path.display()
+        "the run is not admitted for {}: {}\n",
+        script.path.display(),
+        admission_words(error)
     )
 }
 
-/// What a gate refusal means to a script's author, and its site.
-fn admission_words(error: &RunError) -> (String, Option<&Locator>) {
+/// What a gate refusal means to a script's author.
+fn admission_words(error: &RunError) -> String {
     match error {
-        RunError::Incomplete { at } => (
-            "admission cannot follow every host call this code may make".into(),
-            Some(at),
-        ),
-        RunError::MissingMember { at, .. } => (
-            "the std host does not implement this member".into(),
-            Some(at),
-        ),
-        RunError::IncompatibleInterface { at, .. } => (
+        RunError::Incomplete { .. } => {
+            "admission cannot follow every host call this code may make".into()
+        }
+        RunError::MissingMember { .. } => {
+            "the std host does not implement this member".into()
+        }
+        RunError::IncompatibleInterface { .. } => {
             "the std host's handler does not fit this member's declaration"
-                .into(),
-            Some(at),
-        ),
-        RunError::UnsupportedTransport { at, .. } => (
-            "the std host cannot carry this member's values".into(),
-            Some(at),
-        ),
-        RunError::MissingIntrinsic { at, .. }
-        | RunError::IncompatibleIntrinsic { at, .. } => (
-            "this runtime lacks an intrinsic the code uses".into(),
-            Some(at),
-        ),
-        RunError::InputMismatch { at }
-        | RunError::InvalidInputReference { at } => (
-            "the input does not fit the script's input spot".into(),
-            Some(at),
-        ),
-        RunError::LimitExceeded { bound, at } => {
+                .into()
+        }
+        RunError::UnsupportedTransport { .. } => {
+            "the std host cannot carry this member's values".into()
+        }
+        RunError::MissingIntrinsic { .. }
+        | RunError::IncompatibleIntrinsic { .. } => {
+            "this runtime lacks an intrinsic the code uses".into()
+        }
+        RunError::InputMismatch { .. }
+        | RunError::InvalidInputReference { .. } => {
+            "the input does not fit the script's input spot".into()
+        }
+        RunError::LimitExceeded { bound, .. } => {
             let bound = match bound {
                 RunBound::Nodes => "nodes",
                 RunBound::Edges => "edges",
                 RunBound::Members => "members",
                 RunBound::Work => "work",
             };
-            (
-                format!("the run exceeds the admission limit on {bound}"),
-                Some(at),
-            )
+            format!("the run exceeds the admission limit on {bound}")
         }
         RunError::InputArity { spots } => {
-            (vm::InputError { spots: *spots }.to_string(), None)
+            vm::InputError { spots: *spots }.to_string()
         }
-        // A defect of the std profile or of admission itself: named by
-        // its variant, located at the last line.
+        // A defect of the std profile or admission itself, named by its variant.
         error => {
             let debug = format!("{error:?}");
             let name = debug.split([' ', '{']).next().unwrap_or_default();
-            (format!("an internal admission error ({name})"), None)
+            format!("an internal admission error ({name})")
         }
     }
 }
@@ -724,6 +690,20 @@ fn prelude_label<'t>(tables: &'t ir::Tables, ty: &ir::Type) -> Option<&'t str> {
 mod profile_cache_tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn a_refusal_without_a_span_gives_only_run_context() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Documentation/examples/hello.fipe");
+        let script = load_checked(&path).unwrap();
+        assert_eq!(
+            not_admitted(&script, &RunError::InvalidCall),
+            format!(
+                "the run is not admitted for {}: an internal admission error (InvalidCall)\n",
+                path.display()
+            )
+        );
+    }
 
     #[test]
     fn checked_runs_on_one_host_share_one_profile() {
