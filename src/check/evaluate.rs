@@ -59,11 +59,8 @@ enum Evaluation {
 /// Run the compile phase over the nodes a unit emitted from `first` on.
 ///
 /// # Errors
-/// A refuted entry, or a test that Faults, as [`Error::Compile`].
-///
-/// # Panics
-/// When an evaluation reaches a host declaration: purity was checked,
-/// so that is a crate defect.
+/// A refuted entry, a test that Faults, or an evaluation that reaches a
+/// host declaration, as [`Error::Compile`].
 pub fn run(
     unit: &mut ir::Unit,
     first: usize,
@@ -888,11 +885,18 @@ fn evaluate_context(
             let _ = machine.abandon();
             Evaluation::Unavailable(Unavailable::Host(declaration))
         }
-        Outcome::Request(request) => host_reached(&program, &request),
+        // Purity is checked before the phase runs; what that check let
+        // through is reported here, never run and never left for run time.
+        Outcome::Request(request) => {
+            let reason = value::Reason::Host(host_reached(&program, &request));
+            let _ = machine.abandon();
+            Evaluation::Fault(Machine::fault(&program, node, reason))
+        }
     }
 }
 
-fn host_reached(program: &mir::Program, request: &Request) -> ! {
+/// What a compile-phase evaluation that asked for the host is told.
+fn host_reached(program: &mir::Program, request: &Request) -> String {
     let label = match request {
         Request::Call { declaration, .. } => {
             let tables = program.tables.borrow();
@@ -905,7 +909,7 @@ fn host_reached(program: &mir::Program, request: &Request) -> ! {
         }
         Request::File { stem } => stem.clone(),
     };
-    panic!("the compile phase reached the host at {label}: purity was checked")
+    alloc::format!("the compile phase reached the host at {label}")
 }
 
 /// A value as a constant of the unit; `None` when it holds a closure or

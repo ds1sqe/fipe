@@ -460,3 +460,73 @@ fn a_written_default_is_reached_through_a_value_in_a_session() {
     assert_value(&[ty, default, "((T 1).default).n"], &int(7));
     assert_value(&[ty, &format!("{default}\n((T 1).default).n")], &int(7));
 }
+
+// Compile-phase code is pure (06-limits, 07-checks §Timing): a host call
+// the purity check let through is a check error, at every path.
+
+const IMPURE_TEST: [&str; 8] = [
+    "use host",
+    "type K: Eq { n: Integer }",
+    "impl K: Eq { eq = self other => (host.good self.n) == other.n }",
+    "type W: Eq { inner: K }",
+    "chk: Integer -> Bool = x => (W (K x)) == (W (K x))",
+    "type Pos: Integer where chk self",
+    "f: Pos -> Integer = n => n",
+    "f 1",
+];
+
+#[test]
+fn a_limit_test_that_reaches_the_host_is_a_check_error() {
+    assert_diagnostic(
+        &IMPURE_TEST,
+        &["the compile phase reached the host at host.good", "\"Pos\""],
+    );
+}
+
+#[test]
+fn the_error_is_at_the_tested_value_and_names_the_host_member() {
+    let text = IMPURE_TEST.join("\n");
+    let ast = fipe::parse::parse(fipe::lex::lex(&text)).unwrap();
+    let errors = check::check(&ast, &header(), &[], check::Options::default())
+        .unwrap_err();
+    let start = text.rfind('1').unwrap();
+    let what = check::Evaluated::Entry {
+        limit: String::from("Pos"),
+        value: Some(String::from("1")),
+    };
+    let reason = fipe::value::Reason::Host(String::from(
+        "the compile phase reached the host at host.good",
+    ));
+    assert_eq!(
+        what.describe(&reason),
+        "refuted entry against Pos: the test Faults on 1: host: the compile \
+         phase reached the host at host.good"
+    );
+    assert_eq!(
+        errors,
+        [check::Error::Compile {
+            origin: fipe::resolve::Origin::This,
+            span: fipe::token::Span {
+                start,
+                end: start + 1,
+            },
+            what,
+            reason,
+        }]
+    );
+}
+
+#[test]
+fn a_demanded_value_that_reaches_the_host_is_a_check_error() {
+    for demand in [
+        "x = Compile ((W (K 1)) == (W (K 1)))",
+        "x: Compile & Bool = (W (K 1)) == (W (K 1))",
+    ] {
+        let mut entries = IMPURE_TEST[..4].to_vec();
+        entries.push(demand);
+        assert_diagnostic(
+            &entries,
+            &["the compile phase reached the host at host.good", "Demand"],
+        );
+    }
+}
