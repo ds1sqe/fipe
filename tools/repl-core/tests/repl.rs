@@ -3795,3 +3795,44 @@ fn withdrawal_after_a_fault_and_after_an_abandon_keeps_the_prefix() {
         "(5, 6)\nfipe> "
     );
 }
+
+/// The machine forgets a withdrawn line as the session does: a module the
+/// line initialised before its run Faulted, or was abandoned at a call,
+/// is asked for and initialised again by the line given next, so the
+/// call sees the new file's value and not the one the withdrawn run made.
+#[test]
+fn a_withdrawn_run_s_module_is_initialised_again() {
+    use fipe::value::Value;
+    const LINE: &[u8] = b"use m\nx = ping m.a\n\n";
+    let mut repl = hosted_ping();
+    let load = |repl: &mut Hosted, text: &str| {
+        let file = file_request(&test_feed(repl, LINE), "m.fipe");
+        call_request(&test_file(repl, &file, "m.fipe", Some(text)).unwrap())
+    };
+    let call = load(&mut repl, "pub a = 1\n");
+    let text = written(
+        test_answer(&mut repl, &call, |call| {
+            assert_eq!(call.arguments(), &[Value::Int(1)]);
+            Reply::Value(Err("no".into()))
+        })
+        .unwrap(),
+    );
+    assert!(text.contains("host: no"), "{text}");
+    let call = load(&mut repl, "pub a = 2\n");
+    let outs = repl.interrupt();
+    written(drain(&mut repl, outs));
+    assert_eq!(repl.answer(&call), Err(DriveError::WrongRequest));
+    let call = load(&mut repl, "pub a = 3\n");
+    let text = written(
+        test_answer(&mut repl, &call, |call| {
+            assert_eq!(call.arguments(), &[Value::Int(3)]);
+            Reply::Value(Ok(Value::Int(30)))
+        })
+        .unwrap(),
+    );
+    assert_eq!(text, "fipe> ");
+    assert_eq!(
+        written(test_feed(&mut repl, b"(m.a, x)\n\n")),
+        "(3, 30)\nfipe> "
+    );
+}
