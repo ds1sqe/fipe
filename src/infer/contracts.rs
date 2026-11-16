@@ -71,7 +71,7 @@ impl<'a> Infer<'a> {
         &'b self,
         cache: &'b super::files::FileCache,
     ) -> Infer<'b> {
-        let mut query = Infer::new(
+        let mut query = Infer::new_indexed(
             self.module,
             self.resolved,
             self.declarations,
@@ -79,6 +79,9 @@ impl<'a> Infer<'a> {
             self.frame,
             &self.visiting,
             cache,
+            Rc::clone(&self.indexes),
+            Rc::clone(&self.expression_ids),
+            Rc::clone(&self.operators),
         );
         LexicalFacts::capture(&self.state).install(&mut query.state);
         query.state.subst = self.state.subst.clone();
@@ -890,4 +893,42 @@ fn normalize_named(named: &mut Named) {
         .iter()
         .map(|obligation| normalized_obligation(obligation, &normalize))
         .collect();
+}
+
+#[cfg(test)]
+mod detached_query_tests {
+    use super::*;
+
+    #[test]
+    fn contract_query_shares_only_immutable_lookups() {
+        let module = crate::parse::parse(crate::lex::lex("1 + 2")).unwrap();
+        let declarations = crate::decl::Declarations::new();
+        let resolved =
+            crate::resolve::resolve(&module, &declarations, &[]).unwrap();
+        let cache = super::super::files::FileCache::new();
+        let query = Infer::new(
+            &module,
+            &resolved,
+            &declarations,
+            &[],
+            None,
+            &[],
+            &cache,
+        );
+        let detached_cache = cache.documentation_fork();
+        let mut detached = query.contract_query(&detached_cache);
+        assert!(Rc::ptr_eq(&query.indexes, &detached.indexes));
+        assert!(Rc::ptr_eq(&query.expression_ids, &detached.expression_ids));
+        assert!(Rc::ptr_eq(&query.operators, &detached.operators));
+        detached.state.subst.fresh();
+        detached.state.env.push(Type::Unit);
+        detached.state.types[0] = Some(Type::Unit);
+        assert_eq!(query.state.subst.count(), 0);
+        assert!(query.state.env.is_empty());
+        assert!(query.state.types.iter().all(Option::is_none));
+        let another = query.contract_query(&detached_cache);
+        assert_eq!(another.state.subst.count(), 0);
+        assert!(another.state.env.is_empty());
+        assert!(another.state.types.iter().all(Option::is_none));
+    }
 }

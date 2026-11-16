@@ -1129,10 +1129,11 @@ struct Infer<'a> {
     frame: Option<&'a Frame>,
     visiting: Vec<String>,
     file_cache: &'a files::FileCache,
-    indexes: Vec<(&'a Module, index::Index)>,
-    expression_ids: BTreeMap<Span, usize>,
+    indexes: Rc<Vec<(&'a Module, index::Index)>>,
+    expression_ids: Rc<BTreeMap<Span, usize>>,
     /// Each operator's operands, by the operator's span.
-    operators: BTreeMap<Span, (crate::ast::ExprId, Option<crate::ast::ExprId>)>,
+    operators:
+        Rc<BTreeMap<Span, (crate::ast::ExprId, Option<crate::ast::ExprId>)>>,
     /// The session's weak variables, `Var(0)` up to this: free in every
     /// line after the one that left them.
     weak: u32,
@@ -2110,6 +2111,36 @@ impl<'a> Infer<'a> {
             .chain(files.iter().map(|(_, m)| m))
             .map(|m| (m, index::index(m)))
             .collect();
+        Self::new_indexed(
+            module,
+            resolved,
+            declarations,
+            files,
+            frame,
+            visiting,
+            cache,
+            Rc::new(indexes),
+            Rc::new(expression_ids(module)),
+            Rc::new(operators(module)),
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "fresh state over immutable lookup tables from the same query"
+    )]
+    fn new_indexed(
+        module: &'a Module,
+        resolved: &'a Resolved,
+        declarations: &'a Declarations,
+        files: &'a [(String, Module)],
+        frame: Option<&'a Frame>,
+        visiting: &[String],
+        cache: &'a files::FileCache,
+        indexes: Rc<Vec<(&'a Module, index::Index)>>,
+        expression_ids: Rc<BTreeMap<Span, usize>>,
+        operators: Rc<BTreeMap<Span, (ExprId, Option<ExprId>)>>,
+    ) -> Self {
         let subst = frame.map_or_else(Subst::default, |f| f.weak.clone());
         Self {
             module,
@@ -2124,8 +2155,8 @@ impl<'a> Infer<'a> {
             source_contracts: BTreeMap::new(),
             contract_modules: BTreeMap::new(),
             indexes,
-            expression_ids: expression_ids(module),
-            operators: operators(module),
+            expression_ids,
+            operators,
             weak: subst.count(),
             state: State::new(subst, module.expressions.len()),
             items: Vec::new(),
