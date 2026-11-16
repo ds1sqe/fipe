@@ -47,6 +47,8 @@ pub mod edit;
 pub mod highlight;
 mod ir;
 mod mir;
+#[cfg(test)]
+mod query_tests;
 mod render;
 mod source;
 mod tree;
@@ -289,6 +291,8 @@ pub struct Repl<H = ()> {
     refusing: Rc<Profile<'static, H, Reply>>,
     /// Replied file texts by stem, for replays and file diagnostics.
     files: Vec<(String, String)>,
+    /// Query replies live only until their diagnostics and views are rendered.
+    query_files: Vec<(String, String)>,
     /// Declaration sources by namespace, for diagnostics and docs.
     host_texts: Vec<(String, String)>,
     /// The directory the declaration sources came from.
@@ -466,6 +470,7 @@ impl<H> Repl<H> {
             profile,
             refusing,
             files: Vec::new(),
+            query_files: Vec::new(),
             host_texts: Vec::new(),
             host_dir: String::new(),
             paths: Vec::new(),
@@ -589,6 +594,7 @@ impl<H> Repl<H> {
         self.input.clear();
         self.entry.clear();
         self.continuation = Continuation::default();
+        self.query_files.clear();
     }
 
     fn abandon(&mut self, out: &mut Outs) {
@@ -680,11 +686,15 @@ impl<H> Repl<H> {
                 ..
             }) => {
                 if let Some(text) = text {
-                    self.withdrawn_loads.retain(|(name, _)| *name != stem);
-                    if !self.paths.iter().any(|(name, _)| name == &stem) {
-                        self.paths.push((stem.clone(), String::from(path)));
+                    if matches!(mode, Mode::Accept | Mode::Load) {
+                        self.withdrawn_loads.retain(|(name, _)| *name != stem);
+                        if !self.paths.iter().any(|(name, _)| name == &stem) {
+                            self.paths.push((stem.clone(), String::from(path)));
+                        }
+                        self.files.push((stem, text.to_string()));
+                    } else {
+                        self.query_files.push((stem, text.to_string()));
                     }
-                    self.files.push((stem, text.to_string()));
                 } else if let Some((name, path)) =
                     self.withdrawn_loads.iter().find(|(name, _)| *name == stem)
                 {
@@ -698,7 +708,10 @@ impl<H> Repl<H> {
                 let reply = Reply::File(text.map(String::from));
                 match self.session.reply(reply) {
                     Ok(outcome) => self.step(line, mode, outcome, &mut out),
-                    Err(error) => refused(&error, &mut out),
+                    Err(error) => {
+                        refused(&error, &mut out);
+                        self.query_files.clear();
+                    }
                 }
             }
             Some(Wait::Host { dir, mut texts, .. }) => match text {
@@ -1216,8 +1229,13 @@ impl<H> Repl<H> {
             Outcome::Request(Request::Call { .. }) => {
                 unreachable!("a session asks only for files")
             }
-            Outcome::Done(Ok(report)) => self.done(report, text, mode, out),
-            Outcome::Done(Err(error)) => refused(&error, out),
+            Outcome::Done(result) => {
+                match result {
+                    Ok(report) => self.done(report, text, mode, out),
+                    Err(error) => refused(&error, out),
+                }
+                self.query_files.clear();
+            }
         }
     }
 
@@ -1655,6 +1673,7 @@ impl<H> Repl<H> {
     fn cached(&self, stem: &str) -> Option<&str> {
         self.files
             .iter()
+            .chain(&self.query_files)
             .rev()
             .find(|(cached, _)| cached == stem)
             .map(|(_, text)| text.as_str())
