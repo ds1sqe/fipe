@@ -352,6 +352,7 @@ impl<'a> InputRoots<'a> {
             roots: Vec::new(),
             global_entries: Vec::new(),
             unmodeled: Vec::new(),
+            unadmitted: Vec::new(),
             applied: Vec::new(),
             stored_reads: Vec::new(),
         };
@@ -872,6 +873,30 @@ impl<'a> InputRoots<'a> {
                 );
         }
         Ok(trace)
+    }
+}
+
+/// Where statement `index` of a block is (its terminator past the last).
+fn site_locator(
+    program: &crate::mir::Program,
+    (body, block, index): (usize, usize, usize),
+) -> Locator {
+    let tables = program.tables.borrow();
+    let node = program
+        .bodies
+        .get(body)
+        .and_then(|body| body.blocks.get(block))
+        .and_then(|block| block.nodes.get(index))
+        .copied();
+    Locator {
+        body: Some(body),
+        block: Some(block),
+        node,
+        span: node
+            .and_then(|node| tables.nodes.get(node))
+            .map(|node| node.span)
+            .unwrap_or_default(),
+        ..Locator::default()
     }
 }
 
@@ -1588,6 +1613,10 @@ pub(super) struct Trace<'a> {
     global_entries: Vec<(usize, usize)>,
     /// Sites that run code the graph does not model: (context, site).
     unmodeled: Vec<(usize, Locator)>,
+    /// `Admit` sites whose callee had no complete source when a pass read
+    /// it: (context, (body, block, statement), still open). Every pass
+    /// reads every site again, so a site a later pass completes is closed.
+    unadmitted: Vec<(usize, (usize, usize, usize), bool)>,
     /// The contexts main's result is applied to the input in: code that
     /// runs only once main has returned.
     applied: Vec<usize>,
@@ -2101,6 +2130,12 @@ impl<'a> Trace<'a> {
             meter.work(1)?;
             if live[context] {
                 return Ok(Some(at));
+            }
+        }
+        for &(context, site, open) in &self.unadmitted {
+            meter.work(1)?;
+            if open && live[context] {
+                return Ok(Some(site_locator(program, site)));
             }
         }
         if let Some(reader) = self.early_stored_read(meter)? {
@@ -2654,14 +2689,14 @@ impl<'a> Trace<'a> {
                         },
                         meter,
                     )?;
-                    if !complete {
-                        self.refuse_site(
-                            program,
-                            context,
-                            (body, block, index),
-                            meter,
-                        )?;
-                    }
+                    // The callee may be the result of a call a later pass
+                    // completes, so this answer holds for this pass only.
+                    self.settle_admit(
+                        context,
+                        (body, block, index),
+                        complete,
+                        meter,
+                    )?;
                 }
                 SiteCode::Unmodeled => {
                     self.refuse_site(
@@ -2739,26 +2774,10 @@ impl<'a> Trace<'a> {
         &mut self,
         program: &crate::mir::Program,
         context: usize,
-        (body, block, index): (usize, usize, usize),
+        site: (usize, usize, usize),
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
-        let tables = program.tables.borrow();
-        let node = program
-            .bodies
-            .get(body)
-            .and_then(|body| body.blocks.get(block))
-            .and_then(|block| block.nodes.get(index))
-            .copied();
-        let at = Locator {
-            body: Some(body),
-            block: Some(block),
-            node,
-            span: node
-                .and_then(|node| tables.nodes.get(node))
-                .map(|node| node.span)
-                .unwrap_or_default(),
-            ..Locator::default()
-        };
+        let at = site_locator(program, site);
         meter.work(
             u64::try_from(self.unmodeled.len())
                 .map_err(|_| meter.refuse(RunBound::Work))?,
@@ -2767,6 +2786,32 @@ impl<'a> Trace<'a> {
             meter.nodes(1)?;
             meter.edges(1)?;
             self.unmodeled.push((context, at));
+        }
+        Ok(())
+    }
+    /// Record this pass's answer for the `Admit` at `site` of `context`:
+    /// open while its callee has no complete source, closed once it has.
+    fn settle_admit(
+        &mut self,
+        context: usize,
+        site: (usize, usize, usize),
+        complete: bool,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        meter.work(
+            u64::try_from(self.unadmitted.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        if let Some(known) = self
+            .unadmitted
+            .iter_mut()
+            .find(|known| known.0 == context && known.1 == site)
+        {
+            known.2 = !complete;
+        } else if !complete {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            self.unadmitted.push((context, site, true));
         }
         Ok(())
     }
@@ -10108,14 +10153,25 @@ impl<'a> Trace<'a> {
                         // return and nothing else writes it, so after main
                         // returned the slot holds what main stored.
                         // `early_stored_read` refuses a reader that may run
-                        // before.
-                        meter.work(
-                            u64::try_from(self.stored_reads.len())
-                                .map_err(|_| meter.refuse(RunBound::Work))?,
-                        )?;
-                        if !self.stored_reads.contains(&item.context) {
-                            meter.edges(1)?;
-                            self.stored_reads.push(item.context);
+                        // before, unless the read is data-only: that holds
+                        // no code whenever it runs, and a slot without an
+                        // initializer body runs none when read.
+                        if !self.data_global(
+                            program,
+                            index,
+                            &item.fields,
+                            meter,
+                        )? {
+                            meter.work(
+                                u64::try_from(self.stored_reads.len())
+                                    .map_err(|_| {
+                                        meter.refuse(RunBound::Work)
+                                    })?,
+                            )?;
+                            if !self.stored_reads.contains(&item.context) {
+                                meter.edges(1)?;
+                                self.stored_reads.push(item.context);
+                            }
                         }
                         for (block, statement, value) in stores {
                             SourceWork::read(
@@ -10868,6 +10924,7 @@ fn borrowed_values<'a>(
         roots: Vec::new(),
         global_entries: Vec::new(),
         unmodeled: Vec::new(),
+        unadmitted: Vec::new(),
         applied: Vec::new(),
         stored_reads: Vec::new(),
     };
@@ -19507,6 +19564,7 @@ mod tests {
                 roots: trace.roots.clone(),
                 global_entries: trace.global_entries.clone(),
                 unmodeled: trace.unmodeled.clone(),
+                unadmitted: trace.unadmitted.clone(),
                 applied: trace.applied.clone(),
                 stored_reads: trace.stored_reads.clone(),
             }
@@ -20459,6 +20517,7 @@ mod tests {
             roots: Vec::new(),
             global_entries: Vec::new(),
             unmodeled: Vec::new(),
+            unadmitted: Vec::new(),
             applied: Vec::new(),
             stored_reads: Vec::new(),
         };

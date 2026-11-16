@@ -5,8 +5,8 @@
 //! global main stores, read by code that runs after main returned (main's
 //! result applied to the input). Each admitted run is driven through a
 //! counting host and equals the ordinary Machine. The same shapes carrying
-//! a callable, a generic instance, an early read or an unbound member stay
-//! refused before the first effect.
+//! a callable, a generic instance, an early read of a stored callable or an
+//! unbound member stay refused before the first effect.
 
 use fipe::admission::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
@@ -385,18 +385,30 @@ fn written_rows_in_code_the_run_never_enters_add_no_members() {
 }
 
 #[test]
-fn stored_globals_read_before_main_returned_stay_refused() {
-    // Main itself calls the reader, so the read may precede the store.
-    assert_refused_with(
+fn data_only_stored_globals_are_read_by_code_main_calls() {
+    // Main itself calls the reader. `pat` is data-only: it holds no code
+    // whenever it is read.
+    assert_admitted_with(
         "g = fs.good 1\npat = first fs.args || \"\"\nhit = l => len (split pat l)\nn = hit \"abc\"\nlog => n + (log | lines | map hit | sum)",
+        Some("a"),
+    );
+    assert_admitted(
+        "g = fs.good 1\npat = first fs.args || \"\"\nhit = l => len (split pat l)\nhit \"abc\"",
+    );
+}
+
+#[test]
+fn stored_callables_read_before_main_returned_stay_refused() {
+    // Main itself calls the reader of the stored closure `f`, so the read
+    // may precede the store.
+    let stored = "g = fs.good 1\nmk = a => {\n    x => fs.good (a + x)\n}\nf: Integer -> Integer = mk 2\ncall = n => f n\n";
+    assert_refused_with(
+        &format!("{stored}n = call 1\nt => n + (call (t | lines | len))"),
         Some("a"),
         Refusal::Incomplete,
     );
     // Without an input, nothing runs after main.
-    assert_refused(
-        "g = fs.good 1\npat = first fs.args || \"\"\nhit = l => len (split pat l)\nhit \"abc\"",
-        Refusal::Incomplete,
-    );
+    assert_refused(&format!("{stored}call 1"), Refusal::Incomplete);
 }
 
 #[test]

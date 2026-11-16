@@ -176,9 +176,10 @@ run it:
 - a read of a global callable after a call the graph cannot prove leaves the
   global unchanged, such as a `map` or a `sort --by` over written-row keys
   initializing another global of the same line;
-- a read of a global this run's main stores, by code that may run before
-  main returns: code main, a module init or a callable root can reach, such
-  as a function main itself calls before or after the store;
+- a read, not data-only, of a global this run's main stores, by code that
+  may run before main returns: code main, a module init or a callable root
+  can reach, such as a function main itself calls that returns a stored
+  closure;
 - higher-order use of a parameter inside an input or reply callback, as its
   arguments have no source;
 - Host reply data that is not data-only (see below), such as a callable
@@ -228,7 +229,16 @@ nothing else writes it. Code reached only from main's result applied to the
 input runs after that, so its reads of such a global take the stored values
 as their sources, as in `pat = first cli.args || ""` read inside a
 function of the input. A reader that main, a module init or a callable
-root can also reach is refused, as it may read the global unset.
+root can also reach is refused, as it may read the global unset. A
+data-only read is not: it holds no code whenever it runs, and a global
+without an initializer body runs none when read. So after `k = 6`, a
+function main calls may return `k`.
+
+An `Admit`, the step that binds one argument to a callee and runs that
+spot's input guards, needs every source of its callee. The callee may be
+the result of a call whose own calls are traced later, as in `f = mk 2`
+followed by `f 1`, where `mk` returns a closure. The site is therefore
+judged once the trace has settled, not when it is first reached.
 
 Each prelude native is classified by the members it can enter: none, mapped
 members whose walks are checked as above, or unmodeled. A native that is not
@@ -249,7 +259,8 @@ data-only (`==`, `<`, `show`, `count`), written `len`, `sum` and `sort` key
 rows, witness-selected rows, a free `read` into a host `read` row or an open
 target, `read` used as a value, a native's non-primitive result read through
 a switch, global reads after a call that may rewrite the global, reads of a
-main-stored global by code that may run before main returns, and
+main-stored global that is not data-only by code that may run before main
+returns, and
 higher-order parameters of input and reply callbacks.
 
 Earlier steps win: a wrong arity together with a missing member reports
@@ -274,6 +285,7 @@ Sources: [`CheckedMachine::enter`](../src/admission/runtime.rs),
 [`walked_row`](../src/vm/admission.rs),
 [`Trace::stored_by_main`](../src/admission/graph.rs),
 [`Trace::early_stored_read`](../src/admission/graph.rs),
+[`Trace::settle_admit`](../src/admission/graph.rs),
 [`native_members`](../src/vm/admission.rs),
 [`statement_code`](../src/vm/admission.rs),
 [`Trace::site_code`](../src/admission/graph.rs),
