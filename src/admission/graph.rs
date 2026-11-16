@@ -935,6 +935,11 @@ impl AggregateKind {
 
 #[derive(Clone, Copy)]
 enum ValueSource<'a> {
+    Outcome {
+        context: usize,
+        block: usize,
+        statement: usize,
+    },
     Value(&'a Value),
     Closure {
         context: usize,
@@ -995,6 +1000,18 @@ impl PartialEq for ValueSource<'_> {
             ) => Rc::ptr_eq(a, b),
             (Self::Value(a), Self::Value(b)) => core::ptr::eq(*a, *b),
             (
+                Self::Outcome {
+                    context: a0,
+                    block: a1,
+                    statement: a2,
+                },
+                Self::Outcome {
+                    context: b0,
+                    block: b1,
+                    statement: b2,
+                },
+            )
+            | (
                 Self::Closure {
                     context: a0,
                     block: a1,
@@ -7063,6 +7080,75 @@ impl<'a> Trace<'a> {
                             source,
                             crate::vm::admission::copy_type(expected, meter)?,
                         ));
+                        if let ValueSource::Outcome {
+                            context,
+                            block,
+                            statement,
+                        } = source
+                        {
+                            let parent = &self.contexts[context];
+                            let site = (parent.body, block, statement);
+                            let meanings = Rc::clone(&parent.meanings);
+                            let Some(crate::mir::Statement::Assign(
+                                _,
+                                crate::mir::Rvalue::Use(operand),
+                            )) = program
+                                .bodies
+                                .get(site.0)
+                                .and_then(|body| body.blocks.get(block))
+                                .and_then(|block| {
+                                    block.statements.get(statement)
+                                })
+                            else {
+                                return Err(RunError::InvalidReference {
+                                    at: Locator::default(),
+                                });
+                            };
+                            let (sources, ready) = self.sources(
+                                program,
+                                references,
+                                OperandUse {
+                                    default: None,
+                                    context,
+                                    block,
+                                    before: statement,
+                                    operand: *operand,
+                                    fields: Vec::new(),
+                                },
+                                meter,
+                            )?;
+                            complete &= ready && !sources.is_empty();
+                            for original in sources {
+                                meter.work(1)?;
+                                let key = match original {
+                                    ValueSource::Value(value) => {
+                                        crate::vm::admission::switch_value_key(
+                                            value,
+                                        )
+                                    }
+                                    ValueSource::Aggregate {
+                                        context,
+                                        block,
+                                        statement,
+                                        ..
+                                    } => {
+                                        let parent = &self.contexts[context];
+                                        crate::vm::admission::switch_aggregate_key(program, self.shapes, (parent.body, block, statement), &parent.meanings.0, meter)?
+                                    }
+                                    _ => None,
+                                };
+                                let Some(key) = key else {
+                                    complete = false;
+                                    continue;
+                                };
+                                if let Some(source_type) = crate::vm::admission::outcome_passthrough_type(program, self.shapes, site, &meanings.0, expected, key, meter)? {
+                                    meter.nodes(1)?;
+                                    meter.edges(1)?;
+                                    pending.push((source_type, Vec::new(), Some(original)));
+                                }
+                            }
+                            continue;
+                        }
                         if let ValueSource::DefaultPart(index) = source {
                             let part =
                                 self.defaults.get(index).ok_or_else(|| {
@@ -9878,6 +9964,45 @@ impl<'a> Trace<'a> {
                             continue;
                         }
                     }
+                    if let ValueSource::Outcome {
+                        context,
+                        block,
+                        statement,
+                    } = source
+                    {
+                        if !fields.is_empty() {
+                            let parent = self
+                                .contexts
+                                .get(context)
+                                .ok_or_else(invalid)?;
+                            let Some(Statement::Assign(
+                                _,
+                                Rvalue::Use(operand),
+                            )) = program
+                                .bodies
+                                .get(parent.body)
+                                .and_then(|body| body.blocks.get(block))
+                                .and_then(|block| {
+                                    block.statements.get(statement)
+                                })
+                            else {
+                                return Err(invalid());
+                            };
+                            SourceWork::read(
+                                &mut pending,
+                                context,
+                                (block, statement),
+                                *operand,
+                                Demand {
+                                    fields: &fields,
+                                    goal,
+                                },
+                                None,
+                                meter,
+                            )?;
+                            continue;
+                        }
+                    }
                     if let ValueSource::Aggregate {
                         kind,
                         context,
@@ -10693,7 +10818,11 @@ impl<'a> Trace<'a> {
                             {
                                 defined = true;
                                 match value {
-                                    Rvalue::Use(operand) => SourceWork::read(
+                                    Rvalue::Use(operand) => {
+                                        if crate::vm::admission::outcome_passthrough(program, (context.body, item.block, index), meter)?.is_some() {
+                                            SourceWork::emit(&mut pending, ValueSource::Outcome { context: item.context, block: item.block, statement: index }, &item.fields, goal, meter)?;
+                                        } else {
+SourceWork::read(
                                         &mut pending,
                                         item.context,
                                         (item.block, index),
@@ -10704,7 +10833,9 @@ impl<'a> Trace<'a> {
                                         },
                                         None,
                                         meter,
-                                    )?,
+                                    )?;
+                                        }
+                                    }
                                     Rvalue::Field(operand, field) => {
                                         meter.edges(1)?;
                                         item.fields.push(*field);

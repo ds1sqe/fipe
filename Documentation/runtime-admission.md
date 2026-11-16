@@ -143,6 +143,13 @@ is refused. An invalid declaration no traced call can reach stays harmless.
 This needs custom `Declarations` whose prelude differs from the bundled one;
 with the bundled prelude every declaration is installed.
 
+Known constructor values select only feasible continuations within each trace
+context. Unknown replies, unresolved calls and guards retain both branches;
+a declared outcome type alone never selects a constructor. Inactive compiler
+`Lift` and marked-pipe copies preserve the original selected constructor when
+its validated fields are unchanged, even if an unused type argument changes.
+Other constructed values, inputs and replies keep their whole-type checks.
+
 An input or reply callable at a receiver adapter must carry a resolved receiver
 witness and a resolved peeled callable result, the two witnesses the run
 projects at each adapter call. Otherwise `InvalidInputReference`, before any

@@ -296,6 +296,18 @@ fn successful_bindings_require_the_continuations_host_calls() {
 }
 
 #[test]
+fn failed_outcomes_keep_unchanged_fields_when_the_unused_type_changes() {
+    for source in [
+        "r: Result<(), String> = Err \"e\"\nOk x = r\n1",
+        "r: Result<Integer, String> = Err \"e\"\nOk x = r",
+        "r: Maybe<Integer> = Nothing\nJust x = r",
+        "r: Maybe<Integer * Integer> = Nothing\nJust (a, b) = r\na + b",
+    ] {
+        assert_equal(&[source], 0);
+    }
+}
+
+#[test]
 fn plain_native_and_host_calls_preserve_a_known_constructor() {
     for middle in ["n = 1 + 2", "n = fs.good 1"] {
         let count = usize::from(middle.contains("good"));
@@ -307,6 +319,19 @@ fn plain_native_and_host_calls_preserve_a_known_constructor() {
         assert_equal(&["use fs", &failed], count);
         let succeeds = format!("r: Result<Integer, String> = Ok 1\n{middle}\nOk x = r\nfs.echo (x + 1)");
         assert_refusal(&["use fs", &succeeds], true);
+    }
+}
+
+#[test]
+fn a_prior_session_value_selects_only_its_feasible_continuation() {
+    for (binding, pattern) in [
+        ("r: Result<Integer, String> = Err \"e\"", "Ok x = r"),
+        ("r: Maybe<Integer> = Nothing", "Just x = r"),
+    ] {
+        let continuation = format!("{pattern}\nfs.echo (x + 1)");
+        assert_equal(&["use fs", binding, &continuation], 0);
+        // A later submission is a new run, independent of the earlier miss.
+        assert_equal_counts(&["use fs", binding, pattern, "fs.good 3"], 0, 1);
     }
 }
 

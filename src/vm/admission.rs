@@ -5528,6 +5528,161 @@ pub fn constructed_fields(
     })
 }
 
+/// Recognize only the compiler's unchanged inactive Lift/Marked copy.
+pub fn outcome_passthrough(
+    program: &crate::mir::Program,
+    site: (usize, usize, usize),
+    meter: &Rc<RunMeter>,
+) -> Result<Option<(usize, usize, usize)>, crate::admission::RunError> {
+    use crate::mir::{Rvalue, Statement, Terminator};
+    let invalid = || crate::admission::RunError::InvalidReference {
+        at: crate::admission::Locator::default(),
+    };
+    let body = program.bodies.get(site.0).ok_or_else(invalid)?;
+    let block = body.blocks.get(site.1).ok_or_else(invalid)?;
+    let Some(Statement::Assign(local, Rvalue::Use(value))) =
+        block.statements.get(site.2)
+    else {
+        return Ok(None);
+    };
+    let node = *block.nodes.get(site.2).ok_or_else(invalid)?;
+    let tables = program.tables.borrow();
+    let source = match tables.nodes.get(node).map(|node| &node.kind) {
+        Some(ir::Kind::Lift { value, .. }) => *value,
+        Some(ir::Kind::Marked { left, .. }) => *left,
+        _ => return Ok(None),
+    };
+    if types_equal(&tables.nodes[source].ty, &body.locals[*local].ty, meter)? {
+        return Ok(None);
+    }
+    for (index, predecessor) in body.blocks.iter().enumerate() {
+        meter.work(1)?;
+        if predecessor.nodes.last() != Some(&node) {
+            continue;
+        }
+        let Terminator::Switch {
+            value: switched,
+            cases,
+            otherwise,
+        } = &predecessor.terminator
+        else {
+            continue;
+        };
+        if switched != value {
+            continue;
+        }
+        meter
+            .work(u64::try_from(cases.len()).map_err(|_| {
+                meter.refuse(crate::admission::RunBound::Work)
+            })?)?;
+        let inactive = match tables.nodes[node].kind {
+            ir::Kind::Lift { .. } => *otherwise == Some(site.1),
+            ir::Kind::Marked { .. } => {
+                cases.get(1).is_some_and(|case| case.1 == site.1)
+            }
+            _ => false,
+        };
+        if inactive {
+            return Ok(Some((source, *local, index)));
+        }
+    }
+    Ok(None)
+}
+
+/// Validate selected fields at an authenticated outcome transformation, then
+/// retain the original source under its own whole schema.
+pub fn outcome_passthrough_type(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    site: (usize, usize, usize),
+    meanings: &[Type],
+    expected: &Type,
+    key: usize,
+    meter: &Rc<RunMeter>,
+) -> Result<Option<Forest>, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let invalid = || RunError::InvalidInputReference {
+        at: Locator {
+            body: Some(site.0),
+            block: Some(site.1),
+            ..Locator::default()
+        },
+    };
+    let (node, local, predecessor) =
+        outcome_passthrough(program, site, meter)?.ok_or_else(invalid)?;
+    let body = &program.bodies[site.0];
+    let crate::mir::Terminator::Switch {
+        cases, otherwise, ..
+    } = &body.blocks[predecessor].terminator
+    else {
+        return Err(invalid());
+    };
+    meter.work(
+        u64::try_from(cases.len())
+            .map_err(|_| meter.refuse(crate::admission::RunBound::Work))?,
+    )?;
+    if cases
+        .iter()
+        .find_map(|(case, target)| (*case == key).then_some(*target))
+        .or(*otherwise)
+        != Some(site.1)
+    {
+        return Ok(None);
+    }
+    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let result = (|| {
+        let tables = program.tables.borrow();
+        let shape =
+            shapes.get(site.0).and_then(Option::as_ref).ok_or_else(|| {
+                crate::value::Reason::Host("missing outcome metadata".into())
+            })?;
+        let source = project_context(
+            &tables.nodes[node].ty,
+            body,
+            shape,
+            meanings,
+            &tables,
+            &work,
+        )?;
+        let target = project_context(
+            &body.locals[local].ty,
+            body,
+            shape,
+            meanings,
+            &tables,
+            &work,
+        )?;
+        if !super::resource::equal_current(&target.0[0], expected, &work)? {
+            return Err(crate::value::Reason::Host(
+                "invalid outcome consumer".into(),
+            ));
+        }
+        let Type::Meaning { index, arguments } = &source.0[0] else {
+            return Err(crate::value::Reason::Host(
+                "invalid outcome source".into(),
+            ));
+        };
+        let count = tables
+            .meanings
+            .get(*index)
+            .and_then(|meaning| meaning.constructors.get(key))
+            .ok_or_else(|| {
+                crate::value::Reason::Host("invalid outcome constructor".into())
+            })?
+            .fields
+            .len();
+        let fields =
+            record_field_types(&tables, *index, arguments, key, count, &work)?;
+        let _target = unchanged_record_fields(
+            &tables, &fields, expected, *index, key, count, &work,
+        )?;
+        Ok(source)
+    })();
+    result
+        .map(Some)
+        .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
+}
+
 fn unchanged_record_fields(
     tables: &ir::Tables,
     source: &Forest,
