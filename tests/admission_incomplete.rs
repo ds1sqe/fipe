@@ -932,3 +932,9 @@ fn generic_field_reads_run_on_the_checked_machine() {
         1,
     );
 }
+
+#[test]
+fn sum_over_a_host_declared_add_row_is_refused_before_any_effect() {
+    let module = "pub good: Integer -> Integer\npub echo: Integer -> Integer\npub type M: Add & Zero { pub n: Integer }\nimpl M: Add { add: (other: Self) -> (self: Self) -> Self }\nimpl M: Zero { zero: Self }";
+    assert_refused(module, "g = methods.good 1\nm: methods.M = [methods.M 1, methods.M 2] | sum\nm.n");
+}

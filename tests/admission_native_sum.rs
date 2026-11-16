@@ -360,3 +360,22 @@ fn missing_rows_and_quota_refusals_preserve_an_owed_call() {
 fn a_written_sort_key_keeps_an_uncertain_global_read_refused() {
     assert_refusal(&["use fs", "type K: Ord { n: Integer }\nimpl K: Ord { cmp = other self => if self.n < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\nstep: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nxs: Vec<Integer> = [3, 1, 2]\nf: Integer -> Integer = xs | fold (x => x + 10) step\nsorted: Vec<Integer> = xs | sort --by (x => W (K x))\n(sorted | len) + (f 2)"], false);
 }
+
+#[test]
+fn sum_over_a_written_items_collection_is_refused_before_any_effect() {
+    assert_refusal(
+        &[
+            "use fs",
+            TYPE,
+            ADD,
+            ZERO,
+            "type Bag: Items<V> { value: V }",
+            "impl Bag: Items<V> { fold = seed f self => f seed (V (fs.echo self.value.n)) }",
+            "g = fs.good 1",
+            "b = Bag (V 2)",
+            "v: V = b | sum",
+            "v.n",
+        ],
+        false,
+    );
+}

@@ -166,7 +166,9 @@ run it:
   values are modelled, see below);
 - `len` that meets a written or host-declared row, and `sum` whose written
   `add` or `zero` row is generic, guarded or not data-only, or whose zero
-  initializer has local checked entries. For a concrete,
+  initializer has local checked entries. A `sum` over a host-declared `add`
+  or `zero` row, or over a written `Items` collection, also stays refused.
+  For a concrete,
   data-only meaning, both the `add` body and the `zero` value's initializer
   are traced, including their nested calls. This covers empty and nonempty
   sums, conservatively tracing both possible routes;
