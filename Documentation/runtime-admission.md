@@ -759,5 +759,7 @@ Sources: [`RunError`](../src/admission/runtime.rs),
 - **Consumed input.** A delayed-input entry refused after its read, or whose
   reader fails, does not restore the input the reader consumed.
 - **Other routes.** Standard's `Host::run`, and so `fipe run`, uses this path;
-  `Host::run_trusted` keeps the legacy one. The REPL, the debug adapter, FFI
-  providers and the native and LLVM backends do not use this path yet.
+  `Host::run_trusted` keeps the legacy one. FFI providers can bind entries
+  through `Provider::bind` for checked dispatch; the C/Rust provider proof
+  exercises this path. The REPL, the debug adapter and the native and LLVM
+  backends do not use this path yet.
