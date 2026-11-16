@@ -1758,9 +1758,9 @@ impl Feasible {
         let mut inputs = alloc::vec![None; body.blocks.len()];
         *inputs.first_mut().ok_or_else(invalid)? =
             Some(alloc::vec![None; extent]);
-        if let Some((prepared, machine)) =
-            retained.filter(|_| index == program.main)
-        {
+        if let Some((prepared, machine)) = retained.filter(|(_, machine)| {
+            index == program.main && crate::vm::admission::idle(machine)
+        }) {
             if !prepared.has_initializers(machine, meter)? {
                 let state = inputs[0].as_mut().ok_or_else(invalid)?;
                 for (slot, global) in globals.iter().enumerate() {
@@ -1846,27 +1846,35 @@ impl Feasible {
                     target,
                     ..
                 } => {
-                    let preserves = match callee {
-                        crate::mir::Callee::Host(_) => true,
-                        crate::mir::Callee::Native(declaration)
-                            if shapes
-                                .get(index)
-                                .is_some_and(Option::is_some) =>
-                        {
-                            let shape = crate::vm::admission::call_context(
-                                program,
-                                shapes,
-                                (index, from),
-                                meanings,
-                                meter,
-                            )?;
-                            crate::vm::admission::native_callback(
-                                program,
-                                *declaration,
-                                meter,
-                            )?
-                            .is_none()
-                                && matches!(
+                    meter.work(
+                        u64::try_from(globals.len())
+                            .map_err(|_| meter.refuse(RunBound::Work))?,
+                    )?;
+                    // A call cannot invalidate a global fact when none is known.
+                    let preserves = state[body.locals.len()..]
+                        .iter()
+                        .all(Option::is_none)
+                        || match callee {
+                            crate::mir::Callee::Host(_) => true,
+                            crate::mir::Callee::Native(declaration)
+                                if shapes
+                                    .get(index)
+                                    .is_some_and(Option::is_some) =>
+                            {
+                                let shape = crate::vm::admission::call_context(
+                                    program,
+                                    shapes,
+                                    (index, from),
+                                    meanings,
+                                    meter,
+                                )?;
+                                crate::vm::admission::native_callback(
+                                    program,
+                                    *declaration,
+                                    meter,
+                                )?
+                                .is_none()
+                                    && matches!(
                                     crate::vm::admission::native_members(
                                         program,
                                         *declaration,
@@ -1875,9 +1883,9 @@ impl Feasible {
                                     )?,
                                     crate::vm::admission::NativeMembers::None
                                 )
-                        }
-                        _ => false,
-                    };
+                            }
+                            _ => false,
+                        };
                     if !preserves {
                         forget_globals(&mut state)?;
                     }
@@ -5636,7 +5644,9 @@ impl<'a> Trace<'a> {
             self.shapes,
             &meanings.0,
             body,
-            self.prepared.zip(self.machine),
+            self.prepared
+                .zip(self.machine)
+                .filter(|_| origin.is_none() && arguments.is_empty()),
             meter,
         )?);
         self.contexts.push(Context {

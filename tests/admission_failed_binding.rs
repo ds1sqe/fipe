@@ -467,3 +467,90 @@ fn native_outcome_passthroughs_keep_data_arguments_complete() {
         .unwrap();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn a_callers_global_write_keeps_a_later_callback_source_uncertain() {
+    let interface =
+        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let selector = interface
+        .members()
+        .iter()
+        .position(|m| m.member.name == "good")
+        .unwrap();
+    let entry = Entry::new(
+        interface.provider(selector).unwrap(),
+        Transport::Value,
+        |calls: &mut Vec<String>, _: Invocation<'_>| {
+            let answer = Value::Int(i64::from(!calls.is_empty()));
+            calls.push("good".into());
+            Reply::Value(Ok(answer))
+        },
+    );
+    let profile = Rc::new(
+        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+    );
+    let mut machine = CheckedMachine::new(profile, Some(1_000_000));
+    let mut producer = CheckedSession::new(
+        header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let publish = |producer: &mut CheckedSession, source| {
+        let Outcome::Done(report) = producer.line(source) else {
+            panic!("no files");
+        };
+        let report = report.unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        report.into_executable().unwrap()
+    };
+    let mut calls = Vec::new();
+    let noop = publish(
+        &mut producer,
+        "noop: () -> Result<Integer, String> = () => Ok 0\nnoop",
+    );
+    let Outcome::Done(Ok(noop)) =
+        checked(&mut machine, &noop, &mut calls).unwrap()
+    else {
+        panic!("noop callable");
+    };
+    let writer = publish(&mut producer, "use fs\nn = fs.good 0\nr: Result<() -> Integer, String> = if n == 0 { Err \"e\" } else { Ok (() => fs.echo 9) }\nexecute: (() -> Result<Integer, String>) -> Result<Integer, String> = callback => callback ()\nexecute");
+    let mut outcome = machine
+        .run_with_input(&writer, noop, RunLimits::default())
+        .unwrap();
+    while let Outcome::Request(_) = outcome {
+        let (call, reply) = machine
+            .dispatch(&mut calls, RunLimits::default())
+            .unwrap()
+            .into_parts();
+        outcome = machine.reply(&call, reply, RunLimits::default()).unwrap();
+    }
+    assert_eq!(calls.len(), 1);
+    let reader = publish(
+        &mut producer,
+        "reader = () => {\nOk callback = r\ncallback ()\n}\nreader",
+    );
+    let Outcome::Done(Ok(reader)) =
+        checked(&mut machine, &reader, &mut calls).unwrap()
+    else {
+        panic!("reader callable");
+    };
+    // Re-entering the writer stores Ok before the supplied reader runs;
+    // its old Err slot cannot prove the reader's successful path impossible.
+    let result = machine.run_with_input(&writer, reader, RunLimits::default());
+    assert!(
+        matches!(
+            result,
+            Err(RunError::MissingMember { .. }
+                | RunError::Incomplete { .. }
+                | RunError::ValueProof { .. })
+        ),
+        "{result:?}"
+    );
+    assert_eq!(calls.len(), 1);
+}

@@ -185,6 +185,8 @@ fn assert_refusal(lines: &[&str], missing: bool) {
         RunError::Incomplete { .. } => !missing,
         _ => false,
     };
+    let begun = machine.begin(&code, RunLimits::default());
+    assert!(begun.as_ref().is_err_and(matches), "{source}: {begun:?}");
     let result = checked(&mut machine, &code, &mut calls);
     assert!(result.as_ref().is_err_and(matches), "{source}: {result:?}");
     assert!(calls.is_empty());

@@ -3236,6 +3236,11 @@ pub fn pending_shape(
     Some((shape.parameters(), shape.result(), shape.witnesses()))
 }
 
+/// Live slots describe a new body's entry only between runs.
+pub const fn idle(machine: &super::Machine) -> bool {
+    machine.stage.is_none()
+}
+
 /// Whether a Host reply is owed.
 pub const fn waiting(machine: &super::Machine) -> bool {
     machine.waiting.is_some()
