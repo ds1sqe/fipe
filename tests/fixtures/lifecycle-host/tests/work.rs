@@ -615,7 +615,10 @@ fn stream_close_after_inline_release_is_actual_fd_close() {
         Some(Terminal::Text("abc".into()))
     );
     h.close("a").unwrap();
-    assert!(!PathBuf::from(format!("/proc/self/fd/{fd}")).exists());
+    assert_ne!(
+        fs::read_link(format!("/proc/self/fd/{fd}")).ok(),
+        Some(link.clone())
+    );
     let mut b = [0; 1];
     assert_eq!(peer.read(&mut b).unwrap(), 0);
     println!("closed actual stream fd={fd} link={link:?}");
