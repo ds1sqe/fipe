@@ -446,14 +446,14 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         input: Option<&Value>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
+        let program = prepared.program();
+        roots.closure_parts(
+            program,
+            prepared.shapes(),
+            prepared.prelude(),
+            meter,
+        )?;
         (|| {
-            let program = prepared.program();
-            roots.closure_parts(
-                program,
-                prepared.shapes(),
-                prepared.prelude(),
-                meter,
-            )?;
             let references =
                 crate::vm::admission::program_generation_references(
                     program,
@@ -758,13 +758,21 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         })?;
         // New reply code runs after the owed call retires, so it binds to
         // the run's current profile, not to the owed call's original one.
-        let (hosts, natives, deferred) = self.prove(
-            &installed.profile,
-            &prepared,
-            roots,
-            installed.input.as_ref(),
-            meter,
-        )?;
+        let (hosts, natives, deferred) = self
+            .prove(
+                &installed.profile,
+                &prepared,
+                roots,
+                installed.input.as_ref(),
+                meter,
+            )
+            .map_err(|error| match error {
+                RunError::InputMismatch { .. }
+                | RunError::InvalidInputReference { .. } => {
+                    RunError::InvalidReply
+                }
+                other => other,
+            })?;
         let mut plan = ReplyPlan {
             hosts: Vec::new(),
             deferred: Vec::new(),
@@ -1165,13 +1173,15 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         }
         // Natives are intrinsic, not profile members: the installed table
         // stays. Only Host bindings and their transports move.
-        let (hosts, _, deferred) = self.prove(
-            &profile,
-            &prepared,
-            roots,
-            installed.input.as_ref(),
-            &meter,
-        )?;
+        let (hosts, _, deferred) = self
+            .prove(&profile, &prepared, roots, installed.input.as_ref(), &meter)
+            .map_err(|error| match error {
+                RunError::InputMismatch { .. }
+                | RunError::InvalidInputReference { .. } => {
+                    RunError::InvalidReply
+                }
+                other => other,
+            })?;
         self.spent(&meter);
         let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
         installed.hosts = hosts;
@@ -3812,6 +3822,75 @@ mod authority_tests {
                 }),
                 Err(RunError::LimitExceeded { .. })
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod value_proof_tests {
+    use super::*;
+
+    fn code(text: &str) -> Executable {
+        Executable::check_script(
+            text,
+            "program",
+            Vec::new(),
+            &crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            super::super::Limits::default(),
+            super::super::ProducerLimits::default(),
+        )
+        .unwrap()
+        .into_executable()
+        .unwrap()
+    }
+
+    #[test]
+    fn internal_scalar_and_constructor_failures_without_input_are_value_proofs()
+    {
+        for record in [false, true] {
+            let mut code = code(if record {
+                "r: Result<Integer, String> = Err \"e\"\nr"
+            } else {
+                "1 + 2"
+            });
+            let program = &mut Rc::get_mut(&mut code.0).unwrap().program;
+            if record {
+                let body = &mut program.bodies[program.main];
+                let local = body
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.statements)
+                    .find_map(|statement| match statement {
+                        crate::mir::Statement::Assign(
+                            local,
+                            crate::mir::Rvalue::Construct { .. },
+                        ) => Some(*local),
+                        _ => None,
+                    })
+                    .unwrap();
+                let crate::ir::Type::Meaning { arguments, .. } =
+                    &mut body.locals[local].ty
+                else {
+                    panic!("Result");
+                };
+                arguments[0] = crate::ir::Type::Unit;
+            } else {
+                program.constants[0] = Value::text("wrong");
+            }
+            let mut owner = CheckedMachine::new(
+                super::test_host::profile(&[], &[], None),
+                None,
+            );
+            let error = owner
+                .begin(&code, super::super::RunLimits::default())
+                .unwrap_err();
+            let RunError::ValueProof { at } = error else {
+                panic!("{error:?}");
+            };
+            assert_eq!(at.body.is_some(), record);
+            assert_eq!(at.block.is_some(), record);
+            assert!(owner.view().is_none());
         }
     }
 }

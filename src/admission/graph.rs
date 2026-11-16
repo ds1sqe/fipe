@@ -10547,6 +10547,71 @@ impl<'a> Trace<'a> {
                                 continue;
                             }
                             found = true;
+                            if let Terminator::Switch { value, .. } =
+                                &prior.terminator
+                            {
+                                if *value == item.operand {
+                                    let query = OperandUse {
+                                        default: None,
+                                        context: item.context,
+                                        block: predecessor,
+                                        before: prior.statements.len(),
+                                        operand: item.operand,
+                                        fields: Vec::new(),
+                                    };
+                                    meter.work(
+                                        u64::try_from(switch_inputs.len())
+                                            .map_err(|_| {
+                                                meter.refuse(RunBound::Work)
+                                            })?,
+                                    )?;
+                                    let prior = switch_inputs.iter().find_map(
+                                        |(input, result)| {
+                                            (input == &query).then_some(*result)
+                                        },
+                                    );
+                                    let sources = if let Some(prior) = prior {
+                                        prior
+                                    } else {
+                                        meter.nodes(2)?;
+                                        meter.edges(2)?;
+                                        let sources = results.len();
+                                        results.push(SourceResult {
+                                            values: Vec::new(),
+                                            complete: true,
+                                            done: false,
+                                        });
+                                        switch_inputs
+                                            .push((query.clone(), sources));
+                                        sources
+                                    };
+                                    SourceWork::reserve(
+                                        item.fields.len(),
+                                        meter,
+                                    )?;
+                                    pending.push(SourceWork::SwitchSources {
+                                        sources,
+                                        goal,
+                                        context: item.context,
+                                        block: predecessor,
+                                        target: item.block,
+                                        fields: item.fields.clone(),
+                                    });
+                                    if prior.is_none() {
+                                        SourceWork::reserve(0, meter)?;
+                                        pending.push(SourceWork::Done {
+                                            goal: sources,
+                                        });
+                                        SourceWork::reserve(0, meter)?;
+                                        pending.push(SourceWork::Read {
+                                            value: query,
+                                            goal: sources,
+                                        });
+                                    }
+                                    continue;
+                                }
+                            }
+
                             if matches!(
                                 prior.terminator,
                                 Terminator::Call { .. }

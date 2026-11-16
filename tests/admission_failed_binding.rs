@@ -147,19 +147,29 @@ fn assert_equal_counts(
     let program = fipe::compile::compile(&unit);
     let mut actual_calls = Vec::new();
     let mut expected = Vec::new();
-    let outcome = checked(
-        &mut CheckedMachine::new(profile(), Some(1_000_000)),
-        &code,
-        &mut actual_calls,
-    )
-    .unwrap();
+    let mut script_machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut script_old = Machine::new(Some(1_000_000));
+    let outcome =
+        checked(&mut script_machine, &code, &mut actual_calls).unwrap();
     assert_eq!(
         outcome,
-        legacy(&mut Machine::new(Some(1_000_000)), &program, &mut expected),
+        legacy(&mut script_old, &program, &mut expected),
         "{source}"
     );
     assert_eq!(actual_calls, expected, "{source}");
     assert_eq!(actual_calls.len(), script_calls, "{source}");
+    assert_eq!(
+        script_machine
+            .lines()
+            .iter()
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>(),
+        script_old
+            .lines()
+            .iter()
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>()
+    );
 
     let mut producer = CheckedSession::new(
         header(),
@@ -199,6 +209,17 @@ fn assert_equal_counts(
             "{line}"
         );
         assert_eq!(actual_calls, expected, "{line}");
+        assert_eq!(
+            machine
+                .lines()
+                .iter()
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>(),
+            old.lines()
+                .iter()
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        );
     }
     assert_eq!(actual_calls.len(), session_calls, "{source}");
 }
@@ -345,13 +366,8 @@ fn a_host_replys_constructor_is_unknown_before_dispatch() {
 }
 
 #[test]
-fn internal_value_proofs_and_actual_input_failures_are_distinct() {
-    let source = "f = n => n + 1\nr: Result<Integer, String> = Err \"e\"\nn = f 1\nOk x = r\nx + 1";
+fn actual_input_failures_keep_their_input_error() {
     let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
-    assert!(matches!(
-        machine.begin(&script(source), RunLimits::default()),
-        Err(RunError::ValueProof { .. })
-    ));
     let callable = script("x => x + 1");
     assert!(matches!(
         machine.run_with_input(
@@ -382,4 +398,48 @@ fn failed_bindings_keep_their_error_payload_and_its_code() {
         "f = a n => fs.echo (a + n)\nr: Result<Integer, Integer -> Integer> = Err (f 3)\nOk x = r\nx + 1",
         "r: Result<Integer, Integer -> Integer> = Err (n => fs.echo n)\nr |! (f => f 1)",
     ] { assert_refusal(&["use fs", source], true); }
+}
+
+#[test]
+fn a_pure_user_call_preserves_values_but_its_unknown_edge_keeps_host_obligations(
+) {
+    let source = "f = n => n + 1\nr: Result<Integer, String> = Err \"e\"\nn = f 1\nOk x = r\nx + 1";
+    assert_equal(&[source], 0);
+    assert_refusal(&["use fs", "f = n => n + 1\nr: Result<Integer, String> = Err \"e\"\nn = f 1\nOk x = r\nfs.echo (x + 1)"], true);
+}
+
+#[test]
+fn marked_conversions_and_nested_bindings_keep_legacy_outcomes() {
+    for lines in [
+        vec![
+            "take: Vec<U8> -> Integer = xs => len xs",
+            "r: Result<String, String> = Ok \"abc\"",
+            "r |: take",
+        ],
+        vec![
+            "take: U8 -> Integer = n => n",
+            "r: Result<String,String> = Ok \"7\"",
+            "r |: take",
+        ],
+        vec!["Ok 1 |! (e => 3)"],
+        vec![
+            "take: Vec<U8> -> Integer = xs => len xs",
+            "r: Result<String, String> = Err \"abc\"",
+            "r |! take",
+        ],
+        vec![
+            "take: Vec<U8> -> Integer = xs => len xs",
+            "r: Result<String, String> = Ok \"abc\"",
+            "r |: (x => take x)",
+        ],
+        vec!["r: Result<Integer, String> = Err \"e\"", "Ok x = r\nx + 1"],
+        vec!["m: Maybe<Integer> = Nothing", "m |: (_ => fault \"no\")"],
+        vec![
+            "n: Maybe<Integer * Integer> = Nothing",
+            "((Just (a, b))) = n\na + b",
+        ],
+        vec!["1 + 1", "m: Maybe<Integer> = Nothing", "[:e] = m\ne + 1"],
+    ] {
+        assert_equal(&lines, 0);
+    }
 }
