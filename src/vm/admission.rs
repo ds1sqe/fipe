@@ -1407,6 +1407,23 @@ impl PreparedProgram {
             initial_body_context(program, &self.shapes, program.main, meter)?,
         )
     }
+    /// Whether module initialization may still write slots before main.
+    pub(crate) fn has_initializers(
+        &self,
+        machine: &super::Machine,
+        meter: &RunMeter,
+    ) -> Result<bool, crate::admission::RunError> {
+        for (module, _) in &self.program().inits {
+            meter.work(1)?;
+            if self.joined.fresh
+                || !machine.initialized.get(*module).copied().unwrap_or(false)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) fn global_context(
         &self,
         machine: &super::Machine,
@@ -6150,6 +6167,88 @@ pub fn known_global<'a>(
 
 /// Whether this statement, or with `None` the terminator, reads `definition`.
 /// The step runs an unset global's initializer before any such read and stores it.
+/// All global operands of a body, for its finite constructor-flow state.
+pub fn constructor_globals(
+    program: &crate::mir::Program,
+    index: usize,
+    meter: &RunMeter,
+) -> Result<alloc::vec::Vec<usize>, crate::admission::RunError> {
+    let mut globals = alloc::vec::Vec::new();
+    let mut failure = None;
+    let mut operand = |operand: &crate::mir::Operand| {
+        let result = (|| {
+            meter.work(1)?;
+            if let crate::mir::Operand::Global(index) = operand {
+                meter.work(u64::try_from(globals.len()).map_err(|_| {
+                    meter.refuse(crate::admission::RunBound::Work)
+                })?)?;
+                if !globals.contains(index) {
+                    meter.edges(1)?;
+                    globals.push(*index);
+                }
+            }
+            Ok::<_, crate::admission::RunBound>(())
+        })();
+        if let Err(error) = result {
+            failure = Some(error);
+            return Err(crate::value::Reason::Budget);
+        }
+        Ok(None)
+    };
+    let result = (|| {
+        for block in &program.bodies[index].blocks {
+            for statement in &block.statements {
+                super::globals::in_statement(statement, &mut operand)?;
+            }
+            super::globals::in_terminator(&block.terminator, &mut operand)?;
+        }
+        Ok::<_, crate::value::Reason>(())
+    })();
+    result.map_err(|_| {
+        failure.map_or_else(
+            || crate::admission::RunError::InvalidReference {
+                at: crate::admission::Locator::default(),
+            },
+            Into::into,
+        )
+    })?;
+    Ok(globals)
+}
+
+/// A read may run a lazy initializer, whose writes invalidate constructor facts.
+pub fn may_initialize(
+    program: &crate::mir::Program,
+    statement: Option<&crate::mir::Statement>,
+    terminator: &crate::mir::Terminator,
+    meter: &RunMeter,
+) -> Result<bool, crate::admission::RunError> {
+    let mut found = false;
+    let mut failure = None;
+    let mut operand = |operand: &crate::mir::Operand| {
+        if let Err(error) = meter.work(1) {
+            failure = Some(crate::admission::RunError::from(error));
+            return Err(crate::value::Reason::Budget);
+        }
+        if let crate::mir::Operand::Global(index) = operand {
+            found |= program.globals.get(*index).copied().flatten().is_some();
+        }
+        Ok(None)
+    };
+    let result = if let Some(statement) = statement {
+        super::globals::in_statement(statement, &mut operand)
+    } else {
+        super::globals::in_terminator(terminator, &mut operand)
+    };
+    result.map_err(|_| {
+        failure.unwrap_or_else(|| {
+            crate::admission::RunError::InvalidReference {
+                at: crate::admission::Locator::default(),
+            }
+        })
+    })?;
+    Ok(found)
+}
+
 pub fn reads_global(
     statement: Option<&crate::mir::Statement>,
     terminator: &crate::mir::Terminator,

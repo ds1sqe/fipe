@@ -330,6 +330,7 @@ impl<'a> InputRoots<'a> {
         )?;
         let mut references = references.to_vec();
         let mut trace = Trace {
+            program,
             contexts: Vec::new(),
             calls: Vec::new(),
             views: Vec::new(),
@@ -393,6 +394,8 @@ impl<'a> InputRoots<'a> {
                 {
                     for guard in &closure.guards {
                         meter.work(1)?;
+                        meter.nodes(1)?;
+                        let mut entries = Vec::new();
                         crate::vm::admission::guard_test_contexts(
                             program,
                             shapes,
@@ -414,16 +417,20 @@ impl<'a> InputRoots<'a> {
                                     }
                                 }
                                 meter.nodes(1)?;
-                                trace.insert(
+                                meter.edges(1)?;
+                                entries.push((
                                     body,
                                     Rc::new(meanings),
-                                    None,
                                     arguments,
-                                    meter,
-                                )?;
+                                ));
                                 Ok(())
                             },
                         )?;
+                        for (body, meanings, arguments) in entries {
+                            trace.insert(
+                                body, meanings, None, arguments, meter,
+                            )?;
+                        }
                     }
                 }
                 meter.work(
@@ -452,7 +459,9 @@ impl<'a> InputRoots<'a> {
                 let mut present = false;
                 for &(current, block) in &references {
                     meter.work(1)?;
-                    if current != body {
+                    if current != body
+                        || !trace.contexts[cursor].feasible.block(block)
+                    {
                         continue;
                     }
                     present = true;
@@ -1585,7 +1594,354 @@ struct DefaultPart<'a> {
     source_complete: bool,
 }
 
+/// Settled constructor flow. An absent input is unreachable; an absent key in
+/// an entered input is unknown. Joining different keys loses precision only.
+#[derive(Default)]
+struct Feasible {
+    // None is the fast path for bodies without switches.
+    blocks: Option<Vec<bool>>,
+    edges: Vec<(usize, usize)>,
+}
+impl Feasible {
+    fn block(&self, block: usize) -> bool {
+        self.blocks
+            .as_ref()
+            .is_none_or(|blocks| blocks.get(block) == Some(&true))
+    }
+    fn edge(
+        &self,
+        from: usize,
+        to: usize,
+        meter: &RunMeter,
+    ) -> Result<bool, RunError> {
+        if self.blocks.is_none() {
+            return Ok(true);
+        }
+        meter.work(
+            u64::try_from(self.edges.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        Ok(self.edges.contains(&(from, to)))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one finite constructor-flow worklist"
+    )]
+    fn build(
+        program: &crate::mir::Program,
+        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        meanings: &[ir::Type],
+        index: usize,
+        retained: Option<(
+            &crate::vm::admission::PreparedProgram,
+            &crate::vm::Machine,
+        )>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Self, RunError> {
+        use crate::mir::{Operand, Rvalue, Statement, Terminator};
+        let invalid = || RunError::InvalidReference {
+            at: Locator {
+                body: Some(index),
+                ..Locator::default()
+            },
+        };
+        let body = program.bodies.get(index).ok_or_else(invalid)?;
+        let mut switches = false;
+        for block in &body.blocks {
+            meter.work(1)?;
+            switches |= matches!(block.terminator, Terminator::Switch { .. });
+        }
+        if !switches {
+            return Ok(Self::default());
+        }
+        meter.nodes(1)?;
+        let mut globals =
+            crate::vm::admission::constructor_globals(program, index, meter)?;
+        for block in &body.blocks {
+            for statement in &block.statements {
+                meter.work(1)?;
+                if let Statement::Store { definition, .. } = statement {
+                    meter.work(
+                        u64::try_from(globals.len())
+                            .map_err(|_| meter.refuse(RunBound::Work))?,
+                    )?;
+                    if !globals.contains(definition) {
+                        meter.edges(1)?;
+                        globals.push(*definition);
+                    }
+                }
+            }
+        }
+        let extent = body
+            .locals
+            .len()
+            .checked_add(globals.len())
+            .ok_or_else(|| meter.refuse(RunBound::Edges))?;
+        let copy =
+            |state: &[Option<usize>]| -> Result<Vec<Option<usize>>, RunError> {
+                meter.nodes(1)?;
+                meter.edges(state.len())?;
+                meter.work(
+                    u64::try_from(state.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                Ok(state.to_vec())
+            };
+        let operand = |value: Operand,
+                       state: &[Option<usize>]|
+         -> Result<Option<usize>, RunError> {
+            meter.work(1)?;
+            Ok(match value {
+                Operand::Local(local) => {
+                    *state.get(local).ok_or_else(invalid)?
+                }
+                Operand::Global(global) => {
+                    meter.work(
+                        u64::try_from(globals.len())
+                            .map_err(|_| meter.refuse(RunBound::Work))?,
+                    )?;
+                    globals
+                        .iter()
+                        .position(|index| *index == global)
+                        .and_then(|slot| state[body.locals.len() + slot])
+                }
+                Operand::Const(constant) => {
+                    crate::vm::admission::switch_value_key(
+                        program.constants.get(constant).ok_or_else(invalid)?,
+                    )
+                }
+                Operand::Capture(_) | Operand::Hidden(_) => None,
+            })
+        };
+        let forget_globals =
+            |state: &mut [Option<usize>]| -> Result<(), RunError> {
+                meter.work(
+                    u64::try_from(globals.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                state[body.locals.len()..].fill(None);
+                Ok(())
+            };
+        meter.nodes(4)?;
+        meter.edges(
+            body.blocks
+                .len()
+                .checked_add(extent)
+                .ok_or_else(|| meter.refuse(RunBound::Edges))?,
+        )?;
+        let mut inputs = alloc::vec![None; body.blocks.len()];
+        *inputs.first_mut().ok_or_else(invalid)? =
+            Some(alloc::vec![None; extent]);
+        if let Some((prepared, machine)) =
+            retained.filter(|_| index == program.main)
+        {
+            if !prepared.has_initializers(machine, meter)? {
+                let state = inputs[0].as_mut().ok_or_else(invalid)?;
+                for (slot, global) in globals.iter().enumerate() {
+                    meter.work(1)?;
+                    state[body.locals.len() + slot] = prepared
+                        .known_global(machine, program, *global, meter)?
+                        .and_then(crate::vm::admission::switch_value_key);
+                }
+            }
+        }
+        meter.edges(1)?;
+        let mut pending = alloc::vec![0];
+        let mut edges = Vec::new();
+        while let Some(from) = pending.pop() {
+            meter.work(1)?;
+            let block = body.blocks.get(from).ok_or_else(invalid)?;
+            let mut state = copy(inputs[from].as_ref().ok_or_else(invalid)?)?;
+            for statement in &block.statements {
+                meter.work(1)?;
+                if crate::vm::admission::may_initialize(
+                    program,
+                    Some(statement),
+                    &block.terminator,
+                    meter,
+                )? {
+                    forget_globals(&mut state)?;
+                }
+                match statement {
+                    Statement::Assign(local, value) => {
+                        let key = match value {
+                            Rvalue::Use(value) => operand(*value, &state)?,
+                            Rvalue::Construct { constructor, .. }
+                            | Rvalue::Wrap { constructor, .. } => {
+                                Some(*constructor)
+                            }
+                            _ => None,
+                        };
+                        if matches!(
+                            value,
+                            Rvalue::Admit { .. }
+                                | Rvalue::Convert { .. }
+                                | Rvalue::Cast { .. }
+                                | Rvalue::Native { .. }
+                        ) {
+                            forget_globals(&mut state)?;
+                        }
+                        *state.get_mut(*local).ok_or_else(invalid)? = key;
+                    }
+                    Statement::Store { definition, value } => {
+                        let key = operand(*value, &state)?;
+                        meter.work(
+                            u64::try_from(globals.len())
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
+                        let slot = globals
+                            .iter()
+                            .position(|index| index == definition)
+                            .ok_or_else(invalid)?;
+                        state[body.locals.len() + slot] = key;
+                    }
+                    Statement::Enter { .. } => forget_globals(&mut state)?,
+                    _ => (),
+                }
+            }
+            if crate::vm::admission::may_initialize(
+                program,
+                None,
+                &block.terminator,
+                meter,
+            )? {
+                forget_globals(&mut state)?;
+            }
+            meter.nodes(1)?;
+            let mut targets = Vec::new();
+            match &block.terminator {
+                Terminator::Goto(target) => {
+                    meter.edges(1)?;
+                    targets.push(*target);
+                }
+                Terminator::Call {
+                    callee,
+                    dest,
+                    target,
+                    ..
+                } => {
+                    let preserves = match callee {
+                        crate::mir::Callee::Host(_) => true,
+                        crate::mir::Callee::Native(declaration)
+                            if shapes
+                                .get(index)
+                                .is_some_and(Option::is_some) =>
+                        {
+                            let shape = crate::vm::admission::call_context(
+                                program,
+                                shapes,
+                                (index, from),
+                                meanings,
+                                meter,
+                            )?;
+                            crate::vm::admission::native_callback(
+                                program,
+                                *declaration,
+                                meter,
+                            )?
+                            .is_none()
+                                && matches!(
+                                    crate::vm::admission::native_members(
+                                        program,
+                                        *declaration,
+                                        &shape,
+                                        meter
+                                    )?,
+                                    crate::vm::admission::NativeMembers::None
+                                )
+                        }
+                        _ => false,
+                    };
+                    if !preserves {
+                        forget_globals(&mut state)?;
+                    }
+                    *state.get_mut(*dest).ok_or_else(invalid)? = None;
+                    meter.edges(1)?;
+                    targets.push(*target);
+                }
+                Terminator::Test { pass, fail, .. } => {
+                    forget_globals(&mut state)?;
+                    meter.edges(2)?;
+                    targets.extend([*pass, *fail]);
+                }
+                Terminator::Switch {
+                    value,
+                    cases,
+                    otherwise,
+                } => {
+                    meter.work(
+                        u64::try_from(cases.len())
+                            .map_err(|_| meter.refuse(RunBound::Work))?,
+                    )?;
+                    if let Some(key) = operand(*value, &state)? {
+                        if let Some(target) = cases
+                            .iter()
+                            .find_map(|(case, target)| {
+                                (*case == key).then_some(*target)
+                            })
+                            .or(*otherwise)
+                        {
+                            meter.edges(1)?;
+                            targets.push(target);
+                        }
+                    } else {
+                        meter.edges(
+                            cases
+                                .len()
+                                .checked_add(usize::from(otherwise.is_some()))
+                                .ok_or_else(|| meter.refuse(RunBound::Edges))?,
+                        )?;
+                        targets.extend(cases.iter().map(|case| case.1));
+                        targets.extend(*otherwise);
+                    }
+                }
+                Terminator::Return | Terminator::Unreachable => (),
+            }
+            for target in targets {
+                meter.work(
+                    u64::try_from(edges.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                if !edges.contains(&(from, target)) {
+                    meter.edges(1)?;
+                    edges.push((from, target));
+                }
+                let input = inputs.get_mut(target).ok_or_else(invalid)?;
+                let mut changed = false;
+                if let Some(input) = input {
+                    for (old, new) in input.iter_mut().zip(&state) {
+                        meter.work(1)?;
+                        if old.is_some() && old != new {
+                            *old = None;
+                            changed = true;
+                        }
+                    }
+                } else {
+                    *input = Some(copy(&state)?);
+                    changed = true;
+                }
+                if changed {
+                    meter.edges(1)?;
+                    pending.push(target);
+                }
+            }
+        }
+        meter.nodes(1)?;
+        meter.edges(inputs.len())?;
+        meter.work(
+            u64::try_from(inputs.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        Ok(Self {
+            blocks: Some(inputs.iter().map(Option::is_some).collect()),
+            edges,
+        })
+    }
+}
+
 pub(super) struct Trace<'a> {
+    program: &'a crate::mir::Program,
     pub(super) contexts: Vec<Context<'a>>,
     pub(super) calls: Vec<Call>,
     views: Vec<CallableView<'a>>,
@@ -1634,6 +1990,7 @@ pub(super) enum EnteredBy {
 pub(super) struct Context<'a> {
     pub(super) entered_by: Option<EnteredBy>,
     pub(super) returned_complete: bool,
+    feasible: Rc<Feasible>,
     pub(super) body: usize,
     pub(super) meanings: Rc<Forest>,
     origin: Option<ValueSource<'a>>,
@@ -2898,7 +3255,7 @@ impl<'a> Trace<'a> {
         let mut found = false;
         for &(body, block) in references {
             meter.work(1)?;
-            if body != entered.body {
+            if body != entered.body || !entered.feasible.block(block) {
                 continue;
             }
             let block_value = program
@@ -5215,7 +5572,7 @@ impl<'a> Trace<'a> {
         origin: Option<ValueSource<'a>>,
         arguments: Vec<Option<ArgumentSource<'a>>>,
         meter: &Rc<RunMeter>,
-    ) -> Result<usize, super::RunBound> {
+    ) -> Result<usize, RunError> {
         for (index, prior) in self.contexts.iter().enumerate() {
             meter.work(1)?;
             if prior.body != body
@@ -5248,7 +5605,17 @@ impl<'a> Trace<'a> {
         }
         meter.nodes(1)?;
         meter.edges(1)?;
+        meter.nodes(1)?;
+        let feasible = Rc::new(Feasible::build(
+            self.program,
+            self.shapes,
+            &meanings.0,
+            body,
+            self.prepared.zip(self.machine),
+            meter,
+        )?);
         self.contexts.push(Context {
+            feasible,
             entered_by: None,
             returned_complete: false,
             body,
@@ -7175,7 +7542,8 @@ impl<'a> Trace<'a> {
         let mut found = false;
         for &(current, block) in references {
             meter.work(1)?;
-            if current != body {
+            if current != body || !self.contexts[context].feasible.block(block)
+            {
                 continue;
             }
             let current = program
@@ -10044,7 +10412,13 @@ impl<'a> Trace<'a> {
                                 }
                                 _ => false,
                             };
-                            if !reaches {
+                            if !reaches
+                                || !context.feasible.edge(
+                                    predecessor,
+                                    item.block,
+                                    meter,
+                                )?
+                            {
                                 continue;
                             }
                             found = true;
@@ -10228,7 +10602,11 @@ impl<'a> Trace<'a> {
                         let mut found = false;
                         for &(body_index, returned) in references {
                             meter.work(1)?;
-                            if body_index != self.contexts[target].body {
+                            if body_index != self.contexts[target].body
+                                || !self.contexts[target]
+                                    .feasible
+                                    .block(returned)
+                            {
                                 continue;
                             }
                             let returned_block = program
@@ -10680,7 +11058,13 @@ impl<'a> Trace<'a> {
                                 Terminator::Return
                                 | Terminator::Unreachable => false,
                             };
-                            if !reaches {
+                            if !reaches
+                                || !context.feasible.edge(
+                                    predecessor,
+                                    item.block,
+                                    meter,
+                                )?
+                            {
                                 continue;
                             }
                             if let Terminator::Switch { value, .. } =
@@ -11008,9 +11392,18 @@ fn borrowed_values<'a>(
         }
     }
     let mut trace = Trace {
+        program,
         contexts: alloc::vec![Context {
             entered_by: None,
             returned_complete: false,
+            feasible: Rc::new(Feasible::build(
+                program,
+                &[],
+                &[],
+                body_index,
+                None,
+                meter
+            )?),
             body: body_index,
             meanings: Rc::new(Forest::default()),
             origin: origin.map(ValueSource::Value),
@@ -19622,12 +20015,14 @@ mod tests {
                 setup.work(u64::try_from(extent).unwrap()).unwrap();
             }
             Trace {
+                program: trace.program,
                 contexts: trace
                     .contexts
                     .iter()
                     .map(|context| Context {
                         entered_by: context.entered_by,
                         returned_complete: context.returned_complete,
+                        feasible: Rc::clone(&context.feasible),
                         body: context.body,
                         meanings: Rc::clone(&context.meanings),
                         origin: context.origin,
@@ -20600,9 +20995,21 @@ mod tests {
         )
         .unwrap();
         let mut trace = Trace {
+            program,
             contexts: vec![Context {
                 entered_by: None,
                 returned_complete: false,
+                feasible: Rc::new(
+                    Feasible::build(
+                        program,
+                        &shapes,
+                        &meanings.0,
+                        probe.body,
+                        None,
+                        &meter,
+                    )
+                    .unwrap(),
+                ),
                 body: probe.body,
                 meanings: Rc::new(meanings),
                 origin: None,
@@ -26398,5 +26805,106 @@ mod tests {
                 if at.span.start == site),
             "{outcome:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod feasibility_tests {
+    use super::*;
+    use crate::mir::{Block, Operand, Rvalue, Statement, Terminator};
+
+    fn joining_program() -> crate::mir::Program {
+        let ast = crate::parse::parse(crate::lex::lex("1")).unwrap();
+        let unit = crate::check::check(
+            &ast,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let mut program = crate::compile::compile(&unit);
+        let body = &mut program.bodies[program.main];
+        body.locals = alloc::vec![crate::mir::Local { ty: ir::Type::Unit, slot: None }; 2];
+        let block = |key: Option<usize>, terminator| Block {
+            statements: key.map_or_else(Vec::new, |constructor| {
+                alloc::vec![Statement::Assign(
+                    0,
+                    Rvalue::Construct {
+                        meaning: 0,
+                        constructor,
+                        fields: Vec::new()
+                    }
+                )]
+            }),
+            terminator,
+            nodes: Vec::new(),
+        };
+        body.blocks = alloc::vec![
+            block(
+                None,
+                Terminator::Switch {
+                    value: Operand::Local(1),
+                    cases: alloc::vec![(0, 1)],
+                    otherwise: Some(2)
+                }
+            ),
+            block(Some(0), Terminator::Goto(3)),
+            block(Some(1), Terminator::Goto(3)),
+            block(
+                None,
+                Terminator::Switch {
+                    value: Operand::Local(0),
+                    cases: alloc::vec![(0, 4)],
+                    otherwise: Some(5)
+                }
+            ),
+            block(None, Terminator::Return),
+            block(None, Terminator::Return),
+        ];
+        program
+    }
+
+    #[test]
+    fn later_predecessors_add_edges_before_feasibility_is_published() {
+        let program = joining_program();
+        let meter = Rc::new(RunMeter::new(super::super::RunLimits::default()));
+        let feasible =
+            Feasible::build(&program, &[], &[], program.main, None, &meter)
+                .unwrap();
+        assert!(feasible.edge(3, 4, &meter).unwrap());
+        assert!(feasible.edge(3, 5, &meter).unwrap());
+    }
+
+    #[test]
+    fn constructor_flow_charges_each_limit_at_its_exact_boundary() {
+        let program = joining_program();
+        let run = |limits| {
+            let meter = Rc::new(RunMeter::new(limits));
+            let result =
+                Feasible::build(&program, &[], &[], program.main, None, &meter);
+            (result, meter.charges())
+        };
+        let limits = super::super::RunLimits::default();
+        let (result, charges) = run(limits);
+        assert!(result.is_ok());
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+            let mut exact = limits;
+            match bound {
+                RunBound::Nodes => exact.nodes = charges.nodes,
+                RunBound::Edges => exact.edges = charges.edges,
+                RunBound::Work => exact.work = charges.work,
+                RunBound::Members => unreachable!(),
+            }
+            assert!(run(exact).0.is_ok());
+            match bound {
+                RunBound::Nodes => exact.nodes -= 1,
+                RunBound::Edges => exact.edges -= 1,
+                RunBound::Work => exact.work -= 1,
+                RunBound::Members => unreachable!(),
+            }
+            assert!(
+                matches!(run(exact).0, Err(RunError::LimitExceeded { bound: actual, .. }) if actual == bound)
+            );
+        }
     }
 }

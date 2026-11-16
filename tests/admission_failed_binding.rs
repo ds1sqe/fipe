@@ -1,0 +1,341 @@
+//! Constructor feasibility preserves early exits and all reachable host calls.
+
+use fipe::admission::{
+    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
+    Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
+    Transport,
+};
+use fipe::{
+    check,
+    decl::Declarations,
+    embed::{Outcome, Reply, Request},
+    session::Session,
+    value::Value,
+    vm::Machine,
+};
+use std::rc::Rc;
+
+fn header() -> Declarations {
+    let mut declarations = Declarations::new();
+    declarations
+        .module(
+            "fs",
+            "pub good: Integer -> Integer\npub echo: Integer -> Integer\npub failed: Integer -> Result<Integer, String>\npub ok: Integer -> Result<Integer, String>",
+        )
+        .unwrap();
+    declarations
+}
+
+fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
+    let interface =
+        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let entries = ["good", "failed", "ok"]
+        .into_iter()
+        .map(|name| {
+            let selector = interface
+                .members()
+                .iter()
+                .position(|m| m.member.name == name)
+                .unwrap();
+            Entry::new(
+                interface.provider(selector).unwrap(),
+                Transport::Value,
+                move |calls: &mut Vec<String>, call: Invocation<'_>| {
+                    calls.push(name.into());
+                    let value = if name == "good" {
+                        call.arguments()[0].clone()
+                    } else {
+                        let fipe::ir::Type::Meaning { index, .. } =
+                            call.result()
+                        else {
+                            panic!("Result reply");
+                        };
+                        Value::Record(Rc::new(fipe::value::Record {
+                            meaning: *index,
+                            constructor: usize::from(name == "failed"),
+                            fields: vec![if name == "failed" {
+                                Value::text("e")
+                            } else {
+                                Value::Int(1)
+                            }],
+                        }))
+                    };
+                    Reply::Value(Ok(value))
+                },
+            )
+        })
+        .collect();
+    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+}
+
+fn script(text: &str) -> Executable {
+    let report = Executable::check_script(
+        text,
+        "program",
+        Vec::new(),
+        &header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{text}: {:?}",
+        report.diagnostics()
+    );
+    report.into_executable().unwrap()
+}
+
+fn legacy(
+    machine: &mut Machine,
+    program: &fipe::mir::Program,
+    calls: &mut Vec<String>,
+) -> Outcome<Result<Value, fipe::vm::Fault>> {
+    let mut outcome = machine.run(program);
+    while let Outcome::Request(Request::Call {
+        declaration,
+        arguments,
+        ..
+    }) = outcome
+    {
+        let name = program.tables.borrow().declarations[declaration]
+            .label
+            .clone();
+        assert_eq!(name, "good");
+        calls.push(name);
+        outcome =
+            machine.reply(program, Reply::Value(Ok(arguments[0].clone())));
+    }
+    outcome
+}
+
+fn checked(
+    machine: &mut CheckedMachine<'_, Vec<String>, Reply>,
+    code: &Executable,
+    calls: &mut Vec<String>,
+) -> Result<Outcome<Result<Value, fipe::vm::Fault>>, RunError> {
+    let limits = RunLimits::default();
+    let mut outcome = machine.run(code, limits)?;
+    while let Outcome::Request(_) = outcome {
+        let (call, reply) = machine.dispatch(calls, limits)?.into_parts();
+        outcome = machine.reply(&call, reply, limits)?;
+    }
+    Ok(outcome)
+}
+
+fn assert_equal(lines: &[&str], expected_calls: usize) {
+    assert_equal_counts(lines, expected_calls, expected_calls);
+}
+
+fn assert_equal_counts(
+    lines: &[&str],
+    script_calls: usize,
+    session_calls: usize,
+) {
+    let source = lines.join("\n");
+    let code = script(&source);
+    let ast = fipe::parse::parse(fipe::lex::lex(&source)).unwrap();
+    let unit = check::check_at(
+        &ast,
+        &header(),
+        &[],
+        check::Options::default(),
+        Some("program"),
+    )
+    .unwrap();
+    let program = fipe::compile::compile(&unit);
+    let mut actual_calls = Vec::new();
+    let mut expected = Vec::new();
+    let outcome = checked(
+        &mut CheckedMachine::new(profile(), Some(1_000_000)),
+        &code,
+        &mut actual_calls,
+    )
+    .unwrap();
+    assert_eq!(
+        outcome,
+        legacy(&mut Machine::new(Some(1_000_000)), &program, &mut expected),
+        "{source}"
+    );
+    assert_eq!(actual_calls, expected, "{source}");
+    assert_eq!(actual_calls.len(), script_calls, "{source}");
+
+    let mut producer = CheckedSession::new(
+        header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut ordinary = Session::new(header());
+    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut old = Machine::new(Some(1_000_000));
+    actual_calls.clear();
+    expected.clear();
+    for line in lines {
+        let Outcome::Done(report) = producer.line(line) else {
+            panic!("no files")
+        };
+        let report = report.unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{line}: {:?}",
+            report.diagnostics()
+        );
+        let code = report.into_executable().unwrap();
+        let Outcome::Done(report) = ordinary.line(line) else {
+            panic!("no files")
+        };
+        assert!(
+            report.diagnostics.is_empty(),
+            "{line}: {:?}",
+            report.diagnostics
+        );
+        let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+        assert_eq!(
+            checked(&mut machine, &code, &mut actual_calls).unwrap(),
+            legacy(&mut old, &program, &mut expected),
+            "{line}"
+        );
+        assert_eq!(actual_calls, expected, "{line}");
+    }
+    assert_eq!(actual_calls.len(), session_calls, "{source}");
+}
+
+fn assert_refusal(lines: &[&str], missing: bool) {
+    let source = lines.join("\n");
+    let code = script(&source);
+    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut calls = Vec::new();
+    let matches = |error: &RunError| match error {
+        RunError::MissingMember { .. } => missing,
+        RunError::Incomplete { .. } => !missing,
+        _ => false,
+    };
+    let result = checked(&mut machine, &code, &mut calls);
+    assert!(result.as_ref().is_err_and(matches), "{source}: {result:?}");
+    assert!(calls.is_empty());
+    let mut producer = CheckedSession::new(
+        header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut refused = false;
+    for line in lines {
+        let Outcome::Done(report) = producer.line(line) else {
+            panic!("no files")
+        };
+        let report = report.unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{line}: {:?}",
+            report.diagnostics()
+        );
+        let code = report.into_executable().unwrap();
+        let before = calls.len();
+        match checked(&mut machine, &code, &mut calls) {
+            Err(error) if matches(&error) => {
+                assert_eq!(calls.len(), before);
+                refused = true;
+                break;
+            }
+            Ok(_) => (),
+            result => panic!("{line}: {result:?}"),
+        }
+    }
+    assert!(refused, "{source}");
+}
+
+#[test]
+fn failed_bindings_keep_the_original_outcome() {
+    for (binding, pattern, tail) in [
+        (
+            "r: Result<Integer, String> = Err \"e\"",
+            "Ok x = r",
+            "x + 1",
+        ),
+        ("r: Result<(), String> = Err \"e\"", "Ok x = r", "x"),
+        ("r: Result<Integer, String> = Ok 1", "Ok x = r", "x + 1"),
+        ("r: Maybe<Integer> = Nothing", "Just x = r", "x + 1"),
+        ("r: Maybe<Integer> = Just 1", "Just x = r", "x + 1"),
+    ] {
+        let chunk = format!("{binding}\n{pattern}\n{tail}");
+        assert_equal(&[&chunk], 0);
+    }
+}
+
+#[test]
+fn unreachable_calls_do_not_require_host_bindings() {
+    for (binding, pattern) in [
+        ("r: Result<Integer, String> = Err \"e\"", "Ok x = r"),
+        ("r: Maybe<Integer> = Nothing", "Just x = r"),
+    ] {
+        let chunk =
+            format!("g = fs.good 0\n{binding}\n{pattern}\nfs.echo (x + 1)");
+        assert_equal(&["use fs", &chunk], 1);
+        let function =
+            format!("f = () => {{ {binding}\n{pattern}\nfs.echo (x + 1) }}");
+        assert_equal(&["use fs", &function, "g = fs.good 0", "f ()"], 1);
+    }
+}
+
+#[test]
+fn successful_bindings_require_the_continuations_host_calls() {
+    for (binding, pattern) in [
+        ("r: Result<Integer, String> = Ok 1", "Ok x = r"),
+        ("r: Maybe<Integer> = Just 1", "Just x = r"),
+    ] {
+        let chunk =
+            format!("g = fs.good 0\n{binding}\n{pattern}\nfs.echo (x + 1)");
+        assert_refusal(&["use fs", &chunk], true);
+    }
+}
+
+#[test]
+fn plain_native_and_host_calls_preserve_a_known_constructor() {
+    for middle in ["n = 1 + 2", "n = fs.good 1"] {
+        let count = usize::from(middle.contains("good"));
+        let failed = format!(
+            "r: Result<Integer, String> = Err \"e\"\n{middle}\nOk x = r\nx + 1"
+        );
+        assert_equal(&["use fs", &failed], count);
+        let failed = format!("r: Result<Integer, String> = Err \"e\"\n{middle}\nOk x = r\nfs.echo (x + 1)");
+        assert_equal(&["use fs", &failed], count);
+        let succeeds = format!("r: Result<Integer, String> = Ok 1\n{middle}\nOk x = r\nfs.echo (x + 1)");
+        assert_refusal(&["use fs", &succeeds], true);
+    }
+}
+
+#[test]
+fn a_host_replys_constructor_is_unknown_before_dispatch() {
+    for member in ["failed", "ok"] {
+        let continuation =
+            format!("r = fs.{member} 1\nOk x = r\nfs.echo (x + 1)");
+        assert_refusal(&["use fs", &continuation], true);
+    }
+}
+
+#[test]
+fn joining_constructor_alternatives_keeps_both_continuations() {
+    assert_refusal(&["use fs", "r: Result<Integer, String> = if (fs.good 1) == 1 { Err \"e\" } else { Ok 1 }\nOk x = r\nfs.echo (x + 1)"], true);
+}
+
+#[test]
+fn failed_bindings_keep_their_error_payload_and_its_code() {
+    assert_equal(
+        &[
+            "type Payload { n: Integer }",
+            "r: Result<Integer, Payload> = Err (Payload 3)\nOk x = r\nx + 1",
+        ],
+        0,
+    );
+    for source in [
+        "r: Result<Integer, Integer -> Integer> = Err (n => fs.echo n)\nOk x = r\nx + 1",
+        "f = a n => fs.echo (a + n)\nr: Result<Integer, Integer -> Integer> = Err (f 3)\nOk x = r\nx + 1",
+        "r: Result<Integer, Integer -> Integer> = Err (n => fs.echo n)\nr |! (f => f 1)",
+    ] { assert_refusal(&["use fs", source], true); }
+}
