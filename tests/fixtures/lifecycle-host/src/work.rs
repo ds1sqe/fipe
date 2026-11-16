@@ -1869,7 +1869,11 @@ impl Running {
             ),
             answered => answered,
         }
-        .map_err(|error| refusal(&error))
+        .map_err(|error| {
+            // The call was consumed; the scope must cancel at its next checkpoint.
+            self.valid = false;
+            refusal(&error)
+        })
     }
     fn pending_answer(
         &mut self,

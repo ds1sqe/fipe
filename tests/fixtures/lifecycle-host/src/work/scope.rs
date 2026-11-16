@@ -812,6 +812,44 @@ mod metadata_tests {
         assert!(state.pass_attempts.is_none());
     }
     #[test]
+    fn driving_after_an_answer_refusal_cancels_only_the_refused_task() {
+        let (_r, mut c, mut h, mut scope, task) = setup();
+        let checked = c.prepare("3").unwrap();
+        let (sibling, _) = scope
+            .execute(&mut c, &mut h, &checked, None, OperationOptions::None)
+            .unwrap();
+        let ticket = scope.metadata_ticket(&h, &task).unwrap();
+        let reply = scope.take_metadata_reply(&h, &task, &ticket).unwrap();
+        assert!(scope.publish_metadata(&mut h, &task, reply).is_ok());
+        scope.entries[0].running.borrow_mut().machine.abandon();
+        assert_eq!(scope.drive(&mut h), Err(Refusal::Association));
+        for _ in 0..100 {
+            scope.drive(&mut h).unwrap();
+            if scope.status().tasks == 0 {
+                break;
+            }
+        }
+        assert!(matches!(
+            scope.observe(&mut h, &task).unwrap(),
+            ScopedProgress::Done(TaskReport {
+                end: TaskEnd::Cancelled { .. },
+                publications: 1,
+                ..
+            })
+        ));
+        assert!(matches!(
+            scope.observe(&mut h, &sibling).unwrap(),
+            ScopedProgress::Done(TaskReport {
+                end: TaskEnd::Computed {
+                    value: Value::Int(3),
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(scope.join(&mut h).unwrap(), Join::Done(_)));
+    }
+    #[test]
     fn scope_drop_and_missing_reply_have_no_implicit_publication() {
         let (r, _c, mut h, mut scope, task) = setup();
         let before = r.status().unwrap();
