@@ -300,21 +300,35 @@ fn methods_returning_closures_through_a_caller_are_called() {
 }
 
 #[test]
-fn stored_closures_read_again_after_a_call_stay_refused() {
-    // A separate rule: the second read of the stored `f` follows a call the
-    // graph cannot prove leaves `f` unchanged (the closure runs a native).
-    // With the member, `f` is not generic, so it is stored unannotated too.
+fn stored_closures_survive_plain_native_calls() {
+    // Complete arithmetic enters no callback or member row.
     for (body, annotation) in [
         ("a + x", ": Integer -> Integer"),
         ("fs.good (a + x)", ": Integer -> Integer"),
         ("fs.good (a + x)", ""),
     ] {
-        assert_refused(
-            &format!(
-                "g = fs.good 1\n{}f{annotation} = mk 2\n(f 1) + (f 2)",
-                mk(body),
-            ),
-            false,
+        let text = format!(
+            "g = fs.good 1\n{}f{annotation} = mk 2\n(f 1) + (f 2)",
+            mk(body),
+        );
+        let calls: &[&str] = if body.starts_with("fs.") {
+            &["good", "good", "good"]
+        } else {
+            &["good"]
+        };
+        assert_admitted(&text, calls);
+    }
+    assert_refused(
+        &format!(
+            "g = fs.good 1\n{}f: Integer -> Integer = mk 2\n(f 1) + (f 2)",
+            mk("fs.echo (a + x)"),
+        ),
+        true,
+    );
+    for annotation in ["", ": Integer -> Integer"] {
+        assert_admitted(
+            &format!("{}f{annotation} = mk 2\n(f 1) + (f 2)", mk("a + x")),
+            &[],
         );
     }
 }

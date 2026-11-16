@@ -175,7 +175,9 @@ run it:
   `fs | enumerate | map ((i, f) => f 1)` over callables;
 - a read of a global callable after a call the graph cannot prove leaves the
   global unchanged, such as a `map` or a `sort --by` over written-row keys
-  initializing another global of the same line;
+  initializing another global of the same line. A complete native with no
+  callback or member use preserves globals; its argument initializers and
+  the selected guards are still traced;
 - a read, not data-only, of a global this run's main stores, by code that
   may run before main returns: code main, a module init or a callable root
   can reach, such as a function main itself calls that returns a stored

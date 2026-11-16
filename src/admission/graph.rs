@@ -7384,7 +7384,15 @@ impl<'a> Trace<'a> {
                             .result(),
                             &self.prelude,
                         ),
-                        None => false,
+                        None => matches!(
+                            crate::vm::admission::native_members(
+                                program,
+                                *declaration,
+                                &call.shape,
+                                meter,
+                            )?,
+                            crate::vm::admission::NativeMembers::None
+                        ),
                     };
                     if call.complete && closed {
                         // These operations write no globals themselves. Their
