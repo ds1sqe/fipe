@@ -84,14 +84,8 @@ pub struct Scope {
 impl Host {
     pub fn scope(&mut self, local: Limits) -> Result<Scope, Refusal> {
         let mut state = self.state.borrow_mut();
-        let global = state
-            .budget
-            .as_ref()
-            .ok_or(Refusal::Profile)?
-            .lock()
-            .unwrap()
-            .limits
-            .clone();
+        let global =
+            Ledger::limits(state.budget.as_ref().ok_or(Refusal::Profile)?);
         let limits = global.tighten(&local);
         if limits.stops == 0
             || limits.attempts == 0

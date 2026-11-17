@@ -1,0 +1,15 @@
+[package]
+name = "fipe-host-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native lifecycle ownership, scoped work and physical debt"
+
+[dependencies]
+fipe.workspace = true
+fipe-io = { workspace = true, features = ["std"] }
+
+[lints.rust]
+unsafe_code = "forbid"

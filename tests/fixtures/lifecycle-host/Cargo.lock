@@ -11,4 +11,17 @@ name = "fipe-lifecycle-host-proof"
 version = "0.0.0"
 dependencies = [
  "fipe",
+ "fipe-host-runtime",
 ]
+
+[[package]]
+name = "fipe-host-runtime"
+version = "0.2.2-dev"
+dependencies = [
+ "fipe",
+ "fipe-io",
+]
+
+[[package]]
+name = "fipe-io"
+version = "0.2.2-dev"

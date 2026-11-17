@@ -87,6 +87,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fipe-host-runtime"
+version = "0.2.2-dev"
+dependencies = [
+ "fipe",
+ "fipe-io",
+]
+
+[[package]]
+name = "fipe-io"
+version = "0.2.2-dev"
+
+[[package]]
 name = "fipe-llvm"
 version = "0.2.2-dev"
 dependencies = [

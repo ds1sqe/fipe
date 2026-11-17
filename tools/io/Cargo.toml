@@ -1,0 +1,17 @@
+[package]
+name = "fipe-io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Portable native I/O accounting and retained byte ownership"
+
+[features]
+default = []
+std = []
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

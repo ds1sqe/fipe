@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 fipe = "=0.2.2-dev"
+fipe-host-runtime = "=0.2.2-dev"
 
 [lints.rust]
 unsafe_code = "forbid"

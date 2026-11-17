@@ -61,6 +61,16 @@ pub enum Refusal {
     Clock,
     Budget(Dimension),
 }
+impl From<fipe_io::AccountingError> for Refusal {
+    fn from(error: fipe_io::AccountingError) -> Self {
+        match error {
+            fipe_io::AccountingError::Exhausted => Self::Exhausted,
+            fipe_io::AccountingError::Budget(dimension) => {
+                Self::Budget(dimension)
+            }
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Terminal {
     Text(Rc<str>),
@@ -370,7 +380,7 @@ impl State {
         let quantum = self
             .budget
             .as_ref()
-            .map_or(LIMIT, |b| b.lock().unwrap().limits.attempts.min(LIMIT));
+            .map_or(LIMIT, |b| Ledger::limits(b).attempts.min(LIMIT));
         let count = self.works.len();
         let mut attempts = 0;
         let mut scope_attempts: Vec<(Option<u64>, usize)> = vec![];
@@ -868,7 +878,7 @@ impl State {
             attempt_quantum: self
                 .active_scope
                 .as_ref()
-                .map_or(LIMIT, |s| s.1.lock().unwrap().limits.attempts),
+                .map_or(LIMIT, |s| Ledger::limits(&s.1).attempts),
         });
         if self.fail_setup {
             self.fail_setup = false;

@@ -1,6 +1,6 @@
 //! A fixed encoded record. Checked resource identities never grant native access.
 use crate::buffer::{Accounting, Book, Charge, Dimension, Ledger, Limits};
-use crate::work::{Refusal, Site};
+use crate::work::Site;
 use fipe::value::{
     resource::{ResourceDomain, ResourceType},
     Value,
@@ -102,8 +102,8 @@ pub fn declared_length(
 type Result<T> = std::result::Result<T, DataError>;
 fn charge(book: &Book, amounts: &[(Dimension, u64)]) -> Result<Charge> {
     Charge::reserve(book, None, amounts).map_err(|e| match e {
-        Refusal::Budget(d) => DataError::Budget(d),
-        _ => DataError::Exhausted,
+        fipe_io::AccountingError::Budget(d) => DataError::Budget(d),
+        fipe_io::AccountingError::Exhausted => DataError::Exhausted,
     })
 }
 // Independent grants, one per right.
