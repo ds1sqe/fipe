@@ -2,7 +2,7 @@ use crate::{
     cumulative, requested, Accounting, AccountingError, Dimension, Limits,
     DIMENSIONS, N,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Encapsulated limits and counters shared by a book.
 pub struct Ledger {
@@ -13,6 +13,24 @@ pub struct Ledger {
 #[derive(Clone)]
 pub struct Book(Arc<Mutex<Ledger>>);
 impl Book {
+    // Ledger locks always follow ascending Arc identity when held together.
+    // No ledger operation acquires a runtime lock or calls consumer code.
+    fn lock_pair<'a>(
+        &'a self,
+        local: Option<&'a Self>,
+    ) -> (MutexGuard<'a, Ledger>, Option<MutexGuard<'a, Ledger>>) {
+        if let Some(local) = local {
+            if Arc::as_ptr(&local.0) < Arc::as_ptr(&self.0) {
+                let l = local.0.lock().unwrap();
+                let g = self.0.lock().unwrap();
+                return (g, Some(l));
+            }
+        }
+        let g = self.0.lock().unwrap();
+        let l = local.map(|book| book.0.lock().unwrap());
+        (g, l)
+    }
+
     /// Compare accounting owner identity without exposing mutable ledger access.
     #[must_use]
     pub fn ptr_eq(&self, other: &Self) -> bool {
@@ -63,8 +81,7 @@ impl Charge {
             return Err(AccountingError::Exhausted);
         }
         let requested = requested(amounts)?;
-        let mut g = global.0.lock().unwrap();
-        let mut l = local.map(|book| book.0.lock().unwrap());
+        let (mut g, mut l) = global.lock_pair(local);
         for (i, &amount) in requested.iter().enumerate() {
             for ledger in std::iter::once(&*g).chain(l.as_deref()) {
                 if ledger.used.amounts[i]
@@ -132,19 +149,12 @@ impl Charge {
 }
 impl Drop for Charge {
     fn drop(&mut self) {
-        let mut g = self.global.0.lock().unwrap();
-        for (i, &n) in self.amounts.iter().enumerate() {
-            g.used.amounts[i] -= n;
-            if cumulative(DIMENSIONS[i]) {
-                g.used.reserved[i] -= n;
-            }
-        }
-        if let Some(local) = &self.local {
-            let mut l = local.0.lock().unwrap();
+        for book in std::iter::once(&self.global).chain(self.local.iter()) {
+            let mut ledger = book.0.lock().unwrap();
             for (i, &n) in self.amounts.iter().enumerate() {
-                l.used.amounts[i] -= n;
+                ledger.used.amounts[i] -= n;
                 if cumulative(DIMENSIONS[i]) {
-                    l.used.reserved[i] -= n;
+                    ledger.used.reserved[i] -= n;
                 }
             }
         }
@@ -160,6 +170,119 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    fn bounded(name: &str, test: impl FnOnce()) {
+        struct Probe(Child);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        if env::var("FIPE_IO_LOCK_PROBE").as_deref() == Ok(name) {
+            test();
+            return;
+        }
+        let mut probe = Probe(
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env("FIPE_IO_LOCK_PROBE", name)
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            if let Some(status) = probe.0.try_wait().unwrap() {
+                assert!(status.success(), "lock probe failed: {status}");
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{name} stalled for fifteen seconds");
+    }
+
+    #[derive(Clone, Copy)]
+    enum Interleaving {
+        ReserveReserve,
+        ReserveDrop,
+        DropDrop,
+    }
+
+    fn opposite_roles(mode: Interleaving) {
+        use std::sync::Barrier;
+        let a = Ledger::new(Limits::default());
+        let b = Ledger::new(Limits::default());
+        let barrier = Arc::new(Barrier::new(2));
+        thread::scope(|scope| {
+            for reverse in [false, true] {
+                let (g, l) = if reverse { (&b, &a) } else { (&a, &b) };
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    for _ in 0..100_000 {
+                        let reserve = || {
+                            Charge::reserve(
+                                g,
+                                Some(l),
+                                &[(Dimension::Tasks, 1)],
+                            )
+                            .unwrap()
+                        };
+                        match mode {
+                            Interleaving::ReserveReserve => drop(reserve()),
+                            Interleaving::ReserveDrop => {
+                                let charge = reverse.then(reserve);
+                                barrier.wait();
+                                if let Some(charge) = charge {
+                                    drop(charge);
+                                } else {
+                                    drop(reserve());
+                                }
+                                barrier.wait();
+                            }
+                            Interleaving::DropDrop => {
+                                let charge = reserve();
+                                barrier.wait();
+                                drop(charge);
+                                barrier.wait();
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(Ledger::accounting(&a), Accounting::default());
+        assert_eq!(Ledger::accounting(&b), Accounting::default());
+    }
+
+    #[test]
+    fn opposite_role_reservations_complete() {
+        bounded(
+            "accounting::tests::opposite_role_reservations_complete",
+            || {
+                opposite_roles(Interleaving::ReserveReserve);
+            },
+        );
+    }
+
+    #[test]
+    fn opposite_role_reserve_and_drop_complete() {
+        bounded(
+            "accounting::tests::opposite_role_reserve_and_drop_complete",
+            || {
+                opposite_roles(Interleaving::ReserveDrop);
+            },
+        );
+    }
+
+    #[test]
+    fn opposite_role_drops_complete() {
+        bounded("accounting::tests::opposite_role_drops_complete", || {
+            opposite_roles(Interleaving::DropDrop);
+        });
+    }
 
     #[test]
     fn aliased_books_are_refused_without_changing_counters() {
