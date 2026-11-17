@@ -16908,6 +16908,25 @@ mod tests {
             trace.outcome_schema(context, block, second, program, &meter),
             Err(RunError::InvalidInputReference { .. })
         ));
+        assert!(
+            matches!(
+                trace.sources(
+                    program,
+                    &[],
+                    OperandUse {
+                        default: None,
+                        context,
+                        block,
+                        before: second + 1,
+                        operand: crate::mir::Operand::Local(local),
+                        fields: alloc::vec![0],
+                    },
+                    &meter
+                ),
+                Err(RunError::InvalidInputReference { .. })
+            ),
+            "projecting a copied field still validates its schema"
+        );
         drop(trace);
         let (_, _, predecessor) = crate::vm::admission::outcome_passthrough(
             program,
