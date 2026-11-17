@@ -79,7 +79,8 @@ impl MetadataLimits {
     }
 }
 /// Opaque source declarations do not establish a runtime length.
-pub fn declared_length(
+#[cfg(test)]
+fn declared_length(
     namespace: &fipe::decl::Namespace,
     name: &str,
 ) -> std::result::Result<usize, MetadataError> {

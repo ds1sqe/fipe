@@ -1037,6 +1037,7 @@ impl Host {
         host.state.borrow_mut().metadata_limits = metadata;
         Ok(host)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_metadata_available(&mut self, available: bool) {
         self.state.borrow_mut().metadata_available = available;
     }
@@ -1236,9 +1237,11 @@ impl Host {
         Ok(())
     }
     /// Controlled setup injection; it never attempts OS resource exhaustion.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn inject_setup_failure(&mut self) {
         self.state.borrow_mut().fail_setup = true;
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn inject_cleanup_failure(
         &mut self,
         name: &str,
@@ -1489,6 +1492,7 @@ impl MetadataReply {
         self.field
             .and_then(|id| self.snapshot.fields().iter().find(|f| f.id == id))
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub const fn universal_positive(&self) -> Result<bool, MetadataError> {
         Err(MetadataError::Unknown)
     }

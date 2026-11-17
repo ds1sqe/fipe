@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 description = "Native lifecycle ownership, scoped work and physical debt"
 
+[features]
+default = []
+test-support = []
+
 [dependencies]
 fipe.workspace = true
 fipe-io = { workspace = true, features = ["std"] }

@@ -2,6 +2,7 @@
 //! This optional std runtime retains accepted native storage until physical
 //! return and provides the existing checked Work, Scope and metadata engines;
 //! application scenarios and the fixed single-read Driver live in the fixture.
+//! The off-by-default `test-support` feature exposes fixture fault/probe controls.
 // The refusal contracts of this proof fixture are its typed `Refusal` enums
 // and the resource-lifecycle, work-completion and metadata-facts pages under
 // Documentation/. Panics enforce internal call, alias, borrow and lock invariants.
@@ -118,7 +119,7 @@ impl Native {
     }
 }
 /// Retained outside language/owner wrappers. A worker also holds this storage.
-/// Failed hook payloads stay here until explicit `drain_failed`, without retry.
+/// Test-injected failed payloads stay here until drained through `test-support`.
 #[derive(Clone)]
 pub struct Retirement(Arc<Mutex<Native>>);
 impl Retirement {
@@ -127,6 +128,7 @@ impl Retirement {
         self.0.lock().unwrap().status.clone()
     }
     /// Explicit final release of an injected failed payload; preserves its error.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn drain_failed(&self) -> Result<(), Refusal> {
         let mut native = self.0.lock().unwrap();
         if native.status.cleanup != Cleanup::Failed {
@@ -195,6 +197,7 @@ impl Owner {
         self.native.status()
     }
     /// Controlled adapter only: Rust File destruction cannot report close errors.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn inject_cleanup_failure(&mut self) {
         self.native.0.lock().unwrap().fail_cleanup = true;
     }
