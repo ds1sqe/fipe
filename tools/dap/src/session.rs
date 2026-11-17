@@ -531,6 +531,10 @@ fn admission_words(error: &RunError) -> String {
         | RunError::InvalidInputReference { .. } => {
             "the input does not fit the program's input spot".into()
         }
+        RunError::ValueProof { .. } => {
+            "admission cannot validate an internal value's type or provenance"
+                .into()
+        }
         RunError::LimitExceeded { bound, .. } => {
             let bound = match bound {
                 RunBound::Nodes => "nodes",
@@ -697,4 +701,38 @@ fn load_uses(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fipe::admission::Locator;
+
+    #[test]
+    fn a_value_proof_without_input_names_no_input_or_source_site() {
+        let error = RunError::ValueProof {
+            at: Locator::default(),
+        };
+        assert_eq!(
+            not_admitted(Path::new("program.fipe"), &error),
+            "the run is not admitted for program.fipe: admission cannot validate an internal value's type or provenance"
+        );
+    }
+
+    #[test]
+    fn launch_input_refusals_still_describe_the_input_spot() {
+        for error in [
+            RunError::InputMismatch {
+                at: Locator::default(),
+            },
+            RunError::InvalidInputReference {
+                at: Locator::default(),
+            },
+        ] {
+            assert_eq!(
+                admission_words(&error),
+                "the input does not fit the program's input spot"
+            );
+        }
+    }
 }
