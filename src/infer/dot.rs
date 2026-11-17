@@ -110,19 +110,8 @@ impl<'a> Infer<'a> {
     }
 
     fn complete_member_access(&mut self, callee: Callee, span: Span) -> Type {
-        let home = callee.home.clone().unwrap_or(Origin::This);
-        let sources: Vec<_> = callee
-            .spots
-            .iter()
-            .flatten()
-            .map(|slot| (slot.site, slot.value, slot.name.clone()))
-            .collect();
-        let current = self.apply_callee(callee, &[], None, span, None);
+        let (current, bound) = self.apply_link(callee, span);
         let key = (span.start, span.end);
-        let mut bound = self.state.bound.get(&key).cloned();
-        if let Some(bound) = &mut bound {
-            self.own_access_defaults(bound, &home, &sources, span);
-        }
         self.journal_key(|s| &mut s.accesses, key);
         if let Some(step) = self
             .state
@@ -134,6 +123,31 @@ impl<'a> Infer<'a> {
             step.bound = bound;
         }
         current
+    }
+
+    /// Apply a chain's head or one of its inner steps to no argument, and
+    /// return its own binding. The head, every step and the whole chain
+    /// share the chain's site, so a later one overwrites the default
+    /// instances recorded under that site: the binding returned carries
+    /// each of its declared defaults inline instead.
+    pub(super) fn apply_link(
+        &mut self,
+        callee: Callee,
+        span: Span,
+    ) -> (Type, Option<crate::typed::Bound>) {
+        let home = callee.home.clone().unwrap_or(Origin::This);
+        let sources: Vec<_> = callee
+            .spots
+            .iter()
+            .flatten()
+            .map(|slot| (slot.site, slot.value, slot.name.clone()))
+            .collect();
+        let current = self.apply_callee(callee, &[], None, span, None);
+        let mut bound = self.state.bound.get(&(span.start, span.end)).cloned();
+        if let Some(bound) = &mut bound {
+            self.own_access_defaults(bound, &home, &sources, span);
+        }
+        (current, bound)
     }
 
     fn own_access_defaults(
@@ -1744,7 +1758,7 @@ impl Infer<'_> {
     }
 }
 
-pub(super) fn restore<T>(
+fn restore<T>(
     map: &mut alloc::collections::BTreeMap<(usize, usize), T>,
     site: (usize, usize),
     value: Option<T>,

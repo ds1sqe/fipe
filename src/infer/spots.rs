@@ -123,7 +123,7 @@ impl Infer<'_> {
                     Target::TypeMember { .. } | Target::Constructor { .. }
                 );
                 let head = self.target(head, span);
-                let saved =
+                let Some(mut saved) =
                     head.selected.clone().filter(|_| root).map(|selected| {
                         super::SavedRoot {
                             root: crate::typed::Root {
@@ -134,23 +134,22 @@ impl Infer<'_> {
                             callee: head.whole(),
                             owner: head.owner.clone(),
                         }
-                    });
-                let key = (span.start, span.end);
-                let before = self.state.bound.get(&key).cloned();
-                let value = self.apply_callee(head, &[], None, span, None);
-                if let Some(mut saved) = saved {
-                    // The head's own defaults belong to the root, not to
-                    // the site the whole chain shares.
-                    let after = self.state.bound.get(&key).cloned();
-                    if after != before
-                        && after.as_ref().is_some_and(|b| b.open.is_empty())
-                    {
-                        self.journal_key(|s| &mut s.bound, key);
-                        super::dot::restore(&mut self.state.bound, key, before);
-                        saved.root.bound = after;
-                    }
-                    self.insert(|s| &mut s.roots, key, saved);
+                    })
+                else {
+                    let value = self.apply_callee(head, &[], None, span, None);
+                    return self.members(value, members, span);
+                };
+                let (value, bound) = self.apply_link(head, span);
+                // The head's own binding belongs to the root, not to the
+                // site the whole chain shares. An open spot stays at the
+                // site, where it is refused.
+                if let Some(bound) = bound.filter(|b| b.open.is_empty()) {
+                    let key = (span.start, span.end);
+                    self.journal_key(|s| &mut s.bound, key);
+                    self.state.bound.remove(&key);
+                    saved.root.bound = Some(bound);
                 }
+                self.insert(|s| &mut s.roots, (span.start, span.end), saved);
                 self.members(value, members, span)
             }
             Target::TypeMember { ty, member } => {

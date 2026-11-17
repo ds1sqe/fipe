@@ -684,6 +684,8 @@ impl Infer<'_> {
     }
 
     /// Actual selected member-node and dispatch-result types, indexed once.
+    /// A chain's root is no such read: it selects a type's member or a
+    /// constructor statically, and its binding applies no operand.
     fn member_reads(decisions: &Typed) -> Vec<(Span, &Type)> {
         let mut reads = Vec::new();
         for (site, steps) in &decisions.accesses {
