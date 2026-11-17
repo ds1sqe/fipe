@@ -560,14 +560,24 @@ impl State {
     ) -> Option<Charge> {
         let n = result.as_ref().map_or(0, |b| b.len() as u64);
         if let Some(charge) = &mut charge {
-            charge.retain(Dimension::PhysicalJobs, 0);
-            charge.retain(Dimension::InFlightBytes, 0);
-            charge.retain(Dimension::Backings, 0);
-            charge.retain(Dimension::BackingBytes, 0);
+            charge
+                .retain(Dimension::PhysicalJobs, 0)
+                .expect("live dimension");
+            charge
+                .retain(Dimension::InFlightBytes, 0)
+                .expect("live dimension");
+            charge
+                .retain(Dimension::Backings, 0)
+                .expect("live dimension");
+            charge
+                .retain(Dimension::BackingBytes, 0)
+                .expect("live dimension");
             charge.commit(Dimension::InputBytes, n);
             charge.commit(Dimension::OutputBytes, if text { n } else { 0 });
             charge.commit(Dimension::CopiedBytes, n * if text { 2 } else { 1 });
-            charge.retain(Dimension::CopyBytes, n * if text { 2 } else { 1 });
+            charge
+                .retain(Dimension::CopyBytes, n * if text { 2 } else { 1 })
+                .expect("live dimension");
         }
         let text_charge = if text {
             charge.as_mut().map(|c| c.split(Dimension::CopyBytes, n))

@@ -385,7 +385,11 @@ impl Owner {
 impl Drop for Owner {
     fn drop(&mut self) {
         if self.ownership == Ownership::Session {
-            self.native.0.lock().unwrap().close();
+            self.native
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .close();
         }
     }
 }
@@ -418,7 +422,7 @@ impl Drop for ReadBuffer {
             retirement
                 .0
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .status
                 .events
                 .push(Event::BufferRetired);
@@ -434,7 +438,7 @@ impl Drop for Buffer {
         self.retirement
             .0
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .status
             .events
             .push(Event::BufferRetired);
@@ -493,6 +497,35 @@ impl Completion {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    #[test]
+    fn poisoned_native_storage_still_retires() {
+        let owner = Owner::new(PathBuf::from("never-open"), Ownership::Session);
+        let retirement = owner.retirement();
+        assert!(std::panic::catch_unwind(|| {
+            let _guard = retirement.0.lock().unwrap();
+            panic!("poison native storage");
+        })
+        .is_err());
+        drop(Buffer {
+            bytes: [0; 3],
+            retirement: retirement.clone(),
+        });
+        drop(ReadBuffer::View {
+            lease: None,
+            retirement: retirement.clone(),
+        });
+        drop(owner);
+        let native = retirement
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(native.status.cleanup, Cleanup::Closed);
+        assert_eq!(
+            native.status.events,
+            [Event::BufferRetired, Event::BufferRetired, Event::Close]
+        );
+    }
+
     #[test]
     fn injected_spawn_refusal_retires_buffer_and_preserves_file() {
         let mut owner =

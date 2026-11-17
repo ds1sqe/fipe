@@ -24,7 +24,7 @@ pub use snapshot::Snapshot;
 /// A native accounting refusal, before any counter is changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountingError {
-    /// The summed reservation cannot be represented, or the book roles alias.
+    /// The amount sum overflows, book roles alias, or retain names a cumulative dimension.
     Exhausted,
     /// A global or local dimension cannot admit the reservation.
     Budget(Dimension),

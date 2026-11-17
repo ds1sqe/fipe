@@ -115,8 +115,8 @@ impl Charge {
         let i = dimension as usize;
         let reserved = self.amounts[i];
         assert!(actual <= reserved);
-        for book in std::iter::once(&self.global).chain(self.local.iter()) {
-            let mut ledger = book.0.lock().unwrap();
+        let (mut g, mut l) = self.global.lock_pair(self.local.as_ref());
+        for ledger in std::iter::once(&mut *g).chain(l.as_deref_mut()) {
             ledger.used.amounts[i] -= reserved - actual;
             ledger.used.reserved[i] -= reserved;
             ledger.used.committed[i] += actual;
@@ -136,21 +136,34 @@ impl Charge {
             amounts,
         }
     }
-    pub fn retain(&mut self, dimension: Dimension, actual: u64) {
+    /// Refund unused live occupancy; cumulative dimensions are refused unchanged.
+    pub fn retain(
+        &mut self,
+        dimension: Dimension,
+        actual: u64,
+    ) -> Result<(), AccountingError> {
+        if cumulative(dimension) {
+            return Err(AccountingError::Exhausted);
+        }
         let i = dimension as usize;
         assert!(actual <= self.amounts[i]);
         let refund = self.amounts[i] - actual;
-        self.global.0.lock().unwrap().used.amounts[i] -= refund;
-        if let Some(local) = &self.local {
-            local.0.lock().unwrap().used.amounts[i] -= refund;
+        let (mut g, mut l) = self.global.lock_pair(self.local.as_ref());
+        for ledger in std::iter::once(&mut *g).chain(l.as_deref_mut()) {
+            ledger.used.amounts[i] -= refund;
         }
         self.amounts[i] = actual;
+        Ok(())
     }
 }
 impl Drop for Charge {
     fn drop(&mut self) {
         for book in std::iter::once(&self.global).chain(self.local.iter()) {
-            let mut ledger = book.0.lock().unwrap();
+            // Poison must not cause a second panic during charge retirement.
+            let mut ledger = book
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for (i, &n) in self.amounts.iter().enumerate() {
                 ledger.used.amounts[i] -= n;
                 if cumulative(DIMENSIONS[i]) {
@@ -282,6 +295,150 @@ mod tests {
         bounded("accounting::tests::opposite_role_drops_complete", || {
             opposite_roles(Interleaving::DropDrop);
         });
+    }
+
+    #[test]
+    fn cumulative_retain_is_refused_without_changing_counters() {
+        for dimension in DIMENSIONS.into_iter().filter(|&d| cumulative(d)) {
+            let global = Ledger::new(Limits::default());
+            let local = Ledger::new(Limits::default());
+            let mut charge =
+                Charge::reserve(&global, Some(&local), &[(dimension, 10)])
+                    .unwrap();
+            let before = Ledger::accounting(&global);
+            assert_eq!(
+                charge.retain(dimension, 4),
+                Err(AccountingError::Exhausted)
+            );
+            assert_eq!(Ledger::accounting(&global), before);
+            assert_eq!(Ledger::accounting(&local), before);
+            charge.commit(dimension, 2);
+            drop(charge);
+            for book in [&global, &local] {
+                let after = Ledger::accounting(book);
+                assert_eq!(after.used(dimension), 2);
+                assert_eq!(after.committed(dimension), 2);
+                assert_eq!(after.reserved(dimension), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn cumulative_retain_at_max_is_refused_without_overflow() {
+        let book = Ledger::new(
+            Limits::default().with(Dimension::InputBytes, u64::MAX),
+        );
+        let mut charge =
+            Charge::reserve(&book, None, &[(Dimension::InputBytes, u64::MAX)])
+                .unwrap();
+        let before = Ledger::accounting(&book);
+        assert_eq!(
+            charge.retain(Dimension::InputBytes, 0),
+            Err(AccountingError::Exhausted)
+        );
+        assert_eq!(Ledger::accounting(&book), before);
+        assert_eq!(
+            Charge::reserve(&book, None, &[(Dimension::InputBytes, 1)]).err(),
+            Some(AccountingError::Budget(Dimension::InputBytes))
+        );
+        assert_eq!(Ledger::accounting(&book), before);
+        drop(charge);
+        let charge =
+            Charge::reserve(&book, None, &[(Dimension::InputBytes, 1)])
+                .unwrap();
+        drop(charge);
+        assert_eq!(Ledger::accounting(&book), Accounting::default());
+    }
+
+    #[test]
+    fn live_retain_refunds_both_books() {
+        for dimension in DIMENSIONS.into_iter().filter(|&d| !cumulative(d)) {
+            let global = Ledger::new(Limits::default());
+            let local = Ledger::new(Limits::default());
+            let mut charge =
+                Charge::reserve(&global, Some(&local), &[(dimension, 10)])
+                    .unwrap();
+            charge.retain(dimension, 4).unwrap();
+            for book in [&global, &local] {
+                assert_eq!(Ledger::accounting(book).live(dimension), 4);
+            }
+            drop(charge);
+            assert_eq!(Ledger::accounting(&global), Accounting::default());
+            assert_eq!(Ledger::accounting(&local), Accounting::default());
+        }
+    }
+
+    #[test]
+    fn poisoned_books_retire_during_unwind() {
+        bounded(
+            "accounting::tests::poisoned_books_retire_during_unwind",
+            || {
+                use std::panic::{catch_unwind, AssertUnwindSafe};
+                let global = Ledger::new(Limits::default());
+                let local = Ledger::new(Limits::default());
+                let charge = Charge::reserve(
+                    &global,
+                    Some(&local),
+                    &[(Dimension::Tasks, 1), (Dimension::InputBytes, 2)],
+                )
+                .unwrap();
+                for book in [&global, &local] {
+                    assert!(catch_unwind(|| {
+                        let _guard = book.0.lock().unwrap();
+                        panic!("poison book");
+                    })
+                    .is_err());
+                }
+                assert!(catch_unwind(AssertUnwindSafe(|| {
+                    let _charge = charge;
+                    panic!("unwind with charge");
+                }))
+                .is_err());
+                for book in [&global, &local] {
+                    let ledger = book
+                        .0
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    assert_eq!(ledger.used, Accounting::default());
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn poisoned_transition_does_not_partially_refund() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        for dimension in [Dimension::Tasks, Dimension::InputBytes] {
+            for poison_global in [false, true] {
+                let global = Ledger::new(Limits::default());
+                let local = Ledger::new(Limits::default());
+                let mut charge =
+                    Charge::reserve(&global, Some(&local), &[(dimension, 10)])
+                        .unwrap();
+                let poisoned = if poison_global { &global } else { &local };
+                assert!(catch_unwind(|| {
+                    let _guard = poisoned.0.lock().unwrap();
+                    panic!("poison one book");
+                })
+                .is_err());
+                assert!(catch_unwind(AssertUnwindSafe(|| {
+                    if cumulative(dimension) {
+                        charge.commit(dimension, 2);
+                    } else {
+                        charge.retain(dimension, 4).unwrap();
+                    }
+                }))
+                .is_err());
+                drop(charge);
+                for book in [&global, &local] {
+                    let ledger = book
+                        .0
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    assert_eq!(ledger.used, Accounting::default());
+                }
+            }
+        }
     }
 
     #[test]
