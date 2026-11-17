@@ -178,6 +178,7 @@ pub struct CheckedMachine<'binding, H, R> {
     /// The owner identity every `CallId` of this machine carries.
     pub(super) identity: Rc<()>,
     pub(super) terminal: Option<super::transfer::Terminal>,
+    data_entry: bool,
     runs: u64,
     requests: u64,
     /// Per counter, the largest charge of an accepting entry meter since
@@ -208,12 +209,30 @@ struct Installed<'binding, H, R> {
     root: Option<RetainedEntry>,
 }
 struct RetainedEntry(Value);
+impl RetainedEntry {
+    const fn take(&mut self) -> Value {
+        core::mem::replace(&mut self.0, Value::Unit)
+    }
+}
 impl Drop for RetainedEntry {
     fn drop(&mut self) {
         crate::value::resource::Values::drain(core::mem::replace(
             &mut self.0,
             Value::Unit,
         ));
+    }
+}
+impl<H, R> Installed<'_, H, R> {
+    fn clear_values(&mut self) {
+        self.root = None;
+        self.facts = None;
+        if let Some(value) = self.input.take() {
+            crate::value::resource::Values::drain(value);
+        }
+        for (value, ty) in self.replies.drain(..) {
+            crate::value::resource::Values::drain(value);
+            drop(crate::value::resource::Forest(alloc::vec![ty]));
+        }
     }
 }
 #[cfg(test)]
@@ -250,6 +269,11 @@ struct Deferred {
 }
 /// Proved Host bindings, reached natives and deferred transports.
 type Proved = (Vec<(usize, usize)>, Vec<usize>, Vec<Deferred>);
+#[derive(Clone, Copy)]
+struct RetainedProof<'a> {
+    coverage: Option<&'a super::transfer::source::Coverage>,
+    target: &'a Catalog,
+}
 
 #[cfg(test)]
 mod transfer_entry_proof_tests {
@@ -307,7 +331,10 @@ mod transfer_entry_proof_tests {
                 &prepared,
                 roots,
                 Some((root, Some(input))),
-                coverage,
+                RetainedProof {
+                    coverage,
+                    target: prepared.target_catalog(),
+                },
                 &meter,
             )
             .map(|_| ())
@@ -385,6 +412,193 @@ mod transfer_entry_proof_tests {
             "later input cannot authorize omitted callback/global code"
         );
         assert_eq!(machine.charged(), fuel);
+    }
+
+    #[test]
+    fn imported_root_refuses_later_input_code_and_its_omitted_global() {
+        use super::test_host::{declarations, profile, Host, NET};
+        let mut source = CheckedSession::new(
+            declarations(&[("net", NET)]),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let binding = profile(&[("net", NET)], &["tcp"], None);
+        let mut machine = CheckedMachine::new(Rc::clone(&binding), None);
+        let crate::embed::Outcome::Done(Ok(first)) = source.line("use net\nsecret = 7\ng: Integer -> Integer = n => net.tcp (secret + n)\ng") else { panic!("callback source") };
+        let crate::embed::Outcome::Done(Ok(callback)) = machine
+            .run(first.executable().unwrap(), RunLimits::default())
+            .unwrap()
+        else {
+            panic!("callback")
+        };
+        let crate::embed::Outcome::Done(Ok(second)) =
+            source.line("f: (Integer -> Integer) -> Integer = cb => cb 1\nf")
+        else {
+            panic!("root source")
+        };
+        let _ = machine
+            .run(second.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let root = machine.retain_result().unwrap();
+        let limits = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
+        };
+        let packet = machine.export(&root, limits).unwrap();
+        let (mut destination, root) =
+            CheckedMachine::import(packet, binding, None, limits)
+                .unwrap_or_else(|failure| {
+                    panic!("import: {:?}", failure.into_parts().1)
+                });
+        assert_eq!(
+            destination.globals().count(),
+            0,
+            "secret and unrelated globals were omitted"
+        );
+        let fuel = destination.charged();
+        assert!(matches!(
+            destination.run_root(&root, Some(callback), RunLimits::default()),
+            Err(RunError::InvalidReference { .. })
+        ));
+        assert_eq!(destination.charged(), fuel);
+        let host = Host::default();
+        assert_eq!((host.tcp, host.reads, host.writes), (0, 0, 0));
+        assert!(matches!(
+            destination.dispatch(&mut Host::default(), RunLimits::default()),
+            Err(RunError::InvalidCall)
+        ));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one reply transaction preserves the request, fuel and counters across refusal and recovery"
+    )]
+    fn imported_root_refuses_uncovered_reply_before_publishing_it() {
+        use crate::admission::{Entry, Invocation, Transport};
+        use crate::embed::{Outcome, Reply};
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("io", "pub echo: Integer -> Integer\npub give: () -> ((Integer -> Integer) * Integer)").unwrap();
+        let gives = Rc::new(core::cell::Cell::new(0));
+        let echoes = Rc::new(core::cell::Cell::new(0));
+        let binding = |callback: Option<Value>| {
+            let interface =
+                Interface::check(&declarations, &[], Limits::default())
+                    .unwrap();
+            let mut entries = Vec::new();
+            for (selector, member) in interface.members().iter().enumerate() {
+                if member.member.name == "echo" {
+                    let count = Rc::clone(&echoes);
+                    entries.push(Entry::new(
+                        interface.provider(selector).unwrap(),
+                        Transport::Value,
+                        move |&mut (), call: Invocation<'_>| {
+                            count.set(count.get() + 1);
+                            Reply::Value(Ok(call.arguments()[0].clone()))
+                        },
+                    ));
+                } else if member.member.name == "give" {
+                    let count = Rc::clone(&gives);
+                    let callback = callback.clone();
+                    entries.push(Entry::new(
+                        interface.provider(selector).unwrap(),
+                        Transport::Value,
+                        move |&mut (), _: Invocation<'_>| {
+                            count.set(count.get() + 1);
+                            Reply::Value(
+                                callback
+                                    .clone()
+                                    .map(|callback| {
+                                        Value::Tuple(Rc::new(alloc::vec![
+                                            callback,
+                                            Value::Int(0)
+                                        ]))
+                                    })
+                                    .ok_or_else(|| {
+                                        "no callback supplied".into()
+                                    }),
+                            )
+                        },
+                    ));
+                }
+            }
+            Rc::new(
+                Profile::new(interface, entries, ProfileLimits::default())
+                    .unwrap(),
+            )
+        };
+        let mut source = CheckedSession::new(
+            declarations.clone(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = CheckedMachine::new(binding(None), None);
+        let Outcome::Done(Ok(first)) = source.line("use io\nsecret = 7\ng: Integer -> Integer = n => io.echo (secret + n)\ng") else { panic!("callback source") };
+        let Outcome::Done(Ok(callback)) = machine
+            .run(first.executable().unwrap(), RunLimits::default())
+            .unwrap()
+        else {
+            panic!("callback")
+        };
+        let Outcome::Done(Ok(second)) = source.line(
+            "f: () -> ((Integer -> Integer) * Integer) = _ => io.give ()\nf",
+        ) else {
+            panic!("root source")
+        };
+        let _ = machine
+            .run(second.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let root = machine.retain_result().unwrap();
+        let limits = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
+        };
+        let packet = machine.export(&root, limits).unwrap();
+        let (mut destination, root) = CheckedMachine::import(
+            packet,
+            binding(Some(callback)),
+            None,
+            limits,
+        )
+        .unwrap_or_else(|failure| {
+            panic!("import: {:?}", failure.into_parts().1)
+        });
+        let outcome = destination
+            .run_root(&root, Some(Value::Unit), RunLimits::default())
+            .unwrap();
+        assert!(matches!(outcome, Outcome::Request(_)), "{outcome:?}");
+        assert_eq!((gives.get(), echoes.get()), (0, 0));
+        let (call, reply) = destination
+            .dispatch(&mut (), RunLimits::default())
+            .unwrap()
+            .into_parts();
+        assert_eq!((gives.get(), echoes.get()), (1, 0));
+        let fuel = destination.charged();
+        assert!(matches!(
+            destination.reply(&call, reply, RunLimits::default()),
+            Err(RunError::InvalidReference { .. })
+        ));
+        assert_eq!(destination.charged(), fuel);
+        assert_eq!((gives.get(), echoes.get()), (1, 0));
+        assert!(matches!(
+            destination.dispatch(&mut (), RunLimits::default()),
+            Err(RunError::AlreadyDispatched)
+        ));
+        assert!(matches!(
+            destination
+                .reply(
+                    &call,
+                    Reply::Value(Err("declined".into())),
+                    RunLimits::default()
+                )
+                .unwrap(),
+            Outcome::Done(Err(_))
+        ));
+        assert_eq!((gives.get(), echoes.get()), (1, 0));
     }
 }
 /// The emitted owned Request and its original binding while it is owed.
@@ -671,7 +885,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &prepared,
             roots,
             None,
-            Some(&coverage),
+            RetainedProof {
+                coverage: Some(&coverage),
+                target: &run.catalog,
+            },
             &run_meter,
         )?;
         Ok(machine)
@@ -690,6 +907,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             owed: None,
             identity: Rc::new(()),
             terminal: None,
+            data_entry: false,
             runs: 0,
             requests: 0,
             #[cfg(test)]
@@ -789,6 +1007,186 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered root gate borrows old state until the single install boundary"
+    )]
+    pub(super) fn enter_root(
+        &mut self,
+        owner: &Rc<()>,
+        root: &Value,
+        origin: Option<&Executable>,
+        input: Option<Value>,
+        limits: super::RunLimits,
+    ) -> Result<(), RunError> {
+        use crate::vm::admission as vm;
+        let mut input = input.map(RetainedEntry);
+        let meter = Rc::new(RunMeter::new(limits));
+        meter.work(1)?;
+        if !Rc::ptr_eq(owner, &self.identity) {
+            return Err(RunError::InvalidCall);
+        }
+        let mut source = false;
+        vm::visit_values(root, &meter, |value| {
+            source |= matches!(
+                value,
+                Value::Record(_)
+                    | Value::Function(_)
+                    | Value::Meaning(_)
+                    | Value::Packed(_)
+                    | Value::Resource(_)
+            );
+            Ok(())
+        })?;
+        if !source {
+            if input.is_some() {
+                return Err(RunError::InputArity { spots: 0 });
+            }
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            self.spent(&meter);
+            if let Some(installed) = &mut self.installed {
+                installed.clear_values();
+            }
+            self.runs += 1;
+            self.terminal = None;
+            self.owed = None;
+            self.data_entry = true;
+            vm::queue_retained_data(&mut self.machine, root.clone());
+            return Ok(());
+        }
+        let origin = origin.ok_or(RunError::InvalidCall)?;
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        if !Rc::ptr_eq(&origin.0.owner, &installed.code.0.owner) {
+            return Err(RunError::StaleContext {
+                at: Locator::default(),
+            });
+        }
+        let latest = origin
+            .0
+            .owner
+            .latest(&meter)?
+            .ok_or(RunError::MissingProducer)?;
+        let program = self.machine.program().ok_or(RunError::InvalidCall)?;
+        vm::transfer_value_generations(
+            program,
+            vm::transfer_shapes(&self.machine),
+            root,
+            &origin.0.catalog,
+            &latest,
+            &meter,
+        )?;
+        let shape = vm::root_application(
+            program,
+            vm::transfer_shapes(&self.machine),
+            root,
+            input.is_some(),
+            &meter,
+        )?;
+        let module_count = installed.catalog.tables.borrow().modules.len();
+        meter.edges(module_count)?;
+        let mut modules = Vec::new();
+        if shape.is_some() {
+            if let Some(coverage) = &installed.coverage {
+                if coverage.modules.len() != module_count {
+                    return Err(RunError::InvalidReference {
+                        at: Locator::default(),
+                    });
+                }
+                modules.extend_from_slice(&coverage.modules);
+            } else {
+                modules.resize(module_count, true);
+            }
+        } else {
+            modules.resize(module_count, false);
+        }
+        let prepared = vm::prepare_root(
+            &self.machine,
+            &installed.code,
+            &installed.bodies,
+            &installed.catalog,
+            &modules,
+            &meter,
+        )?;
+        let mut roots = if let Some(input) = &input {
+            super::graph::InputRoots::collect(
+                &input.0,
+                &shape.as_ref().ok_or(RunError::InvalidCall)?.parameters()[0],
+                &prepared.program().tables.borrow(),
+                prepared.prelude(),
+                &meter,
+            )?
+        } else {
+            super::graph::InputRoots {
+                callables: Vec::new(),
+            }
+        };
+        roots.callables.extend(
+            super::graph::InputRoots::retained(
+                root,
+                &prepared.program().tables.borrow(),
+                &meter,
+            )?
+            .callables,
+        );
+        let (hosts, natives, deferred) = self.prove_retained(
+            &self.profile,
+            &prepared,
+            roots,
+            shape
+                .as_ref()
+                .map(|_| (root, input.as_ref().map(|input| &input.0))),
+            RetainedProof {
+                coverage: installed.coverage.as_deref(),
+                target: &latest,
+            },
+            &meter,
+        )?;
+        let catalog = Rc::clone(&installed.catalog);
+        let coverage = installed.coverage.as_ref().map(Rc::clone);
+        let epoch = installed.epoch
+            + u64::from(!Rc::ptr_eq(&installed.profile, &self.profile));
+        meter.edges(6 + usize::from(input.is_some()))?;
+        let ready = prepared.finish(&natives, &meter)?;
+        self.spent(&meter);
+        let (_program, bodies, code) = ready.install(&mut self.machine);
+        if let Some(installed) = &mut self.installed {
+            installed.clear_values();
+        }
+        self.runs += 1;
+        self.terminal = None;
+        self.owed = None;
+        self.data_entry = shape.is_none();
+        self.installed = Some(Installed {
+            code,
+            catalog,
+            bodies,
+            run: self.runs,
+            profile: Rc::clone(&self.profile),
+            epoch,
+            hosts,
+            natives,
+            deferred,
+            input: input.as_ref().map(|input| input.0.clone()),
+            replies: Vec::new(),
+            facts: None,
+            coverage,
+            root: Some(RetainedEntry(root.clone())),
+        });
+        if let Some(shape) = shape {
+            vm::begin_retained_call(
+                &mut self.machine,
+                root.clone(),
+                input.as_mut().map(RetainedEntry::take),
+                shape,
+                modules,
+            );
+        } else {
+            vm::queue_retained_data(&mut self.machine, root.clone());
+        }
+        Ok(())
+    }
+
     /// Begin a stepped run of `code` after the complete admission gate.
     ///
     /// A line refused here stays published in its [`CheckedSession`]:
@@ -875,6 +1273,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             None => 0,
         };
         self.runs += 1;
+        self.data_entry = false;
         self.terminal = None;
         self.owed = None;
         self.installed = Some(Installed {
@@ -930,7 +1329,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 prepared,
                 roots,
                 Some((root, input)),
-                installed.coverage.as_deref(),
+                RetainedProof {
+                    coverage: installed.coverage.as_deref(),
+                    target: prepared.target_catalog(),
+                },
                 meter,
             );
         }
@@ -993,7 +1395,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         prepared: &'a crate::vm::admission::PreparedProgram,
         mut roots: super::graph::InputRoots<'a>,
         entry: Option<(&'a Value, Option<&'a Value>)>,
-        coverage: Option<&super::transfer::source::Coverage>,
+        proof: RetainedProof<'_>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
         use crate::vm::admission as vm;
@@ -1022,7 +1424,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             prepared.shapes(),
             &bodies,
             vm::ReferenceOrigins::Bodies(prepared.owners()),
-            prepared.target_catalog(),
+            proof.target,
             meter,
         )?;
         let trace = roots.calls_root(
@@ -1041,14 +1443,19 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             prepared.shapes(),
             &bodies,
             vm::ReferenceOrigins::Bodies(prepared.owners()),
-            prepared.target_catalog(),
+            proof.target,
             meter,
         )?;
-        if let Some(coverage) = coverage {
+        if let Some(coverage) = proof.coverage {
             vm::transfer_check_coverage(program, &references, coverage, meter)?;
         }
         let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
-        if let Some(at) = trace.first_incomplete(program, meter)? {
+        let incomplete = if entry.is_some() {
+            trace.first_incomplete(program, meter)?
+        } else {
+            trace.first_incomplete_staged(program, meter)?
+        };
+        if let Some(at) = incomplete {
             return Err(RunError::Incomplete { at });
         }
         let deferred = bindings
@@ -1074,6 +1481,21 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         limits: super::RunLimits,
     ) -> Result<Stop, RunError> {
         let meter = RunMeter::new(limits);
+        if self.data_entry {
+            let stop =
+                crate::vm::admission::take_retained_data(&mut self.machine)
+                    .ok_or(RunError::InvalidCall)?;
+            let Stop::Done(result) = &stop else {
+                return Err(RunError::InvalidCall);
+            };
+            self.terminal =
+                result.as_ref().ok().map(super::transfer::Terminal::new);
+            self.data_entry = false;
+            if let Some(installed) = &mut self.installed {
+                installed.root = None;
+            }
+            return Ok(stop);
+        }
         if let Some(owed) = &self.owed {
             if crate::vm::admission::waiting(&self.machine) {
                 return Ok(Stop::Request(owed.request.clone()));
@@ -1093,8 +1515,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         }
         let Stop::Request(request) = &stop else {
             if matches!(stop, Stop::Done(_)) {
-                self.installed.as_mut().ok_or(RunError::InvalidCall)?.facts =
-                    None;
+                let installed =
+                    self.installed.as_mut().ok_or(RunError::InvalidCall)?;
+                installed.facts = None;
+                installed.root = None;
             }
             return Ok(stop);
         };
@@ -1644,6 +2068,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         self.owed = None;
         if let Some(installed) = &mut self.installed {
             installed.facts = None;
+            installed.root = None;
         }
         self.machine.abandon()
     }
@@ -1857,7 +2282,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     }
 
     /// Step to the next Host request or the end of the run.
-    fn advance(
+    pub(super) fn advance(
         &mut self,
         limits: super::RunLimits,
     ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {

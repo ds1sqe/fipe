@@ -207,6 +207,7 @@ pub struct Machine {
     lines: Vec<(usize, Value)>,
     /// The host input of the run in progress, if it takes one.
     input: Option<Input>,
+    retained_entry: Option<admission::RetainedCall>,
 }
 
 impl Drop for Machine {
@@ -223,6 +224,7 @@ impl Drop for Machine {
         self.clear_stops();
         self.clear_lines();
         self.clear_input();
+        self.retained_entry = None;
     }
 }
 
@@ -360,6 +362,7 @@ impl Machine {
             stops: VecDeque::new(),
             lines: Vec::new(),
             input: None,
+            retained_entry: None,
         }
     }
 
@@ -545,6 +548,7 @@ impl Machine {
     }
 
     fn reset_run(&mut self) {
+        self.retained_entry = None;
         self.charged = 0;
         self.frames.clear();
         self.clear_environment();
@@ -671,6 +675,13 @@ impl Machine {
                 program.inits[position..].iter().enumerate()
             {
                 work.proof(1)?;
+                if self
+                    .retained_entry
+                    .as_ref()
+                    .is_some_and(|entry| !entry.allows_module(*module))
+                {
+                    continue;
+                }
                 if !self.initialized[*module] {
                     return Ok((Some(Stage::Init(position + offset)), *body));
                 }
@@ -718,6 +729,7 @@ impl Machine {
     }
 
     fn end(&mut self) {
+        self.retained_entry = None;
         self.frames.clear();
         self.clear_environment();
         self.waiting = None;

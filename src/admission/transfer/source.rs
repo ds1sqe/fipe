@@ -1940,6 +1940,212 @@ mod tests {
     };
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "genuine compiled init/main effects distinguish the pending-state fixture and two destination invocations"
+    )]
+    fn pending_initializer_runs_once_before_root_and_never_source_main() {
+        use crate::admission::{Entry, Invocation, Transport};
+        use crate::embed::Reply;
+        fn binding(
+            declarations: &crate::decl::Declarations,
+        ) -> Rc<Profile<'static, Vec<i64>, Reply>> {
+            let interface =
+                Interface::check(declarations, &[], Limits::default()).unwrap();
+            let selector = interface
+                .members()
+                .iter()
+                .position(|member| member.member.name == "echo")
+                .unwrap();
+            let entry = Entry::new(
+                interface.provider(selector).unwrap(),
+                Transport::Value,
+                |calls: &mut Vec<i64>, call: Invocation<'_>| {
+                    let [Value::Int(value)] = call.arguments() else {
+                        panic!("integer call")
+                    };
+                    calls.push(*value);
+                    Reply::Value(Ok(Value::Int(*value)))
+                },
+            );
+            Rc::new(
+                Profile::new(
+                    interface,
+                    alloc::vec![entry],
+                    ProfileLimits::default(),
+                )
+                .unwrap(),
+            )
+        }
+        fn finish(
+            machine: &mut CheckedMachine<'_, Vec<i64>, Reply>,
+            calls: &mut Vec<i64>,
+            mut outcome: Outcome<core::result::Result<Value, crate::vm::Fault>>,
+        ) -> Value {
+            loop {
+                match outcome {
+                    Outcome::Done(value) => return value.unwrap(),
+                    Outcome::Request(_) => {
+                        let (call, reply) = machine
+                            .dispatch(calls, RunLimits::default())
+                            .unwrap()
+                            .into_parts();
+                        outcome = machine
+                            .reply(&call, reply, RunLimits::default())
+                            .unwrap();
+                    }
+                }
+            }
+        }
+        let mut declarations = crate::decl::Declarations::new();
+        declarations
+            .module("io", "pub echo: Integer -> Integer")
+            .unwrap();
+        let code = crate::admission::Executable::check_source("use state\nuse io\nio.echo 999\nstate.f", declarations.clone(), alloc::vec![("state".into(), "use io\npub saved = io.echo 10\npub f: Integer -> Integer = n => io.echo (saved + n)".into())], crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let mut machine = CheckedMachine::new(binding(&declarations), None);
+        let mut source_calls = Vec::new();
+        let outcome = machine.run(&code, RunLimits::default()).unwrap();
+        assert!(matches!(
+            finish(&mut machine, &mut source_calls, outcome),
+            Value::Function(_)
+        ));
+        assert_eq!(source_calls, [10, 999]);
+        let root = machine.retain_result().unwrap();
+        let limits = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
+        };
+        let mut meter = Meter::new(limits).unwrap();
+        let mut run = Owner::new(
+            machine
+                .transfer_export(
+                    &root.value,
+                    root.origin.as_ref().unwrap(),
+                    &mut meter,
+                )
+                .unwrap(),
+        );
+        let original = run.get();
+        let module = original
+            .program
+            .tables
+            .borrow()
+            .modules
+            .iter()
+            .position(|module| module.label == "state")
+            .unwrap();
+        let init = original
+            .program
+            .inits
+            .iter()
+            .find(|(index, _)| *index == module)
+            .unwrap()
+            .1;
+        let Value::Function(function) = &original.root else {
+            panic!("root")
+        };
+        let references = crate::vm::admission::program_generation_references(
+            &original.program,
+            &original.shapes,
+            &[function.body, init],
+            crate::vm::admission::ReferenceOrigins::Bodies(&original.owners),
+            &original.catalog,
+            &Rc::clone(&meter.run),
+        )
+        .unwrap();
+        let coverage = crate::vm::admission::transfer_dependencies(
+            &original.program,
+            &references,
+            &mut meter,
+        )
+        .unwrap();
+        let mut stores = Vec::new();
+        for block in &original.program.bodies[init].blocks {
+            for statement in &block.statements {
+                if let crate::mir::Statement::Store { definition, .. } =
+                    statement
+                {
+                    stores.push(*definition);
+                }
+            }
+        }
+        // The code, value and metadata are genuine checked output. Only the
+        // copied saved state is reset to its pending form; source VM is intact.
+        let staged = run.0.as_mut().unwrap();
+        staged.initialized[module] = false;
+        for (index, global) in staged.globals.iter_mut().enumerate() {
+            let state = if !coverage.globals[index] {
+                Global::Unavailable
+            } else if stores.contains(&index) {
+                Global::Unset
+            } else {
+                crate::vm::admission::transfer_global(&machine.machine, index)
+                    .map_or(Global::Unset, |value| {
+                        Global::Completed(value.clone())
+                    })
+            };
+            core::mem::replace(global, state).release();
+        }
+        staged.coverage = coverage;
+        assert!(!staged.coverage.bodies[staged.program.main]);
+        let mut meter = Meter::new(limits).unwrap();
+        let snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
+        let packet = super::super::TransferPacket {
+            schema: super::super::SCHEMA,
+            build: core::any::TypeId::of::<super::super::TransferBuild>(),
+            root: super::super::Atom::Unit,
+            nodes: Vec::new(),
+            source: Some(snapshot),
+            charges: meter.finish(),
+        };
+        let (mut destination, root) = CheckedMachine::import(
+            packet,
+            binding(&declarations),
+            None,
+            limits,
+        )
+        .unwrap_or_else(|failure| {
+            panic!("pending import: {:?}", failure.into_parts().1)
+        });
+        let mut calls = Vec::new();
+        destination
+            .begin_root(&root, Some(Value::Int(2)), RunLimits::default())
+            .unwrap();
+        assert!(calls.is_empty());
+        let result = loop {
+            match destination.next_stop(RunLimits::default()).unwrap() {
+                crate::vm::Stop::Request(_) => {
+                    let (call, reply) = destination
+                        .dispatch(&mut calls, RunLimits::default())
+                        .unwrap()
+                        .into_parts();
+                    let outcome = destination
+                        .reply(&call, reply, RunLimits::default())
+                        .unwrap();
+                    break finish(&mut destination, &mut calls, outcome);
+                }
+                crate::vm::Stop::Done(result) => break result.unwrap(),
+                _ => (),
+            }
+        };
+        assert_eq!(result, Value::Int(12));
+        assert_eq!(calls, [10, 12]);
+        let outcome = destination
+            .run_root(&root, Some(Value::Int(3)), RunLimits::default())
+            .unwrap();
+        assert_eq!(
+            finish(&mut destination, &mut calls, outcome),
+            Value::Int(13)
+        );
+        assert_eq!(
+            calls,
+            [10, 12, 13],
+            "initializer once; main's 999 never runs"
+        );
+        assert_eq!(source_calls, [10, 999]);
+    }
+
+    #[test]
     fn complete_checked_source_and_captured_alias_roundtrip() {
         fn send<T: Send>() {}
         send::<Snapshot>();

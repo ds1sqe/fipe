@@ -44,6 +44,267 @@ fn unwrap_import<T>(result: Result<T, ImportFailure>) -> T {
     })
 }
 
+fn tracing_profile() -> Rc<Profile<'static, Vec<i64>, Reply>> {
+    let interface = Interface::check(
+        &header("pub echo: Integer -> Integer"),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
+    let selector = interface
+        .members()
+        .iter()
+        .position(|member| member.member.name == "echo")
+        .unwrap();
+    let entry = Entry::new(
+        interface.provider(selector).unwrap(),
+        Transport::Value,
+        |host: &mut Vec<i64>, call: Invocation<'_>| {
+            let [Value::Int(value)] = call.arguments() else {
+                panic!("checked integer")
+            };
+            host.push(*value);
+            Reply::Value(Ok(Value::Int(*value)))
+        },
+    );
+    Rc::new(
+        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+    )
+}
+
+fn finish_trace(
+    machine: &mut CheckedMachine<'_, Vec<i64>, Reply>,
+    host: &mut Vec<i64>,
+    mut outcome: Outcome<Result<Value, fipe::vm::Fault>>,
+) -> Value {
+    loop {
+        match outcome {
+            Outcome::Done(value) => return value.unwrap(),
+            Outcome::Request(_) => {
+                let (call, reply) = machine
+                    .dispatch(host, RunLimits::default())
+                    .unwrap()
+                    .into_parts();
+                outcome =
+                    machine.reply(&call, reply, RunLimits::default()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn retained_callable_runs_on_another_thread_without_replaying_main() {
+    let (packet, expected_fuel) = std::thread::spawn(|| {
+        let mut source = CheckedSession::new(header("pub echo: Integer -> Integer"), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let code = code(&mut source, "use io\nio.echo 999\nf: Integer -> Integer = n => io.echo (n + 1)\nf");
+        let mut machine = CheckedMachine::new(tracing_profile(), None);
+        let mut calls = Vec::new();
+        let outcome = machine.run(&code, RunLimits::default()).unwrap();
+        assert!(matches!(finish_trace(&mut machine, &mut calls, outcome), Value::Function(_)));
+        assert_eq!(calls, [999]);
+        let root = machine.retain_result().unwrap();
+        calls.clear();
+        let outcome = machine.run_root(&root, Some(Value::Int(7)), RunLimits::default()).unwrap();
+        assert_eq!(finish_trace(&mut machine, &mut calls, outcome), Value::Int(8));
+        assert_eq!(calls, [8]);
+        let fuel = machine.charged();
+        let packet = machine.export(&root, TransferLimits { allocations: 256 * 1024 * 1024, ..TransferLimits::default() }).unwrap();
+        (packet, fuel)
+    }).join().unwrap();
+    std::thread::spawn(move || {
+        let (mut machine, root) = unwrap_import(CheckedMachine::import(
+            packet,
+            tracing_profile(),
+            None,
+            TransferLimits {
+                allocations: 256 * 1024 * 1024,
+                ..TransferLimits::default()
+            },
+        ));
+        let mut calls = Vec::new();
+        let outcome = machine
+            .run_root(&root, Some(Value::Int(7)), RunLimits::default())
+            .unwrap();
+        assert_eq!(
+            finish_trace(&mut machine, &mut calls, outcome),
+            Value::Int(8)
+        );
+        assert_eq!(calls, [8], "source main's 999 call never runs here");
+        assert_eq!(machine.charged(), expected_fuel);
+        let outcome = machine
+            .run_root(&root, Some(Value::Int(9)), RunLimits::default())
+            .unwrap();
+        assert_eq!(
+            finish_trace(&mut machine, &mut calls, outcome),
+            Value::Int(10)
+        );
+        assert_eq!(calls, [8, 10]);
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn root_refusals_precede_effects_and_reprofile_checks_the_active_entry() {
+    let mut source = CheckedSession::new(
+        header("pub echo: Integer -> Integer"),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let code = code(
+        &mut source,
+        "use io\nf: Integer -> Integer = n => io.echo n\nf",
+    );
+    let mut machine = CheckedMachine::new(tracing_profile(), None);
+    let _ = machine.run(&code, RunLimits::default()).unwrap();
+    let root = machine.retain_result().unwrap();
+    let missing = || {
+        Rc::new(
+            Profile::<Vec<i64>, Reply>::new(
+                Interface::check(
+                    &header("pub echo: Integer -> Integer"),
+                    &[],
+                    Limits::default(),
+                )
+                .unwrap(),
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        )
+    };
+    machine
+        .replace_profile(missing(), RunLimits::default())
+        .unwrap();
+    let fuel = machine.charged();
+    assert!(matches!(
+        machine.begin_root(&root, None, RunLimits::default()),
+        Err(RunError::InputArity { spots: 1 })
+    ));
+    assert!(matches!(
+        machine.begin_root(
+            &root,
+            Some(Value::text("wrong")),
+            RunLimits::default()
+        ),
+        Err(RunError::InputMismatch { .. })
+    ));
+    assert!(matches!(
+        machine.begin_root(&root, Some(Value::Int(7)), RunLimits::default()),
+        Err(RunError::MissingMember { .. })
+    ));
+    assert_eq!(machine.charged(), fuel);
+    let mut calls = Vec::new();
+    assert!(calls.is_empty());
+    machine
+        .replace_profile(tracing_profile(), RunLimits::default())
+        .unwrap();
+    machine
+        .begin_root(&root, Some(Value::Int(7)), RunLimits::default())
+        .unwrap();
+    let fuel = machine.charged();
+    assert!(matches!(
+        machine.replace_profile(missing(), RunLimits::default()),
+        Err(RunError::MissingMember { .. })
+    ));
+    assert_eq!(machine.charged(), fuel);
+    loop {
+        match machine.next_stop(RunLimits::default()).unwrap() {
+            fipe::vm::Stop::Request(_) => break,
+            fipe::vm::Stop::Done(result) => {
+                panic!("expected request: {result:?}")
+            }
+            _ => (),
+        }
+    }
+    assert!(calls.is_empty());
+    let (call, reply) = machine
+        .dispatch(&mut calls, RunLimits::default())
+        .unwrap()
+        .into_parts();
+    let outcome = machine.reply(&call, reply, RunLimits::default()).unwrap();
+    assert_eq!(
+        finish_trace(&mut machine, &mut calls, outcome),
+        Value::Int(7)
+    );
+    assert_eq!(calls, [7]);
+    assert!(matches!(
+        machine.next_stop(RunLimits::default()),
+        Err(RunError::InvalidCall)
+    ));
+}
+
+#[test]
+fn root_generic_input_and_runtime_faults_use_the_existing_driver() {
+    let mut source = session();
+    let code = code(&mut source, "identity = n => n\nidentity");
+    let mut machine = CheckedMachine::new(profile(), None);
+    let _ = machine.run(&code, RunLimits::default()).unwrap();
+    let root = machine.retain_result().unwrap();
+    assert!(matches!(
+        machine
+            .run_root(&root, Some(Value::Int(42)), RunLimits::default())
+            .unwrap(),
+        Outcome::Done(Ok(Value::Int(42)))
+    ));
+    machine.set_budget(Some(0));
+    assert!(matches!(
+        machine
+            .run_root(&root, Some(Value::Int(42)), RunLimits::default())
+            .unwrap(),
+        Outcome::Done(Err(_))
+    ));
+    machine.set_budget(None);
+    machine
+        .begin_root(&root, Some(Value::Int(7)), RunLimits::default())
+        .unwrap();
+    assert!(machine.abandon());
+    assert!(!machine.abandon());
+    assert!(matches!(
+        machine
+            .run_root(&root, Some(Value::Int(9)), RunLimits::default())
+            .unwrap(),
+        Outcome::Done(Ok(Value::Int(9)))
+    ));
+}
+
+#[test]
+fn recursive_nominal_results_and_global_value_cycles_execute_after_import() {
+    for text in [
+        "type Tree { Leaf(value: Integer), Branch(children: Vec<Tree>) }\ngrow: Integer -> Tree = n => if n == 0 { Leaf 7 } else { Branch [grow (n - 1)] }\ngrow",
+        "type Link { pub run: Integer -> Integer }\nimpl Link { pub chain: Self = Link (n => if n == 0 { 1 } else { (Self.chain).run (n - 1) }) }\n(Link.chain).run",
+    ] {
+        let mut source = session();
+        let mut machine = CheckedMachine::new(profile(), None);
+        if text.contains("Link") {
+            let prefix = text.rsplit_once('\n').unwrap().0;
+            let Outcome::Done(Ok(initial)) = source.line(&format!("{prefix}\nLink.chain")) else { panic!("global initialization") };
+            assert!(initial.diagnostics().is_empty(), "{:?}", initial.diagnostics());
+            assert!(matches!(machine.run(initial.executable().unwrap(), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Record(_)))));
+        }
+        let entry = if text.contains("Link") { "(Link.chain).run" } else { text };
+        let Outcome::Done(Ok(report)) = source.line(entry) else { panic!("checked recursive source") };
+        assert!(report.diagnostics().is_empty(), "{:?}", report.diagnostics());
+        let _ = machine.run(report.executable().unwrap(), RunLimits::default()).unwrap();
+        let root = machine.retain_result().unwrap();
+        let limits = TransferLimits { allocations: 256 * 1024 * 1024, ..TransferLimits::default() };
+        let packet = machine.export(&root, limits).unwrap();
+        let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, profile(), None, limits));
+        let outcome = destination.run_root(&root, Some(Value::Int(2)), RunLimits::default());
+        let Outcome::Done(Ok(value)) = outcome.unwrap() else { panic!("recursive result") };
+        if text.contains("Tree") {
+            let Value::Record(branch) = value else { panic!("nominal branch") };
+            assert_eq!(branch.constructor, 1);
+            let Value::Seq(children) = &branch.fields[0] else { panic!("children") };
+            assert!(matches!(&children[0], Value::Record(child) if child.constructor == 1));
+        } else {
+            assert_eq!(value, Value::Int(1));
+        }
+    }
+}
+
 #[test]
 fn data_packet_moves_between_two_real_owner_threads() {
     fn assert_send<T: Send>() {}
@@ -66,11 +327,15 @@ fn data_packet_moves_between_two_real_owner_threads() {
     .unwrap();
     let original = packet.charges();
     std::thread::spawn(move || {
-        let (machine, root) = unwrap_import(CheckedMachine::import(
+        let (mut machine, root) = unwrap_import(CheckedMachine::import(
             packet,
             profile(),
             None,
             TransferLimits::default(),
+        ));
+        assert!(matches!(
+            machine.run_root(&root, None, RunLimits::default()).unwrap(),
+            Outcome::Done(Ok(Value::Tuple(_)))
         ));
         let returned =
             machine.export(&root, TransferLimits::default()).unwrap();
@@ -218,10 +483,14 @@ fn source_owner_and_quiescence_are_required() {
     ));
     let _ = machine.run(&code, RunLimits::default()).unwrap();
     let root = machine.retain_result().unwrap();
-    let foreign = CheckedMachine::new(profile(), None);
+    let mut foreign = CheckedMachine::new(profile(), None);
     assert!(matches!(
         foreign.export(&root, TransferLimits::default()),
         Err(TransferError::Run(RunError::InvalidCall))
+    ));
+    assert!(matches!(
+        foreign.begin_root(&root, None, RunLimits::default()),
+        Err(RunError::InvalidCall)
     ));
     machine.begin(&code, RunLimits::default()).unwrap();
     assert!(matches!(
@@ -516,9 +785,21 @@ fn live_prefix_root_survives_a_retired_return_line_but_not_its_definition() {
         allocations: 256 * 1024 * 1024,
         ..TransferLimits::default()
     };
+    assert!(matches!(
+        machine
+            .run_root(&root, Some(Value::Int(7)), RunLimits::default())
+            .unwrap(),
+        Outcome::Done(Ok(Value::Int(8)))
+    ));
     let packet = machine.export(&root, limits).unwrap();
-    let (_destination, _root) =
+    let (mut destination, imported_root) =
         unwrap_import(CheckedMachine::import(packet, profile(), None, limits));
+    assert!(matches!(
+        destination
+            .run_root(&imported_root, Some(Value::Int(7)), RunLimits::default())
+            .unwrap(),
+        Outcome::Done(Ok(Value::Int(8)))
+    ));
     source
         .withdraw(unjoined.accepted().unwrap())
         .unwrap()
@@ -539,6 +820,14 @@ fn live_prefix_root_survives_a_retired_return_line_but_not_its_definition() {
         .unwrap()
         .unwrap();
     retired_machine.withdraw(&withdrawn).unwrap();
+    assert!(matches!(
+        retired_machine.begin_root(
+            &retired_root,
+            Some(Value::Int(7)),
+            RunLimits::default()
+        ),
+        Err(RunError::StaleContext { .. })
+    ));
     let refusal = retired_machine.export(&retired_root, limits).err();
     assert!(
         matches!(

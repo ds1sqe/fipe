@@ -653,7 +653,7 @@ Sources: [`CheckedSession::query`](../src/admission/producer.rs),
 [`CheckedReport`](../src/admission/producer.rs),
 [`tests/admission_repl_views.rs`](../tests/admission_repl_views.rs).
 
-## Private data transfer
+## Private checked transfer
 
 `CheckedMachine::retain_result()` explicitly retains its latest successful
 result as an opaque `TransferRoot`. The machine records only a weak terminal
@@ -672,6 +672,10 @@ CheckedMachine::import(packet, destination_profile, fuel, TransferLimits)
     -> Result<(CheckedMachine, TransferRoot), ImportFailure>
 ImportFailure::into_parts(self) -> (TransferPacket, TransferError)
 TransferPacket::charges(&self) -> TransferCharges
+CheckedMachine::begin_root(&root, input: Option<Value>, RunLimits)
+    -> Result<(), RunError>
+CheckedMachine::run_root(&root, input: Option<Value>, RunLimits)
+    -> Result<Outcome<Result<Value, vm::Fault>>, RunError>
 ~~~
 
 Every failed import returns the original packet for recovery. Export/import run
@@ -683,6 +687,16 @@ allocations. Nominal records, callables, Meaning and Packed values retain their
 checked catalog and compiler metadata. Actual resources refuse `Affinity`,
 including nested ones. There is no public raw Value, Program or byte-to-packet
 constructor.
+
+`begin_root` proves the retained result against the machine's current profile
+before changing its run. A callable accepts exactly its zero or one remaining
+spot; data accepts no input and returns directly. Covered pending module
+initializers run once before a callable, then the existing VM call machinery
+enters that callable. Source main is never replayed. `next_stop`, `dispatch`,
+`answer`, `reply` and paused profile replacement drive and re-prove the same
+run. A later input or callable-carrying reply cannot use omitted code, constants
+or globals. A failed gate preserves the old run; a stale or foreign root cannot
+authorize entry.
 
 Transfer limits independently bound logical packet bytes, decoded payload,
 conservative allocation charges, path depth and roots, together with ordinary

@@ -2661,6 +2661,25 @@ impl<'a> Trace<'a> {
         program: &crate::mir::Program,
         meter: &RunMeter,
     ) -> Result<Option<Locator>, RunError> {
+        self.first_incomplete_using(program, true, meter)
+    }
+
+    /// Staging retains code without granting entry. Selected initializers
+    /// still require closed executable contexts before a machine is published.
+    pub(super) fn first_incomplete_staged(
+        &self,
+        program: &crate::mir::Program,
+        meter: &RunMeter,
+    ) -> Result<Option<Locator>, RunError> {
+        self.first_incomplete_using(program, false, meter)
+    }
+
+    fn first_incomplete_using(
+        &self,
+        program: &crate::mir::Program,
+        retained_roots: bool,
+        meter: &RunMeter,
+    ) -> Result<Option<Locator>, RunError> {
         let tables = program.tables.borrow();
         let locate = |body: usize, block: Option<usize>| {
             let node = block.and_then(|block| {
@@ -2690,7 +2709,9 @@ impl<'a> Trace<'a> {
             .collect();
         for &root in &self.roots {
             meter.work(1)?;
-            live[root] = true;
+            if retained_roots {
+                live[root] = true;
+            }
         }
         let mut progress = true;
         while progress {
@@ -2732,7 +2753,7 @@ impl<'a> Trace<'a> {
                 return Ok(Some(site_locator(program, site)));
             }
         }
-        if let Some(reader) = self.early_stored_read(meter)? {
+        if let Some(reader) = self.early_stored_read(retained_roots, meter)? {
             return Ok(Some(locate(self.contexts[reader].body, None)));
         }
         if !self.input_complete {
@@ -2751,7 +2772,6 @@ impl<'a> Trace<'a> {
         definition: usize,
         meter: &RunMeter,
     ) -> Result<Option<MainStores>, RunError> {
-        use crate::mir::{Statement, Terminator};
         if self.prepared.is_none()
             || program.globals.get(definition).copied().flatten().is_some()
         {
@@ -2770,13 +2790,61 @@ impl<'a> Trace<'a> {
             }
         }
         let Some(main) = main else {
-            return Ok(None);
+            return self.stored_by_initializer(program, definition, meter);
         };
-        let body = program.bodies.get(program.main).ok_or_else(|| {
-            RunError::InvalidReference {
-                at: Locator::default(),
+        self.stores_in_entry(program, main, definition, meter)
+    }
+
+    fn stored_by_initializer(
+        &self,
+        program: &crate::mir::Program,
+        definition: usize,
+        meter: &RunMeter,
+    ) -> Result<Option<MainStores>, RunError> {
+        if !self
+            .prepared
+            .is_some_and(crate::vm::admission::PreparedProgram::retained)
+        {
+            return Ok(None);
+        }
+        for (index, context) in self.contexts.iter().enumerate() {
+            meter.work(1)?;
+            if context.entered_by != Some(EnteredBy::Run)
+                || context.origin.is_some()
+                || !context.arguments.is_empty()
+            {
+                continue;
             }
-        })?;
+            meter.work(
+                u64::try_from(program.inits.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            if program.inits.iter().any(|(_, body)| *body == context.body) {
+                if let Some(stores) =
+                    self.stores_in_entry(program, index, definition, meter)?
+                {
+                    return Ok(Some(stores));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn stores_in_entry(
+        &self,
+        program: &crate::mir::Program,
+        main: usize,
+        definition: usize,
+        meter: &RunMeter,
+    ) -> Result<Option<MainStores>, RunError> {
+        use crate::mir::{Statement, Terminator};
+        let body =
+            program
+                .bodies
+                .get(self.contexts[main].body)
+                .ok_or_else(|| RunError::InvalidReference {
+                    at: Locator::default(),
+                })?;
         let mut stores = Vec::new();
         for (block, current) in body.blocks.iter().enumerate() {
             for (statement, kind) in current.statements.iter().enumerate() {
@@ -2848,6 +2916,7 @@ impl<'a> Trace<'a> {
     /// main returned, with each such global stored.
     fn early_stored_read(
         &self,
+        retained_roots: bool,
         meter: &RunMeter,
     ) -> Result<Option<usize>, RunError> {
         if self.stored_reads.is_empty() {
@@ -2868,6 +2937,21 @@ impl<'a> Trace<'a> {
         }
         for &root in &self.roots {
             meter.work(1)?;
+            if !retained_roots {
+                continue;
+            }
+            if self
+                .prepared
+                .is_some_and(crate::vm::admission::PreparedProgram::retained)
+            {
+                meter.work(
+                    u64::try_from(self.applied.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                if self.applied.contains(&root) {
+                    continue;
+                }
+            }
             early[root] = true;
         }
         let mut progress = true;
@@ -4242,6 +4326,8 @@ impl<'a> Trace<'a> {
             self.roots.push(context);
             if entering {
                 self.enter(context, EnteredBy::Run, meter)?;
+                meter.edges(1)?;
+                self.applied.push(context);
             }
         }
         Ok(())
@@ -8169,15 +8255,16 @@ impl<'a> Trace<'a> {
                             .result(),
                             &self.prelude,
                         ),
-                        None => matches!(
-                            crate::vm::admission::native_members(
-                                program,
-                                *declaration,
-                                &call.shape,
-                                meter,
-                            )?,
-                            crate::vm::admission::NativeMembers::None
-                        ),
+                        None => match crate::vm::admission::native_members(program, *declaration, &call.shape, meter)? {
+                            crate::vm::admission::NativeMembers::None => true,
+                            crate::vm::admission::NativeMembers::Walk(_) if self.prepared.is_some_and(crate::vm::admission::PreparedProgram::retained) => {
+                                // Primitive walks write no globals themselves;
+                                // selected row/guard effects are visited below.
+                                meter.work(u64::try_from(call.shape.parameters().len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
+                                call.shape.parameters().iter().all(|ty| primitive_type(ty, &self.prelude))
+                            }
+                            _ => false,
+                        },
                     };
                     if call.complete && closed {
                         // These operations write no globals themselves. Their

@@ -875,6 +875,44 @@ fn thaw_data(
 }
 
 impl<'p, H, R> CheckedMachine<'p, H, R> {
+    /// Begin an authenticated retained result through the current profile's
+    /// checked gate. Data takes no input; a callable takes zero or one remaining
+    /// spot. This never executes the source main.
+    ///
+    /// # Errors
+    /// Owner, generation, arity, input, coverage and profile refusals precede
+    /// effects and leave the old run intact.
+    pub fn begin_root(
+        &mut self,
+        root: &TransferRoot,
+        input: Option<Value>,
+        limits: RunLimits,
+    ) -> Result<(), RunError> {
+        self.enter_root(
+            &root.owner,
+            &root.value,
+            root.origin.as_ref(),
+            input,
+            limits,
+        )
+    }
+
+    /// Run a retained result to its first ordinary Host request or terminal
+    /// result, after the same gate as [`Self::begin_root`].
+    ///
+    /// # Errors
+    /// The refusals of `begin_root`, then those of `next_stop`.
+    pub fn run_root(
+        &mut self,
+        root: &TransferRoot,
+        input: Option<Value>,
+        limits: RunLimits,
+    ) -> Result<crate::embed::Outcome<Result<Value, crate::vm::Fault>>, RunError>
+    {
+        self.begin_root(root, input, limits)?;
+        self.advance(limits)
+    }
+
     /// Explicitly retain the exact latest successful result for this owner.
     /// A weak terminal receipt alone keeps no result payload alive. It expires
     /// if all ordinary owners drop/detach the value, or another run begins.

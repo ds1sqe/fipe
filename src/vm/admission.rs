@@ -1853,8 +1853,115 @@ pub fn prepare_root(
     })
 }
 
-/// Continue only the program already installed by the accepted scratch owner.
+/// A checked entry consumed after its selected initializers, in place of main.
+#[derive(Debug)]
+pub(super) struct RetainedCall {
+    root: crate::value::Value,
+    input: Option<crate::value::Value>,
+    shape: InvocationShape,
+    modules: alloc::vec::Vec<bool>,
+}
+impl RetainedCall {
+    pub(super) fn allows_module(&self, module: usize) -> bool {
+        self.modules.get(module) == Some(&true)
+    }
+}
+impl Drop for RetainedCall {
+    fn drop(&mut self) {
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.root,
+            crate::value::Value::Unit,
+        ));
+        if let Some(value) = self.input.take() {
+            crate::value::resource::Values::drain(value);
+        }
+    }
+}
+
+/// Only the checked root gate supplies this entry and its invocation shape.
+pub fn begin_retained_call(
+    machine: &mut super::Machine,
+    root: crate::value::Value,
+    input: Option<crate::value::Value>,
+    shape: InvocationShape,
+    modules: alloc::vec::Vec<bool>,
+) {
+    let call = RetainedCall {
+        root,
+        input,
+        shape,
+        modules,
+    };
+    if let Some(input) = &call.input {
+        let program = machine.joined();
+        let work = machine.resource_work();
+        let result = super::resource::Frozen::capture(
+            &call.shape.parameters()[0],
+            &program.tables.borrow(),
+            machine.prelude(),
+            &work,
+        )
+        .and_then(|expected| {
+            if expected.fits(input, &program.tables.borrow(), &work)? {
+                Ok(())
+            } else {
+                Err(expected.input_mismatch())
+            }
+        });
+        if let Err(reason) = machine.pay(work.spent()).and(result) {
+            let crate::value::Value::Function(function) = &call.root else {
+                unreachable!("checked root callable")
+            };
+            let node = program.bodies[function.body].node;
+            machine.end();
+            machine.queue(Some(crate::embed::Outcome::Done(Err(
+                super::Machine::fault(&program, node, reason),
+            ))));
+            return;
+        }
+    }
+    machine.retained_entry = Some(call);
+    machine.stepping = true;
+}
+
+impl super::Machine {
+    pub(super) fn enter_retained(&mut self, program: &crate::mir::Program) {
+        let mut call =
+            self.retained_entry.take().expect("checked retained entry");
+        let crate::value::Value::Function(function) = &call.root else {
+            unreachable!("checked root callable")
+        };
+        let node = program.bodies[function.body].node;
+        let args = call.input.take().into_iter().collect();
+        let flow = self.call_value_shaped(
+            program,
+            &call.root,
+            args,
+            Some(&call.shape),
+            super::Return::Finish,
+            node,
+        );
+        let settled = self.settle(program, flow);
+        self.queue(settled);
+    }
+}
+
+/// Use the ordinary stop queue even when a data-only import has no Program.
+pub fn queue_retained_data(
+    machine: &mut super::Machine,
+    value: crate::value::Value,
+) {
+    machine.reset_run();
+    machine.stage = None;
+    machine.queue(Some(crate::embed::Outcome::Done(Ok(value))));
+}
+
+pub fn take_retained_data(machine: &mut super::Machine) -> Option<super::Stop> {
+    machine.stops.pop_front()
+}
+
 #[cfg(test)]
+/// Continue only the program already installed by the accepted scratch owner.
 pub fn run_installed(
     machine: &mut super::Machine,
 ) -> crate::embed::Outcome<Result<crate::value::Value, super::Fault>> {

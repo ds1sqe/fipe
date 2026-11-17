@@ -67,6 +67,9 @@ impl Machine {
                     self.queue(settled);
                     continue;
                 }
+                if !self.stops.is_empty() {
+                    continue;
+                }
             }
             if let Some(node) = self.announce(&program) {
                 return Stop::Before(node);
@@ -103,7 +106,10 @@ impl Machine {
     }
 
     /// Hand out what a step ended with, after the stops it queued.
-    fn queue(&mut self, settled: Option<Outcome<Result<Value, Fault>>>) {
+    pub(super) fn queue(
+        &mut self,
+        settled: Option<Outcome<Result<Value, Fault>>>,
+    ) {
         match settled {
             None => {}
             Some(Outcome::Request(request)) => {
@@ -189,6 +195,11 @@ impl Machine {
             Self::fault(program, program.bodies[program.main].node, reason)
         };
         let (stage, body) = self.next_body(program).map_err(fault)?;
+        if stage == Some(super::Stage::Main) && self.retained_entry.is_some() {
+            self.stage = stage;
+            self.enter_retained(program);
+            return Ok(());
+        }
         super::BodyFrame::reserve(
             program,
             body,
