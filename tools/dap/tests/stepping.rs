@@ -149,6 +149,54 @@ fn scratch(name: &str, program: &str, trace: &str) -> (Client, PathBuf) {
 }
 
 #[test]
+fn a_typed_failed_result_stops_before_its_binding_and_ends_with_its_error() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("typed-err");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("program.fipe");
+    std::fs::write(
+        &path,
+        "r: Result<Integer, String> = Err \"e\"\nOk x = r\nx + 1\n",
+    )
+    .unwrap();
+    let mut client = Client::new();
+    client.launch(json!({ "program": path, "cwd": dir }));
+    let response = client.request(
+        "setBreakpoints",
+        json!({
+            "source": { "path": path },
+            "breakpoints": [{ "line": 2 }],
+        }),
+    );
+    assert_eq!(response["body"]["breakpoints"][0]["verified"], true);
+    client.request("configurationDone", json!({}));
+    assert_eq!(client.last("stopped")["reason"], "breakpoint");
+    assert_eq!(client.top()["line"], 2);
+    let globals = client.scope(0, "Globals");
+    assert!(
+        globals
+            .iter()
+            .any(|(name, value, _)| name == "r" && value == "Err \"e\""),
+        "{globals:?}"
+    );
+    client.request("continue", json!({ "threadId": 1 }));
+    let output = |category| {
+        client
+            .sent
+            .iter()
+            .filter(|m| {
+                m["event"] == "output" && m["body"]["category"] == category
+            })
+            .map(|m| m["body"]["output"].as_str().unwrap())
+            .collect::<String>()
+    };
+    assert_eq!(output("console"), "value Err \"e\"\n");
+    assert_eq!(output("stderr"), "e\n");
+    assert_eq!(client.last("exited")["exitCode"], 1);
+    assert_eq!(client.sent.last().unwrap()["event"], "terminated");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_stage_columns_of_a_line_are_its_pipe_marks() {
     let mut client = outcomes();
     let response = client.request(
