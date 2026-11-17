@@ -653,6 +653,40 @@ Sources: [`CheckedSession::query`](../src/admission/producer.rs),
 [`CheckedReport`](../src/admission/producer.rs),
 [`tests/admission_repl_views.rs`](../tests/admission_repl_views.rs).
 
+## Private data transfer
+
+`CheckedMachine::retain_result()` explicitly retains its latest successful
+result as an opaque `TransferRoot`. The machine records only a weak terminal
+receipt before returning the ordinary Value: this adds no payload retention or
+admission charge to ordinary runs. If all ordinary owners drop or detach that
+allocation before retention, `retain_result` refuses `InvalidCall`. A new run
+expires the receipt. An explicitly retained root owns its result independently.
+
+`CheckedMachine::export(&root, TransferLimits)` produces a move-only
+`TransferPacket` only for a root belonging to that quiescent machine. The packet
+is `Send`; Machines, Values, handlers and Profiles remain owner-local. Import
+constructs fresh local allocations:
+
+~~~text
+CheckedMachine::import(packet, destination_profile, fuel, TransferLimits)
+    -> Result<(CheckedMachine, TransferRoot), ImportFailure>
+ImportFailure::into_parts(self) -> (TransferPacket, TransferError)
+TransferPacket::charges(&self) -> TransferCharges
+~~~
+
+Every failed import returns the original packet for recovery. Export/import run
+no source, initializer, predicate or host handler. They grant no host authority.
+This first slice supports scalar, text, byte, sequence and tuple data, preserving
+shared allocations and distinct equal allocations. Nominal records, callables,
+Meaning and Packed values refuse `Incomplete` until their catalog/code snapshot
+is implemented; actual resources refuse `Affinity`, including nested ones.
+There is no public raw Value, Program or byte-to-packet constructor.
+
+Transfer limits independently bound logical packet bytes, decoded payload,
+conservative allocation charges, path depth and roots, together with ordinary
+graph/work quotas. They do not promise heap, CPU or latency bounds. Transfer is
+not persistence or native-resource sharing.
+
 ## Call identity
 
 A `CallId` binds four things: the machine that issued it, the run, the request

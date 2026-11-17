@@ -1,0 +1,806 @@
+//! Private owned snapshots; source pointers are never packet contents.
+use super::{CheckedMachine, Locator, Profile, RunError, RunLimits, RunMeter};
+use crate::value::{BigInt, Closure, Meaning, Packed, Record, Value};
+use alloc::{
+    rc::{Rc, Weak},
+    string::String,
+    vec::Vec,
+};
+
+const SCHEMA: u64 = 1;
+
+/// Independent logical transfer quotas. These confer no execution authority
+/// and do not bound allocator overhead, RSS, CPU time or latency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferLimits {
+    /// Ordinary graph, comparison and work quotas for this attempt.
+    pub run: RunLimits,
+    /// Logical structured packet bytes, including its source evidence.
+    pub bytes: usize,
+    /// Logical reconstructed payload bytes, excluding reference headers.
+    pub payload: usize,
+    /// Conservative logical allocation charge, including temporary storage.
+    pub allocations: usize,
+    /// Maximum value, type or predicate path depth, including aliased paths.
+    pub depth: usize,
+    /// Number of retained roots, including selected constants and globals.
+    pub roots: usize,
+}
+impl Default for TransferLimits {
+    fn default() -> Self {
+        Self {
+            run: RunLimits::default(),
+            bytes: 64 * 1024 * 1024,
+            payload: 64 * 1024 * 1024,
+            allocations: 128 * 1024 * 1024,
+            depth: 256,
+            roots: 65_536,
+        }
+    }
+}
+
+/// The independent transfer quota that refused an attempt; never a permit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferBound {
+    /// Logical structured snapshot bytes.
+    Bytes,
+    /// Logical decoded content bytes.
+    Payload,
+    /// Conservative allocation-request charge.
+    Allocations,
+    /// Deepest value/type/predicate path.
+    Depth,
+    /// Retained value, constant and global roots.
+    Roots,
+}
+
+/// Logical charges of a successful export. Counts describe the owned graph,
+/// not physical memory copies or execution authority on another machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TransferCharges {
+    /// Graph and work charges; these are not VM fuel.
+    pub run: super::Charges,
+    /// Logical structured snapshot bytes.
+    pub bytes: usize,
+    /// Logical decoded content bytes.
+    pub payload: usize,
+    /// Conservative allocation-request charge.
+    pub allocations: usize,
+    /// Deepest encountered path, including aliases.
+    pub depth: usize,
+    /// Retained roots.
+    pub roots: usize,
+}
+
+/// A pure transfer refusal. Successful source admission never substitutes for
+/// the destination's checked execution gate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransferError {
+    /// An existing checked-state, provenance or admission refusal.
+    Run(RunError),
+    /// Private structure, build or immutable graph correspondence is invalid.
+    InvalidPacket { at: Locator },
+    /// A real owner-affine resource occurs in the selected graph.
+    Affinity { at: Locator },
+    /// An independent transfer quota was exceeded before the refused work.
+    LimitExceeded { bound: TransferBound, at: Locator },
+}
+impl From<RunError> for TransferError {
+    fn from(error: RunError) -> Self {
+        Self::Run(error)
+    }
+}
+impl From<super::RunBound> for TransferError {
+    fn from(bound: super::RunBound) -> Self {
+        Self::Run(bound.into())
+    }
+}
+
+/// An explicitly retained, immutable successful result, bound to one checked
+/// machine. It cannot authenticate an arbitrary public Value or Program.
+pub struct TransferRoot {
+    owner: Rc<()>,
+    value: Value,
+    origin: Option<super::Executable>,
+}
+impl Drop for TransferRoot {
+    fn drop(&mut self) {
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.value,
+            Value::Unit,
+        ));
+    }
+}
+
+/// A move-only private same-build snapshot.
+///
+/// Only authenticated checked ownership can create it; it contains no Machine,
+/// handler or Rc allocation.
+/// Sending a packet does not admit a destination run or grant host resources.
+///
+/// ```
+/// fn requires_send<T: Send>() {}
+/// requires_send::<fipe::admission::TransferPacket>();
+/// ```
+///
+/// A checked machine remains local to its owner thread:
+/// ```compile_fail
+/// fn requires_send<T: Send>() {}
+/// requires_send::<fipe::admission::CheckedMachine<'static, (), ()>>();
+/// ```
+///
+/// Values backed by Rc are not a transport substitute:
+/// ```compile_fail
+/// fn requires_send<T: Send>() {}
+/// requires_send::<std::rc::Rc<fipe::value::Value>>();
+/// ```
+pub struct TransferPacket {
+    schema: u64,
+    root: Atom,
+    nodes: Vec<Node>,
+    charges: TransferCharges,
+}
+impl TransferPacket {
+    /// Inspect logical export costs without exposing mutable snapshot data or
+    /// granting authority to invoke its code.
+    #[must_use]
+    pub const fn charges(&self) -> TransferCharges {
+        self.charges
+    }
+}
+
+/// A failed transaction owns the unchanged original packet. No destination
+/// machine or host effects are published on failure.
+pub struct ImportFailure {
+    packet: TransferPacket,
+    error: TransferError,
+}
+impl ImportFailure {
+    /// Recover ownership for another attempt; the error carries no run permit.
+    #[must_use]
+    pub fn into_parts(self) -> (TransferPacket, TransferError) {
+        (self.packet, self.error)
+    }
+}
+
+// A weak receipt authenticates the exact terminal allocation without retaining
+// a large result past the lifetime the ordinary VM/caller already gives it.
+pub(super) enum Terminal {
+    Unit,
+    Int(i64),
+    F32(f32),
+    F64(f64),
+    Big(Weak<BigInt>),
+    Text(Weak<String>),
+    Seq(Weak<Vec<Value>>),
+    Tuple(Weak<Vec<Value>>),
+    Record(Weak<Record>),
+    Function(Weak<Closure>),
+    Meaning(Weak<Meaning>),
+    Packed(Weak<Packed>),
+    Resource(Weak<crate::value::resource::ResourceRef>),
+}
+impl Terminal {
+    pub(super) fn new(value: &Value) -> Self {
+        match value {
+            Value::Unit => Self::Unit,
+            Value::Int(v) => Self::Int(*v),
+            Value::F32(v) => Self::F32(*v),
+            Value::F64(v) => Self::F64(*v),
+            Value::Big(v) => Self::Big(Rc::downgrade(v)),
+            Value::Text(v) => Self::Text(Rc::downgrade(v)),
+            Value::Seq(v) => Self::Seq(Rc::downgrade(v)),
+            Value::Tuple(v) => Self::Tuple(Rc::downgrade(v)),
+            Value::Record(v) => Self::Record(Rc::downgrade(v)),
+            Value::Function(v) => Self::Function(Rc::downgrade(v)),
+            Value::Meaning(v) => Self::Meaning(Rc::downgrade(v)),
+            Value::Packed(v) => Self::Packed(Rc::downgrade(v)),
+            Value::Resource(v) => Self::Resource(Rc::downgrade(v)),
+        }
+    }
+    fn value(&self) -> Option<Value> {
+        Some(match self {
+            Self::Unit => Value::Unit,
+            Self::Int(v) => Value::Int(*v),
+            Self::F32(v) => Value::F32(*v),
+            Self::F64(v) => Value::F64(*v),
+            Self::Big(v) => Value::Big(v.upgrade()?),
+            Self::Text(v) => Value::Text(v.upgrade()?),
+            Self::Seq(v) => Value::Seq(v.upgrade()?),
+            Self::Tuple(v) => Value::Tuple(v.upgrade()?),
+            Self::Record(v) => Value::Record(v.upgrade()?),
+            Self::Function(v) => Value::Function(v.upgrade()?),
+            Self::Meaning(v) => Value::Meaning(v.upgrade()?),
+            Self::Packed(v) => Value::Packed(v.upgrade()?),
+            Self::Resource(v) => Value::Resource(v.upgrade()?),
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Atom {
+    Unit,
+    Int(i64),
+    F32(u32),
+    F64(u64),
+    Big(usize),
+    Text(usize),
+    Seq(usize),
+    Tuple(usize),
+}
+enum Node {
+    Big(BigInt),
+    Text(String),
+    Values(Vec<Atom>),
+}
+
+fn invalid() -> TransferError {
+    TransferError::InvalidPacket {
+        at: Locator::default(),
+    }
+}
+fn incomplete() -> TransferError {
+    RunError::Incomplete {
+        at: Locator::default(),
+    }
+    .into()
+}
+fn bounded(bound: TransferBound) -> TransferError {
+    TransferError::LimitExceeded {
+        bound,
+        at: Locator::default(),
+    }
+}
+
+struct Meter {
+    run: RunMeter,
+    limits: TransferLimits,
+    used: TransferCharges,
+}
+impl Meter {
+    fn new(limits: TransferLimits) -> Result<Self, TransferError> {
+        let mut meter = Self {
+            run: RunMeter::new(limits.run),
+            limits,
+            used: TransferCharges::default(),
+        };
+        meter.add(TransferBound::Roots, 1)?;
+        meter.add(TransferBound::Bytes, 8)?;
+        Ok(meter)
+    }
+    fn add(
+        &mut self,
+        bound: TransferBound,
+        count: usize,
+    ) -> Result<(), TransferError> {
+        let (used, limit) = match bound {
+            TransferBound::Bytes => (&mut self.used.bytes, self.limits.bytes),
+            TransferBound::Payload => {
+                (&mut self.used.payload, self.limits.payload)
+            }
+            TransferBound::Allocations => {
+                (&mut self.used.allocations, self.limits.allocations)
+            }
+            TransferBound::Roots => (&mut self.used.roots, self.limits.roots),
+            TransferBound::Depth => return Err(invalid()),
+        };
+        *used = used
+            .checked_add(count)
+            .filter(|n| *n <= limit)
+            .ok_or_else(|| bounded(bound))?;
+        Ok(())
+    }
+    fn depth(&mut self, depth: usize) -> Result<(), TransferError> {
+        if depth > self.limits.depth {
+            return Err(bounded(TransferBound::Depth));
+        }
+        self.used.depth = self.used.depth.max(depth);
+        Ok(())
+    }
+    fn allocation<T>(&mut self, count: usize) -> Result<(), TransferError> {
+        let bytes = core::mem::size_of::<T>()
+            .checked_mul(count)
+            .ok_or_else(|| bounded(TransferBound::Allocations))?;
+        self.add(TransferBound::Allocations, bytes)
+    }
+    fn grow<T>(
+        &mut self,
+        values: &mut Vec<T>,
+        additional: usize,
+    ) -> Result<(), TransferError> {
+        let needed = values
+            .len()
+            .checked_add(additional)
+            .ok_or_else(|| bounded(TransferBound::Allocations))?;
+        if needed > values.capacity() {
+            let requested = needed.max(
+                values
+                    .capacity()
+                    .checked_mul(2)
+                    .ok_or_else(|| bounded(TransferBound::Allocations))?,
+            );
+            self.allocation::<T>(requested)?;
+            self.work(values.len())?;
+            values.reserve_exact(requested - values.len());
+        }
+        Ok(())
+    }
+    fn work(&self, amount: usize) -> Result<(), TransferError> {
+        self.run
+            .work(u64::try_from(amount).map_err(|_| super::RunBound::Work)?)?;
+        Ok(())
+    }
+    const fn finish(mut self) -> TransferCharges {
+        self.used.run = self.run.charges();
+        self.used
+    }
+}
+
+// Seq and Tuple deliberately use the same kind and Rc backing key.
+fn key(value: &Value) -> Option<(u8, usize)> {
+    match value {
+        Value::Big(v) => Some((0, Rc::as_ptr(v) as usize)),
+        Value::Text(v) => Some((1, Rc::as_ptr(v) as usize)),
+        Value::Seq(v) | Value::Tuple(v) => Some((2, Rc::as_ptr(v) as usize)),
+        _ => None,
+    }
+}
+fn atom(value: &Value, index: Option<usize>) -> Result<Atom, TransferError> {
+    Ok(match value {
+        Value::Unit => Atom::Unit,
+        Value::Int(v) => Atom::Int(*v),
+        Value::F32(v) if v.is_finite() => Atom::F32(v.to_bits()),
+        Value::F64(v) if v.is_finite() => Atom::F64(v.to_bits()),
+        Value::Big(_) => Atom::Big(index.ok_or_else(invalid)?),
+        Value::Text(_) => Atom::Text(index.ok_or_else(invalid)?),
+        Value::Seq(_) => Atom::Seq(index.ok_or_else(invalid)?),
+        Value::Tuple(_) => Atom::Tuple(index.ok_or_else(invalid)?),
+        Value::Resource(_) => {
+            return Err(TransferError::Affinity {
+                at: Locator::default(),
+            })
+        }
+        Value::F32(_) | Value::F64(_) => return Err(invalid()),
+        Value::Record(_)
+        | Value::Function(_)
+        | Value::Meaning(_)
+        | Value::Packed(_) => return Err(incomplete()),
+    })
+}
+
+type Identity = (u8, usize, Option<(usize, usize)>);
+enum Visit<'a> {
+    Enter(&'a Value, usize),
+    Leave(&'a Value, usize),
+}
+fn lookup(
+    value: &Value,
+    identities: &[Identity],
+    meter: &Meter,
+) -> Result<Option<(usize, usize)>, TransferError> {
+    let Some((kind, address)) = key(value) else {
+        return Ok(None);
+    };
+    for (known_kind, known_address, result) in identities {
+        meter.work(1)?;
+        if kind == *known_kind && address == *known_address {
+            return result.map(Some).ok_or_else(invalid);
+        }
+    }
+    Err(invalid())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one postorder walk reserves every allocation before copying its node"
+)]
+fn freeze(
+    value: &Value,
+    origin: Option<&super::Executable>,
+    limits: TransferLimits,
+) -> Result<TransferPacket, TransferError> {
+    let mut meter = Meter::new(limits)?;
+    if let Some(origin) = origin {
+        authenticate_origin(origin, &meter.run)?;
+    }
+    let mut identities: Vec<Identity> = Vec::new();
+    let mut nodes = Vec::new();
+    let mut pending = Vec::new();
+    meter.grow(&mut pending, 1)?;
+    pending.push(Visit::Enter(value, 1));
+    while let Some(visit) = pending.pop() {
+        match visit {
+            Visit::Enter(value, depth) => {
+                meter.depth(depth)?;
+                meter.run.edges(1)?;
+                meter.add(TransferBound::Bytes, 9)?;
+                let Some((kind, address)) = key(value) else {
+                    atom(value, None)?;
+                    continue;
+                };
+                let mut known = None;
+                for (old_kind, old_address, result) in &identities {
+                    meter.work(1)?;
+                    if (kind, address) == (*old_kind, *old_address) {
+                        known = Some(result.ok_or_else(invalid)?);
+                        break;
+                    }
+                }
+                if let Some((_, height)) = known {
+                    meter.depth(
+                        depth
+                            .checked_add(height - 1)
+                            .ok_or_else(|| bounded(TransferBound::Depth))?,
+                    )?;
+                    continue;
+                }
+                meter.run.nodes(1)?;
+                meter.grow(&mut identities, 1)?;
+                let identity = identities.len();
+                identities.push((kind, address, None));
+                meter.grow(&mut pending, 1)?;
+                pending.push(Visit::Leave(value, identity));
+                if let Value::Seq(parts) | Value::Tuple(parts) = value {
+                    meter.work(parts.len())?;
+                    meter.grow(&mut pending, parts.len())?;
+                    let child_depth = depth
+                        .checked_add(1)
+                        .ok_or_else(|| bounded(TransferBound::Depth))?;
+                    pending.extend(
+                        parts
+                            .iter()
+                            .rev()
+                            .map(|v| Visit::Enter(v, child_depth)),
+                    );
+                }
+            }
+            Visit::Leave(value, identity) => {
+                meter.grow(&mut nodes, 1)?;
+                let mut height = 1;
+                let node = match value {
+                    Value::Big(v) => {
+                        let bytes = v
+                            .magnitude
+                            .bit_length()
+                            .div_ceil(64)
+                            .checked_mul(8)
+                            .ok_or_else(invalid)?;
+                        meter.work(bytes)?;
+                        meter.add(
+                            TransferBound::Bytes,
+                            bytes.checked_add(9).ok_or_else(invalid)?,
+                        )?;
+                        meter.add(TransferBound::Payload, bytes)?;
+                        meter.allocation::<BigInt>(1)?;
+                        meter.allocation::<u8>(bytes)?;
+                        Node::Big((**v).clone())
+                    }
+                    Value::Text(v) => {
+                        meter.work(v.len())?;
+                        meter.add(
+                            TransferBound::Bytes,
+                            v.len().checked_add(8).ok_or_else(invalid)?,
+                        )?;
+                        meter.add(TransferBound::Payload, v.len())?;
+                        meter.allocation::<u8>(v.len())?;
+                        Node::Text((**v).clone())
+                    }
+                    Value::Seq(v) | Value::Tuple(v) => {
+                        meter.add(TransferBound::Bytes, 8)?;
+                        meter.allocation::<Atom>(v.len())?;
+                        meter.add(
+                            TransferBound::Payload,
+                            core::mem::size_of::<Value>()
+                                .checked_mul(v.len())
+                                .ok_or_else(invalid)?,
+                        )?;
+                        let mut children = Vec::with_capacity(v.len());
+                        for value in v.iter() {
+                            let reference = lookup(value, &identities, &meter)?;
+                            height = height.max(
+                                reference.map_or(2, |(_, height)| height + 1),
+                            );
+                            children.push(atom(
+                                value,
+                                reference.map(|(index, _)| index),
+                            )?);
+                        }
+                        Node::Values(children)
+                    }
+                    _ => return Err(invalid()),
+                };
+                identities[identity].2 = Some((nodes.len(), height));
+                nodes.push(node);
+            }
+        }
+    }
+    let reference = lookup(value, &identities, &meter)?;
+    let root = atom(value, reference.map(|(index, _)| index))?;
+    Ok(TransferPacket {
+        schema: SCHEMA,
+        root,
+        nodes,
+        charges: meter.finish(),
+    })
+}
+
+fn authenticate_origin(
+    origin: &super::Executable,
+    meter: &RunMeter,
+) -> Result<(), TransferError> {
+    let latest = origin
+        .0
+        .owner
+        .latest(meter)?
+        .ok_or(RunError::MissingProducer)?;
+    for node in &origin.0.roots {
+        meter.work(1)?;
+        let generation = origin
+            .0
+            .catalog
+            .generations
+            .get(super::producer::Space::Node, *node);
+        if generation.is_none()
+            || generation
+                != latest.generations.get(super::producer::Space::Node, *node)
+        {
+            return Err(RunError::StaleContext {
+                at: Locator {
+                    node: Some(*node),
+                    ..Locator::default()
+                },
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
+enum Local {
+    Big(Rc<BigInt>),
+    Text(Rc<String>),
+    Values(Rc<Vec<Value>>),
+}
+struct Arena(Vec<Local>);
+impl Drop for Arena {
+    fn drop(&mut self) {
+        // Parents were constructed last; children remain owned until their turn.
+        while let Some(node) = self.0.pop() {
+            if let Local::Values(v) = node {
+                crate::value::resource::Values::drain(Value::Seq(v));
+            }
+        }
+    }
+}
+fn thaw_atom(atom: Atom, local: &[Local]) -> Result<Value, TransferError> {
+    Ok(match atom {
+        Atom::Unit => Value::Unit,
+        Atom::Int(v) => Value::Int(v),
+        Atom::F32(v) if f32::from_bits(v).is_finite() => {
+            Value::F32(f32::from_bits(v))
+        }
+        Atom::F64(v) if f64::from_bits(v).is_finite() => {
+            Value::F64(f64::from_bits(v))
+        }
+        Atom::Big(i) => match local.get(i) {
+            Some(Local::Big(v)) => Value::Big(Rc::clone(v)),
+            _ => return Err(invalid()),
+        },
+        Atom::Text(i) => match local.get(i) {
+            Some(Local::Text(v)) => Value::Text(Rc::clone(v)),
+            _ => return Err(invalid()),
+        },
+        Atom::Seq(i) | Atom::Tuple(i) => match local.get(i) {
+            Some(Local::Values(v)) => {
+                if matches!(atom, Atom::Seq(_)) {
+                    Value::Seq(Rc::clone(v))
+                } else {
+                    Value::Tuple(Rc::clone(v))
+                }
+            }
+            _ => return Err(invalid()),
+        },
+        Atom::F32(_) | Atom::F64(_) => return Err(invalid()),
+    })
+}
+
+fn thaw(
+    packet: &TransferPacket,
+    limits: TransferLimits,
+) -> Result<Value, TransferError> {
+    if packet.schema != SCHEMA {
+        return Err(invalid());
+    }
+    let mut meter = Meter::new(limits)?;
+    // Revalidate accounting independently; the source's successful meter is
+    // never a destination quota permit.
+    meter.add(
+        TransferBound::Bytes,
+        packet.charges.bytes.checked_sub(8).ok_or_else(invalid)?,
+    )?;
+    meter.add(TransferBound::Payload, packet.charges.payload)?;
+    meter.depth(packet.charges.depth)?;
+    meter.allocation::<Local>(packet.nodes.len())?;
+    let mut arena = Arena(Vec::with_capacity(packet.nodes.len()));
+    for node in &packet.nodes {
+        meter.run.nodes(1)?;
+        let local = match node {
+            Node::Big(v) => {
+                let bytes = v
+                    .magnitude
+                    .bit_length()
+                    .div_ceil(64)
+                    .checked_mul(8)
+                    .ok_or_else(invalid)?;
+                meter.work(bytes)?;
+                meter.allocation::<BigInt>(1)?;
+                meter.allocation::<u8>(
+                    bytes
+                        .checked_add(2 * core::mem::size_of::<usize>())
+                        .ok_or_else(invalid)?,
+                )?;
+                Local::Big(Rc::new(v.clone()))
+            }
+            Node::Text(v) => {
+                meter.work(v.len())?;
+                meter.allocation::<String>(1)?;
+                meter.allocation::<u8>(
+                    v.len()
+                        .checked_add(2 * core::mem::size_of::<usize>())
+                        .ok_or_else(invalid)?,
+                )?;
+                Local::Text(Rc::new(v.clone()))
+            }
+            Node::Values(v) => {
+                meter.run.edges(v.len())?;
+                meter.allocation::<Value>(v.len())?;
+                meter.allocation::<Vec<Value>>(1)?;
+                meter.allocation::<usize>(2)?;
+                let mut values =
+                    crate::value::resource::Values(Vec::with_capacity(v.len()));
+                for atom in v {
+                    values.0.push(thaw_atom(*atom, &arena.0)?);
+                }
+                Local::Values(Rc::new(core::mem::take(&mut values.0)))
+            }
+        };
+        arena.0.push(local);
+    }
+    meter.run.edges(1)?;
+    thaw_atom(packet.root, &arena.0)
+}
+
+impl<'p, H, R> CheckedMachine<'p, H, R> {
+    /// Explicitly retain the exact latest successful result for this owner.
+    /// A weak terminal receipt alone keeps no result payload alive. It expires
+    /// if all ordinary owners drop/detach the value, or another run begins.
+    /// This does not convert caller-created Values into authenticated roots.
+    ///
+    /// # Errors
+    /// `InvalidCall` without a still-live successful terminal result.
+    pub fn retain_result(&self) -> Result<TransferRoot, RunError> {
+        let value = self
+            .terminal
+            .as_ref()
+            .and_then(Terminal::value)
+            .ok_or(RunError::InvalidCall)?;
+        Ok(TransferRoot {
+            owner: Rc::clone(&self.identity),
+            value,
+            origin: self.terminal_code(),
+        })
+    }
+
+    /// Snapshot a retained result without effects or source mutation. This
+    /// slice supports scalar/text/byte/sequence/tuple data; code, nominal records,
+    /// meanings and packed values currently refuse `Incomplete`.
+    ///
+    /// # Errors
+    /// `InvalidCall` for another owner's root; `RunPaused` unless quiescent;
+    /// affinity, unsupported graph, structure and independent quota refusals.
+    pub fn export(
+        &self,
+        root: &TransferRoot,
+        limits: TransferLimits,
+    ) -> Result<TransferPacket, TransferError> {
+        if !Rc::ptr_eq(&self.identity, &root.owner) {
+            return Err(RunError::InvalidCall.into());
+        }
+        if !crate::vm::admission::transfer_idle(&self.machine) {
+            return Err(RunError::RunPaused.into());
+        }
+        freeze(&root.value, root.origin.as_ref(), limits)
+    }
+
+    /// Reconstruct a fresh owner-local data root without executing source,
+    /// initializers or host handlers. No source profile or permit is imported.
+    /// The original packet is returned intact on every refusal.
+    ///
+    /// # Errors
+    /// Private schema/structure or independent import quota refusal.
+    #[expect(
+        clippy::result_large_err,
+        reason = "return the original packet on failure without another allocation"
+    )]
+    pub fn import(
+        packet: TransferPacket,
+        profile: Rc<Profile<'p, H, R>>,
+        fuel: Option<u64>,
+        limits: TransferLimits,
+    ) -> Result<(Self, TransferRoot), ImportFailure> {
+        let value = match thaw(&packet, limits) {
+            Ok(value) => value,
+            Err(error) => return Err(ImportFailure { packet, error }),
+        };
+        let machine = Self::new(profile, fuel);
+        let root = TransferRoot {
+            owner: Rc::clone(&machine.identity),
+            value,
+            origin: None,
+        };
+        Ok((machine, root))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aliases_cross_tags_and_distinct_equal_allocations_survive() {
+        let shared = Rc::new(alloc::vec![Value::text("λ\0")]);
+        let original = Value::seq(alloc::vec![
+            Value::Seq(Rc::clone(&shared)),
+            Value::Tuple(shared),
+            Value::text("same"),
+            Value::text("same"),
+        ]);
+        let packet =
+            freeze(&original, None, TransferLimits::default()).unwrap();
+        let Value::Seq(result) =
+            thaw(&packet, TransferLimits::default()).unwrap()
+        else {
+            panic!("sequence")
+        };
+        let (Value::Seq(a), Value::Tuple(b), Value::Text(c), Value::Text(d)) =
+            (&result[0], &result[1], &result[2], &result[3])
+        else {
+            panic!("shape")
+        };
+        assert!(Rc::ptr_eq(a, b));
+        assert!(!Rc::ptr_eq(c, d));
+        assert_eq!(a[0], Value::text("λ\0"));
+    }
+
+    #[test]
+    fn real_packet_reconstructs_values_on_another_thread() {
+        extern crate std;
+        let packet = std::thread::spawn(|| {
+            let value = Value::seq(alloc::vec![
+                Value::text("hello λ\0"),
+                Value::bytes(&[0, 255]),
+                Value::F32(-0.0),
+                Value::F64(f64::MIN_POSITIVE),
+                Value::integer(
+                    false,
+                    crate::token::Magnitude::parse("18446744073709551616", 10)
+                        .unwrap()
+                ),
+            ]);
+            freeze(&value, None, TransferLimits::default()).unwrap()
+        })
+        .join()
+        .unwrap();
+        std::thread::spawn(move || {
+            let value = thaw(&packet, TransferLimits::default()).unwrap();
+            let Value::Seq(parts) = &value else { panic!("sequence") };
+            assert_eq!(parts[0], Value::text("hello λ\0"));
+            assert_eq!(parts[1], Value::bytes(&[0, 255]));
+            let Value::F32(zero) = parts[2] else { panic!("f32") };
+            assert_eq!(zero.to_bits(), (-0.0_f32).to_bits());
+            assert_eq!(parts[3], Value::F64(f64::MIN_POSITIVE));
+            assert!(matches!(&parts[4], Value::Big(big) if big.magnitude.bit_length() == 65));
+            crate::value::resource::Values::drain(value);
+        }).join().unwrap();
+    }
+}

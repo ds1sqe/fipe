@@ -171,12 +171,13 @@ impl RunView<'_> {
 /// Original VM state and the authentic owners of its installed body map.
 /// Every run entry is admitted against one immutable [`Profile`] first.
 pub struct CheckedMachine<'binding, H, R> {
-    machine: crate::vm::Machine,
+    pub(super) machine: crate::vm::Machine,
     profile: Rc<Profile<'binding, H, R>>,
     installed: Option<Installed<'binding, H, R>>,
     owed: Option<OwedCall<'binding, H, R>>,
     /// The owner identity every `CallId` of this machine carries.
-    identity: Rc<()>,
+    pub(super) identity: Rc<()>,
+    pub(super) terminal: Option<super::transfer::Terminal>,
     runs: u64,
     requests: u64,
     /// Per counter, the largest charge of an accepting entry meter since
@@ -247,6 +248,12 @@ struct OwedCall<'binding, H, R> {
     dispatched: bool,
 }
 impl<'binding, H, R> CheckedMachine<'binding, H, R> {
+    pub(super) fn terminal_code(&self) -> Option<Executable> {
+        self.installed
+            .as_ref()
+            .map(|installed| installed.code.clone())
+    }
+
     /// An idle machine over `profile`; `fuel` is the ordinary VM budget.
     #[must_use]
     pub fn new(
@@ -259,6 +266,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             installed: None,
             owed: None,
             identity: Rc::new(()),
+            terminal: None,
             runs: 0,
             requests: 0,
             #[cfg(test)]
@@ -424,6 +432,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             None => 0,
         };
         self.runs += 1;
+        self.terminal = None;
         self.owed = None;
         self.installed = Some(Installed {
             catalog: Rc::clone(&code.0.catalog),
@@ -534,6 +543,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         lookup(&meter, installed.hosts.len(), installed.deferred.len())?;
         self.spent(&meter);
         let stop = self.machine.next_stop();
+        if let Stop::Done(result) = &stop {
+            self.terminal =
+                result.as_ref().ok().map(super::transfer::Terminal::new);
+        }
         let Stop::Request(request) = &stop else {
             if matches!(stop, Stop::Done(_)) {
                 self.installed.as_mut().ok_or(RunError::InvalidCall)?.facts =

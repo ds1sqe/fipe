@@ -7,6 +7,7 @@ mod limits;
 pub(crate) mod producer;
 mod profile;
 mod runtime;
+mod transfer;
 pub use input::{AcquireError, InputDescriptor};
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits, ProviderMember};
@@ -18,6 +19,10 @@ pub use producer::{
 };
 pub use profile::{CallId, Dispatched, Entry, Invocation, Profile, Transport};
 pub use runtime::{CheckedMachine, Locator, PrepareError, RunError, RunView};
+pub use transfer::{
+    ImportFailure, TransferBound, TransferCharges, TransferError,
+    TransferLimits, TransferPacket, TransferRoot,
+};
 
 use crate::{
     ast, ir,

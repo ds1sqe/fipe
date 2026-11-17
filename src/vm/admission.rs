@@ -3251,6 +3251,16 @@ pub const fn idle(machine: &super::Machine) -> bool {
     machine.stage.is_none()
 }
 
+/// A snapshot never captures a continuation or unconsumed stepping state.
+pub fn transfer_idle(machine: &super::Machine) -> bool {
+    machine.stage.is_none()
+        && machine.frames.is_empty()
+        && machine.waiting.is_none()
+        && machine.environment.is_empty()
+        && machine.input.is_none()
+        && machine.stops.is_empty()
+}
+
 /// Whether a Host reply is owed.
 pub const fn waiting(machine: &super::Machine) -> bool {
     machine.waiting.is_some()
