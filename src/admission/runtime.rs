@@ -202,6 +202,7 @@ struct Installed<'binding, H, R> {
     /// its owed result type: the live roots a profile replacement re-proves.
     input: Option<Value>,
     replies: Vec<(Value, crate::ir::Type)>,
+    facts: Option<Rc<super::graph::EntryFacts>>,
 }
 #[cfg(test)]
 impl<'binding, H, R> Installed<'binding, H, R> {
@@ -223,6 +224,7 @@ impl<'binding, H, R> Installed<'binding, H, R> {
             deferred: Vec::new(),
             input: None,
             replies: Vec::new(),
+            facts: None,
         }
     }
 }
@@ -399,11 +401,18 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 callables: Vec::new(),
             },
         };
+        meter.nodes(1)?;
+        let facts = Rc::new(super::graph::EntryFacts::collect(
+            &prepared,
+            &self.machine,
+            &meter,
+        )?);
         let (hosts, natives, deferred) = self.prove(
             &self.profile,
             &prepared,
             roots,
             input.as_ref(),
+            Some(&facts),
             &meter,
         )?;
         let ready = prepared.finish(&natives, &meter)?;
@@ -428,6 +437,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             deferred,
             input: input.clone(),
             replies: Vec::new(),
+            facts: Some(facts),
         });
         crate::vm::admission::begin_installed_with_input(
             &mut self.machine,
@@ -444,6 +454,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         prepared: &crate::vm::admission::PreparedProgram,
         mut roots: super::graph::InputRoots<'_>,
         input: Option<&Value>,
+        facts: Option<&Rc<super::graph::EntryFacts>>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
         let program = prepared.program();
@@ -470,6 +481,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 &references,
                 &self.machine,
                 input,
+                facts,
                 meter,
             )?;
             let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
@@ -523,6 +535,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         self.spent(&meter);
         let stop = self.machine.next_stop();
         let Stop::Request(request) = &stop else {
+            if matches!(stop, Stop::Done(_)) {
+                self.installed.as_mut().ok_or(RunError::InvalidCall)?.facts =
+                    None;
+            }
             return Ok(stop);
         };
         let at = Locator {
@@ -764,6 +780,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 &prepared,
                 roots,
                 installed.input.as_ref(),
+                installed.facts.as_ref(),
                 meter,
             )
             .map_err(|error| match error {
@@ -1033,11 +1050,18 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let roots = super::graph::InputRoots {
             callables: Vec::new(),
         };
+        meter.nodes(1)?;
+        let facts = Rc::new(super::graph::EntryFacts::collect(
+            &prepared,
+            &self.machine,
+            &meter,
+        )?);
         self.prove(
             &self.profile,
             &prepared,
             roots,
             placeholder.as_ref(),
+            Some(&facts),
             &meter,
         )?;
         self.spent(&meter);
@@ -1056,6 +1080,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// with `next_stop`.
     pub fn abandon(&mut self) -> bool {
         self.owed = None;
+        if let Some(installed) = &mut self.installed {
+            installed.facts = None;
+        }
         self.machine.abandon()
     }
 
@@ -1174,7 +1201,14 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         // Natives are intrinsic, not profile members: the installed table
         // stays. Only Host bindings and their transports move.
         let (hosts, _, deferred) = self
-            .prove(&profile, &prepared, roots, installed.input.as_ref(), &meter)
+            .prove(
+                &profile,
+                &prepared,
+                roots,
+                installed.input.as_ref(),
+                installed.facts.as_ref(),
+                &meter,
+            )
             .map_err(|error| match error {
                 RunError::InputMismatch { .. }
                 | RunError::InvalidInputReference { .. } => {
@@ -1229,6 +1263,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &withdrawal.original,
         );
         installed.catalog = Rc::clone(&withdrawal.catalog);
+        installed.facts = None;
         Ok(())
     }
 
@@ -3891,6 +3926,48 @@ mod value_proof_tests {
             assert_eq!(at.body.is_some(), record);
             assert_eq!(at.block.is_some(), record);
             assert!(owner.view().is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod entry_fact_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_stops_and_abandon_drop_the_runs_facts() {
+        let code = Executable::check_script(
+            "1 + 1",
+            "program",
+            Vec::new(),
+            &crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            super::super::Limits::default(),
+            super::super::ProducerLimits::default(),
+        )
+        .unwrap()
+        .into_executable()
+        .unwrap();
+        let limits = super::super::RunLimits::default();
+        for fuel in [None, Some(0)] {
+            let mut owner = CheckedMachine::new(
+                super::test_host::profile(&[], &[], None),
+                fuel,
+            );
+            owner.begin(&code, limits).unwrap();
+            assert!(owner.installed.as_ref().unwrap().facts.is_some());
+            let result = loop {
+                if let Stop::Done(result) = owner.next_stop(limits).unwrap() {
+                    break result;
+                }
+                assert!(owner.installed.as_ref().unwrap().facts.is_some());
+            };
+            assert_eq!(result.is_err(), fuel == Some(0));
+            assert!(owner.installed.as_ref().unwrap().facts.is_none());
+            owner.begin(&code, limits).unwrap();
+            assert!(owner.installed.as_ref().unwrap().facts.is_some());
+            assert!(owner.abandon());
+            assert!(owner.installed.as_ref().unwrap().facts.is_none());
         }
     }
 }

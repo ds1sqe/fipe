@@ -49,6 +49,12 @@ pub(super) struct CallableRoot<'a> {
 pub(super) struct InputRoots<'a> {
     pub(super) callables: Vec<CallableRoot<'a>>,
 }
+type PreparedEntry<'a> = (
+    &'a crate::vm::admission::PreparedProgram,
+    Option<&'a Value>,
+    Option<Rc<EntryFacts>>,
+);
+
 impl<'a> InputRoots<'a> {
     pub(super) fn collect(
         value: &'a Value,
@@ -282,7 +288,15 @@ impl<'a> InputRoots<'a> {
         machine: &'a crate::vm::Machine,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
-        self.calls_applied(prepared, references, machine, None, meter)
+        let facts = Rc::new(EntryFacts::collect(prepared, machine, meter)?);
+        self.calls_applied(
+            prepared,
+            references,
+            machine,
+            None,
+            Some(&facts),
+            meter,
+        )
     }
     /// The run's graph; with `input`, main's result is applied to it, as
     /// the VM does once main returns.
@@ -292,6 +306,7 @@ impl<'a> InputRoots<'a> {
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         input: Option<&'a Value>,
+        facts: Option<&Rc<EntryFacts>>,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         self.calls_using(
@@ -299,7 +314,7 @@ impl<'a> InputRoots<'a> {
             prepared.shapes(),
             references,
             machine,
-            Some((prepared, input)),
+            Some((prepared, input, facts.cloned())),
             meter,
         )
     }
@@ -314,14 +329,13 @@ impl<'a> InputRoots<'a> {
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         // The prepared run, and the input main's result is applied to.
-        run: Option<(
-            &'a crate::vm::admission::PreparedProgram,
-            Option<&'a Value>,
-        )>,
+        run: Option<PreparedEntry<'a>>,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
-        let (prepared, input) = run
-            .map_or((None, None), |(prepared, input)| (Some(prepared), input));
+        let (prepared, input, facts) = run
+            .map_or((None, None, None), |(prepared, input, facts)| {
+                (Some(prepared), input, facts)
+            });
         meter.nodes(1)?;
         meter.edges(references.len())?;
         meter.work(
@@ -341,6 +355,7 @@ impl<'a> InputRoots<'a> {
             shapes,
             machine: Some(machine),
             prepared,
+            facts,
             prelude: match prepared {
                 Some(prepared) => prepared.retained_prelude(meter)?,
                 None => crate::vm::admission::checked_prelude(
@@ -1619,6 +1634,44 @@ struct DefaultPart<'a> {
     source_complete: bool,
 }
 
+/// Generation-checked constructor facts at the start of one run. Re-proofs
+/// revisit main from its entry, so paused machine slots are not that entry.
+#[derive(Default)]
+pub(super) struct EntryFacts(Vec<(usize, usize)>);
+impl EntryFacts {
+    pub(super) fn collect(
+        prepared: &crate::vm::admission::PreparedProgram,
+        machine: &crate::vm::Machine,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Self, RunError> {
+        let program = prepared.program();
+        let mut facts = Self::default();
+        if !crate::vm::admission::idle(machine)
+            || prepared.has_initializers(machine, meter)?
+        {
+            return Ok(facts);
+        }
+        for global in crate::vm::admission::constructor_globals(
+            program,
+            program.main,
+            meter,
+        )? {
+            meter.work(1)?;
+            if let Some(key) = prepared
+                .known_global(machine, program, global, meter)?
+                .and_then(crate::vm::admission::switch_value_key)
+            {
+                if facts.0.is_empty() {
+                    meter.nodes(1)?;
+                }
+                meter.edges(2)?;
+                facts.0.push((global, key));
+            }
+        }
+        Ok(facts)
+    }
+}
+
 /// Settled constructor flow. An absent input is unreachable; an absent key in
 /// an entered input is unknown. Joining different keys loses precision only.
 #[derive(Default)]
@@ -1658,10 +1711,7 @@ impl Feasible {
         shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
         meanings: &[ir::Type],
         index: usize,
-        retained: Option<(
-            &crate::vm::admission::PreparedProgram,
-            &crate::vm::Machine,
-        )>,
+        retained: Option<&EntryFacts>,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
         use crate::mir::{Operand, Rvalue, Statement, Terminator};
@@ -1771,17 +1821,17 @@ impl Feasible {
         let mut inputs = alloc::vec![None; body.blocks.len()];
         *inputs.first_mut().ok_or_else(invalid)? =
             Some(alloc::vec![None; extent]);
-        if let Some((prepared, machine)) = retained.filter(|(_, machine)| {
-            index == program.main && crate::vm::admission::idle(machine)
-        }) {
-            if !prepared.has_initializers(machine, meter)? {
-                let state = inputs[0].as_mut().ok_or_else(invalid)?;
-                for (slot, global) in globals.iter().enumerate() {
-                    meter.work(1)?;
-                    state[body.locals.len() + slot] = prepared
-                        .known_global(machine, program, *global, meter)?
-                        .and_then(crate::vm::admission::switch_value_key);
-                }
+        if let Some(facts) = retained.filter(|_| index == program.main) {
+            let state = inputs[0].as_mut().ok_or_else(invalid)?;
+            for (slot, global) in globals.iter().enumerate() {
+                meter.work(
+                    u64::try_from(facts.0.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                state[body.locals.len() + slot] = facts
+                    .0
+                    .iter()
+                    .find_map(|(index, key)| (index == global).then_some(*key));
             }
         }
         meter.edges(1)?;
@@ -2013,6 +2063,7 @@ pub(super) struct Trace<'a> {
     shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
     machine: Option<&'a crate::vm::Machine>,
     prepared: Option<&'a crate::vm::admission::PreparedProgram>,
+    facts: Option<Rc<EntryFacts>>,
     prelude: Rc<Prelude>,
     /// The input main's last line is applied to, and whether that
     /// application's targets are all known.
@@ -5674,8 +5725,8 @@ impl<'a> Trace<'a> {
             self.shapes,
             &meanings.0,
             body,
-            self.prepared
-                .zip(self.machine)
+            self.facts
+                .as_deref()
                 .filter(|_| origin.is_none() && arguments.is_empty()),
             meter,
         )?);
@@ -11750,6 +11801,7 @@ fn borrowed_values<'a>(
         shapes: &[],
         machine: None,
         prepared: None,
+        facts: None,
         prelude: crate::vm::admission::checked_prelude(
             &program.tables.borrow(),
             meter,
@@ -20396,6 +20448,7 @@ mod tests {
                 shapes: trace.shapes,
                 machine: trace.machine,
                 prepared: trace.prepared,
+                facts: trace.facts.clone(),
                 prelude: Rc::clone(&trace.prelude),
                 input: trace.input,
                 input_complete: trace.input_complete,
@@ -21358,6 +21411,7 @@ mod tests {
             shapes: &shapes,
             machine: Some(&machine),
             prepared: None,
+            facts: None,
             prelude: crate::vm::admission::checked_prelude(
                 &program.tables.borrow(),
                 &meter,
