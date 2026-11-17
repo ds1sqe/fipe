@@ -150,6 +150,15 @@ a declared outcome type alone never selects a constructor. Inactive compiler
 its validated fields are unchanged, even if an unused type argument changes.
 Other constructed values, inputs and replies keep their whole-type checks.
 
+An idle main entry may also use generation-checked retained session values,
+provided no module initializer is pending. These constructor facts describe
+that run's initial state and stay with it through callable-reply and paused
+profile re-proofs, which revisit main from its entry. Called contexts do not
+inherit them. Completion, a runtime fault, abandon or withdrawal discards the
+record; a later run collects fresh facts from its own entry state. A failed
+binding ends its submission; a later arithmetic use of its skipped successful
+binding remains `Incomplete`.
+
 An input or reply callable at a receiver adapter must carry a resolved receiver
 witness and a resolved peeled callable result, the two witnesses the run
 projects at each adapter call. Otherwise `InvalidInputReference`, before any
@@ -722,6 +731,10 @@ Sources: [`RunLimits`](../src/admission/limits.rs),
 | `InvalidCall`, `AlreadyDispatched`, `InvalidReply` | A step, dispatch or reply does not match the current call. |
 | `InvalidWithdrawal`, `RunPaused` | The withdrawal ticket is never valid here, or is valid only after the run ends. |
 | `LimitExceeded { bound, at }` | A logical limit was reached. |
+
+Migration: `RunError::ValueProof` is a new public variant. `RunError` is not
+`#[non_exhaustive]`, so downstream exhaustive matches must add this variant
+or a fallback when updating.
 
 `required` in member errors is the member's selector in the code's own source
 catalog. Most variants also carry `at: Locator`, bounded coordinates of the

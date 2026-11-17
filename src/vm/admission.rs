@@ -6345,8 +6345,6 @@ pub fn known_global<'a>(
     Ok(machine.globals.get(index).and_then(Option::as_ref))
 }
 
-/// Whether this statement, or with `None` the terminator, reads `definition`.
-/// The step runs an unset global's initializer before any such read and stores it.
 /// All global operands of a body, for its finite constructor-flow state.
 pub fn constructor_globals(
     program: &crate::mir::Program,
@@ -6429,6 +6427,8 @@ pub fn may_initialize(
     Ok(found)
 }
 
+/// Whether this statement, or with `None` the terminator, reads `definition`.
+/// The step runs an unset global's initializer before any such read and stores it.
 pub fn reads_global(
     statement: Option<&crate::mir::Statement>,
     terminator: &crate::mir::Terminator,
