@@ -493,16 +493,17 @@ refusal from a later `next_stop` leaves it delivered.
 
 ### replace_profile
 
-Without a paused run, the new profile is simply taken; the next `begin` proves
+Between runs, the new profile is simply taken; the next `begin` proves
 against it. An ended run with its terminal result still queued counts as
 between runs: replacement needs no re-proof and leaves that result queued.
 In that same state, `withdraw` still returns `RunPaused` until `next_stop`
 consumes the terminal result.
 
-A paused run (a call owed or a nonterminal stop queued) is first re-proved,
-purely, against the new profile: the graph admission traced from its entries,
-its input and every accepted callback-carrying reply, with the same
-`Incomplete` refusal. On acceptance, later
+A run is paused from `begin` until it ends, even when no call is owed and no
+stop is queued. A paused run is first re-proved, purely, against the new
+profile: the graph admission traced from its entries, its input and every
+accepted callback-carrying reply, with the same `Incomplete` refusal.
+On acceptance, later
 requests and reply code bind to the new profile under the next profile epoch. A
 call already owed, dispatched or not, keeps its `CallId` and its original
 handler until it retires: an issued operation is never retargeted. A refusal
@@ -551,10 +552,11 @@ live prefix stays usable and later lines may reuse the freed indexes.
 - `InvalidWithdrawal`: the ticket is from another session, names a line this
   machine never joined, was already applied, or the machine has since joined a
   later line. Apply a withdrawal before running newer code.
-- `RunPaused`: a call is owed or a stop is queued. Paused code may still reach
-  the line. Even after the run ends, consume its queued terminal result with
-  `next_stop` before retrying the same ticket. `replace_profile` already
-  accepts a replacement without re-proof while that terminal result is queued.
+- `RunPaused`: a run is in progress, even with no owed call or queued stop.
+  Paused code may still reach the line. Even after the run ends, consume its
+  queued terminal result with `next_stop` before retrying the same ticket.
+  `replace_profile` already accepts a replacement without re-proof while that
+  terminal result is queued.
 
 An admission refusal of `begin` or `run` does not withdraw the refused line
 from its `CheckedSession`. The line stays published, so the next admitted run
@@ -736,7 +738,7 @@ Sources: [`RunLimits`](../src/admission/limits.rs),
 | `Incomplete { at }` | The run reaches a walk the graph does not model, so not every reached call is proved. |
 | `InvalidProfile { selector }`, `DuplicateEntry { selector }` | `Profile::new` refused an entry: its member is not a host provider, or not the member and contract at its selector in the profile's interface; or its selector is listed twice. |
 | `InvalidCall`, `AlreadyDispatched`, `InvalidReply` | A step, dispatch or reply does not match the current call. |
-| `InvalidWithdrawal`, `RunPaused` | The withdrawal ticket is never valid here, or is valid only after the owed call or queued stop is cleared. |
+| `InvalidWithdrawal`, `RunPaused` | The withdrawal ticket is never valid here, or is valid only after the run ends and any queued terminal result is consumed. |
 | `LimitExceeded { bound, at }` | A logical limit was reached. |
 
 Migration: `RunError::ValueProof` is a new public variant. `RunError` is not

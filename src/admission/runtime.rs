@@ -86,7 +86,7 @@ pub enum RunError {
     AlreadyDispatched,
     InvalidReply,
     InvalidWithdrawal,
-    /// A call is owed or a stop is queued, including a terminal result.
+    /// A run is in progress, or its terminal result is still queued.
     RunPaused,
     LimitExceeded {
         bound: RunBound,
@@ -1140,13 +1140,14 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     /// Replace the profile later runs, requests and reply code bind to.
     ///
-    /// Without a paused run nothing remains to prove, and `profile` is
-    /// simply taken; the next run is proved against it. An ended run with
-    /// its terminal result still queued counts as between runs: replacement
-    /// needs no re-proof, although [`Self::withdraw`] still returns
-    /// [`RunError::RunPaused`] until [`Self::next_stop`] consumes that result.
-    /// A paused run is first re-proved, purely, against
-    /// `profile`: the graph its admission traced from the entries, its
+    /// Between runs, `profile` is simply taken; the next run is proved
+    /// against it. An ended run with its terminal result still queued counts
+    /// as between runs: replacement needs no re-proof, although
+    /// [`Self::withdraw`] still returns [`RunError::RunPaused`] until
+    /// [`Self::next_stop`] consumes that result.
+    /// A run is paused from [`Self::begin`] until it ends, even when no call
+    /// is owed and no stop is queued. A paused run is first re-proved, purely,
+    /// against `profile`: the graph its admission traced from the entries, its
     /// input and every accepted callable-carrying reply, over the current
     /// Machine. That graph contains everything the run can still reach.
     /// On acceptance the run's bindings move to `profile` and its epoch
@@ -1247,11 +1248,12 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// `InvalidWithdrawal` unless the ticket comes from the producer of the
     /// installed code and names a line this machine joined and has not
     /// withdrawn or moved past (foreign, never joined or duplicate).
-    /// `RunPaused` while a call is owed or a stop is queued. Paused code
-    /// may still reach the line. Even after the run ends, a queued terminal
-    /// result must be consumed with [`Self::next_stop`] before withdrawal;
-    /// [`Self::replace_profile`] already accepts a replacement without
-    /// re-proof in that state. Every refusal leaves the machine unchanged.
+    /// `RunPaused` while a run is in progress, even with no owed call or
+    /// queued stop. Paused code may still reach the line. Even after the run
+    /// ends, a queued terminal result must be consumed with [`Self::next_stop`]
+    /// before withdrawal; [`Self::replace_profile`] already accepts a
+    /// replacement without re-proof in that state. Every refusal leaves the
+    /// machine unchanged.
     pub fn withdraw(
         &mut self,
         withdrawal: &CheckedWithdrawal,
