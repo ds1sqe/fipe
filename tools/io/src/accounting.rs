@@ -53,11 +53,15 @@ impl Charge {
         self.local.as_ref()
     }
 
+    /// Reserve atomically against distinct global and caller-local books.
     pub fn reserve(
         global: &Book,
         local: Option<&Book>,
         amounts: &[(Dimension, u64)],
     ) -> Result<Self, AccountingError> {
+        if local.is_some_and(|book| global.ptr_eq(book)) {
+            return Err(AccountingError::Exhausted);
+        }
         let requested = requested(amounts)?;
         let mut g = global.0.lock().unwrap();
         let mut l = local.map(|book| book.0.lock().unwrap());
@@ -144,5 +148,79 @@ impl Drop for Charge {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        env,
+        process::{Child, Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn aliased_books_are_refused_without_changing_counters() {
+        // The old implementation blocks on its second lock; own and reap a probe.
+        struct Probe(Child);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        if env::var_os("FIPE_IO_ALIAS_PROBE").is_some() {
+            let global = Ledger::new(Limits::default());
+            let alias = global.clone();
+            let before = Ledger::accounting(&global);
+            for amounts in [&[(Dimension::Tasks, 1)][..], &[][..]] {
+                assert_eq!(
+                    Charge::reserve(&global, Some(&alias), amounts).err(),
+                    Some(AccountingError::Exhausted)
+                );
+                assert_eq!(Ledger::accounting(&global), before);
+            }
+            let local = Ledger::new(Limits::default());
+            let charge = Charge::reserve(
+                &global,
+                Some(&local),
+                &[(Dimension::Tasks, 1)],
+            )
+            .unwrap();
+            assert_eq!(Ledger::accounting(&global).used(Dimension::Tasks), 1);
+            assert_eq!(Ledger::accounting(&local).used(Dimension::Tasks), 1);
+            drop(charge);
+            assert_eq!(Ledger::accounting(&global), before);
+            assert_eq!(Ledger::accounting(&local), before);
+            return;
+        }
+
+        let mut probe = Probe(
+            Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "accounting::tests::aliased_books_are_refused_without_changing_counters",
+                ])
+                .env("FIPE_IO_ALIAS_PROBE", "1")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(status) = probe.0.try_wait().unwrap() {
+                assert!(
+                    status.success(),
+                    "alias reservation probe failed: {status}"
+                );
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("aliased-book reservation stalled for five seconds");
     }
 }
