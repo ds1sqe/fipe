@@ -3236,6 +3236,16 @@ pub fn pending_shape(
     Some((shape.parameters(), shape.result(), shape.witnesses()))
 }
 
+/// Isolate reply root collection from the frozen domain in refusal tests.
+#[cfg(test)]
+pub fn replace_pending_result(
+    machine: &mut super::Machine,
+    result: Type,
+) -> Type {
+    let shape = machine.waiting.as_mut().unwrap().shape.as_mut().unwrap();
+    core::mem::replace(&mut shape.types.0[shape.arity], result)
+}
+
 /// Live slots describe a new body's entry only between runs.
 pub const fn idle(machine: &super::Machine) -> bool {
     machine.stage.is_none()

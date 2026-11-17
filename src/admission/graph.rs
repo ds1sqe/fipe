@@ -16818,6 +16818,244 @@ mod tests {
     }
 
     #[test]
+    fn two_outcome_copies_in_one_block_have_independent_schema_proofs() {
+        use crate::mir::{Rvalue, Statement};
+        let ast = crate::parse::parse(crate::lex::lex(
+            "r: Result<Integer, String> = Err \"e\"\nOk x = r\n\"s\"",
+        ))
+        .unwrap();
+        let unit = crate::check::check(
+            &ast,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let mut compiled = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let shapes: Shapes = compiled
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect();
+        let program = &mut compiled.program;
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut copy = None;
+        for (block, current) in
+            program.bodies[program.main].blocks.iter().enumerate()
+        {
+            for statement in 0..current.statements.len() {
+                if crate::vm::admission::outcome_passthrough(
+                    program,
+                    (program.main, block, statement),
+                    &meter,
+                )
+                .unwrap()
+                .is_some()
+                {
+                    copy = Some((block, statement));
+                }
+            }
+        }
+        let (block, statement) =
+            copy.expect("authentic changed-type inactive copy");
+        let body = &mut program.bodies[program.main];
+        let Statement::Assign(local, Rvalue::Use(operand)) =
+            body.blocks[block].statements[statement]
+        else {
+            panic!("copy")
+        };
+        let mut wrong = body.locals[local].clone();
+        let ir::Type::Meaning { arguments, .. } = &mut wrong.ty else {
+            panic!("Result")
+        };
+        arguments[1] = ir::Type::Unit;
+        let local = body.locals.len();
+        body.locals.push(wrong);
+        let second = body.blocks[block].statements.len();
+        let node = body.blocks[block].nodes[statement];
+        body.blocks[block]
+            .statements
+            .push(Statement::Assign(local, Rvalue::Use(operand)));
+        body.blocks[block].nodes.insert(second, node);
+        let machine = Machine::new(None);
+        let mut trace = InputRoots {
+            callables: Vec::new(),
+        }
+        .calls(program, &shapes, &[], &machine, &meter)
+        .unwrap();
+        let context = trace
+            .insert(
+                program.main,
+                Rc::new(Forest::default()),
+                None,
+                Vec::new(),
+                &meter,
+            )
+            .unwrap();
+        assert_eq!(
+            trace
+                .outcome_schema(context, block, statement, program, &meter)
+                .unwrap()
+                .0
+                .len(),
+            2
+        );
+        assert!(matches!(
+            trace.outcome_schema(context, block, second, program, &meter),
+            Err(RunError::InvalidInputReference { .. })
+        ));
+        drop(trace);
+        let (_, _, predecessor) = crate::vm::admission::outcome_passthrough(
+            program,
+            (program.main, block, statement),
+            &meter,
+        )
+        .unwrap()
+        .unwrap();
+        let crate::mir::Terminator::Switch { cases, .. } =
+            &program.bodies[program.main].blocks[predecessor].terminator
+        else {
+            panic!("Lift switch")
+        };
+        let active = cases
+            .iter()
+            .find_map(|(_, target)| (*target != block).then_some(*target))
+            .unwrap();
+        let body = &mut program.bodies[program.main];
+        let Statement::Assign(target, _) =
+            body.blocks[block].statements[statement]
+        else {
+            unreachable!()
+        };
+        let index = body.blocks[active].statements.len();
+        body.blocks[active]
+            .statements
+            .push(Statement::Assign(target, Rvalue::Use(operand)));
+        body.blocks[active].nodes.insert(index, node);
+        assert!(
+            crate::vm::admission::outcome_passthrough(
+                program,
+                (program.main, active, index),
+                &meter,
+            )
+            .unwrap()
+            .is_none(),
+            "an active branch is not an inactive compiler copy"
+        );
+    }
+
+    #[test]
+    fn an_outcome_copy_without_a_constructor_source_stays_incomplete() {
+        use crate::mir::{Rvalue, Statement, Terminator};
+        let ast = crate::parse::parse(crate::lex::lex(
+            "r: Result<Integer, String> = Err \"e\"\nOk x = r\n\"s\"",
+        ))
+        .unwrap();
+        let unit = crate::check::check(
+            &ast,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let mut compiled = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        let shapes: Shapes = compiled
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect();
+        let program = &mut compiled.program;
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut copy = None;
+        for (block, current) in
+            program.bodies[program.main].blocks.iter().enumerate()
+        {
+            for statement in 0..current.statements.len() {
+                if let Some((_, _, predecessor)) =
+                    crate::vm::admission::outcome_passthrough(
+                        program,
+                        (program.main, block, statement),
+                        &meter,
+                    )
+                    .unwrap()
+                {
+                    copy = Some((block, statement, predecessor));
+                }
+            }
+        }
+        let (block, statement, predecessor) = copy.unwrap();
+        let main = program.main;
+        let body = &mut program.bodies[main];
+        let function = body.locals.len();
+        body.locals.push(crate::mir::Local {
+            ty: ir::Type::Unit,
+            slot: None,
+        });
+        let Statement::Assign(target, Rvalue::Use(operand)) =
+            &mut body.blocks[block].statements[statement]
+        else {
+            panic!("copy")
+        };
+        *operand = crate::mir::Operand::Local(function);
+        let target = *target;
+        body.blocks[block].statements.insert(
+            statement,
+            Statement::Assign(
+                function,
+                Rvalue::Closure {
+                    body: main,
+                    captures: Vec::new(),
+                    meanings: Vec::new(),
+                },
+            ),
+        );
+        let node = body.blocks[block].nodes[statement];
+        body.blocks[block].nodes.insert(statement, node);
+        let Terminator::Switch { value, .. } =
+            &mut body.blocks[predecessor].terminator
+        else {
+            panic!("switch")
+        };
+        *value = crate::mir::Operand::Local(function);
+        let machine = Machine::new(None);
+        let mut trace = InputRoots {
+            callables: Vec::new(),
+        }
+        .calls(program, &shapes, &[], &machine, &meter)
+        .unwrap();
+        let context = trace
+            .insert(main, Rc::new(Forest::default()), None, Vec::new(), &meter)
+            .unwrap();
+        let (sources, complete) = trace
+            .sources(
+                program,
+                &[],
+                OperandUse {
+                    default: None,
+                    context,
+                    block,
+                    before: statement + 2,
+                    operand: crate::mir::Operand::Local(target),
+                    fields: Vec::new(),
+                },
+                &meter,
+            )
+            .unwrap();
+        assert!(sources.is_empty());
+        assert!(
+            !complete,
+            "a non-constructor source cannot certify an inactive alternative"
+        );
+    }
+    #[test]
     fn an_unfinished_empty_outcome_source_does_not_complete_a_proof() {
         let (machine, _, shapes) = stored_callback_fixture(
             "(1, 7, \"s\")",
@@ -27339,6 +27577,474 @@ mod feasibility_tests {
                 .unwrap();
         assert!(feasible.edge(3, 4, &meter).unwrap());
         assert!(feasible.edge(3, 5, &meter).unwrap());
+    }
+
+    mod conservative_flow {
+        use super::*;
+
+        fn global_flow() -> (crate::mir::Program, usize) {
+            let mut program = joining_program();
+            let global = program.globals.len();
+            program.globals.push(None);
+            let block = |statements, terminator| Block {
+                statements,
+                terminator,
+                nodes: Vec::new(),
+            };
+            program.bodies[program.main].blocks = alloc::vec![
+                block(
+                    alloc::vec![
+                        Statement::Assign(
+                            0,
+                            Rvalue::Construct {
+                                meaning: 0,
+                                constructor: 1,
+                                fields: Vec::new()
+                            }
+                        ),
+                        Statement::Store {
+                            definition: global,
+                            value: Operand::Local(0)
+                        },
+                    ],
+                    Terminator::Goto(1)
+                ),
+                block(
+                    Vec::new(),
+                    Terminator::Switch {
+                        value: Operand::Global(global),
+                        cases: alloc::vec![(0, 2)],
+                        otherwise: Some(3)
+                    }
+                ),
+                block(Vec::new(), Terminator::Return),
+                block(Vec::new(), Terminator::Return),
+            ];
+            (program, global)
+        }
+
+        fn both_edges(program: &crate::mir::Program, from: usize, label: &str) {
+            let meter =
+                Rc::new(RunMeter::new(crate::admission::RunLimits::default()));
+            let feasible =
+                Feasible::build(program, &[], &[], program.main, None, &meter)
+                    .unwrap();
+            assert!(
+                feasible.edge(from, 2, &meter).unwrap(),
+                "{label}: success edge"
+            );
+            assert!(
+                feasible.edge(from, 3, &meter).unwrap(),
+                "{label}: miss edge"
+            );
+        }
+
+        #[test]
+        fn guards_entries_and_inline_natives_forget_global_constructor_facts() {
+            for statement in [
+                Statement::Enter {
+                    entry: 0,
+                    value: Operand::Local(1),
+                },
+                Statement::Assign(
+                    1,
+                    Rvalue::Native {
+                        op: 0,
+                        args: Vec::new(),
+                    },
+                ),
+            ] {
+                let (mut program, _) = global_flow();
+                program.bodies[program.main].blocks[0]
+                    .statements
+                    .push(statement);
+                both_edges(&program, 1, "statement may enter code");
+            }
+            let (mut program, _) = global_flow();
+            program.bodies[program.main].blocks[0].terminator =
+                Terminator::Test {
+                    predicate: ir::Predicate::Nonzero { when_integer: true },
+                    value: Operand::Local(1),
+                    pass: 1,
+                    fail: 1,
+                };
+            both_edges(&program, 1, "guard may enter code");
+        }
+
+        #[test]
+        fn initializer_reads_forget_facts_in_statements_and_terminators() {
+            for terminator in [false, true] {
+                let (mut program, _) = global_flow();
+                let lazy = program.globals.len();
+                program.globals.push(Some(program.main));
+                let block = &mut program.bodies[program.main].blocks[0];
+                if terminator {
+                    block.terminator = Terminator::Switch {
+                        value: Operand::Global(lazy),
+                        cases: alloc::vec![(0, 1)],
+                        otherwise: Some(1),
+                    };
+                } else {
+                    block.statements.push(Statement::Assign(
+                        1,
+                        Rvalue::Use(Operand::Global(lazy)),
+                    ));
+                }
+                both_edges(&program, 1, "lazy initializer may write globals");
+            }
+        }
+
+        #[test]
+        fn a_call_destination_cannot_keep_its_old_constructor() {
+            let (mut program, _) = global_flow();
+            let body = &mut program.bodies[program.main];
+            body.blocks[0].terminator = Terminator::Call {
+                callee: crate::mir::Callee::Host(0),
+                args: Vec::new(),
+                meanings: Vec::new(),
+                dest: 0,
+                target: 1,
+            };
+            let Terminator::Switch { value, .. } =
+                &mut body.blocks[1].terminator
+            else {
+                unreachable!()
+            };
+            *value = Operand::Local(0);
+            both_edges(&program, 1, "call result is unknown");
+        }
+
+        #[test]
+        fn recorded_entry_facts_never_seed_another_body() {
+            let (mut program, global) = global_flow();
+            program.bodies[program.main].blocks[0].statements.clear();
+            let index = program.bodies.len();
+            program.bodies.push(program.bodies[program.main].clone());
+            let facts = EntryFacts(alloc::vec![(global, 1)]);
+            let meter =
+                Rc::new(RunMeter::new(crate::admission::RunLimits::default()));
+            let feasible = Feasible::build(
+                &program,
+                &[],
+                &[],
+                index,
+                Some(&facts),
+                &meter,
+            )
+            .unwrap();
+            assert!(feasible.edge(1, 2, &meter).unwrap());
+            assert!(feasible.edge(1, 3, &meter).unwrap());
+        }
+
+        #[test]
+        fn callback_and_member_natives_forget_known_global_tags() {
+            for (text, name) in [
+                ("[1, 2] | map (n => n + 1)", "map"),
+                ("[1, 2] | sum", "sum"),
+            ] {
+                let ast = crate::parse::parse(crate::lex::lex(text)).unwrap();
+                let unit = crate::check::check(
+                    &ast,
+                    &crate::decl::Declarations::new(),
+                    &[],
+                    crate::check::Options::default(),
+                )
+                .unwrap();
+                let mut compiled = crate::compile::admission::compile(
+                    &unit,
+                    Rc::new(RunMeter::new(
+                        crate::admission::RunLimits::default(),
+                    )),
+                )
+                .unwrap();
+                let shapes: Vec<_> = compiled
+                    .shapes
+                    .iter()
+                    .map(|shape| Some(Rc::clone(shape)))
+                    .collect();
+                let program = &mut compiled.program;
+                let site = program.bodies[program.main].blocks.iter().position(|block| {
+                matches!(block.terminator, Terminator::Call { callee: crate::mir::Callee::Native(index), .. } if program.tables.borrow().declarations[index].label == name)
+            }).expect("native call");
+                let global = program.globals.len();
+                program.globals.push(None);
+                let constant = program.constants.len();
+                program.constants.push(Value::Int(1));
+                let body = &mut program.bodies[program.main];
+                let next = body.blocks.len();
+                let block = &mut body.blocks[site];
+                block.statements.push(Statement::Store {
+                    definition: global,
+                    value: Operand::Const(constant),
+                });
+                let node = *block.nodes.last().unwrap();
+                block.nodes.insert(block.nodes.len() - 1, node);
+                let Terminator::Call { target, .. } = &mut block.terminator
+                else {
+                    unreachable!()
+                };
+                *target = next;
+                body.blocks.extend([
+                    Block {
+                        statements: Vec::new(),
+                        terminator: Terminator::Switch {
+                            value: Operand::Global(global),
+                            cases: alloc::vec![(0, next + 1)],
+                            otherwise: Some(next + 2),
+                        },
+                        nodes: Vec::new(),
+                    },
+                    Block {
+                        statements: Vec::new(),
+                        terminator: Terminator::Return,
+                        nodes: Vec::new(),
+                    },
+                    Block {
+                        statements: Vec::new(),
+                        terminator: Terminator::Return,
+                        nodes: Vec::new(),
+                    },
+                ]);
+                let meter = Rc::new(RunMeter::new(
+                    crate::admission::RunLimits::default(),
+                ));
+                let feasible = Feasible::build(
+                    program,
+                    &shapes,
+                    &[],
+                    program.main,
+                    None,
+                    &meter,
+                )
+                .unwrap();
+                assert!(
+                    feasible.edge(next, next + 1, &meter).unwrap(),
+                    "{name}"
+                );
+                assert!(
+                    feasible.edge(next, next + 2, &meter).unwrap(),
+                    "{name}"
+                );
+            }
+        }
+
+        #[test]
+        fn called_contexts_cannot_borrow_the_runs_main_entry_facts() {
+            let (mut program, global) = global_flow();
+            program.bodies[program.main].blocks[0].statements.clear();
+            let meter =
+                Rc::new(RunMeter::new(crate::admission::RunLimits::default()));
+            let machine = crate::vm::Machine::new(None);
+            for origin in [None, Some(ValueSource::Data)] {
+                let mut trace = InputRoots {
+                    callables: Vec::new(),
+                }
+                .calls(&program, &[], &[], &machine, &meter)
+                .unwrap();
+                trace.facts =
+                    Some(Rc::new(EntryFacts(alloc::vec![(global, 1)])));
+                let arguments = if origin.is_none() {
+                    alloc::vec![Some(ArgumentSource::Sources(alloc::vec![
+                        ValueSource::Data
+                    ]))]
+                } else {
+                    Vec::new()
+                };
+                let context = trace
+                    .insert(
+                        program.main,
+                        Rc::new(Forest::default()),
+                        origin,
+                        arguments,
+                        &meter,
+                    )
+                    .unwrap();
+                assert!(trace.contexts[context]
+                    .feasible
+                    .edge(1, 2, &meter)
+                    .unwrap());
+                assert!(trace.contexts[context]
+                    .feasible
+                    .edge(1, 3, &meter)
+                    .unwrap());
+            }
+        }
+
+        #[test]
+        fn entry_facts_require_idle_slots_and_no_pending_initializer() {
+            use crate::admission::{
+                CheckedSession, Limits, ProducerLimits, RunLimits,
+            };
+            for pending in [false, true] {
+                let mut source = CheckedSession::new(
+                    crate::decl::Declarations::new(),
+                    crate::check::Options::default(),
+                    Limits::default(),
+                    ProducerLimits::default(),
+                )
+                .unwrap();
+                let publish = |source: &mut CheckedSession, text| {
+                    let crate::embed::Outcome::Done(report) = source.line(text)
+                    else {
+                        panic!("no files")
+                    };
+                    report.unwrap().into_executable().unwrap()
+                };
+                let first = publish(
+                    &mut source,
+                    "r: Result<Integer, String> = Err \"e\"",
+                );
+                let meter = Rc::new(RunMeter::new(RunLimits::default()));
+                let mut machine = crate::vm::Machine::new(None);
+                let prepared = crate::vm::admission::prepare_program(
+                    &machine,
+                    &first,
+                    &[],
+                    None,
+                    true,
+                    &meter,
+                )
+                .unwrap();
+                let (_, owners, first) =
+                    prepared.finish(&[], &meter).unwrap().install(&mut machine);
+                assert!(matches!(
+                    crate::vm::admission::run_installed(&mut machine),
+                    crate::embed::Outcome::Done(Ok(_))
+                ));
+                let mut next = publish(&mut source, "Ok x = r\n\"s\"");
+                if pending {
+                    // Force a pending original-body initializer to isolate the
+                    // entry check from how the compiler orders module imports.
+                    let program =
+                        &mut Rc::get_mut(&mut next.0).unwrap().program;
+                    program.inits.push((0, program.main));
+                }
+                let prepared = crate::vm::admission::prepare_program(
+                    &machine,
+                    &next,
+                    &owners,
+                    Some(&first.0.catalog),
+                    false,
+                    &meter,
+                )
+                .unwrap();
+                assert_eq!(
+                    EntryFacts::collect(&prepared, &machine, &meter)
+                        .unwrap()
+                        .0
+                        .is_empty(),
+                    pending
+                );
+                let (_, owners, next) =
+                    prepared.finish(&[], &meter).unwrap().install(&mut machine);
+                let paused = crate::vm::admission::prepare_program(
+                    &machine,
+                    &next,
+                    &owners,
+                    Some(&next.0.catalog),
+                    false,
+                    &meter,
+                )
+                .unwrap();
+                assert!(EntryFacts::collect(&paused, &machine, &meter)
+                    .unwrap()
+                    .0
+                    .is_empty());
+                assert!(machine.abandon());
+            }
+        }
+
+        #[test]
+        fn source_edges_and_return_blocks_each_exclude_impossible_callables() {
+            for joined in [false, true] {
+                let mut program = joining_program();
+                let main = program.main;
+                let body = &mut program.bodies[main];
+                body.blocks[0].statements.push(Statement::Assign(
+                    1,
+                    Rvalue::Construct {
+                        meaning: 0,
+                        constructor: 1,
+                        fields: Vec::new(),
+                    },
+                ));
+                body.blocks[1].statements = alloc::vec![Statement::Assign(
+                    0,
+                    Rvalue::Closure {
+                        body: main,
+                        captures: Vec::new(),
+                        meanings: Vec::new()
+                    },
+                )];
+                let end = if joined {
+                    Terminator::Goto(3)
+                } else {
+                    Terminator::Return
+                };
+                body.blocks[1].terminator = end.clone();
+                body.blocks[2].terminator = end;
+                if joined {
+                    body.blocks[3].terminator = Terminator::Return;
+                }
+                body.blocks.truncate(if joined { 4 } else { 3 });
+                let references: Vec<_> = (0..program.bodies[main].blocks.len())
+                    .map(|block| (main, block))
+                    .collect();
+                let meter = Rc::new(RunMeter::new(
+                    crate::admission::RunLimits::default(),
+                ));
+                let machine = crate::vm::Machine::new(None);
+                let mut trace = InputRoots {
+                    callables: Vec::new(),
+                }
+                .calls(&program, &[], &[], &machine, &meter)
+                .unwrap();
+                let context = trace
+                    .insert(
+                        main,
+                        Rc::new(Forest::default()),
+                        None,
+                        Vec::new(),
+                        &meter,
+                    )
+                    .unwrap();
+                let (sources, complete) = if joined {
+                    trace
+                        .sources(
+                            &program,
+                            &references,
+                            OperandUse {
+                                default: None,
+                                context,
+                                block: 3,
+                                before: 0,
+                                operand: Operand::Local(0),
+                                fields: Vec::new(),
+                            },
+                            &meter,
+                        )
+                        .unwrap()
+                } else {
+                    trace
+                        .return_fields(
+                            &program,
+                            &references,
+                            context,
+                            &[],
+                            &meter,
+                        )
+                        .unwrap()
+                };
+                assert!(complete);
+                assert!(
+                    matches!(
+                        sources.as_slice(),
+                        [ValueSource::Aggregate { block: 2, .. }]
+                    ),
+                    "joined={joined}"
+                );
+            }
+        }
     }
 
     #[test]

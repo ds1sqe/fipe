@@ -686,3 +686,35 @@ fn input_callable_outcomes_keep_legacy_results_through_copies() {
         }
     }
 }
+
+#[test]
+fn declared_capture_and_record_field_types_do_not_select_a_constructor() {
+    assert_refusal(&[
+        "use fs",
+        "mk: Result<Integer, String> -> () -> Result<Integer, String> = r => { () => {\ns = r\nOk x = s\nfs.echo (x + 1)\n} }\nk: Result<Integer, String> = Ok 1\n(mk k) ()",
+    ], true);
+    assert_refusal(&[
+        "use fs",
+        "type P { r: Result<Integer, String> }\np = P (Ok 1)\nOk x = p.r\nfs.echo (x + 1)",
+    ], true);
+}
+
+#[test]
+fn callbacks_keep_a_later_global_constructor_uncertain() {
+    assert_refusal(&[
+        "use fs",
+        "r: Result<Integer, String> = Err \"e\"\nys = [1, 2] | map (n => n + 1)\nOk x = r\nfs.echo (x + 1)",
+    ], true);
+}
+
+#[test]
+fn impossible_returned_closures_keep_their_edges_and_returns_filtered() {
+    assert_equal(&[
+        "use fs",
+        "r: Result<Integer, String> = Err \"e\"\nOk x = r\n(n => fs.echo (n + x))",
+    ], 0);
+    assert_equal(&[
+        "use fs",
+        "g = () => {\nr: Result<Integer, String> = Err \"e\"\nOk x = r\n(n => fs.echo (n + x))\n}\nh = g ()\nh | {\n    [:k] => 0,\n    [!e] => 1,\n}",
+    ], 0);
+}
