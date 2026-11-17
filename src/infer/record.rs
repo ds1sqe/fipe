@@ -577,6 +577,14 @@ pub(super) fn replace_typed(
     {
         *nested = replace_recorded(nested, replacements);
     }
+    for default in typed
+        .dispatch
+        .iter_mut()
+        .flat_map(|dispatch| &mut dispatch.rows)
+        .filter_map(|row| row.default.as_mut())
+    {
+        replace_default(default, replacements);
+    }
     for default in typed.derived_defaults.values_mut() {
         replace_default(default, replacements);
     }
@@ -763,6 +771,9 @@ pub(super) fn apply_recorded_preserving(
     {
         row.host_contract =
             row.host_contract.as_ref().map(|usage| usage.applied(subst));
+        if let Some(default) = &mut row.default {
+            apply_default_preserving(default, subst, pending);
+        }
         row.receiver = subst.apply(&row.receiver);
         row.argument = row.argument.as_ref().map(|ty| subst.apply(ty));
         row.selected = row.selected.applied(subst);

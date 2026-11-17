@@ -1794,7 +1794,8 @@ pub(super) fn select(
             return Ok(Some(selected));
         }
         if found.as_ref().is_none_or(|earlier| {
-            row.target.replaces_derived(&rows.rows[earlier.row].target)
+            row.target
+                .replaces_derived(&rows.rows[earlier.row].target, tables)
         }) {
             found = Some(selected);
         }

@@ -93,6 +93,67 @@ impl Index {
         }
     }
 
+    pub(super) fn derived_default(
+        &mut self,
+        source: &Source<'_>,
+        value: &DefaultValue,
+        ty: &Type,
+    ) -> usize {
+        let signature = self.source_ty(source, ty);
+        if let Some(index) =
+            self.store
+                .tables()
+                .definitions
+                .iter()
+                .position(|definition| {
+                    definition.derived_default && definition.ty == signature
+                })
+        {
+            return index;
+        }
+        let span = source.module.span;
+        let result = self.default_node(source, span, value, &[], 0);
+        let mut parameters = Vec::new();
+        super::free_parameters(&signature, &mut parameters);
+        let body = self.source_node(
+            source,
+            span,
+            ty,
+            ir::Kind::Function {
+                parameters: Vec::new(),
+                hidden: parameters.clone(),
+                captures: Vec::new(),
+                arms: alloc::vec![ir::Arm {
+                    span,
+                    patterns: Vec::new(),
+                    guard: None,
+                    body: result,
+                }],
+            },
+        );
+        let slot = self.store.push_slot(ir::Slot {
+            ty: signature.clone(),
+            parameters: parameters.clone(),
+            hidden: parameters.clone(),
+            definition: None,
+            name: None,
+        });
+        let namespace = self.namespace(&source.home);
+        let index = self.store.push_definition(ir::Definition {
+            derived_default: true,
+            namespace,
+            label: "default".into(),
+            span,
+            parameters: parameters.clone(),
+            hidden: parameters,
+            ty: signature,
+            body,
+            slot,
+        });
+        self.store.slot_mut(slot).definition = Some(index);
+        index
+    }
+
     fn default_record(
         &mut self,
         source: &Source<'_>,

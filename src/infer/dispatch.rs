@@ -39,6 +39,17 @@ impl Infer<'_> {
             .flatten()
             .map(|ty| self.apply(ty))
             .collect();
+        pending.extend(self.state.roots.values().filter_map(|root| {
+            if let crate::typed::Selected::Derived {
+                kind: crate::ir::Derived::Default,
+                ty,
+            } = &root.root.selected
+            {
+                Some(self.apply(ty))
+            } else {
+                None
+            }
+        }));
         while let Some(ty) = pending.pop() {
             match &ty {
                 Type::Tuple(parts)
@@ -154,6 +165,16 @@ impl Infer<'_> {
                     .flatten()
                     .map(|step| &step.selected),
             )
+            .chain(self.state.roots.values().filter_map(|root| {
+                matches!(
+                    root.root.selected,
+                    Selected::Derived {
+                        kind: crate::ir::Derived::Default,
+                        ..
+                    }
+                )
+                .then_some(&root.root.selected)
+            }))
         {
             let request = match selected {
                 Selected::Member { name, .. } => (name.clone(), false),
@@ -286,6 +307,7 @@ impl Infer<'_> {
                 self.field(receiver, name)
             {
                 return alloc::vec![DispatchRow {
+                    default: None,
                     host_contract: None,
                     receiver: receiver.clone(),
                     receiver_spot: Some(0),
@@ -364,6 +386,101 @@ impl Infer<'_> {
         row
     }
 
+    fn dynamic_default_requested(&mut self, receiver: &Type) -> bool {
+        use crate::typed::{DefaultValue, Selected};
+        let request = |selected: &Selected, access| match selected {
+            Selected::Member { name, head, .. }
+            | Selected::Static { name, head }
+                if name == "default" =>
+            {
+                Some(head.clone())
+            }
+            Selected::Derived {
+                ty,
+                kind: crate::ir::Derived::Default,
+            } if access => Some(ty.clone()),
+            _ => None,
+        };
+        let mut roots: Vec<_> = self
+            .state
+            .selected
+            .values()
+            .filter_map(|selected| request(selected, false))
+            .chain(
+                self.state
+                    .accesses
+                    .values()
+                    .flatten()
+                    .filter_map(|access| request(&access.selected, true)),
+            )
+            .chain(
+                self.state
+                    .roots
+                    .values()
+                    .filter_map(|root| request(&root.root.selected, true)),
+            )
+            .collect();
+        let mut append =
+            |typed: &crate::typed::Typed, home: &crate::resolve::Origin| {
+                roots.extend(
+                    typed
+                        .selected
+                        .values()
+                        .filter_map(|selected| request(selected, false))
+                        .chain(typed.accesses.values().flatten().filter_map(
+                            |access| request(&access.selected, true),
+                        ))
+                        .chain(
+                            typed.roots.values().filter_map(|root| {
+                                request(&root.selected, true)
+                            }),
+                        )
+                        .map(|ty| ty.rehome(home)),
+                );
+            };
+        for (index, line) in self
+            .frame
+            .into_iter()
+            .flat_map(|frame| frame.lines.iter().enumerate())
+        {
+            append(&line.typed, &crate::resolve::Origin::Line(index));
+        }
+        for source in self.file_cache.used() {
+            append(&source.typed, &source.origin);
+        }
+        let receiver = self.apply(receiver);
+        for root in roots {
+            let mut variables = Vec::new();
+            root.variables(&mut variables);
+            if !variables.is_empty() || matches!(root, Type::Rigid(_)) {
+                return true;
+            }
+            let root = self.apply(&root);
+            if root == receiver {
+                return true;
+            }
+            let value =
+                self.default_value(&root, crate::token::Span::default());
+            let mut pending = alloc::vec![&value];
+            while let Some(value) = pending.pop() {
+                match value {
+                    DefaultValue::Record { ty, fields } => {
+                        if self.apply(ty) == receiver {
+                            return true;
+                        }
+                        pending
+                            .extend(fields.iter().map(|(_, _, value)| value));
+                    }
+                    DefaultValue::Array { element, .. } => {
+                        pending.push(element);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        false
+    }
+
     fn dispatch_owned_row(
         &mut self,
         receiver: &Type,
@@ -392,7 +509,21 @@ impl Infer<'_> {
                     .find(|(index, _)| Some(*index) != callee.self_slot)
             })
             .map(|(_, slot)| self.apply(&slot.ty));
+        let default = if matches!(
+            selected,
+            crate::typed::Selected::Derived {
+                kind: crate::ir::Derived::Default,
+                ..
+            }
+        ) && self.dynamic_default_requested(receiver)
+        {
+            let value = self.dynamic_default_value(&self.apply(receiver));
+            value.has_expression().then_some(value)
+        } else {
+            None
+        };
         Some(DispatchRow {
+            default,
             host_contract: callee
                 .host_use()
                 .map(|usage| usage.applied(&self.state.subst)),

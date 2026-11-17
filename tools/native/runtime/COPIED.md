@@ -23,7 +23,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a field read, a switch's key, an unset global's body run first |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `a56b8fc6690e5ac4` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/vm/resource.rs` | `67efff69469c5b87` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/vm/resource.rs` | `c5051b1b4d55a1fe` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `640c989d15d3fcc0` | what an invocation runs |
@@ -31,14 +31,14 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/mod.rs` | `src/vm.rs` | `7d3b3e021f02da01` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `87002432eb99a9b3` | a row by a witness or a value's tag; a packed receiver unpacked |
-| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `836042d45d69cec7` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
+| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `77e2e05a6e1978bd` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `032f13b2ddf401bf` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `7fc65f45c5eed2bc` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | a written row by a type or a value's tag, and its call |
 | `src/ops/higher.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/vm/resource.rs` | `67efff69469c5b87` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/vm/resource.rs` | `c5051b1b4d55a1fe` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `src/value/resource.rs` | `aacb2b62ba3853b8` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Enter` statement |
@@ -217,3 +217,15 @@ Native `src/ops/dispatch.rs` calls that shared policy at both selection
 sites; its unification and witness materialization are unchanged.
 The `resource.rs` ledger row covers the same reviewed selector change;
 its copied callable/meaning materialization region is unchanged.
+
+## Checked derived-default body provenance
+
+Derived defaults with declared field expressions now lower to ordinary checked
+zero-argument definitions. Both backends consume those shared bodies; the
+runtime's default walker still selects a row before its structural fallback.
+`ir::Definition::derived_default` identifies generated fallback bodies.
+All five selectors call the shared `Implementation::replaces_derived` policy
+with their Tables, so a matching written row replaces either a structural
+derivation or a generated default body. Native dispatch mirrors both selector
+calls. The resource.rs selector change is outside the callable materialization
+region copied in calls.rs; that copy retains its existing type-copy policy.

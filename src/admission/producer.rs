@@ -980,6 +980,7 @@ impl Copier {
             let parameters = self.scalars(&definition.parameters)?;
             let hidden = self.scalars(&definition.hidden)?;
             snapshot.0.definitions.push(ir::Definition {
+                derived_default: definition.derived_default,
                 namespace: definition.namespace,
                 label,
                 span: definition.span,

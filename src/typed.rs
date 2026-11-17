@@ -317,6 +317,9 @@ impl Teardown {
             if let Some(usage) = row.host_contract.take() {
                 self.usage(usage);
             }
+            if let Some(default) = row.default.take() {
+                self.0.push(OwnedMetadata::Default(default));
+            }
             SourceTypes::drain(&mut row.receiver);
             SourceTypes::drain(&mut row.ty);
             if let Some(mut argument) = row.argument.take() {
@@ -659,6 +662,23 @@ pub enum DefaultValue {
     Type(Type),
 }
 
+impl DefaultValue {
+    pub(crate) fn has_expression(&self) -> bool {
+        let mut pending = alloc::vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Expression(_) | Self::Declared { .. } => return true,
+                Self::Record { fields, .. } => {
+                    pending.extend(fields.iter().map(|(_, _, value)| value));
+                }
+                Self::Array { element, .. } => pending.push(element),
+                Self::Prepared { .. } | Self::Type(_) => (),
+            }
+        }
+        false
+    }
+}
+
 /// One row of the closed implicit conversion table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CastRow {
@@ -940,6 +960,8 @@ pub struct Dispatch {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DispatchRow {
+    /// Checked execution of a derived default with declared field expressions.
+    pub default: Option<DefaultValue>,
     /// Successful row capture, owned before the candidate trial is restored.
     pub host_contract: Option<crate::admission::ContractUse>,
     pub receiver: Type,

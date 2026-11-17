@@ -787,6 +787,40 @@ impl Infer<'_> {
         }
     }
 
+    pub(super) fn dynamic_default_value(
+        &mut self,
+        ty: &Type,
+    ) -> crate::typed::DefaultValue {
+        let mut value = self.default_value(ty, Span::default());
+        if let crate::typed::DefaultValue::Record { fields, .. } = &mut value {
+            for (_, _, field) in fields {
+                self.defer_default_member(field);
+            }
+        }
+        value
+    }
+
+    fn defer_default_member(&mut self, value: &mut crate::typed::DefaultValue) {
+        use crate::typed::DefaultValue;
+        match value {
+            DefaultValue::Record { ty, .. }
+                if self.has_claim(ty, &prelude("Default")) =>
+            {
+                // A nested member must see a later written session block.
+                *value = DefaultValue::Type(ty.clone());
+            }
+            DefaultValue::Record { fields, .. } => {
+                for (_, _, field) in fields {
+                    self.defer_default_member(field);
+                }
+            }
+            DefaultValue::Array { element, .. } => {
+                self.defer_default_member(element);
+            }
+            _ => (),
+        }
+    }
+
     pub(super) fn default_value(
         &mut self,
         ty: &Type,

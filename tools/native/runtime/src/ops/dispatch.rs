@@ -46,6 +46,7 @@ pub fn select(
         if found.as_ref().is_none_or(|earlier| {
             row.target.replaces_derived(
                 &tables.dispatch[member].rows[earlier.row].target,
+                tables,
             )
         }) {
             found = Some(selected);
@@ -171,6 +172,7 @@ pub fn select_by_head(
         if found.as_ref().is_none_or(|earlier| {
             row.target.replaces_derived(
                 &tables.dispatch[member].rows[earlier.row].target,
+                tables,
             )
         }) {
             found = Some(selected);

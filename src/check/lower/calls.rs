@@ -408,6 +408,15 @@ impl Index {
                         row.selected
                     {
                         ir::Implementation::Field(index)
+                    } else if let Some(value) = &row.default {
+                        let index =
+                            self.derived_default(source, value, &row.ty);
+                        let meanings = self.store.tables().definitions[index]
+                            .hidden
+                            .iter()
+                            .map(|parameter| ir::Type::Parameter(*parameter))
+                            .collect();
+                        ir::Implementation::Definition { index, meanings }
                     } else {
                         let node = self.selected(
                             source,

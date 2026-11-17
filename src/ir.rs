@@ -236,6 +236,9 @@ pub struct Field {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Definition {
+    /// Set by lowering for a checked derived-default body; dispatch selection
+    /// reads it so a later written member can replace this fallback.
+    pub derived_default: bool,
     pub namespace: usize,
     pub label: String,
     pub span: Span,
@@ -587,9 +590,15 @@ impl Implementation {
     /// A matching written member replaces an earlier derived fallback.
     /// Other ties retain their original order; fields have priority in selection.
     #[must_use]
-    pub const fn replaces_derived(&self, earlier: &Self) -> bool {
-        matches!(earlier, Self::Derived { .. })
-            && !matches!(self, Self::Derived { .. })
+    pub fn replaces_derived(&self, earlier: &Self, tables: &Tables) -> bool {
+        let derived = |target: &Self| match target {
+            Self::Derived { .. } => true,
+            Self::Definition { index, .. } => {
+                tables.definitions[*index].derived_default
+            }
+            _ => false,
+        };
+        derived(earlier) && !derived(self)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

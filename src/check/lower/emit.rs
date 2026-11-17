@@ -420,6 +420,16 @@ impl Index {
                 ));
             }
         }
+        for row in source
+            .typed
+            .dispatch
+            .iter()
+            .flat_map(|dispatch| &dispatch.rows)
+        {
+            if let Some(value) = &row.default {
+                defaults.push((value, (source.module.span, 0), Vec::new()));
+            }
+        }
         defaults
     }
 
@@ -1184,6 +1194,7 @@ impl Index {
         let signature = self.store.tables().slots[slot].clone();
         let namespace = self.namespace(&source.home);
         let index = self.store.push_definition(ir::Definition {
+            derived_default: false,
             namespace,
             label,
             span: site,
