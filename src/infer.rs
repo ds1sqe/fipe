@@ -2402,7 +2402,9 @@ impl State {
             typed.roots = self
                 .roots
                 .iter()
-                .map(|(site, saved)| (*site, saved.root.applied(subst)))
+                .map(|(site, saved)| {
+                    (*site, saved.root.applied_preserving(subst, &pending))
+                })
                 .collect();
             typed.schemes = self
                 .locals

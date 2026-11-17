@@ -951,3 +951,64 @@ fn a_demanded_value_that_reaches_the_host_is_a_check_error() {
         );
     }
 }
+
+// A constructor is a value of its type (03-types §Constructors), so a
+// member chain it heads reads the members of that value, as
+// `(True).show` does (04-members §The dot).
+
+#[test]
+fn a_nullary_constructor_heads_a_member_chain() {
+    assert_value(&["True.show"], &Value::text("True"));
+    assert_value(&["True.default.show"], &Value::text("False"));
+    assert_value(&["warm = True.default", "warm.show"], &Value::text("False"));
+    assert_value(&["Equal.show"], &Value::text("Equal"));
+    assert_value(&["True.show.len"], &int(4));
+    assert_value(&["True.show | len"], &int(4));
+    assert_value(&["type C: Show { A, B }", "A.show"], &Value::text("A"));
+}
+
+#[test]
+fn a_constructor_heads_a_member_chain_inside_code() {
+    assert_value(&["f = x => True.show", "f 1"], &Value::text("True"));
+    assert_value(
+        &["h = b => b.show", "h True.default"],
+        &Value::text("False"),
+    );
+    assert_value(
+        &[
+            "g: String -> Integer = { s if s == True.show => 1, _ => 2 }",
+            "g \"True\"",
+        ],
+        &int(1),
+    );
+}
+
+#[test]
+fn a_member_chain_head_fills_its_defaults() {
+    assert_value(
+        &["type S: Show { A(x: Integer = 1), B }", "A.show"],
+        &Value::text("A 1"),
+    );
+    assert_value(
+        &[
+            "type T { n: Integer }",
+            "impl T { make = (k = 2) => T k }",
+            "T.make.n",
+        ],
+        &int(2),
+    );
+}
+
+#[test]
+fn a_constructor_member_before_a_written_default_keeps_its_row() {
+    assert_value(
+        &[
+            "warm = True.default",
+            WRITTEN_DEFAULT[0],
+            WRITTEN_DEFAULT[1],
+            "p = P 8",
+            "(p.default).x",
+        ],
+        &int(42),
+    );
+}

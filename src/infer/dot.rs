@@ -1744,7 +1744,7 @@ impl Infer<'_> {
     }
 }
 
-fn restore<T>(
+pub(super) fn restore<T>(
     map: &mut alloc::collections::BTreeMap<(usize, usize), T>,
     site: (usize, usize),
     value: Option<T>,

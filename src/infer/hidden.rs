@@ -249,13 +249,18 @@ fn default_edges(typed: &Typed) -> Vec<(Site, &DeclaredExpression)> {
         .iter()
         .map(|(site, value)| (*site, value))
         .collect();
-    for (site, bound) in typed.bound.iter().chain(
-        typed.accesses.iter().flat_map(|(site, steps)| {
+    for (site, bound) in typed
+        .bound
+        .iter()
+        .chain(typed.accesses.iter().flat_map(|(site, steps)| {
             steps.iter().filter_map(move |step| {
                 step.bound.as_ref().map(|bound| (site, bound))
             })
-        }),
-    ) {
+        }))
+        .chain(typed.roots.iter().filter_map(|(site, root)| {
+            root.bound.as_ref().map(|bound| (site, bound))
+        }))
+    {
         pending.extend(bound.defaults.iter().map(|(_, value)| (*site, value)));
     }
     while let Some((site, value)) = pending.pop() {

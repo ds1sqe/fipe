@@ -502,19 +502,62 @@ impl Index {
                     meanings: Vec::new(),
                 }
             }
-            crate::resolve::Target::TypeMember { .. } => {
-                let root = &source.typed.roots[&(span.start, span.end)];
-                return self.selected(
-                    source,
-                    span,
-                    &root.selected,
-                    &root.meanings,
-                    ty,
-                    None,
-                );
+            crate::resolve::Target::TypeMember { .. }
+            | crate::resolve::Target::Constructor { .. } => {
+                return self.chain_root(source, scope, ty, span);
             }
-            _ => unreachable!("member root selection"),
+            // The resolver reads `X.a` of a type `X` as a `TypeMember`,
+            // walks through modules, and never heads a chain otherwise.
+            crate::resolve::Target::Type { .. }
+            | crate::resolve::Target::Module(_)
+            | crate::resolve::Target::Variable(_)
+            | crate::resolve::Target::SelfType
+            | crate::resolve::Target::Members { .. }
+            | crate::resolve::Target::Word => {
+                unreachable!("resolved member chain head")
+            }
         };
+        self.source_node(source, span, ty, kind)
+    }
+
+    /// The type's member or the constructor a chain starts from, applied
+    /// when its defaults fill every spot.
+    fn chain_root(
+        &mut self,
+        source: &Source<'_>,
+        scope: &Scope,
+        ty: &Type,
+        span: crate::token::Span,
+    ) -> usize {
+        let root = &source.typed.roots[&(span.start, span.end)];
+        let Some(bound) =
+            root.bound.as_ref().filter(|bound| !bound.spots.is_empty())
+        else {
+            return self.selected(
+                source,
+                span,
+                &root.selected,
+                &root.meanings,
+                ty,
+                None,
+            );
+        };
+        let callee_ty = bound
+            .spots
+            .iter()
+            .rev()
+            .fold(ty.clone(), |result, (_, spot)| {
+                Type::function(spot.clone(), result)
+            });
+        let callee = self.selected(
+            source,
+            span,
+            &root.selected,
+            &root.meanings,
+            &callee_ty,
+            None,
+        );
+        let kind = self.call(source, scope, span, callee, bound, None);
         self.source_node(source, span, ty, kind)
     }
 

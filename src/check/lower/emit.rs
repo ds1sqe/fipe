@@ -376,13 +376,19 @@ impl Index {
         Vec<crate::token::Span>,
     )> {
         let mut defaults = Vec::new();
-        for ((start, end), bound) in source.typed.bound.iter().chain(
-            source.typed.accesses.iter().flat_map(|(site, accesses)| {
+        for ((start, end), bound) in source
+            .typed
+            .bound
+            .iter()
+            .chain(source.typed.accesses.iter().flat_map(|(site, accesses)| {
                 accesses.iter().filter_map(move |access| {
                     access.bound.as_ref().map(|bound| (site, bound))
                 })
-            }),
-        ) {
+            }))
+            .chain(source.typed.roots.iter().filter_map(|(site, root)| {
+                root.bound.as_ref().map(|bound| (site, bound))
+            }))
+        {
             if !contribution.nodes.sites.contains(&(*start, *end)) {
                 continue;
             }

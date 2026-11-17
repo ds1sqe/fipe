@@ -118,23 +118,39 @@ impl Infer<'_> {
             }
             Target::SelfType => self.self_constructor(),
             Target::Members { head, members } => {
-                let root = matches!(**head, Target::TypeMember { .. });
+                let root = matches!(
+                    **head,
+                    Target::TypeMember { .. } | Target::Constructor { .. }
+                );
                 let head = self.target(head, span);
-                if let (true, Some(selected)) = (root, &head.selected) {
-                    self.insert(
-                        |s| &mut s.roots,
-                        (span.start, span.end),
+                let saved =
+                    head.selected.clone().filter(|_| root).map(|selected| {
                         super::SavedRoot {
                             root: crate::typed::Root {
-                                selected: selected.clone(),
+                                selected,
                                 meanings: head.meanings.clone(),
+                                bound: None,
                             },
                             callee: head.whole(),
                             owner: head.owner.clone(),
-                        },
-                    );
-                }
+                        }
+                    });
+                let key = (span.start, span.end);
+                let before = self.state.bound.get(&key).cloned();
                 let value = self.apply_callee(head, &[], None, span, None);
+                if let Some(mut saved) = saved {
+                    // The head's own defaults belong to the root, not to
+                    // the site the whole chain shares.
+                    let after = self.state.bound.get(&key).cloned();
+                    if after != before
+                        && after.as_ref().is_some_and(|b| b.open.is_empty())
+                    {
+                        self.journal_key(|s| &mut s.bound, key);
+                        super::dot::restore(&mut self.state.bound, key, before);
+                        saved.root.bound = after;
+                    }
+                    self.insert(|s| &mut s.roots, key, saved);
+                }
                 self.members(value, members, span)
             }
             Target::TypeMember { ty, member } => {
@@ -2743,6 +2759,22 @@ impl<'a> Infer<'a> {
             .collect();
         for (at, steps) in accesses {
             self.insert(|s| &mut s.accesses, at, steps);
+        }
+        let roots: Vec<_> = self
+            .state
+            .roots
+            .iter()
+            .filter(|(_, saved)| saved.root.bound.is_some())
+            .map(|(at, saved)| {
+                let mut saved = saved.clone();
+                if let Some(bound) = &mut saved.root.bound {
+                    super::record::replace_bound(bound, replacements);
+                }
+                (*at, saved)
+            })
+            .collect();
+        for (at, saved) in roots {
+            self.insert(|s| &mut s.roots, at, saved);
         }
     }
 

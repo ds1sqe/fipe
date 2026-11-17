@@ -585,6 +585,11 @@ pub(super) fn replace_typed(
             replace_bound(bound, replacements);
         }
     }
+    for root in typed.roots.values_mut() {
+        if let Some(bound) = &mut root.bound {
+            replace_bound(bound, replacements);
+        }
+    }
     for bound in typed.bound.values_mut() {
         for (_, default) in &mut bound.defaults {
             replace_default(default, replacements);
@@ -731,7 +736,7 @@ pub(super) fn apply_recorded_preserving(
         *step = step.applied_preserving(subst, pending);
     }
     for root in typed.roots.values_mut() {
-        *root = root.applied(subst);
+        *root = root.applied_preserving(subst, pending);
     }
     for usage in typed.host_uses.values_mut() {
         *usage = usage.applied(subst);
@@ -873,10 +878,18 @@ impl Infer<'_> {
 }
 
 impl crate::typed::Root {
-    pub(super) fn applied(&self, subst: &crate::types::Subst) -> Self {
+    pub(super) fn applied_preserving(
+        &self,
+        subst: &crate::types::Subst,
+        pending: &[alloc::rc::Rc<crate::typed::Typed>],
+    ) -> Self {
         Self {
             selected: self.selected.applied(subst),
             meanings: self.meanings.iter().map(|ty| subst.apply(ty)).collect(),
+            bound: self.bound.clone().map(|mut bound| {
+                apply_bound_preserving(&mut bound, subst, pending);
+                bound
+            }),
         }
     }
 }

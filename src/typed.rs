@@ -338,6 +338,9 @@ impl Teardown {
         for root in typed.roots.values_mut() {
             Self::selected(&mut root.selected);
             Self::types(&mut root.meanings);
+            if let Some(bound) = &mut root.bound {
+                self.bound(bound);
+            }
         }
         for scheme in typed
             .schemes
@@ -811,11 +814,16 @@ pub struct FieldShape {
     pub public: bool,
 }
 
-/// The type's member a dotted member chain starts from.
+/// The type's member or the constructor a dotted member chain starts
+/// from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Root {
     pub selected: Selected,
     pub meanings: Vec<Type>,
+    /// The head applied to no argument, when that fills its defaults:
+    /// `A.show` of `A(x: Integer = 1)` reads the member of `A 1`. The
+    /// chain's own site keeps the binding of the whole expression.
+    pub bound: Option<Bound>,
 }
 
 /// One checked step in a dotted member chain.
