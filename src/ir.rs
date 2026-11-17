@@ -583,6 +583,15 @@ pub enum Implementation {
     Declared(usize),
     Derived { kind: Derived, ty: Type },
 }
+impl Implementation {
+    /// A matching written member replaces an earlier derived fallback.
+    /// Other ties retain their original order; fields have priority in selection.
+    #[must_use]
+    pub const fn replaces_derived(&self, earlier: &Self) -> bool {
+        matches!(earlier, Self::Derived { .. })
+            && !matches!(self, Self::Derived { .. })
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Derived {
     Eq,

@@ -1762,7 +1762,7 @@ pub(super) fn select(
     if let Some(meter) = &work.admission {
         meter.members(1).map_err(|_| Reason::Budget)?;
     }
-    let mut found = None;
+    let mut found: Option<Selection> = None;
     let rows = tables
         .dispatch
         .get(member)
@@ -1793,7 +1793,9 @@ pub(super) fn select(
         if matches!(row.target, ir::Implementation::Field(_)) {
             return Ok(Some(selected));
         }
-        if found.is_none() {
+        if found.as_ref().is_none_or(|earlier| {
+            row.target.replaces_derived(&rows.rows[earlier.row].target)
+        }) {
             found = Some(selected);
         }
     }

@@ -19,14 +19,14 @@ pub struct Selected {
 
 /// The row of `member` for a receiver and the first other argument:
 /// matched by head meaning, then by the argument's meaning; a field row
-/// wins over a member row.
+/// wins over a member row. Written members precede derived fallbacks.
 pub fn select(
     tables: &ir::Tables,
     member: usize,
     receiver: &Type,
     argument: Option<&Type>,
 ) -> Option<Selected> {
-    let mut found = None;
+    let mut found: Option<Selected> = None;
     for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
         let mut selected = Selected {
             row: index,
@@ -43,7 +43,13 @@ pub fn select(
         if matches!(row.target, ir::Implementation::Field(_)) {
             return Some(selected);
         }
-        found.get_or_insert(selected);
+        if found.as_ref().is_none_or(|earlier| {
+            row.target.replaces_derived(
+                &tables.dispatch[member].rows[earlier.row].target,
+            )
+        }) {
+            found = Some(selected);
+        }
     }
     found
 }
@@ -138,14 +144,15 @@ impl Drop for Selected {
 
 /// The row of `member` for a value known only by its tag, the head
 /// meaning of its type: the first row whose receiver is that meaning,
-/// a field row winning; the row's parameters stay unbound.
+/// a field row winning and written members preceding derived fallbacks;
+/// the row's parameters stay unbound.
 #[must_use]
 pub fn select_by_head(
     tables: &ir::Tables,
     member: usize,
     meaning: usize,
 ) -> Option<Selected> {
-    let mut found = None;
+    let mut found: Option<Selected> = None;
     for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
         let head = match &row.receiver {
             Type::Meaning { index, .. } => *index,
@@ -161,7 +168,13 @@ pub fn select_by_head(
         if matches!(row.target, ir::Implementation::Field(_)) {
             return Some(selected);
         }
-        found.get_or_insert(selected);
+        if found.as_ref().is_none_or(|earlier| {
+            row.target.replaces_derived(
+                &tables.dispatch[member].rows[earlier.row].target,
+            )
+        }) {
+            found = Some(selected);
+        }
     }
     found
 }

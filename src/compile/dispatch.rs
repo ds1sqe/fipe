@@ -51,7 +51,7 @@ impl Selected {
 
 /// The row of `member` for a receiver and the first other argument:
 /// matched by head meaning, then by the argument's meaning; a field row
-/// wins over a member row.
+/// wins over a member row. Written members precede derived fallbacks.
 pub fn select(
     tables: &ir::Tables,
     member: usize,
@@ -68,7 +68,7 @@ pub(super) fn select_with_meter(
     argument: Option<&Type>,
     meter: Option<&Rc<RunMeter>>,
 ) -> super::Lowered<Option<Selected>> {
-    let mut found = None;
+    let mut found: Option<Selected> = None;
     for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
         pay(meter, 1, 0, 1)?;
         let mut selected = Selected {
@@ -86,7 +86,13 @@ pub(super) fn select_with_meter(
         if matches!(row.target, ir::Implementation::Field(_)) {
             return Ok(Some(selected));
         }
-        found.get_or_insert(selected);
+        if found.as_ref().is_none_or(|earlier| {
+            row.target.replaces_derived(
+                &tables.dispatch[member].rows[earlier.row].target,
+            )
+        }) {
+            found = Some(selected);
+        }
     }
     Ok(found)
 }
@@ -221,7 +227,8 @@ fn unify(
 
 /// The row of `member` for a value known only by its tag, the head
 /// meaning of its type: the first row whose receiver is that meaning,
-/// a field row winning; the row's parameters stay unbound.
+/// a field row winning and written members preceding derived fallbacks;
+/// the row's parameters stay unbound.
 #[must_use]
 pub fn select_by_head(
     tables: &ir::Tables,
@@ -241,7 +248,7 @@ pub fn select_by_head_with_work<E>(
     meaning: usize,
     work: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Selected>, E> {
-    let mut found = None;
+    let mut found: Option<Selected> = None;
     for (index, row) in tables.dispatch[member].rows.iter().enumerate() {
         work()?;
         let head = match &row.receiver {
@@ -258,7 +265,13 @@ pub fn select_by_head_with_work<E>(
         if matches!(row.target, ir::Implementation::Field(_)) {
             return Ok(Some(selected));
         }
-        found.get_or_insert(selected);
+        if found.as_ref().is_none_or(|earlier| {
+            row.target.replaces_derived(
+                &tables.dispatch[member].rows[earlier.row].target,
+            )
+        }) {
+            found = Some(selected);
+        }
     }
     Ok(found)
 }
