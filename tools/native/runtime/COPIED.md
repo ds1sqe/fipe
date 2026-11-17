@@ -16,7 +16,7 @@ source is still hashed, and the drift fixtures of the backend
 | Copy | Source | Hash | What |
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `src/vm/budget.rs` | `2ab621570348ac15` | paying nodes and units; every native's size term |
-| `src/ops/natives.rs` | `src/vm/natives.rs` | `3528739382408bf2` | the natives' table by prelude label and declared type; the members a walk consults |
+| `src/ops/natives.rs` | `src/vm/natives.rs` | `0205736a2760d023` | the natives' table by prelude label and declared type; the members a walk consults |
 | `src/ops/immediate.rs` | `src/vm/immediate.rs` | `8a6b26e4111bfdcb` | what each native does |
 | `src/ops/immediate.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a leaf value |
 | `src/ops/slots.rs` | `src/vm/assign.rs` | `776e8ad5685779af` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
@@ -27,8 +27,8 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `640c989d15d3fcc0` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `9c93c143853960ff` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `9c93c143853960ff` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/calls.rs` | `src/vm.rs` | `7d3b3e021f02da01` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `7d3b3e021f02da01` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `87002432eb99a9b3` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `453d109933425cbc` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
@@ -196,3 +196,12 @@ and `higher.rs` passes it; the `sums` drift fixture covers it. The
 receiver, contract recording) change only the shared MIR, which both
 backends consume; the copied selection and substitution functions
 behave as before.
+
+## Session dispatch cache review
+
+The VM now refreshes its native member indices when the dispatch table
+count grows, even if no declaration was added. Both ordinary and checked
+native tables record that count at construction. Native `State::new`
+(`src/ops/mod.rs`) already builds fresh natives for its complete Program;
+it never reuses a Machine across session entries, so no runtime copy
+changes. Member selection, operation behavior and charging are unchanged.

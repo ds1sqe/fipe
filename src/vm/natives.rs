@@ -236,6 +236,7 @@ pub(super) struct Members {
 pub struct Natives {
     table: Vec<Option<Native>>,
     pub(super) members: Members,
+    pub(super) dispatches: usize,
     checked: bool,
 }
 
@@ -274,6 +275,7 @@ impl Natives {
         Ok(Self {
             table,
             members: members(tables),
+            dispatches: tables.dispatch.len(),
             checked: true,
         })
     }
@@ -322,6 +324,7 @@ impl Natives {
         Self {
             table,
             members: members(tables),
+            dispatches: tables.dispatch.len(),
             checked: false,
         }
     }

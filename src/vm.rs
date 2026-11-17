@@ -865,7 +865,13 @@ impl Machine {
             self.initialized.resize(tables.modules.len(), false);
         }
         let declarations = tables.declarations.len();
-        if self.natives.as_ref().map(|(len, _)| *len) != Some(declarations) {
+        // A later entry can first reach a member without a new declaration.
+        if self
+            .natives
+            .as_ref()
+            .map(|(len, natives)| (*len, natives.dispatches))
+            != Some((declarations, tables.dispatch.len()))
+        {
             self.natives = Some((declarations, Rc::new(Natives::new(&tables))));
         }
         let meanings = tables.meanings.len();
