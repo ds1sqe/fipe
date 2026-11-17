@@ -870,6 +870,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         }
         self.owed = None;
         self.machine.answer(reply);
+        if crate::vm::admission::idle(&self.machine) {
+            if let Some(installed) = &mut self.installed {
+                installed.facts = None;
+            }
+        }
     }
 
     /// Reply to the dispatched call `call` and stop: the next `next_stop`
@@ -1154,8 +1159,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         profile: Rc<Profile<'binding, H, R>>,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
-        let paused = crate::vm::admission::waiting(&self.machine)
-            || crate::vm::admission::stop_ready(&self.machine);
+        let paused = !crate::vm::admission::idle(&self.machine)
+            && (crate::vm::admission::waiting(&self.machine)
+                || crate::vm::admission::stop_ready(&self.machine));
         let Some(installed) = self.installed.as_ref().filter(|_| paused) else {
             self.profile = profile;
             return Ok(());
@@ -4001,6 +4007,49 @@ mod reply_metadata_tests {
 #[cfg(test)]
 mod entry_fact_tests {
     use super::*;
+
+    #[test]
+    fn answering_a_host_fault_ends_the_fact_lifetime_before_the_terminal_stop()
+    {
+        use super::test_host::{declarations, profile, Host, IO};
+        let modules = &[("io", IO)];
+        let code = Executable::check_script(
+            "use io\nio.read ()",
+            "program",
+            Vec::new(),
+            &declarations(modules),
+            crate::check::Options::default(),
+            super::super::Limits::default(),
+            super::super::ProducerLimits::default(),
+        )
+        .unwrap()
+        .into_executable()
+        .unwrap();
+        let mut owner =
+            CheckedMachine::new(profile(modules, &["read"], None), None);
+        let limits = super::super::RunLimits::default();
+        assert!(matches!(
+            owner.run(&code, limits).unwrap(),
+            Outcome::Request(_)
+        ));
+        let mut host = Host::default();
+        let (call, _) = owner.dispatch(&mut host, limits).unwrap().into_parts();
+        assert!(owner.installed.as_ref().unwrap().facts.is_some());
+        owner
+            .answer(&call, Reply::Value(Err("host fault".into())), limits)
+            .unwrap();
+        assert!(crate::vm::admission::idle(&owner.machine));
+        assert!(owner.installed.as_ref().unwrap().facts.is_none());
+        // Only a terminal result is queued; there is no remaining Host graph.
+        owner
+            .replace_profile(profile(modules, &[], None), limits)
+            .unwrap();
+        assert!(matches!(
+            owner.next_stop(limits).unwrap(),
+            Stop::Done(Err(_))
+        ));
+        assert_eq!(host.reads, 1);
+    }
 
     #[test]
     fn terminal_stops_and_abandon_drop_the_runs_facts() {
