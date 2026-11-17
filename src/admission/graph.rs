@@ -954,6 +954,7 @@ enum ValueSource<'a> {
         context: usize,
         block: usize,
         statement: usize,
+        key: usize,
     },
     Value(&'a Value),
     Closure {
@@ -1019,14 +1020,16 @@ impl PartialEq for ValueSource<'_> {
                     context: a0,
                     block: a1,
                     statement: a2,
+                    key: a3,
                 },
                 Self::Outcome {
                     context: b0,
                     block: b1,
                     statement: b2,
+                    key: b3,
                 },
-            )
-            | (
+            ) => (a0, a1, a2, a3) == (b0, b1, b2, b3),
+            (
                 Self::Closure {
                     context: a0,
                     block: a1,
@@ -1162,7 +1165,6 @@ enum SourceWork<'a> {
         context: usize,
         block: usize,
         statement: usize,
-        fields: Vec<usize>,
     },
     Preflight {
         source: ValueSource<'a>,
@@ -1262,7 +1264,81 @@ struct SourceResult<'a> {
     complete: bool,
     done: bool,
 }
+impl SourceResult<'_> {
+    /// Share a whole-operand sub-query within this worklist, preserving readiness.
+    fn query(
+        query: &OperandUse,
+        inputs: &mut Vec<(OperandUse, usize)>,
+        results: &mut Vec<Self>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(usize, bool), RunError> {
+        meter.work(
+            u64::try_from(inputs.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        if let Some((_, result)) =
+            inputs.iter().find(|(input, _)| input == query)
+        {
+            return Ok((*result, false));
+        }
+        meter.nodes(2)?;
+        meter.edges(2)?;
+        meter.edges(query.fields.len())?;
+        meter.work(
+            u64::try_from(query.fields.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        let result = results.len();
+        results.push(Self {
+            values: Vec::new(),
+            complete: true,
+            done: false,
+        });
+        inputs.push((query.clone(), result));
+        Ok((result, true))
+    }
+}
+
 impl<'a> SourceWork<'a> {
+    fn outcome(
+        pending: &mut Vec<Self>,
+        inputs: &mut Vec<(OperandUse, usize)>,
+        results: &mut Vec<SourceResult<'a>>,
+        value: &OperandUse,
+        copy: (usize, crate::mir::Operand),
+        goal: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let query = OperandUse {
+            default: None,
+            context: value.context,
+            block: value.block,
+            before: copy.0,
+            operand: copy.1,
+            fields: Vec::new(),
+        };
+        let (sources, fresh) =
+            SourceResult::query(&query, inputs, results, meter)?;
+        Self::reserve(0, meter)?;
+        pending.push(Self::OutcomeSources {
+            sources,
+            goal,
+            context: value.context,
+            block: value.block,
+            statement: copy.0,
+        });
+        if fresh {
+            Self::reserve(0, meter)?;
+            pending.push(Self::Done { goal: sources });
+            Self::reserve(0, meter)?;
+            pending.push(Self::Read {
+                value: query,
+                goal: sources,
+            });
+        }
+        Ok(())
+    }
+
     fn reserve(fields: usize, meter: &Rc<RunMeter>) -> Result<(), RunError> {
         meter.nodes(1)?;
         meter.edges(
@@ -2103,8 +2179,8 @@ pub(super) struct Context<'a> {
     pub(super) entered_by: Option<EnteredBy>,
     pub(super) returned_complete: bool,
     feasible: Rc<Feasible>,
-    // Selected field schemas depend only on this immutable context and site.
-    outcome_data: Vec<(usize, usize)>,
+    // Validated source/target schemas depend only on this context and copy site.
+    outcome_copies: core::cell::RefCell<Vec<(usize, usize, Rc<Forest>)>>,
     pub(super) body: usize,
     pub(super) meanings: Rc<Forest>,
     origin: Option<ValueSource<'a>>,
@@ -5734,13 +5810,111 @@ impl<'a> Trace<'a> {
             feasible,
             entered_by: None,
             returned_complete: false,
-            outcome_data: Vec::new(),
+            outcome_copies: core::cell::RefCell::default(),
             body,
             meanings,
             origin,
             arguments,
         });
         Ok(self.contexts.len() - 1)
+    }
+
+    fn switch_source_key(
+        &self,
+        source: ValueSource<'a>,
+        program: &crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<usize>, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        Ok(match source {
+            ValueSource::Value(value) => {
+                crate::vm::admission::switch_value_key(value)
+            }
+            ValueSource::DefaultPart(index) => {
+                use crate::vm::admission::{
+                    DefaultLeaf, DefaultPartKind as Kind,
+                };
+                match self.defaults.get(index).ok_or_else(invalid)?.kind {
+                    Kind::Record { constructor, .. }
+                    | Kind::Leaf(DefaultLeaf::Record { constructor, .. }) => {
+                        Some(constructor)
+                    }
+                    Kind::Leaf(DefaultLeaf::Integer) => Some(0),
+                    _ => None,
+                }
+            }
+            ValueSource::DefaultLeaf(source) => match source.evidence.leaf {
+                crate::vm::admission::DefaultLeaf::Record {
+                    constructor,
+                    ..
+                } => Some(constructor),
+                crate::vm::admission::DefaultLeaf::Integer => Some(0),
+                _ => None,
+            },
+            ValueSource::MappedOutput(index) => {
+                let output =
+                    self.mapped_outputs.get(index).ok_or_else(invalid)?;
+                match output.layout {
+                    MapLayout::Sequence(_)
+                    | MapLayout::SequenceSelection(_) => None,
+                    MapLayout::Record { constructor, .. } => Some(constructor),
+                }
+            }
+            ValueSource::Aggregate {
+                context,
+                block,
+                statement,
+                ..
+            } => {
+                let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                crate::vm::admission::switch_aggregate_key(
+                    program,
+                    self.shapes,
+                    (parent.body, block, statement),
+                    &parent.meanings.0,
+                    meter,
+                )?
+            }
+            ValueSource::Outcome { key, .. } => Some(key),
+            _ => None,
+        })
+    }
+
+    fn outcome_schema(
+        &self,
+        context: usize,
+        block: usize,
+        statement: usize,
+        program: &crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Rc<Forest>, RunError> {
+        let parent = &self.contexts[context];
+        let mut copies = parent.outcome_copies.borrow_mut();
+        meter.work(
+            u64::try_from(copies.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        if let Some((_, _, schema)) =
+            copies.iter().find(|(prior_block, prior_statement, _)| {
+                (*prior_block, *prior_statement) == (block, statement)
+            })
+        {
+            return Ok(Rc::clone(schema));
+        }
+        let schema = crate::vm::admission::outcome_copy_schema(
+            program,
+            self.shapes,
+            (parent.body, block, statement),
+            &parent.meanings.0,
+            meter,
+        )?;
+        meter.nodes(1 + usize::from(copies.is_empty()))?;
+        meter.edges(3)?;
+        let schema = Rc::new(schema);
+        copies.push((block, statement, Rc::clone(&schema)));
+        Ok(schema)
     }
 
     /// A selected field row's value: the field itself for a receiver-only
@@ -7184,21 +7358,28 @@ impl<'a> Trace<'a> {
                             context,
                             block,
                             statement,
+                            ..
                         } = source
                         {
+                            let schema = self.outcome_schema(
+                                context, block, statement, program, meter,
+                            )?;
+                            if !crate::vm::admission::types_equal(
+                                &schema.0[1],
+                                expected,
+                                meter,
+                            )? {
+                                return Err(RunError::InvalidInputReference {
+                                    at: Locator::default(),
+                                });
+                            }
                             let parent = &self.contexts[context];
-                            let site = (parent.body, block, statement);
-                            let meanings = Rc::clone(&parent.meanings);
                             let Some(crate::mir::Statement::Assign(
                                 _,
                                 crate::mir::Rvalue::Use(operand),
-                            )) = program
-                                .bodies
-                                .get(site.0)
-                                .and_then(|body| body.blocks.get(block))
-                                .and_then(|block| {
-                                    block.statements.get(statement)
-                                })
+                            )) = program.bodies[parent.body].blocks[block]
+                                .statements
+                                .get(statement)
                             else {
                                 return Err(RunError::InvalidReference {
                                     at: Locator::default(),
@@ -7217,35 +7398,17 @@ impl<'a> Trace<'a> {
                                 },
                                 meter,
                             )?;
-                            complete &= ready && !sources.is_empty();
+                            complete &= ready;
                             for original in sources {
-                                meter.work(1)?;
-                                let key = match original {
-                                    ValueSource::Value(value) => {
-                                        crate::vm::admission::switch_value_key(
-                                            value,
-                                        )
-                                    }
-                                    ValueSource::Aggregate {
-                                        context,
-                                        block,
-                                        statement,
-                                        ..
-                                    } => {
-                                        let parent = &self.contexts[context];
-                                        crate::vm::admission::switch_aggregate_key(program, self.shapes, (parent.body, block, statement), &parent.meanings.0, meter)?
-                                    }
-                                    _ => None,
-                                };
-                                let Some(key) = key else {
-                                    complete = false;
-                                    continue;
-                                };
-                                if let Some(source_type) = crate::vm::admission::outcome_passthrough_type(program, self.shapes, site, &meanings.0, expected, key, meter)? {
-                                    meter.nodes(1)?;
-                                    meter.edges(1)?;
-                                    pending.push((source_type, Vec::new(), Some(original)));
-                                }
+                                meter.nodes(1)?;
+                                pending.push((
+                                    crate::vm::admission::copy_type(
+                                        &schema.0[0],
+                                        meter,
+                                    )?,
+                                    Vec::new(),
+                                    Some(original),
+                                ));
                             }
                             continue;
                         }
@@ -9248,43 +9411,14 @@ impl<'a> Trace<'a> {
                     context,
                     block,
                     statement,
-                    fields,
                 } => {
-                    results[goal].complete &= results[sources].done
-                        && results[sources].complete
-                        && !results[sources].values.is_empty();
+                    let mut complete = results[goal].complete
+                        && results[sources].done
+                        && results[sources].complete;
                     for source in &results[sources].values {
                         meter.work(1)?;
-                        // Data already proves that this source and every projection
-                        // hold no code; the authenticated copy does not add any.
-                        if *source == ValueSource::Data {
-                            let parent = self
-                                .contexts
-                                .get_mut(context)
-                                .ok_or_else(invalid)?;
-                            meter.work(
-                                u64::try_from(parent.outcome_data.len())
-                                    .map_err(|_| {
-                                        meter.refuse(RunBound::Work)
-                                    })?,
-                            )?;
-                            if !parent
-                                .outcome_data
-                                .contains(&(block, statement))
-                            {
-                                crate::vm::admission::outcome_data_passthrough(
-                                    program,
-                                    self.shapes,
-                                    (parent.body, block, statement),
-                                    &parent.meanings.0,
-                                    meter,
-                                )?;
-                                if parent.outcome_data.is_empty() {
-                                    meter.nodes(1)?;
-                                }
-                                meter.edges(1)?;
-                                parent.outcome_data.push((block, statement));
-                            }
+                        let original = self.native_base(*source, meter)?;
+                        if original == ValueSource::Data {
                             SourceWork::emit(
                                 &mut pending,
                                 ValueSource::Data,
@@ -9292,20 +9426,26 @@ impl<'a> Trace<'a> {
                                 goal,
                                 meter,
                             )?;
-                        } else {
+                        } else if let Some(key) =
+                            self.switch_source_key(original, program, meter)?
+                        {
                             SourceWork::emit(
                                 &mut pending,
                                 ValueSource::Outcome {
                                     context,
                                     block,
                                     statement,
+                                    key,
                                 },
-                                &fields,
+                                &[],
                                 goal,
                                 meter,
                             )?;
+                        } else {
+                            complete = false;
                         }
                     }
+                    results[goal].complete = complete;
                     continue;
                 }
                 SourceWork::SwitchSources {
@@ -9346,69 +9486,8 @@ impl<'a> Trace<'a> {
                             )?;
                             continue;
                         }
-                        let key = match physical {
-                            ValueSource::Value(value) => {
-                                crate::vm::admission::switch_value_key(value)
-                            }
-                            ValueSource::DefaultPart(index) => {
-                                use crate::vm::admission::{
-                                    DefaultLeaf, DefaultPartKind as Kind,
-                                };
-                                match self
-                                    .defaults
-                                    .get(index)
-                                    .ok_or_else(invalid)?
-                                    .kind
-                                {
-                                    Kind::Record { constructor, .. }
-                                    | Kind::Leaf(DefaultLeaf::Record {
-                                        constructor,
-                                        ..
-                                    }) => Some(constructor),
-                                    Kind::Leaf(DefaultLeaf::Integer) => Some(0),
-                                    _ => None,
-                                }
-                            }
-                            ValueSource::DefaultLeaf(source) => {
-                                match source.evidence.leaf {
-                                    crate::vm::admission::DefaultLeaf::Record {constructor, ..} => Some(constructor),
-                                    crate::vm::admission::DefaultLeaf::Integer => Some(0),
-                                    _ => None,
-                                }
-                            }
-                            ValueSource::MappedOutput(index) => {
-                                let output = self
-                                    .mapped_outputs
-                                    .get(index)
-                                    .ok_or_else(invalid)?;
-                                match output.layout {
-                                    MapLayout::Sequence(_)
-                                    | MapLayout::SequenceSelection(_) => None,
-                                    MapLayout::Record {
-                                        constructor, ..
-                                    } => Some(constructor),
-                                }
-                            }
-                            ValueSource::Aggregate {
-                                context,
-                                block,
-                                statement,
-                                ..
-                            } => {
-                                let parent = self
-                                    .contexts
-                                    .get(context)
-                                    .ok_or_else(invalid)?;
-                                crate::vm::admission::switch_aggregate_key(
-                                    program,
-                                    self.shapes,
-                                    (parent.body, block, statement),
-                                    &parent.meanings.0,
-                                    meter,
-                                )?
-                            }
-                            _ => None,
-                        };
+                        let key =
+                            self.switch_source_key(physical, program, meter)?;
                         if let Some(key) = key {
                             meter.work(
                                 u64::try_from(cases.len()).map_err(|_| {
@@ -10136,6 +10215,7 @@ impl<'a> Trace<'a> {
                         context,
                         block,
                         statement,
+                        ..
                     } = source
                     {
                         if !fields.is_empty() {
@@ -10727,32 +10807,12 @@ impl<'a> Trace<'a> {
                                         operand: item.operand,
                                         fields: Vec::new(),
                                     };
-                                    meter.work(
-                                        u64::try_from(switch_inputs.len())
-                                            .map_err(|_| {
-                                                meter.refuse(RunBound::Work)
-                                            })?,
+                                    let (sources, fresh) = SourceResult::query(
+                                        &query,
+                                        &mut switch_inputs,
+                                        &mut results,
+                                        meter,
                                     )?;
-                                    let prior = switch_inputs.iter().find_map(
-                                        |(input, result)| {
-                                            (input == &query).then_some(*result)
-                                        },
-                                    );
-                                    let sources = if let Some(prior) = prior {
-                                        prior
-                                    } else {
-                                        meter.nodes(2)?;
-                                        meter.edges(2)?;
-                                        let sources = results.len();
-                                        results.push(SourceResult {
-                                            values: Vec::new(),
-                                            complete: true,
-                                            done: false,
-                                        });
-                                        switch_inputs
-                                            .push((query.clone(), sources));
-                                        sources
-                                    };
                                     SourceWork::reserve(
                                         item.fields.len(),
                                         meter,
@@ -10765,7 +10825,7 @@ impl<'a> Trace<'a> {
                                         target: item.block,
                                         fields: item.fields.clone(),
                                     });
-                                    if prior.is_none() {
+                                    if fresh {
                                         SourceWork::reserve(0, meter)?;
                                         pending.push(SourceWork::Done {
                                             goal: sources,
@@ -11052,40 +11112,44 @@ impl<'a> Trace<'a> {
                                 defined = true;
                                 match value {
                                     Rvalue::Use(operand) => {
-                                        if crate::vm::admission::outcome_passthrough(program, (context.body, item.block, index), meter)?.is_some() {
-                                            let query = OperandUse { default: None, context: item.context, block: item.block, before: index, operand: *operand, fields: Vec::new() };
-                                            meter.work(u64::try_from(outcome_inputs.len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
-                                            let prior = outcome_inputs.iter().find_map(|(input, result)| (input == &query).then_some(*result));
-                                            let sources = if let Some(prior) = prior { prior } else {
-                                                meter.nodes(2)?;
-                                                meter.edges(2)?;
-                                                let sources = results.len();
-                                                results.push(SourceResult { values: Vec::new(), complete: true, done: false });
-                                                outcome_inputs.push((query.clone(), sources));
-                                                sources
-                                            };
-                                            SourceWork::reserve(item.fields.len(), meter)?;
-                                            pending.push(SourceWork::OutcomeSources { sources, goal, context: item.context, block: item.block, statement: index, fields: item.fields.clone() });
-                                            if prior.is_none() {
-                                                SourceWork::reserve(0, meter)?;
-                                                pending.push(SourceWork::Done { goal: sources });
-                                                SourceWork::reserve(0, meter)?;
-                                                pending.push(SourceWork::Read { value: query, goal: sources });
+                                        let site =
+                                            (context.body, item.block, index);
+                                        let copied = crate::vm::admission::outcome_passthrough(
+                                            program, site, meter,
+                                        )?.is_some();
+                                        if copied {
+                                            let _schema = self.outcome_schema(
+                                                item.context,
+                                                item.block,
+                                                index,
+                                                program,
+                                                meter,
+                                            )?;
+                                            if item.fields.is_empty() {
+                                                SourceWork::outcome(
+                                                    &mut pending,
+                                                    &mut outcome_inputs,
+                                                    &mut results,
+                                                    &item,
+                                                    (index, *operand),
+                                                    goal,
+                                                    meter,
+                                                )?;
+                                                break;
                                             }
-                                        } else {
-SourceWork::read(
-                                        &mut pending,
-                                        item.context,
-                                        (item.block, index),
-                                        *operand,
-                                        Demand {
-                                            fields: &item.fields,
-                                            goal,
-                                        },
-                                        None,
-                                        meter,
-                                    )?;
                                         }
+                                        SourceWork::read(
+                                            &mut pending,
+                                            item.context,
+                                            (item.block, index),
+                                            *operand,
+                                            Demand {
+                                                fields: &item.fields,
+                                                goal,
+                                            },
+                                            None,
+                                            meter,
+                                        )?;
                                     }
                                     Rvalue::Field(operand, field) => {
                                         meter.edges(1)?;
@@ -11461,32 +11525,12 @@ SourceWork::read(
                                         operand: item.operand,
                                         fields: Vec::new(),
                                     };
-                                    meter.work(
-                                        u64::try_from(switch_inputs.len())
-                                            .map_err(|_| {
-                                                meter.refuse(RunBound::Work)
-                                            })?,
+                                    let (sources, fresh) = SourceResult::query(
+                                        &query,
+                                        &mut switch_inputs,
+                                        &mut results,
+                                        meter,
                                     )?;
-                                    let prior = switch_inputs.iter().find_map(
-                                        |(input, result)| {
-                                            (input == &query).then_some(*result)
-                                        },
-                                    );
-                                    let sources = if let Some(prior) = prior {
-                                        prior
-                                    } else {
-                                        meter.nodes(2)?;
-                                        meter.edges(2)?;
-                                        let sources = results.len();
-                                        results.push(SourceResult {
-                                            values: Vec::new(),
-                                            complete: true,
-                                            done: false,
-                                        });
-                                        switch_inputs
-                                            .push((query.clone(), sources));
-                                        sources
-                                    };
                                     SourceWork::reserve(
                                         item.fields.len(),
                                         meter,
@@ -11499,7 +11543,7 @@ SourceWork::read(
                                         target: item.block,
                                         fields: item.fields.clone(),
                                     });
-                                    if prior.is_none() {
+                                    if fresh {
                                         SourceWork::reserve(0, meter)?;
                                         pending.push(SourceWork::Done {
                                             goal: sources,
@@ -11778,7 +11822,7 @@ fn borrowed_values<'a>(
         contexts: alloc::vec![Context {
             entered_by: None,
             returned_complete: false,
-            outcome_data: Vec::new(),
+            outcome_copies: core::cell::RefCell::default(),
             feasible: Rc::new(Feasible::build(
                 program,
                 &[],
@@ -16773,6 +16817,40 @@ mod tests {
         drop(lease);
     }
 
+    #[test]
+    fn an_unfinished_empty_outcome_source_does_not_complete_a_proof() {
+        let (machine, _, shapes) = stored_callback_fixture(
+            "(1, 7, \"s\")",
+            &crate::decl::Declarations::new(),
+        );
+        let program = machine.program().unwrap();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut trace = InputRoots {
+            callables: Vec::new(),
+        }
+        .calls(program, &shapes, &[], &machine, &meter)
+        .unwrap();
+        let result = trace
+            .source_work(
+                program,
+                &[],
+                SourceWork::OutcomeSources {
+                    sources: 0,
+                    goal: 0,
+                    context: 0,
+                    block: 0,
+                    statement: 0,
+                },
+                &meter,
+            )
+            .unwrap();
+        assert!(result.values.is_empty());
+        assert!(
+            !result.complete,
+            "an unfinished query is not an impossible alternative"
+        );
+    }
+
     fn stored_callback_fixture(
         source: &str,
         declarations: &crate::decl::Declarations,
@@ -20406,7 +20484,7 @@ mod tests {
                     .map(|context| Context {
                         entered_by: context.entered_by,
                         returned_complete: context.returned_complete,
-                        outcome_data: context.outcome_data.clone(),
+                        outcome_copies: context.outcome_copies.clone(),
                         feasible: Rc::clone(&context.feasible),
                         body: context.body,
                         meanings: Rc::clone(&context.meanings),
@@ -21385,7 +21463,7 @@ mod tests {
             contexts: vec![Context {
                 entered_by: None,
                 returned_complete: false,
-                outcome_data: Vec::new(),
+                outcome_copies: core::cell::RefCell::default(),
                 feasible: Rc::new(
                     Feasible::build(
                         program,

@@ -554,3 +554,135 @@ fn a_callers_global_write_keeps_a_later_callback_source_uncertain() {
     );
     assert_eq!(calls.len(), 1);
 }
+
+#[test]
+fn callable_outcomes_survive_type_changing_copies_and_later_matches() {
+    let matched = "q | {\n    [:v] => 0,\n    [!e] => e 1,\n}";
+    assert_equal(
+        &[
+            "use fs",
+            "r: Result<Integer, Integer -> Integer> = Err (n => fs.good n)",
+            "q = r |: (v => \"s\")",
+            matched,
+        ],
+        1,
+    );
+    assert_equal(&[
+        "use fs",
+        "g: Result<Integer, Integer -> Integer> -> Result<String, Integer -> Integer> = r => {\nOk x = r\n\"s\"\n}",
+        "q = g (Ok 1)",
+        matched,
+    ], 0);
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "paired input and session regression matrix"
+)]
+fn input_callable_outcomes_keep_legacy_results_through_copies() {
+    let ty = "Result<Integer, Integer -> Integer>";
+    let matched = " | {\n    [:v] => 0,\n    [!e] => e 1,\n}";
+    let lift = format!("g: {ty} -> Result<String, Integer -> Integer> = r => {{\nOk x = r\n\"s\"\n}}");
+    let host = format!("r: {ty} = Err (n => fs.good n)\nr");
+    let pure = format!("r: {ty} = Err (n => n + 1)\nr");
+    let cases = [
+        (host.clone(), format!("{lift}\nf: {ty} -> Integer = r => (g r){matched}\nf")),
+        (pure, format!("{lift}\nf: {ty} -> Integer = r => (g r){matched}\nf")),
+        ("r: Result<Integer, String> = Err \"e\"\nr".into(), "g: Result<Integer, String> -> Result<String, String> = r => {\nOk x = r\n\"s\"\n}\nf: Result<Integer, String> -> Integer = r => (g r) | {\n    [:v] => 0,\n    [!e] => 1,\n}\nf".into()),
+        (host.clone(), format!("{lift}\nf: {ty} -> Integer = r => (g r) | {{\n    [:v] => 0,\n    [!e] => 1,\n}}\nf")),
+        (host.clone(), format!("g: {ty} -> Result<String, Integer -> Integer> = r => r |: (v => \"s\")\nf: {ty} -> Integer = r => (g r){matched}\nf")),
+        (format!("r: {ty} = Ok 1\nr"), format!("{lift}\nf: {ty} -> Integer = r => (g r){matched}\nf")),
+        (host.clone(), format!("f: {ty} -> Integer = r => (r |: (v => \"s\")){matched}\nf")),
+        (host.clone(), format!("f: {ty} -> Result<String, Integer -> Integer> = r => {{\nOk x = r\n\"s\"\n}}\nf")),
+        (host.clone(), format!("g2: {ty} -> {ty} = r => {{\nOk x = r\nx + 1\n}}\nf: {ty} -> Integer = r => (g2 r){matched}\nf")),
+        (host, format!("f: {ty} -> Integer = r => r{matched}\nf")),
+    ];
+    for (make, consume) in cases {
+        let limits = RunLimits::default();
+        let mut producer = CheckedSession::new(
+            header(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut ordinary = Session::new(header());
+        let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+        let mut old = Machine::new(Some(1_000_000));
+        let mut actual_calls = Vec::new();
+        let mut expected_calls = Vec::new();
+        let mut input = None;
+        let mut old_input = None;
+        for (index, text) in ["use fs", make.as_str(), consume.as_str()]
+            .into_iter()
+            .enumerate()
+        {
+            let Outcome::Done(report) = producer.line(text) else {
+                panic!("no files")
+            };
+            let report = report.unwrap();
+            assert!(
+                report.diagnostics().is_empty(),
+                "{text}: {:?}",
+                report.diagnostics()
+            );
+            let code = report.into_executable().unwrap();
+            let Outcome::Done(report) = ordinary.line(text) else {
+                panic!("no files")
+            };
+            assert!(
+                report.diagnostics.is_empty(),
+                "{text}: {:?}",
+                report.diagnostics
+            );
+            let program = fipe::compile::compile(&report.unit.unwrap());
+            let mut actual = if index == 2 {
+                machine
+                    .run_with_input(&code, input.take().unwrap(), limits)
+                    .unwrap()
+            } else {
+                machine.run(&code, limits).unwrap()
+            };
+            while let Outcome::Request(_) = actual {
+                let (call, reply) = machine
+                    .dispatch(&mut actual_calls, limits)
+                    .unwrap()
+                    .into_parts();
+                actual = machine.reply(&call, reply, limits).unwrap();
+            }
+            let mut expected = if index == 2 {
+                old.run_with_input(&program, old_input.take().unwrap())
+                    .unwrap()
+            } else {
+                old.run(&program)
+            };
+            while let Outcome::Request(Request::Call {
+                declaration,
+                arguments,
+                ..
+            }) = expected
+            {
+                let name = program.tables.borrow().declarations[declaration]
+                    .label
+                    .clone();
+                assert_eq!(name, "good");
+                expected_calls.push(name);
+                expected =
+                    old.reply(&program, Reply::Value(Ok(arguments[0].clone())));
+            }
+            assert_eq!(actual, expected, "{text}");
+            assert_eq!(actual_calls, expected_calls, "{text}");
+            if index == 1 {
+                let Outcome::Done(Ok(value)) = actual else {
+                    panic!("input value")
+                };
+                let Outcome::Done(Ok(old_value)) = expected else {
+                    panic!("legacy input value")
+                };
+                input = Some(value);
+                old_input = Some(old_value);
+            }
+        }
+    }
+}
