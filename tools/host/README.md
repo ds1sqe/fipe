@@ -166,9 +166,9 @@ runs every script through it.
   output-failure precedence above.
 - Nothing falls back to the trusted path. `load` + `Host::run_trusted`
   remains the explicit legacy trusted path: no admission, effects as the
-  run goes, for trusted scripts only. `fipe repl` and live DAP launches
-  also use the checked path. `fipe test` and native executables still use
-  the legacy path.
+  run goes, for trusted scripts only. `fipe repl` and both live and replay
+  DAP launches also use the checked path. `fipe test` and native executables
+  still use the legacy path.
 
 ## Development
 
