@@ -1,0 +1,2839 @@
+//! Owned source products. Shared ownership becomes typed private ordinals;
+//! source syntax, compiler bodies and handler proof remain distinct.
+use super::{invalid, Meter, TransferError};
+use alloc::{
+    boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,
+};
+use core::marker::PhantomData;
+
+type Result<T> = core::result::Result<T, TransferError>;
+
+pub struct Ref<T: ?Sized>(usize, PhantomData<fn(&T)>);
+impl<T: ?Sized> Copy for Ref<T> {}
+impl<T: ?Sized> Clone for Ref<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+// This trait maps only this crate's concrete checked products. There is no
+// dynamic type loader, byte format, public constructor or execution wrapper.
+#[allow(
+    clippy::redundant_pub_crate,
+    reason = "associated products contain crate-private cleanup owners"
+)]
+pub(crate) trait Product: Sized {
+    type Owned: Send;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned>;
+    fn thaw(frozen: &Self::Owned, input: &mut Import<'_>) -> Result<Self>;
+    // None visits a structural field; Some visits a shared ordinal. Both
+    // events let callers pay before traversing metadata, including leaves.
+    fn refs(
+        frozen: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()>;
+    fn remap(frozen: &mut Self::Owned, indexes: &[usize]) -> Result<()>;
+    fn release(self);
+}
+
+#[allow(
+    clippy::redundant_pub_crate,
+    reason = "this guard is bounded by the sealed crate-private Product trait"
+)]
+pub(crate) struct Owner<T: Product>(Option<T>);
+impl<T: Product> Owner<T> {
+    pub const fn new(value: T) -> Self {
+        Self(Some(value))
+    }
+    pub const fn get(&self) -> &T {
+        self.0.as_ref().expect("owned product")
+    }
+    const fn take(&mut self) -> T {
+        self.0.take().expect("owned product")
+    }
+}
+impl<T: Product> Drop for Owner<T> {
+    fn drop(&mut self) {
+        if let Some(value) = self.0.take() {
+            value.release();
+        }
+    }
+}
+
+macro_rules! copied_scalar {
+    ($ty:ty, $value:pat => $bytes:expr) => {
+        impl Product for $ty {
+            type Owned = Self;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
+                out.meter.work(1)?;
+                let $value = self;
+                out.meter.add(super::TransferBound::Bytes, $bytes)?;
+                Ok(*self)
+            }
+            fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
+                input.meter.work(1)?;
+                let $value = value;
+                input.meter.add(super::TransferBound::Bytes, $bytes)?;
+                Ok(*value)
+            }
+            fn refs(
+                _: &Self,
+                visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+            ) -> Result<()> {
+                visit(None)?;
+                Ok(())
+            }
+            fn remap(_: &mut Self, _: &[usize]) -> Result<()> {
+                Ok(())
+            }
+            fn release(self) {}
+        }
+    };
+}
+macro_rules! scalars {
+    ($($ty:ty),+ $(,)?) => {$( copied_scalar!($ty, _ => core::mem::size_of::<$ty>()); )+};
+}
+scalars!(
+    usize,
+    u64,
+    u32,
+    u8,
+    i64,
+    bool,
+    crate::token::Span,
+    crate::ast::ExprId,
+    crate::ast::PatternId,
+    crate::ast::TypeId,
+    crate::ast::CallStyle,
+    crate::ast::BinaryOp,
+    crate::ast::PipeOp,
+    crate::ir::Derived,
+    crate::ir::Mode,
+    crate::ir::Rebuild,
+    crate::ir::CastRow,
+    crate::ir::ConversionMode,
+    crate::types::Var,
+    crate::typed::CastRow,
+    crate::limits::Phase,
+    crate::limits::Frequency,
+    crate::limits::CheckRole,
+    crate::limits::Reason,
+    crate::admission::Charges,
+    crate::compile::admission::HiddenRole,
+);
+copied_scalar!(
+    crate::admission::UseSite,
+    value => {
+        use crate::admission::UseSite;
+        match value {
+            UseSite::Callee(_) | UseSite::Pattern(_) | UseSite::Cast(_) => 17,
+            UseSite::Access(_, _)
+            | UseSite::Member(_, _)
+            | UseSite::Default(_, _) => 25,
+        }
+    }
+);
+copied_scalar!(crate::admission::BodyUse, _ => 9);
+copied_scalar!(
+    crate::ir::InstantiationTarget,
+    _ => 9
+);
+scalars!(());
+scalars!(
+    char,
+    crate::documentation::Line,
+    crate::parse::Reason,
+    crate::resolve::Unchecked,
+    crate::ir::Phase
+);
+
+impl<T: Product, const N: usize> Product for [T; N] {
+    type Owned = Vec<T::Owned>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        let mut result = Vec::new();
+        out.meter.grow(&mut result, N)?;
+        for value in self {
+            result.push(value.freeze(out)?);
+        }
+        Ok(result)
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        if value.len() != N {
+            return Err(invalid());
+        }
+        input.meter.edges(N)?;
+        let mut decoded = Owner::new(Vec::new());
+        input
+            .meter
+            .grow(decoded.0.as_mut().expect("array staging"), N)?;
+        for field in value {
+            decoded
+                .0
+                .as_mut()
+                .expect("array staging")
+                .push(T::thaw(field, input)?);
+        }
+        match decoded.take().try_into() {
+            Ok(array) => Ok(array),
+            Err(values) => {
+                <Vec<T> as Product>::release(values);
+                Err(invalid())
+            }
+        }
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        <Vec<T> as Product>::refs(value, visit)
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        <Vec<T> as Product>::remap(value, indexes)
+    }
+    fn release(self) {
+        for value in self {
+            value.release();
+        }
+    }
+}
+
+macro_rules! copied_product {
+    ($ty:ty, $method:ident) => {
+        impl Product for $ty {
+            type Owned = Self;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
+                out.meter.$method(self)
+            }
+            fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
+                input.meter.$method(value)
+            }
+            fn refs(
+                _: &Self,
+                visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+            ) -> Result<()> {
+                visit(None)?;
+                Ok(())
+            }
+            fn remap(_: &mut Self, _: &[usize]) -> Result<()> {
+                Ok(())
+            }
+            fn release(self) {
+                drop(self);
+            }
+        }
+    };
+}
+copied_product!(crate::token::Magnitude, magnitude);
+copied_product!(crate::ast::Literal, literal);
+copied_product!(crate::resolve::Origin, origin);
+copied_product!(crate::types::Subst, substitution);
+
+macro_rules! owner_copy {
+    ($ty:ty) => {
+        impl Product for $ty {
+            type Owned = Self;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
+                self.transfer_copy(out.meter)
+            }
+            fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
+                value.transfer_copy(input.meter)
+            }
+            fn refs(
+                _: &Self,
+                visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+            ) -> Result<()> {
+                visit(None)?;
+                Ok(())
+            }
+            fn remap(_: &mut Self, _: &[usize]) -> Result<()> {
+                Ok(())
+            }
+            fn release(self) {
+                drop(self);
+            }
+        }
+    };
+}
+owner_copy!(crate::infer::Head);
+owner_copy!(crate::infer::interface::Projection);
+
+impl Product for crate::resolve::Resolved {
+    type Owned = Owner<Self>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        Ok(Owner::new(self.transfer_copy(out.meter)?))
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        value
+            .0
+            .as_ref()
+            .ok_or_else(invalid)?
+            .transfer_copy(input.meter)
+    }
+    fn refs(
+        _: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        Ok(())
+    }
+    fn remap(_: &mut Self::Owned, _: &[usize]) -> Result<()> {
+        Ok(())
+    }
+    fn release(self) {
+        self.transfer_release();
+    }
+}
+
+macro_rules! tree_product {
+    ($ty:ty, $owner:ty, $copy:ident, $release:expr) => {
+        impl Product for $ty {
+            type Owned = $owner;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+                out.meter.$copy(self)
+            }
+            fn thaw(
+                value: &Self::Owned,
+                input: &mut Import<'_>,
+            ) -> Result<Self> {
+                let [root] = value.0.as_slice() else {
+                    return Err(invalid());
+                };
+                input.meter.$copy(root)?.0.pop().ok_or_else(invalid)
+            }
+            fn refs(
+                _: &Self::Owned,
+                visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+            ) -> Result<()> {
+                visit(None)?;
+                Ok(())
+            }
+            fn remap(_: &mut Self::Owned, _: &[usize]) -> Result<()> {
+                Ok(())
+            }
+            fn release(self) {
+                $release(self);
+            }
+        }
+    };
+}
+tree_product!(
+    crate::types::Type,
+    crate::types::SourceTypes,
+    source_type,
+    |root| drop(crate::types::SourceTypes(alloc::vec![root]))
+);
+tree_product!(
+    crate::ir::Type,
+    crate::value::resource::Forest,
+    ir_type,
+    |root| drop(crate::value::resource::Forest(alloc::vec![root]))
+);
+tree_product!(
+    crate::ir::Predicate,
+    crate::value::resource::Predicates,
+    predicate,
+    |root| drop(crate::value::resource::Predicates(alloc::vec![root]))
+);
+tree_product!(
+    crate::ir::Pattern,
+    crate::admission::producer::Patterns,
+    pattern,
+    |root| drop(crate::admission::producer::Patterns(alloc::vec![root]))
+);
+
+impl<T: Product> Product for core::cell::RefCell<T> {
+    type Owned = T::Owned;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        self.borrow().freeze(out)
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        Ok(Self::new(T::thaw(value, input)?))
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        T::refs(value, visit)
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        T::remap(value, indexes)
+    }
+    fn release(self) {
+        self.into_inner().release();
+    }
+}
+
+impl Product for crate::typed::TypedLink {
+    type Owned = Ref<crate::typed::Typed>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        (**self).freeze(out)
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        Ok(<Rc<crate::typed::Typed> as Product>::thaw(value, input)?.into())
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        visit(Some(value.0))
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        value.0 = *indexes.get(value.0).ok_or_else(invalid)?;
+        Ok(())
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+impl Product for crate::admission::ContractLink {
+    type Owned = Ref<crate::admission::SourceContract>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        self.rc().freeze(out)
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        Ok(<Rc<crate::admission::SourceContract> as Product>::thaw(
+            value, input,
+        )?
+        .into())
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        visit(Some(value.0))
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        value.0 = *indexes.get(value.0).ok_or_else(invalid)?;
+        Ok(())
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+impl Product for String {
+    type Owned = Self;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
+        out.meter.text(self)
+    }
+    fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.text(value)
+    }
+    fn refs(
+        _: &Self,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        Ok(())
+    }
+    fn remap(_: &mut Self, _: &[usize]) -> Result<()> {
+        Ok(())
+    }
+    fn release(self) {}
+}
+
+impl<T: Product> Product for Vec<T> {
+    type Owned = Vec<T::Owned>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.edges(self.len())?;
+        out.meter.payload::<T>(self.len())?;
+        out.meter.add(super::TransferBound::Bytes, 8)?;
+        let mut values = Vec::new();
+        out.meter.grow(&mut values, self.len())?;
+        for value in self {
+            values.push(value.freeze(out)?);
+        }
+        Ok(values)
+    }
+    fn thaw(values: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.edges(values.len())?;
+        input.meter.add(super::TransferBound::Bytes, 8)?;
+        input.meter.payload::<T>(values.len())?;
+        let mut owned = Owner::new(Self::new());
+        input
+            .meter
+            .grow(owned.0.as_mut().expect("owned vector"), values.len())?;
+        for value in values {
+            owned
+                .0
+                .as_mut()
+                .expect("owned vector")
+                .push(T::thaw(value, input)?);
+        }
+        Ok(owned.take())
+    }
+    fn refs(
+        values: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        for value in values {
+            T::refs(value, visit)?;
+        }
+        Ok(())
+    }
+    fn remap(values: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        for value in values {
+            T::remap(value, indexes)?;
+        }
+        Ok(())
+    }
+    fn release(self) {
+        for value in self {
+            value.release();
+        }
+    }
+}
+
+impl<T: Product> Product for Option<T> {
+    type Owned = Option<T::Owned>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.add(super::TransferBound::Bytes, 1)?;
+        self.as_ref().map(|value| value.freeze(out)).transpose()
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.work(1)?;
+        input.meter.add(super::TransferBound::Bytes, 1)?;
+        value
+            .as_ref()
+            .map(|value| T::thaw(value, input))
+            .transpose()
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        if let Some(value) = value {
+            T::refs(value, visit)?;
+        }
+        Ok(())
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        if let Some(value) = value {
+            T::remap(value, indexes)?;
+        }
+        Ok(())
+    }
+    fn release(self) {
+        if let Some(value) = self {
+            value.release();
+        }
+    }
+}
+
+impl<T: Product> Product for Box<T> {
+    type Owned = Box<T::Owned>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.payload::<T>(1)?;
+        out.meter.allocation::<T::Owned>(1)?;
+        Ok(Box::new((**self).freeze(out)?))
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.payload::<T>(1)?;
+        input.meter.allocation::<T>(1)?;
+        Ok(Self::new(T::thaw(value, input)?))
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        T::refs(value, visit)
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        T::remap(value, indexes)
+    }
+    fn release(self) {
+        (*self).release();
+    }
+}
+
+// Only the actual concrete source-map keys participate. Their comparison
+// bounds include string bytes without invoking an unmetered Ord comparison.
+trait MapKey {
+    fn comparison_width(&self) -> Option<usize>;
+}
+impl MapKey for usize {
+    fn comparison_width(&self) -> Option<usize> {
+        Some(1)
+    }
+}
+impl MapKey for u32 {
+    fn comparison_width(&self) -> Option<usize> {
+        Some(1)
+    }
+}
+impl MapKey for crate::resolve::Origin {
+    fn comparison_width(&self) -> Option<usize> {
+        match self {
+            Self::Host(name) | Self::File(name) => name.len().checked_add(2),
+            Self::Line(_) => Some(2),
+            Self::This | Self::Prelude | Self::Commands => Some(1),
+        }
+    }
+}
+impl MapKey for crate::admission::UseSite {
+    fn comparison_width(&self) -> Option<usize> {
+        Some(match self {
+            Self::Callee(_) | Self::Pattern(_) | Self::Cast(_) => 3,
+            Self::Access(_, _) | Self::Member(_, _) | Self::Default(_, _) => 4,
+        })
+    }
+}
+impl MapKey for crate::typed::MemberContractUse {
+    fn comparison_width(&self) -> Option<usize> {
+        self.origin.comparison_width()?.checked_add(8)
+    }
+}
+impl<A: MapKey, B: MapKey> MapKey for (A, B) {
+    fn comparison_width(&self) -> Option<usize> {
+        self.0
+            .comparison_width()?
+            .checked_add(self.1.comparison_width()?)?
+            .checked_add(1)
+    }
+}
+impl<A: MapKey, B: MapKey, C: MapKey> MapKey for (A, B, C) {
+    fn comparison_width(&self) -> Option<usize> {
+        self.0
+            .comparison_width()?
+            .checked_add(self.1.comparison_width()?)?
+            .checked_add(self.2.comparison_width()?)?
+            .checked_add(1)
+    }
+}
+
+impl<K: Product + Ord + MapKey, V: Product> Product for BTreeMap<K, V> {
+    type Owned = Vec<(K::Owned, V::Owned)>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.edges(self.len())?;
+        out.meter.payload::<(K, V)>(self.len())?;
+        out.meter.add(super::TransferBound::Bytes, 8)?;
+        let mut values = Vec::new();
+        out.meter.grow(&mut values, self.len())?;
+        for (key, value) in self {
+            values.push((key.freeze(out)?, value.freeze(out)?));
+        }
+        Ok(values)
+    }
+    fn thaw(values: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.add(super::TransferBound::Bytes, 8)?;
+        let mut owned = Owner::new(Self::new());
+        for (key, value) in values {
+            input.meter.work(1)?;
+            input.meter.payload::<(K, V)>(1)?;
+            let mut key = Owner::new(K::thaw(key, input)?);
+            let mut value = Owner::new(V::thaw(value, input)?);
+            let count = owned
+                .get()
+                .len()
+                .checked_add(1)
+                .ok_or(crate::admission::RunBound::Work)?;
+            let comparisons = count
+                .checked_mul(2)
+                .and_then(|count| {
+                    count.checked_mul(key.get().comparison_width()?)
+                })
+                .ok_or(crate::admission::RunBound::Work)?;
+            input.meter.work(comparisons)?;
+            // Reserve possible splits through a binary-height bound before
+            // either standard-library lookup. This is a defined conservative
+            // logical allowance, not allocator bytes or an RSS promise.
+            let slots = usize::try_from(count.ilog2())
+                .ok()
+                .and_then(|levels| levels.checked_add(3))
+                .and_then(|levels| levels.checked_mul(16))
+                .ok_or(crate::admission::RunBound::Work)?;
+            input.meter.allocation::<(K, V)>(slots)?;
+            input.meter.allocation::<usize>(slots)?;
+            if owned
+                .0
+                .as_ref()
+                .expect("owned map")
+                .contains_key(key.0.as_ref().expect("key"))
+            {
+                return Err(invalid());
+            }
+            owned
+                .0
+                .as_mut()
+                .expect("owned map")
+                .insert(key.take(), value.take());
+        }
+        Ok(owned.take())
+    }
+    fn refs(
+        values: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        for (key, value) in values {
+            K::refs(key, visit)?;
+            V::refs(value, visit)?;
+        }
+        Ok(())
+    }
+    fn remap(values: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        for (key, value) in values {
+            K::remap(key, indexes)?;
+            V::remap(value, indexes)?;
+        }
+        Ok(())
+    }
+    fn release(self) {
+        for (key, value) in self {
+            key.release();
+            value.release();
+        }
+    }
+}
+
+macro_rules! tuple {
+    ($($ty:ident:$index:tt),+) => {
+        impl<$($ty:Product),+> Product for ($($ty,)+) {
+            type Owned = ($($ty::Owned,)+);
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> { Ok(($(self.$index.freeze(out)?,)+)) }
+            fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+                let mut values = ($(Owner::new($ty::thaw(&value.$index, input)?),)+);
+                Ok(($(values.$index.take(),)+))
+            }
+            fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
+        visit(None)?; $($ty::refs(&value.$index, visit)?;)+ Ok(()) }
+            fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> { $($ty::remap(&mut value.$index, indexes)?;)+ Ok(()) }
+            fn release(self) { $(self.$index.release();)+ }
+        }
+    };
+}
+tuple!(A:0, B:1);
+tuple!(A:0, B:1, C:2);
+tuple!(A:0, B:1, C:2, D:3);
+
+// Explicit field schemas keep the compiler responsible for every original
+// field's type and for Send of its owned replacement.
+macro_rules! product_struct {
+    ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)?}) => {
+        product_struct!($frozen, $original, {$($field: $ty,)*}, fields);
+    };
+    ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)?}, $release:ident) => {
+        pub struct $frozen { $($field: <$ty as Product>::Owned,)* }
+        impl Product for $original {
+            type Owned = $frozen;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+                out.product(|out| {
+                    out.meter.node()?;
+                    Ok($frozen { $($field: self.$field.freeze(out)?,)* })
+                })
+            }
+            fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+                input.product(|input| {
+                    input.meter.node()?;
+                    $(let mut $field = Owner::new(<$ty as Product>::thaw(&value.$field, input)?);)*
+                    Ok(Self { $($field: $field.take(),)* })
+                })
+            }
+            fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
+        visit(None)?; $(<$ty as Product>::refs(&value.$field, visit)?;)* Ok(()) }
+            fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> { $(<$ty as Product>::remap(&mut value.$field, indexes)?;)* Ok(()) }
+            fn release(self) { release_product!($release, self, {$($field,)*}); }
+        }
+    };
+}
+
+macro_rules! release_product {
+    (fields, $value:expr, {$($field:ident,)*}) => {
+        let Self { $($field,)* } = $value;
+        $($field.release();)*
+    };
+    (drop, $value:expr, {$($field:ident,)*}) => { drop($value); };
+    (program, $value:expr, {$($field:ident,)*}) => {
+        let mut value = $value;
+        crate::compile::admission::drain_program(&mut value);
+    };
+}
+
+macro_rules! product_enum {
+    ($frozen:ident, $original:path,
+        {$($named:ident {$($field:ident: $field_ty:ty),* $(,)?}),* $(,)?},
+        {$($tuple:ident ($($item:ident: $item_ty:ty),+ $(,)?)),* $(,)?},
+        {$($unit:ident),* $(,)?}) => {
+        pub enum $frozen {
+            $($named { $($field: <$field_ty as Product>::Owned,)* },)*
+            $($tuple($(<$item_ty as Product>::Owned,)+),)*
+            $($unit,)*
+        }
+        impl Product for $original {
+            type Owned = $frozen;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+                out.product(|out| {
+                out.meter.node()?;
+                out.meter.add(super::TransferBound::Bytes, 1)?;
+                Ok(match self {
+                    $(Self::$named { $($field,)* } => $frozen::$named { $($field: $field.freeze(out)?,)* },)*
+                    $(Self::$tuple($($item,)+) => $frozen::$tuple($($item.freeze(out)?,)+),)*
+                    $(Self::$unit => $frozen::$unit,)*
+                })
+                })
+            }
+            fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+                input.product(|input| {
+                input.meter.node()?;
+                input.meter.add(super::TransferBound::Bytes, 1)?;
+                Ok(match value {
+                    $($frozen::$named { $($field,)* } => {
+                        $(let mut $field = Owner::new(<$field_ty as Product>::thaw($field, input)?);)*
+                        Self::$named { $($field: $field.take(),)* }
+                    },)*
+                    $($frozen::$tuple($($item,)+) => {
+                        $(let mut $item = Owner::new(<$item_ty as Product>::thaw($item, input)?);)+
+                        Self::$tuple($($item.take(),)+)
+                    },)*
+                    $($frozen::$unit => Self::$unit,)*
+                })
+                })
+            }
+            fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
+        visit(None)?;
+                match value {
+                    $($frozen::$named { $($field,)* } => { $(<$field_ty as Product>::refs($field, visit)?;)* },)*
+                    $($frozen::$tuple($($item,)+) => { $(<$item_ty as Product>::refs($item, visit)?;)+ },)*
+                    $($frozen::$unit => (),)*
+                } Ok(())
+            }
+            fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+                match value {
+                    $($frozen::$named { $($field,)* } => { $(<$field_ty as Product>::remap($field, indexes)?;)* },)*
+                    $($frozen::$tuple($($item,)+) => { $(<$item_ty as Product>::remap($item, indexes)?;)+ },)*
+                    $($frozen::$unit => (),)*
+                } Ok(())
+            }
+            fn release(self) {
+                match self {
+                    $(Self::$named { $($field,)* } => { $($field.release();)* },)*
+                    $(Self::$tuple($($item,)+) => { $($item.release();)+ },)*
+                    $(Self::$unit => (),)*
+                }
+            }
+        }
+    };
+}
+
+macro_rules! registry {
+    ($($kind:ident: $original:ty),+ $(,)?) => {
+        enum Pending { $($kind(Rc<$original>),)+ Witnesses(Rc<Witnesses>) }
+        enum FrozenNode { $($kind(Box<<$original as Product>::Owned>),)+ Witnesses(Vec<<Witness as Product>::Owned>) }
+        enum Local { $($kind(Rc<$original>),)+ Witnesses(Rc<Witnesses>) }
+        impl Pending {
+            fn freeze(&self, out: &mut Export<'_>) -> Result<FrozenNode> {
+                Ok(match self {
+                    $(Self::$kind(value) => {
+                        out.meter.payload::<$original>(1)?;
+                        out.meter.allocation::<<$original as Product>::Owned>(1)?;
+                        FrozenNode::$kind(Box::new((**value).freeze(out)?))
+                    },)+
+                    Self::Witnesses(values) => {
+                        out.meter.add(super::TransferBound::Bytes, 8)?; out.meter.edges(values.len())?;
+                        out.meter.payload::<Witness>(values.len())?;
+                        let mut copied = Vec::new(); out.meter.grow(&mut copied, values.len())?;
+                        for value in values.iter() { copied.push(value.freeze(out)?); }
+                        FrozenNode::Witnesses(copied)
+                    }
+                })
+            }
+        }
+        impl FrozenNode {
+            fn refs(&self, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
+        visit(None)?;
+                match self { $(Self::$kind(value) => <$original as Product>::refs(value, visit),)+ Self::Witnesses(values) => <Vec<Witness> as Product>::refs(values, visit) }
+            }
+            fn remap(&mut self, indexes: &[usize]) -> Result<()> {
+                match self { $(Self::$kind(value) => <$original as Product>::remap(value, indexes),)+ Self::Witnesses(values) => <Vec<Witness> as Product>::remap(values, indexes) }
+            }
+            fn thaw(&self, input: &mut Import<'_>) -> Result<Local> {
+                Ok(match self {
+                    $(Self::$kind(value) => {
+                        input.meter.payload::<$original>(1)?;
+                        input.meter.allocation::<$original>(1)?;
+                        input.meter.allocation::<usize>(2)?;
+                        Local::$kind(Rc::new(<$original as Product>::thaw(value, input)?))
+                    },)+
+                    Self::Witnesses(values) => {
+                        let mut values = Owner::new(<Vec<Witness> as Product>::thaw(values, input)?);
+                        input.meter.allocation::<Witness>(values.0.as_ref().expect("witnesses").len())?;
+                        input.meter.allocation::<usize>(2)?;
+                        Local::Witnesses(Rc::from(values.take()))
+                    }
+                })
+            }
+        }
+        impl Local {
+            fn release(self) {
+                match self {
+                    $(Self::$kind(value) => { if let Ok(value) = Rc::try_unwrap(value) { value.release(); } },)+
+                    Self::Witnesses(value) => drop(value),
+                }
+            }
+        }
+        $(impl Product for Rc<$original> {
+            type Owned = Ref<$original>;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+                let key = (Kind::$kind, Rc::as_ptr(self) as usize);
+                out.meter.edges(1)?;
+                out.meter.add(super::TransferBound::Bytes, 8)?;
+                if let Some(index) = out.find(key)? { return Ok(Ref(index, PhantomData)); }
+                let index = out.reserve(key)?;
+                out.pending.push((index, Pending::$kind(Rc::clone(self))));
+                Ok(Ref(index, PhantomData))
+            }
+            fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+                input.meter.edges(1)?; input.meter.add(super::TransferBound::Bytes, 8)?;
+                match input.locals.get(value.0) { Some(Local::$kind(value)) => Ok(Rc::clone(value)), _ => Err(invalid()) }
+            }
+            fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
+        visit(None)?; visit(Some(value.0)) }
+            fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> { value.0 = *indexes.get(value.0).ok_or_else(invalid)?; Ok(()) }
+            fn release(self) { if let Ok(value) = Rc::try_unwrap(self) { value.release(); } }
+        })+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Kind { $($kind,)+ Witnesses }
+    };
+}
+
+type Witness = (usize, Rc<crate::value::Meaning>);
+type Witnesses = [Witness];
+
+registry!(
+    Ast: crate::ast::Module,
+    Resolved: crate::resolve::Resolved,
+    Typed: crate::typed::Typed,
+    Contract: crate::admission::SourceContract,
+    Instantiation: crate::ir::InstantiationBindings,
+    Meaning: crate::value::Meaning,
+    Shape: crate::compile::admission::BodyShape,
+    Requirements: crate::admission::Requirements,
+    Interface: crate::admission::Interface,
+    Contracts: crate::admission::Contracts,
+    Projections: Vec<crate::infer::interface::Projection>,
+    Checked: Vec<crate::typed::DeclaredExpression>,
+    Tables: core::cell::RefCell<crate::ir::Tables>,
+    Catalog: crate::admission::producer::Catalog,
+    Producer: crate::admission::producer::Producer,
+    Code: crate::admission::producer::Code,
+    Program: crate::mir::Program,
+    Big: crate::value::BigInt,
+    Text: String,
+    Values: Vec<crate::value::Value>,
+    Record: crate::value::Record,
+    Closure: crate::value::Closure,
+    Packed: crate::value::Packed,
+    Association: crate::value::PackAssociation,
+    Stamp: (),
+);
+
+pub struct Export<'m> {
+    pub meter: &'m mut Meter,
+    keys: Vec<((Kind, usize), usize)>,
+    nodes: Vec<Option<FrozenNode>>,
+    pending: Vec<(usize, Pending)>,
+    depth: usize,
+}
+impl Export<'_> {
+    fn product<T>(
+        &mut self,
+        copy: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let depth = self.depth.checked_add(1).ok_or_else(invalid)?;
+        self.meter.depth(depth)?;
+        self.depth = depth;
+        let result = copy(self);
+        self.depth -= 1;
+        result
+    }
+    fn find(&self, key: (Kind, usize)) -> Result<Option<usize>> {
+        for (known, index) in &self.keys {
+            self.meter.work(1)?;
+            if key == *known {
+                return Ok(Some(*index));
+            }
+        }
+        Ok(None)
+    }
+    fn reserve(&mut self, key: (Kind, usize)) -> Result<usize> {
+        self.meter.node()?;
+        self.meter.grow(&mut self.keys, 1)?;
+        self.meter.grow(&mut self.nodes, 1)?;
+        self.meter.grow(&mut self.pending, 1)?;
+        let index = self.nodes.len();
+        self.nodes.push(None);
+        self.keys.push((key, index));
+        Ok(index)
+    }
+    fn finish(mut self) -> Result<Vec<FrozenNode>> {
+        while let Some((index, value)) = self.pending.pop() {
+            self.nodes[index] = Some(value.freeze(&mut self)?);
+        }
+        let mut nodes = Vec::new();
+        self.meter.grow(&mut nodes, self.nodes.len())?;
+        self.meter.work(self.nodes.len())?;
+        for node in self.nodes {
+            nodes.push(node.ok_or_else(invalid)?);
+        }
+        Ok(nodes)
+    }
+}
+
+#[derive(Default)]
+pub struct Coverage {
+    pub bodies: Vec<bool>,
+    pub constants: Vec<bool>,
+    pub globals: Vec<bool>,
+    pub modules: Vec<bool>,
+}
+product_struct!(FrozenCoverage, Coverage, {
+    bodies: Vec<bool>, constants: Vec<bool>, globals: Vec<bool>, modules: Vec<bool>,
+});
+
+pub enum Global {
+    Unavailable,
+    Unset,
+    Completed(crate::value::Value),
+}
+product_enum!(FrozenGlobal, Global, {}, { Completed(value: crate::value::Value) }, { Unavailable, Unset });
+
+pub struct Run {
+    pub program: Rc<crate::mir::Program>,
+    pub shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    pub owners: Vec<Rc<crate::admission::producer::Catalog>>,
+    pub root: crate::value::Value,
+    pub globals: Vec<Global>,
+    pub initialized: Vec<bool>,
+    pub coverage: Coverage,
+    pub catalog: Rc<crate::admission::producer::Catalog>,
+    // Code's producer releases the metadata arena last.
+    pub code: crate::admission::Executable,
+}
+product_struct!(FrozenRun, Run, {
+    program: Rc<crate::mir::Program>,
+    shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    owners: Vec<Rc<crate::admission::producer::Catalog>>,
+    root: crate::value::Value, globals: Vec<Global>, initialized: Vec<bool>, coverage: Coverage,
+    catalog: Rc<crate::admission::producer::Catalog>,
+    code: crate::admission::Executable,
+});
+
+impl Product for crate::admission::Executable {
+    type Owned = Ref<crate::admission::producer::Code>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        self.0.freeze(out)
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        Ok(Self(
+            <Rc<crate::admission::producer::Code> as Product>::thaw(
+                value, input,
+            )?,
+        ))
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        visit(Some(value.0))
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        value.0 = *indexes.get(value.0).ok_or_else(invalid)?;
+        Ok(())
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+/// A private owned source/data graph. The whole type participates in Packet's
+/// compiler Send check; Pending and Local can never be stored here.
+pub struct Snapshot {
+    root: FrozenRun,
+    nodes: Vec<FrozenNode>,
+}
+
+impl Snapshot {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one bounded export, cycle check and move-only topological reconstruction"
+    )]
+    pub fn freeze(run: &Run, meter: &mut Meter) -> Result<Self> {
+        meter.payload::<Run>(1)?;
+        meter.work(run.coverage.constants.len())?;
+        meter.work(run.coverage.globals.len())?;
+        meter.add(
+            super::TransferBound::Roots,
+            run.coverage
+                .constants
+                .iter()
+                .filter(|covered| **covered)
+                .count()
+                .checked_add(
+                    run.coverage
+                        .globals
+                        .iter()
+                        .filter(|covered| **covered)
+                        .count(),
+                )
+                .ok_or_else(invalid)?,
+        )?;
+        meter.value_depth(&run.root)?;
+        for global in &run.globals {
+            if let Global::Completed(value) = global {
+                meter.value_depth(value)?;
+            }
+        }
+        for value in &run.program.constants {
+            meter.value_depth(value)?;
+        }
+        let mut export = Export {
+            meter,
+            keys: Vec::new(),
+            nodes: Vec::new(),
+            pending: Vec::new(),
+            depth: 0,
+        };
+        let mut root = run.freeze(&mut export)?;
+        let mut nodes = export.finish()?;
+        let mut colors = Vec::new();
+        meter.grow(&mut colors, nodes.len())?;
+        meter.work(nodes.len())?;
+        colors.resize(nodes.len(), 0_u8);
+        let mut order = Vec::new();
+        meter.grow(&mut order, nodes.len())?;
+        let mut pending = Vec::new();
+        for start in 0..nodes.len() {
+            meter.work(1)?;
+            if colors[start] != 0 {
+                continue;
+            }
+            meter.grow(&mut pending, 1)?;
+            pending.push((start, false));
+            while let Some((index, leave)) = pending.pop() {
+                meter.work(1)?;
+                let color = colors.get_mut(index).ok_or_else(invalid)?;
+                if leave {
+                    *color = 2;
+                    order.push(index);
+                    continue;
+                }
+                if *color == 2 {
+                    continue;
+                }
+                if *color == 1 {
+                    return Err(invalid());
+                }
+                *color = 1;
+                meter.grow(&mut pending, 1)?;
+                pending.push((index, true));
+                nodes[index].refs(&mut |child| {
+                    meter.work(1)?;
+                    let Some(child) = child else {
+                        return Ok(());
+                    };
+                    meter.edges(1)?;
+                    if child >= nodes.len() {
+                        return Err(invalid());
+                    }
+                    meter.grow(&mut pending, 1)?;
+                    pending.push((child, false));
+                    Ok(())
+                })?;
+            }
+        }
+        let mut indexes = Vec::new();
+        meter.grow(&mut indexes, nodes.len())?;
+        meter.work(nodes.len())?;
+        indexes.resize(nodes.len(), 0);
+        meter.work(order.len())?;
+        for (destination, source) in order.iter().copied().enumerate() {
+            indexes[source] = destination;
+        }
+        for node in &mut nodes {
+            let mut work = 0_usize;
+            node.refs(&mut |_| {
+                meter.work(1)?;
+                work = work.checked_add(1).ok_or_else(invalid)?;
+                Ok(())
+            })?;
+            meter.work(work)?;
+            node.remap(&indexes)?;
+        }
+        let mut work = 0_usize;
+        Run::refs(&root, &mut |_| {
+            meter.work(1)?;
+            work = work.checked_add(1).ok_or_else(invalid)?;
+            Ok(())
+        })?;
+        meter.work(work)?;
+        Run::remap(&mut root, &indexes)?;
+        // Reorder by moves, never by cloning the owned graph or its type trees.
+        let mut staged = Vec::new();
+        meter.grow(&mut staged, nodes.len())?;
+        meter.work(nodes.len())?;
+        staged.extend(nodes.into_iter().map(Some));
+        let mut sorted = Vec::new();
+        meter.grow(&mut sorted, staged.len())?;
+        meter.work(order.len())?;
+        for index in order {
+            sorted.push(staged[index].take().ok_or_else(invalid)?);
+        }
+        Ok(Self {
+            root,
+            nodes: sorted,
+        })
+    }
+
+    pub fn thaw(&self, meter: &mut Meter) -> Result<Run> {
+        meter.payload::<Run>(1)?;
+        let mut input = Import {
+            meter,
+            locals: Vec::new(),
+            depth: 0,
+        };
+        input.meter.grow(&mut input.locals, self.nodes.len())?;
+        for (index, node) in self.nodes.iter().enumerate() {
+            node.refs(&mut |child| {
+                input.meter.work(1)?;
+                let Some(child) = child else {
+                    return Ok(());
+                };
+                input.meter.edges(1)?;
+                if child < index {
+                    Ok(())
+                } else {
+                    Err(invalid())
+                }
+            })?;
+            let local = node.thaw(&mut input)?;
+            input.locals.push(local);
+        }
+        let mut run = Owner::new(Run::thaw(&self.root, &mut input)?);
+        let value = run.0.as_ref().expect("staged run");
+        input.meter.value_depth(&value.root)?;
+        for global in &value.globals {
+            if let Global::Completed(value) = global {
+                input.meter.value_depth(value)?;
+            }
+        }
+        for value in &value.program.constants {
+            input.meter.value_depth(value)?;
+        }
+        let program = &value.program;
+        let tables = program.tables.borrow();
+        if value.shapes.len() != program.bodies.len()
+            || !Rc::ptr_eq(&program.tables, &value.catalog.tables)
+            || value.owners.len() != program.bodies.len()
+            || value.globals.len() != tables.definitions.len()
+            || value.initialized.len() != tables.modules.len()
+            || value.coverage.globals.len() != value.globals.len()
+            || value.coverage.bodies.len() != program.bodies.len()
+            || value.coverage.constants.len() != program.constants.len()
+            || value.coverage.modules.len() != tables.modules.len()
+        {
+            return Err(invalid());
+        }
+        drop(tables);
+        input.meter.work(value.coverage.constants.len())?;
+        input.meter.work(value.coverage.globals.len())?;
+        input.meter.add(
+            super::TransferBound::Roots,
+            value
+                .coverage
+                .constants
+                .iter()
+                .filter(|covered| **covered)
+                .count()
+                .checked_add(
+                    value
+                        .coverage
+                        .globals
+                        .iter()
+                        .filter(|covered| **covered)
+                        .count(),
+                )
+                .ok_or_else(invalid)?,
+        )?;
+        for (state, covered) in
+            value.globals.iter().zip(&value.coverage.globals)
+        {
+            input.meter.work(1)?;
+            if !matches!(
+                (state, covered),
+                (Global::Unavailable, false)
+                    | (Global::Unset | Global::Completed(_), true)
+            ) {
+                return Err(invalid());
+            }
+        }
+        for local in &input.locals {
+            input.meter.work(1)?;
+            if let Local::Tables(table) = local {
+                let table = table.borrow();
+                // Validate private nominal-cache coordinates before any staged
+                // source owner or machine can be published.
+                drop(input.meter.inspect(|meter| {
+                    table
+                        .resource_cache
+                        .transfer_snapshot(table.meanings.len(), meter)
+                })?);
+            }
+        }
+        input.attach()?;
+        Ok(run.take())
+    }
+}
+
+pub struct Import<'m> {
+    pub meter: &'m mut Meter,
+    locals: Vec<Local>,
+    depth: usize,
+}
+impl Import<'_> {
+    fn product<T>(
+        &mut self,
+        copy: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let depth = self.depth.checked_add(1).ok_or_else(invalid)?;
+        self.meter.depth(depth)?;
+        self.depth = depth;
+        let result = copy(self);
+        self.depth -= 1;
+        result
+    }
+
+    fn attach(&mut self) -> Result<()> {
+        let mut metadata = Vec::new();
+        let mut producers = Vec::new();
+        self.meter.grow(&mut metadata, self.locals.len())?;
+        self.meter.grow(&mut producers, self.locals.len())?;
+        self.meter.allocation::<SourceOwner>(1)?;
+        self.meter.allocation::<usize>(2)?;
+        self.meter.work(self.locals.len())?;
+        for local in self.locals.drain(..) {
+            match local {
+                Local::Producer(value) => producers.push(value),
+                Local::Code(value) => drop(value),
+                value => metadata.push(value),
+            }
+        }
+        let owner = Rc::new(SourceOwner(metadata));
+        self.meter.work(producers.len())?;
+        for producer in producers {
+            producer.transfer_attach(Rc::clone(&owner));
+        }
+        Ok(())
+    }
+}
+impl Drop for Import<'_> {
+    fn drop(&mut self) {
+        while let Some(value) = self.locals.pop() {
+            value.release();
+        }
+    }
+}
+
+/// Destination-local cleanup ownership, never part of a Send packet.
+/// It excludes Code/Producer nodes so the producer cannot own itself.
+pub struct SourceOwner(Vec<Local>);
+impl Drop for SourceOwner {
+    fn drop(&mut self) {
+        while let Some(value) = self.0.pop() {
+            value.release();
+        }
+    }
+}
+
+include!("schema.rs");
+mod constant;
+mod defaults;
+mod known;
+mod reason;
+
+pub enum FrozenValue {
+    Unit,
+    Int(i64),
+    F32(u32),
+    F64(u64),
+    Big(Ref<crate::value::BigInt>),
+    Text(Ref<String>),
+    Seq(Ref<Vec<crate::value::Value>>),
+    Tuple(Ref<Vec<crate::value::Value>>),
+    Record(Ref<crate::value::Record>),
+    Closure(Ref<crate::value::Closure>),
+    Meaning(Ref<crate::value::Meaning>),
+    Packed(Ref<crate::value::Packed>),
+}
+
+impl Product for crate::value::Value {
+    type Owned = FrozenValue;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.add(super::TransferBound::Bytes, 1)?;
+        Ok(match self {
+            Self::Unit => FrozenValue::Unit,
+            Self::Int(v) => FrozenValue::Int(v.freeze(out)?),
+            Self::F32(v) if v.is_finite() => {
+                FrozenValue::F32(v.to_bits().freeze(out)?)
+            }
+            Self::F64(v) if v.is_finite() => {
+                FrozenValue::F64(v.to_bits().freeze(out)?)
+            }
+            Self::Big(v) => {
+                if v.magnitude.to_u64().is_some_and(|n| {
+                    if v.negative {
+                        n <= 1_u64 << 63
+                    } else {
+                        i64::try_from(n).is_ok()
+                    }
+                }) {
+                    return Err(invalid());
+                }
+                FrozenValue::Big(v.freeze(out)?)
+            }
+            Self::Text(v) => FrozenValue::Text(v.freeze(out)?),
+            Self::Seq(v) => FrozenValue::Seq(v.freeze(out)?),
+            Self::Tuple(v) => FrozenValue::Tuple(v.freeze(out)?),
+            Self::Record(v) => FrozenValue::Record(v.freeze(out)?),
+            Self::Function(v) => FrozenValue::Closure(v.freeze(out)?),
+            Self::Meaning(v) => FrozenValue::Meaning(v.freeze(out)?),
+            Self::Packed(v) => FrozenValue::Packed(v.freeze(out)?),
+            Self::Resource(_) => {
+                return Err(TransferError::Affinity {
+                    at: crate::admission::Locator::default(),
+                })
+            }
+            Self::F32(_) | Self::F64(_) => return Err(invalid()),
+        })
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.add(super::TransferBound::Bytes, 1)?;
+        Ok(match value {
+            FrozenValue::Unit => Self::Unit,
+            FrozenValue::Int(v) => Self::Int(i64::thaw(v, input)?),
+            FrozenValue::F32(v) if f32::from_bits(*v).is_finite() => {
+                Self::F32(f32::from_bits(u32::thaw(v, input)?))
+            }
+            FrozenValue::F64(v) if f64::from_bits(*v).is_finite() => {
+                Self::F64(f64::from_bits(u64::thaw(v, input)?))
+            }
+            FrozenValue::Big(v) => Self::Big(
+                <Rc<crate::value::BigInt> as Product>::thaw(v, input)?,
+            ),
+            FrozenValue::Text(v) => {
+                Self::Text(<Rc<String> as Product>::thaw(v, input)?)
+            }
+            FrozenValue::Seq(v) => {
+                Self::Seq(<Rc<Vec<Self>> as Product>::thaw(v, input)?)
+            }
+            FrozenValue::Tuple(v) => {
+                Self::Tuple(<Rc<Vec<Self>> as Product>::thaw(v, input)?)
+            }
+            FrozenValue::Record(v) => Self::Record(
+                <Rc<crate::value::Record> as Product>::thaw(v, input)?,
+            ),
+            FrozenValue::Closure(v) => {
+                Self::Function(<Rc<crate::value::Closure> as Product>::thaw(
+                    v, input,
+                )?)
+            }
+            FrozenValue::Meaning(v) => {
+                Self::Meaning(<Rc<crate::value::Meaning> as Product>::thaw(
+                    v, input,
+                )?)
+            }
+            FrozenValue::Packed(v) => Self::Packed(
+                <Rc<crate::value::Packed> as Product>::thaw(v, input)?,
+            ),
+            FrozenValue::F32(_) | FrozenValue::F64(_) => return Err(invalid()),
+        })
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        let index = match value {
+            FrozenValue::Big(v) => v.0,
+            FrozenValue::Text(v) => v.0,
+            FrozenValue::Seq(v) | FrozenValue::Tuple(v) => v.0,
+            FrozenValue::Record(v) => v.0,
+            FrozenValue::Closure(v) => v.0,
+            FrozenValue::Meaning(v) => v.0,
+            FrozenValue::Packed(v) => v.0,
+            FrozenValue::Unit
+            | FrozenValue::Int(_)
+            | FrozenValue::F32(_)
+            | FrozenValue::F64(_) => return Ok(()),
+        };
+        visit(Some(index))
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        let index = match value {
+            FrozenValue::Big(v) => &mut v.0,
+            FrozenValue::Text(v) => &mut v.0,
+            FrozenValue::Seq(v) | FrozenValue::Tuple(v) => &mut v.0,
+            FrozenValue::Record(v) => &mut v.0,
+            FrozenValue::Closure(v) => &mut v.0,
+            FrozenValue::Meaning(v) => &mut v.0,
+            FrozenValue::Packed(v) => &mut v.0,
+            FrozenValue::Unit
+            | FrozenValue::Int(_)
+            | FrozenValue::F32(_)
+            | FrozenValue::F64(_) => return Ok(()),
+        };
+        *index = *indexes.get(*index).ok_or_else(invalid)?;
+        Ok(())
+    }
+    fn release(self) {
+        crate::value::resource::Values::drain(self);
+    }
+}
+
+product_struct!(FrozenBig, crate::value::BigInt, { negative: bool, magnitude: crate::token::Magnitude });
+product_struct!(FrozenRecord, crate::value::Record, { meaning: usize, constructor: usize, fields: Vec<crate::value::Value> });
+product_struct!(FrozenClosure, crate::value::Closure, {
+    body: usize, captures: Vec<crate::value::Value>, meanings: Vec<crate::ir::Type>,
+    filled: Vec<crate::value::Value>, guards: Vec<crate::value::Guard>,
+}, drop);
+product_struct!(FrozenGuard, crate::value::Guard, {
+    spot: usize, entry: usize, predicate: crate::ir::Predicate, witnesses: Rc<Witnesses>,
+}, drop);
+product_struct!(FrozenAssociation, crate::value::PackAssociation, { bindings: Vec<(usize, Rc<()>)> });
+product_struct!(FrozenParseError, crate::parse::Error, { span: crate::token::Span, reason: crate::parse::Reason });
+product_enum!(FrozenProblem, crate::decl::SpotProblem, {}, { Duplicate(name: String), AmbiguousFlag(flag: char) }, { SelfNotLast });
+product_enum!(FrozenLit, crate::types::Lit, {
+    Int { negative: bool, magnitude: crate::token::Magnitude },
+    Float { whole: Option<(bool, crate::token::Magnitude)> },
+}, {}, { Text, Bytes });
+product_enum!(FrozenSupply, crate::infer::Supply, {}, {
+    Expr(value: crate::ast::ExprId), Collected(values: Vec<crate::ast::ExprId>),
+    Default(value: crate::limits::known::Known), True(value: crate::token::Span),
+    Typed(value: crate::types::Type, span: crate::token::Span),
+    Declared(origin: crate::resolve::Origin, value: crate::ast::ExprId),
+}, {});
+
+impl Product for Rc<Witnesses> {
+    type Owned = Ref<Witnesses>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.edges(1)?;
+        out.meter.add(super::TransferBound::Bytes, 8)?;
+        let key = (Kind::Witnesses, Self::as_ptr(self).cast::<()>() as usize);
+        if let Some(index) = out.find(key)? {
+            return Ok(Ref(index, PhantomData));
+        }
+        let index = out.reserve(key)?;
+        out.pending
+            .push((index, Pending::Witnesses(Self::clone(self))));
+        Ok(Ref(index, PhantomData))
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.add(super::TransferBound::Bytes, 8)?;
+        input.meter.edges(1)?;
+        match input.locals.get(value.0) {
+            Some(Local::Witnesses(value)) => Ok(Self::clone(value)),
+            _ => Err(invalid()),
+        }
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        visit(Some(value.0))
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        value.0 = *indexes.get(value.0).ok_or_else(invalid)?;
+        Ok(())
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+impl Product for crate::value::Meaning {
+    type Owned = crate::value::resource::Forest;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.ir_type(self.as_type())
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        Ok(Self::new(<crate::ir::Type as Product>::thaw(value, input)?))
+    }
+    fn refs(
+        _: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        Ok(())
+    }
+    fn remap(_: &mut Self::Owned, _: &[usize]) -> Result<()> {
+        Ok(())
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+pub struct FrozenPacked {
+    source: Ref<crate::value::Meaning>,
+    target: Ref<crate::value::Meaning>,
+    value: FrozenValue,
+    association: Option<Ref<crate::value::PackAssociation>>,
+}
+impl Product for crate::value::Packed {
+    type Owned = FrozenPacked;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        let (source, target) = self.roots();
+        let association = if let Some(association) = self.association() {
+            let key =
+                (Kind::Association, core::ptr::from_ref(association) as usize);
+            let index = if let Some(index) = out.find(key)? {
+                index
+            } else {
+                let index = out.reserve(key)?;
+                out.meter.allocation::<FrozenAssociation>(1)?;
+                out.meter.payload::<crate::value::PackAssociation>(1)?;
+                let copied = association.freeze(out)?;
+                out.nodes[index] =
+                    Some(FrozenNode::Association(Box::new(copied)));
+                index
+            };
+            Some(Ref(index, PhantomData))
+        } else {
+            None
+        };
+        out.meter.add(super::TransferBound::Bytes, 1)?;
+        if association.is_some() {
+            out.meter.edges(1)?;
+            out.meter.add(super::TransferBound::Bytes, 8)?;
+        }
+        Ok(FrozenPacked {
+            source: source.freeze(out)?,
+            target: target.freeze(out)?,
+            value: self.value().freeze(out)?,
+            association,
+        })
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        let source =
+            <Rc<crate::value::Meaning> as Product>::thaw(&value.source, input)?;
+        let target =
+            <Rc<crate::value::Meaning> as Product>::thaw(&value.target, input)?;
+        let mut payload =
+            Owner::new(crate::value::Value::thaw(&value.value, input)?);
+        let association =
+            <Option<Rc<crate::value::PackAssociation>> as Product>::thaw(
+                &value.association,
+                input,
+            )?;
+        Ok(Self::transfer_roots(
+            source,
+            target,
+            payload.take(),
+            association,
+        ))
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        visit(Some(value.source.0))?;
+        visit(Some(value.target.0))?;
+        crate::value::Value::refs(&value.value, visit)?;
+        if let Some(association) = &value.association {
+            visit(Some(association.0))?;
+        }
+        Ok(())
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        value.source.0 = *indexes.get(value.source.0).ok_or_else(invalid)?;
+        value.target.0 = *indexes.get(value.target.0).ok_or_else(invalid)?;
+        crate::value::Value::remap(&mut value.value, indexes)?;
+        if let Some(association) = &mut value.association {
+            association.0 = *indexes.get(association.0).ok_or_else(invalid)?;
+        }
+        Ok(())
+    }
+    fn release(self) {
+        // Packed's private payload is released by the existing iterative owner.
+        crate::value::resource::Values::drain(crate::value::Value::Packed(
+            Rc::new(self),
+        ));
+    }
+}
+
+owner_copy!(crate::admission::producer::Generations);
+
+impl Product for crate::admission::Contracts {
+    type Owned = <Vec<Rc<crate::admission::SourceContract>> as Product>::Owned;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        self.0.freeze(out)
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        Ok(Self(
+            <Vec<Rc<crate::admission::SourceContract>> as Product>::thaw(
+                value, input,
+            )?,
+        ))
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        <Vec<Rc<crate::admission::SourceContract>> as Product>::refs(
+            value, visit,
+        )
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        <Vec<Rc<crate::admission::SourceContract>> as Product>::remap(
+            value, indexes,
+        )
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+product_struct!(FrozenInterface, crate::admission::Interface, {
+    members: Rc<crate::admission::Contracts>,
+    projections: Rc<Vec<crate::infer::interface::Projection>>,
+    checked: Rc<Vec<crate::typed::DeclaredExpression>>,
+}, drop);
+
+pub struct FrozenCatalog {
+    tables: <Rc<core::cell::RefCell<crate::ir::Tables>> as Product>::Owned,
+    interface: <Rc<crate::admission::Interface> as Product>::Owned,
+    prelude_selectors: <Vec<Option<usize>> as Product>::Owned,
+    generations: crate::admission::producer::Generations,
+    revision: u64,
+    source: String,
+}
+impl Product for crate::admission::producer::Catalog {
+    type Owned = FrozenCatalog;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        Ok(FrozenCatalog {
+            tables: self.tables.freeze(out)?,
+            interface: self.interface.freeze(out)?,
+            prelude_selectors: self.prelude_selectors.freeze(out)?,
+            generations: self.generations.freeze(out)?,
+            revision: self.revision.freeze(out)?,
+            source: out.meter.text(self.transfer_source())?,
+        })
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        let tables =
+            <Rc<core::cell::RefCell<crate::ir::Tables>> as Product>::thaw(
+                &value.tables,
+                input,
+            )?;
+        let interface = <Rc<crate::admission::Interface> as Product>::thaw(
+            &value.interface,
+            input,
+        )?;
+        let prelude_selectors = <Vec<Option<usize>> as Product>::thaw(
+            &value.prelude_selectors,
+            input,
+        )?;
+        let generations = value.generations.transfer_copy(input.meter)?;
+        let source = input.meter.text(&value.source)?;
+        let revision = u64::thaw(&value.revision, input)?;
+        Self::transfer_reconstruct(
+            tables,
+            interface,
+            prelude_selectors,
+            generations,
+            revision,
+            source,
+            input.meter,
+        )
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        visit(Some(value.tables.0))?;
+        visit(Some(value.interface.0))
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        value.tables.0 = *indexes.get(value.tables.0).ok_or_else(invalid)?;
+        value.interface.0 =
+            *indexes.get(value.interface.0).ok_or_else(invalid)?;
+        Ok(())
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+pub struct FrozenProducer {
+    latest: <Option<Rc<crate::admission::producer::Catalog>> as Product>::Owned,
+    next_revision: u64,
+    next_generation: u64,
+    intrinsics: <Rc<crate::admission::Interface> as Product>::Owned,
+    canonical: <crate::decl::Declarations as Product>::Owned,
+}
+impl Product for crate::admission::producer::Producer {
+    type Owned = FrozenProducer;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        let view = self.transfer_view(out.meter)?;
+        Ok(FrozenProducer {
+            latest: view.latest.freeze(out)?,
+            next_revision: view.next_revision.freeze(out)?,
+            next_generation: view.next_generation.freeze(out)?,
+            intrinsics: view.intrinsics.freeze(out)?,
+            canonical: view.canonical.freeze(out)?,
+        })
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        let latest =
+            <Option<Rc<crate::admission::producer::Catalog>> as Product>::thaw(
+                &value.latest,
+                input,
+            )?;
+        let intrinsics = <Rc<crate::admission::Interface> as Product>::thaw(
+            &value.intrinsics,
+            input,
+        )?;
+        let mut canonical = Owner::new(crate::decl::Declarations::thaw(
+            &value.canonical,
+            input,
+        )?);
+        let next_revision = u64::thaw(&value.next_revision, input)?;
+        let next_generation = u64::thaw(&value.next_generation, input)?;
+        Ok(Self::transfer_reconstruct(
+            latest,
+            next_revision,
+            next_generation,
+            intrinsics,
+            canonical.take(),
+        ))
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        <Option<Rc<crate::admission::producer::Catalog>> as Product>::refs(
+            &value.latest,
+            visit,
+        )?;
+        visit(Some(value.intrinsics.0))?;
+        crate::decl::Declarations::refs(&value.canonical, visit)
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        <Option<Rc<crate::admission::producer::Catalog>> as Product>::remap(
+            &mut value.latest,
+            indexes,
+        )?;
+        value.intrinsics.0 =
+            *indexes.get(value.intrinsics.0).ok_or_else(invalid)?;
+        crate::decl::Declarations::remap(&mut value.canonical, indexes)
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+product_struct!(FrozenCode, crate::admission::producer::Code, {
+    program: crate::mir::Program,
+    shapes: Vec<Rc<crate::compile::admission::BodyShape>>,
+    roots: Vec<usize>, catalog: Rc<crate::admission::producer::Catalog>,
+    owner: Rc<crate::admission::producer::Producer>, charges: crate::admission::Charges,
+}, drop);
+
+macro_rules! type_forest {
+    ($owner:ty, $ty:ty) => {
+        impl Product for $owner {
+            type Owned = <Vec<$ty> as Product>::Owned;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+                self.0.freeze(out)
+            }
+            fn thaw(
+                value: &Self::Owned,
+                input: &mut Import<'_>,
+            ) -> Result<Self> {
+                Ok(Self(<Vec<$ty> as Product>::thaw(value, input)?))
+            }
+            fn refs(
+                value: &Self::Owned,
+                visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+            ) -> Result<()> {
+                visit(None)?;
+                <Vec<$ty> as Product>::refs(value, visit)
+            }
+            fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+                <Vec<$ty> as Product>::remap(value, indexes)
+            }
+            fn release(self) {
+                drop(self);
+            }
+        }
+    };
+}
+type_forest!(crate::value::resource::Forest, crate::ir::Type);
+type_forest!(crate::types::SourceTypes, crate::types::Type);
+
+impl Product for crate::value::resource::ResourceCache {
+    type Owned = <Vec<(usize, Rc<()>)> as Product>::Owned;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter
+            .inspect(|meter| self.transfer_snapshot(usize::MAX, meter))?
+            .freeze(out)
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        let mut entries =
+            Owner::new(<Vec<(usize, Rc<()>)> as Product>::thaw(value, input)?);
+        let mut ordinals = Vec::new();
+        let mut stamps = Vec::new();
+        input
+            .meter
+            .grow(&mut ordinals, entries.0.as_ref().expect("entries").len())?;
+        input
+            .meter
+            .grow(&mut stamps, entries.0.as_ref().expect("entries").len())?;
+        input.meter.work(entries.get().len())?;
+        for (index, stamp) in entries.take() {
+            ordinals.push((index, stamps.len()));
+            stamps.push(stamp);
+        }
+        input.meter.inspect(|meter| {
+            Self::transfer_reconstruct(&ordinals, &stamps, usize::MAX, meter)
+        })
+    }
+    fn refs(
+        value: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        <Vec<(usize, Rc<()>)> as Product>::refs(value, visit)
+    }
+    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
+        <Vec<(usize, Rc<()>)> as Product>::remap(value, indexes)
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use crate::{
+        admission::{
+            CheckedMachine, CheckedSession, Interface, Limits, ProducerLimits,
+            Profile, ProfileLimits, RunLimits, TransferLimits,
+        },
+        embed::Outcome,
+        value::Value,
+    };
+
+    #[test]
+    fn complete_checked_source_and_captured_alias_roundtrip() {
+        fn send<T: Send>() {}
+        send::<Snapshot>();
+        let declarations = crate::decl::Declarations::new();
+        let interface =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                interface,
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(report) = session.line("make: String -> (String -> String) = greeting => (who => greeting ++ who)\nmake \"hello λ\"") else { panic!("no files") };
+        let report = report.unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        let code = report.executable().unwrap();
+        let mut machine = CheckedMachine::new(profile, None);
+        assert!(matches!(
+            machine.run(code, RunLimits::default()).unwrap(),
+            Outcome::Done(Ok(Value::Function(_)))
+        ));
+        let root = machine.retain_result().unwrap();
+        let generous = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
+        };
+        let mut meter = Meter::new(generous).unwrap();
+        let run = Owner::new(
+            machine
+                .transfer_export(
+                    &root.value,
+                    root.origin.as_ref().unwrap(),
+                    &mut meter,
+                )
+                .unwrap(),
+        );
+        let snapshot =
+            Snapshot::freeze(run.0.as_ref().unwrap(), &mut meter).unwrap();
+        let exported = meter.finish();
+        assert!(exported.bytes > "hello λ".len());
+        let original = run.0.as_ref().unwrap();
+        let Value::Function(function) = &original.root else {
+            panic!("closure")
+        };
+        let Value::Text(original_text) = &function.captures[0] else {
+            panic!("captured text")
+        };
+        assert!(original.program.constants.iter().any(|value| matches!(value, Value::Text(text) if Rc::ptr_eq(text, original_text))));
+        std::thread::spawn(move || {
+            let mut meter = Meter::new(generous).unwrap();
+            let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
+            let restored = restored.0.as_ref().unwrap();
+            let Value::Function(function) = &restored.root else { panic!("restored closure") };
+            let Value::Text(text) = &function.captures[0] else { panic!("restored capture") };
+            assert_eq!(text.as_str(), "hello λ");
+            assert!(restored.program.constants.iter().any(|value| matches!(value, Value::Text(constant) if Rc::ptr_eq(constant, text))));
+            let shape = restored.shapes[function.body].as_ref().unwrap();
+            assert_eq!(shape.source_node, restored.program.bodies[function.body].node);
+            assert_eq!(restored.program.bodies[function.body].captures, 1);
+            let decoded = meter.finish();
+            assert_eq!(decoded.bytes, exported.bytes, "independent source bytes");
+            assert_eq!(decoded.payload, exported.payload, "independent decoded payload");
+            assert_eq!(decoded.depth, exported.depth, "independent maximum depth");
+        }).join().unwrap();
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one transactional scenario compares both catalogs and a later ordinary run"
+    )]
+    fn failed_copies_and_staged_proof_leave_source_values_fuel_and_stamps() {
+        fn stamps(code: &crate::admission::Executable) -> Vec<(usize, Rc<()>)> {
+            let mut meter = Meter::new(TransferLimits::default()).unwrap();
+            let tables = code.0.catalog.tables.borrow();
+            tables
+                .resource_cache
+                .transfer_snapshot(tables.meanings.len(), &mut meter)
+                .unwrap()
+        }
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("io", "pub type resource File").unwrap();
+        let interface =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                interface,
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(first)) = session.line("use io\nkeep: io.File -> io.File = x => x\nf: Integer -> Integer = n => n + 1\nf") else { panic!("resource description and retained callable") };
+        assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        let mut twin = CheckedMachine::new(Rc::clone(&profile), None);
+        let _ = machine
+            .run(first.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let _ = twin
+            .run(first.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let Outcome::Done(Ok(second)) = session.line("f") else {
+            panic!("second genuine catalog")
+        };
+        assert!(
+            second.diagnostics().is_empty(),
+            "{:?}",
+            second.diagnostics()
+        );
+        let _ = machine
+            .run(second.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let _ = twin
+            .run(second.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let root = machine.retain_result().unwrap();
+        let Value::Function(function) = &root.value else {
+            panic!("retained function")
+        };
+        let address = Rc::as_ptr(function);
+        let before = [
+            stamps(first.executable().unwrap()),
+            stamps(second.executable().unwrap()),
+        ];
+        assert!(!before[0].is_empty());
+        let fuel = machine.machine.charged();
+        let limits = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
+        };
+        let failure = machine.export(
+            &root,
+            TransferLimits {
+                allocations: 500_000,
+                ..limits
+            },
+        );
+        assert!(matches!(
+            failure,
+            Err(crate::admission::TransferError::LimitExceeded {
+                bound: crate::admission::TransferBound::Allocations,
+                ..
+            })
+        ));
+        let packet = machine.export(&root, limits).unwrap();
+        let charges = packet.charges();
+        let mut short = limits;
+        short.run.members = 0;
+        let Err(failure) =
+            CheckedMachine::import(packet, Rc::clone(&profile), None, short)
+        else {
+            panic!("staged destination proof must pay members")
+        };
+        let (packet, error) = failure.into_parts();
+        assert!(
+            matches!(
+                error,
+                crate::admission::TransferError::Run(
+                    crate::admission::RunError::LimitExceeded {
+                        bound: crate::admission::RunBound::Members,
+                        ..
+                    }
+                )
+            ),
+            "{error:?}"
+        );
+        assert_eq!(packet.charges(), charges);
+        let Ok((_destination, _root)) =
+            CheckedMachine::import(packet, profile, None, limits)
+        else {
+            panic!("retry the untouched packet")
+        };
+        assert_eq!(machine.machine.charged(), fuel);
+        let Value::Function(function) = &root.value else {
+            panic!("same retained function")
+        };
+        assert_eq!(Rc::as_ptr(function), address);
+        for (old, code) in before
+            .iter()
+            .zip([first.executable().unwrap(), second.executable().unwrap()])
+        {
+            let now = stamps(code);
+            assert_eq!(old.len(), now.len());
+            for ((old_index, old_stamp), (index, stamp)) in old.iter().zip(&now)
+            {
+                assert_eq!(old_index, index);
+                assert!(Rc::ptr_eq(old_stamp, stamp));
+            }
+        }
+        let Outcome::Done(Ok(later)) = session.line("f 7") else {
+            panic!("later ordinary source")
+        };
+        let code = later.executable().unwrap();
+        assert!(matches!(
+            machine.run(code, RunLimits::default()).unwrap(),
+            Outcome::Done(Ok(Value::Int(8)))
+        ));
+        assert!(matches!(
+            twin.run(code, RunLimits::default()).unwrap(),
+            Outcome::Done(Ok(Value::Int(8)))
+        ));
+        assert_eq!(machine.machine.charged(), twin.machine.charged());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "source and destination threads exercise all four independent teardown paths"
+    )]
+    fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
+        for path in 0..4 {
+            let packet = std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(|| {
+                    let declarations = crate::decl::Declarations::new();
+                    let profile = Rc::new(
+                        Profile::<(), ()>::new(
+                            Interface::check(
+                                &declarations,
+                                &[],
+                                Limits::default(),
+                            )
+                            .unwrap(),
+                            Vec::new(),
+                            ProfileLimits::default(),
+                        )
+                        .unwrap(),
+                    );
+                    let mut session = CheckedSession::new(
+                        declarations,
+                        crate::check::Options::default(),
+                        Limits::default(),
+                        ProducerLimits::default(),
+                    )
+                    .unwrap();
+                    let Outcome::Done(Ok(report)) =
+                        session.line("f: Integer -> Integer = n => n\nf")
+                    else {
+                        panic!("checked source")
+                    };
+                    let mut machine = CheckedMachine::new(profile, None);
+                    let _ = machine
+                        .run(report.executable().unwrap(), RunLimits::default())
+                        .unwrap();
+                    let root = machine.retain_result().unwrap();
+                    let limits = TransferLimits {
+                        depth: 2049,
+                        allocations: 256 * 1024 * 1024,
+                        ..TransferLimits::default()
+                    };
+                    let mut meter = Meter::new(limits).unwrap();
+                    let mut run = Owner::new(
+                        machine
+                            .transfer_export(
+                                &root.value,
+                                root.origin.as_ref().unwrap(),
+                                &mut meter,
+                            )
+                            .unwrap(),
+                    );
+                    // Mechanical teardown stress over a genuine checked source
+                    // graph. It creates no public caller-to-root conversion.
+                    let mut value = Value::Unit;
+                    for _ in 0..2048 {
+                        value = Value::seq(alloc::vec![value]);
+                    }
+                    core::mem::replace(
+                        &mut run.0.as_mut().unwrap().root,
+                        value,
+                    )
+                    .release();
+                    let snapshot =
+                        Snapshot::freeze(run.get(), &mut meter).unwrap();
+                    super::super::TransferPacket {
+                        schema: super::super::SCHEMA,
+                        build: core::any::TypeId::of::<
+                            super::super::TransferBuild,
+                        >(),
+                        root: super::super::Atom::Unit,
+                        nodes: Vec::new(),
+                        source: Some(snapshot),
+                        charges: meter.finish(),
+                    }
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || {
+                    if path == 0 {
+                        drop(packet);
+                        return;
+                    }
+                    let profile = Rc::new(
+                        Profile::<(), ()>::new(
+                            Interface::check(
+                                &crate::decl::Declarations::new(),
+                                &[],
+                                Limits::default(),
+                            )
+                            .unwrap(),
+                            Vec::new(),
+                            ProfileLimits::default(),
+                        )
+                        .unwrap(),
+                    );
+                    let limits = TransferLimits {
+                        depth: if path == 1 { 2048 } else { 2049 },
+                        allocations: 256 * 1024 * 1024,
+                        ..TransferLimits::default()
+                    };
+                    let result =
+                        CheckedMachine::import(packet, profile, None, limits);
+                    if path == 1 {
+                        let Err(failure) = result else {
+                            panic!("deep staged refusal")
+                        };
+                        let (packet, error) = failure.into_parts();
+                        assert!(matches!(
+                            error,
+                            TransferError::LimitExceeded {
+                                bound: crate::admission::TransferBound::Depth,
+                                ..
+                            }
+                        ));
+                        drop(packet);
+                    } else {
+                        let (machine, root) =
+                            result.unwrap_or_else(|failure| {
+                                panic!(
+                                    "deep owner: {:?}",
+                                    failure.into_parts().1
+                                )
+                            });
+                        if path == 2 {
+                            drop(root);
+                            drop(machine);
+                        } else {
+                            drop(machine);
+                            drop(root);
+                        }
+                    }
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "inclusive boundary and recoverable retry for all nine independent quotas"
+    )]
+    fn callable_import_quotas_accept_exact_and_refuse_one_less() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations
+            .module("io", "pub echo: Integer -> Integer")
+            .unwrap();
+        let interface =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let selector = interface
+            .members()
+            .iter()
+            .position(|member| member.member.name == "echo")
+            .unwrap();
+        let calls = Rc::new(core::cell::Cell::new(0));
+        let observed = Rc::clone(&calls);
+        let entry = crate::admission::Entry::new(
+            interface.provider(selector).unwrap(),
+            crate::admission::Transport::Value,
+            move |&mut (), call: crate::admission::Invocation<'_>| {
+                observed.set(observed.get() + 1);
+                crate::embed::Reply::Value(Ok(call.arguments()[0].clone()))
+            },
+        );
+        let profile = Rc::new(
+            Profile::new(
+                interface,
+                alloc::vec![entry],
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(report)) = session
+            .line("use io\nf: Integer -> Integer = n => io.echo (n + 1)\nf")
+        else {
+            panic!("checked source")
+        };
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        let _ = machine
+            .run(report.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let root = machine.retain_result().unwrap();
+        let generous = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
+        };
+        let sample = machine.export(&root, generous).unwrap();
+        let mut meter = Meter::new(generous).unwrap();
+        let run = Owner::new(
+            sample.source.as_ref().unwrap().thaw(&mut meter).unwrap(),
+        );
+        let staged = meter
+            .inspect(|meter| {
+                CheckedMachine::transfer_import(
+                    run.get(),
+                    Rc::clone(&profile),
+                    None,
+                    meter,
+                )
+            })
+            .unwrap();
+        meter.edges(3).unwrap();
+        let used = meter.finish();
+        drop(staged);
+        assert!(used.run.members > 0, "destination comparisons are charged");
+        for index in 0..9 {
+            let mut exact = generous;
+            match index {
+                0 => exact.bytes = used.bytes,
+                1 => exact.payload = used.payload,
+                2 => exact.allocations = used.allocations,
+                3 => exact.depth = used.depth,
+                4 => exact.roots = used.roots,
+                5 => exact.run.nodes = used.run.nodes,
+                6 => exact.run.edges = used.run.edges,
+                7 => exact.run.work = used.run.work,
+                8 => exact.run.members = used.run.members,
+                _ => unreachable!(),
+            }
+            let mut less = exact;
+            match index {
+                0 => less.bytes -= 1,
+                1 => less.payload -= 1,
+                2 => less.allocations -= 1,
+                3 => less.depth -= 1,
+                4 => less.roots -= 1,
+                5 => less.run.nodes -= 1,
+                6 => less.run.edges -= 1,
+                7 => less.run.work -= 1,
+                8 => less.run.members -= 1,
+                _ => unreachable!(),
+            }
+            let packet = machine.export(&root, generous).unwrap();
+            let original = packet.charges();
+            let Err(failure) =
+                CheckedMachine::import(packet, Rc::clone(&profile), None, less)
+            else {
+                panic!("one less {index}")
+            };
+            let (packet, error) = failure.into_parts();
+            assert_eq!(packet.charges(), original);
+            assert_eq!(calls.get(), 0, "one-less refusal cannot call the host");
+            match (index, error) {
+                (
+                    0,
+                    TransferError::LimitExceeded {
+                        bound: crate::admission::TransferBound::Bytes,
+                        ..
+                    },
+                )
+                | (
+                    1,
+                    TransferError::LimitExceeded {
+                        bound: crate::admission::TransferBound::Payload,
+                        ..
+                    },
+                )
+                | (
+                    2,
+                    TransferError::LimitExceeded {
+                        bound: crate::admission::TransferBound::Allocations,
+                        ..
+                    },
+                )
+                | (
+                    3,
+                    TransferError::LimitExceeded {
+                        bound: crate::admission::TransferBound::Depth,
+                        ..
+                    },
+                )
+                | (
+                    4,
+                    TransferError::LimitExceeded {
+                        bound: crate::admission::TransferBound::Roots,
+                        ..
+                    },
+                )
+                | (
+                    5,
+                    TransferError::Run(
+                        crate::admission::RunError::LimitExceeded {
+                            bound: crate::admission::RunBound::Nodes,
+                            ..
+                        },
+                    ),
+                )
+                | (
+                    6,
+                    TransferError::Run(
+                        crate::admission::RunError::LimitExceeded {
+                            bound: crate::admission::RunBound::Edges,
+                            ..
+                        },
+                    ),
+                )
+                | (
+                    7,
+                    TransferError::Run(
+                        crate::admission::RunError::LimitExceeded {
+                            bound: crate::admission::RunBound::Work,
+                            ..
+                        },
+                    ),
+                )
+                | (
+                    8,
+                    TransferError::Run(
+                        crate::admission::RunError::LimitExceeded {
+                            bound: crate::admission::RunBound::Members,
+                            ..
+                        },
+                    ),
+                ) => (),
+                (index, error) => panic!("wrong refusal {index}: {error:?}"),
+            }
+            let (_machine, imported) = CheckedMachine::import(
+                packet,
+                Rc::clone(&profile),
+                None,
+                exact,
+            )
+            .unwrap_or_else(|failure| {
+                panic!("exact {index}: {:?}", failure.into_parts().1)
+            });
+            assert!(matches!(imported.value, Value::Function(_)));
+            assert_eq!(
+                calls.get(),
+                0,
+                "exact import only proves the host call"
+            );
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each mutation and its inverse remain adjacent around the recovery transaction"
+    )]
+    fn malformed_source_ordinals_shapes_coverage_and_stamps_return_unchanged() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("io", "pub type resource File").unwrap();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                Interface::check(&declarations, &[], Limits::default())
+                    .unwrap(),
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        for text in ["use io\nkeep: io.File -> io.File = x => x\nf: Integer -> Integer = n => n\nf", "f"] {
+            let Outcome::Done(Ok(report)) = session.line(text) else { panic!("genuine source") };
+            let _ = machine.run(report.executable().unwrap(), RunLimits::default()).unwrap();
+        }
+        let root = machine.retain_result().unwrap();
+        let crate::value::Value::Function(function) = &root.value else {
+            panic!("function")
+        };
+        let body = function.body;
+        let limits = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
+        };
+        let mut packet = machine.export(&root, limits).unwrap();
+        let original = packet.charges();
+        for case in 0..7 {
+            let snapshot = packet.source.as_mut().unwrap();
+            let program = snapshot.root.program.0;
+            let shape = snapshot.root.shapes[body].as_ref().unwrap().0;
+            let mut saved = 0;
+            match case {
+                0 => packet.schema += 1,
+                1 => packet.build = core::any::TypeId::of::<()>(),
+                2 => snapshot.root.program.0 = snapshot.nodes.len(),
+                3 => snapshot.root.program.0 = snapshot.root.code.0,
+                4 => snapshot.root.coverage.bodies[body] = false,
+                5 => {
+                    let FrozenNode::Shape(shape) = &mut snapshot.nodes[shape]
+                    else {
+                        panic!("compiler shape")
+                    };
+                    saved = shape.source_node;
+                    shape.source_node = usize::MAX;
+                }
+                6 => {
+                    let FrozenNode::Catalog(catalog) =
+                        &snapshot.nodes[snapshot.root.catalog.0]
+                    else {
+                        panic!("catalog")
+                    };
+                    saved = catalog.tables.0;
+                    let FrozenNode::Tables(tables) = &mut snapshot.nodes[saved]
+                    else {
+                        panic!("tables")
+                    };
+                    assert!(!tables.resource_cache.is_empty());
+                    tables.resource_cache.push(tables.resource_cache[0]);
+                }
+                _ => unreachable!(),
+            }
+            let Err(failure) = CheckedMachine::import(
+                packet,
+                Rc::clone(&profile),
+                None,
+                limits,
+            ) else {
+                panic!("malformed case {case}")
+            };
+            let (returned, error) = failure.into_parts();
+            packet = returned;
+            assert_eq!(packet.charges(), original);
+            assert!(
+                matches!(
+                    error,
+                    TransferError::InvalidPacket { .. }
+                        | TransferError::Run(
+                            crate::admission::RunError::InvalidReference { .. }
+                            | crate::admission::RunError::InvalidInputReference { .. }
+                        )
+                ),
+                "case {case}: {error:?}"
+            );
+            let snapshot = packet.source.as_mut().unwrap();
+            match case {
+                0 => {
+                    assert_eq!(packet.schema, super::super::SCHEMA + 1);
+                    packet.schema = super::super::SCHEMA;
+                }
+                1 => {
+                    assert_eq!(packet.build, core::any::TypeId::of::<()>());
+                    packet.build =
+                        core::any::TypeId::of::<super::super::TransferBuild>();
+                }
+                2 | 3 => {
+                    assert_ne!(snapshot.root.program.0, program);
+                    snapshot.root.program.0 = program;
+                }
+                4 => {
+                    assert!(!snapshot.root.coverage.bodies[body]);
+                    snapshot.root.coverage.bodies[body] = true;
+                }
+                5 => {
+                    let FrozenNode::Shape(shape) = &mut snapshot.nodes[shape]
+                    else {
+                        panic!("compiler shape")
+                    };
+                    assert_eq!(shape.source_node, usize::MAX);
+                    shape.source_node = saved;
+                }
+                6 => {
+                    let FrozenNode::Tables(tables) = &mut snapshot.nodes[saved]
+                    else {
+                        panic!("tables")
+                    };
+                    assert_eq!(
+                        tables
+                            .resource_cache
+                            .pop()
+                            .map(|(index, stamp)| (index, stamp.0)),
+                        tables
+                            .resource_cache
+                            .first()
+                            .map(|(index, stamp)| (*index, stamp.0))
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+        let (_machine, root) =
+            CheckedMachine::import(packet, profile, None, limits)
+                .unwrap_or_else(|failure| {
+                    panic!("repaired packet: {:?}", failure.into_parts().1)
+                });
+        assert!(matches!(root.value, Value::Function(_)));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one identity fixture compares pack, association, witness and cache aliases across threads"
+    )]
+    fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("io", "pub type resource File").unwrap();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                Interface::check(&declarations, &[], Limits::default())
+                    .unwrap(),
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(first)) = session.line("use io\nkeep: io.File -> io.File = x => x\nf: Integer -> Integer = n => n\nf") else { panic!("genuine source") };
+        let mut machine = CheckedMachine::new(profile, None);
+        let _ = machine
+            .run(first.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let Outcome::Done(Ok(second)) = session.line("f") else {
+            panic!("genuine cached source")
+        };
+        let _ = machine
+            .run(second.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let root = machine.retain_result().unwrap();
+        let limits = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
+        };
+        let mut meter = Meter::new(limits).unwrap();
+        let mut run = Owner::new(
+            machine
+                .transfer_export(
+                    &root.value,
+                    root.origin.as_ref().unwrap(),
+                    &mut meter,
+                )
+                .unwrap(),
+        );
+        let table = run.get().catalog.tables.borrow();
+        let stamps = table
+            .resource_cache
+            .transfer_snapshot(table.meanings.len(), &mut meter)
+            .unwrap();
+        let (meaning, stamp) = stamps.first().cloned().unwrap();
+        drop(table);
+        let source_stamp = Rc::as_ptr(&stamp) as usize;
+        let checked = Rc::new(crate::value::Packed::checked(
+            crate::ir::Type::Unit,
+            crate::ir::Type::Unit,
+            Value::Unit,
+            alloc::vec![(meaning, Rc::clone(&stamp))],
+        ));
+        let copied = Rc::new((*checked).clone());
+        let distinct = Rc::new(crate::value::Packed::checked(
+            crate::ir::Type::Unit,
+            crate::ir::Type::Unit,
+            Value::Unit,
+            alloc::vec![(meaning, stamp)],
+        ));
+        let (source, target) = checked.roots();
+        let witnesses: Rc<Witnesses> =
+            Rc::from(alloc::vec![(0, Rc::clone(&source))]);
+        let equal_witnesses: Rc<Witnesses> =
+            Rc::from(alloc::vec![(0, Rc::clone(&source))]);
+        let Value::Function(function) = &run.get().root else {
+            panic!("original function")
+        };
+        let mut function = (**function).clone();
+        function.guards = alloc::vec![
+            crate::value::Guard {
+                spot: 0,
+                entry: 0,
+                predicate: crate::ir::Predicate::All(Vec::new()),
+                witnesses: Rc::clone(&witnesses)
+            },
+            crate::value::Guard {
+                spot: 0,
+                entry: 0,
+                predicate: crate::ir::Predicate::All(Vec::new()),
+                witnesses
+            },
+            crate::value::Guard {
+                spot: 0,
+                entry: 0,
+                predicate: crate::ir::Predicate::All(Vec::new()),
+                witnesses: equal_witnesses
+            },
+        ];
+        // Mechanical identity stress over a genuine checked source owner. The
+        // extra guard/packs are a private fixture, never an execution permit.
+        core::mem::replace(&mut run.0.as_mut().unwrap().root, Value::Unit)
+            .release();
+        run.0.as_mut().unwrap().root = Value::Tuple(Rc::new(alloc::vec![
+            Value::Packed(Rc::clone(&checked)),
+            Value::Packed(checked),
+            Value::Packed(copied),
+            Value::Packed(distinct),
+            Value::Meaning(source),
+            Value::Meaning(target),
+            Value::Function(Rc::new(function))
+        ]));
+        let snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
+        std::thread::spawn(move || {
+            let mut meter = Meter::new(limits).unwrap();
+            let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
+            let Value::Tuple(values) = &restored.get().root else {
+                panic!("identity tuple")
+            };
+            let (
+                Value::Packed(a),
+                Value::Packed(alias),
+                Value::Packed(b),
+                Value::Packed(c),
+                Value::Meaning(source),
+                Value::Meaning(target),
+                Value::Function(function),
+            ) = (
+                &values[0], &values[1], &values[2], &values[3], &values[4],
+                &values[5], &values[6],
+            )
+            else {
+                panic!("identity fixture")
+            };
+            assert!(Rc::ptr_eq(a, alias));
+            assert!(!Rc::ptr_eq(a, b));
+            assert!(core::ptr::eq(
+                a.association().unwrap(),
+                b.association().unwrap()
+            ));
+            assert!(!core::ptr::eq(
+                a.association().unwrap(),
+                c.association().unwrap()
+            ));
+            let (a_source, a_target) = a.roots();
+            assert!(Rc::ptr_eq(&a_source, source));
+            assert!(Rc::ptr_eq(&a_target, target));
+            assert!(Rc::ptr_eq(
+                &function.guards[0].witnesses,
+                &function.guards[1].witnesses
+            ));
+            assert!(!Rc::ptr_eq(
+                &function.guards[0].witnesses,
+                &function.guards[2].witnesses
+            ));
+            assert!(Rc::ptr_eq(&function.guards[0].witnesses[0].1, source));
+            let tables = restored.get().catalog.tables.borrow();
+            let entries = tables
+                .resource_cache
+                .transfer_snapshot(tables.meanings.len(), &mut meter)
+                .unwrap();
+            let stamp = &a.association().unwrap().bindings[0].1;
+            assert_ne!(Rc::as_ptr(stamp) as usize, source_stamp);
+            assert!(entries.iter().any(|(index, cached)| *index == meaning
+                && Rc::ptr_eq(cached, stamp)));
+        })
+        .join()
+        .unwrap();
+    }
+}

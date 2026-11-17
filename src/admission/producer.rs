@@ -194,7 +194,10 @@ impl Copier {
         clippy::too_many_lines,
         reason = "one worklist copy with an arm per pattern variant"
     )]
-    fn pattern(&self, root: &ir::Pattern) -> Result<ir::Pattern, RunBound> {
+    pub(crate) fn pattern(
+        &self,
+        root: &ir::Pattern,
+    ) -> Result<ir::Pattern, RunBound> {
         enum Job<'a> {
             Read(&'a ir::Pattern),
             Finish(&'a ir::Pattern, usize),
@@ -570,7 +573,7 @@ impl Drop for Arms {
 }
 
 #[derive(Default)]
-struct Patterns(Vec<ir::Pattern>);
+pub struct Patterns(pub(crate) Vec<ir::Pattern>);
 impl Drop for Patterns {
     fn drop(&mut self) {
         while let Some(pattern) = self.0.pop() {
@@ -617,7 +620,7 @@ impl Copier {
         clippy::too_many_lines,
         reason = "one worklist copy with an arm per source type variant"
     )]
-    fn source_type(
+    pub(crate) fn source_type(
         &self,
         root: &crate::types::Type,
     ) -> Result<SourceTypes, RunBound> {
@@ -1500,6 +1503,67 @@ pub struct Generations {
     rows: Vec<Vec<u64>>,
 }
 impl Generations {
+    pub(crate) fn transfer_copy(
+        &self,
+        meter: &mut super::transfer::Meter,
+    ) -> Result<Self, super::TransferError> {
+        meter.node()?;
+        let mut spaces = Vec::new();
+        let mut rows = Vec::new();
+        meter.payload::<Vec<u64>>(self.spaces.len())?;
+        meter.payload::<Vec<u64>>(self.rows.len())?;
+        meter.grow(&mut spaces, self.spaces.len())?;
+        meter.grow(&mut rows, self.rows.len())?;
+        for original in &self.spaces {
+            meter.payload::<u64>(original.len())?;
+            spaces.push(meter.scalars(original)?);
+        }
+        for original in &self.rows {
+            meter.payload::<u64>(original.len())?;
+            rows.push(meter.scalars(original)?);
+        }
+        Ok(Self { spaces, rows })
+    }
+
+    fn transfer_valid(
+        &self,
+        tables: &ir::Tables,
+        meter: &super::transfer::Meter,
+    ) -> Result<bool, super::TransferError> {
+        let lengths = [
+            tables.namespaces.len(),
+            tables.keys.len(),
+            tables.meanings.len(),
+            tables.dispatch.len(),
+            tables.definitions.len(),
+            tables.declarations.len(),
+            tables.modules.len(),
+            tables.tests.len(),
+            tables.entries.len(),
+            tables.nodes.len(),
+            tables.slots.len(),
+            tables.session_meanings.len(),
+        ];
+        meter.work(Space::COUNT)?;
+        if self.spaces.len() != Space::COUNT
+            || self.rows.len() != tables.dispatch.len()
+        {
+            return Ok(false);
+        }
+        if self
+            .spaces
+            .iter()
+            .zip(lengths)
+            .any(|(space, length)| space.len() != length)
+        {
+            return Ok(false);
+        }
+        meter.work(self.rows.len())?;
+        Ok(self.rows.iter().zip(&tables.dispatch).all(
+            |(generations, dispatch)| generations.len() == dispatch.rows.len(),
+        ))
+    }
+
     fn extend(
         original: &ir::Tables,
         before: Option<&Self>,
@@ -1575,6 +1639,43 @@ pub struct Catalog {
     source: String,
 }
 impl Catalog {
+    pub(crate) fn transfer_source(&self) -> &str {
+        &self.source
+    }
+
+    /// Only sealed transfer reconstruction supplies these owned checked fields.
+    /// The packet remains private; this is not a public Program admission API.
+    pub(crate) fn transfer_reconstruct(
+        tables: Rc<core::cell::RefCell<ir::Tables>>,
+        interface: Rc<super::Interface>,
+        prelude_selectors: Vec<Option<usize>>,
+        generations: Generations,
+        revision: u64,
+        source: String,
+        meter: &super::transfer::Meter,
+    ) -> Result<Self, super::TransferError> {
+        let table = tables.borrow();
+        meter.work(table.declarations.len())?;
+        let selectors_valid = table.declarations.iter().all(|declaration| {
+            Some(declaration.namespace) != table.prelude_namespace
+                || declaration.index < prelude_selectors.len()
+        });
+        if !selectors_valid || !generations.transfer_valid(&table, meter)? {
+            return Err(super::TransferError::InvalidPacket {
+                at: super::Locator::default(),
+            });
+        }
+        drop(table);
+        Ok(Self {
+            tables,
+            interface,
+            prelude_selectors,
+            generations,
+            revision,
+            source,
+        })
+    }
+
     pub(crate) fn prove_intrinsic(
         &self,
         declaration: usize,
@@ -1692,12 +1793,69 @@ pub struct Producer {
     pub(crate) intrinsics: Rc<super::Interface>,
     canonical: crate::decl::Declarations,
     remembered: RefCell<Option<Remembered>>,
+    transfer_owner: RefCell<Option<Rc<super::transfer::source::SourceOwner>>>,
     /// Tests turn comparison reuse off to measure an attempt that reuses
     /// nothing, as every attempt did before comparisons were kept.
     #[cfg(test)]
     reuse: core::cell::Cell<bool>,
 }
+
+pub struct TransferProducerView<'a> {
+    pub(crate) latest: Option<Rc<Catalog>>,
+    pub(crate) next_revision: u64,
+    pub(crate) next_generation: u64,
+    pub(crate) intrinsics: &'a Rc<super::Interface>,
+    pub(crate) canonical: &'a crate::decl::Declarations,
+}
 impl Producer {
+    pub(crate) fn transfer_attach(
+        &self,
+        owner: Rc<super::transfer::source::SourceOwner>,
+    ) {
+        *self.transfer_owner.borrow_mut() = Some(owner);
+    }
+    /// Private authenticated snapshot inspection; no source history or live
+    /// checking/cache state is exported and no authority is granted.
+    pub(crate) fn transfer_view(
+        &self,
+        meter: &super::transfer::Meter,
+    ) -> Result<TransferProducerView<'_>, super::TransferError> {
+        meter.node()?;
+        meter.edges(1)?;
+        let published = self.published.borrow();
+        Ok(TransferProducerView {
+            latest: published.latest.as_ref().map(Rc::clone),
+            next_revision: published.next_revision,
+            next_generation: published.next_generation,
+            intrinsics: &self.intrinsics,
+            canonical: &self.canonical,
+        })
+    }
+
+    /// Rebuild a new private owner from a sealed snapshot, without carrying
+    /// comparison-cache verdicts, source-machine identity or handler bindings.
+    pub(crate) const fn transfer_reconstruct(
+        latest: Option<Rc<Catalog>>,
+        next_revision: u64,
+        next_generation: u64,
+        intrinsics: Rc<super::Interface>,
+        canonical: crate::decl::Declarations,
+    ) -> Self {
+        Self {
+            published: RefCell::new(Published {
+                latest,
+                next_revision,
+                next_generation,
+            }),
+            intrinsics,
+            canonical,
+            transfer_owner: RefCell::new(None),
+            remembered: RefCell::new(None),
+            #[cfg(test)]
+            reuse: core::cell::Cell::new(true),
+        }
+    }
+
     /// A fresh producer over valid `declarations`, with nothing published.
     fn new(
         declarations: &crate::decl::Declarations,
@@ -1728,6 +1886,7 @@ impl Producer {
             intrinsics: Rc::new(intrinsics),
             canonical,
             remembered: RefCell::new(None),
+            transfer_owner: RefCell::new(None),
             #[cfg(test)]
             reuse: core::cell::Cell::new(true),
         }))

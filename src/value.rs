@@ -125,6 +125,23 @@ pub(crate) struct PackAssociation {
     pub(crate) bindings: Vec<(usize, Rc<()>)>,
 }
 impl Packed {
+    /// Only authenticated transfer reconstruction may restore these already
+    /// validated roots and their shared association. This mints no resource or
+    /// checked association from descriptive type equality.
+    pub(crate) const fn transfer_roots(
+        source: Rc<Meaning>,
+        target: Rc<Meaning>,
+        value: Value,
+        association: Option<Rc<PackAssociation>>,
+    ) -> Self {
+        Self {
+            source,
+            target,
+            value,
+            association,
+        }
+    }
+
     /// Describe resource-free data without asserting a checked membership claim.
     /// Returns `None` for a genuine resource anywhere in the payload, including
     /// closure captures and filled spots. The borrowed payload stays with its owner.

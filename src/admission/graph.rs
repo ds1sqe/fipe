@@ -56,6 +56,29 @@ type PreparedEntry<'a> = (
 );
 
 impl<'a> InputRoots<'a> {
+    pub(super) fn retained(
+        value: &'a Value,
+        tables: &ir::Tables,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Self, RunError> {
+        let mut roots = Self {
+            callables: Vec::new(),
+        };
+        crate::vm::admission::visit_values(value, meter, |value| {
+            crate::vm::admission::value_references(value, tables, meter)?;
+            if matches!(value, Value::Function(_)) {
+                meter.nodes(1)?;
+                meter.edges(1)?;
+                roots.callables.push(CallableRoot {
+                    value,
+                    expected: None,
+                    meanings: None,
+                });
+            }
+            Ok(())
+        })?;
+        Ok(roots)
+    }
     pub(super) fn collect(
         value: &'a Value,
         expected: &ir::Type,
@@ -278,7 +301,9 @@ impl<'a> InputRoots<'a> {
         machine: &'a crate::vm::Machine,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
-        self.calls_using(program, shapes, references, machine, None, meter)
+        self.calls_using(
+            program, shapes, references, machine, None, None, meter,
+        )
     }
     #[cfg(test)]
     pub(super) fn calls_prepared(
@@ -315,12 +340,38 @@ impl<'a> InputRoots<'a> {
             references,
             machine,
             Some((prepared, input, facts.cloned())),
+            None,
+            meter,
+        )
+    }
+
+    /// Reuse the same fixed point for an explicitly retained entry. The
+    /// prepared owner supplies pending initializers, never source main.
+    pub(super) fn calls_root(
+        &self,
+        prepared: &'a crate::vm::admission::PreparedProgram,
+        references: &[(usize, usize)],
+        machine: &'a crate::vm::Machine,
+        entry: Option<(&'a Value, Option<&'a Value>)>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Trace<'a>, RunError> {
+        self.calls_using(
+            prepared.program(),
+            prepared.shapes(),
+            references,
+            machine,
+            Some((prepared, None, None)),
+            entry,
             meter,
         )
     }
     #[expect(
         clippy::too_many_lines,
         reason = "the graph fixpoint; every pass revisits contexts, calls and views together"
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared fixed point takes its existing physical run context plus an optional retained entry"
     )]
     fn calls_using(
         &self,
@@ -330,6 +381,7 @@ impl<'a> InputRoots<'a> {
         machine: &'a crate::vm::Machine,
         // The prepared run, and the input main's result is applied to.
         run: Option<PreparedEntry<'a>>,
+        entry: Option<(&'a Value, Option<&'a Value>)>,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         let (prepared, input, facts) = run
@@ -386,7 +438,7 @@ impl<'a> InputRoots<'a> {
                 Ok(())
             })?;
         }
-        trace.retain_roots(self, meter)?;
+        trace.retain_roots_using(self, entry, meter)?;
         let mut progress = true;
         while progress {
             let previous = (
@@ -4135,6 +4187,14 @@ impl<'a> Trace<'a> {
         roots: &InputRoots<'a>,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
+        self.retain_roots_using(roots, None, meter)
+    }
+    fn retain_roots_using(
+        &mut self,
+        roots: &InputRoots<'a>,
+        entry: Option<(&'a Value, Option<&'a Value>)>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
         for root in &roots.callables {
             meter.work(1)?;
             let Value::Function(closure) = root.value else {
@@ -4161,6 +4221,16 @@ impl<'a> Trace<'a> {
                     ValueSource::Value(value)
                 ])));
             }
+            let entering = entry.is_some_and(|(value, _)| {
+                matches!(value, Value::Function(function) if Rc::ptr_eq(function, closure))
+            });
+            if let Some((_, Some(input))) = entry.filter(|_| entering) {
+                meter.nodes(1)?;
+                meter.edges(2)?;
+                arguments.push(Some(ArgumentSource::Sources(alloc::vec![
+                    ValueSource::Value(input)
+                ])));
+            }
             let context = self.insert(
                 closure.body,
                 Rc::clone(meanings),
@@ -4170,6 +4240,9 @@ impl<'a> Trace<'a> {
             )?;
             meter.edges(1)?;
             self.roots.push(context);
+            if entering {
+                self.enter(context, EnteredBy::Run, meter)?;
+            }
         }
         Ok(())
     }

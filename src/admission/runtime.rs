@@ -204,6 +204,17 @@ struct Installed<'binding, H, R> {
     input: Option<Value>,
     replies: Vec<(Value, crate::ir::Type)>,
     facts: Option<Rc<super::graph::EntryFacts>>,
+    coverage: Option<Rc<super::transfer::source::Coverage>>,
+    root: Option<RetainedEntry>,
+}
+struct RetainedEntry(Value);
+impl Drop for RetainedEntry {
+    fn drop(&mut self) {
+        crate::value::resource::Values::drain(core::mem::replace(
+            &mut self.0,
+            Value::Unit,
+        ));
+    }
 }
 #[cfg(test)]
 impl<'binding, H, R> Installed<'binding, H, R> {
@@ -226,6 +237,8 @@ impl<'binding, H, R> Installed<'binding, H, R> {
             input: None,
             replies: Vec::new(),
             facts: None,
+            coverage: None,
+            root: None,
         }
     }
 }
@@ -237,6 +250,143 @@ struct Deferred {
 }
 /// Proved Host bindings, reached natives and deferred transports.
 type Proved = (Vec<(usize, usize)>, Vec<usize>, Vec<Deferred>);
+
+#[cfg(test)]
+mod transfer_entry_proof_tests {
+    use super::*;
+    use crate::admission::{
+        CheckedSession, Interface, Limits, ProducerLimits, ProfileLimits,
+        RunLimits, TransferLimits,
+    };
+
+    fn prove(
+        machine: &CheckedMachine<'_, (), ()>,
+        root: &Value,
+        input: &Value,
+        coverage: Option<&super::super::transfer::source::Coverage>,
+    ) -> Result<(), RunError> {
+        use crate::vm::admission as vm;
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let installed = machine.installed.as_ref().unwrap();
+        let modules =
+            alloc::vec![false; installed.catalog.tables.borrow().modules.len()];
+        let prepared = vm::prepare_root(
+            &machine.machine,
+            &installed.code,
+            &installed.bodies,
+            &installed.catalog,
+            &modules,
+            &meter,
+        )?;
+        let shape = vm::root_application(
+            prepared.program(),
+            prepared.shapes(),
+            root,
+            true,
+            &meter,
+        )?
+        .unwrap();
+        let mut roots = super::super::graph::InputRoots::collect(
+            input,
+            &shape.parameters()[0],
+            &prepared.program().tables.borrow(),
+            prepared.prelude(),
+            &meter,
+        )?;
+        roots.callables.extend(
+            super::super::graph::InputRoots::retained(
+                root,
+                &prepared.program().tables.borrow(),
+                &meter,
+            )?
+            .callables,
+        );
+        machine
+            .prove_retained(
+                &machine.profile,
+                &prepared,
+                roots,
+                Some((root, Some(input))),
+                coverage,
+                &meter,
+            )
+            .map(|_| ())
+    }
+
+    #[test]
+    fn actual_root_input_proof_supports_generics_and_checks_later_coverage() {
+        let declarations = crate::decl::Declarations::new();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                Interface::check(&declarations, &[], Limits::default())
+                    .unwrap(),
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = CheckedMachine::new(profile, None);
+        let crate::embed::Outcome::Done(Ok(first)) =
+            session.line("identity = n => n\nidentity")
+        else {
+            panic!("generic checked root")
+        };
+        let crate::embed::Outcome::Done(Ok(identity)) = machine
+            .run(first.executable().unwrap(), RunLimits::default())
+            .unwrap()
+        else {
+            panic!("generic function")
+        };
+        let fuel = machine.charged();
+        prove(&machine, &identity, &Value::Int(7), None).unwrap();
+        assert_eq!(machine.charged(), fuel);
+        let crate::embed::Outcome::Done(Ok(second)) =
+            session.line("secret = 7\ng: () -> Integer = _ => secret\ng")
+        else {
+            panic!("callback source")
+        };
+        let crate::embed::Outcome::Done(Ok(callback)) = machine
+            .run(second.executable().unwrap(), RunLimits::default())
+            .unwrap()
+        else {
+            panic!("callback")
+        };
+        let crate::embed::Outcome::Done(Ok(third)) =
+            session.line("f: (() -> Integer) -> Integer = cb => cb ()\nf")
+        else {
+            panic!("callback-consuming root")
+        };
+        let code = third.executable().unwrap();
+        let crate::embed::Outcome::Done(Ok(root)) =
+            machine.run(code, RunLimits::default()).unwrap()
+        else {
+            panic!("root")
+        };
+        let fuel = machine.charged();
+        prove(&machine, &root, &callback, None).unwrap();
+        let mut meter =
+            super::super::transfer::Meter::new(TransferLimits::default())
+                .unwrap();
+        let run = super::super::transfer::source::Owner::new(
+            machine.transfer_export(&root, code, &mut meter).unwrap(),
+        );
+        assert!(
+            matches!(
+                prove(&machine, &root, &callback, Some(&run.get().coverage)),
+                Err(RunError::InvalidReference { .. })
+            ),
+            "later input cannot authorize omitted callback/global code"
+        );
+        assert_eq!(machine.charged(), fuel);
+    }
+}
 /// The emitted owned Request and its original binding while it is owed.
 struct OwedCall<'binding, H, R> {
     call: CallId,
@@ -252,6 +402,279 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         self.installed
             .as_ref()
             .map(|installed| installed.code.clone())
+    }
+
+    pub(super) fn transfer_run(
+        &self,
+        root: &Value,
+        coverage: super::transfer::source::Coverage,
+        meter: &mut super::transfer::Meter,
+    ) -> Result<super::transfer::source::Run, super::TransferError> {
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        let state = crate::vm::admission::transfer_state(
+            &self.machine,
+            &coverage,
+            meter,
+        )?;
+        let mut owners = Vec::new();
+        meter.grow(&mut owners, installed.bodies.len())?;
+        for owner in &installed.bodies {
+            meter.edges(1)?;
+            owners.push(Rc::clone(owner));
+        }
+        meter.edges(3)?;
+        Ok(super::transfer::source::Run {
+            program: state.program,
+            shapes: state.shapes,
+            owners,
+            root: root.clone(),
+            globals: state.globals,
+            initialized: state.initialized,
+            coverage,
+            catalog: Rc::clone(&installed.catalog),
+            code: installed.code.clone(),
+        })
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one bounded environment fixed point over roots, code and global values"
+    )]
+    pub(super) fn transfer_export(
+        &self,
+        root: &Value,
+        origin: &Executable,
+        meter: &mut super::transfer::Meter,
+    ) -> Result<super::transfer::source::Run, super::TransferError> {
+        fn add_body(
+            bodies: &mut Vec<usize>,
+            body: usize,
+            meter: &mut super::transfer::Meter,
+        ) -> Result<bool, super::TransferError> {
+            meter.work(bodies.len())?;
+            if bodies.contains(&body) {
+                return Ok(false);
+            }
+            meter.grow(bodies, 1)?;
+            bodies.push(body);
+            Ok(true)
+        }
+        use crate::vm::admission as vm;
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        if !Rc::ptr_eq(&origin.0.owner, &installed.code.0.owner) {
+            return Err(RunError::StaleContext {
+                at: Locator::default(),
+            }
+            .into());
+        }
+        let run_meter = Rc::clone(&meter.run);
+        let latest = origin
+            .0
+            .owner
+            .latest(&run_meter)?
+            .ok_or(RunError::MissingProducer)?;
+        let program = self.machine.program().ok_or(RunError::InvalidCall)?;
+        vm::transfer_value_generations(
+            program,
+            vm::transfer_shapes(&self.machine),
+            root,
+            &origin.0.catalog,
+            &latest,
+            &run_meter,
+        )?;
+        let mut modules = Vec::new();
+        meter.grow(&mut modules, program.tables.borrow().modules.len())?;
+        modules.resize(program.tables.borrow().modules.len(), false);
+        let mut selected_globals = Vec::new();
+        meter.grow(
+            &mut selected_globals,
+            program.tables.borrow().definitions.len(),
+        )?;
+        selected_globals
+            .resize(program.tables.borrow().definitions.len(), false);
+        let mut bodies = Vec::new();
+        loop {
+            meter.work(1)?;
+            let prepared = vm::prepare_root(
+                &self.machine,
+                &installed.code,
+                &installed.bodies,
+                &installed.catalog,
+                &modules,
+                &run_meter,
+            )?;
+            let mut roots = super::graph::InputRoots::retained(
+                root,
+                &program.tables.borrow(),
+                &run_meter,
+            )?;
+            for (index, selected) in selected_globals.iter().enumerate() {
+                meter.work(1)?;
+                if !selected {
+                    continue;
+                }
+                if let Some(value) = vm::transfer_global(&self.machine, index) {
+                    vm::transfer_value_generations(
+                        program,
+                        prepared.shapes(),
+                        value,
+                        &installed.catalog,
+                        &latest,
+                        &run_meter,
+                    )?;
+                    roots.callables.extend(
+                        super::graph::InputRoots::retained(
+                            value,
+                            &program.tables.borrow(),
+                            &run_meter,
+                        )?
+                        .callables,
+                    );
+                }
+            }
+            roots.closure_parts(
+                program,
+                prepared.shapes(),
+                prepared.prelude(),
+                &run_meter,
+            )?;
+            for root in &roots.callables {
+                if let Value::Function(function) = root.value {
+                    add_body(&mut bodies, function.body, meter)?;
+                }
+            }
+            let references = vm::program_generation_references(
+                program,
+                prepared.shapes(),
+                &bodies,
+                vm::ReferenceOrigins::Bodies(&installed.bodies),
+                &latest,
+                &run_meter,
+            )?;
+            let trace = roots.calls_root(
+                &prepared,
+                &references,
+                &self.machine,
+                None,
+                &run_meter,
+            )?;
+            let mut expanded = false;
+            for context in &trace.contexts {
+                expanded |= add_body(&mut bodies, context.body, meter)?;
+            }
+            drop(trace);
+            let references = vm::program_generation_references(
+                program,
+                prepared.shapes(),
+                &bodies,
+                vm::ReferenceOrigins::Bodies(&installed.bodies),
+                &latest,
+                &run_meter,
+            )?;
+            let coverage =
+                vm::transfer_dependencies(program, &references, meter)?;
+            for (module, body) in vm::transfer_pending_initializers(
+                &self.machine,
+                &references,
+                meter,
+            )? {
+                let pending = modules.get_mut(module).ok_or_else(|| {
+                    RunError::InvalidReference {
+                        at: Locator::default(),
+                    }
+                })?;
+                if !*pending {
+                    *pending = true;
+                    expanded = true;
+                }
+                expanded |= add_body(&mut bodies, body, meter)?;
+            }
+            for (known, reached) in
+                selected_globals.iter_mut().zip(&coverage.globals)
+            {
+                if *reached && !*known {
+                    *known = true;
+                    expanded = true;
+                }
+            }
+            for (known, reached) in modules.iter_mut().zip(&coverage.modules) {
+                if *reached && !*known {
+                    *known = true;
+                    expanded = true;
+                }
+            }
+            if !expanded {
+                return self.transfer_run(root, coverage, meter);
+            }
+        }
+    }
+
+    pub(super) fn transfer_import(
+        run: &super::transfer::source::Run,
+        profile: Rc<Profile<'binding, H, R>>,
+        fuel: Option<u64>,
+        meter: &mut super::transfer::Meter,
+    ) -> Result<Self, super::TransferError> {
+        use super::transfer::source::Coverage;
+        use crate::vm::admission as vm;
+        let coverage = Coverage {
+            bodies: meter.scalars(&run.coverage.bodies)?,
+            constants: meter.scalars(&run.coverage.constants)?,
+            globals: meter.scalars(&run.coverage.globals)?,
+            modules: meter.scalars(&run.coverage.modules)?,
+        };
+        meter.allocation::<Coverage>(1)?;
+        meter.allocation::<usize>(2)?;
+        let coverage = Rc::new(coverage);
+        let mut bodies = Vec::new();
+        meter.grow(&mut bodies, run.owners.len())?;
+        for owner in &run.owners {
+            meter.edges(1)?;
+            bodies.push(Rc::clone(owner));
+        }
+        meter.allocation::<usize>(2)?;
+        let mut machine = Self::new(profile, fuel);
+        vm::transfer_install(&mut machine.machine, run, meter)?;
+        meter.edges(4)?;
+        machine.installed = Some(Installed {
+            code: run.code.clone(),
+            catalog: Rc::clone(&run.catalog),
+            bodies,
+            run: 0,
+            profile: Rc::clone(&machine.profile),
+            epoch: 0,
+            hosts: Vec::new(),
+            natives: Vec::new(),
+            deferred: Vec::new(),
+            input: None,
+            replies: Vec::new(),
+            facts: None,
+            coverage: Some(Rc::clone(&coverage)),
+            root: None,
+        });
+        let run_meter = Rc::clone(&meter.run);
+        let prepared = vm::prepare_root(
+            &machine.machine,
+            &run.code,
+            &run.owners,
+            &run.catalog,
+            &coverage.modules,
+            &run_meter,
+        )?;
+        let roots = super::graph::InputRoots::retained(
+            &run.root,
+            &run.program.tables.borrow(),
+            &run_meter,
+        )?;
+        let _bindings = machine.prove_retained(
+            &machine.profile,
+            &prepared,
+            roots,
+            None,
+            Some(&coverage),
+            &run_meter,
+        )?;
+        Ok(machine)
     }
 
     /// An idle machine over `profile`; `fuel` is the ordinary VM budget.
@@ -307,6 +730,26 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         installed: &Installed<'binding, H, R>,
         meter: &Rc<RunMeter>,
     ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
+        if installed.root.is_some() {
+            let modules = installed
+                .coverage
+                .as_ref()
+                .map(|coverage| coverage.modules.as_slice());
+            let mut all_modules = Vec::new();
+            if modules.is_none() {
+                let count = installed.catalog.tables.borrow().modules.len();
+                meter.edges(count)?;
+                all_modules.resize(count, true);
+            }
+            return crate::vm::admission::prepare_root(
+                &self.machine,
+                &installed.code,
+                &installed.bodies,
+                &installed.catalog,
+                modules.unwrap_or(&all_modules),
+                meter,
+            );
+        }
         // The same charge as `in_latest` on an unchanged catalog.
         meter.work(1)?;
         meter.edges(2)?;
@@ -447,6 +890,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             input: input.clone(),
             replies: Vec::new(),
             facts: Some(facts),
+            coverage: None,
+            root: None,
         });
         crate::vm::admission::begin_installed_with_input(
             &mut self.machine,
@@ -457,15 +902,38 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     /// Validate the callable roots' parts, trace the complete graph from the
     /// prepared entries and the roots, and bind every reached requirement.
-    fn prove(
-        &self,
+    fn prove<'a>(
+        &'a self,
         profile: &Profile<'binding, H, R>,
-        prepared: &crate::vm::admission::PreparedProgram,
-        mut roots: super::graph::InputRoots<'_>,
-        input: Option<&Value>,
+        prepared: &'a crate::vm::admission::PreparedProgram,
+        mut roots: super::graph::InputRoots<'a>,
+        input: Option<&'a Value>,
         facts: Option<&Rc<super::graph::EntryFacts>>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
+        if let Some(installed) = self
+            .installed
+            .as_ref()
+            .filter(|installed| prepared.retained() && installed.root.is_some())
+        {
+            let root = &installed.root.as_ref().expect("retained entry").0;
+            roots.callables.extend(
+                super::graph::InputRoots::retained(
+                    root,
+                    &prepared.program().tables.borrow(),
+                    meter,
+                )?
+                .callables,
+            );
+            return self.prove_retained(
+                profile,
+                prepared,
+                roots,
+                Some((root, input)),
+                installed.coverage.as_deref(),
+                meter,
+            );
+        }
         let program = prepared.program();
         roots.closure_parts(
             program,
@@ -517,6 +985,82 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             }
             other => other,
         })
+    }
+
+    fn prove_retained<'a>(
+        &'a self,
+        profile: &Profile<'binding, H, R>,
+        prepared: &'a crate::vm::admission::PreparedProgram,
+        mut roots: super::graph::InputRoots<'a>,
+        entry: Option<(&'a Value, Option<&'a Value>)>,
+        coverage: Option<&super::transfer::source::Coverage>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Proved, RunError> {
+        use crate::vm::admission as vm;
+        let program = prepared.program();
+        roots.closure_parts(
+            program,
+            prepared.shapes(),
+            prepared.prelude(),
+            meter,
+        )?;
+        let mut bodies = Vec::new();
+        for root in &roots.callables {
+            meter.work(1)?;
+            if let Value::Function(function) = root.value {
+                meter.edges(1)?;
+                bodies.push(function.body);
+            }
+        }
+        prepared.visit_entries(&self.machine, meter, |body, _| {
+            meter.edges(1)?;
+            bodies.push(body);
+            Ok(())
+        })?;
+        let references = vm::program_generation_references(
+            program,
+            prepared.shapes(),
+            &bodies,
+            vm::ReferenceOrigins::Bodies(prepared.owners()),
+            prepared.target_catalog(),
+            meter,
+        )?;
+        let trace = roots.calls_root(
+            prepared,
+            &references,
+            &self.machine,
+            entry,
+            meter,
+        )?;
+        for context in &trace.contexts {
+            meter.edges(1)?;
+            bodies.push(context.body);
+        }
+        let references = vm::program_generation_references(
+            program,
+            prepared.shapes(),
+            &bodies,
+            vm::ReferenceOrigins::Bodies(prepared.owners()),
+            prepared.target_catalog(),
+            meter,
+        )?;
+        if let Some(coverage) = coverage {
+            vm::transfer_check_coverage(program, &references, coverage, meter)?;
+        }
+        let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
+        if let Some(at) = trace.first_incomplete(program, meter)? {
+            return Err(RunError::Incomplete { at });
+        }
+        let deferred = bindings
+            .deferred
+            .iter()
+            .map(|obligation| Deferred {
+                declaration: obligation.declaration,
+                place: obligation.place,
+                required: obligation.required,
+            })
+            .collect();
+        Ok((bindings.hosts, bindings.natives, deferred))
     }
 
     /// Step the begun run to its next stop from its current state. An owed
@@ -1190,19 +1734,37 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             callables: Vec::new(),
         };
         if let Some(input) = &installed.input {
-            let found = crate::vm::admission::input_spot(
-                prepared.program(),
-                &meter,
-                |spot, tables| {
-                    super::graph::InputRoots::collect(
-                        input,
-                        spot,
-                        tables,
-                        prepared.prelude(),
-                        &meter,
-                    )
-                },
-            )?;
+            let found = if let Some(root) = &installed.root {
+                let shape = crate::vm::admission::root_application(
+                    prepared.program(),
+                    prepared.shapes(),
+                    &root.0,
+                    true,
+                    &meter,
+                )?
+                .ok_or(RunError::InvalidCall)?;
+                super::graph::InputRoots::collect(
+                    input,
+                    &shape.parameters()[0],
+                    &prepared.program().tables.borrow(),
+                    prepared.prelude(),
+                    &meter,
+                )?
+            } else {
+                crate::vm::admission::input_spot(
+                    prepared.program(),
+                    &meter,
+                    |spot, tables| {
+                        super::graph::InputRoots::collect(
+                            input,
+                            spot,
+                            tables,
+                            prepared.prelude(),
+                            &meter,
+                        )
+                    },
+                )?
+            };
             roots.callables.extend(found.callables);
         }
         for (value, ty) in &installed.replies {

@@ -8,9 +8,16 @@ use alloc::{
 };
 
 const SCHEMA: u64 = 1;
+const HEADER: usize = 9 + core::mem::size_of::<core::any::TypeId>();
+struct TransferBuild;
+mod copy;
+pub mod source;
 
 /// Independent logical transfer quotas. These confer no execution authority
 /// and do not bound allocator overhead, RSS, CPU time or latency.
+///
+/// The 128 MiB allocation default is provisional: full callable metadata for
+/// a small program can require an explicitly larger allocation limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferLimits {
     /// Ordinary graph, comparison and work quotas for this attempt.
@@ -136,9 +143,11 @@ impl Drop for TransferRoot {
 /// ```
 pub struct TransferPacket {
     schema: u64,
+    build: core::any::TypeId,
     root: Atom,
     nodes: Vec<Node>,
     charges: TransferCharges,
+    source: Option<source::Snapshot>,
 }
 impl TransferPacket {
     /// Inspect logical export costs without exposing mutable snapshot data or
@@ -252,27 +261,40 @@ fn bounded(bound: TransferBound) -> TransferError {
     }
 }
 
-struct Meter {
-    run: RunMeter,
+pub struct Meter {
+    pub(super) run: Rc<RunMeter>,
     limits: TransferLimits,
     used: TransferCharges,
+    inspecting: bool,
 }
 impl Meter {
-    fn new(limits: TransferLimits) -> Result<Self, TransferError> {
+    pub(crate) fn new(limits: TransferLimits) -> Result<Self, TransferError> {
+        let allocation = core::mem::size_of::<RunMeter>()
+            + 2 * core::mem::size_of::<usize>();
+        if allocation > limits.allocations {
+            return Err(bounded(TransferBound::Allocations));
+        }
         let mut meter = Self {
-            run: RunMeter::new(limits.run),
+            run: Rc::new(RunMeter::new(limits.run)),
             limits,
             used: TransferCharges::default(),
+            inspecting: false,
         };
+        meter.add(TransferBound::Allocations, allocation)?;
         meter.add(TransferBound::Roots, 1)?;
-        meter.add(TransferBound::Bytes, 8)?;
+        meter.add(TransferBound::Bytes, HEADER)?;
         Ok(meter)
     }
-    fn add(
+    pub(crate) fn add(
         &mut self,
         bound: TransferBound,
         count: usize,
     ) -> Result<(), TransferError> {
+        if self.inspecting
+            && matches!(bound, TransferBound::Bytes | TransferBound::Payload)
+        {
+            return Ok(());
+        }
         let (used, limit) = match bound {
             TransferBound::Bytes => (&mut self.used.bytes, self.limits.bytes),
             TransferBound::Payload => {
@@ -290,20 +312,44 @@ impl Meter {
             .ok_or_else(|| bounded(bound))?;
         Ok(())
     }
-    fn depth(&mut self, depth: usize) -> Result<(), TransferError> {
+    pub(crate) fn depth(&mut self, depth: usize) -> Result<(), TransferError> {
         if depth > self.limits.depth {
             return Err(bounded(TransferBound::Depth));
         }
         self.used.depth = self.used.depth.max(depth);
         Ok(())
     }
-    fn allocation<T>(&mut self, count: usize) -> Result<(), TransferError> {
+    pub(crate) fn allocation<T>(
+        &mut self,
+        count: usize,
+    ) -> Result<(), TransferError> {
         let bytes = core::mem::size_of::<T>()
             .checked_mul(count)
             .ok_or_else(|| bounded(TransferBound::Allocations))?;
         self.add(TransferBound::Allocations, bytes)
     }
-    fn grow<T>(
+    pub(crate) fn payload<T>(
+        &mut self,
+        count: usize,
+    ) -> Result<(), TransferError> {
+        self.add(
+            TransferBound::Payload,
+            core::mem::size_of::<T>()
+                .checked_mul(count)
+                .ok_or_else(|| bounded(TransferBound::Payload))?,
+        )
+    }
+    pub(crate) fn inspect<T>(
+        &mut self,
+        inspect: impl FnOnce(&mut Self) -> Result<T, TransferError>,
+    ) -> Result<T, TransferError> {
+        let previous = self.inspecting;
+        self.inspecting = true;
+        let result = inspect(self);
+        self.inspecting = previous;
+        result
+    }
+    pub(crate) fn grow<T>(
         &mut self,
         values: &mut Vec<T>,
         additional: usize,
@@ -325,14 +371,82 @@ impl Meter {
         }
         Ok(())
     }
-    fn work(&self, amount: usize) -> Result<(), TransferError> {
+    pub(crate) fn work(&self, amount: usize) -> Result<(), TransferError> {
         self.run
             .work(u64::try_from(amount).map_err(|_| super::RunBound::Work)?)?;
         Ok(())
     }
-    const fn finish(mut self) -> TransferCharges {
+    pub(crate) fn finish(mut self) -> TransferCharges {
         self.used.run = self.run.charges();
         self.used
+    }
+
+    pub(crate) fn node(&self) -> Result<(), TransferError> {
+        self.run.nodes(1)?;
+        Ok(())
+    }
+
+    pub(crate) fn edges(&self, count: usize) -> Result<(), TransferError> {
+        self.run.edges(count)?;
+        Ok(())
+    }
+
+    pub(crate) fn scalars<T: Copy>(
+        &mut self,
+        values: &[T],
+    ) -> Result<Vec<T>, TransferError> {
+        self.edges(values.len())?;
+        self.work(values.len())?;
+        self.add(
+            TransferBound::Bytes,
+            core::mem::size_of::<T>()
+                .checked_mul(values.len())
+                .and_then(|n| n.checked_add(8))
+                .ok_or_else(invalid)?,
+        )?;
+        self.allocation::<T>(values.len())?;
+        Ok(values.to_vec())
+    }
+
+    pub(crate) fn text(
+        &mut self,
+        value: &str,
+    ) -> Result<String, TransferError> {
+        self.reserve_text(value)?;
+        Ok(String::from(value))
+    }
+
+    pub(crate) fn reserve_text(
+        &mut self,
+        value: &str,
+    ) -> Result<(), TransferError> {
+        self.work(value.len())?;
+        self.add(
+            TransferBound::Bytes,
+            value.len().checked_add(8).ok_or_else(invalid)?,
+        )?;
+        self.add(TransferBound::Payload, value.len())?;
+        self.allocation::<u8>(value.len())?;
+        Ok(())
+    }
+
+    pub(crate) fn origin(
+        &mut self,
+        origin: &crate::resolve::Origin,
+    ) -> Result<crate::resolve::Origin, TransferError> {
+        use crate::resolve::Origin as O;
+        self.add(TransferBound::Bytes, 1)?;
+        Ok(match origin {
+            O::This => O::This,
+            O::Prelude => O::Prelude,
+            O::Commands => O::Commands,
+            O::Host(name) => O::Host(self.text(name)?),
+            O::File(name) => O::File(self.text(name)?),
+            O::Line(line) => {
+                self.add(TransferBound::Bytes, 8)?;
+                O::Line(*line)
+            }
+        })
     }
 }
 
@@ -390,19 +504,25 @@ fn lookup(
     Err(invalid())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one postorder walk reserves every allocation before copying its node"
-)]
+#[cfg(test)]
 fn freeze(
     value: &Value,
     origin: Option<&super::Executable>,
     limits: TransferLimits,
 ) -> Result<TransferPacket, TransferError> {
-    let mut meter = Meter::new(limits)?;
-    if let Some(origin) = origin {
-        authenticate_origin(origin, &meter.run)?;
-    }
+    freeze_using(value, origin, Meter::new(limits)?)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one postorder walk reserves every allocation before copying its node"
+)]
+fn freeze_using(
+    value: &Value,
+    _origin: Option<&super::Executable>,
+    mut meter: Meter,
+) -> Result<TransferPacket, TransferError> {
+    meter.payload::<Value>(1)?;
     let mut identities: Vec<Identity> = Vec::new();
     let mut nodes = Vec::new();
     let mut pending = Vec::new();
@@ -459,6 +579,7 @@ fn freeze(
                 let mut height = 1;
                 let node = match value {
                     Value::Big(v) => {
+                        meter.payload::<BigInt>(1)?;
                         let bytes = v
                             .magnitude
                             .bit_length()
@@ -476,6 +597,7 @@ fn freeze(
                         Node::Big((**v).clone())
                     }
                     Value::Text(v) => {
+                        meter.payload::<String>(1)?;
                         meter.work(v.len())?;
                         meter.add(
                             TransferBound::Bytes,
@@ -486,6 +608,7 @@ fn freeze(
                         Node::Text((**v).clone())
                     }
                     Value::Seq(v) | Value::Tuple(v) => {
+                        meter.payload::<Vec<Value>>(1)?;
                         meter.add(TransferBound::Bytes, 8)?;
                         meter.allocation::<Atom>(v.len())?;
                         meter.add(
@@ -518,42 +641,12 @@ fn freeze(
     let root = atom(value, reference.map(|(index, _)| index))?;
     Ok(TransferPacket {
         schema: SCHEMA,
+        build: core::any::TypeId::of::<TransferBuild>(),
         root,
         nodes,
         charges: meter.finish(),
+        source: None,
     })
-}
-
-fn authenticate_origin(
-    origin: &super::Executable,
-    meter: &RunMeter,
-) -> Result<(), TransferError> {
-    let latest = origin
-        .0
-        .owner
-        .latest(meter)?
-        .ok_or(RunError::MissingProducer)?;
-    for node in &origin.0.roots {
-        meter.work(1)?;
-        let generation = origin
-            .0
-            .catalog
-            .generations
-            .get(super::producer::Space::Node, *node);
-        if generation.is_none()
-            || generation
-                != latest.generations.get(super::producer::Space::Node, *node)
-        {
-            return Err(RunError::StaleContext {
-                at: Locator {
-                    node: Some(*node),
-                    ..Locator::default()
-                },
-            }
-            .into());
-        }
-    }
-    Ok(())
 }
 
 enum Local {
@@ -604,22 +697,133 @@ fn thaw_atom(atom: Atom, local: &[Local]) -> Result<Value, TransferError> {
     })
 }
 
+fn data_atom_height(
+    atom: Atom,
+    nodes: &[Node],
+    heights: &[usize],
+    meter: &mut Meter,
+) -> Result<usize, TransferError> {
+    meter.work(1)?;
+    meter.add(TransferBound::Bytes, 9)?;
+    let index = match atom {
+        Atom::Unit | Atom::Int(_) => return Ok(1),
+        Atom::F32(bits) if f32::from_bits(bits).is_finite() => return Ok(1),
+        Atom::F64(bits) if f64::from_bits(bits).is_finite() => return Ok(1),
+        Atom::Big(index) if matches!(nodes.get(index), Some(Node::Big(_))) => {
+            index
+        }
+        Atom::Text(index)
+            if matches!(nodes.get(index), Some(Node::Text(_))) =>
+        {
+            index
+        }
+        Atom::Seq(index) | Atom::Tuple(index)
+            if matches!(nodes.get(index), Some(Node::Values(_))) =>
+        {
+            index
+        }
+        _ => return Err(invalid()),
+    };
+    heights.get(index).copied().ok_or_else(invalid)
+}
+
+/// Recompute logical content and aliased heights from the private graph. The
+/// exporter's recorded charges never substitute for the destination's meter.
+fn validate_data(
+    packet: &TransferPacket,
+    meter: &mut Meter,
+) -> Result<(), TransferError> {
+    meter.payload::<Value>(1)?;
+    let mut heights = Vec::new();
+    meter.grow(&mut heights, packet.nodes.len())?;
+    for node in &packet.nodes {
+        meter.work(1)?;
+        let mut height = 1;
+        match node {
+            Node::Big(value) => {
+                meter.payload::<BigInt>(1)?;
+                if value.magnitude.to_u64().is_some_and(|number| {
+                    if value.negative {
+                        number <= 1_u64 << 63
+                    } else {
+                        i64::try_from(number).is_ok()
+                    }
+                }) {
+                    return Err(invalid());
+                }
+                let bytes = value
+                    .magnitude
+                    .bit_length()
+                    .div_ceil(64)
+                    .checked_mul(8)
+                    .ok_or_else(invalid)?;
+                meter.add(
+                    TransferBound::Bytes,
+                    bytes.checked_add(9).ok_or_else(invalid)?,
+                )?;
+                meter.add(TransferBound::Payload, bytes)?;
+            }
+            Node::Text(value) => {
+                meter.payload::<String>(1)?;
+                meter.add(
+                    TransferBound::Bytes,
+                    value.len().checked_add(8).ok_or_else(invalid)?,
+                )?;
+                meter.add(TransferBound::Payload, value.len())?;
+            }
+            Node::Values(values) => {
+                meter.payload::<Vec<Value>>(1)?;
+                meter.add(TransferBound::Bytes, 8)?;
+                meter.add(
+                    TransferBound::Payload,
+                    core::mem::size_of::<Value>()
+                        .checked_mul(values.len())
+                        .ok_or_else(invalid)?,
+                )?;
+                for atom in values {
+                    let child = data_atom_height(
+                        *atom,
+                        &packet.nodes,
+                        &heights,
+                        meter,
+                    )?;
+                    height =
+                        height.max(child.checked_add(1).ok_or_else(invalid)?);
+                }
+            }
+        }
+        heights.push(height);
+    }
+    let depth = data_atom_height(packet.root, &packet.nodes, &heights, meter)?;
+    meter.depth(depth)?;
+    if packet.charges.bytes != meter.used.bytes
+        || packet.charges.payload != meter.used.payload
+        || packet.charges.depth != depth
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn thaw(
     packet: &TransferPacket,
     limits: TransferLimits,
 ) -> Result<Value, TransferError> {
-    if packet.schema != SCHEMA {
+    if packet.schema != SCHEMA
+        || packet.build != core::any::TypeId::of::<TransferBuild>()
+    {
         return Err(invalid());
     }
     let mut meter = Meter::new(limits)?;
-    // Revalidate accounting independently; the source's successful meter is
-    // never a destination quota permit.
-    meter.add(
-        TransferBound::Bytes,
-        packet.charges.bytes.checked_sub(8).ok_or_else(invalid)?,
-    )?;
-    meter.add(TransferBound::Payload, packet.charges.payload)?;
-    meter.depth(packet.charges.depth)?;
+    thaw_data(packet, &mut meter)
+}
+
+fn thaw_data(
+    packet: &TransferPacket,
+    meter: &mut Meter,
+) -> Result<Value, TransferError> {
+    validate_data(packet, meter)?;
     meter.allocation::<Local>(packet.nodes.len())?;
     let mut arena = Arena(Vec::with_capacity(packet.nodes.len()));
     for node in &packet.nodes {
@@ -692,8 +896,8 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
     }
 
     /// Snapshot a retained result without effects or source mutation. This
-    /// slice supports scalar/text/byte/sequence/tuple data; code, nominal records,
-    /// meanings and packed values currently refuse `Incomplete`.
+    /// captures the required checked source and environment for nominal and
+    /// callable values. Resource ownership cannot enter a packet.
     ///
     /// # Errors
     /// `InvalidCall` for another owner's root; `RunPaused` unless quiescent;
@@ -709,7 +913,36 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         if !crate::vm::admission::transfer_idle(&self.machine) {
             return Err(RunError::RunPaused.into());
         }
-        freeze(&root.value, root.origin.as_ref(), limits)
+        let mut meter = Meter::new(limits)?;
+        let mut source = false;
+        crate::vm::admission::visit_values(&root.value, &meter.run, |value| {
+            source |= matches!(
+                value,
+                Value::Record(_)
+                    | Value::Function(_)
+                    | Value::Meaning(_)
+                    | Value::Packed(_)
+            );
+            Ok(())
+        })?;
+        if !source {
+            return freeze_using(&root.value, None, meter);
+        }
+        let origin = root.origin.as_ref().ok_or(RunError::InvalidCall)?;
+        let run = source::Owner::new(self.transfer_export(
+            &root.value,
+            origin,
+            &mut meter,
+        )?);
+        let source = source::Snapshot::freeze(run.get(), &mut meter)?;
+        Ok(TransferPacket {
+            schema: SCHEMA,
+            build: core::any::TypeId::of::<TransferBuild>(),
+            root: Atom::Unit,
+            nodes: Vec::new(),
+            charges: meter.finish(),
+            source: Some(source),
+        })
     }
 
     /// Reconstruct a fresh owner-local data root without executing source,
@@ -728,23 +961,266 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         fuel: Option<u64>,
         limits: TransferLimits,
     ) -> Result<(Self, TransferRoot), ImportFailure> {
-        let value = match thaw(&packet, limits) {
-            Ok(value) => value,
-            Err(error) => return Err(ImportFailure { packet, error }),
-        };
-        let machine = Self::new(profile, fuel);
-        let root = TransferRoot {
-            owner: Rc::clone(&machine.identity),
-            value,
-            origin: None,
-        };
-        Ok((machine, root))
+        if let Some(snapshot) = &packet.source {
+            let staged = (|| {
+                if packet.schema != SCHEMA
+                    || packet.build != core::any::TypeId::of::<TransferBuild>()
+                    || !packet.nodes.is_empty()
+                    || !matches!(packet.root, Atom::Unit)
+                {
+                    return Err(invalid());
+                }
+                let mut meter = Meter::new(limits)?;
+                let run = source::Owner::new(snapshot.thaw(&mut meter)?);
+                if meter.used.bytes != packet.charges.bytes
+                    || meter.used.payload != packet.charges.payload
+                    || meter.used.depth != packet.charges.depth
+                {
+                    return Err(invalid());
+                }
+                let machine = meter.inspect(|meter| {
+                    Self::transfer_import(run.get(), profile, fuel, meter)
+                })?;
+                meter.edges(3)?;
+                let root = TransferRoot {
+                    owner: Rc::clone(&machine.identity),
+                    value: run.get().root.clone(),
+                    origin: Some(run.get().code.clone()),
+                };
+                Ok((machine, root))
+            })();
+            return staged.map_err(|error| ImportFailure { packet, error });
+        }
+        let staged = (|| {
+            if packet.schema != SCHEMA
+                || packet.build != core::any::TypeId::of::<TransferBuild>()
+            {
+                return Err(invalid());
+            }
+            let mut meter = Meter::new(limits)?;
+            let value = source::Owner::new(thaw_data(&packet, &mut meter)?);
+            meter.allocation::<usize>(2)?;
+            let machine = Self::new(profile, fuel);
+            meter.edges(2)?;
+            let root = TransferRoot {
+                owner: Rc::clone(&machine.identity),
+                value: value.get().clone(),
+                origin: None,
+            };
+            Ok((machine, root))
+        })();
+        staged.map_err(|error| ImportFailure { packet, error })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "inclusive boundaries and recoverable retries cover eight independent quotas"
+    )]
+    fn import_data_quotas_are_inclusive_and_failure_keeps_packet() {
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                super::super::Interface::check(
+                    &crate::decl::Declarations::new(),
+                    &[],
+                    super::super::Limits::default(),
+                )
+                .unwrap(),
+                Vec::new(),
+                super::super::ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let value = Value::seq(alloc::vec![
+            Value::text("λ\0"),
+            Value::Tuple(Rc::new(alloc::vec![Value::Int(7)]))
+        ]);
+        let make = || freeze(&value, None, TransferLimits::default()).unwrap();
+        let sample = make();
+        let mut meter = Meter::new(TransferLimits::default()).unwrap();
+        let decoded =
+            source::Owner::new(thaw_data(&sample, &mut meter).unwrap());
+        meter.allocation::<usize>(2).unwrap(); // destination identity
+        meter.edges(2).unwrap(); // returned owner and value roots
+        let charges = meter.finish();
+        drop(decoded);
+        for index in 0..8 {
+            let mut exact = TransferLimits::default();
+            match index {
+                0 => exact.bytes = charges.bytes,
+                1 => exact.payload = charges.payload,
+                2 => exact.allocations = charges.allocations,
+                3 => exact.depth = charges.depth,
+                4 => exact.roots = charges.roots,
+                5 => exact.run.nodes = charges.run.nodes,
+                6 => exact.run.edges = charges.run.edges,
+                7 => exact.run.work = charges.run.work,
+                _ => unreachable!(),
+            }
+            let mut less = exact;
+            match index {
+                0 => less.bytes -= 1,
+                1 => less.payload -= 1,
+                2 => less.allocations -= 1,
+                3 => less.depth -= 1,
+                4 => less.roots -= 1,
+                5 => less.run.nodes -= 1,
+                6 => less.run.edges -= 1,
+                7 => less.run.work -= 1,
+                _ => unreachable!(),
+            }
+            let packet = make();
+            let original = packet.charges();
+            let Err(failure) =
+                CheckedMachine::import(packet, Rc::clone(&profile), None, less)
+            else {
+                panic!("one less {index}")
+            };
+            let (packet, error) = failure.into_parts();
+            assert_eq!(packet.charges(), original);
+            match (index, error) {
+                (
+                    0,
+                    TransferError::LimitExceeded {
+                        bound: TransferBound::Bytes,
+                        ..
+                    },
+                )
+                | (
+                    1,
+                    TransferError::LimitExceeded {
+                        bound: TransferBound::Payload,
+                        ..
+                    },
+                )
+                | (
+                    2,
+                    TransferError::LimitExceeded {
+                        bound: TransferBound::Allocations,
+                        ..
+                    },
+                )
+                | (
+                    3,
+                    TransferError::LimitExceeded {
+                        bound: TransferBound::Depth,
+                        ..
+                    },
+                )
+                | (
+                    4,
+                    TransferError::LimitExceeded {
+                        bound: TransferBound::Roots,
+                        ..
+                    },
+                )
+                | (
+                    5,
+                    TransferError::Run(RunError::LimitExceeded {
+                        bound: super::super::RunBound::Nodes,
+                        ..
+                    }),
+                )
+                | (
+                    6,
+                    TransferError::Run(RunError::LimitExceeded {
+                        bound: super::super::RunBound::Edges,
+                        ..
+                    }),
+                )
+                | (
+                    7,
+                    TransferError::Run(RunError::LimitExceeded {
+                        bound: super::super::RunBound::Work,
+                        ..
+                    }),
+                ) => (),
+                (index, error) => panic!("wrong refusal {index}: {error:?}"),
+            }
+            let (_machine, imported) = CheckedMachine::import(
+                packet,
+                Rc::clone(&profile),
+                None,
+                exact,
+            )
+            .unwrap_or_else(|failure| {
+                panic!("exact {index}: {:?}", failure.into_parts().1)
+            });
+            assert_eq!(imported.value, value);
+        }
+    }
+
+    #[test]
+    fn malformed_data_edges_and_claimed_sizes_are_recomputed() {
+        let interface = super::super::Interface::check(
+            &crate::decl::Declarations::new(),
+            &[],
+            super::super::Limits::default(),
+        )
+        .unwrap();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                interface,
+                Vec::new(),
+                super::super::ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut packet = freeze(
+            &Value::seq(alloc::vec![Value::text("kept")]),
+            None,
+            TransferLimits::default(),
+        )
+        .unwrap();
+        let charges = packet.charges;
+        packet.charges.bytes = 0;
+        let Err(failure) = CheckedMachine::import(
+            packet,
+            Rc::clone(&profile),
+            None,
+            TransferLimits::default(),
+        ) else {
+            panic!("forged size")
+        };
+        let (mut packet, error) = failure.into_parts();
+        assert!(matches!(error, TransferError::InvalidPacket { .. }));
+        assert_eq!(packet.charges.bytes, 0);
+        packet.charges = charges;
+        let last = packet.nodes.len() - 1;
+        let Node::Values(values) = &mut packet.nodes[last] else {
+            panic!("container")
+        };
+        values.push(Atom::Seq(last));
+        let Err(failure) = CheckedMachine::import(
+            packet,
+            Rc::clone(&profile),
+            None,
+            TransferLimits::default(),
+        ) else {
+            panic!("immutable cycle")
+        };
+        let (mut packet, error) = failure.into_parts();
+        assert!(matches!(error, TransferError::InvalidPacket { .. }));
+        let Node::Values(values) = &mut packet.nodes[last] else {
+            panic!("container")
+        };
+        assert!(
+            matches!(values.pop(), Some(Atom::Seq(index)) if index == last)
+        );
+        let Ok((_machine, _root)) = CheckedMachine::import(
+            packet,
+            profile,
+            None,
+            TransferLimits::default(),
+        ) else {
+            panic!("original graph still imports")
+        };
+    }
 
     #[test]
     fn aliases_cross_tags_and_distinct_equal_allocations_survive() {

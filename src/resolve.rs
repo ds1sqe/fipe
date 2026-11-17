@@ -108,6 +108,391 @@ pub struct Resolved {
     /// definition of a name shadows an earlier one.
     pub(crate) definitions: Vec<Definition>,
 }
+
+impl Resolved {
+    /// Only the authenticated transfer snapshot may copy these checked arenas.
+    /// This copies original resolution; it does not resolve new source or mint
+    /// checked authority from caller-supplied fields.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "explicit bounded copy of each private resolution arena"
+    )]
+    pub(crate) fn transfer_copy(
+        &self,
+        meter: &mut crate::admission::transfer::Meter,
+    ) -> Result<Self, crate::admission::TransferError> {
+        use crate::admission::TransferBound;
+        meter.node()?;
+        meter.add(TransferBound::Bytes, 1)?;
+        let mut staged = TransferResolution(Some(Self {
+            context_owner: self
+                .context_owner
+                .as_deref()
+                .map(|name| meter.text(name))
+                .transpose()?,
+            documentation_links: Vec::new(),
+            references: Vec::new(),
+            expressions: Targets(Vec::new()),
+            patterns: Targets(Vec::new()),
+            types: Targets(Vec::new()),
+            exports: Vec::new(),
+            imports: Vec::new(),
+            definitions: Vec::new(),
+        }));
+        let copied = staged.0.as_mut().expect("staged resolution");
+        for (source, target) in [
+            (&self.expressions.0, &mut copied.expressions.0),
+            (&self.patterns.0, &mut copied.patterns.0),
+            (&self.types.0, &mut copied.types.0),
+        ] {
+            meter.payload::<Option<Target>>(source.len())?;
+            meter.add(TransferBound::Bytes, 8)?;
+            meter.grow(target, source.len())?;
+            for entry in source {
+                meter.work(1)?;
+                meter.add(TransferBound::Bytes, 1)?;
+                target.push(
+                    entry
+                        .as_ref()
+                        .map(|target| transfer_target(target, meter))
+                        .transpose()?,
+                );
+            }
+        }
+        meter.grow(
+            &mut copied.documentation_links,
+            self.documentation_links.len(),
+        )?;
+        meter.payload::<DocumentationLink>(self.documentation_links.len())?;
+        for link in &self.documentation_links {
+            meter.node()?;
+            meter.add(TransferBound::Bytes, 33)?;
+            let mut errors = Vec::new();
+            meter.payload::<Error>(link.errors.len())?;
+            meter.grow(&mut errors, link.errors.len())?;
+            for error in &link.errors {
+                errors.push(transfer_error(error, meter)?);
+            }
+            copied.documentation_links.push(DocumentationLink {
+                span: link.span,
+                name_span: link.name_span,
+                target: link
+                    .target
+                    .as_ref()
+                    .map(|target| transfer_target(target, meter))
+                    .transpose()?,
+                errors,
+            });
+        }
+        meter.payload::<Reference>(self.references.len())?;
+        meter.grow(&mut copied.references, self.references.len())?;
+        for reference in &self.references {
+            meter.node()?;
+            meter.add(TransferBound::Bytes, 17)?;
+            copied.references.push(Reference {
+                span: reference.span,
+                target: transfer_target(&reference.target, meter)?,
+                alias: reference
+                    .alias
+                    .as_ref()
+                    .map(|alias| {
+                        meter.add(TransferBound::Bytes, 16)?;
+                        Ok::<_, crate::admission::TransferError>(Alias {
+                            origin: meter.origin(&alias.origin)?,
+                            site: alias.site,
+                        })
+                    })
+                    .transpose()?,
+            });
+        }
+        meter.payload::<Export>(self.exports.len())?;
+        meter.grow(&mut copied.exports, self.exports.len())?;
+        for export in &self.exports {
+            meter.node()?;
+            meter.add(TransferBound::Bytes, 16)?;
+            copied.exports.push(Export {
+                name: meter.text(&export.name)?,
+                target: transfer_target(&export.target, meter)?,
+                span: export.span,
+            });
+        }
+        meter.payload::<Import>(self.imports.len())?;
+        meter.grow(&mut copied.imports, self.imports.len())?;
+        for import in &self.imports {
+            meter.node()?;
+            meter.add(
+                TransferBound::Bytes,
+                34 + usize::from(import.name_span.is_some()) * 16
+                    + usize::from(import.alias_span.is_some()) * 16,
+            )?;
+            let mut spans = Vec::new();
+            meter.payload::<Span>(import.module_spans.len())?;
+            meter.grow(&mut spans, import.module_spans.len())?;
+            for span in &import.module_spans {
+                meter.work(1)?;
+                meter.add(TransferBound::Bytes, 16)?;
+                spans.push(*span);
+            }
+            copied.imports.push(Import {
+                root: meter.origin(&import.root)?,
+                module: meter.origin(&import.module)?,
+                module_span: import.module_span,
+                module_spans: spans,
+                name_span: import.name_span,
+                alias_span: import.alias_span,
+                targets: Vec::new(),
+            });
+            let targets =
+                &mut copied.imports.last_mut().expect("copied import").targets;
+            meter.payload::<Target>(import.targets.len())?;
+            meter.grow(targets, import.targets.len())?;
+            for target in &import.targets {
+                targets.push(transfer_target(target, meter)?);
+            }
+        }
+        meter.payload::<Definition>(self.definitions.len())?;
+        meter.grow(&mut copied.definitions, self.definitions.len())?;
+        for definition in &self.definitions {
+            meter.node()?;
+            meter.add(TransferBound::Bytes, 17)?;
+            copied.definitions.push(Definition {
+                name: meter.text(&definition.name)?,
+                ty: definition.ty,
+                target: transfer_target(&definition.target, meter)?,
+                site: definition.site,
+            });
+        }
+        Ok(staged.0.take().expect("staged resolution"))
+    }
+
+    /// Release only a private copied product, including the non-arena target
+    /// chains which otherwise have an ordinary recursive field destructor.
+    pub(crate) fn transfer_release(mut self) {
+        for link in &mut self.documentation_links {
+            if let Some(target) = link.target.take() {
+                drain_target(target);
+            }
+        }
+        for reference in &mut self.references {
+            drain_target(core::mem::replace(
+                &mut reference.target,
+                Target::Word,
+            ));
+        }
+        for export in &mut self.exports {
+            drain_target(core::mem::replace(&mut export.target, Target::Word));
+        }
+        for import in &mut self.imports {
+            for target in import.targets.drain(..) {
+                drain_target(target);
+            }
+        }
+    }
+}
+
+struct TransferResolution(Option<Resolved>);
+impl Drop for TransferResolution {
+    fn drop(&mut self) {
+        if let Some(resolved) = self.0.take() {
+            resolved.transfer_release();
+        }
+    }
+}
+
+struct TransferTarget(Option<Target>);
+impl Drop for TransferTarget {
+    fn drop(&mut self) {
+        if let Some(target) = self.0.take() {
+            drain_target(target);
+        }
+    }
+}
+
+fn transfer_target(
+    source: &Target,
+    meter: &mut crate::admission::transfer::Meter,
+) -> Result<Target, crate::admission::TransferError> {
+    use crate::admission::{TransferBound, TransferError};
+    let mut source = source;
+    let mut chain = Vec::new();
+    loop {
+        meter.node()?;
+        meter.depth(chain.len().checked_add(1).ok_or_else(|| {
+            TransferError::LimitExceeded {
+                bound: TransferBound::Depth,
+                at: crate::admission::Locator::default(),
+            }
+        })?)?;
+        meter.add(TransferBound::Bytes, 1)?;
+        let next = match source {
+            Target::Members { head, .. } => head,
+            Target::TypeMember { ty, .. } => ty,
+            _ => break,
+        };
+        meter.grow(&mut chain, 1)?;
+        chain.push(source);
+        source = next;
+    }
+    let mut copied = TransferTarget(Some(match source {
+        Target::Local { site } => {
+            meter.add(TransferBound::Bytes, 16)?;
+            Target::Local { site: *site }
+        }
+        Target::Value { origin, name } => Target::Value {
+            origin: meter.origin(origin)?,
+            name: meter.text(name)?,
+        },
+        Target::Type { origin, name } => Target::Type {
+            origin: meter.origin(origin)?,
+            name: meter.text(name)?,
+        },
+        Target::Constructor { origin, ty, name } => Target::Constructor {
+            origin: meter.origin(origin)?,
+            ty: meter.text(ty)?,
+            name: meter.text(name)?,
+        },
+        Target::Module(origin) => Target::Module(meter.origin(origin)?),
+        Target::Variable(name) => Target::Variable(meter.text(name)?),
+        Target::Word => Target::Word,
+        Target::SelfType => Target::SelfType,
+        Target::Members { .. } | Target::TypeMember { .. } => {
+            unreachable!("chain stopped at leaf")
+        }
+    }));
+    while let Some(parent) = chain.pop() {
+        meter.payload::<Target>(1)?;
+        meter.allocation::<Target>(1)?;
+        let target = match parent {
+            Target::Members { members, .. } => {
+                let mut names = Vec::new();
+                meter.payload::<String>(members.len())?;
+                meter.add(TransferBound::Bytes, 8)?;
+                meter.grow(&mut names, members.len())?;
+                for member in members {
+                    names.push(meter.text(member)?);
+                }
+                Target::Members {
+                    head: Box::new(copied.0.take().expect("child")),
+                    members: names,
+                }
+            }
+            Target::TypeMember { member, .. } => Target::TypeMember {
+                member: meter.text(member)?,
+                ty: Box::new(copied.0.take().expect("child")),
+            },
+            _ => unreachable!("chain contains links"),
+        };
+        copied.0 = Some(target);
+    }
+    Ok(copied.0.take().expect("copied target"))
+}
+
+fn transfer_error(
+    source: &Error,
+    meter: &mut crate::admission::transfer::Meter,
+) -> Result<Error, crate::admission::TransferError> {
+    meter.node()?;
+    meter.add(crate::admission::TransferBound::Bytes, 17)?;
+    let reason = match &source.reason {
+        Reason::UnknownNameIn { module, name } => Reason::UnknownNameIn {
+            module: meter.text(module)?,
+            name: meter.text(name)?,
+        },
+        Reason::NoGate { name } => Reason::NoGate {
+            name: meter.text(name)?,
+        },
+        Reason::PrivateField { field } => Reason::PrivateField {
+            field: meter.text(field)?,
+        },
+        Reason::PrivateMember { member } => Reason::PrivateMember {
+            member: meter.text(member)?,
+        },
+        Reason::NumericName { upper } => Reason::NumericName {
+            upper: meter.text(upper)?,
+        },
+        Reason::CaseRule { uppercase } => {
+            meter.add(crate::admission::TransferBound::Bytes, 1)?;
+            Reason::CaseRule {
+                uppercase: *uppercase,
+            }
+        }
+        Reason::Duplicate { first } => {
+            meter.add(crate::admission::TransferBound::Bytes, 16)?;
+            Reason::Duplicate { first: *first }
+        }
+        Reason::DefaultScope => Reason::DefaultScope,
+        Reason::SelfDefault => Reason::SelfDefault,
+        Reason::UnknownName => Reason::UnknownName,
+        Reason::TimingForm => Reason::TimingForm,
+        Reason::UnknownType => Reason::UnknownType,
+        Reason::DeclarationForm => Reason::DeclarationForm,
+        Reason::SelfOutsideBody => Reason::SelfOutsideBody,
+        Reason::UnknownModule => Reason::UnknownModule,
+        Reason::NotExported => Reason::NotExported,
+        Reason::UnknownMember => Reason::UnknownMember,
+        Reason::ImplOutsideModule => Reason::ImplOutsideModule,
+        Reason::LimitedImpl => Reason::LimitedImpl,
+        Reason::UnknownField => Reason::UnknownField,
+        Reason::ImportCycle => Reason::ImportCycle,
+        Reason::NoMain => Reason::NoMain,
+        Reason::NotYetChecked { form } => {
+            meter.add(crate::admission::TransferBound::Bytes, 1)?;
+            Reason::NotYetChecked { form: *form }
+        }
+    };
+    Ok(Error {
+        span: source.span,
+        reason,
+    })
+}
+
+#[cfg(test)]
+mod transfer_resolved_tests {
+    use super::*;
+    use crate::admission::{
+        transfer::Meter, CheckedSession, Limits, ProducerLimits, RunBound,
+        RunError, TransferError, TransferLimits,
+    };
+
+    #[test]
+    fn checked_resolution_copy_pays_exact_and_one_less() {
+        let mut session = CheckedSession::new(
+            Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let crate::embed::Outcome::Done(report) = session
+            .line("identity: Integer -> Integer = value => value\nidentity")
+        else {
+            panic!("no files")
+        };
+        let report = report.unwrap();
+        let source = report.resolved().expect("original checked resolution");
+        let mut measured = Meter::new(TransferLimits::default()).unwrap();
+        assert_eq!(source.transfer_copy(&mut measured).unwrap(), *source);
+        let required = measured.finish().run.nodes;
+        assert!(required > 0);
+        for nodes in [required, required - 1] {
+            let mut limits = TransferLimits::default();
+            limits.run.nodes = nodes;
+            let mut meter = Meter::new(limits).unwrap();
+            let result = source.transfer_copy(&mut meter);
+            if nodes == required {
+                assert_eq!(result.unwrap(), *source);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(TransferError::Run(RunError::LimitExceeded {
+                        bound: RunBound::Nodes,
+                        ..
+                    }))
+                ));
+            }
+        }
+    }
+}
 /// The resolved node arenas: the private owner of node targets.
 ///
 /// `Resolved` keeps no `Drop`, so its public fields can still be moved

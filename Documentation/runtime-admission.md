@@ -675,17 +675,23 @@ TransferPacket::charges(&self) -> TransferCharges
 ~~~
 
 Every failed import returns the original packet for recovery. Export/import run
-no source, initializer, predicate or host handler. They grant no host authority.
-This first slice supports scalar, text, byte, sequence and tuple data, preserving
-shared allocations and distinct equal allocations. Nominal records, callables,
-Meaning and Packed values refuse `Incomplete` until their catalog/code snapshot
-is implemented; actual resources refuse `Affinity`, including nested ones.
-There is no public raw Value, Program or byte-to-packet constructor.
+no source, initializer, predicate or host handler. Import reconstructs the
+actual checked source products and proves retained code against the destination
+profile; the source profile's bindings do not cross threads. Values, captures,
+constants and nominal witnesses preserve shared allocations and distinct equal
+allocations. Nominal records, callables, Meaning and Packed values retain their
+checked catalog and compiler metadata. Actual resources refuse `Affinity`,
+including nested ones. There is no public raw Value, Program or byte-to-packet
+constructor.
 
 Transfer limits independently bound logical packet bytes, decoded payload,
 conservative allocation charges, path depth and roots, together with ordinary
 graph/work quotas. They do not promise heap, CPU or latency bounds. Transfer is
 not persistence or native-resource sharing.
+
+The 128 MiB allocation default is provisional. Full callable metadata can
+currently exceed it even for a small program; callers can supply an explicit
+larger limit while representative measurements establish the default.
 
 ## Call identity
 

@@ -7,7 +7,7 @@ mod limits;
 pub(crate) mod producer;
 mod profile;
 mod runtime;
-mod transfer;
+pub(crate) mod transfer;
 pub use input::{AcquireError, InputDescriptor};
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits, ProviderMember};

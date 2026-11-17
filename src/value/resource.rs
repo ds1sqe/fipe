@@ -199,6 +199,165 @@ impl core::error::Error for ResourceError {}
 /// Sparse nominal identities. Copying Tables deliberately starts a fresh context.
 #[derive(Default)]
 pub(crate) struct ResourceCache(RefCell<Vec<(usize, Rc<()>)>>);
+
+impl ResourceCache {
+    /// Only the authenticated transfer exporter may inspect these existing
+    /// identities. Unlike `stamp`/`preserving_copy`, this never seeds the source.
+    pub(crate) fn transfer_snapshot(
+        &self,
+        meanings: usize,
+        meter: &mut crate::admission::transfer::Meter,
+    ) -> Result<Vec<(usize, Rc<()>)>, crate::admission::TransferError> {
+        use crate::admission::{Locator, TransferBound, TransferError};
+        meter.node()?;
+        meter.add(TransferBound::Bytes, 8)?;
+        let entries = self.0.borrow();
+        let mut copied = Vec::new();
+        meter.grow(&mut copied, entries.len())?;
+        for (index, stamp) in entries.iter() {
+            meter.node()?;
+            meter.edges(1)?;
+            meter.work(copied.len())?;
+            if *index >= meanings
+                || copied.iter().any(|(known, _)| known == index)
+            {
+                return Err(TransferError::InvalidPacket {
+                    at: Locator::default(),
+                });
+            }
+            meter.add(TransferBound::Bytes, 16)?;
+            copied.push((*index, Rc::clone(stamp)));
+        }
+        Ok(copied)
+    }
+
+    /// Only validated private transfer reconstruction may install this fresh
+    /// local map. Ordinals are indexes into staging's freshly minted stamp
+    /// registry; no `ResourceRef`, domain, grant or source stamp is imported.
+    pub(crate) fn transfer_reconstruct(
+        entries: &[(usize, usize)],
+        stamps: &[Rc<()>],
+        meanings: usize,
+        meter: &mut crate::admission::transfer::Meter,
+    ) -> Result<Self, crate::admission::TransferError> {
+        use crate::admission::{Locator, TransferBound, TransferError};
+        let invalid = || TransferError::InvalidPacket {
+            at: Locator::default(),
+        };
+        meter.node()?;
+        meter.add(TransferBound::Bytes, 8)?;
+        let mut copied = Vec::new();
+        meter.grow(&mut copied, entries.len())?;
+        for (index, ordinal) in entries {
+            meter.node()?;
+            meter.edges(1)?;
+            meter.work(copied.len())?;
+            if *index >= meanings
+                || copied.iter().any(|(known, _)| known == index)
+            {
+                return Err(invalid());
+            }
+            meter.add(TransferBound::Bytes, 16)?;
+            let stamp = stamps.get(*ordinal).ok_or_else(invalid)?;
+            copied.push((*index, Rc::clone(stamp)));
+        }
+        Ok(Self(RefCell::new(copied)))
+    }
+}
+
+#[cfg(test)]
+mod transfer_cache_tests {
+    use super::*;
+    use crate::admission::{
+        transfer::Meter, CheckedSession, Limits, ProducerLimits, RunBound,
+        RunError, TransferError, TransferLimits,
+    };
+
+    #[test]
+    fn checked_cache_copy_and_reconstruction_have_exact_bounds() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations
+            .module("io", "pub type resource File\npub open: () -> File")
+            .unwrap();
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let crate::embed::Outcome::Done(first) =
+            session.line("use io\nio.open")
+        else {
+            panic!("no files")
+        };
+        assert!(first.unwrap().executable().is_some());
+        let crate::embed::Outcome::Done(report) = session.line("()") else {
+            panic!("no files")
+        };
+        let report = report.unwrap();
+        let code = report.executable().expect("genuine checked catalog");
+        let tables = code.0.catalog.tables.borrow();
+        let source = &tables.resource_cache;
+        let mut measured = Meter::new(TransferLimits::default()).unwrap();
+        let entries = source
+            .transfer_snapshot(tables.meanings.len(), &mut measured)
+            .unwrap();
+        assert!(!entries.is_empty());
+        let required = measured.finish().run.nodes;
+        for nodes in [required, required - 1] {
+            let mut limits = TransferLimits::default();
+            limits.run.nodes = nodes;
+            let mut meter = Meter::new(limits).unwrap();
+            let copied =
+                source.transfer_snapshot(tables.meanings.len(), &mut meter);
+            if nodes == required {
+                assert_eq!(copied.unwrap().len(), entries.len());
+            } else {
+                assert!(matches!(
+                    copied,
+                    Err(TransferError::Run(RunError::LimitExceeded {
+                        bound: RunBound::Nodes,
+                        ..
+                    }))
+                ));
+            }
+        }
+        let indexes: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .map(|(ordinal, (index, _))| (*index, ordinal))
+            .collect();
+        let fresh: Vec<_> = entries.iter().map(|_| Rc::new(())).collect();
+        for nodes in [required, required - 1] {
+            let mut limits = TransferLimits::default();
+            limits.run.nodes = nodes;
+            let mut meter = Meter::new(limits).unwrap();
+            let rebuilt = ResourceCache::transfer_reconstruct(
+                &indexes,
+                &fresh,
+                tables.meanings.len(),
+                &mut meter,
+            );
+            if nodes == required {
+                let rebuilt = rebuilt.unwrap();
+                for ((index, old), fresh) in entries.iter().zip(&fresh) {
+                    assert!(!Rc::ptr_eq(old, fresh));
+                    assert_eq!(rebuilt.index(fresh), Some(*index));
+                    assert_eq!(source.index(old), Some(*index));
+                }
+            } else {
+                assert!(matches!(
+                    rebuilt,
+                    Err(TransferError::Run(RunError::LimitExceeded {
+                        bound: RunBound::Nodes,
+                        ..
+                    }))
+                ));
+            }
+        }
+    }
+}
 impl Clone for ResourceCache {
     fn clone(&self) -> Self {
         Self::default()

@@ -1317,18 +1317,54 @@ impl Drop for KeptProgram {
 /// execution permit: the runtime owner still proves lineage and graph/profile gates.
 pub struct PreparedProgram {
     kept: Option<KeptProgram>,
-    joined: super::merge::Prepared,
+    joined: PreparedJoin,
     shapes: alloc::vec::Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
     owners: alloc::vec::Vec<Rc<crate::admission::producer::Catalog>>,
     code: crate::admission::producer::Executable,
     prelude: Rc<crate::value::Prelude>,
+    retained_catalog: Option<Rc<crate::admission::producer::Catalog>>,
+    retained_modules: Option<alloc::vec::Vec<bool>>,
+}
+#[expect(
+    clippy::large_enum_variant,
+    reason = "keep ordinary scratch preparation inline without adding allocations or admission charges"
+)]
+enum PreparedJoin {
+    Compiled(super::merge::Prepared),
+    Retained(Rc<crate::mir::Program>),
+}
+impl PreparedJoin {
+    fn program(&self) -> &crate::mir::Program {
+        match self {
+            Self::Compiled(joined) => joined.program(),
+            Self::Retained(program) => program,
+        }
+    }
+    const fn fresh(&self) -> bool {
+        match self {
+            Self::Compiled(joined) => joined.fresh,
+            Self::Retained(_) => false,
+        }
+    }
+    fn install(self) -> (Rc<crate::mir::Program>, bool) {
+        match self {
+            Self::Compiled(joined) => {
+                let (program, _, fresh) = joined.into_parts();
+                (program, fresh)
+            }
+            Self::Retained(program) => (program, false),
+        }
+    }
 }
 pub struct ReadyProgram {
     prepared: PreparedProgram,
     natives: Rc<super::Natives>,
 }
 impl PreparedProgram {
-    pub(crate) const fn program(&self) -> &crate::mir::Program {
+    pub(crate) const fn retained(&self) -> bool {
+        self.retained_catalog.is_some()
+    }
+    pub(crate) fn program(&self) -> &crate::mir::Program {
         self.joined.program()
     }
     pub(crate) fn shapes(
@@ -1345,7 +1381,9 @@ impl PreparedProgram {
     pub(crate) fn target_catalog(
         &self,
     ) -> &crate::admission::producer::Catalog {
-        &self.code.0.catalog
+        self.retained_catalog
+            .as_deref()
+            .unwrap_or(&self.code.0.catalog)
     }
     pub(crate) fn intrinsics(&self) -> &crate::admission::Interface {
         &self.code.0.owner.intrinsics
@@ -1392,7 +1430,14 @@ impl PreparedProgram {
         let program = self.program();
         for (module, body) in &program.inits {
             meter.work(1)?;
-            if self.joined.fresh
+            if self
+                .retained_modules
+                .as_ref()
+                .is_some_and(|modules| modules.get(*module) != Some(&true))
+            {
+                continue;
+            }
+            if self.joined.fresh()
                 || !machine.initialized.get(*module).copied().unwrap_or(false)
             {
                 visit(
@@ -1400,6 +1445,9 @@ impl PreparedProgram {
                     initial_body_context(program, &self.shapes, *body, meter)?,
                 )?;
             }
+        }
+        if self.retained_catalog.is_some() {
+            return Ok(());
         }
         meter.work(1)?;
         visit(
@@ -1415,7 +1463,14 @@ impl PreparedProgram {
     ) -> Result<bool, crate::admission::RunError> {
         for (module, _) in &self.program().inits {
             meter.work(1)?;
-            if self.joined.fresh
+            if self
+                .retained_modules
+                .as_ref()
+                .is_some_and(|modules| modules.get(*module) != Some(&true))
+            {
+                continue;
+            }
+            if self.joined.fresh()
                 || !machine.initialized.get(*module).copied().unwrap_or(false)
             {
                 return Ok(true);
@@ -1522,9 +1577,7 @@ impl PreparedProgram {
             return Err(invalid());
         }
         if self
-            .code
-            .0
-            .catalog
+            .target_catalog()
             .generations
             .get(Space::Definition, definition)
             .is_none()
@@ -1543,9 +1596,7 @@ impl PreparedProgram {
         }
         if original
             != self
-                .code
-                .0
-                .catalog
+                .target_catalog()
                 .generations
                 .get(Space::Definition, definition)
         {
@@ -1589,8 +1640,10 @@ impl ReadyProgram {
             owners,
             code,
             prelude,
+            retained_catalog: _,
+            retained_modules: _,
         } = self.prepared;
-        let (program, _, fresh) = joined.into_parts();
+        let (program, fresh) = joined.install();
         if fresh {
             machine.truncate_globals(0);
             machine.initialized.clear();
@@ -1740,11 +1793,63 @@ pub fn prepare_program(
     meter.edges(1)?;
     Ok(PreparedProgram {
         kept: kept_program,
-        joined,
+        joined: PreparedJoin::Compiled(joined),
         shapes,
         owners,
         code: code.clone(),
         prelude,
+        retained_catalog: None,
+        retained_modules: None,
+    })
+}
+
+/// Prepare the installed physical body map without joining or replaying main.
+/// This remains scratch evidence; the runtime must prove every root and call.
+pub fn prepare_root(
+    machine: &super::Machine,
+    code: &crate::admission::Executable,
+    owners: &[Rc<crate::admission::producer::Catalog>],
+    catalog: &Rc<crate::admission::producer::Catalog>,
+    modules: &[bool],
+    meter: &Rc<RunMeter>,
+) -> Result<PreparedProgram, crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    let invalid = || RunError::StaleContext {
+        at: Locator::default(),
+    };
+    let program = machine.program.as_ref().ok_or_else(invalid)?;
+    if !Rc::ptr_eq(&program.tables, &catalog.tables)
+        || owners.len() != program.bodies.len()
+        || machine.admission_shapes.len() != program.bodies.len()
+        || modules.len() != program.tables.borrow().modules.len()
+    {
+        return Err(invalid());
+    }
+    meter.edges(program.bodies.len().checked_mul(2).ok_or(RunBound::Edges)?)?;
+    meter.edges(modules.len())?;
+    meter.work(
+        u64::try_from(program.bodies.len()).map_err(|_| RunBound::Work)?,
+    )?;
+    let mut shapes = alloc::vec::Vec::new();
+    let mut retained_owners = alloc::vec::Vec::new();
+    for (shape, owner) in machine.admission_shapes.iter().zip(owners) {
+        shapes.push(Some(Rc::clone(shape.as_ref().ok_or_else(invalid)?)));
+        retained_owners.push(Rc::clone(owner));
+    }
+    let prelude = checked_prelude(&program.tables.borrow(), meter)?;
+    meter.edges(5)?;
+    Ok(PreparedProgram {
+        kept: Some(KeptProgram {
+            program: Some(Rc::clone(program)),
+            catalog: Rc::clone(catalog),
+        }),
+        joined: PreparedJoin::Retained(Rc::clone(program)),
+        shapes,
+        owners: retained_owners,
+        code: code.clone(),
+        prelude,
+        retained_catalog: Some(Rc::clone(catalog)),
+        retained_modules: Some(modules.to_vec()),
     })
 }
 
@@ -3259,6 +3364,546 @@ pub fn transfer_idle(machine: &super::Machine) -> bool {
         && machine.environment.is_empty()
         && machine.input.is_none()
         && machine.stops.is_empty()
+}
+
+pub struct TransferState {
+    pub(crate) program: Rc<crate::mir::Program>,
+    pub(crate) shapes:
+        alloc::vec::Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    pub(crate) globals:
+        alloc::vec::Vec<crate::admission::transfer::source::Global>,
+    pub(crate) initialized: alloc::vec::Vec<bool>,
+}
+
+/// Borrow only a quiescent checked owner. No active environment, input, frames,
+/// owed request or stepping state is part of the returned private copy.
+pub fn transfer_state(
+    machine: &super::Machine,
+    coverage: &crate::admission::transfer::source::Coverage,
+    meter: &mut crate::admission::transfer::Meter,
+) -> Result<TransferState, crate::admission::TransferError> {
+    use crate::admission::{transfer::source::Global, RunError};
+    if !transfer_idle(machine) {
+        return Err(RunError::RunPaused.into());
+    }
+    let program = machine.program.as_ref().ok_or(RunError::InvalidCall)?;
+    let tables = program.tables.borrow();
+    let definitions = tables.definitions.len();
+    if coverage.globals.len() != definitions
+        || coverage.modules.len() != tables.modules.len()
+        || coverage.bodies.len() != program.bodies.len()
+        || coverage.constants.len() != program.constants.len()
+    {
+        return Err(crate::admission::TransferError::InvalidPacket {
+            at: crate::admission::Locator::default(),
+        });
+    }
+    meter.edges(1)?;
+    let mut shapes = alloc::vec::Vec::new();
+    meter.grow(&mut shapes, machine.admission_shapes.len())?;
+    for shape in &machine.admission_shapes {
+        meter.edges(1)?;
+        shapes.push(shape.as_ref().map(Rc::clone));
+    }
+    let mut globals = alloc::vec::Vec::new();
+    meter.grow(&mut globals, coverage.globals.len())?;
+    for (index, covered) in coverage.globals.iter().enumerate() {
+        meter.work(1)?;
+        globals.push(if *covered {
+            machine
+                .globals
+                .get(index)
+                .and_then(Option::as_ref)
+                .map_or(Global::Unset, |value| Global::Completed(value.clone()))
+        } else {
+            Global::Unavailable
+        });
+    }
+    let mut initialized = alloc::vec::Vec::new();
+    meter.grow(&mut initialized, tables.modules.len())?;
+    for index in 0..tables.modules.len() {
+        meter.work(1)?;
+        initialized
+            .push(machine.initialized.get(index).copied().unwrap_or(false));
+    }
+    Ok(TransferState {
+        program: Rc::clone(program),
+        shapes,
+        globals,
+        initialized,
+    })
+}
+
+/// Stage a private decoded environment in a fresh, unpublished VM. This grants
+/// no native table, host binding, continuation or permission to run main.
+pub fn transfer_install(
+    machine: &mut super::Machine,
+    run: &crate::admission::transfer::source::Run,
+    meter: &mut crate::admission::transfer::Meter,
+) -> Result<(), crate::admission::TransferError> {
+    use crate::admission::transfer::source::Global;
+    let mut globals = alloc::vec::Vec::new();
+    meter.grow(&mut globals, run.globals.len())?;
+    for state in &run.globals {
+        meter.edges(1)?;
+        globals.push(match state {
+            Global::Completed(value) => Some(value.clone()),
+            Global::Unavailable | Global::Unset => None,
+        });
+    }
+    let mut shapes = alloc::vec::Vec::new();
+    meter.grow(&mut shapes, run.shapes.len())?;
+    for shape in &run.shapes {
+        meter.edges(1)?;
+        shapes.push(shape.as_ref().map(Rc::clone));
+    }
+    let initialized = meter.scalars(&run.initialized)?;
+    meter.edges(1)?;
+    machine.program = Some(Rc::clone(&run.program));
+    machine.globals = globals;
+    machine.initialized = initialized;
+    machine.admission_shapes = shapes;
+    Ok(())
+}
+
+pub fn transfer_global(
+    machine: &super::Machine,
+    index: usize,
+) -> Option<&crate::value::Value> {
+    machine.globals.get(index).and_then(Option::as_ref)
+}
+
+/// An unset read needs its existing lazy initializer or the still-pending
+/// module body that stores it. A write alone does not require initialization.
+/// The compiler emits module bindings as Store statements in that init body.
+pub fn transfer_pending_initializers(
+    machine: &super::Machine,
+    sites: &[(usize, usize)],
+    meter: &mut crate::admission::transfer::Meter,
+) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::TransferError> {
+    use crate::admission::{Locator, RunError};
+    let invalid = || RunError::InvalidReference {
+        at: Locator::default(),
+    };
+    let program = machine.program.as_ref().ok_or_else(invalid)?;
+    let mut reads = alloc::vec::Vec::new();
+    let definitions = program.tables.borrow().definitions.len();
+    meter.grow(&mut reads, definitions)?;
+    meter.work(definitions)?;
+    reads.resize(definitions, false);
+    for (body, block) in sites {
+        meter.work(1)?;
+        let block = program
+            .bodies
+            .get(*body)
+            .and_then(|body| body.blocks.get(*block))
+            .ok_or_else(invalid)?;
+        let mut failure = None;
+        let mut operand = |operand: &crate::mir::Operand| {
+            let result = (|| {
+                meter.work(1)?;
+                if let crate::mir::Operand::Global(index) = operand {
+                    *reads.get_mut(*index).ok_or_else(invalid)? = machine
+                        .globals
+                        .get(*index)
+                        .and_then(Option::as_ref)
+                        .is_none();
+                }
+                Ok::<_, crate::admission::TransferError>(None)
+            })();
+            result.map_err(|error| {
+                failure = Some(error);
+                crate::value::Reason::Budget
+            })
+        };
+        let result = (|| {
+            for statement in &block.statements {
+                super::globals::in_statement(statement, &mut operand)?;
+            }
+            super::globals::in_terminator(&block.terminator, &mut operand)?;
+            Ok::<_, crate::value::Reason>(())
+        })();
+        result.map_err(|_| failure.unwrap_or_else(|| invalid().into()))?;
+    }
+    // Lazy bodies are already followed by program_generation_references.
+    for (definition, needed) in reads.iter_mut().enumerate() {
+        meter.work(1)?;
+        if program.globals.get(definition).is_some_and(Option::is_some) {
+            *needed = false;
+        }
+    }
+    let mut selected = alloc::vec::Vec::new();
+    for (module, body) in &program.inits {
+        meter.work(1)?;
+        if machine.initialized.get(*module).copied().unwrap_or(false) {
+            continue;
+        }
+        let mut needed = false;
+        let init = program.bodies.get(*body).ok_or_else(invalid)?;
+        for block in &init.blocks {
+            meter.work(1)?;
+            for statement in &block.statements {
+                meter.work(1)?;
+                if let crate::mir::Statement::Store { definition, .. } =
+                    statement
+                {
+                    if *reads.get(*definition).ok_or_else(invalid)? {
+                        needed = true;
+                    }
+                }
+            }
+        }
+        if needed {
+            meter.grow(&mut selected, 1)?;
+            selected.push((*module, *body));
+            for block in &init.blocks {
+                meter.work(1)?;
+                for statement in &block.statements {
+                    meter.work(1)?;
+                    if let crate::mir::Statement::Store { definition, .. } =
+                        statement
+                    {
+                        reads[*definition] = false;
+                    }
+                }
+            }
+        }
+    }
+    for needed in reads {
+        meter.work(1)?;
+        if needed {
+            return Err(invalid().into());
+        }
+    }
+    Ok(selected)
+}
+
+#[cfg(test)]
+mod transfer_initializer_tests {
+    use super::*;
+    use crate::admission::{
+        transfer::Meter, Executable, Limits, ProducerLimits, RunError,
+        TransferError, TransferLimits,
+    };
+
+    #[test]
+    fn transfer_selects_only_pending_initializers_needed_by_unset_reads() {
+        let code = Executable::check_source(
+            "use state\nf: () -> Integer = _ => state.a\nf",
+            crate::decl::Declarations::new(),
+            alloc::vec![(
+                "state".into(),
+                "pub a = 7\npub unrelated = 9".into()
+            )],
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let program = Rc::new(code.0.program.clone());
+        let tables = program.tables.borrow();
+        let a = tables
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "a")
+            .unwrap();
+        let f = tables
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "f")
+            .unwrap();
+        let body = program.definitions[f].unwrap();
+        let sites = program.bodies[body]
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block, _)| (body, block))
+            .collect::<alloc::vec::Vec<_>>();
+        let module = tables
+            .modules
+            .iter()
+            .position(|module| module.label == "state")
+            .unwrap();
+        let init = program
+            .inits
+            .iter()
+            .find(|(index, _)| *index == module)
+            .unwrap()
+            .1;
+        assert!(
+            program.globals[a].is_none(),
+            "module store is the initializer"
+        );
+        let mut machine = super::super::Machine::new(None);
+        machine.globals.resize(tables.definitions.len(), None);
+        machine.initialized.resize(tables.modules.len(), false);
+        drop(tables);
+        machine.program = Some(Rc::clone(&program));
+        let mut meter = Meter::new(TransferLimits::default()).unwrap();
+        assert_eq!(
+            transfer_pending_initializers(&machine, &sites, &mut meter)
+                .unwrap(),
+            [(module, init)]
+        );
+        machine.globals[a] = Some(crate::value::Value::Int(7));
+        assert!(
+            transfer_pending_initializers(&machine, &sites, &mut meter)
+                .unwrap()
+                .is_empty(),
+            "completed value does not replay module effects"
+        );
+        machine.globals[a] = None;
+        machine.initialized[module] = true;
+        assert!(
+            matches!(
+                transfer_pending_initializers(&machine, &sites, &mut meter),
+                Err(TransferError::Run(RunError::InvalidReference { .. }))
+            ),
+            "a completed module cannot invent an absent value"
+        );
+        machine.initialized[module] = false;
+        let stores = program.bodies[init]
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block, _)| (init, block))
+            .collect::<alloc::vec::Vec<_>>();
+        assert!(
+            transfer_pending_initializers(&machine, &stores, &mut meter)
+                .unwrap()
+                .is_empty(),
+            "a write alone never requests initialization"
+        );
+    }
+}
+
+pub fn transfer_shapes(
+    machine: &super::Machine,
+) -> &[Option<Rc<crate::compile::admission::BodyShape>>] {
+    &machine.admission_shapes
+}
+
+pub fn transfer_check_coverage(
+    program: &crate::mir::Program,
+    sites: &[(usize, usize)],
+    coverage: &crate::admission::transfer::source::Coverage,
+    meter: &RunMeter,
+) -> Result<(), crate::admission::RunError> {
+    use crate::admission::{Locator, RunError};
+    for (body, block) in sites {
+        let at = Locator {
+            body: Some(*body),
+            block: Some(*block),
+            ..Locator::default()
+        };
+        let invalid = || RunError::InvalidReference { at };
+        meter.work(1)?;
+        if coverage.bodies.get(*body) != Some(&true) {
+            return Err(invalid());
+        }
+        let block = program
+            .bodies
+            .get(*body)
+            .and_then(|body| body.blocks.get(*block))
+            .ok_or_else(invalid)?;
+        let mut failure = None;
+        let mut operand = |operand: &crate::mir::Operand| {
+            let result = (|| {
+                meter.work(1)?;
+                let present = match operand {
+                    crate::mir::Operand::Const(index) => {
+                        coverage.constants.get(*index) == Some(&true)
+                    }
+                    crate::mir::Operand::Global(index) => {
+                        coverage.globals.get(*index) == Some(&true)
+                    }
+                    _ => true,
+                };
+                if present {
+                    Ok(())
+                } else {
+                    Err(invalid())
+                }
+            })();
+            match result {
+                Ok(()) => Ok(None),
+                Err(error) => {
+                    failure = Some(error);
+                    Err(crate::value::Reason::Budget)
+                }
+            }
+        };
+        let result = (|| {
+            for statement in &block.statements {
+                super::globals::in_statement(statement, &mut operand)?;
+            }
+            super::globals::in_terminator(&block.terminator, &mut operand)?;
+            Ok::<_, crate::value::Reason>(())
+        })();
+        result.map_err(|_| failure.unwrap_or_else(invalid))?;
+        for statement in &block.statements {
+            meter.work(1)?;
+            if let crate::mir::Statement::Store { definition, .. } = statement {
+                if coverage.globals.get(*definition) != Some(&true) {
+                    return Err(invalid());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Project data requirements from the same validated body/block references
+/// used by the checked graph. Store destinations count as requirements too.
+pub fn transfer_dependencies(
+    program: &crate::mir::Program,
+    sites: &[(usize, usize)],
+    meter: &mut crate::admission::transfer::Meter,
+) -> Result<
+    crate::admission::transfer::source::Coverage,
+    crate::admission::TransferError,
+> {
+    use crate::admission::transfer::source::Coverage;
+    let invalid = || crate::admission::TransferError::InvalidPacket {
+        at: crate::admission::Locator::default(),
+    };
+    let tables = program.tables.borrow();
+    let mut flags = |length| {
+        let mut flags = alloc::vec::Vec::new();
+        meter.grow(&mut flags, length)?;
+        flags.resize(length, false);
+        Ok::<_, crate::admission::TransferError>(flags)
+    };
+    let mut coverage = Coverage {
+        bodies: flags(program.bodies.len())?,
+        constants: flags(program.constants.len())?,
+        globals: flags(tables.definitions.len())?,
+        modules: flags(tables.modules.len())?,
+    };
+    drop(tables);
+    for (body, block) in sites {
+        meter.work(1)?;
+        *coverage.bodies.get_mut(*body).ok_or_else(invalid)? = true;
+        let block = program
+            .bodies
+            .get(*body)
+            .and_then(|body| body.blocks.get(*block))
+            .ok_or_else(invalid)?;
+        let mut failure = None;
+        let mut operand = |operand: &crate::mir::Operand| {
+            let result = (|| {
+                meter.work(1)?;
+                match operand {
+                    crate::mir::Operand::Const(index) => {
+                        *coverage
+                            .constants
+                            .get_mut(*index)
+                            .ok_or_else(invalid)? = true;
+                    }
+                    crate::mir::Operand::Global(index) => {
+                        *coverage
+                            .globals
+                            .get_mut(*index)
+                            .ok_or_else(invalid)? = true;
+                    }
+                    _ => (),
+                }
+                Ok::<_, crate::admission::TransferError>(())
+            })();
+            match result {
+                Ok(()) => Ok(None),
+                Err(error) => {
+                    failure = Some(error);
+                    Err(crate::value::Reason::Budget)
+                }
+            }
+        };
+        let result = (|| {
+            for statement in &block.statements {
+                super::globals::in_statement(statement, &mut operand)?;
+            }
+            super::globals::in_terminator(&block.terminator, &mut operand)?;
+            Ok::<_, crate::value::Reason>(())
+        })();
+        result.map_err(|_| failure.take().unwrap_or_else(invalid))?;
+        for statement in &block.statements {
+            meter.work(1)?;
+            if let crate::mir::Statement::Store { definition, .. } = statement {
+                *coverage.globals.get_mut(*definition).ok_or_else(invalid)? =
+                    true;
+            }
+        }
+    }
+    for (module, body) in &program.inits {
+        meter.work(1)?;
+        if coverage.bodies.get(*body) == Some(&true) {
+            *coverage.modules.get_mut(*module).ok_or_else(invalid)? = true;
+        }
+    }
+    Ok(coverage)
+}
+
+pub fn transfer_value_generations(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    value: &crate::value::Value,
+    origin: &crate::admission::producer::Catalog,
+    target: &crate::admission::producer::Catalog,
+    meter: &Rc<RunMeter>,
+) -> Result<(), crate::admission::RunError> {
+    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let scan = References {
+        program,
+        shapes,
+        work: &work,
+        at: crate::admission::Locator::default(),
+        pending: alloc::vec::Vec::new(),
+        seen: alloc::vec::Vec::new(),
+        constants: alloc::vec::Vec::new(),
+        generations: Some(GenerationReferences {
+            origins: ReferenceOrigins::Uniform(origin),
+            target,
+        }),
+        stale: core::cell::Cell::new(false),
+    };
+    visit_values(value, meter, |value| {
+        let result = (|| {
+            let tables = program.tables.borrow();
+            scan.constant(0, value, &tables)?;
+            if let crate::value::Value::Function(function) = value {
+                let shape = shapes
+                    .get(function.body)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(References::invalid)?;
+                scan.check(0, Space::Node, shape.source_node)?;
+                for ty in &function.meanings {
+                    scan.ty(0, ty, &tables)?;
+                }
+                for guard in &function.guards {
+                    scan.check(0, Space::Entry, guard.entry)?;
+                    scan.predicate(0, &guard.predicate, &tables)?;
+                    for (_, meaning) in guard.witnesses.iter() {
+                        scan.ty(0, meaning.as_type(), &tables)?;
+                    }
+                }
+            }
+            Ok::<_, crate::value::Reason>(())
+        })();
+        result.map_err(|_| {
+            meter.exhausted().map_or_else(
+                || {
+                    if scan.stale.get() {
+                        crate::admission::RunError::StaleContext { at: scan.at }
+                    } else {
+                        crate::admission::RunError::InvalidReference {
+                            at: scan.at,
+                        }
+                    }
+                },
+                Into::into,
+            )
+        })
+    })
 }
 
 /// Whether a Host reply is owed.
@@ -6859,7 +7504,6 @@ pub fn visit_closure_parts<'a>(
 }
 
 /// Original remaining callable syntax, without inventing an invocation context.
-#[cfg(test)]
 pub fn closure_callable(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -6901,6 +7545,53 @@ pub fn closure_callable(
             crate::admission::RunError::from,
         )
     })
+}
+
+/// The remaining zero/one-spot convention of an authenticated retained root.
+/// Arity is decided before any supplied value is inspected.
+pub fn root_application(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    root: &crate::value::Value,
+    supplied: bool,
+    meter: &Rc<RunMeter>,
+) -> Result<Option<InvocationShape>, crate::admission::RunError> {
+    use crate::{
+        admission::{Locator, RunError},
+        value::Value,
+    };
+    let Value::Function(function) = root else {
+        return if supplied {
+            Err(RunError::InputArity { spots: 0 })
+        } else {
+            Ok(None)
+        };
+    };
+    meter.work(1)?;
+    let body = program.bodies.get(function.body).ok_or_else(|| {
+        RunError::InvalidReference {
+            at: Locator::default(),
+        }
+    })?;
+    let spots =
+        body.arity
+            .checked_sub(function.filled.len())
+            .ok_or_else(|| RunError::InvalidReference {
+                at: Locator::default(),
+            })?;
+    if spots != usize::from(supplied) {
+        return Err(RunError::InputArity { spots });
+    }
+    let callable = closure_callable(program, shapes, function, meter)?;
+    if supplied {
+        Ok(Some(input_application(
+            &callable.0[0],
+            &program.tables.borrow(),
+            meter,
+        )?))
+    } else {
+        Ok(Some(callable_expectation(&callable.0[0], meter)?))
+    }
 }
 
 /// Scoped scratch equations for retained callable prototypes. A solution is
