@@ -827,3 +827,95 @@ fn nonowner_facade_carries_context_to_bound_owner() {
     };
     assert_eq!(diagnostics(&bound), diagnostics(&raw));
 }
+
+#[test]
+fn owner_prefixes_never_grant_another_modules_row() {
+    let sources = [
+        Source {
+            name: "owner",
+            text: "pub value = 1",
+            dependencies: &[],
+        },
+        Source {
+            name: "owner.child",
+            text: "pub value = 2",
+            dependencies: &[],
+        },
+        Source {
+            name: "ownership",
+            text: "pub value = 3",
+            dependencies: &[],
+        },
+        Source {
+            name: "own",
+            text: "pub value = 4",
+            dependencies: &[],
+        },
+        Source {
+            name: "target",
+            text: "pub value = 7",
+            dependencies: &[],
+        },
+    ];
+    let roots = ["owner", "owner.child", "ownership", "own", "target"];
+    let declarations = Declarations::new();
+    let raw =
+        library::prepare_bound(&sources, &roots, &declarations, LIMITS, &[])
+            .unwrap();
+    let bound = library::prepare_bound(
+        &sources,
+        &roots,
+        &declarations,
+        LIMITS,
+        &[Binding {
+            owner: "owner",
+            local: "leaf",
+            target: "target",
+        }],
+    )
+    .unwrap();
+    let fragment = parse(lex("use leaf\nleaf.value")).unwrap();
+    let check = |input: &Prepared, stem| {
+        check::check_context_prepared(
+            Context::File {
+                stem,
+                fragment: &fragment,
+            },
+            input,
+            check::Options::default(),
+        )
+    };
+    assert!(check(&bound, "owner").is_ok());
+    for stem in ["owner.child", "ownership", "own"] {
+        let raw_error =
+            check(&raw, stem).expect_err("raw fragment has no leaf");
+        let bound_error =
+            check(&bound, stem).expect_err("another owner cannot grant leaf");
+        assert_eq!(bound_error, raw_error, "{stem}");
+        let mut attempted = sources;
+        attempted[roots.iter().position(|name| *name == stem).unwrap()].text =
+            "use leaf\npub value = leaf.value";
+        assert_eq!(
+            library::prepare_bound(
+                &attempted,
+                &roots,
+                &declarations,
+                LIMITS,
+                &[]
+            )
+            .map(|_| ()),
+            library::prepare_bound(
+                &attempted,
+                &roots,
+                &declarations,
+                LIMITS,
+                &[Binding {
+                    owner: "owner",
+                    local: "leaf",
+                    target: "target"
+                }]
+            )
+            .map(|_| ())
+        );
+    }
+}
