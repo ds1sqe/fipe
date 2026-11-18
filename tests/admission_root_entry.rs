@@ -21,7 +21,7 @@ fn header() -> Declarations {
     declarations
         .module(
             "host",
-            "pub good: Integer -> Integer\npub sentinel: Integer -> Integer",
+            "pub good: Integer -> Integer\npub sentinel: Integer -> Integer\npub load: () -> ((Integer -> String) * ())",
         )
         .unwrap();
     declarations
@@ -34,13 +34,17 @@ fn profile(good: bool) -> Rc<Profile<'static, Calls, Reply>> {
         .members()
         .iter()
         .enumerate()
-        .filter(|(_, member)| good && member.member.name == "good")
-        .map(|(index, _)| {
+        .filter(|(_, member)| {
+            member.member.name == "load"
+                || (good && member.member.name == "good")
+        })
+        .map(|(index, member)| {
+            let name = member.member.name.clone();
             Entry::new(
                 interface.provider(index).unwrap(),
                 Transport::Value,
-                |calls: &mut Calls, call: Invocation<'_>| {
-                    calls.push(("good".into(), call.arguments().to_vec()));
+                move |calls: &mut Calls, call: Invocation<'_>| {
+                    calls.push((name.clone(), call.arguments().to_vec()));
                     Reply::Value(Ok(call.arguments()[0].clone()))
                 },
             )
@@ -406,4 +410,219 @@ fn root_captured_before_withdrawal_cannot_enter_retired_code() {
     assert!(machine
         .dispatch(&mut Vec::new(), RunLimits::default())
         .is_err());
+}
+
+#[test]
+fn retained_root_enters_nested_written_walks() {
+    for (tail, result, count) in [
+        ("len fs", Value::Int(2), 0),
+        (
+            "fs.fold \"\" (s f => concat s (f ()))",
+            Value::text("77"),
+            2,
+        ),
+    ] {
+        let entries = [
+            "use host",
+            "type Q: Show { n: Integer }",
+            "type P: Show { n: Integer }",
+            "g: () -> String = u => (P 7).show",
+            "fs = [g, g]",
+            "impl P: Show { show = self => (Q self.n).show }",
+            "impl Q: Show { show = self => show (host.good self.n) }",
+            tail,
+        ];
+        for script in [false, true] {
+            let (expected, calls, fuel) = ordinary(&entries, script);
+            assert_eq!(expected, result);
+            assert_eq!(
+                calls,
+                vec![("good".into(), vec![Value::Int(7)]); count]
+            );
+            assert_eq!(
+                checked(&entries, script, true).unwrap(),
+                (expected, calls, fuel)
+            );
+            // The script need not prove an unused callable; the session must
+            // prove the actual callable retained in its referenced global.
+            if !script || count != 0 {
+                assert!(matches!(
+                    checked(&entries, script, false),
+                    Err(RunError::MissingMember { .. })
+                ));
+            }
+        }
+    }
+}
+
+fn ordinary_callable_reply(entries: &[&str]) -> (Value, Calls) {
+    let mut legacy = Session::new(header());
+    let mut machine = Machine::new(None);
+    let mut callback = None;
+    let mut legacy_calls = Vec::new();
+    let mut expected = Value::Unit;
+    for (index, text) in entries.iter().enumerate() {
+        let Outcome::Done(report) = legacy.line(text) else {
+            panic!("line")
+        };
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+        let mut outcome = machine.run(&program);
+        while let Outcome::Request(Request::Call {
+            declaration,
+            arguments,
+            ..
+        }) = outcome
+        {
+            let label = machine.program().unwrap().tables.borrow().declarations
+                [declaration]
+                .label
+                .clone();
+            let answer = if label == "load" {
+                Value::Tuple(Rc::new(vec![
+                    callback.clone().unwrap(),
+                    Value::Unit,
+                ]))
+            } else {
+                assert_eq!(label, "good");
+                arguments[0].clone()
+            };
+            legacy_calls.push((label, arguments));
+            outcome = machine.reply(&program, Reply::Value(Ok(answer)));
+        }
+        let Outcome::Done(Ok(value)) = outcome else {
+            panic!("{outcome:?}")
+        };
+        if index == 0 {
+            callback = Some(value.clone());
+        }
+        expected = value;
+    }
+    (expected, legacy_calls)
+}
+
+#[test]
+fn callable_reply_proves_its_written_walk_before_resuming() {
+    let entries = [
+        "use host\ntype P: Show { n: Integer }\nf: Integer -> String = n => (P n).show\nf",
+        "impl P: Show { show = self => show (host.good self.n) }",
+        "(h, u) = host.load ()\nh 7",
+    ];
+    let (expected, legacy_calls) = ordinary_callable_reply(&entries);
+    assert_eq!(expected, Value::text("7"));
+    assert_eq!(
+        legacy_calls,
+        vec![
+            ("load".into(), vec![Value::Unit]),
+            ("good".into(), vec![Value::Int(7)])
+        ]
+    );
+
+    for good in [false, true] {
+        let mut source = CheckedSession::new(
+            header(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = CheckedMachine::new(profile(true), None);
+        let first = code(&mut source, entries[0]);
+        let Ok(Outcome::Done(Ok(callback))) =
+            machine.run(&first, RunLimits::default())
+        else {
+            panic!("callback")
+        };
+        let row = code(&mut source, entries[1]);
+        assert!(matches!(
+            machine.run(&row, RunLimits::default()),
+            Ok(Outcome::Done(Ok(_)))
+        ));
+        machine
+            .replace_profile(profile(good), RunLimits::default())
+            .unwrap();
+        let receive = code(&mut source, entries[2]);
+        assert!(matches!(
+            machine.run(&receive, RunLimits::default()),
+            Ok(Outcome::Request(_))
+        ));
+        let mut calls = Vec::new();
+        let (call, _) = machine
+            .dispatch(&mut calls, RunLimits::default())
+            .unwrap()
+            .into_parts();
+        assert_eq!(calls, vec![("load".into(), vec![Value::Unit])]);
+        let before = machine.charged();
+        let reply = Reply::Value(Ok(Value::Tuple(Rc::new(vec![
+            callback,
+            Value::Unit,
+        ]))));
+        let outcome = machine.reply(&call, reply, RunLimits::default());
+        if !good {
+            assert!(
+                matches!(outcome, Err(RunError::MissingMember { .. })),
+                "{outcome:?}"
+            );
+            assert_eq!(machine.charged(), before);
+            assert_eq!(calls, vec![("load".into(), vec![Value::Unit])]);
+            assert!(machine
+                .dispatch(&mut calls, RunLimits::default())
+                .is_err());
+            continue;
+        }
+        let mut outcome = outcome.unwrap();
+        while let Outcome::Request(_) = outcome {
+            let (call, reply) = machine
+                .dispatch(&mut calls, RunLimits::default())
+                .unwrap()
+                .into_parts();
+            outcome =
+                machine.reply(&call, reply, RunLimits::default()).unwrap();
+        }
+        assert_eq!(outcome, Outcome::Done(Ok(expected.clone())));
+        assert_eq!(calls, legacy_calls);
+    }
+}
+
+#[test]
+fn retained_default_routes_prove_the_current_host_member() {
+    for (stored, tail, count) in [
+        ("h = g", "h ()", 1),
+        (
+            "keep: (() -> Integer) -> (() -> Integer) = f => (u => f ())\nk = keep g",
+            "k ()",
+            1,
+        ),
+        ("mkf = u => (v => (Leaf.default).n)\nk = mkf ()", "k ()", 1),
+        ("fs = [g, g]", "fs.fold 0 (s f => s + (f ()))", 2),
+        (
+            "type A: Default { n: Integer = (Leaf.default).n }\nh = u => (A.default).n",
+            "h ()",
+            1,
+        ),
+    ] {
+        let entries = [
+            "use host",
+            "type Leaf: Default { n: Integer = 5 }",
+            "g: () -> Integer = u => (Leaf.default).n",
+            stored,
+            "impl Leaf: Default { default = Leaf (host.good 73) }",
+            tail,
+        ];
+        let expected = Value::Int(73 * i64::try_from(count).unwrap());
+        for script in [false, true] {
+            let (value, calls, fuel) = ordinary(&entries, script);
+            assert_eq!(value, expected, "{stored}");
+                        assert_eq!(
+                calls,
+                vec![("good".into(), vec![Value::Int(73)]); if script { 1 } else { count }],
+                "{stored}, script={script}"
+            );
+            assert_eq!(checked(&entries, script, true).unwrap(), (value, calls, fuel));
+            assert!(matches!(
+                checked(&entries, script, false),
+                Err(RunError::MissingMember { .. })
+            ));
+        }
+    }
 }
