@@ -10,7 +10,6 @@ include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock", "/
 
 [dependencies]
 fipe.workspace = true
-fipe-io = { workspace = true, features = ["std"] }
 yaml-rust2 = { version = "0.10.4", default-features = false }
 
 [lints.rust]

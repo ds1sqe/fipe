@@ -9,7 +9,6 @@ repository.workspace = true
 include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock"]
 
 [dependencies]
-fipe-io = { workspace = true, features = ["std"] }
 fipe-native-core.workspace = true
 fipe.workspace = true
 

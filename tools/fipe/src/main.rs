@@ -339,7 +339,7 @@ fn build(args: &[String]) -> Ran {
         let object = lower::object(&program, &unit.encode()).map_err(failed)?;
         let bytes =
             elf::write(&object).map_err(|error| failed(error.to_string()))?;
-        fipe_io::native::legacy_write_file(&path, &bytes)
+        std::fs::write(&path, &bytes)
             .map_err(|error| failed(format!("{}: {error}", path.display())))?;
     }
     let linked = link::link(&path, &runtime, output);

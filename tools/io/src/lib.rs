@@ -1,7 +1,9 @@
 //! Native byte progress, accounting and retained ownership.
 //! The portable configuration provides a checked write cursor, limits and
-//! accounting values; the optional `std` feature adds native write adapters,
+//! accounting values; the optional `std` feature adds a one-attempt write seam,
 //! synchronized books, reservations and shared owner-thread snapshots.
+//! Legacy output retains std's `Write::write_all` and `std::fs::write`; it does
+//! not use this cursor or seam. Bounded callers own admission and continuation.
 #![no_std]
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]

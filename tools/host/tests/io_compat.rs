@@ -122,6 +122,72 @@ fn standard_retries_interrupted_at_the_suffix_and_does_not_flush_empty() {
 }
 
 #[test]
+fn standard_uses_supplied_write_all_for_both_sinks() {
+    struct Completion(Rc<RefCell<State>>);
+    impl Write for Completion {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::WouldBlock))
+        }
+        fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+            let mut state = self.0.borrow_mut();
+            state.offers.push(bytes.to_vec());
+            state.bytes.extend_from_slice(bytes);
+            Ok(())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.borrow_mut().flushes += 1;
+            Ok(())
+        }
+    }
+    let out = Writer::default();
+    let err = Writer::default();
+    let mut host = Host::new(Policy::new(&scratch(), &[]).unwrap())
+        .streaming(Completion(out.0.clone()), Completion(err.0.clone()));
+    for bytes in [b"ABCD".as_slice(), b"next"] {
+        host.sink.success.extend(bytes);
+        host.sink.error.extend(bytes);
+        host.flush().unwrap();
+    }
+    for writer in [out, err] {
+        let state = writer.0.borrow();
+        assert_eq!(state.bytes, b"ABCDnext");
+        assert_eq!(state.offers, [b"ABCD".to_vec(), b"next".to_vec()]);
+        assert_eq!(state.flushes, 2);
+    }
+}
+
+#[test]
+fn standard_zero_write_error_has_no_inner_payload() {
+    for prefix in [0, 2] {
+        for error_sink in [false, true] {
+            let mut steps = Vec::new();
+            if prefix != 0 {
+                steps.push(Step::Accept(prefix));
+            }
+            steps.push(Step::Zero);
+            let writer = Writer::new(&steps);
+            let other = Writer::default();
+            let mut host = if error_sink {
+                streaming(&other, &writer)
+            } else {
+                streaming(&writer, &other)
+            };
+            let sink = if error_sink {
+                &mut host.sink.error
+            } else {
+                &mut host.sink.success
+            };
+            sink.extend(b"ABCD");
+            let error = host.flush().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+            assert_eq!(error.to_string(), "failed to write whole buffer");
+            assert!(error.get_ref().is_none());
+            assert_eq!(writer.0.borrow().bytes, &b"ABCD"[..prefix]);
+        }
+    }
+}
+
+#[test]
 fn standard_zero_matches_std_before_and_after_a_prefix_and_poison_discards_both_tails(
 ) {
     for prefix in [0, 2] {

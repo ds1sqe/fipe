@@ -1,4 +1,4 @@
-//! Checked prefixes, actual destination bytes, and legacy completion behavior.
+//! Checked prefixes and one-attempt writes over actual destination bytes.
 use fipe_io::{WriteCountError, WriteProgress};
 
 #[test]
@@ -31,9 +31,7 @@ fn empty_cursor_is_complete_without_progress() {
 #[cfg(feature = "std")]
 mod native {
     use super::*;
-    use fipe_io::native::{
-        legacy_write_all, legacy_write_file, write_once, WriteError,
-    };
+    use fipe_io::native::{write_once, WriteError};
     use std::{
         collections::VecDeque,
         fs,
@@ -108,7 +106,11 @@ mod native {
         let path = scratch().join("bytes");
         let mut writer =
             Controlled::new(fs::File::create(&path).unwrap(), [Step::Count(2)]);
-        legacy_write_all(&mut writer, &[0, 255, b'C', b'D']).unwrap();
+        let mut cursor = WriteProgress::new(&[0, 255, b'C', b'D']);
+        assert_eq!(write_once(&mut writer, &mut cursor).unwrap(), 2);
+        assert_eq!(cursor.remaining(), b"CD");
+        assert_eq!(write_once(&mut writer, &mut cursor).unwrap(), 2);
+        assert!(cursor.remaining().is_empty());
         assert_eq!(writer.offers, [vec![0, 255, b'C', b'D'], b"CD".to_vec()]);
         assert_eq!(fs::read(path).unwrap(), [0, 255, b'C', b'D']);
         assert_eq!(writer.flushes, 0);
@@ -136,9 +138,10 @@ mod native {
     }
 
     #[test]
-    fn interrupted_once_stops_but_legacy_completion_retries_the_same_suffix() {
+    fn interrupted_once_stops_until_the_caller_resumes_the_same_suffix() {
+        let path = scratch().join("bytes");
         let mut writer = Controlled::new(
-            Vec::new(),
+            fs::File::create(&path).unwrap(),
             [Step::Count(2), failure(io::ErrorKind::Interrupted)],
         );
         let mut cursor = WriteProgress::new(b"ABCD");
@@ -148,12 +151,9 @@ mod native {
         );
         assert_eq!(cursor.accepted(), 2);
         assert_eq!(writer.offers.len(), 2);
-        let path = scratch().join("bytes");
-        let mut writer = Controlled::new(
-            fs::File::create(&path).unwrap(),
-            [Step::Count(2), failure(io::ErrorKind::Interrupted)],
-        );
-        legacy_write_all(&mut writer, b"ABCD").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"AB");
+        assert_eq!(write_once(&mut writer, &mut cursor).unwrap(), 2);
+        assert!(cursor.remaining().is_empty());
         assert_eq!(
             writer.offers,
             [b"ABCD".to_vec(), b"CD".to_vec(), b"CD".to_vec()]
@@ -178,20 +178,6 @@ mod native {
             }
             assert_eq!(cursor.accepted(), 2);
             assert_eq!(writer.offers.len(), 2);
-            let mut writer = Controlled::new(
-                Vec::new(),
-                [Step::Count(2), Step::Count(count)],
-            );
-            let error = legacy_write_all(&mut writer, b"ABCD").unwrap_err();
-            assert_eq!(
-                error.kind(),
-                if count == 0 {
-                    io::ErrorKind::WriteZero
-                } else {
-                    io::ErrorKind::InvalidData
-                }
-            );
-            assert_eq!(writer.offers.len(), 2);
         }
     }
 
@@ -205,13 +191,19 @@ mod native {
     impl std::error::Error for Payload {}
 
     #[test]
-    fn legacy_errors_keep_the_original_payload_and_full_message() {
+    fn native_errors_keep_the_original_payload_and_full_message() {
         let message = "é".repeat(300);
         let mut writer = Controlled::new(
             Vec::new(),
             [Step::Error(io::Error::other(Payload(message.clone())))],
         );
-        let error = legacy_write_all(&mut writer, b"ABCD").unwrap_err();
+        let mut cursor = WriteProgress::new(b"ABCD");
+        let Err(WriteError::Native(error)) =
+            write_once(&mut writer, &mut cursor)
+        else {
+            panic!("original error")
+        };
+        assert_eq!(cursor.accepted(), 0);
         assert_eq!(error.to_string(), message);
         assert_eq!(
             error
@@ -226,43 +218,19 @@ mod native {
     }
 
     #[test]
-    fn write_zero_diagnostics_match_pinned_std_before_and_after_a_prefix() {
-        for prefix in [0, 2] {
-            let steps = || {
-                if prefix == 0 {
-                    vec![Step::Count(0)]
-                } else {
-                    vec![Step::Count(2), Step::Count(0)]
-                }
-            };
-            let expected = Controlled::new(Vec::new(), steps())
-                .write_all(b"ABCD")
-                .unwrap_err();
-            let actual = legacy_write_all(
-                &mut Controlled::new(Vec::new(), steps()),
-                b"ABCD",
-            )
-            .unwrap_err();
-            assert_eq!(
-                (actual.kind(), actual.to_string()),
-                (expected.kind(), expected.to_string())
-            );
-        }
-    }
-
-    #[test]
-    fn would_block_stops_and_empty_completion_never_calls_the_writer() {
+    fn would_block_stops_and_empty_attempt_never_calls_the_writer() {
         let mut writer =
             Controlled::new(Vec::new(), [failure(io::ErrorKind::WouldBlock)]);
         let mut empty = WriteProgress::new(b"");
         assert_eq!(write_once(&mut writer, &mut empty).unwrap(), 0);
-        legacy_write_all(&mut writer, b"").unwrap();
         assert!(writer.offers.is_empty());
         assert_eq!(writer.flushes, 0);
-        assert_eq!(
-            legacy_write_all(&mut writer, b"ABCD").unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
-        );
+        let mut cursor = WriteProgress::new(b"ABCD");
+        assert!(matches!(
+            write_once(&mut writer, &mut cursor),
+            Err(WriteError::Native(error)) if error.kind() == io::ErrorKind::WouldBlock
+        ));
+        assert_eq!(cursor.accepted(), 0);
         assert_eq!(writer.offers.len(), 1);
     }
 
@@ -271,7 +239,8 @@ mod native {
         let path = scratch().join("bytes");
         let mut writer = Controlled::new(fs::File::create(&path).unwrap(), []);
         writer.flush_error = true;
-        legacy_write_all(&mut writer, b"ABCD").unwrap();
+        let mut cursor = WriteProgress::new(b"ABCD");
+        assert_eq!(write_once(&mut writer, &mut cursor).unwrap(), 4);
         assert_eq!(writer.flushes, 0);
         assert_eq!(
             writer.flush().unwrap_err().to_string(),
@@ -281,49 +250,16 @@ mod native {
         assert_eq!(fs::read(path).unwrap(), b"ABCD");
     }
 
-    #[test]
-    fn legacy_file_output_matches_std_create_truncate_empty_and_errors() {
-        let dir = scratch();
-        let path = dir.join("bytes");
-        for bytes in [b"ABCD".as_slice(), b"AB", b""] {
-            legacy_write_file(&path, bytes).unwrap();
-            assert_eq!(fs::read(&path).unwrap(), bytes);
-            fs::write(&path, bytes).unwrap();
-            assert_eq!(fs::read(&path).unwrap(), bytes);
-        }
-        legacy_write_file(&dir.join("empty"), b"").unwrap();
-        assert_eq!(fs::metadata(dir.join("empty")).unwrap().len(), 0);
-        for path in [dir.clone(), dir.join("missing/bytes")] {
-            let expected = fs::write(&path, b"x").unwrap_err();
-            let actual = legacy_write_file(&path, b"x").unwrap_err();
-            assert_eq!(
-                (actual.kind(), actual.raw_os_error(), actual.to_string()),
-                (
-                    expected.kind(),
-                    expected.raw_os_error(),
-                    expected.to_string()
-                )
-            );
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let expected = fs::write("/dev/full", b"ABCD").unwrap_err();
-            let actual =
-                legacy_write_file(Path::new("/dev/full"), b"ABCD").unwrap_err();
-            assert_eq!(
-                (actual.kind(), actual.to_string()),
-                (expected.kind(), expected.to_string())
-            );
-        }
-    }
-
     #[cfg(unix)]
     #[test]
     fn supplied_unix_stream_receives_exactly_the_short_written_bytes() {
         let (stream, mut peer) =
             std::os::unix::net::UnixStream::pair().unwrap();
         let mut writer = Controlled::new(stream, [Step::Count(2)]);
-        legacy_write_all(&mut writer, b"ABCD").unwrap();
+        let mut cursor = WriteProgress::new(b"ABCD");
+        assert_eq!(write_once(&mut writer, &mut cursor).unwrap(), 2);
+        assert_eq!(write_once(&mut writer, &mut cursor).unwrap(), 2);
+        assert!(cursor.remaining().is_empty());
         assert_eq!(writer.offers, [b"ABCD".to_vec(), b"CD".to_vec()]);
         drop(writer);
         let mut received = Vec::new();
@@ -332,7 +268,7 @@ mod native {
     }
 
     #[test]
-    fn block_completion_counts_actual_calls_without_per_byte_dispatch() {
+    fn caller_chunking_counts_actual_attempts_without_per_byte_dispatch() {
         for (chunk, short, expected) in
             [(1, false, 4), (4, false, 1), (4, true, 2)]
         {
@@ -345,7 +281,10 @@ mod native {
             let mut writer =
                 Controlled::new(fs::File::create(&path).unwrap(), steps);
             for bytes in b"ABCD".chunks(chunk) {
-                legacy_write_all(&mut writer, bytes).unwrap();
+                let mut cursor = WriteProgress::new(bytes);
+                while !cursor.remaining().is_empty() {
+                    write_once(&mut writer, &mut cursor).unwrap();
+                }
             }
             assert_eq!(writer.offers.len(), expected);
             assert_eq!(fs::read(path).unwrap(), b"ABCD");

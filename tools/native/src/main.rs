@@ -86,7 +86,7 @@ fn build(build: &Build) -> Result<(), String> {
     let object = lower::object(&program, &unit.encode())?;
     let bytes = elf::write(&object).map_err(|error| error.to_string())?;
     let write = |path: &Path| {
-        fipe_io::native::legacy_write_file(path, &bytes)
+        std::fs::write(path, &bytes)
             .map_err(|error| format!("{}: {error}", path.display()))
     };
     if build.object {

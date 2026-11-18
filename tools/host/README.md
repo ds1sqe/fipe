@@ -195,11 +195,14 @@ The CLI's explicit `fipe test` command checks these overlays with Core's context
 API. Standard mode gets a fresh policy cwd per case; the ordinary Standard
 read/effect authority and nontransactional behavior still apply.
 
-Legacy streaming output and `put`/`append` share `fipe-io`'s checked byte
-completion. Short writes continue at the accepted suffix; Interrupted writes
-retry and native errors keep their full diagnostics. Streaming still flushes
-each nonempty sink in order and keeps its first failure until writers are
-replaced. File commands and object output gain no implicit flush or durability
-guarantee. The portable cursor and optional std single-attempt adapter accept
-already admitted ranges; authority, budgets and continuation checkpoints remain
-with their caller. They do not expose a source-level `std.io` API.
+Legacy streaming output calls each supplied writer's `Write::write_all`,
+including its overrides; file commands also retain std's `write_all`, and
+object output retains `std::fs::write`. Streaming flushes each nonempty sink
+in order and keeps its first failure until writers are replaced. File commands
+and object output gain no implicit flush or durability guarantee.
+
+`fipe-io` separately offers a checked portable cursor and an optional std
+one-attempt write seam for bounded callers. Legacy output does not use them.
+They accept already admitted ranges; authority, budgets and continuation
+checkpoints remain with their caller. They do not expose a source-level
+`std.io` API.

@@ -55,7 +55,6 @@ version = "0.2.2-dev"
 dependencies = [
  "fipe",
  "fipe-host",
- "fipe-io",
  "fipe-llvm",
  "fipe-native",
  "fipe-repl",
@@ -84,7 +83,6 @@ name = "fipe-host"
 version = "0.2.2-dev"
 dependencies = [
  "fipe",
- "fipe-io",
  "yaml-rust2",
 ]
 
@@ -124,7 +122,6 @@ name = "fipe-native"
 version = "0.2.2-dev"
 dependencies = [
  "fipe",
- "fipe-io",
  "fipe-llvm",
  "fipe-native-core",
 ]
