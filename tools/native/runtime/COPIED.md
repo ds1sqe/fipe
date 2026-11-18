@@ -31,7 +31,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/mod.rs` | `src/vm.rs` | `7d3b3e021f02da01` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `87002432eb99a9b3` | a row by a witness or a value's tag; a packed receiver unpacked |
-| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `77e2e05a6e1978bd` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
+| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `032f13b2ddf401bf` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `7fc65f45c5eed2bc` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | a written row by a type or a value's tag, and its call |
@@ -229,3 +229,19 @@ with their Tables, so a matching written row replaces either a structural
 derivation or a generated default body. Native dispatch mirrors both selector
 calls. The resource.rs selector change is outside the callable materialization
 region copied in calls.rs; that copy retains its existing type-copy policy.
+
+## Session default precedence and selector-test review
+
+The shared `ir::Implementation::replaces_derived` policy now orders written
+members before generated default bodies, and generated bodies before type-only
+derivations. Both native selectors already call that shared policy with their
+Tables; no native implementation change is needed. Row indices, matching, field
+priority, tie order and inspection charges are unchanged.
+
+Both the watched `src/compile/dispatch.rs` and its native dispatch copy add a
+private test using
+real session-produced tables to check full-type and head selection at generated
+and written stages. Its production code, including both native-copied selector
+calls, is byte-identical to the previous source. The native test checks its own
+full-type and head selectors against the same session stages. The updated source
+hash includes tests.

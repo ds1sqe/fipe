@@ -587,18 +587,22 @@ pub enum Implementation {
     Derived { kind: Derived, ty: Type },
 }
 impl Implementation {
-    /// A matching written member replaces an earlier derived fallback.
+    /// A matching written member replaces a derived fallback, including a
+    /// generated default body. A generated body replaces a type-only fallback.
+    /// `tables` identifies generated bodies by their definition's flag.
     /// Other ties retain their original order; fields have priority in selection.
     #[must_use]
     pub fn replaces_derived(&self, earlier: &Self, tables: &Tables) -> bool {
-        let derived = |target: &Self| match target {
-            Self::Derived { .. } => true,
-            Self::Definition { index, .. } => {
-                tables.definitions[*index].derived_default
+        let priority = |target: &Self| match target {
+            Self::Derived { .. } => 0,
+            Self::Definition { index, .. }
+                if tables.definitions[*index].derived_default =>
+            {
+                1
             }
-            _ => false,
+            _ => 2,
         };
-        derived(earlier) && !derived(self)
+        priority(self) > priority(earlier)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

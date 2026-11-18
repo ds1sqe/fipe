@@ -37,6 +37,22 @@ impl Infer<'_> {
         );
         pending
             .extend(self.state.callee_types.values().map(|ty| self.apply(ty)));
+        let mut chain_heads: Vec<_> = self
+            .state
+            .accesses
+            .values()
+            .flatten()
+            .map(|access| self.apply(&access.head))
+            .collect();
+        chain_heads.extend(self.state.roots.values().filter_map(|root| {
+            if let crate::typed::Selected::Derived { ty, .. } =
+                &root.root.selected
+            {
+                Some(self.apply(ty))
+            } else {
+                None
+            }
+        }));
         // A literal pattern's equality is no expression, yet a backend
         // switches on its Bool, so the unit carries that layout too.
         pending.extend(
@@ -52,7 +68,9 @@ impl Infer<'_> {
                 pending.push(self.apply(&operation.ty));
             }
         }
-        self.record_shapes_from(pending)
+        // Walk existing expression types first to retain their layout indices.
+        chain_heads.extend(pending);
+        self.record_shapes_from(chain_heads)
     }
 
     pub(super) fn record_shapes_from(

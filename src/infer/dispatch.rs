@@ -39,17 +39,26 @@ impl Infer<'_> {
             .flatten()
             .map(|ty| self.apply(ty))
             .collect();
-        pending.extend(self.state.roots.values().filter_map(|root| {
-            if let crate::typed::Selected::Derived {
-                kind: crate::ir::Derived::Default,
-                ty,
-            } = &root.root.selected
+        // A chain's intermediate receiver need not be an expression type,
+        // especially when its value was bound on an earlier session line.
+        let mut chain_heads: Vec<_> = self
+            .state
+            .accesses
+            .values()
+            .flatten()
+            .map(|access| self.apply(&access.head))
+            .collect();
+        chain_heads.extend(self.state.roots.values().filter_map(|root| {
+            if let crate::typed::Selected::Derived { ty, .. } =
+                &root.root.selected
             {
                 Some(self.apply(ty))
             } else {
                 None
             }
         }));
+        chain_heads.extend(pending);
+        pending = chain_heads;
         while let Some(ty) = pending.pop() {
             match &ty {
                 Type::Tuple(parts)
@@ -165,16 +174,7 @@ impl Infer<'_> {
                     .flatten()
                     .map(|step| &step.selected),
             )
-            .chain(self.state.roots.values().filter_map(|root| {
-                matches!(
-                    root.root.selected,
-                    Selected::Derived {
-                        kind: crate::ir::Derived::Default,
-                        ..
-                    }
-                )
-                .then_some(&root.root.selected)
-            }))
+            .chain(self.state.roots.values().map(|root| &root.root.selected))
         {
             let request = match selected {
                 Selected::Member { name, .. } => (name.clone(), false),
