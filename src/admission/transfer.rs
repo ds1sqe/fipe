@@ -1198,9 +1198,9 @@ mod tests {
             super::super::ProducerLimits::default(),
         )
         .unwrap();
-        let crate::embed::Outcome::Done(Ok(report)) = session
-            .line("use io\nkeep: io.File -> io.File = x => x\nshow<Integer>")
-        else {
+        let crate::embed::Outcome::Done(Ok(report)) = session.line(
+            "use io\nkeep: io.File -> io.File = x => x\nf = n => n + 1\nf",
+        ) else {
             panic!("checked callable")
         };
         let profile = Rc::new(
@@ -1242,7 +1242,7 @@ mod tests {
         machine.set_budget(None);
         assert!(matches!(
             machine.run_root(&root, None, RunLimits::default()).unwrap(),
-            crate::embed::Outcome::Done(Ok(Value::Text(_)))
+            crate::embed::Outcome::Done(Ok(Value::Int(8)))
         ));
         machine
             .begin_root(&root, None, RunLimits::default())
@@ -1256,7 +1256,7 @@ mod tests {
         ));
         assert!(matches!(
             machine.run_root(&root, None, RunLimits::default()).unwrap(),
-            crate::embed::Outcome::Done(Ok(Value::Text(_)))
+            crate::embed::Outcome::Done(Ok(Value::Int(8)))
         ));
     }
 
