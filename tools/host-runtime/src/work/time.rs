@@ -96,7 +96,10 @@ impl TimeReply {
             errors,
         })
     }
-    fn encode(&self, outcome: Result<Value, Failure>) -> Result<Value, String> {
+    pub(super) fn encode(
+        &self,
+        outcome: Result<Value, Failure>,
+    ) -> Result<Value, String> {
         let (constructor, field) = match outcome {
             Ok(value) => (self.ok, value),
             Err(Failure::Fault) => return Err("MalformedInstant".into()),

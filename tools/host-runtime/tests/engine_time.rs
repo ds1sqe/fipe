@@ -434,7 +434,7 @@ fn reset_preserves_preexisting_deadline_cleanup_precedence() {
         match case {
             "due" => assert!(matches!(report.end, TaskEnd::TimedOut { .. })),
             "not-due" | "recovery" => {
-                assert!(matches!(report.end, TaskEnd::Cancelled { .. }))
+                assert!(matches!(report.end, TaskEnd::Cancelled { .. }));
             }
             _ => {
                 let reason = match case {
@@ -731,7 +731,10 @@ fn wall_readings_are_independent_and_obey_their_own_precedence() {
                     };
                     let (_, result) =
                         context.execute(&mut host, &checked, None).unwrap();
-                    assert!(matches!(result, Progress::Done(Ok(Value::Int(n))) if n == expected), "{monotonic}/{denied}/{unavailable}/{state}");
+                    assert!(
+                        matches!(result, Progress::Done(Ok(Value::Int(n))) if n == expected),
+                        "{monotonic}/{denied}/{unavailable}/{state}"
+                    );
                 }
             }
         }

@@ -348,7 +348,7 @@ mod registry_tests {
             Op::Time(op) => ("time_effects", match op {
                 TimeOp::MonotonicNow => "monotonic_now", TimeOp::Elapsed => "elapsed", TimeOp::WallNow => "wall_now",
             }, match op {
-                TimeOp::MonotonicNow => "time.monotonic_now ()", TimeOp::Elapsed => "a => time.elapsed a a", TimeOp::WallNow => "time.wall_now ()",
+                TimeOp::MonotonicNow => "time.monotonic_now ()", TimeOp::Elapsed => "time.now () | { Ok a => time.elapsed a a, Err e => Err e }", TimeOp::WallNow => "time.wall_now ()",
             }),
             Op::Work(op) => ("app.work", match op {
                 WorkOp::File => "file",
@@ -399,82 +399,133 @@ mod registry_tests {
         }
     }
 
-    #[test]
-    fn registry_and_default_profile_have_exactly_the_legacy_members() {
-        let context = Context::default();
-        let members = context.profile.interface().members();
-        let actual: Vec<_> = members
-            .iter()
-            .filter_map(|member| {
-                let fipe::resolve::Origin::Host(namespace) =
-                    &member.member.origin
-                else {
-                    return None;
-                };
-                member.member.provider.then_some((
-                    namespace.as_str(),
-                    member.member.name.as_str(),
-                ))
-            })
-            .collect();
-        let mut expected_members = vec![];
+    fn context(time: bool) -> Context {
+        let mut imports = String::new();
+        if time {
+            imports.push_str("use std.time\n");
+        }
         if cfg!(feature = "native-io") {
-            expected_members.extend(
-                [
-                    "file",
-                    "stream",
-                    "start_read",
-                    "start_stream_read",
-                    "wait",
-                    "view",
-                    "start_read_into",
-                ]
-                .map(|label| ("app.work", label)),
-            );
+            imports.push_str("use app.work\n");
         }
         if cfg!(feature = "data") {
-            expected_members.extend(
-                [
-                    "record",
-                    "field",
-                    "read",
-                    "write",
-                    "schema",
-                    "request_schema",
-                    "request_field",
-                    "read_schema",
-                    "get",
-                    "set",
-                    "load",
-                    "store",
-                    "fetch_add",
-                ]
-                .map(|label| ("app.data", label)),
-            );
+            imports.push_str("use app.data\n");
         }
-        assert_eq!(actual, expected_members);
-        let compiled: Vec<_> = Op::MEMBERS
-            .iter()
-            .filter_map(|&(namespace, label, op)| {
-                let (expected_ns, expected_label, _) = expected(op);
-                assert_eq!((namespace, label), (expected_ns, expected_label));
-                let compiled = match op {
-                    Op::Time(_) => false,
-                    Op::Work(_) => cfg!(feature = "native-io"),
-                    Op::Data(_) => cfg!(feature = "data"),
-                };
-                compiled.then_some((namespace, label))
-            })
-            .collect();
-        assert_eq!(compiled, actual);
+        Context::new(
+            &Selection {
+                time: time.then_some(TimeGroups {
+                    monotonic: true,
+                    wall: true,
+                    timer: false,
+                }),
+                work: cfg!(feature = "native-io").then_some(Withheld(&[])),
+                data: cfg!(feature = "data").then_some(Withheld(&[])),
+            },
+            fipe::library::time::SOURCES,
+            &imports,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn registry_and_profiles_have_exactly_the_selected_members() {
+        for time in [false, true] {
+            let context = context(time);
+            let members = context.profile.interface().members();
+            let mut actual: Vec<_> = members
+                .iter()
+                .filter_map(|member| {
+                    let fipe::resolve::Origin::Host(namespace) =
+                        &member.member.origin
+                    else {
+                        return None;
+                    };
+                    member.member.provider.then_some((
+                        namespace.as_str(),
+                        member.member.name.as_str(),
+                    ))
+                })
+                .collect();
+            let mut expected_members = if time {
+                vec![
+                    ("time_effects", "monotonic_now"),
+                    ("time_effects", "elapsed"),
+                    ("time_effects", "wall_now"),
+                    ("time_effects", "sleep"),
+                ]
+            } else {
+                vec![]
+            };
+            if cfg!(feature = "native-io") {
+                expected_members.extend(
+                    [
+                        "file",
+                        "stream",
+                        "start_read",
+                        "start_stream_read",
+                        "wait",
+                        "view",
+                        "start_read_into",
+                    ]
+                    .map(|label| ("app.work", label)),
+                );
+            }
+            if cfg!(feature = "data") {
+                expected_members.extend(
+                    [
+                        "record",
+                        "field",
+                        "read",
+                        "write",
+                        "schema",
+                        "request_schema",
+                        "request_field",
+                        "read_schema",
+                        "get",
+                        "set",
+                        "load",
+                        "store",
+                        "fetch_add",
+                    ]
+                    .map(|label| ("app.data", label)),
+                );
+            }
+            actual.sort_unstable();
+            expected_members.sort_unstable();
+            assert_eq!(actual, expected_members);
+            let mut compiled: Vec<_> = Op::MEMBERS
+                .iter()
+                .filter_map(|&(namespace, label, op)| {
+                    let (expected_ns, expected_label, _) = expected(op);
+                    assert_eq!(
+                        (namespace, label),
+                        (expected_ns, expected_label)
+                    );
+                    let compiled = match op {
+                        Op::Time(_) => time,
+                        Op::Work(_) => cfg!(feature = "native-io"),
+                        Op::Data(_) => cfg!(feature = "data"),
+                    };
+                    compiled.then_some((namespace, label))
+                })
+                .collect();
+            compiled.sort_unstable();
+            actual.retain(|row| *row != ("time_effects", "sleep"));
+            assert_eq!(compiled, actual);
+        }
     }
 
     #[test]
     fn every_registered_operation_has_an_entry_and_withholding_removes_it() {
-        let mut full = Context::default();
+        let mut full = context(true);
+        let sleep = full.prepare("time.sleep (time.Duration 0)").unwrap();
+        let mut machine = Machine::new(full.profile.clone(), Some(100_000));
+        assert!(matches!(
+            machine.run(&sleep.code, RunLimits::default()),
+            Err(RunError::MissingMember { .. })
+        ));
         for &(namespace, label, op) in Op::MEMBERS {
             let compiled = match op {
-                Op::Time(_) => false,
+                Op::Time(_) => true,
                 Op::Work(_) => cfg!(feature = "native-io"),
                 Op::Data(_) => cfg!(feature = "data"),
             };
@@ -493,7 +544,14 @@ mod registry_tests {
             );
             let labels = [label];
             let selection = Selection {
-                time: None,
+                time: Some(TimeGroups {
+                    monotonic: !matches!(
+                        op,
+                        Op::Time(TimeOp::MonotonicNow | TimeOp::Elapsed)
+                    ),
+                    wall: !matches!(op, Op::Time(TimeOp::WallNow)),
+                    timer: false,
+                }),
                 work: cfg!(feature = "native-io").then_some(Withheld(&labels)),
                 data: cfg!(feature = "data").then_some(Withheld(&labels)),
             };
@@ -509,16 +567,15 @@ mod registry_tests {
         }
     }
 
-    #[cfg(any(feature = "native-io", feature = "data"))]
     #[test]
     fn every_entry_dispatches_its_own_operation() {
         use fipe::embed::{Reply, Request};
         use fipe::value::{resource::ResourceDomain, Value};
-        let mut context = Context::default();
+        let mut context = context(true);
         let domain = ResourceDomain::new();
         for &(_, _, op) in Op::MEMBERS {
             let compiled = match op {
-                Op::Time(_) => false,
+                Op::Time(_) => true,
                 Op::Work(_) => cfg!(feature = "native-io"),
                 Op::Data(_) => cfg!(feature = "data"),
             };
@@ -551,16 +608,24 @@ mod registry_tests {
                     (namespace, label)
                 );
                 seen.push(call.op);
-                let value = call.witness.map_or_else(
-                    || match call.op {
-                        Op::Work(WorkOp::Wait) => Value::text(""),
-                        Op::Data(
-                            DataOp::Write | DataOp::Set | DataOp::Store,
-                        ) => Value::Unit,
-                        _ => Value::Int(0),
-                    },
-                    |witness| domain.issue(&witness, Rc::from([0u8; 8])),
-                );
+                let value = if call.op == Op::Time(TimeOp::Elapsed) {
+                    Value::Int(0)
+                } else {
+                    call.witness.as_ref().map_or_else(
+                        || match call.op {
+                            Op::Work(WorkOp::Wait) => Value::text(""),
+                            Op::Data(
+                                DataOp::Write | DataOp::Set | DataOp::Store,
+                            ) => Value::Unit,
+                            _ => Value::Int(0),
+                        },
+                        |witness| domain.issue(witness, Rc::from([0u8; 8])),
+                    )
+                };
+                let value = match &call.time_reply {
+                    Some(schema) => schema.encode(Ok(value)).unwrap(),
+                    None => value,
+                };
                 outcome = machine
                     .reply(&id, Reply::Value(Ok(value)), limits)
                     .unwrap();
