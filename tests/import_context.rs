@@ -549,3 +549,95 @@ fn prepared_session_missing_alias_requests_only_original_root() {
     assert!(!report.diagnostics.is_empty());
     line(&mut session, "use std.env");
 }
+
+#[test]
+fn row_cannot_leak_to_other_owner() {
+    let sources = [
+        Source {
+            name: "owner",
+            text: "use leaf\npub value = leaf.value",
+            dependencies: &["target"],
+        },
+        Source {
+            name: "outsider",
+            text: "use leaf\npub value = leaf.value",
+            dependencies: &["target"],
+        },
+        Source {
+            name: "target",
+            text: "pub value = 7",
+            dependencies: &[],
+        },
+    ];
+    let row = Binding {
+        owner: "owner",
+        local: "leaf",
+        target: "target",
+    };
+    assert!(library::prepare_bound(
+        &sources,
+        &["owner", "outsider"],
+        &Declarations::new(),
+        LIMITS,
+        &[row]
+    )
+    .is_err());
+    let input = library::prepare_bound(
+        &sources,
+        &["owner"],
+        &Declarations::new(),
+        LIMITS,
+        &[row],
+    )
+    .unwrap();
+    assert_eq!(run(&input, "use owner\nowner.value"), Value::Int(7));
+}
+
+#[test]
+fn bound_edge_initializer_precedes_owner() {
+    use fipe::embed::{Reply, Request};
+    let sources = [
+        Source {
+            name: "owner",
+            text: "use leaf\npub value = leaf.value + 1",
+            dependencies: &["target"],
+        },
+        Source {
+            name: "target",
+            text: "pub value = counter.next 0",
+            dependencies: &[],
+        },
+    ];
+    let mut declarations = Declarations::new();
+    declarations
+        .module("counter", "pub next: Integer -> Integer")
+        .unwrap();
+    let input = library::prepare_bound(
+        &sources,
+        &["owner"],
+        &declarations,
+        LIMITS,
+        &[Binding {
+            owner: "owner",
+            local: "leaf",
+            target: "target",
+        }],
+    )
+    .unwrap();
+    let module = parse(lex("use owner\nowner.value")).unwrap();
+    let unit = check::check_prepared_at(
+        &module,
+        &input,
+        check::Options::default(),
+        None,
+    )
+    .unwrap();
+    let program = compile::compile(&unit);
+    let mut machine = Machine::new(Some(1_000_000));
+    assert!(matches!(machine.run(&program),
+        Outcome::Request(Request::Call { arguments, .. }) if arguments == [Value::Int(0)]));
+    assert_eq!(
+        machine.reply(&program, Reply::Value(Ok(Value::Int(7)))),
+        Outcome::Done(Ok(Value::Int(8)))
+    );
+}
