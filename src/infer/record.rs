@@ -63,9 +63,12 @@ impl Infer<'_> {
                 | crate::typed::Selected::Static { .. } => {
                     Some((self.apply(&access.head), None))
                 }
-                crate::typed::Selected::Derived { kind, .. } => {
-                    Some((self.apply(&access.head), Some(*kind)))
-                }
+                crate::typed::Selected::Derived {
+                    kind:
+                        kind @ (crate::ir::Derived::Default
+                        | crate::ir::Derived::Show),
+                    ..
+                } => Some((self.apply(&access.head), Some(*kind))),
                 _ => None,
             })
             .chain(self.state.roots.values().filter_map(|root| {
