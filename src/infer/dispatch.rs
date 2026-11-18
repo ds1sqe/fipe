@@ -26,11 +26,15 @@ impl Infer<'_> {
         // request N times over a state that grows with N. A session's
         // weak variable names a slot a later line may fix, so a receiver
         // over one stays apart.
-        let weak = self.weak;
         let mut receivers: Vec<Type> = Vec::new();
         let mut keys: Vec<Type> = Vec::new();
         for shape in shapes {
-            keep_receiver(&mut receivers, &mut keys, shape.ty.clone(), weak);
+            keep_receiver(
+                &mut receivers,
+                &mut keys,
+                shape.ty.clone(),
+                self.weak,
+            );
         }
         let mut pending: Vec<_> = self
             .state
@@ -79,23 +83,17 @@ impl Infer<'_> {
                     | Type::Tuple(_)
                     | Type::Array { .. }
             ) {
-                keep_receiver(&mut receivers, &mut keys, ty, weak);
+                keep_receiver(&mut receivers, &mut keys, ty, self.weak);
             }
         }
         for ty in self.chain_receivers() {
-            keep_receiver(&mut receivers, &mut keys, ty, weak);
+            keep_receiver(&mut receivers, &mut keys, ty, self.weak);
         }
         requests
             .into_iter()
             .map(|(name, receiverless)| {
-                let mut rows = Vec::new();
-                for receiver in &receivers {
-                    rows.extend(self.dispatch_rows(
-                        receiver,
-                        &name,
-                        receiverless,
-                    ));
-                }
+                let rows =
+                    self.close_default_rows(&receivers, &name, receiverless);
                 crate::typed::Dispatch {
                     name,
                     receiverless,
@@ -103,6 +101,32 @@ impl Infer<'_> {
                 }
             })
             .collect()
+    }
+
+    fn close_default_rows(
+        &mut self,
+        receivers: &[Type],
+        name: &str,
+        receiverless: bool,
+    ) -> Vec<crate::typed::DispatchRow> {
+        let mut rows = Vec::new();
+        let mut pending = receivers.to_vec();
+        let mut next = 0;
+        while next < pending.len() {
+            let receiver = pending[next].clone();
+            next += 1;
+            let found = self.dispatch_rows(&receiver, name, receiverless);
+            for value in found.iter().filter_map(|row| row.default.as_ref()) {
+                for ty in deferred_default_receivers(value) {
+                    let ty = self.apply(&ty);
+                    if !pending.contains(&ty) {
+                        pending.push(ty);
+                    }
+                }
+            }
+            rows.extend(found);
+        }
+        rows
     }
 
     fn chain_receivers(&mut self) -> Vec<Type> {
@@ -526,8 +550,26 @@ impl Infer<'_> {
                     .filter_map(|root| request(&root.root.selected, true)),
             )
             .collect();
+        roots.extend(self.state.derived_defaults.values().filter_map(
+            |value| {
+                if let DefaultValue::Type(ty) = value {
+                    Some(ty.clone())
+                } else {
+                    None
+                }
+            },
+        ));
         let mut append =
             |typed: &crate::typed::Typed, home: &crate::resolve::Origin| {
+                roots.extend(typed.derived_defaults.values().filter_map(
+                    |value| {
+                        if let DefaultValue::Type(ty) = value {
+                            Some(ty.rehome(home))
+                        } else {
+                            None
+                        }
+                    },
+                ));
                 roots.extend(
                     typed
                         .selected
@@ -567,21 +609,11 @@ impl Infer<'_> {
             }
             let value =
                 self.default_value(&root, crate::token::Span::default());
-            let mut pending = alloc::vec![&value];
-            while let Some(value) = pending.pop() {
-                match value {
-                    DefaultValue::Record { ty, fields } => {
-                        if self.apply(ty) == receiver {
-                            return true;
-                        }
-                        pending
-                            .extend(fields.iter().map(|(_, _, value)| value));
-                    }
-                    DefaultValue::Array { element, .. } => {
-                        pending.push(element);
-                    }
-                    _ => (),
-                }
+            if default_receivers(&value, true)
+                .iter()
+                .any(|ty| self.apply(ty) == receiver)
+            {
+                return true;
             }
         }
         false
@@ -641,6 +673,54 @@ impl Infer<'_> {
             ty: self.apply(&callee.whole()),
         })
     }
+}
+
+fn deferred_default_receivers(value: &crate::typed::DefaultValue) -> Vec<Type> {
+    default_receivers(value, false)
+}
+
+fn default_receivers(
+    value: &crate::typed::DefaultValue,
+    nested: bool,
+) -> Vec<Type> {
+    use crate::{resolve::Origin, typed::DefaultValue};
+    let mut receivers = Vec::new();
+    let mut pending = alloc::vec![(value, Origin::This)];
+    while let Some((value, home)) = pending.pop() {
+        match value {
+            DefaultValue::Type(ty) => receivers.push(ty.rehome(&home)),
+            DefaultValue::Record { ty, fields } => {
+                if nested {
+                    receivers.push(ty.rehome(&home));
+                }
+                pending.extend(
+                    fields.iter().map(|(_, _, value)| (value, home.clone())),
+                );
+            }
+            DefaultValue::Array { element, .. } => {
+                pending.push((element, home));
+            }
+            DefaultValue::Expression(expression) => {
+                let origin = if expression.origin == Origin::This {
+                    home
+                } else {
+                    expression.origin.clone()
+                };
+                pending.extend(
+                    expression
+                        .typed
+                        .derived_defaults
+                        .values()
+                        .filter(|value| {
+                            nested || matches!(value, DefaultValue::Type(_))
+                        })
+                        .map(|value| (value, origin.clone())),
+                );
+            }
+            DefaultValue::Prepared { .. } | DefaultValue::Declared { .. } => (),
+        }
+    }
+    receivers
 }
 
 /// Add `ty` to the receivers unless one differing only by the names of

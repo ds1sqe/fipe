@@ -14809,13 +14809,25 @@ mod tests {
 
     #[test]
     fn retained_expanded_record_default_keeps_its_literal_child_source() {
-        let (machine, values, shapes) = stored_callback_fixture(
+        let (code, machine, values, _) = stored_checked_callback_fixture(
             "type Holder: Default { value: Vec<Integer> }\nwrapper: () -> Holder = _ => Holder.default\n(wrapper, ())",
-            &crate::decl::Declarations::new());
+            crate::decl::Declarations::new(),
+        );
         let Value::Function(function) = &values[0] else {
             panic!("actual retained wrapper");
         };
-        let program = machine.program().unwrap();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let owners = alloc::vec![Rc::clone(&code.0.catalog); machine.program().unwrap().bodies.len()];
+        let prepared = crate::vm::admission::prepare_program(
+            &machine,
+            &code,
+            &owners,
+            Some(&code.0.catalog),
+            false,
+            &meter,
+        )
+        .unwrap();
+        let program = prepared.program();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
         let holder = tables
@@ -14830,52 +14842,83 @@ mod tests {
                 arguments: Vec::new(),
             }),
         };
-        let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut roots = InputRoots::collect(
             &values[0], &expected, &tables, &prelude, &meter,
         )
         .unwrap();
         drop(tables);
         roots
-            .closure_parts(program, &shapes, &prelude, &meter)
+            .closure_parts(program, prepared.shapes(), &prelude, &meter)
             .unwrap();
-        let references = crate::vm::admission::program_references(
+        let references = crate::vm::admission::program_generation_references(
             program,
-            &shapes,
+            prepared.shapes(),
             &[function.body],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
             &meter,
         )
         .unwrap();
         let fuel = machine.charged();
-        let trace = roots
-            .calls(program, &shapes, &references, &machine, &meter)
+        let mut trace = roots
+            .calls_prepared(&prepared, &references, &machine, &meter)
             .unwrap();
         let (index, call) = trace
             .calls
             .iter()
             .enumerate()
             .find(|(_, call)| {
-                let crate::mir::Terminator::Call {
-                    callee: crate::mir::Callee::Native(declaration),
-                    ..
-                } = program.bodies[call.site.0].blocks[call.site.1].terminator
-                else {
-                    return false;
-                };
-                crate::vm::admission::native_default(
-                    program,
-                    declaration,
-                    &meter,
+                matches!(
+                    program.bodies[call.site.0].blocks[call.site.1].terminator,
+                    crate::mir::Terminator::Call {
+                        callee: crate::mir::Callee::Derived {
+                            kind: ir::Derived::Default,
+                            ..
+                        },
+                        ..
+                    }
                 )
-                .unwrap()
             })
-            .expect(
-                "the original record expansion emits a literal native child",
-            );
+            .expect("the retained wrapper reaches its actual derived default");
         assert!(call.complete);
-        assert!(call.results.iter().any(|result| matches!(result, CallResult::DefaultLeaf(source)
-            if source.call == index && source.evidence.leaf == crate::vm::admission::DefaultLeaf::Sequence)));
         assert!(call.targets.is_empty());
+        let context = call.context;
+        let root = call
+            .results
+            .iter()
+            .find_map(|result| {
+                if let CallResult::DefaultPart(part) = result {
+                    Some(*part)
+                } else {
+                    None
+                }
+            })
+            .expect("the record default has a source part");
+        assert!(matches!(trace.defaults[root].kind,
+            crate::vm::admission::DefaultPartKind::Record { meaning, constructor: 0 } if meaning == holder));
+        let child = *trace.defaults[root]
+            .children
+            .iter()
+            .find(|child| {
+                matches!(
+                    trace.defaults[**child].kind,
+                    crate::vm::admission::DefaultPartKind::Leaf(
+                        crate::vm::admission::DefaultLeaf::Sequence
+                    )
+                )
+            })
+            .expect("the original record default retains its Sequence child");
+        assert_eq!(trace.defaults[child].parent, Some(root));
+        assert_eq!(trace.defaults[child].call, index);
+        assert!(
+            trace.defaults[child].complete
+                && trace.defaults[child].source_complete
+        );
+        let (sources, ready) = trace
+            .return_fields(program, &references, context, &[0], &meter)
+            .unwrap();
+        assert!(ready);
+        assert!(sources.iter().any(|source| matches!(source, ValueSource::DefaultPart(part) if *part == child)));
         assert_eq!(machine.charged(), fuel);
     }
 

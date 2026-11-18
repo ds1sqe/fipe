@@ -47,7 +47,9 @@ The forms are `type_item` in [syntax.ebnf](02-syntax.ebnf):
   claim's members are written in its block or derived, `Default` from field
   defaults, `Eq` from the parts; a claim left unmet is a check error at the
   claim when its module ends; in a session it holds from the line that
-  writes its block, and a use before that is the error. A member of a plain
+  writes its block, and a use before that is the error. Later evaluations,
+  including inside earlier functions, select the current member while
+  preserving the earlier line's lexical names and types. A member of a plain
   `impl` is the meaning's own and never a claim's, and one name in both is a
   check error. An opaque meaning has no type line to list on: its blocks are
   its claims. A limited type has the claims of its meaning.

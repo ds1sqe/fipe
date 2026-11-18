@@ -782,7 +782,14 @@ impl Infer<'_> {
             })
             .collect();
         for ((start, end), ty) in uses {
-            let value = self.default_value(&ty, Span { start, end });
+            let mut value = self.default_value(&ty, Span { start, end });
+            if self.module.expressions.iter().any(|expression| {
+                matches!(expression.kind, crate::ast::ExprKind::Arms(_))
+                    && expression.span.start <= start
+                    && end <= expression.span.end
+            }) {
+                self.defer_default_member(&mut value);
+            }
             self.insert(|s| &mut s.derived_defaults, (start, end), value);
         }
     }
@@ -816,6 +823,29 @@ impl Infer<'_> {
             }
             DefaultValue::Array { element, .. } => {
                 self.defer_default_member(element);
+            }
+            DefaultValue::Expression(expression) => {
+                let replacements: Vec<_> = expression
+                    .typed
+                    .derived_defaults
+                    .iter()
+                    .filter_map(|(site, value)| match value {
+                        DefaultValue::Record { ty, .. }
+                            if self.has_claim(ty, &prelude("Default")) =>
+                        {
+                            Some((*site, ty.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if !replacements.is_empty() {
+                    let typed = expression.typed.make_mut();
+                    for (site, ty) in replacements {
+                        typed
+                            .derived_defaults
+                            .insert(site, DefaultValue::Type(ty));
+                    }
+                }
             }
             _ => (),
         }

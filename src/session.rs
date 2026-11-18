@@ -1,8 +1,9 @@
 //! A session: a sequence of lines, each checked against the lines
 //! accepted before it.
 //!
-//! An accepted line freezes lexical identity in the session's frame: later
-//! names shadow it only for later lines. Claim uses select current members.
+//! An accepted line keeps its lexical names and types; a later definition
+//! shadows a name for later lines. Claim uses select the current member,
+//! including inside functions compiled on an earlier line.
 
 use crate::{
     ast::{Entry, Module},

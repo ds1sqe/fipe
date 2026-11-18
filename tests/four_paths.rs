@@ -37,9 +37,9 @@ fn header() -> Declarations {
 }
 
 /// Every member answers with its argument.
-fn profile() -> Rc<Profile<'static, (), Reply>> {
+fn profile_for(declarations: &Declarations) -> Rc<Profile<'static, (), Reply>> {
     let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
+        Interface::check(declarations, &[], Limits::default()).unwrap();
     let entries = (0..interface.members().len())
         .map(|selector| {
             Entry::new(
@@ -127,6 +127,14 @@ fn ends_counted(
     entries: &[&str],
     interruption: Option<(usize, Interruption<'_>)>,
 ) -> [(End, usize); 4] {
+    ends_counted_with_header(entries, interruption, header)
+}
+
+fn ends_counted_with_header(
+    entries: &[&str],
+    interruption: Option<(usize, Interruption<'_>)>,
+    header: impl Fn() -> Declarations,
+) -> [(End, usize); 4] {
     CALLS.take();
     let text = entries.join("\n");
     let ast = fipe::parse::parse(fipe::lex::lex(&text)).unwrap();
@@ -151,7 +159,7 @@ fn ends_counted(
     .unwrap();
     let checked_script = if report.diagnostics().is_empty() {
         checked(
-            &mut CheckedMachine::new(profile(), Some(FUEL)),
+            &mut CheckedMachine::new(profile_for(&header()), Some(FUEL)),
             &report.into_executable().unwrap(),
         )
     } else {
@@ -188,7 +196,7 @@ fn ends_counted(
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(), Some(FUEL));
+    let mut machine = CheckedMachine::new(profile_for(&header()), Some(FUEL));
     let mut last = None;
     for (index, entry) in entries.iter().enumerate() {
         if let Some((_, text)) = interruption.filter(|(at, _)| *at == index) {
@@ -1256,6 +1264,234 @@ fn a_defaulted_head_that_reaches_an_unbound_member_is_refused() {
 const DERIVED_LEAF: &str = "type Leaf: Default { n: Integer = 5 }";
 
 #[test]
+fn persistent_default_generated_bodies_follow_later_inner_members() {
+    for last in ["(item.default).n", "item.default.n", "A.default.n"] {
+        assert_value(
+            &[
+                DERIVED_LEAF,
+                "type A: Default { n: Integer = (Leaf.default).n }",
+                "item = A 13",
+                "warm = (item.default).n",
+                "impl Leaf: Default { default = Leaf 73 }",
+                last,
+            ],
+            &int(73),
+        );
+    }
+}
+
+#[test]
+fn persistent_default_closures_follow_later_members() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "g = u => (Leaf.default).n",
+            "impl Leaf: Default { default = Leaf 73 }",
+            "g ()",
+        ],
+        &int(73),
+    );
+}
+
+#[test]
+fn persistent_default_dependencies_close_three_levels_deep() {
+    let entries = [
+        DERIVED_LEAF,
+        "type A: Default { n: Integer = (Leaf.default).n }",
+        "type B: Default { n: Integer = (A.default).n }",
+        "item = B 13",
+        "warm = (item.default).n",
+    ];
+    let mut program = entries.to_vec();
+    program.push("(item.default).n");
+    assert_value(&program, &int(5));
+    program.pop();
+    program.extend([
+        "impl Leaf: Default { default = Leaf 73 }",
+        "(item.default).n",
+    ]);
+    assert_value(&program, &int(73));
+}
+
+#[test]
+fn persistent_default_fold_keeps_the_default_admission_quota() {
+    let entries = [
+        DERIVED_LEAF,
+        "g = u => (Leaf.default).n",
+        "type Iter { units: [(); 100000] }",
+        "items = (Iter).units",
+        "items.fold 0 (n u => g ())",
+    ];
+    assert_value(&entries, &int(5));
+    let mut session = CheckedSession::new(
+        header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut last = None;
+    for entry in entries {
+        let Outcome::Done(report) = session.line(entry) else {
+            panic!("no file modules")
+        };
+        last = Some(report.unwrap().into_executable().unwrap());
+    }
+    assert!(last.unwrap().preparation_charges().work < 25_000);
+}
+
+#[test]
+fn persistent_default_catalog_work_is_per_shared_body() {
+    fn work(definitions: usize, sites: usize, dynamic: bool) -> i64 {
+        let mut session = CheckedSession::new(
+            header(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let selected = if dynamic { "Leaf.default" } else { "Leaf 5" };
+        let uses = vec![format!("({selected}).n"); sites].join(" + ");
+        let entries = core::iter::once(DERIVED_LEAF.to_owned())
+            .chain((0..definitions).map(|i| format!("k{i} = {i}")))
+            .chain([format!("g = u => {uses}"), "g ()".to_owned()]);
+        let mut charged = 0;
+        for entry in entries {
+            let Outcome::Done(report) = session.line(&entry) else {
+                panic!("no file modules")
+            };
+            charged = report
+                .unwrap()
+                .into_executable()
+                .unwrap()
+                .preparation_charges()
+                .work;
+        }
+        i64::try_from(charged).unwrap()
+    }
+
+    for sites in [1, 2] {
+        let overhead = |n| work(n, sites, true) - work(n, sites, false);
+        // One shared body adds one source-owner search, regardless of sites.
+        assert_eq!(overhead(100) - overhead(0), 200, "{sites} sites");
+    }
+}
+
+#[test]
+fn persistent_default_calls_and_admission_follow_the_current_member() {
+    for written in ["Leaf 73", "Leaf (host.good 73)"] {
+        for last in ["f ()", "(item.default).n"] {
+            let block = format!("impl Leaf: Default {{ default = {written} }}");
+            let entries = [
+                "use host",
+                "type Leaf: Default { n: Integer = (host.sentinel 5) }",
+                "type A: Default { n: Integer = (Leaf.default).n }",
+                "item = A 13",
+                "f = u => (item.default).n",
+                &block,
+                last,
+            ];
+            let calls = usize::from(written.contains("host.good"));
+            let header = || {
+                let mut declarations = Declarations::new();
+                declarations.module("host", "pub good: Integer -> Integer\npub sentinel: Integer -> Integer").unwrap();
+                declarations
+            };
+            for actual in ends_counted_with_header(&entries, None, header) {
+                assert_eq!(actual, (End::Value(int(73)), calls), "{entries:?}");
+            }
+            for actual in unbound_ends(&entries) {
+                assert_eq!(actual, (End::Value(int(73)), calls), "{entries:?}");
+            }
+        }
+    }
+    let entries = [
+        "use host",
+        DERIVED_LEAF,
+        "g = u => (Leaf.default).n",
+        "impl Leaf: Default { default = Leaf (host.sentinel 73) }",
+        "g ()",
+    ];
+    for (end, calls) in unbound_ends(&entries) {
+        assert!(
+            matches!(end, End::Refused(text) if text.starts_with("MissingMember"))
+        );
+        assert_eq!(calls, 0);
+    }
+}
+
+#[test]
+fn persistent_default_members_restore_after_rejection_or_withdrawal() {
+    let entries = [
+        DERIVED_LEAF,
+        "g = u => (Leaf.default).n",
+        "type A: Default { n: Integer = (Leaf.default).n }",
+        "item = A 13",
+        "warm = (item.default).n",
+        "(g ()) + (item.default).n",
+    ];
+    for interruption in [
+        Interruption::Rejected(
+            "impl Leaf: Default { default = Leaf unknown_name }",
+        ),
+        Interruption::Withdrawn(
+            "impl Leaf: Default { default = Leaf 73 }\n1.0 / 0.0",
+        ),
+    ] {
+        for end in ends_interrupted(&entries, Some((5, interruption))) {
+            assert_eq!(end, End::Value(int(10)));
+        }
+        let mut replaced = entries[..5].to_vec();
+        replaced.extend([
+            "impl Leaf: Default { default = Leaf 73 }",
+            "(g ()) + (item.default).n",
+        ]);
+        for end in ends_interrupted(&replaced, Some((5, interruption))) {
+            assert_eq!(end, End::Value(int(146)));
+        }
+    }
+}
+
+#[test]
+fn persistent_default_rejects_a_second_written_block() {
+    assert_diagnostic(
+        &[
+            DERIVED_LEAF,
+            "g = u => (Leaf.default).n",
+            "impl Leaf: Default { default = Leaf 73 }",
+            "impl Leaf: Default { default = Leaf 97 }",
+            "g ()",
+        ],
+        &["ClaimBlock", "has a second block"],
+    );
+}
+
+#[test]
+fn persistent_default_closures_keep_the_original_type_after_redeclaration() {
+    for (path, end) in ends(&[
+        DERIVED_LEAF,
+        "g = u => (Leaf.default).n",
+        "type Leaf: Default { n: Integer = 97 }",
+        "impl Leaf: Default { default = Leaf 73 }",
+        "(g (), (Leaf.default).n)",
+    ])
+    .into_iter()
+    .enumerate()
+    {
+        if path < 2 {
+            assert!(
+                matches!(end, End::Diagnostics(text) if text.contains("Duplicate"))
+            );
+        } else {
+            assert_eq!(
+                end,
+                End::Value(Value::Tuple(Rc::new(vec![int(5), int(73)])))
+            );
+        }
+    }
+}
+
+#[test]
 fn a_derived_default_keeps_declared_fields_through_a_value() {
     for expression in ["(Leaf {}).n", "(Leaf.default).n", "(item.default).n"] {
         assert_value(&[DERIVED_LEAF, "item = Leaf 13", expression], &int(5));
@@ -2058,6 +2294,32 @@ const FIELD_ACCESS_CHARGES: &[FieldChargeCase] = &[
     ),
 ];
 
+const UNAFFECTED_DEFAULT_CHARGES: &[FieldChargeCase] = &[
+    (
+        &["a = 3", "b = a * 4 + 1", "b - 2"],
+        &[
+            (151_391, 151_547, 308, 2_720_591),
+            (284, 507, 0, 16_776),
+            (302, 500, 0, 16_750),
+        ],
+        (156_558, 156_838, 317, 2_815_816),
+    ),
+    (
+        &["k = 3", "f = x => x + k", "f 4"],
+        &[
+            (151_391, 151_547, 308, 2_720_591),
+            (305, 618, 0, 16_840),
+            (369, 740, 0, 17_836),
+        ],
+        (153_255, 153_647, 311, 2_753_627),
+    ),
+    (
+        &["t = True", "t.default"],
+        &[(144_925, 145_064, 298, 2_645_894), (102, 234, 0, 15_709)],
+        (144_952, 145_099, 298, 2_646_039),
+    ),
+];
+
 #[test]
 fn session_field_access_keeps_preparation_charges() {
     let mut declarations = Declarations::new();
@@ -2067,7 +2329,10 @@ fn session_field_access_keeps_preparation_charges() {
             "pub good: Integer -> Integer\npub sentinel: Integer -> Integer",
         )
         .unwrap();
-    for &(entries, expected_session, expected_script) in FIELD_ACCESS_CHARGES {
+    for &(entries, expected_session, expected_script) in FIELD_ACCESS_CHARGES
+        .iter()
+        .chain(UNAFFECTED_DEFAULT_CHARGES)
+    {
         let mut session = CheckedSession::new(
             declarations.clone(),
             check::Options::default(),
