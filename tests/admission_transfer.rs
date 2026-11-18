@@ -1034,19 +1034,19 @@ fn transferred_default_chains_keep_precedence_and_destination_proof() {
             let charges = packet.charges();
             let destination_calls = Rc::new(Cell::new(0));
             let unbound = counting_profile("pub echo: Integer -> Integer", false, Rc::clone(&destination_calls));
-            if !expected_calls.is_empty() {
+            if expected_calls.is_empty() {
+                let (mut destination, imported) = unwrap_import(CheckedMachine::import(packet, unbound, None, TransferLimits::default()));
+                assert!(matches!(destination.run_root(&imported, Some(Value::Int(13)), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Int(value))) if value == expected), "{program}");
+                assert_eq!(destination_calls.get(), 0);
+                assert_eq!(destination.charged(), fuel);
+                packet = machine.export(&root, TransferLimits::default()).unwrap();
+            } else {
                 let Err(failure) = CheckedMachine::import(packet, unbound, None, TransferLimits::default()) else { panic!("unproved default: {program}") };
                 let (returned, error) = failure.into_parts();
                 assert!(matches!(error, TransferError::Run(RunError::MissingMember { .. })), "{program}: {error:?}");
                 assert_eq!(returned.charges(), charges);
                 assert_eq!(destination_calls.get(), 0);
                 packet = returned;
-            } else {
-                let (mut destination, imported) = unwrap_import(CheckedMachine::import(packet, unbound, None, TransferLimits::default()));
-                assert!(matches!(destination.run_root(&imported, Some(Value::Int(13)), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Int(value))) if value == expected), "{program}");
-                assert_eq!(destination_calls.get(), 0);
-                assert_eq!(destination.charged(), fuel);
-                packet = machine.export(&root, TransferLimits::default()).unwrap();
             }
             let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, tracing_profile(), None, TransferLimits::default()));
             let mut destination_calls = Vec::new();
@@ -1236,18 +1236,80 @@ fn captured_allocation_allowances_stay_within_measured_envelopes() {
 
 #[cfg(target_pointer_width = "64")]
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep measured fixtures beside their transactional charge assertions"
+)]
 fn allocation_allowances_pin_export_and_import_layouts() {
     // This target forbids unsafe allocators. Pin exact charges and cumulative
     // allocator-request floors measured externally with Rust 1.98.1 on 64-bit.
-    for (kind, values, captured, export, import, export_actual, import_actual) in [
-        ("String", Value::text(&"x".repeat(4 << 20)), false, 4_195_528, 4_194_648, 4_194_960, 4_194_536),
-        ("Vec<Integer>", Value::seq((0..100_000).map(Value::Int).collect()), false, 11_201_760, 8_000_344, 4_800_872, 1_600_248),
-        ("Vec<Integer>", Value::seq((0..100_000).map(Value::Int).collect()), true, 350_901_977, 350_820_709, 204_397_611, 218_147_632),
-        ("Vec<String>", Value::seq((0..5_000).map(|index| Value::text(&index.to_string())).collect()), true, 159_942_331, 156_963_277, 83_619_997, 97_430_432),
-        ("Vec<Vec<Integer>>", Value::seq((0..300).map(|_| Value::seq((0..300).map(Value::Int).collect())).collect()), true, 324_955_695, 325_906_575, 146_057_574, 161_304_863),
+    for (
+        kind,
+        values,
+        captured,
+        export,
+        import,
+        export_actual,
+        import_actual,
+    ) in [
+        (
+            "String",
+            Value::text(&"x".repeat(4 << 20)),
+            false,
+            4_195_528,
+            4_194_648,
+            4_194_960,
+            4_194_536,
+        ),
+        (
+            "Vec<Integer>",
+            Value::seq((0..100_000).map(Value::Int).collect()),
+            false,
+            11_201_760,
+            8_000_344,
+            4_800_872,
+            1_600_248,
+        ),
+        (
+            "Vec<Integer>",
+            Value::seq((0..100_000).map(Value::Int).collect()),
+            true,
+            350_901_977,
+            350_820_709,
+            204_397_611,
+            218_147_632,
+        ),
+        (
+            "Vec<String>",
+            Value::seq(
+                (0..5_000)
+                    .map(|index| Value::text(&index.to_string()))
+                    .collect(),
+            ),
+            true,
+            159_942_331,
+            156_963_277,
+            83_619_997,
+            97_430_432,
+        ),
+        (
+            "Vec<Vec<Integer>>",
+            Value::seq(
+                (0..300)
+                    .map(|_| Value::seq((0..300).map(Value::Int).collect()))
+                    .collect(),
+            ),
+            true,
+            324_955_695,
+            325_906_575,
+            146_057_574,
+            161_304_863,
+        ),
     ] {
         let text = if captured {
-            format!("hold: {kind} -> (Integer -> {kind}) = xs => (n => xs)\nhold")
+            format!(
+                "hold: {kind} -> (Integer -> {kind}) = xs => (n => xs)\nhold"
+            )
         } else {
             format!("identity: {kind} -> {kind} = v => v\nidentity")
         };
@@ -1256,29 +1318,80 @@ fn allocation_allowances_pin_export_and_import_layouts() {
         let mut machine = CheckedMachine::new(profile(), None);
         let _ = machine.run(&executable, RunLimits::default()).unwrap();
         let function = machine.retain_result().unwrap();
-        let run = RunLimits { nodes: 4_000_000, edges: 8_000_000, ..RunLimits::default() };
+        let run = RunLimits {
+            nodes: 4_000_000,
+            edges: 8_000_000,
+            ..RunLimits::default()
+        };
         let outcome = machine.run_root(&function, Some(values), run).unwrap();
         assert!(matches!(outcome, Outcome::Done(Ok(_))));
         let root = machine.retain_result().unwrap();
-        let limits = TransferLimits { run, ..TransferLimits::default() };
+        let limits = TransferLimits {
+            run,
+            ..TransferLimits::default()
+        };
         let mut packet = machine.export(&root, limits).unwrap();
-        assert_eq!(packet.charges().allocations, export, "{kind}, captured={captured}");
-        assert!(export >= export_actual, "export charge below allocator requests");
-        assert!(import >= import_actual, "import charge below allocator requests");
+        assert_eq!(
+            packet.charges().allocations,
+            export,
+            "{kind}, captured={captured}"
+        );
+        assert!(
+            export >= export_actual,
+            "export charge below allocator requests"
+        );
+        assert!(
+            import >= import_actual,
+            "import charge below allocator requests"
+        );
         let charges = packet.charges();
         for allocations in [import_actual - 1, import - 1] {
-            let Err(failure) = CheckedMachine::import(packet, profile(), None, TransferLimits { allocations, ..limits }) else {
+            let Err(failure) = CheckedMachine::import(
+                packet,
+                profile(),
+                None,
+                TransferLimits {
+                    allocations,
+                    ..limits
+                },
+            ) else {
                 panic!("import accepted less than the reference: {kind}, captured={captured}")
             };
             let (returned, error) = failure.into_parts();
-            assert!(matches!(error, TransferError::LimitExceeded { bound: TransferBound::Allocations, .. }), "{kind}: {error:?}");
+            assert!(
+                matches!(
+                    error,
+                    TransferError::LimitExceeded {
+                        bound: TransferBound::Allocations,
+                        ..
+                    }
+                ),
+                "{kind}: {error:?}"
+            );
             assert_eq!(returned.charges(), charges);
             packet = returned;
         }
-        let (mut destination, imported) = unwrap_import(CheckedMachine::import(packet, profile(), None, TransferLimits { allocations: import, ..limits }));
+        let (mut destination, imported) =
+            unwrap_import(CheckedMachine::import(
+                packet,
+                profile(),
+                None,
+                TransferLimits {
+                    allocations: import,
+                    ..limits
+                },
+            ));
         let input = captured.then_some(Value::Int(0));
-        let Outcome::Done(Ok(expected)) = machine.run_root(&root, input.clone(), run).unwrap() else { panic!("source result") };
-        let Outcome::Done(Ok(actual)) = destination.run_root(&imported, input, run).unwrap() else { panic!("imported result") };
+        let Outcome::Done(Ok(expected)) =
+            machine.run_root(&root, input.clone(), run).unwrap()
+        else {
+            panic!("source result")
+        };
+        let Outcome::Done(Ok(actual)) =
+            destination.run_root(&imported, input, run).unwrap()
+        else {
+            panic!("imported result")
+        };
         assert_eq!(actual, expected, "{kind}, captured={captured}");
     }
 }
