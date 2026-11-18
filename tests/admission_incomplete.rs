@@ -961,3 +961,39 @@ fn ordinary_unentered_input_walk_stays_incomplete() {
     assert!(machine.dispatch(&mut host, RunLimits::default()).is_err());
     assert!(host.calls.is_empty());
 }
+
+#[test]
+fn ordinary_primitive_walks_do_not_preserve_an_uncertain_global() {
+    for walk in ["show 2", "2 == 3"] {
+        assert_refused_with(
+            ECHO,
+            &["echo", "good"],
+            &format!("mk: Integer -> (Integer -> Integer) = k => (n => methods.echo (n + k))\nh = mk 1\nx = {walk}\nh 3"),
+        );
+    }
+}
+
+#[test]
+fn ordinary_unused_higher_order_input_is_still_a_live_root() {
+    let mut session = session();
+    let first = line(
+        &mut session,
+        "bad: (Integer -> Integer) -> Integer = f => f 1\nbad",
+    );
+    let second = line(&mut session, "use methods\nignore: ((Integer -> Integer) -> Integer) -> Integer = _ => methods.good 2\nignore");
+    let mut machine = CheckedMachine::new(profile(ECHO), None);
+    let Outcome::Done(Ok(callback)) =
+        machine.run(&first, RunLimits::default()).unwrap()
+    else {
+        panic!("genuine callback")
+    };
+    let fuel = machine.charged();
+    assert!(matches!(
+        machine.begin_with_input(&second, callback, RunLimits::default()),
+        Err(RunError::Incomplete { .. })
+    ));
+    assert_eq!(machine.charged(), fuel);
+    let mut host = Host::default();
+    assert!(machine.dispatch(&mut host, RunLimits::default()).is_err());
+    assert!(host.calls.is_empty());
+}
