@@ -272,6 +272,8 @@ impl Session {
     #[must_use]
     pub fn with_prepared(prepared: crate::library::Prepared) -> Self {
         let mut session = Self::new(prepared.declarations().clone());
+        // shortcut: contiguous file consumers require cloned bodies; remove once
+        // they accept shared prepared modules alongside raw files.
         session.files = prepared.modules().to_vec();
         session.declared = infer::files::FileCache::with_prepared(prepared);
         session
