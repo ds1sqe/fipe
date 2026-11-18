@@ -137,6 +137,63 @@ impl RunMeter {
             ..Self::new(limits)
         }
     }
+    pub(crate) const fn is_transfer(&self) -> bool {
+        self.transfer_allocations.is_some()
+    }
+    pub(crate) fn transfer_allocation<T>(
+        &self,
+        count: usize,
+    ) -> Result<(), RunBound> {
+        if let Some(allocations) = &self.transfer_allocations {
+            let bytes = core::mem::size_of::<T>()
+                .checked_mul(count)
+                .ok_or_else(|| {
+                    allocations.exhausted.set(true);
+                    self.refuse(RunBound::Work)
+                })?;
+            allocations
+                .reserve(bytes)
+                .map_err(|()| self.refuse(RunBound::Work))?;
+        }
+        Ok(())
+    }
+    pub(crate) fn transfer_identity_work(
+        &self,
+        length: usize,
+    ) -> Result<(), RunBound> {
+        let levels = u64::from(usize::BITS - length.leading_zeros()) + 1;
+        self.work(
+            levels
+                .checked_mul(12)
+                .ok_or_else(|| self.refuse(RunBound::Work))?,
+        )
+    }
+    pub(crate) fn transfer_grow<T>(
+        &self,
+        values: &mut alloc::vec::Vec<T>,
+        additional: usize,
+    ) -> Result<(), RunBound> {
+        let needed = values
+            .len()
+            .checked_add(additional)
+            .ok_or_else(|| self.refuse(RunBound::Work))?;
+        if needed > values.capacity() {
+            let requested = needed.max(
+                values
+                    .capacity()
+                    .checked_mul(2)
+                    .ok_or_else(|| self.refuse(RunBound::Work))?,
+            );
+            self.transfer_allocation::<T>(requested)?;
+            self.work(
+                u64::try_from(values.len())
+                    .map_err(|_| self.refuse(RunBound::Work))?,
+            )?;
+            values.reserve_exact(requested - values.len());
+        }
+        Ok(())
+    }
+
     /// Reserve every counter atomically, before the operation or allocation.
     pub(crate) fn reserve(&self, amount: Charges) -> Result<(), RunBound> {
         if let Some(bound) = self.exhausted.get() {

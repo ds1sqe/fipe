@@ -4,7 +4,7 @@ use crate::{
     resolve::Origin,
     types::{SourceTypes, Type},
 };
-use alloc::{rc::Rc, vec::Vec};
+use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 
 impl Meter {
     pub(crate) fn pattern(
@@ -168,23 +168,19 @@ impl Meter {
             Ok(())
         }
         type Height = ((u8, usize), Option<usize>);
+        type Heights = BTreeMap<(u8, usize), Option<usize>>;
         fn find(
             value: &V,
-            seen: &[Height],
+            seen: &Heights,
             meter: &Meter,
-        ) -> Result<Option<(usize, Option<usize>)>, TransferError> {
+        ) -> Result<Option<Height>, TransferError> {
             let Some(key) = key(value) else {
                 return Ok(None);
             };
-            for (index, (known, height)) in seen.iter().enumerate() {
-                meter.work(1)?;
-                if key == *known {
-                    return Ok(Some((index, *height)));
-                }
-            }
-            Ok(None)
+            meter.identity_work(seen.len())?;
+            Ok(seen.get(&key).map(|height| (key, *height)))
         }
-        let mut seen: Vec<Height> = Vec::new();
+        let mut seen = Heights::new();
         let mut pending = Vec::new();
         self.grow(&mut pending, 1)?;
         pending.push((root, 1_usize, false));
@@ -208,14 +204,15 @@ impl Meter {
                     Ok(())
                 })?;
                 let (index, _) = prior.ok_or_else(invalid)?;
-                seen[index].1 = Some(height);
+                self.identity_work(seen.len())?;
+                *seen.get_mut(&index).ok_or_else(invalid)? = Some(height);
                 self.depth(depth.checked_add(height - 1).ok_or_else(invalid)?)?;
             } else if let Some((_, height)) = prior {
                 let height = height.ok_or_else(invalid)?;
                 self.depth(depth.checked_add(height - 1).ok_or_else(invalid)?)?;
             } else {
-                self.grow(&mut seen, 1)?;
-                seen.push((key, None));
+                self.identity_insert::<(u8, usize), Option<usize>>(seen.len())?;
+                seen.insert(key, None);
                 self.grow(&mut pending, 1)?;
                 pending.push((value, depth, true));
                 let depth = depth.checked_add(1).ok_or_else(invalid)?;
@@ -683,6 +680,27 @@ mod tests {
         admission::TransferLimits,
         value::{resource::Values, Value},
     };
+
+    #[test]
+    fn distinct_container_depth_work_scales_below_quadratic() {
+        let work = |count| {
+            let value = crate::value::Value::seq(
+                (0..count)
+                    .map(|_| {
+                        crate::value::Value::seq(alloc::vec![
+                            crate::value::Value::Int(1)
+                        ])
+                    })
+                    .collect(),
+            );
+            let mut meter =
+                Meter::new(super::super::TransferLimits::default()).unwrap();
+            meter.value_depth(&value).unwrap();
+            meter.finish().run.work
+        };
+        let small = work(1000);
+        assert!(work(2000) < small * 3);
+    }
 
     #[test]
     fn saved_numeric_equations_pay_content_depth_and_exact_copy_limits() {

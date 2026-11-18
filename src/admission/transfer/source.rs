@@ -905,7 +905,7 @@ macro_rules! registry {
             fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> { value.0 = *indexes.get(value.0).ok_or_else(invalid)?; Ok(()) }
             fn release(self) { if let Ok(value) = Rc::try_unwrap(self) { value.release(); } }
         })+
-        #[derive(Clone, Copy, PartialEq, Eq)]
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         enum Kind { $($kind,)+ Witnesses }
     };
 }
@@ -943,7 +943,7 @@ registry!(
 
 pub struct Export<'m> {
     pub meter: &'m mut Meter,
-    keys: Vec<((Kind, usize), usize)>,
+    keys: BTreeMap<(Kind, usize), usize>,
     nodes: Vec<Option<FrozenNode>>,
     pending: Vec<(usize, Pending)>,
     depth: usize,
@@ -961,22 +961,19 @@ impl Export<'_> {
         result
     }
     fn find(&self, key: (Kind, usize)) -> Result<Option<usize>> {
-        for (known, index) in &self.keys {
-            self.meter.work(1)?;
-            if key == *known {
-                return Ok(Some(*index));
-            }
-        }
-        Ok(None)
+        self.meter.identity_work(self.keys.len())?;
+        Ok(self.keys.get(&key).copied())
     }
+
     fn reserve(&mut self, key: (Kind, usize)) -> Result<usize> {
         self.meter.node()?;
-        self.meter.grow(&mut self.keys, 1)?;
+        self.meter
+            .identity_insert::<(Kind, usize), usize>(self.keys.len())?;
         self.meter.grow(&mut self.nodes, 1)?;
         self.meter.grow(&mut self.pending, 1)?;
         let index = self.nodes.len();
         self.nodes.push(None);
-        self.keys.push((key, index));
+        self.keys.insert(key, index);
         Ok(index)
     }
     fn finish(mut self) -> Result<Vec<FrozenNode>> {
@@ -1103,7 +1100,7 @@ impl Snapshot {
         }
         let mut export = Export {
             meter,
-            keys: Vec::new(),
+            keys: BTreeMap::new(),
             nodes: Vec::new(),
             pending: Vec::new(),
             depth: 0,
@@ -2183,7 +2180,7 @@ mod tests {
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
             let mut export = Export {
                 meter: &mut meter,
-                keys: Vec::new(),
+                keys: BTreeMap::new(),
                 nodes: Vec::new(),
                 pending: Vec::new(),
                 depth: 0,

@@ -213,18 +213,19 @@ impl ResourceCache {
         meter.add(TransferBound::Bytes, 8)?;
         let entries = self.0.borrow();
         let mut copied = Vec::new();
+        let mut indexes = alloc::collections::BTreeSet::new();
         meter.grow(&mut copied, entries.len())?;
         for (index, stamp) in entries.iter() {
             meter.node()?;
             meter.edges(1)?;
-            meter.work(copied.len())?;
-            if *index >= meanings
-                || copied.iter().any(|(known, _)| known == index)
-            {
+            meter.identity_work(indexes.len())?;
+            if *index >= meanings || indexes.contains(index) {
                 return Err(TransferError::InvalidPacket {
                     at: Locator::default(),
                 });
             }
+            meter.identity_insert::<usize, ()>(indexes.len())?;
+            indexes.insert(*index);
             meter.add(TransferBound::Bytes, 16)?;
             copied.push((*index, Rc::clone(stamp)));
         }
@@ -247,16 +248,17 @@ impl ResourceCache {
         meter.node()?;
         meter.add(TransferBound::Bytes, 8)?;
         let mut copied = Vec::new();
+        let mut indexes = alloc::collections::BTreeSet::new();
         meter.grow(&mut copied, entries.len())?;
         for (index, ordinal) in entries {
             meter.node()?;
             meter.edges(1)?;
-            meter.work(copied.len())?;
-            if *index >= meanings
-                || copied.iter().any(|(known, _)| known == index)
-            {
+            meter.identity_work(indexes.len())?;
+            if *index >= meanings || indexes.contains(index) {
                 return Err(invalid());
             }
+            meter.identity_insert::<usize, ()>(indexes.len())?;
+            indexes.insert(*index);
             meter.add(TransferBound::Bytes, 16)?;
             let stamp = stamps.get(*ordinal).ok_or_else(invalid)?;
             copied.push((*index, Rc::clone(stamp)));

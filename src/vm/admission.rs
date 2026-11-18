@@ -82,6 +82,9 @@ pub fn visit_values<'a>(
         &'a crate::value::Value,
     ) -> Result<(), crate::admission::RunError>,
 ) -> Result<(), crate::admission::RunError> {
+    if meter.is_transfer() {
+        return visit_transfer_values(value, meter, visit);
+    }
     let work = super::resource::Work::bounded(Rc::clone(meter));
     crate::value::resource::bounded_values(
         value,
@@ -96,6 +99,63 @@ pub fn visit_values<'a>(
         },
         &mut visit,
     )
+}
+
+/// Transfer uses address indexes; ordinary visits keep their original charges.
+fn visit_transfer_values<'a>(
+    value: &'a crate::value::Value,
+    meter: &RunMeter,
+    mut visit: impl FnMut(
+        &'a crate::value::Value,
+    ) -> Result<(), crate::admission::RunError>,
+) -> Result<(), crate::admission::RunError> {
+    use crate::value::Value;
+    let mut pending = alloc::vec::Vec::new();
+    let mut seen = alloc::collections::BTreeSet::new();
+    meter.transfer_grow(&mut pending, 1)?;
+    pending.push(value);
+    while let Some(value) = pending.pop() {
+        meter.nodes(1)?;
+        if let Some(identity) = super::resource::allocation(value) {
+            meter.transfer_identity_work(seen.len())?;
+            if seen.contains(&identity) {
+                continue;
+            }
+            meter.transfer_identity_work(seen.len())?;
+            meter.transfer_allocation::<((u8, usize), (), usize, usize)>(16)?;
+            seen.insert(identity);
+        }
+        visit(value)?;
+        let mut append =
+            |values: &'a [Value]| -> Result<(), crate::admission::RunError> {
+                meter.edges(values.len())?;
+                meter.transfer_grow(&mut pending, values.len())?;
+                pending.extend(values);
+                Ok(())
+            };
+        match value {
+            Value::Seq(values) | Value::Tuple(values) => append(values)?,
+            Value::Record(record) => append(&record.fields)?,
+            Value::Function(function) => {
+                append(&function.captures)?;
+                append(&function.filled)?;
+            }
+            Value::Packed(packed) => {
+                meter.edges(1)?;
+                meter.transfer_grow(&mut pending, 1)?;
+                pending.push(packed.value());
+            }
+            Value::Unit
+            | Value::Int(_)
+            | Value::Big(_)
+            | Value::F32(_)
+            | Value::F64(_)
+            | Value::Text(_)
+            | Value::Meaning(_)
+            | Value::Resource(_) => (),
+        }
+    }
+    Ok(())
 }
 
 fn type_references(

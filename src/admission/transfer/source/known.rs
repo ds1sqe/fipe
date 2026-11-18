@@ -326,7 +326,7 @@ mod tests {
                 let mut meter = Meter::new(limits).unwrap();
                 let mut out = Export {
                     meter: &mut meter,
-                    keys: Vec::new(),
+                    keys: alloc::collections::BTreeMap::new(),
                     nodes: Vec::new(),
                     pending: Vec::new(),
                     depth: 0,
@@ -340,7 +340,7 @@ mod tests {
                 .unwrap();
                 let mut out = Export {
                     meter: &mut short,
-                    keys: Vec::new(),
+                    keys: alloc::collections::BTreeMap::new(),
                     nodes: Vec::new(),
                     pending: Vec::new(),
                     depth: 0,

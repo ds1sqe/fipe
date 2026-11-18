@@ -1034,3 +1034,35 @@ fn host_nonfinite_values_refuse_both_captured_and_data_exports() {
         ));
     }
 }
+
+#[test]
+fn distinct_text_captures_fit_the_default_work_limit() {
+    let mut source = session();
+    let code = code(
+        &mut source,
+        "hold: Vec<String> -> (Integer -> Vec<String>) = xs => (n => xs)\nhold",
+    );
+    let mut machine = CheckedMachine::new(profile(), None);
+    let _ = machine.run(&code, RunLimits::default()).unwrap();
+    let hold = machine.retain_result().unwrap();
+    let values = Value::seq(
+        (0..10_000)
+            .map(|index| Value::text(&index.to_string()))
+            .collect(),
+    );
+    let outcome = machine
+        .run_root(&hold, Some(values), RunLimits::default())
+        .unwrap();
+    assert!(matches!(&outcome, Outcome::Done(Ok(Value::Function(_)))));
+    let root = machine.retain_result().unwrap();
+    let packet = machine
+        .export(
+            &root,
+            TransferLimits {
+                allocations: 16 * 1024 * 1024 * 1024,
+                ..TransferLimits::default()
+            },
+        )
+        .unwrap();
+    assert!(packet.charges().run.work < TransferLimits::default().run.work);
+}

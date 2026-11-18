@@ -2,6 +2,7 @@
 use super::{CheckedMachine, Locator, Profile, RunError, RunLimits, RunMeter};
 use crate::value::{BigInt, Closure, Meaning, Packed, Record, Value};
 use alloc::{
+    collections::BTreeMap,
     rc::{Rc, Weak},
     string::String,
     vec::Vec,
@@ -411,6 +412,23 @@ impl Meter {
             result
         }
     }
+    pub(crate) fn identity_work(
+        &self,
+        length: usize,
+    ) -> Result<(), TransferError> {
+        self.run.transfer_identity_work(length)?;
+        Ok(())
+    }
+    pub(crate) fn identity_insert<K, V>(
+        &mut self,
+        length: usize,
+    ) -> Result<(), TransferError> {
+        self.identity_work(length)?;
+        // Insert-only B-trees have at most one nonempty node per key. Prepay
+        // a full node (keys, values, edges and header) for each new identity.
+        self.allocation::<(K, V, usize, usize)>(16)
+    }
+
     pub(crate) fn grow<T>(
         &mut self,
         values: &mut Vec<T>,
@@ -553,26 +571,26 @@ fn atom(value: &Value, index: Option<usize>) -> Result<Atom, TransferError> {
     })
 }
 
-type Identity = (u8, usize, Option<(usize, usize)>);
+type Identities = BTreeMap<(u8, usize), Option<(usize, usize)>>;
 enum Visit<'a> {
     Enter(&'a Value, usize),
-    Leave(&'a Value, usize),
+    Leave(&'a Value, (u8, usize)),
 }
 fn lookup(
     value: &Value,
-    identities: &[Identity],
+    identities: &Identities,
     meter: &Meter,
 ) -> Result<Option<(usize, usize)>, TransferError> {
     let Some((kind, address)) = key(value) else {
         return Ok(None);
     };
-    for (known_kind, known_address, result) in identities {
-        meter.work(1)?;
-        if kind == *known_kind && address == *known_address {
-            return result.map(Some).ok_or_else(invalid);
-        }
-    }
-    Err(invalid())
+    meter.identity_work(identities.len())?;
+    identities
+        .get(&(kind, address))
+        .copied()
+        .flatten()
+        .map(Some)
+        .ok_or_else(invalid)
 }
 
 #[cfg(test)]
@@ -594,7 +612,7 @@ fn freeze_using(
     mut meter: Meter,
 ) -> Result<TransferPacket, TransferError> {
     meter.payload::<Value>(1)?;
-    let mut identities: Vec<Identity> = Vec::new();
+    let mut identities = Identities::new();
     let mut nodes = Vec::new();
     let mut pending = Vec::new();
     meter.grow(&mut pending, 1)?;
@@ -610,15 +628,9 @@ fn freeze_using(
                     atom(value, None)?;
                     continue;
                 };
-                let mut known = None;
-                for (old_kind, old_address, result) in &identities {
-                    meter.work(1)?;
-                    if (kind, address) == (*old_kind, *old_address) {
-                        known = Some(result.ok_or_else(invalid)?);
-                        break;
-                    }
-                }
-                if let Some((_, height)) = known {
+                meter.identity_work(identities.len())?;
+                if let Some(known) = identities.get(&(kind, address)) {
+                    let (_, height) = known.ok_or_else(invalid)?;
                     meter.depth(
                         depth
                             .checked_add(height - 1)
@@ -627,9 +639,11 @@ fn freeze_using(
                     continue;
                 }
                 meter.run.nodes(1)?;
-                meter.grow(&mut identities, 1)?;
-                let identity = identities.len();
-                identities.push((kind, address, None));
+                meter.identity_insert::<(u8, usize), Option<(usize, usize)>>(
+                    identities.len(),
+                )?;
+                let identity = (kind, address);
+                identities.insert(identity, None);
                 meter.grow(&mut pending, 1)?;
                 pending.push(Visit::Leave(value, identity));
                 if let Value::Seq(parts) | Value::Tuple(parts) = value {
@@ -707,7 +721,9 @@ fn freeze_using(
                     }
                     _ => return Err(invalid()),
                 };
-                identities[identity].2 = Some((nodes.len(), height));
+                meter.identity_work(identities.len())?;
+                *identities.get_mut(&identity).ok_or_else(invalid)? =
+                    Some((nodes.len(), height));
                 nodes.push(node);
             }
         }
@@ -1132,6 +1148,25 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn distinct_data_identity_work_scales_below_quadratic() {
+        let work = |count| {
+            let value = Value::seq(
+                (0..count)
+                    .map(|index| Value::text(&alloc::format!("{index}")))
+                    .collect(),
+            );
+            freeze(&value, None, TransferLimits::default())
+                .unwrap()
+                .charges()
+                .run
+                .work
+        };
+        let small = work(1000);
+        assert!(work(2000) < small * 3);
+        assert!(work(10_000) < TransferLimits::default().run.work);
+    }
+
     #[test]
     fn numeric_data_exports_and_imports_enforce_value_invariants() {
         let small = Value::Big(Rc::new(BigInt {
