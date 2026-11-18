@@ -441,6 +441,22 @@ Trim splits once into scalar strings, folds bounds, then takes, drops and joins;
 it allocates intermediate collections and uses the existing VM fuel budget.
 This is no zero-copy, allocator ceiling, throughput, or hardware-fit guarantee.
 
+## Portable time arithmetic with supplied declarations
+
+Register each `(namespace, text)` in `fipe::library::time::DECLARATIONS` with
+`Declarations::module`, in list order: `time_types`, then `time_effects`.
+Prepare `fipe::library::time::SOURCES` with the `std` root to select exactly
+`std` and `std.time`. Duration uses unsigned 64-bit integer nanoseconds;
+Timestamp uses signed 64-bit Unix-epoch nanoseconds. Their checked constructors
+and arithmetic run without handlers, clocks or timer initialization.
+
+The original Host `Instant` and effect signatures are declarations only.
+`now` aliases `monotonic_now`; reachable monotonic, wall and sleep calls need
+separately installed handlers. Error constructors use `time_types.Range`,
+`time_types.Overflow` and `time_types.Order` after `use time_types`; the
+`time.Error` re-export does not re-export constructors. The combined profile
+below does not select time.
+
 ## Combined path-and-JSON source profile
 
 `fipe::library::SOURCES` supplies one canonical source each for `std`, `std.path`,

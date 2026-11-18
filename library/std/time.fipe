@@ -1,0 +1,118 @@
+## Checked integer nanosecond arithmetic with separately supplied time effects.
+
+use time_types
+pub use time_types.[Duration, Timestamp, Instant, Error]
+pub use time_effects.[monotonic_now, wall_now, elapsed, sleep]
+pub use time_effects.monotonic_now as now
+
+## Validate a duration in the inclusive unsigned 64-bit nanosecond range.
+pub duration:
+    Integer ->                                                             Result<Duration, Error> =
+    n => {
+    if n < 0 {
+        Err time_types.Range
+    } else if n > 18446744073709551615 {
+        Err time_types.Range
+    } else {
+        Ok (Duration n)
+    }
+}
+
+## Return the exact integer nanosecond count.
+pub nanoseconds:
+    Duration ->                                                                            Integer =
+    d =>
+    d
+
+## Add durations, refusing a result above the duration limit.
+pub add:
+    Duration ->                        Duration ->                        Result<Duration, Error> =
+    a                                  b => {
+    n = a + b
+    if n > 18446744073709551615 {
+        Err time_types.Overflow
+    } else {
+        Ok (Duration n)
+    }
+}
+
+## Subtract the second duration, refusing reversed order.
+pub subtract:
+    Duration ->                        Duration ->                        Result<Duration, Error> =
+    a                                  b => {
+    if b > a {
+        Err time_types.Order
+    } else {
+        Ok (Duration (a - b))
+    }
+}
+
+## Multiply by a nonnegative integer, refusing duration overflow.
+pub scale:
+    Duration ->                         Integer ->                         Result<Duration, Error> =
+    d                                   factor => {
+    if factor < 0 {
+        Err time_types.Range
+    } else {
+        n = d * factor
+        if n > 18446744073709551615 {
+            Err time_types.Overflow
+        } else {
+            Ok (Duration n)
+        }
+    }
+}
+
+## Validate signed 64-bit Unix-epoch nanoseconds, including pre-epoch values.
+pub timestamp:
+    Integer ->                                                            Result<Timestamp, Error> =
+    n => {
+    if n < -9223372036854775808 {
+        Err time_types.Range
+    } else if n > 9223372036854775807 {
+        Err time_types.Range
+    } else {
+        Ok (Timestamp n)
+    }
+}
+
+## Return exact signed Unix-epoch nanoseconds.
+pub unix_nanoseconds:
+    Timestamp ->                                                                           Integer =
+    t =>
+    t
+
+## Move forward by a duration, refusing timestamp overflow.
+pub shift:
+    Timestamp ->                       Duration ->                       Result<Timestamp, Error> =
+    t                                  d => {
+    n = t + d
+    if n > 9223372036854775807 {
+        Err time_types.Overflow
+    } else {
+        Ok (Timestamp n)
+    }
+}
+
+## Move backward by a duration, refusing timestamp overflow.
+pub rewind:
+    Timestamp ->                       Duration ->                       Result<Timestamp, Error> =
+    t                                  d => {
+    n = t - d
+    if n < -9223372036854775808 {
+        Err time_types.Overflow
+    } else {
+        Ok (Timestamp n)
+    }
+}
+
+## Return end minus start, refusing reversed timestamp order.
+pub between:
+    Timestamp ->                       Timestamp ->                       Result<Duration, Error> =
+    start                              end => {
+    if end < start {
+        Err time_types.Order
+    } else {
+        Ok (Duration (end - start))
+    }
+}

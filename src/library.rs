@@ -10,6 +10,7 @@ pub mod ds;
 pub mod json;
 pub mod path;
 pub mod text;
+pub mod time;
 pub mod yaml;
 
 use crate::{
