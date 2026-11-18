@@ -2121,6 +2121,7 @@ impl Executable {
         meter.edges(3)?;
         let mut unit = ir::Unit {
             tables: Rc::clone(&latest.tables),
+            written_members: Vec::new(),
             main: roots,
             parameters: Vec::new(),
             plan: Vec::new(),

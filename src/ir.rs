@@ -10,6 +10,9 @@ use core::cell::{Ref, RefCell};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unit {
     pub(crate) tables: Rc<RefCell<Tables>>,
+    /// Member definitions added by this session line, delivered even when
+    /// only a callable stored by an earlier line can select them.
+    pub(crate) written_members: Vec<usize>,
     pub parameters: Vec<usize>,
     pub main: Vec<usize>,
     /// Actual executable open entries. Caller diagnostic projections remain

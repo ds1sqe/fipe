@@ -12,6 +12,7 @@ impl Index {
     }
 
     pub fn session(&mut self, line: usize, typed: &crate::typed::Typed) {
+        self.store.written_members = Some(Vec::new());
         let home = Origin::Line(line);
         self.home = Some(home.clone());
         while self.weak_slots.len() < typed.weak.bindings().len() {
@@ -37,6 +38,10 @@ impl Index {
             *self.store.session_meaning_mut(self.weak_slots[index]) = value;
         }
         self.weak_before.remove(&origin);
+    }
+
+    pub(crate) fn take_written_members(&mut self) -> Vec<usize> {
+        self.store.written_members.take().unwrap_or_default()
     }
 }
 
@@ -203,6 +208,8 @@ impl Index {
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     tables: Rc<RefCell<ir::Tables>>,
+    /// Collected only while emitting a session line; scripts need no delivery.
+    written_members: Option<Vec<usize>>,
     slots: BTreeMap<(Origin, crate::token::Span), usize>,
     shapes: BTreeMap<TypeName, (Origin, Shape)>,
     visible: BTreeMap<crate::token::Span, usize>,
@@ -438,6 +445,11 @@ impl Store {
                 Undo::Rows(dispatch, tables.dispatch[dispatch].rows.len())
             })
         });
+        if let (Some(written), ir::Implementation::Definition { index, .. }) =
+            (&mut self.written_members, &row.target)
+        {
+            written.push(*index);
+        }
         self.tables.borrow_mut().dispatch[dispatch].rows.push(row);
     }
 

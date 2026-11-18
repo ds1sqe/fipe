@@ -450,6 +450,7 @@ product_struct!(FrozenTypedMemberContract, crate::typed::MemberContract, {
 
 product_struct!(FrozenIrUnit, crate::ir::Unit, {
     tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
+    written_members: Vec<usize>,
     parameters: Vec<usize>,
     main: Vec<usize>,
     plan: Vec<crate::ir::Entry>,

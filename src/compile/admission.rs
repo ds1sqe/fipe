@@ -278,6 +278,7 @@ pub fn compile(
         Some(meter),
     )?;
     let main = lowering.main(&unit.main)?;
+    lowering.deliver_written(&unit.written_members)?;
     let inits = (0..tables.modules.len())
         .map(|module| {
             lowering

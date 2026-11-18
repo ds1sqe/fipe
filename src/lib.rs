@@ -27,5 +27,8 @@ pub mod token;
 pub mod typed;
 pub mod types;
 pub mod value;
+/// Run accepted session lines in order on the same [`vm::Machine`]: later
+/// lines rely on values and member bodies delivered by earlier runs.
+///
 pub mod vm;
 mod words;

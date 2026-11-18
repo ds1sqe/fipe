@@ -39,6 +39,7 @@ pub fn compile(unit: &ir::Unit) -> mir::Program {
         let mut lowering =
             Lowering::new(&tables, stored(&tables, false, None)?, None)?;
         let main = lowering.main(&unit.main)?;
+        lowering.deliver_written(&unit.written_members)?;
         let inits = (0..tables.modules.len())
             .map(|module| {
                 lowering
@@ -770,6 +771,16 @@ impl Lowering<'_> {
                 }
             }
         };
+        Ok(())
+    }
+
+    /// Earlier stored callables can select these members after this line runs.
+    fn deliver_written(&mut self, written: &[usize]) -> Lowered<()> {
+        for &definition in written {
+            if self.function_body(definition)?.is_none() {
+                self.reach_global(definition);
+            }
+        }
         Ok(())
     }
 

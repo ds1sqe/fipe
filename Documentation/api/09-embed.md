@@ -600,7 +600,10 @@ A session holds the prelude and the host's declaration files, given at
 construction, the accepted lines and the file modules loaded so far. A session
 is a sequence of lines, each checked against the definitions accepted before it,
 so a later definition of a name shadows for the lines after it and never changes
-an accepted line. Within one line the rules are a file's; an accepted line's
+an accepted line's lexical identity. Claim uses select the current member,
+including in callables stored before a later impl. Run every accepted line in
+order on the same machine: later lines rely on values and member bodies
+delivered by earlier ones. Within one line the rules are a file's; an accepted line's
 declarations are the session's own, so a later line may write an impl of its
 type or read its private fields. `line` accepts a line when it has no diagnostic
 of its own; `query` checks without accepting, and generalizes an expression line
