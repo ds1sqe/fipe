@@ -423,6 +423,8 @@ impl<'a> InputRoots<'a> {
             unadmitted: Vec::new(),
             applied: Vec::new(),
             stored_reads: Vec::new(),
+            preflight_values: Vec::new(),
+            stored_roots: Vec::new(),
         };
         if let Some(prepared) = prepared {
             prepared.visit_entries(machine, meter, |body, meanings| {
@@ -2226,6 +2228,18 @@ pub(super) struct Trace<'a> {
     /// Contexts that read a global main stores as main stored it
     /// ([`Self::stored_by_main`]); each must run only after main returned.
     stored_reads: Vec<usize>,
+    /// Successful VM preflights only. These authentic values stay immutably
+    /// borrowed with this proof's program, including each packed view's types.
+    preflight_values: Vec<&'a Value>,
+    stored_roots: Vec<StoredRoots<'a>>,
+}
+
+/// Pure value/type validation under the trace's fixed program and body owners.
+/// Graph contexts and readiness are deliberately absent from this record.
+struct StoredRoots<'a> {
+    value: &'a Value,
+    expected: Forest,
+    roots: Rc<InputRoots<'a>>,
 }
 /// Main's run context and the stores of one global in main: (block,
 /// statement, stored value) each.
@@ -5538,6 +5552,67 @@ impl<'a> Trace<'a> {
         }
         Ok((!jobs.is_empty()).then_some((entry, position, jobs)))
     }
+    fn stored_roots(
+        &mut self,
+        value: &'a Value,
+        expected: &ir::Type,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Rc<InputRoots<'a>>, RunError> {
+        meter.work(1)?;
+        for prior in &self.stored_roots {
+            meter.work(1)?;
+            if core::ptr::eq(prior.value, value)
+                && crate::vm::admission::types_equal(
+                    &prior.expected.0[0],
+                    expected,
+                    meter,
+                )?
+            {
+                return Ok(Rc::clone(&prior.roots));
+            }
+        }
+        let mut roots = InputRoots::collect(
+            value,
+            expected,
+            &self.program.tables.borrow(),
+            &self.prelude,
+            meter,
+        )?;
+        roots.closure_parts(self.program, self.shapes, &self.prelude, meter)?;
+        let expected = crate::vm::admission::copy_type(expected, meter)?;
+        meter.nodes(2)?;
+        meter.edges(2)?;
+        meter.work(1)?;
+        let roots = Rc::new(roots);
+        self.stored_roots.push(StoredRoots {
+            value,
+            expected,
+            roots: Rc::clone(&roots),
+        });
+        Ok(roots)
+    }
+
+    fn preflight_stored(
+        &mut self,
+        value: &'a Value,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        // The proof fixes the tables; this validation has no caller schema.
+        // Borrow the Value itself, not a payload shared by different views.
+        meter.work(1)?;
+        for prior in &self.preflight_values {
+            meter.work(1)?;
+            if core::ptr::eq(*prior, value) {
+                return Ok(());
+            }
+        }
+        crate::vm::admission::preflight_value(self.program, value, meter)?;
+        meter.nodes(1)?;
+        meter.edges(1)?;
+        meter.work(1)?;
+        self.preflight_values.push(value);
+        Ok(())
+    }
     fn preflight_source(
         &mut self,
         source: ValueSource<'a>,
@@ -7959,19 +8034,10 @@ impl<'a> Trace<'a> {
                                 }
                             }
                         } else if let ValueSource::Value(value) = source {
-                            let mut roots = InputRoots::collect(
-                                value,
-                                expected,
-                                &program.tables.borrow(),
-                                &self.prelude,
-                                meter,
-                            )?;
-                            roots.closure_parts(
-                                program,
-                                self.shapes,
-                                &self.prelude,
-                                meter,
-                            )?;
+                            let roots =
+                                self.stored_roots(value, expected, meter)?;
+                            // Replay graph retention: source and reachability facts
+                            // may have grown since this immutable value was checked.
                             self.retain_roots(&roots, meter)?;
                         }
                     }
@@ -9866,9 +9932,7 @@ impl<'a> Trace<'a> {
                         continue;
                     }
                     if let ValueSource::Value(value) = source {
-                        crate::vm::admission::preflight_value(
-                            program, value, meter,
-                        )?;
+                        self.preflight_stored(value, meter)?;
                         continue;
                     }
                     // Data-only values hold no code to preflight; the reply
@@ -12033,6 +12097,8 @@ fn borrowed_values<'a>(
         unadmitted: Vec::new(),
         applied: Vec::new(),
         stored_reads: Vec::new(),
+        preflight_values: Vec::new(),
+        stored_roots: Vec::new(),
     };
     let (sources, _complete) =
         trace.sources(program, references, query, meter)?;
@@ -12067,6 +12133,212 @@ mod tests {
 
     type Shapes = Vec<Option<Rc<crate::compile::admission::BodyShape>>>;
     type GraphLabels = Result<Vec<alloc::string::String>, RunError>;
+
+    fn preflight_trace<'a>(
+        program: &'a crate::mir::Program,
+        machine: &'a Machine,
+    ) -> Trace<'a> {
+        InputRoots {
+            callables: Vec::new(),
+        }
+        .calls(
+            program,
+            &[],
+            &[],
+            machine,
+            &Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn stored_preflight_memo_pays_first_traversal_and_each_lookup() {
+        let code = Executable::check_source(
+            "()",
+            crate::decl::Declarations::new(),
+            Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let machine = Machine::new(None);
+        let value = Value::seq(vec![Value::Unit; 100]);
+        let program = &code.0.program;
+        let mut trace = preflight_trace(program, &machine);
+        let direct = Rc::new(RunMeter::new(RunLimits::default()));
+        crate::vm::admission::preflight_value(program, &value, &direct)
+            .unwrap();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        trace.preflight_stored(&value, &meter).unwrap();
+        let first = meter.charges();
+        let paid = direct.charges();
+        assert_eq!(
+            (first.nodes, first.edges, first.work),
+            (paid.nodes + 1, paid.edges + 1, paid.work + 4)
+        );
+        let hit = Rc::new(RunMeter::new(RunLimits {
+            nodes: 0,
+            edges: 0,
+            members: 0,
+            work: 2,
+        }));
+        trace.preflight_stored(&value, &hit).unwrap();
+        assert_eq!(hit.charges().work, 2);
+        let short = Rc::new(RunMeter::new(RunLimits {
+            work: 1,
+            ..RunLimits::default()
+        }));
+        assert!(matches!(
+            trace.preflight_stored(&value, &short),
+            Err(RunError::LimitExceeded {
+                bound: RunBound::Work,
+                ..
+            })
+        ));
+        assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn stored_preflight_memo_separates_packed_views_and_never_retains_refusal()
+    {
+        let code = Executable::check_source(
+            "()",
+            crate::decl::Declarations::new(),
+            Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let machine = Machine::new(None);
+        let payload = Value::seq(vec![Value::Unit; 3]);
+        let packed = |source| {
+            Value::Packed(Rc::new(
+                crate::value::Packed::from_data(
+                    source,
+                    ir::Type::Unit,
+                    &payload,
+                )
+                .unwrap(),
+            ))
+        };
+        let valid = packed(ir::Type::Unit);
+        let invalid = packed(ir::Type::Meaning {
+            index: usize::MAX,
+            arguments: Vec::new(),
+        });
+        let (Value::Packed(a), Value::Packed(b)) = (&valid, &invalid) else {
+            unreachable!()
+        };
+        let (Value::Seq(a), Value::Seq(b)) = (a.value(), b.value()) else {
+            unreachable!()
+        };
+        assert!(Rc::ptr_eq(a, b));
+        let mut trace = preflight_trace(&code.0.program, &machine);
+        let fresh = || Rc::new(RunMeter::new(RunLimits::default()));
+        assert!(trace.preflight_stored(&invalid, &fresh()).is_err());
+        assert!(trace.preflight_values.is_empty());
+        trace.preflight_stored(&valid, &fresh()).unwrap();
+        assert!(trace.preflight_stored(&invalid, &fresh()).is_err());
+        assert!(trace.preflight_stored(&invalid, &fresh()).is_err());
+        assert_eq!(trace.preflight_values.len(), 1);
+    }
+
+    #[test]
+    fn stored_preflight_memo_separates_expected_types() {
+        let code = Executable::check_source(
+            "()",
+            crate::decl::Declarations::new(),
+            Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let machine = Machine::new(None);
+        let stored = Value::seq(vec![Value::Unit; 10]);
+        let array = |element| ir::Type::Array {
+            element: Box::new(element),
+            length: Box::new(ir::Type::Number(10.into())),
+        };
+        let valid = array(ir::Type::Unit);
+        let invalid = array(ir::Type::Tuple(vec![ir::Type::Unit]));
+        let mut trace = preflight_trace(&code.0.program, &machine);
+        let fresh = || Rc::new(RunMeter::new(RunLimits::default()));
+        assert!(trace.stored_roots(&stored, &invalid, &fresh()).is_err());
+        assert!(trace.stored_roots.is_empty());
+        let roots = trace.stored_roots(&stored, &valid, &fresh()).unwrap();
+        assert!(Rc::ptr_eq(
+            &roots,
+            &trace.stored_roots(&stored, &valid, &fresh()).unwrap()
+        ));
+        assert!(trace.stored_roots(&stored, &invalid, &fresh()).is_err());
+        assert_eq!(trace.stored_roots.len(), 1);
+    }
+
+    #[test]
+    fn stored_preflight_memo_revalidates_replaced_value_in_next_proof() {
+        use crate::value::resource::{
+            Descriptor, ResourceDomain, ResourceType,
+        };
+        let code = Executable::check_source(
+            "()",
+            crate::decl::Declarations::new(),
+            Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let machine = Machine::new(None);
+        let stale = ResourceType(Rc::new(Descriptor {
+            root: Forest(vec![ir::Type::Meaning {
+                index: 0,
+                arguments: Vec::new(),
+            }]),
+            stamps: vec![Rc::new(())],
+        }));
+        let mut stored = Value::seq(vec![Value::Unit; 100]);
+        let address = core::ptr::from_ref(&stored);
+        let expected = ir::Type::Array {
+            element: Box::new(ir::Type::Unit),
+            length: Box::new(ir::Type::Number(100.into())),
+        };
+        let fresh = || Rc::new(RunMeter::new(RunLimits::default()));
+        {
+            let mut first = preflight_trace(&code.0.program, &machine);
+            first.stored_roots(&stored, &expected, &fresh()).unwrap();
+            assert!(first
+                .preflight_source(
+                    ValueSource::Value(&stored),
+                    &code.0.program,
+                    &[],
+                    &fresh()
+                )
+                .unwrap());
+        }
+        let mut parts = vec![Value::Unit; 99];
+        parts.push(ResourceDomain::new().issue(&stale, Rc::from(&b"late"[..])));
+        stored = Value::seq(parts);
+        assert_eq!(core::ptr::from_ref(&stored), address);
+        let mut second = preflight_trace(&code.0.program, &machine);
+        assert!(second.stored_roots(&stored, &expected, &fresh()).is_err());
+        assert!(second.stored_roots.is_empty());
+        assert!(
+            second
+                .preflight_source(
+                    ValueSource::Value(&stored),
+                    &code.0.program,
+                    &[],
+                    &fresh()
+                )
+                .is_err(),
+            "a stale resource only in the last element must be visited again"
+        );
+        assert!(second.preflight_values.is_empty());
+        assert_eq!(machine.charged(), 0);
+    }
 
     #[test]
     fn actual_call_edges_activate_existing_contexts_without_reentering_retained_code(
@@ -20968,6 +21240,8 @@ mod tests {
                 unadmitted: trace.unadmitted.clone(),
                 applied: trace.applied.clone(),
                 stored_reads: trace.stored_reads.clone(),
+                preflight_values: Vec::new(),
+                stored_roots: Vec::new(),
             }
         };
         let globals = machine
@@ -21721,6 +21995,15 @@ mod tests {
     #[test]
     fn callback_result_growth_preserves_both_early_and_later_invocation_sources(
     ) {
+        callback_result_growth(false);
+    }
+
+    #[test]
+    fn stored_preflight_memo_keeps_later_callable_collection_sources() {
+        callback_result_growth(true);
+    }
+
+    fn callback_result_growth(stored_collection: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations
             .commands(
@@ -21728,6 +22011,12 @@ mod tests {
             )
             .unwrap();
         let source="initial: Integer -> Integer = n => echo n\nprovide_other = _ => { callback: Integer -> Integer = n => other n\ncallback }\nchoose = flag => if flag { initial } else { provide_other () }\nrelay = callback => callback\ninvoke = callback => callback 7\nwrapper = flag => invoke (relay (flag | choose))\n";
+        let collection_source = alloc::format!("{source}choices = [relay]\nwrapper = flag => invoke (choices.fold (flag | choose) (acc pick => pick acc))\n");
+        let source = if stored_collection {
+            collection_source.as_str()
+        } else {
+            source
+        };
         let (machine, values, shapes) = stored_callback_fixture(
             &alloc::format!("{source}(wrapper, 7, \"s\")"),
             &declarations,
@@ -21832,6 +22121,9 @@ mod tests {
         let mut trace = roots
             .calls(program, &shapes, &references, &machine, &meter)
             .unwrap();
+        if stored_collection {
+            assert!(trace.stored_roots.iter().any(|entry| matches!(entry.value, Value::Seq(parts) if parts.iter().any(|part| matches!(part, Value::Function(_))))), "the authentic stored callable collection was memoized");
+        }
         let charged = meter.charges();
         let early=trace.calls.iter().position(|call|call.site.0==wrapper.body&&matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(body),..} if body==invoke)).unwrap();
         let late=trace.calls.iter().position(|call|call.site.0==choose&&matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(body),..} if body==later)).unwrap();
@@ -21935,6 +22227,8 @@ mod tests {
             unadmitted: Vec::new(),
             applied: Vec::new(),
             stored_reads: Vec::new(),
+            preflight_values: Vec::new(),
+            stored_roots: Vec::new(),
         };
         for empty in [false, true] {
             trace.contexts[0].arguments.clear();
