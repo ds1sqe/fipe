@@ -690,3 +690,53 @@ fn timed_out_owner_and_producer_keep_their_published_outcomes() {
         );
     }
 }
+
+#[test]
+fn start_read_defers_when_another_start_spends_the_pass_attempt() {
+    let mut fixture = Fixture::new();
+    let path = std::env::temp_dir()
+        .join(format!("attempt-file-{}", std::process::id()));
+    std::fs::write(&path, b"abc").unwrap();
+    fixture.host.register_file("f", path.clone()).unwrap();
+    fixture.host.grant_start("f", true).unwrap();
+    fixture.execute("work.start_stream_read (work.stream \"a\")", None, false);
+    fixture.execute("work.start_read (work.file \"f\")", None, false);
+    for entry in &fixture.scope.entries {
+        let mut running = entry.running.borrow_mut();
+        for _ in 0..100 {
+            let stop = running.machine.next_stop(RunLimits::default()).unwrap();
+            assert!(!matches!(stop, Stop::Done(_)), "unexpected {stop:?}");
+            if let Stop::Request(Request::Call { declaration, .. }) = stop {
+                let start = {
+                    let view = running.machine.view().unwrap();
+                    view.tables().declarations[declaration]
+                        .label
+                        .starts_with("start_")
+                };
+                if start {
+                    break;
+                }
+                let Route::Reply(result) = running.dispatch(&fixture.host)
+                else {
+                    panic!("inline acquisition")
+                };
+                running
+                    .answer(result.map_err(|e| format!("{e:?}")))
+                    .unwrap();
+            }
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+    // No grant: dispatching the deferred File start would visibly fault.
+    fixture.host.grant_start("f", false).unwrap();
+    fixture.scope.limits.attempts = 1;
+    fixture.scope.limits.stops = 2;
+    fixture.scope.cursor = 0;
+    fixture.scope.drive(&mut fixture.host).unwrap();
+    assert_eq!(fixture.host.state.borrow().native.works.len(), 1);
+    let mut deferred = fixture.scope.entries[1].running.borrow_mut();
+    assert!(matches!(
+        deferred.machine.next_stop(RunLimits::default()).unwrap(),
+        Stop::Request(_)
+    ));
+}

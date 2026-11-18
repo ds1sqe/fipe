@@ -1654,6 +1654,28 @@ mod tests {
     }
 
     #[test]
+    fn get_uses_read_rights_without_atomic_authority() {
+        let (provider, grant, mut context, mut host) =
+            setup(DataLimits::default());
+        grant
+            .set(DataGrants {
+                atomic: false,
+                ..full()
+            })
+            .unwrap();
+        assert_eq!(
+            run(&mut context, &mut host, "data.get (data.record \"r\")"),
+            Value::Int(2)
+        );
+        let checked = context.prepare("data.load (data.record \"r\")").unwrap();
+        refusal(
+            context.execute(&mut host, &checked, None).unwrap().1,
+            "Denied",
+        );
+        assert_eq!(provider.status().unwrap().successful_reads(), 1);
+    }
+
+    #[test]
     fn encoded_bytes_reorder_write_and_numeric_admission_are_real() {
         use fipe::{token::Magnitude, value::BigInt};
         let (p, _, mut c, mut h) = setup(DataLimits::default());
