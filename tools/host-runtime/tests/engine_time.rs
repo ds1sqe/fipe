@@ -517,7 +517,7 @@ fn every_prepare_refusal_preserves_existing_instants_and_imports() {
         },
         fipe::library::Source {
             name: "bad_type",
-            text: "pub n = 1 + true",
+            text: "pub n = 1 + ()",
             dependencies: &[],
         },
         fipe::library::Source {
@@ -541,7 +541,7 @@ fn every_prepare_refusal_preserves_existing_instants_and_imports() {
     for source in [
         "use absent\n1",
         "{",
-        "1 + true",
+        "1 + ()",
         "use bad_syntax\n1",
         "use bad_type\n1",
         "use bad_resource\n1",

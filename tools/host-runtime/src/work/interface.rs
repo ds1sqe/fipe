@@ -36,6 +36,8 @@ pub struct Selection<'a> {
 /// A Context reset creates new checked type witnesses: earlier Instants are
 /// refused at the input boundary before a handler runs. With the same original
 /// witness, a foreign clock issuer instead produces the time error `Domain`.
+/// Scoped tasks accept Work/View inputs only and obtain Instants by reading
+/// the clock inside the program; `Context::execute` can take Instant inputs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TimeGroups {
     /// `monotonic_now` and `elapsed` (also `now` through its source alias).

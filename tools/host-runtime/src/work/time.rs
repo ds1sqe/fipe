@@ -281,6 +281,49 @@ mod tests {
         assert!(host.clock_now().is_ok());
     }
 
+    #[test]
+    fn scoped_external_instant_refuses_before_admission_accounting_or_sampling()
+    {
+        let mut context = context(true, false);
+        let mut host = Host::with_limits(Limits::default()).unwrap();
+        host.grant_time(TimeGroups {
+            monotonic: true,
+            ..TimeGroups::default()
+        });
+        let checked = context.prepare("time.now ()").unwrap();
+        let Progress::Done(Ok(Value::Record(result))) =
+            context.execute(&mut host, &checked, None).unwrap().1
+        else {
+            panic!("Instant")
+        };
+        let retained = result.fields[0].clone();
+        let checked = context.prepare("a => time.elapsed a a").unwrap();
+        let mut scope = host.scope(Limits::default()).unwrap();
+        let clock = host.state.borrow().clock.clone();
+        let last = clock.borrow().source.last_standard_sample().unwrap();
+        let global = host.accounting().unwrap();
+        let local = scope.accounting();
+        CALLS.with(|calls| calls.set(0));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert_eq!(
+            scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    Some(retained),
+                    super::super::OperationOptions::None
+                )
+                .err(),
+            Some(Refusal::Issuer)
+        );
+        assert_eq!(CALLS.with(std::cell::Cell::get), 0);
+        assert_eq!(host.accounting().unwrap(), global);
+        assert_eq!(scope.accounting(), local);
+        assert_eq!(clock.borrow().source.last_standard_sample(), Some(last));
+        assert!(Rc::ptr_eq(&clock, &host.state.borrow().clock));
+    }
+
     #[cfg(all(unix, feature = "native-io"))]
     #[test]
     fn ten_thousand_work_resets_release_every_old_clock_binding() {

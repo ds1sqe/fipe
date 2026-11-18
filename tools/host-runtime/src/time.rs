@@ -137,6 +137,14 @@ impl ClockSource {
         Ok(offset)
     }
 
+    #[cfg(test)]
+    pub(crate) const fn last_standard_sample(&self) -> Option<Instant> {
+        match self.mode {
+            Mode::Standard { last, .. } => Some(last),
+            Mode::Custom { .. } => None,
+        }
+    }
+
     fn sample(&mut self) -> Result<u64, Error> {
         self.status()?;
         if matches!(self.mode, Mode::Standard { .. }) {
