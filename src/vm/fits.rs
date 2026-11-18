@@ -148,19 +148,20 @@ fn visit<'a>(
         syntax,
         mode,
     };
-    paid.edges(1)?;
+    paid.layout_edges(1)?;
+    paid.transfer_alloc::<(&Value, Forest)>(1)?;
     let mut pending =
         vec![(value, materialize(ty, &[], &[], syntax, paid, &mut Ok)?)];
     let mut seen: Vec<((u8, usize), Forest)> = Vec::new();
     let mut deferred = false;
     while let Some((value, owned)) = pending.pop() {
-        paid.nodes(1)?;
-        paid.pay(1)?;
+        paid.layout_nodes(1)?;
+        paid.layout_pay(1)?;
         let ty = &owned.0[0];
         if let Some(identity) = super::resource::allocation(value) {
             let mut known = false;
             for (prior, expected) in &seen {
-                paid.pay(1)?;
+                paid.layout_pay(1)?;
                 if *prior == identity
                     && super::resource::equal_current(ty, &expected.0[0], paid)?
                 {
@@ -171,8 +172,9 @@ fn visit<'a>(
             if known {
                 continue;
             }
-            paid.nodes(1)?;
-            paid.edges(1)?;
+            paid.layout_nodes(1)?;
+            paid.layout_edges(1)?;
+            paid.transfer_vec::<((u8, usize), Forest)>(1)?;
             seen.push((
                 identity,
                 materialize(ty, &[], &[], syntax, paid, &mut Ok)?,
@@ -227,15 +229,17 @@ impl Fit<'_> {
         deferred: &mut bool,
     ) -> Result<bool, crate::value::Reason> {
         let Self { paid, syntax, .. } = *self;
-        let mut queue =
-            |value, part: &ir::Type| -> Result<(), crate::value::Reason> {
-                paid.edges(1)?;
-                pending.push((
-                    value,
-                    materialize(part, &[], &[], syntax, paid, &mut Ok)?,
-                ));
-                Ok(())
-            };
+        let mut queue = |value,
+                         part: &ir::Type|
+         -> Result<(), crate::value::Reason> {
+            paid.layout_edges(1)?;
+            paid.transfer_vec::<(&Value, crate::value::resource::Forest)>(1)?;
+            pending.push((
+                value,
+                materialize(part, &[], &[], syntax, paid, &mut Ok)?,
+            ));
+            Ok(())
+        };
         Ok(match (ty, value) {
             (ir::Type::Unit, Value::Unit)
             | (ir::Type::Function { .. }, Value::Function(_)) => true,
@@ -326,15 +330,17 @@ impl Fit<'_> {
         } = *self;
         let (index, arguments) = nominal;
         let index = &index;
-        let mut queue =
-            |value, part: &ir::Type| -> Result<(), crate::value::Reason> {
-                paid.edges(1)?;
-                pending.push((
-                    value,
-                    materialize(part, &[], &[], syntax, paid, &mut Ok)?,
-                ));
-                Ok(())
-            };
+        let mut queue = |value,
+                         part: &ir::Type|
+         -> Result<(), crate::value::Reason> {
+            paid.layout_edges(1)?;
+            paid.transfer_vec::<(&Value, crate::value::resource::Forest)>(1)?;
+            pending.push((
+                value,
+                materialize(part, &[], &[], syntax, paid, &mut Ok)?,
+            ));
+            Ok(())
+        };
         let Some(meaning) = tables.meanings.get(*index) else {
             return Ok(false);
         };
@@ -380,7 +386,8 @@ impl Fit<'_> {
                     for (field, value) in
                         constructor.fields.iter().zip(&record.fields)
                     {
-                        paid.edges(1)?;
+                        paid.layout_edges(1)?;
+                        paid.transfer_vec::<(&Value, crate::value::resource::Forest)>(1)?;
                         pending.push((
                             value,
                             materialize(
@@ -613,6 +620,22 @@ fn spell_with(
 mod tests {
     use super::*;
     use alloc::boxed::Box;
+
+    #[test]
+    fn ordinary_fit_does_not_enter_transfer_prepayment() {
+        let tables = ir::Tables::default();
+        let prelude = Prelude::new(&tables);
+        let meter = alloc::rc::Rc::new(crate::admission::RunMeter::new(
+            crate::admission::RunLimits::default(),
+        ));
+        let work =
+            super::super::resource::Work::bounded(alloc::rc::Rc::clone(&meter));
+        let value =
+            Value::Tuple(alloc::rc::Rc::new(vec![Value::Unit, Value::Unit]));
+        let ty = ir::Type::Tuple(vec![ir::Type::Unit, ir::Type::Unit]);
+        assert!(fits(&value, &ty, &tables, &prelude, &work).unwrap());
+        assert_eq!(meter.transfer_layout_calls(), 0);
+    }
 
     #[test]
     fn spelling_preserves_grouping_and_argument_order() {

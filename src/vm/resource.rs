@@ -135,6 +135,95 @@ impl Work {
         self.spent.set(self.spent.get().saturating_add(units));
         Ok(())
     }
+    /// Layout reservations affect only a transfer meter, never ordinary fuel.
+    pub(super) fn transfer_alloc<T>(&self, count: usize) -> Result<(), Reason> {
+        if let Some(meter) =
+            self.admission.as_ref().filter(|meter| meter.is_transfer())
+        {
+            #[cfg(test)]
+            meter.record_transfer_layout();
+            meter
+                .transfer_allocation::<T>(count)
+                .map_err(|_| Reason::Budget)?;
+        }
+        Ok(())
+    }
+    pub(super) fn transfer_vec<T>(&self, count: usize) -> Result<(), Reason> {
+        if !self
+            .admission
+            .as_ref()
+            .is_some_and(|meter| meter.is_transfer())
+        {
+            return Ok(());
+        }
+        if count != 0 {
+            let minimum = if core::mem::size_of::<T>() == 1 { 8 } else { 4 };
+            self.transfer_alloc::<T>(
+                count
+                    .checked_mul(4)
+                    .ok_or_else(|| self.overflow())?
+                    .max(minimum),
+            )?;
+        }
+        Ok(())
+    }
+    pub(super) fn layout_nodes(&self, count: usize) -> Result<(), Reason> {
+        self.admission
+            .as_ref()
+            .filter(|meter| meter.is_transfer())
+            .map_or_else(
+                || self.nodes(count),
+                |meter| {
+                    meter
+                        .transfer_charge(crate::admission::Charges {
+                            nodes: count,
+                            work: u64::try_from(count).unwrap_or(u64::MAX),
+                            ..crate::admission::Charges::default()
+                        })
+                        .map_err(|_| Reason::Budget)
+                },
+            )
+    }
+    pub(super) fn layout_edges(&self, count: usize) -> Result<(), Reason> {
+        self.admission
+            .as_ref()
+            .filter(|meter| meter.is_transfer())
+            .map_or_else(
+                || self.edges(count),
+                |meter| {
+                    meter
+                        .transfer_charge(crate::admission::Charges {
+                            edges: count,
+                            work: u64::try_from(count).unwrap_or(u64::MAX),
+                            ..crate::admission::Charges::default()
+                        })
+                        .map_err(|_| Reason::Budget)
+                },
+            )
+    }
+    pub(super) fn layout_pay(&self, units: u64) -> Result<(), Reason> {
+        let Some(meter) =
+            self.admission.as_ref().filter(|meter| meter.is_transfer())
+        else {
+            return self.pay(units);
+        };
+        meter
+            .transfer_charge(crate::admission::Charges {
+                work: units,
+                ..crate::admission::Charges::default()
+            })
+            .map_err(|_| Reason::Budget)?;
+        if let Some(left) = self.left.get() {
+            if left < units {
+                self.spent.set(self.spent.get().saturating_add(left));
+                self.left.set(Some(0));
+                return Err(Reason::Budget);
+            }
+            self.left.set(Some(left - units));
+        }
+        self.spent.set(self.spent.get().saturating_add(units));
+        Ok(())
+    }
     pub(super) const fn spent(&self) -> u64 {
         self.spent.get()
     }
@@ -165,8 +254,9 @@ pub(super) fn materialize(
     work: &Work,
     map: &mut impl FnMut(usize) -> Result<usize, Reason>,
 ) -> Result<Forest, Reason> {
-    work.pay(u64::try_from(parameters.len()).unwrap_or(u64::MAX))?;
-    work.edges(parameters.len())?;
+    work.layout_pay(u64::try_from(parameters.len()).unwrap_or(u64::MAX))?;
+    work.layout_edges(parameters.len())?;
+    work.transfer_vec::<(usize, &Type)>(parameters.len())?;
     let bindings: Vec<_> =
         parameters.iter().copied().zip(arguments.iter()).collect();
     materialize_bound(ty, &bindings, tables, work, true, map)
@@ -179,14 +269,15 @@ fn materialize_bound<'a>(
     sessions: bool,
     map: &mut impl FnMut(usize) -> Result<usize, Reason>,
 ) -> Result<Forest, Reason> {
-    work.edges(1)?;
+    work.layout_edges(1)?;
+    work.transfer_alloc::<Copy<'_>>(1)?;
     let mut jobs = vec![Copy::Read(ty, true)];
     let mut done = Forest::default();
     while let Some(job) = jobs.pop() {
-        work.pay(1)?;
+        work.layout_pay(1)?;
         match job {
             Copy::Read(ty, substitute) => {
-                work.nodes(1)?;
+                work.layout_nodes(1)?;
                 read_type(
                     ty,
                     substitute,
@@ -198,7 +289,7 @@ fn materialize_bound<'a>(
                 )?;
             }
             Copy::Finish(shape, count) => {
-                finish_type(shape, count, &mut done);
+                finish_type(shape, count, &mut done, work)?;
             }
         }
     }
@@ -371,14 +462,16 @@ fn fixed_session<'a>(
     let mut next = ty;
     let mut seen = Vec::new();
     while let Type::Session(index) = next {
-        work.pay(
+        work.layout_pay(
             u64::try_from(seen.len())
                 .unwrap_or(u64::MAX)
                 .saturating_add(1),
         )?;
         if seen.contains(index) {
+            work.transfer_alloc::<u8>(32)?;
             return Err(Reason::Host("nonconcrete resource identity".into()));
         }
+        work.transfer_vec::<usize>(1)?;
         seen.push(*index);
         if let Some(Some(fixed)) = tables.session_meanings.get(*index) {
             next = fixed;
@@ -401,11 +494,12 @@ fn read_type<'a>(
     let (jobs, done) = builders;
     if substitute {
         if let Type::Parameter(parameter) = ty {
-            work.pay(u64::try_from(bindings.len()).unwrap_or(u64::MAX))?;
+            work.layout_pay(u64::try_from(bindings.len()).unwrap_or(u64::MAX))?;
             if let Some((_, arg)) =
                 bindings.iter().find(|(known, _)| known == parameter)
             {
-                work.edges(1)?;
+                work.layout_edges(1)?;
+                work.transfer_vec::<Copy<'_>>(1)?;
                 jobs.push(Copy::Read(arg, false));
                 return Ok(());
             }
@@ -413,14 +507,17 @@ fn read_type<'a>(
     }
     if let Type::Session(slot) = ty {
         if !sessions {
+            work.transfer_vec::<Type>(1)?;
             done.0.push(Type::Session(*slot));
             return Ok(());
         }
         let next = fixed_session(ty, tables, work)?;
         if matches!(next, Type::Session(_)) {
+            work.transfer_vec::<Type>(1)?;
             done.0.push(Type::Session(*slot));
         } else {
-            work.edges(1)?;
+            work.layout_edges(1)?;
+            work.transfer_vec::<Copy<'_>>(1)?;
             jobs.push(Copy::Read(next, substitute));
         }
         return Ok(());
@@ -435,21 +532,26 @@ fn read_type<'a>(
         Type::Not(_) => 1,
         _ => 0,
     };
-    work.pay(u64::try_from(arity).unwrap_or(u64::MAX))?;
-    work.edges(arity.checked_add(1).ok_or(Reason::Budget)?)?;
+    work.layout_pay(u64::try_from(arity).unwrap_or(u64::MAX))?;
+    work.layout_edges(arity.checked_add(1).ok_or(Reason::Budget)?)?;
+    work.transfer_vec::<&Type>(arity)?;
     let (shape, parts): (_, Vec<&Type>) = match ty {
         Type::Unit => {
+            work.transfer_vec::<Type>(1)?;
             done.0.push(Type::Unit);
             return Ok(());
         }
         Type::Parameter(p) => {
+            work.transfer_vec::<Type>(1)?;
             done.0.push(Type::Parameter(*p));
             return Ok(());
         }
         Type::Number(n) => {
-            work.pay(
+            work.layout_pay(
                 u64::try_from(n.bit_length().div_ceil(64)).unwrap_or(u64::MAX),
             )?;
+            work.transfer_vec::<Type>(1)?;
+            work.transfer_alloc::<u64>(n.bit_length().div_ceil(64))?;
             done.0.push(Type::Number(n.clone()));
             return Ok(());
         }
@@ -469,6 +571,9 @@ fn read_type<'a>(
         Type::Not(inner) => (Shape::Not, vec![inner.as_ref()]),
         Type::Session(_) => unreachable!(),
     };
+    work.transfer_vec::<Copy<'_>>(
+        parts.len().checked_add(1).ok_or_else(|| work.overflow())?,
+    )?;
     jobs.push(Copy::Finish(shape, parts.len()));
     jobs.extend(
         parts
@@ -478,7 +583,24 @@ fn read_type<'a>(
     );
     Ok(())
 }
-fn finish_type(shape: Shape, count: usize, done: &mut Forest) {
+fn finish_type(
+    shape: Shape,
+    count: usize,
+    done: &mut Forest,
+    work: &Work,
+) -> Result<(), Reason> {
+    work.transfer_alloc::<Type>(count)?;
+    work.transfer_vec::<Type>(1)?;
+    let boxes = match shape {
+        Shape::Array | Shape::Function => 2,
+        Shape::Not => 1,
+        Shape::Meaning(_)
+        | Shape::Tuple
+        | Shape::Packed
+        | Shape::All
+        | Shape::Sum => 0,
+    };
+    work.transfer_alloc::<Type>(boxes)?;
     let start = done.0.len() - count;
     // No fallible operation occurs after children leave their guard.
     let mut parts = done.0.split_off(start);
@@ -510,6 +632,7 @@ fn finish_type(shape: Shape, count: usize, done: &mut Forest) {
         Shape::Not => Type::Not(Box::new(parts.pop().expect("inner"))),
     };
     done.0.push(ty);
+    Ok(())
 }
 
 use crate::value::{Prelude, Value};
@@ -1846,8 +1969,9 @@ pub(super) fn substitute_bindings(
     } else {
         &ordinary
     };
-    work.pay(u64::try_from(bindings.len()).unwrap_or(u64::MAX))?;
-    work.edges(bindings.len())?;
+    work.layout_pay(u64::try_from(bindings.len()).unwrap_or(u64::MAX))?;
+    work.layout_edges(bindings.len())?;
+    work.transfer_vec::<(usize, &Type)>(bindings.len())?;
     let borrowed: Vec<_> = bindings
         .iter()
         .map(|(parameter, ty)| (*parameter, ty))

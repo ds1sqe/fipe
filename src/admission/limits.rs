@@ -113,6 +113,8 @@ pub struct RunMeter {
     charges: Cell<Charges>,
     exhausted: Cell<Option<RunBound>>,
     transfer_allocations: Option<Rc<TransferAllocations>>,
+    #[cfg(test)]
+    layout_calls: Cell<usize>,
 }
 impl RunMeter {
     pub(crate) const fn new(limits: RunLimits) -> Self {
@@ -126,6 +128,8 @@ impl RunMeter {
             }),
             exhausted: Cell::new(None),
             transfer_allocations: None,
+            #[cfg(test)]
+            layout_calls: Cell::new(0),
         }
     }
     pub(super) fn for_transfer(
@@ -134,11 +138,21 @@ impl RunMeter {
     ) -> Self {
         Self {
             transfer_allocations: Some(allocations),
+            #[cfg(test)]
+            layout_calls: Cell::new(0),
             ..Self::new(limits)
         }
     }
     pub(crate) const fn is_transfer(&self) -> bool {
         self.transfer_allocations.is_some()
+    }
+    #[cfg(test)]
+    pub(crate) fn record_transfer_layout(&self) {
+        self.layout_calls.set(self.layout_calls.get() + 1);
+    }
+    #[cfg(test)]
+    pub(crate) const fn transfer_layout_calls(&self) -> usize {
+        self.layout_calls.get()
     }
     /// Counter work whose allocations have separate layout reservations.
     pub(crate) fn transfer_charge(
