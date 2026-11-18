@@ -1,0 +1,69 @@
+//! The standalone binary's actual object sink, including replacement and errors.
+use fipe_native::{codec::Unit, elf, lower};
+use std::{fs, path::Path, process::Command};
+mod common;
+
+fn build(source: &Path, output: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_fipe-native"))
+        .arg("build")
+        .arg(source)
+        .arg("--object")
+        .arg("-o")
+        .arg(output)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn actual_object_bytes_create_and_truncate_the_destination() {
+    let dir = common::scratch("object-bytes");
+    let source = dir.join("main.fipe");
+    fs::write(&source, "42\n").unwrap();
+    let (unit, program) = Unit::new("42\n", Vec::new(), Vec::new()).unwrap();
+    let expected =
+        elf::write(&lower::object(&program, &unit.encode()).unwrap()).unwrap();
+    let path = dir.join("main.o");
+    for old in [None, Some(vec![255; expected.len() + 100])] {
+        if let Some(old) = old {
+            fs::write(&path, old).unwrap();
+        }
+        let result = build(&source, &path);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(fs::read(&path).unwrap(), expected);
+    }
+}
+
+#[test]
+fn failed_object_write_keeps_destination_and_exact_path_error() {
+    let dir = common::scratch("object-errors");
+    let source = dir.join("main.fipe");
+    fs::write(&source, "42\n").unwrap();
+    let directory = dir.join("destination");
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("sentinel"), b"untouched").unwrap();
+    for path in [directory.clone(), dir.join("missing/main.o")] {
+        let expected = fs::write(&path, b"object").unwrap_err();
+        let result = build(&source, &path);
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            format!("fipe-native: {}: {expected}\n", path.display())
+        );
+    }
+    assert_eq!(fs::read(directory.join("sentinel")).unwrap(), b"untouched");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn full_device_reports_original_object_error() {
+    let dir = common::scratch("object-full");
+    let source = dir.join("main.fipe");
+    fs::write(&source, "42\n").unwrap();
+    let expected = fs::write("/dev/full", b"object").unwrap_err();
+    let result = build(&source, Path::new("/dev/full"));
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(result.stderr).unwrap(),
+        format!("fipe-native: /dev/full: {expected}\n")
+    );
+}
